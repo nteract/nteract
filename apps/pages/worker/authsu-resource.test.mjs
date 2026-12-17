@@ -103,7 +103,7 @@ const rest = (token, path = "/api/pages", extra = {}) =>
 const expectedMetadata = (f) => ({
   resource: origin,
   authorization_servers: [f.authsu.origin],
-  scopes_supported: ["pages:read", "pages:write", "pages:share"],
+  scopes_supported: ["pages:read", "pages:write"],
   bearer_methods_supported: ["header"],
   resource_name: "Pages",
   resource_documentation: `${origin}/connect`,
@@ -113,7 +113,8 @@ test("protected resource metadata names the Pages origin and authsu as the autho
   const f = await fixture(t);
   const expected = expectedMetadata(f);
   assert.deepEqual(oauthProtectedResourceMetadata(f.env), expected);
-  assert.deepEqual(AUTHSU_APP_SCOPES, expected.scopes_supported);
+  // A token may carry pages:share; the metadata doesn't invite a client to ask.
+  assert.deepEqual(AUTHSU_APP_SCOPES, ["pages:read", "pages:write", "pages:share"]);
   const response = await handleOAuth(
     new Request(origin + "/.well-known/oauth-protected-resource"),
     f.env,
@@ -758,6 +759,7 @@ test("calling a hidden sharing tool without pages:share is challenged for pages:
   // among them.
   const read = await call("pages:read pages:write", "get_access", args);
   assert.equal(read.isError, true);
+  assert.match(read.structuredContent.error, /Share button in the browser/);
   const challenge = read._meta["mcp/www_authenticate"][0];
   assert.match(challenge, /error="insufficient_scope"/);
   assert.match(challenge, /scope="pages:read pages:share"/);

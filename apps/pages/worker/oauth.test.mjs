@@ -305,7 +305,7 @@ test("metadata and challenge use configured public origin; unknown OAuth routes 
   assert.deepEqual(await prm.json(), {
     resource: origin + "/mcp",
     authorization_servers: [origin],
-    scopes_supported: ["pages:read", "pages:write", "pages:share"],
+    scopes_supported: ["pages:read", "pages:write"],
     bearer_methods_supported: ["header"],
     resource_name: "Pages",
     resource_documentation: origin + "/connect",
@@ -314,7 +314,7 @@ test("metadata and challenge use configured public origin; unknown OAuth routes 
   assert.equal(as.issuer, origin);
   assert.deepEqual(as.token_endpoint_auth_methods_supported, ["none"]);
   assert.deepEqual(as.code_challenge_methods_supported, ["S256"]);
-  assert.ok(as.scopes_supported.includes("offline_access"));
+  assert.deepEqual(as.scopes_supported, ["pages:read", "pages:write", "offline_access"]);
   assert.equal(as.registration_endpoint, undefined);
   assert.equal(as.authorization_response_iss_parameter_supported, true);
   assert.equal(as.client_id_metadata_document_supported, true);
@@ -739,7 +739,7 @@ test("Claude connects by its metadata document: consent, code, refresh and revok
     screen.result.headers.get("content-security-policy").match(/form-action ([^;]+)/)[1],
     "'self'",
   );
-  const approved = await approve(env, login, screen.fields);
+  const approved = await approve(env, login, { ...screen.fields, allow_sharing: "yes" });
   const target = await consentReturn(approved);
   assert.equal(target.origin + target.pathname, claudeCallback);
   assert.equal(target.searchParams.get("iss"), origin);
@@ -784,6 +784,52 @@ test("Claude connects by its metadata document: consent, code, refresh and revok
   assert.equal((await refresh(claude, next.refresh_token)).status, 400);
   // One fetch, for the consent screen. Token requests made none.
   assert.equal(calls.length, 1);
+});
+
+test("a person grants sharing with a separate unchecked box, whatever the client asked for", async (t) => {
+  const env = fixture(t),
+    login = await session(env);
+  const full = "pages:read pages:write pages:share";
+  for (const [scope, box, allow_sharing, granted] of [
+    ["pages:read pages:write", "manage", undefined, "pages:read pages:write"],
+    ["pages:read pages:write", "manage", "yes", "pages:read pages:share pages:write"],
+    [full, "manage", undefined, "pages:read pages:write"],
+    [full, "manage", "yes", "pages:read pages:share pages:write"],
+    ["pages:read pages:share", "see", undefined, "pages:read"],
+    ["pages:read pages:share", "see", "yes", "pages:read pages:share"],
+    ["pages:read", null, undefined, "pages:read"],
+  ]) {
+    const label = `${scope} / ${allow_sharing}`;
+    const screen = await consent(env, login, { scope });
+    const input = screen.text.match(/<input type="checkbox"[^>]*>/)?.[0];
+    assert.equal(input !== undefined, box !== null, label);
+    if (box) {
+      assert.doesNotMatch(input, /\bchecked\b/, label);
+      assert.ok(screen.text.includes(`Also let this agent ${box} sharing`), label);
+    }
+    const target = await consentReturn(
+      await approve(env, login, { ...screen.fields, ...(allow_sharing && { allow_sharing }) }),
+    );
+    const tokens = await (await exchange(env, target.searchParams.get("code"))).json();
+    assert.equal(tokens.scope, granted, label);
+    const access = await readAccessToken(env, tokens.access_token, { resource: origin + "/mcp" });
+    assert.equal(access.scope, granted, label);
+  }
+});
+
+test("a sharing choice the consent screen did not offer issues no code", async (t) => {
+  const env = fixture(t),
+    login = await session(env);
+  // A read-only request offers no box, so a posted one is not a person's choice.
+  const readOnly = await consent(env, login, { scope: "pages:read" });
+  const refused = await consentReturn(
+    await approve(env, login, { ...readOnly.fields, allow_sharing: "yes" }),
+  );
+  assert.equal(refused.searchParams.get("error"), "invalid_request");
+  assert.equal(refused.searchParams.has("code"), false);
+  const editing = await consent(env, login);
+  const malformed = await approve(env, login, { ...editing.fields, allow_sharing: "maybe" });
+  assert.equal(malformed.status, 400);
 });
 
 test("Claude Code returns to a loopback port it chose, and the consent screen says so", async (t) => {

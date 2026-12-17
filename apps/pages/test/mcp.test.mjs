@@ -18,6 +18,10 @@ const request = (method, params = {}, id = 1) =>
     },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
   });
+
+/** The catalog of a connection a person granted `pages:share`. */
+const opted = { canShare: true };
+
 test("patch_page is an unknown tool", async () => {
   const response = await handleMcp(
     request("tools/call", { name: "patch_page", arguments: {} }),
@@ -51,28 +55,34 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
     if (typeof schema.additionalProperties === "object")
       visit(schema.additionalProperties, `${path}.additionalProperties`);
   };
-  for (const tool of listedTools({})) visit(tool.inputSchema, tool.name);
+  for (const tool of listedTools({}, opted)) visit(tool.inputSchema, tool.name);
 });
 
 // Every client reads the whole catalog into its context before its first call,
 // so the catalog has a budget in characters of JSON. The budget is a round
 // number with room under it: a change that adds a sentence to a description
 // does not edit this line. Raise it only as a decision about what agents pay.
-const TOOL_CATALOG_BUDGET = 21_500;
+// Connections a person granted sharing carry two more tools and pay for them.
+const TOOL_CATALOG_BUDGET = 20_500;
+const SHARING_CATALOG_BUDGET = 21_500;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {
-  for (const [label, catalog] of [
-    ["default (search on)", listedTools({})],
-    ["search off", listedTools({ PAGES_SEARCH_INDEX: "false" })],
-    ["render links on", listedTools({ PAGES_RENDER_LINKS: "true" })],
-  ]) {
-    const size = JSON.stringify(catalog).length;
-    assert.ok(
-      size <= TOOL_CATALOG_BUDGET,
-      `The ${label} tool catalog is ${size} characters, over its budget of ${TOOL_CATALOG_BUDGET}. Shorten a description, or raise the budget on purpose.`,
-    );
-  }
+  for (const [label, config] of [
+    ["default (search on)", {}],
+    ["search off", { PAGES_SEARCH_INDEX: "false" }],
+    ["render links on", { PAGES_RENDER_LINKS: "true" }],
+  ])
+    for (const [connection, options, budget] of [
+      ["without sharing", {}, TOOL_CATALOG_BUDGET],
+      ["with sharing", opted, SHARING_CATALOG_BUDGET],
+    ]) {
+      const size = JSON.stringify(listedTools(config, options)).length;
+      assert.ok(
+        size <= budget,
+        `The ${label} tool catalog ${connection} is ${size} characters, over its budget of ${budget}. Shorten a description, or raise the budget on purpose.`,
+      );
+    }
   const response = await handleMcp(
     request("initialize", {
       protocolVersion: "2025-03-26",
@@ -266,7 +276,9 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     purge_page: destructive,
     delete_project: destructive,
   };
-  const response = await handleMcp(request("tools/list"), async () => assert.fail());
+  const response = await handleMcp(request("tools/list"), async () => assert.fail(), {
+    sharing: "granted",
+  });
   const listed = (await response.json()).result.tools;
   assert.deepEqual(listed.map((tool) => tool.name).sort(), Object.keys(intended).sort());
   for (const tool of listed) assert.deepEqual(tool.annotations, intended[tool.name], tool.name);
@@ -292,18 +304,21 @@ test("read_page lists render only where render links are on", () => {
     !tools.find((tool) => tool.name === "read_page").inputSchema.required.includes("render"),
   );
   // Only read_page changes; every other descriptor is the shared one.
-  const off = listedTools({ PAGES_SEARCH_INDEX: "false" });
+  const off = listedTools({ PAGES_SEARCH_INDEX: "false" }, opted);
   for (const [index, tool] of off.entries()) {
     if (tool.name !== "read_page") assert.equal(tool, tools[index], tool.name);
   }
-  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "false", PAGES_RENDER_LINKS: "true" }), tools);
+  assert.equal(
+    listedTools({ PAGES_SEARCH_INDEX: "false", PAGES_RENDER_LINKS: "true" }, opted),
+    tools,
+  );
 });
 
 test("search_pages is listed and callable by default, and neither where search is off", async () => {
   // Search off: the tool list is `tools`, and a call names no tool.
   const off = { ...env, PAGES_SEARCH_INDEX: "false", PAGES_RENDER_LINKS: "true" };
-  assert.equal(listedTools(off), tools);
-  assert.equal(JSON.stringify(listedTools(off)), JSON.stringify(tools));
+  assert.equal(listedTools(off, opted), tools);
+  assert.equal(JSON.stringify(listedTools(off, opted)), JSON.stringify(tools));
   const queryOf = (list) =>
     list.find((tool) => tool.name === "list_pages").inputSchema.properties.query.description;
   assert.equal(queryOf(listedTools(off)).includes("search_pages"), false);
@@ -325,11 +340,14 @@ test("search_pages is listed and callable by default, and neither where search i
   assert.match(queryOf(listedTools({})), /search_pages/);
   assert.deepEqual(listedTools({ PAGES_SEARCH_INDEX: "2" }), listedTools({}));
   // An invalid label is off, not the default.
-  assert.equal(listedTools({ PAGES_SEARCH_INDEX: "on!", PAGES_RENDER_LINKS: "true" }), tools);
+  assert.equal(
+    listedTools({ PAGES_SEARCH_INDEX: "on!", PAGES_RENDER_LINKS: "true" }, opted),
+    tools,
+  );
 
   // Search on: listed after list_pages, read-only, and forwarded unchanged.
   const gated = env;
-  const names = listedTools(gated).map((tool) => tool.name);
+  const names = listedTools(gated, opted).map((tool) => tool.name);
   assert.equal(names.length, tools.length + 1);
   assert.equal(names[names.indexOf("list_pages") + 1], "search_pages");
   // list_pages points to search_pages there, in a descriptor of its own.
@@ -1059,11 +1077,13 @@ test("MCP does not fall back to the request URL when public origin configuration
 });
 
 test("MCP tool metadata declares the OAuth scopes needed by each operation", async () => {
-  const response = await handleMcp(request("tools/list"), async () =>
-    assert.fail("listing invoked an operation"),
+  const response = await handleMcp(
+    request("tools/list"),
+    async () => assert.fail("listing invoked an operation"),
+    { sharing: "granted" },
   );
   const listed = (await response.json()).result.tools;
-  assert.equal(listed.length, listedTools(env).length);
+  assert.equal(listed.length, listedTools(env, opted).length);
   assert.ok(listed.some((tool) => tool.name === "search_pages"));
   for (const tool of listed) {
     assert.deepEqual(
@@ -1502,7 +1522,7 @@ test("tool schemas omit wire-bloat validation constraints enforced by the host",
       visit(property, `${path}.${name}`);
     if (schema.items) visit(schema.items, `${path}[]`);
   };
-  for (const tool of listedTools({})) visit(tool.inputSchema, tool.name);
+  for (const tool of listedTools({}, opted)) visit(tool.inputSchema, tool.name);
 });
 
 test("no MCP tool tells a caller to build its key from a prefix", () => {
@@ -1522,10 +1542,10 @@ test("no MCP tool tells a caller to build its key from a prefix", () => {
 
 test("pages:share scope gating omits sharing tools from tools/list while keeping WWW-Authenticate challenge on direct calls", async () => {
   const full = await handleMcp(request("tools/list"), async () => assert.fail("unexpected call"), {
-    canShare: true,
+    sharing: "granted",
   });
   const gated = await handleMcp(request("tools/list"), async () => assert.fail("unexpected call"), {
-    canShare: false,
+    sharing: "refused",
   });
   const fullTools = (await full.json()).result.tools;
   const gatedTools = (await gated.json()).result.tools;
@@ -1574,7 +1594,7 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
         { status: 403 },
       );
     },
-    { canShare: false },
+    { sharing: "refused" },
   );
   const body = await direct.json();
   assert.equal(body.result.isError, true);
@@ -1594,7 +1614,7 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
         clientInfo: { name: "test", version: "1.0" },
       }),
       async () => assert.fail("unexpected call"),
-      { canShare: true },
+      { sharing: "granted" },
     )
   ).json();
   const initGated = await (
@@ -1605,17 +1625,57 @@ test("pages:share scope gating omits sharing tools from tools/list while keeping
         clientInfo: { name: "test", version: "1.0" },
       }),
       async () => assert.fail("unexpected call"),
-      { canShare: false },
+      { sharing: "refused" },
     )
   ).json();
   assert.doesNotMatch(initFull.result.instructions, /Sharing tools are hidden/);
   assert.match(initGated.result.instructions, /Sharing tools are hidden.*pages:share/);
-  assert.match(initGated.result.instructions, /reconnect and approve sharing/);
-  assert.match(initGated.result.instructions, /Share button in the browser/);
+  assert.match(initGated.result.instructions, /reconnects and allows sharing/);
+  assert.match(initGated.result.instructions, /browser's Share button/);
   assert.ok(
     initGated.result.instructions.length <= INSTRUCTIONS_BUDGET,
     `Gated server instructions are ${initGated.result.instructions.length} characters, over the budget of ${INSTRUCTIONS_BUDGET}.`,
   );
+});
+
+test("a credential with no scopes to grant is not shown the sharing tools, and the host still decides its calls", async () => {
+  // No `sharing` option is the anonymous list; "unlisted" is an API key or a
+  // Kilo token.
+  for (const options of [{}, { sharing: "unlisted" }]) {
+    const names = (
+      await (
+        await handleMcp(request("tools/list"), async () => assert.fail("unexpected call"), options)
+      ).json()
+    ).result.tools.map((tool) => tool.name);
+    assert.ok(names.includes("read_page"));
+    assert.ok(names.includes("create_page_asset_upload"));
+    for (const name of ["get_access", "manage_access"]) assert.ok(!names.includes(name), name);
+  }
+  const init = await (
+    await handleMcp(
+      request("initialize", {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1.0" },
+      }),
+      async () => assert.fail("unexpected call"),
+      { sharing: "unlisted" },
+    )
+  ).json();
+  assert.match(init.result.instructions, /browser's Share button/);
+  // It has no grant to add, so nothing tells it to reconnect for one.
+  assert.doesNotMatch(init.result.instructions, /reconnect/);
+  const calls = [];
+  const response = await handleMcp(
+    request("tools/call", { name: "get_access", arguments: { project_id: "prj_1" } }),
+    async (operation, args) => {
+      calls.push([operation, args]);
+      return Response.json({ ok: true });
+    },
+    { sharing: "unlisted" },
+  );
+  assert.equal((await response.json()).result.isError, undefined);
+  assert.deepEqual(calls, [["get_project_access", { project_id: "prj_1" }]]);
 });
 
 test("consolidated access and project tools route cleanly and retired names return tool_renamed", async () => {

@@ -80,8 +80,14 @@ export type InitializeParams = {
 };
 export type HandleMcpOptions = {
   onInitialize?: (params: InitializeParams) => void;
-  canShare?: boolean;
+  sharing?: McpSharing;
 };
+/** What a connection may do with the sharing tools. `granted`: a person gave
+ * this connection `pages:share`, and the tools are listed. `refused`: an OAuth
+ * token without it; calls get the scope challenge. `unlisted`: a credential
+ * with no scopes to grant (an API key, a Kilo token) or none at all; the host
+ * decides each call. */
+export type McpSharing = "granted" | "refused" | "unlisted";
 
 const string = { type: "string" };
 const nullableString = { type: ["string", "null"] };
@@ -696,11 +702,12 @@ const failed = (body: Record<string, unknown>) => ({
 });
 
 /** Freshness hints for cacheable results under protocol revision 2026-07-28.
- * The tool catalog and discovery are the same for every caller; resources are
- * account data and are never reused. */
+ * The tool catalog and the discovery instructions depend on whether the
+ * connection may share, so no shared cache may hold them; resources are account
+ * data and are never reused. */
 const CACHE_HINTS = Object.freeze({
-  "server/discover": { ttlMs: 60_000, cacheScope: "public" as const },
-  "tools/list": { ttlMs: 60_000, cacheScope: "public" as const },
+  "server/discover": { ttlMs: 60_000, cacheScope: "private" as const },
+  "tools/list": { ttlMs: 60_000, cacheScope: "private" as const },
   "resources/list": { ttlMs: 0, cacheScope: "private" as const },
   "resources/read": { ttlMs: 0, cacheScope: "private" as const },
 });
@@ -731,6 +738,14 @@ export const SEARCH_TOOL = tool(
 /** list_pages' `query` description where search_pages is listed beside it. */
 const SEARCHED_QUERY_DESCRIPTION = "Title substring (body: search_pages).";
 
+/** The line about sharing that ends the server instructions. */
+const SHARING_INSTRUCTIONS: Readonly<Record<McpSharing, string>> = {
+  granted: "",
+  refused:
+    "\nSharing tools are hidden (no pages:share). A person uses the browser's Share button, or reconnects and allows sharing.",
+  unlisted: "\nSharing tools are not listed. A person uses the browser's Share button.",
+};
+
 const isShareTool = (entry: McpToolDescriptor) =>
   entry.securitySchemes?.[0]?.scopes?.includes("pages:share") === true;
 
@@ -750,14 +765,15 @@ const linklessTools = tools.map(withoutRender);
  * on it is `tools` itself. With render links off, the default, read_page is
  * listed without `render`. With search on, the default, SEARCH_TOOL follows
  * list_pages, and list_pages is a new descriptor whose `query` description
- * points to it; the shared `tools` entry is never changed. When `canShare` is
- * false (an OAuth token without `pages:share`), sharing tools are omitted
- * from `tools/list` while remaining callable so direct calls still receive
- * the `WWW-Authenticate` `pages:share` scope challenge.
+ * points to it; the shared `tools` entry is never changed. Sharing tools are
+ * included only when `canShare` is true: a person granted the connection
+ * `pages:share`. Omitting them is not authorization; the host checks every
+ * call, and an OAuth token without the scope receives the `WWW-Authenticate`
+ * `pages:share` challenge.
  */
 export function listedTools(
   env: Record<string, unknown> | undefined,
-  { canShare = true }: { canShare?: boolean } = {},
+  { canShare = false }: { canShare?: boolean } = {},
 ): McpToolDescriptor[] {
   const rendered = renderLinksEnabled(env) ? tools : linklessTools;
   const base = !searchIndexEnabled(env)
@@ -1067,7 +1083,7 @@ export async function handleMcp(
   request: Request,
   invoke: McpInvokeFn,
   env: McpEnv,
-  { onInitialize, canShare }: HandleMcpOptions = {},
+  { onInitialize, sharing = "unlisted" }: HandleMcpOptions = {},
 ): Promise<Response> {
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -1190,19 +1206,11 @@ export async function handleMcp(
         "Projects have editable content (pass project_id prj_… instead of page_id, never both, to Page tools) and nested Pages. Link with url field; in chat, use [Title](url) or bare url, never raw/truncated page_id. Don't repeat title in H1 (opening_heading_repeats_title).\n" +
         "Every write takes a unique nonce (1-128 chars; reuse to retry). Copy revisions verbatim (r… Page, c… comments, s… source); superseded:true with applied:false means not applied.\n" +
         richContentInstructions(origin) +
-        (canShare === false
-          ? "\nSharing tools are hidden (no pages:share): reconnect and approve sharing, or use the Share button in the browser."
-          : ""),
-      cacheHints:
-        canShare === false
-          ? {
-              ...CACHE_HINTS,
-              "tools/list": { ttlMs: 60_000, cacheScope: "private" as const },
-            }
-          : CACHE_HINTS,
+        SHARING_INSTRUCTIONS[sharing],
+      cacheHints: CACHE_HINTS,
     });
     const allTools = listedTools(env, { canShare: true });
-    const listed = canShare === false ? listedTools(env, { canShare: false }) : allTools;
+    const listed = sharing === "granted" ? allTools : listedTools(env);
     server.setRequestHandler("tools/list", async () => ({
       tools: listed,
     }));
@@ -1227,7 +1235,7 @@ export async function handleMcp(
       }
 
       let dispatched: { operation: string; args: Record<string, unknown> };
-      if (canShare === false && isShareTool(descriptor)) {
+      if (sharing === "refused" && isShareTool(descriptor)) {
         // Scope checks always run before argument validation so a token lacking
         // pages:share receives the WWW-Authenticate challenge even on malformed args.
         dispatched = {

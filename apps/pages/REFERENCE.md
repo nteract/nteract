@@ -1382,6 +1382,16 @@ S256, resource validation, sign-in, and consent
   The consent screen identifies the client by its `client_id` host, shows the
   return host, and quotes the document's name as a claim. Token and revocation endpoints never fetch; dynamic registration is
   disabled.
+- **Sharing is the person's choice:** no OAuth metadata advertises
+  `pages:share`, and the consent screen offers it as a separate box that starts
+  unchecked, whether or not the client asked for it. The granted scope is what
+  the client requested, with `pages:share` only if the box was checked, so it
+  can be wider or narrower than the request; the token response's `scope` says
+  which. A client that requested only `pages:read` gets no box; one that
+  requested `pages:read pages:share` can be allowed to see access, not change
+  it. Grants that already hold `pages:share` keep it until they expire or the
+  person disconnects them in Connected agents. On an authsu deployment the
+  choice is on authsu's own consent screen.
 - **Tokens, replay & scope limits:** authorization codes are single-use; access
   tokens last 10 minutes; rotating refresh tokens are bounded by an absolute
   30-day grant. Replaying a correctly bound code revokes its family. Refresh
@@ -3943,6 +3953,14 @@ against the current admission validators and follow the documentation links.
 - Every other request is legacy: `initialize` negotiates a revision from
   2024-10-07 to 2025-11-25, and responses are single JSON bodies.
 
+`tools/list` includes `get_access` and `manage_access` only for an OAuth token
+that holds `pages:share`. Every other credential, and a request without one,
+gets the list without them. Omitting them is not authorization: the host checks
+each call. An OAuth token without the scope gets `oauth_insufficient_scope` with
+a `pages:share` challenge, and the message names the browser's Share button. An
+API key or a Kilo token has no scopes to grant, so it never lists the tools, but
+a call that names one still runs with the account's own access.
+
 A single `tools/list` or `ping` message needs no credential: tool definitions are
 static and carry no account data. `initialize`, `server/discover`, `tools/call`
 and every other method return the OAuth challenge without one, so MCP clients
@@ -5042,7 +5060,7 @@ anything runs. Projects created before the rename keep their `sp_<uuid>` IDs,
 and `/s/<id>` links open `/project/<id>`. See
 [DEPLOYMENT.md](DEPLOYMENT.md#projects-and-their-storage-identity).
 
-The owner shares a Project with `manage_access` (`project_id`; internal host operation `manage_project_access`). Members inherit access
+The owner shares a Project in the browser, or through an agent they granted `pages:share` with `manage_access` (`project_id`; internal host operation `manage_project_access`). Members inherit access
 to every Page in it by role:
 
 | Role | Pages in the Project | Add Pages | Share, move, Trash |

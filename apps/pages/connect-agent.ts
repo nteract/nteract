@@ -148,8 +148,8 @@ const sessionLabelsDetails = ({
 
 function customHarnessCimdDetails(origin: string, susu: boolean) {
   const scopes = susu
-    ? "<code>pages:read pages:write</code> (plus <code>pages:share</code> separately for sharing)"
-    : "<code>pages:read pages:write offline_access</code> (plus <code>pages:share</code> separately for sharing)";
+    ? "<code>pages:read pages:write</code> (add <code>pages:share</code> only if you want the agent to manage sharing)"
+    : "<code>pages:read pages:write offline_access</code> (leave out <code>pages:share</code>; sharing is your choice on the approval screen)";
   const refreshNote = susu
     ? "Access tokens last 15 minutes, refresh tokens work once, and grants lapse after 30 days without use."
     : `Access tokens last 10 minutes, refresh tokens rotate with a ${OAUTH_REFRESH_REUSE_SECONDS}-second reuse window, and grants end after 30 days.`;
@@ -169,7 +169,7 @@ function oauthLifecycleDetails(susu: boolean, hasApiKey: boolean) {
     : `<p>Access tokens last 10 minutes. Each refresh token is replaced on use. The client refreshes on its next request, so nothing has to run in the background. The connection ends 30 days after you approve it, however often it refreshes. After that, authorize again.</p>
       <p><strong>Several processes can share one OAuth connection.</strong> Kilo Desktop, the CLI, and your worktrees use the same stored tokens, and when two of them refresh in the same moment each gets its own. Don't copy the stored tokens to another machine. A refresh token used more than ${OAUTH_REFRESH_REUSE_SECONDS} seconds after another process spent it is treated as replayed, and Pages revokes the whole connection.${hasApiKey ? " For unattended work, use an API key: nothing has to refresh it." : " If that happens, authorize again."}</p>`;
   return `<details class="setup-details" id="oauth-details"><summary>How OAuth sign-in and tokens work</summary>
-      <p>Your AI app starts sign-in and opens a browser window to approve your Pages account and permissions. Sharing tools require a separate <code>pages:share</code> approval.</p>
+      <p>Your AI app starts sign-in and opens a browser window to approve your Pages account and permissions. Sharing stays off unless you allow it.</p>
       ${body}
     </details>`;
 }

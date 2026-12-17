@@ -293,6 +293,11 @@ export function presentsAuthsuToken(request: Request, env: PagesEnv): boolean {
  * tools forward to. */
 const SHARING_ROUTES = Object.freeze(["/internal/space/access", "/internal/access"]);
 
+/** The refusal for an OAuth token without `pages:share`. An agent relays it, so
+ * it names both things a person can do. */
+export const SHARING_PERMISSION_REQUIRED =
+  "Pages sharing permission is required. Ask the person to use the Share button in the browser, or to reconnect this client and allow sharing.";
+
 /** The scopes an authsu token needs on this request's route, for the `scope`
  * of an `insufficient_scope` challenge: `pages:share` on the sharing hops and
  * `pages:read` elsewhere (writing needs `pages:write`, which only the tool
@@ -378,7 +383,7 @@ async function authenticateAuthsuToken(
   }
   const { canRead, canWrite, canShare } = scopesFor(answer.scopes);
   if (SHARING_ROUTES.includes(new URL(request.url).pathname) && !canShare)
-    throw insufficientScope("Pages sharing permission is required");
+    throw insufficientScope(SHARING_PERMISSION_REQUIRED);
   if (!canRead) throw insufficientScope("Pages read permission is required");
   const identity = authsuIdentity(
     { issuer: authsu.issuer, namespace: authsu.namespace },
@@ -604,11 +609,7 @@ async function authenticateRequest(
         ["/internal/space/access", "/internal/access"].includes(new URL(request.url).pathname) &&
         !scopes.has("pages:share")
       )
-        throw new HttpError(
-          403,
-          "Pages sharing permission is required",
-          "oauth_insufficient_scope",
-        );
+        throw new HttpError(403, SHARING_PERMISSION_REQUIRED, "oauth_insufficient_scope");
       if (!scopes.has("pages:read"))
         throw new HttpError(403, "Pages read permission is required", "oauth_insufficient_scope");
       return accountAccess(

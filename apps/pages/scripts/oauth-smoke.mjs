@@ -177,7 +177,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
   async function startGrant(
     page,
     scope,
-    { fresh = false, cancel = false, screenshots = false, fixture = local } = {},
+    { fresh = false, cancel = false, screenshots = false, share = false, fixture = local } = {},
   ) {
     const client = provider(scope, fixture);
     const countBefore = callbackHits.get(fixture.callback) ?? 0;
@@ -205,6 +205,11 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
         true,
       );
       await page.setViewportSize({ width: 1280, height: 900 });
+    }
+    if (scope.includes("pages:write")) {
+      const sharing = page.getByRole("checkbox", { name: "Also let this agent manage sharing" });
+      await expect(sharing).not.toBeChecked();
+      if (share) await sharing.check();
     }
     const approval = page.waitForResponse(
       (response) =>
@@ -272,6 +277,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
       client.data.tokens.scope.split(" ").includes("pages:write"),
       scope.includes("pages:write"),
     );
+    assert.equal(client.data.tokens.scope.split(" ").includes("pages:share"), share);
     client.data.authorizationCode = code;
     return client;
   }
@@ -406,6 +412,11 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     const inventory = await ownerClient.listTools();
     assert.ok(inventory.tools.some((tool) => tool.name === "read_page"));
     assert.ok(inventory.tools.some((tool) => tool.name === "edit_page"));
+    const sharingTools = async (client) =>
+      (await client.listTools()).tools
+        .map((tool) => tool.name)
+        .filter((name) => ["get_access", "manage_access"].includes(name));
+    assert.deepEqual(await sharingTools(ownerClient), []);
     const catalog = await call(ownerClient, "list_pages");
     const created = await call(ownerClient, "create_page", {
       title: "Local OAuth garden",
@@ -425,6 +436,10 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     complete(
       "Fresh browser OIDC login, consent, SDK PKCE exchange, initialize/list/create/read/edit",
     );
+    const sharingClient = await sdkConnection(await startGrant(owner, fullScope, { share: true }));
+    assert.deepEqual(await sharingTools(sharingClient), ["get_access", "manage_access"]);
+    await call(sharingClient, "get_access", { page_id: pageId });
+    complete("Sharing tools appear and work only after the person checks the consent box");
     await startGrant(owner, "pages:read", { cancel: true });
     complete("Canceled consent returns access_denied, state and issuer without a code");
     const chatgptGrant = await startGrant(owner, fullScope, { fixture: chatgpt });

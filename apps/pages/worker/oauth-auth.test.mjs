@@ -480,6 +480,36 @@ test("sharing is a separately consented OAuth scope, never implied by write", as
   }
 });
 
+test("only a grant that holds pages:share lists the sharing tools, and it keeps them through refresh", async (t) => {
+  const SHARING = ["get_access", "manage_access"];
+  const shown = async (env, token) => {
+    const response = await worker.fetch(request("/mcp", token), env);
+    assert.equal(response.status, 200);
+    const names = (await response.json()).result.tools.map((tool) => tool.name);
+    assert.ok(names.includes("create_page_asset_upload"));
+    return SHARING.filter((name) => names.includes(name));
+  };
+  const standard = await fixture(t);
+  assert.deepEqual(await shown(standard.env, standard.tokens.access_token), []);
+  const refused = await call(standard, "get_access", { page_id: pageId });
+  assert.equal(refused.isError, true);
+  const { code, error } = JSON.parse(refused.content[0].text);
+  assert.equal(code, "oauth_insufficient_scope");
+  assert.match(error, /Share button in the browser/);
+  assert.match(refused._meta["mcp/www_authenticate"][0], /scope="pages:read pages:share"/);
+
+  // The stored scope is the whole grant: one issued before the consent screen
+  // had a sharing box reads the same as one issued with the box checked.
+  const granted = await fixture(t, "pages:read pages:write pages:share offline_access");
+  assert.deepEqual(await shown(granted.env, granted.tokens.access_token), SHARING);
+  const refreshed = await rotateRefreshToken(granted.env, {
+    refreshToken: granted.tokens.refresh_token,
+    clientId,
+    resource,
+  });
+  assert.deepEqual(await shown(granted.env, refreshed.access_token), SHARING);
+});
+
 test("refresh and revocation apply immediately, and unknown Pages tokens never reach Anaconda", async (t) => {
   const f = await fixture(t);
   const refreshed = await rotateRefreshToken(f.env, {

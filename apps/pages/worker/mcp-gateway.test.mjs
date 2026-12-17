@@ -32,6 +32,49 @@ test("MCP gateway returns its normal error response when public origin is missin
   assert.deepEqual(await response.json(), { error: "Pages request failed" });
 });
 
+test("an API key is not shown the sharing tools, and its sharing calls still reach the host", async (t) => {
+  const auth = await createAuthFixture();
+  t.mock.method(globalThis, "fetch", auth.fetch);
+  const calls = [];
+  const env = {
+    ...auth.env,
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: publicOrigin,
+    CATALOGS: {
+      getByName: () => ({
+        async fetch(request) {
+          const body = await request.json();
+          calls.push(body.operation);
+          return Response.json({ revision: 3, members: {}, invites: [] });
+        },
+      }),
+    },
+  };
+  const send = async (method, params = {}) => {
+    const response = await worker.fetch(
+      new Request("http://127.0.0.1:9477/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${auth.apiKey()}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      }),
+      env,
+    );
+    return (await response.json()).result;
+  };
+  const names = (await send("tools/list")).tools.map((tool) => tool.name);
+  assert.ok(names.includes("edit_page"));
+  for (const name of ["get_access", "manage_access"]) assert.ok(!names.includes(name), name);
+  const read = await send("tools/call", {
+    name: "get_access",
+    arguments: { project_id: "prj_11111111-1111-4111-8111-111111111111" },
+  });
+  assert.equal(read.isError, undefined, JSON.stringify(read.content));
+  assert.deepEqual(calls, ["get_project_access"]);
+});
+
 test("MCP gateway passes the configured public origin through a private HTTP tunnel", async (t) => {
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
