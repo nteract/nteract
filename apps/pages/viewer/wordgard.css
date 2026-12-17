@@ -51,7 +51,10 @@
   overflow: clip visible;
   margin-inline: calc(-1 * var(--wg-caret-room));
 }
+/* wg-scroller is a flex container. Without min-width: 0 a table wider than
+   the column stretches wg-content, and .pages-table-scroll never scrolls. */
 .wordgard-document > wg-scroller > wg-content {
+  min-width: 0;
   padding-inline: var(--wg-caret-room);
 }
 .wordgard-document {
