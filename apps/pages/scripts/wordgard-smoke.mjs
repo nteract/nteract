@@ -1265,10 +1265,15 @@ try {
   const expanded = a.getByRole("dialog", { name: "Diagram" });
   await expect(expanded).toBeVisible();
   await expect(expanded.locator(".diagram-viewer-stage")).toBeFocused();
-  await expect(expanded.locator("svg.pele")).toContainText("Warehouse");
+  const expandedDiagram = expanded.locator("svg.pele");
+  await expect(expandedDiagram).toContainText("Warehouse");
+  // The owner's preview action shrinks the stage. ResizeObserver refits the SVG
+  // on a later frame, so wait for the whole diagram before measuring its bounds.
+  await expect(expanded.getByRole("button", { name: "Use as link preview" })).toBeVisible();
+  await expect(expandedDiagram).toBeInViewport({ ratio: 1 });
   {
     const stageBox = await expanded.locator(".diagram-viewer-stage").boundingBox();
-    const fitted = await expanded.locator("svg.pele").boundingBox();
+    const fitted = await expandedDiagram.boundingBox();
     assert.ok(
       fitted.x >= stageBox.x && fitted.x + fitted.width <= stageBox.x + stageBox.width + 1,
       "the expanded diagram starts fitted to the viewport",
