@@ -124,13 +124,19 @@ import {
 import { validPageId } from "./registration.ts";
 import { deleteUploadedAssets } from "./image-assets.ts";
 import {
+  claimableParentIds,
   hasClaimableProjectInvitation,
   LISTING_HEADER,
+  listingAncestors,
   listingProject,
   listingSnapshot,
+  PARENT_ACCESS_EMPTY,
+  parentAccessStep,
   PROJECT_ACCESS_EMPTY,
+  PROJECT_ACCESS_LEASE_MS,
   projectAccessStep,
-  resolveProjectAccess,
+  resolveInheritedAccess,
+  type ParentAccessState,
 } from "./project-access.ts";
 import { type AfterQueue, serialQueueBounds } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
@@ -147,6 +153,7 @@ import {
   recordFallback,
   startupOf,
   storedTitleProjection,
+  type StoredTitleProjection,
 } from "./page-startup.ts";
 import { titleProjection } from "./title-projection.ts";
 import { noop } from "./gateway.ts";
@@ -263,6 +270,7 @@ export class Page {
   declare bootError?: unknown;
   declare booting: Promise<void> | undefined;
   declare projectAccessState: ReturnType<typeof projectAccessStep>;
+  declare parentAccessState: ParentAccessState;
   declare extendingLeases: boolean | undefined;
   declare alarmFailures: number | undefined;
   declare handle?: HostHandle;
@@ -566,7 +574,9 @@ export class Page {
       identity.principal === metadata?.owner
         ? null
         : await this.projectAccessFor(identity, metadata);
-    const effective = { ...metadata, projectAccess };
+    const parentAccess =
+      identity.principal === metadata?.owner ? [] : this.parentAccessForCaller(identity);
+    const effective = { ...metadata, projectAccess, parentAccess };
     const hidden = this.hiddenRefusal(identity, false, metadata);
     if (hidden) throw hidden;
     const deleted = this.deletedRefusal(identity, false, metadata);
@@ -574,6 +584,7 @@ export class Page {
     if (pageState(metadata) === "trashed") return null;
     if (await claimInvitation(metadata, identity, this.env)) return null;
     if (await hasClaimableProjectInvitation(projectAccess, identity, this.env)) return null;
+    if ((await claimableParentIds(parentAccess, identity, this.env)).length > 0) return null;
     new DocumentPolicy({
       metadata: () => effective,
       projectUnavailable: (who) => this.projectUnavailable(who),
@@ -598,6 +609,46 @@ export class Page {
   /** linkPreview's answer, or the one refusal for every reason it has. */
   linkPreviewResponse(request: Request) {
     return pageRender.linkPreviewResponse(this, request);
+  }
+
+  /** Zero-boot policy snapshot for descendant Pages and move scope checks.
+   * Reads only host metadata (and live/projected title), never booting Automerge. */
+  async pagePolicyResponse(request: Request): Promise<Response> {
+    const body = (await request.json().catch(() => null)) as {
+      owner?: unknown;
+      page_id?: unknown;
+    } | null;
+    const owner = typeof body?.owner === "string" ? body.owner : "";
+    if (!owner) return json({ error: "Owner required" }, 400);
+    const loaded = this.startup.name === "ready";
+    const storage = this.ctx.storage;
+    const [metadata, creation, projection, projectionPending] = await Promise.all([
+      loaded
+        ? (this.policyMetadata ?? this.metadata)
+        : storage.get<PageHostRecord>("host/document"),
+      storage.get<PageCreationIntent>("host/creation"),
+      loaded && this.handle ? null : storage.get<StoredTitleProjection>(TITLE_PROJECTION_KEY),
+      loaded && this.handle ? null : storage.get<boolean>(PROJECTION_PENDING),
+    ]);
+    if (
+      !metadata ||
+      creation ||
+      metadata.owner !== owner ||
+      pageState(metadata) !== "active" ||
+      (typeof body?.page_id === "string" && body.page_id !== metadata.pageId)
+    )
+      return json({ error: "Page not found" }, 404);
+    const projected = projectionPending === true ? null : storedTitleProjection(projection);
+    const title =
+      loaded && this.handle
+        ? this.handle.doc().title
+        : (projected?.title ?? this.titleProjection?.record?.title);
+    return json({
+      page_id: metadata.pageId,
+      owner: metadata.owner,
+      ...(typeof title === "string" && { title }),
+      acl: metadata.acl ?? { revision: 0, members: {}, invites: {} },
+    });
   }
 
   /** The caller of a link preview's check: its own session or API key,
@@ -677,16 +728,23 @@ export class Page {
         !this.pendingAccess &&
         !this.pendingLifecycle &&
         !this.hasOpenSyncSockets()
-          ? listingSnapshot(listing, metadata, identity.principal, this.projectAccessState?.fence)
+          ? listingSnapshot(
+              listing,
+              metadata,
+              identity.principal,
+              this.projectAccessState?.fence,
+              this.parentAccessState?.fence,
+            )
           : undefined;
       if (snapshot !== undefined) {
-        // The listing knows only this caller's Project grant. Never install
-        // it as the Page's lease or let it affect another request or socket.
+        // The listing knows only this caller's inherited grants. Never install
+        // them as the Page's lease or let them affect another request or socket.
         (this.projectAccessResolutions ??= new WeakMap()).set(identity, {
           owner: metadata.owner,
           pageId: metadata.pageId,
           listing: true,
-          snapshot,
+          snapshot: snapshot.project,
+          parents: snapshot.parents,
           unavailable: false,
         });
       } else await this.refreshProjectAccessFor(identity, metadata);
@@ -706,10 +764,24 @@ export class Page {
    * In particular a failed refresh must never export a previous lease. */
   parentListing(request: Request, identity: PageIdentity) {
     if (request.headers.get(LISTING_HEADER) !== "parent") return;
+    const metadata = this.policyMetadata ?? this.metadata;
+    if (!metadata?.owner || !metadata.pageId) return;
     const resolved = this.projectAccessResolutions?.get(identity);
-    if (resolved?.snapshot && resolved.snapshot === this.projectAccessForCaller(identity))
-      return listingProject(resolved.snapshot, identity.principal);
-    return undefined;
+    if (!resolved || resolved.unavailable || resolved.parentsUnavailable) return;
+    if (resolved.snapshot !== this.projectAccessForCaller(identity)) return;
+    const parents = listingAncestors(metadata, resolved.parents, identity.principal);
+    if (!parents) return;
+    const scan = resolved.snapshot?.scan ?? resolved.parents[0]?.scan ?? resolved.scan;
+    const validUntil =
+      resolved.snapshot?.valid_until ??
+      resolved.parents[0]?.valid_until ??
+      Date.now() + PROJECT_ACCESS_LEASE_MS;
+    return listingProject(resolved.snapshot, identity.principal, {
+      scan,
+      owner: metadata.owner,
+      parents,
+      validUntil,
+    });
   }
 
   ensureProjectLease() {
@@ -784,16 +856,25 @@ export class Page {
     return pageHibernation.alarmPass(this);
   }
 
-  resolveProjectAccessFor(identity: object, metadata: Parameters<typeof resolveProjectAccess>[1]) {
+  resolveProjectAccessFor(
+    identity: object,
+    metadata: Parameters<typeof resolveInheritedAccess>[1],
+  ) {
     return pageHibernation.resolveProjectAccessFor(this, identity, metadata);
   }
 
   async refreshProjectAccessFor(
     identity: object,
-    metadata: Parameters<typeof resolveProjectAccess>[1],
+    metadata: Parameters<typeof resolveInheritedAccess>[1],
   ) {
     const observed = this.projectAccessState ?? PROJECT_ACCESS_EMPTY;
-    const { snapshot, unavailable } = await this.resolveProjectAccessFor(identity, metadata);
+    const observedParents = this.parentAccessState ?? PARENT_ACCESS_EMPTY;
+    const {
+      snapshot,
+      parents = [],
+      unavailable,
+      parentsUnavailable,
+    } = await this.resolveProjectAccessFor(identity, metadata);
     // An unfinished read is this caller's alone. Only a settled answer
     // replaces the snapshot every caller is decided against.
     if (
@@ -807,6 +888,12 @@ export class Page {
         owner: metadata.owner,
         snapshot,
       });
+      if (!parentsUnavailable)
+        this.parentAccessState = parentAccessStep(this.parentAccessState ?? PARENT_ACCESS_EMPTY, {
+          observed: observedParents,
+          owner: metadata.owner,
+          parents,
+        });
       this.applyProjectAccessUpdate();
     }
   }
@@ -819,6 +906,18 @@ export class Page {
     return this.projectAccessState?.snapshot ?? null;
   }
 
+  get parentAccess() {
+    return this.parentAccessState?.name === "available" ? this.parentAccessState.parents : [];
+  }
+
+  /** Whether `deadline` is when this host's Project or ancestor lease ends.
+   * The two are installed separately, so they can end at different times. */
+  isInheritedLeaseEnd(deadline: number) {
+    return (
+      this.projectAccess?.valid_until === deadline || this.parentAccess[0]?.valid_until === deadline
+    );
+  }
+
   enforcedMetadata(identity?: Partial<CompactIdentity> | null) {
     return pageHibernation.enforcedMetadata(this, identity);
   }
@@ -827,7 +926,11 @@ export class Page {
     return pageHibernation.projectAccessForCaller(this, identity);
   }
 
-  projectAccessFor(identity: object, metadata: Parameters<typeof resolveProjectAccess>[1]) {
+  parentAccessForCaller(identity?: object | null) {
+    return pageHibernation.parentAccessForCaller(this, identity);
+  }
+
+  projectAccessFor(identity: object, metadata: Parameters<typeof resolveInheritedAccess>[1]) {
     return pageHibernation.projectAccessFor(this, identity, metadata);
   }
 
@@ -2265,6 +2368,24 @@ export class Page {
     this.searchPush?.pump();
     this.commentInbox?.request();
     this.commentInbox?.pump();
+    // Notify active descendant sub-pages best-effort so open sockets drop or
+    // refresh inherited access immediately; the 60 s lease bounds missed pushes.
+    this.notifyDescendantsAccessChanged(metadata);
+  }
+
+  notifyDescendantsAccessChanged(metadata: PageHostRecord) {
+    if (!this.env.CATALOGS || !metadata.owner || !metadata.pageId) return;
+    const push = this.env.CATALOGS.getByName(metadata.owner)
+      .fetch(
+        new Request("https://pages.internal/internal/page/access-changed", {
+          method: "POST",
+          body: JSON.stringify({ page_id: metadata.pageId }),
+        }),
+      )
+      .then((response) => response.body?.cancel())
+      .catch(() => {});
+    if (typeof this.ctx.waitUntil === "function") this.ctx.waitUntil(push);
+    else void push;
   }
 
   /** The refusal for opening this Page's documents, or undefined. A record
@@ -2462,6 +2583,7 @@ export class Page {
       [
         "/api/sync",
         "/api/saved",
+        "/internal/page/policy",
         "/internal/project-access-changed",
         "/internal/search-sync",
       ].includes(new URL(request.url).pathname)

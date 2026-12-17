@@ -2791,7 +2791,13 @@ decide() runs three steps, in this order:
    has no tenants, so the verified email-domain lease stands in for
    organization membership. A tombstone subtracts from the item's own viewer,
    commenter and editor paths, so it beats a company grant at any role. A Page placed in a
-   Project has the `project` relation instead of `owner`.
+   Project has the `project` relation instead of `owner`. A sub-page also carries
+   the `parent` relation to its active ancestors (`parent->inherited_edit`,
+   `inherited_comment`, `inherited_read`), so grants on an ancestor flow downward
+   additively without conferring `share`, `trash`, `restore`, `purge`, `move_*`
+   or `create_items`. An ancestor's own `removed` tombstone blocks that
+   ancestor's link grants before they flow down, while a child's `removed`
+   tombstone never blocks ancestor or Project grants.
 2. **Lifecycle overlay.** A trashed item keeps `read`, `administer`, `restore`
    and `purge`, and only for principals who may restore it. A deleted or
    missing item grants nothing. The overlay runs after every relation, so no
@@ -4989,6 +4995,12 @@ request. Only a deleted record, or the owner Catalog's tombstone delivered to
 the Page, makes the absence permanent; the Page then answers like a missing
 Page. A tombstone answers only after its deleted record is durable. If that
 write or sync fails, the next tombstone repeats it.
+
+An OAuth credential without `pages:share` can't restore a Page into a shared
+Project or under a shared parent. The Catalog checks before it reserves or
+forwards anything, so a refusal leaves the Page in Trash. The destination can
+have been shared while the Page was there, and grants carry no time, so any
+shared destination refuses, even one shared before the Page was trashed.
 
 `restore_page` waits for the restored record to be durable, like an access
 increase, then returns the same ID, content, comments, and ACL. Grants and key

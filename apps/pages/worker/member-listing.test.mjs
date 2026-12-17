@@ -572,7 +572,10 @@ test("pending Project invitations bypass delegated rows so claim runs", async (t
   );
   const calls = countFetches(t, w);
   assert.equal((await w.call("member", "list_pages", { project_id })).status, 200);
-  assert.equal(calls.filter(([kind]) => kind === "page").length, 3);
+  assert.equal(
+    calls.filter(([kind, , path]) => kind === "page" && path === "/internal/catalog").length,
+    3,
+  );
 });
 
 test("failed policy lookup cannot reuse a previous member decision", async (t) => {
@@ -591,16 +594,21 @@ test("failed policy lookup cannot reuse a previous member decision", async (t) =
   assert.equal(response.status, 503);
 });
 
-test("parent direct grant without Project membership never lists private siblings, while combined grant still delegates", async (t) => {
-  const { w, parent, children } = await tree(t, 2);
+test("parent direct grant without Project membership lists inherited children but never the Project, while combined grant still delegates", async (t) => {
+  const { w, project_id, parent, children } = await tree(t, 2);
   await warm(w, { parent_id: parent });
   await setRole(w, { page_id: parent }, STRANGER, "viewer");
   await w.settle();
 
-  // Stranger only has a direct grant on parent: sees 0 children.
+  // Stranger has a direct grant on parent: inherits access to parent's children,
+  // but still cannot list the enclosing Project.
   const strangerList = await w.call("stranger", "list_pages", { parent_id: parent });
   assert.equal(strangerList.status, 200);
-  assert.deepEqual(strangerList.body.pages, []);
+  assert.deepEqual(
+    strangerList.body.pages.map((page) => page.page_id).sort(),
+    [...children].sort(),
+  );
+  assert.equal((await w.call("stranger", "list_pages", { project_id })).status, 404);
 
   // Member has Project membership AND parent now has a direct ACL: member still gets
   // delegated children because parent's `listing.member` still confirms Project membership.

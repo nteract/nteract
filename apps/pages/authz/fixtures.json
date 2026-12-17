@@ -642,6 +642,186 @@
         { "subject": "user:alice", "credential": "write", "capabilities": [] },
         { "subject": "user:bob", "credential": "write", "capabilities": [] }
       ]
+    },
+    {
+      "name": "sub-pages inherit direct, organization and multi-level ancestor grants without admin or create_items",
+      "modes": ["built-in", "external"],
+      "object": "page:grandchild",
+      "lifecycle": "active",
+      "revision": 0,
+      "relationships": [
+        "page:grandchild#owner@user:alice",
+        "page:grandchild#parent@page:parent",
+        "page:grandchild#viewer@user:frank",
+        "page:grandchild#removed@user:hana",
+        "page:parent#owner@user:alice",
+        "page:parent#parent@page:root",
+        "page:parent#commenter@user:dana",
+        "page:parent#viewer@organization:anaconda#member",
+        "page:root#owner@user:alice",
+        "page:root#editor@user:bob",
+        "page:root#editor@organization:acme#member",
+        "page:root#removed@user:gail",
+        "page:root#viewer@user:carol",
+        "organization:acme#member@user:gail",
+        "organization:acme#member@user:erin",
+        "organization:anaconda#member@user:hana"
+      ],
+      "principals": [
+        {
+          "subject": "user:alice",
+          "credential": "write",
+          "capabilities": [
+            "read",
+            "comment",
+            "edit",
+            "share",
+            "administer",
+            "trash",
+            "restore",
+            "purge",
+            "create_items",
+            "move_within",
+            "move_out"
+          ],
+          "basis": { "relation": "owner", "via": "direct" }
+        },
+        {
+          "subject": "user:bob",
+          "credential": "write",
+          "capabilities": ["read", "comment", "edit"],
+          "basis": { "relation": "editor", "via": "parent" }
+        },
+        {
+          "subject": "user:bob",
+          "credential": "read",
+          "capabilities": ["read"],
+          "basis": { "relation": "editor", "via": "parent" }
+        },
+        {
+          "subject": "user:dana",
+          "credential": "write",
+          "capabilities": ["read", "comment"],
+          "basis": { "relation": "commenter", "via": "parent" }
+        },
+        {
+          "subject": "user:carol",
+          "credential": "write",
+          "capabilities": ["read"],
+          "basis": { "relation": "viewer", "via": "parent" }
+        },
+        {
+          "subject": "user:erin",
+          "credential": "write",
+          "capabilities": ["read", "comment", "edit"],
+          "basis": { "relation": "editor", "via": "parent" },
+          "valid_until": 4600000
+        },
+        {
+          "subject": "user:gail",
+          "credential": "write",
+          "capabilities": []
+        },
+        {
+          "subject": "user:hana",
+          "credential": "write",
+          "capabilities": ["read"],
+          "basis": { "relation": "viewer", "via": "parent" },
+          "valid_until": 4600000
+        },
+        {
+          "subject": "user:frank",
+          "credential": "write",
+          "capabilities": ["read"],
+          "basis": { "relation": "viewer", "via": "direct" }
+        },
+        {
+          "subject": "user:mallory",
+          "credential": "write",
+          "capabilities": []
+        }
+      ]
+    },
+    {
+      "name": "sub-page inside a Project combines Project roles with direct parent grants",
+      "modes": ["built-in", "external"],
+      "object": "page:project_child",
+      "lifecycle": "active",
+      "revision": 0,
+      "relationships": [
+        "page:project_child#project@project:team",
+        "page:project_child#parent@page:project_parent",
+        "page:project_parent#project@project:team",
+        "page:project_parent#editor@user:carol",
+        "project:team#owner@user:alice",
+        "project:team#viewer@user:carol",
+        "project:team#editor@user:bob"
+      ],
+      "principals": [
+        {
+          "subject": "user:bob",
+          "credential": "write",
+          "capabilities": ["read", "comment", "edit", "create_items"],
+          "basis": { "relation": "editor", "via": "project" }
+        },
+        {
+          "subject": "user:carol",
+          "credential": "write",
+          "capabilities": ["read", "comment", "edit"],
+          "basis": { "relation": "editor", "via": "parent" }
+        },
+        {
+          "subject": "user:mallory",
+          "credential": "write",
+          "capabilities": []
+        }
+      ]
+    },
+    {
+      "name": "Trash on a sub-page withholds parent-inherited roles",
+      "modes": ["built-in", "external"],
+      "object": "page:trashed_child",
+      "lifecycle": "trashed",
+      "revision": 0,
+      "relationships": [
+        "page:trashed_child#owner@user:alice",
+        "page:trashed_child#parent@page:active_parent",
+        "page:active_parent#owner@user:alice",
+        "page:active_parent#editor@user:bob"
+      ],
+      "principals": [
+        {
+          "subject": "user:alice",
+          "credential": "write",
+          "capabilities": ["read", "administer", "restore", "purge"],
+          "basis": { "relation": "owner", "via": "direct" }
+        },
+        { "subject": "user:bob", "credential": "write", "capabilities": [] }
+      ]
+    },
+    {
+      "name": "an expired parent lease fails inherited access closed and leaves direct grants",
+      "modes": ["built-in", "external"],
+      "object": "page:stale_parent_lease",
+      "lifecycle": "active",
+      "revision": 0,
+      "ancestor_valid_until": 999999,
+      "relationships": [
+        "page:stale_parent_lease#owner@user:alice",
+        "page:stale_parent_lease#parent@page:shared_parent",
+        "page:stale_parent_lease#viewer@user:carol",
+        "page:shared_parent#owner@user:alice",
+        "page:shared_parent#editor@user:bob"
+      ],
+      "principals": [
+        { "subject": "user:bob", "credential": "write", "capabilities": [] },
+        {
+          "subject": "user:carol",
+          "credential": "write",
+          "capabilities": ["read"],
+          "basis": { "relation": "viewer", "via": "direct" }
+        }
+      ]
     }
   ]
 }

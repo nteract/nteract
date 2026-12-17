@@ -75,6 +75,7 @@ export type MovePageResponse = { status: number; body: Record<string, unknown> }
 export const MOVE_STATUS = Object.freeze({
   page_not_found: 404,
   not_page_owner: 403,
+  oauth_insufficient_scope: 403,
   project_content_protected: 409,
   page_trashed: 409,
   parent_unavailable: 409,
@@ -88,6 +89,7 @@ export const MOVE_STATUS = Object.freeze({
   lifecycle_unsettled: 409,
   nonce_conflict: 409,
   operation_pending: 409,
+  move_policy_unavailable: 503,
   move_unconfirmed: 503,
 });
 
@@ -291,7 +293,11 @@ function transition(
             state: { name: "writing", receipt: planned.receipt },
             effects: [effect("write"), effect("sync")],
           }
-        : refuse(planned.code, planned.message);
+        : refuse(
+            planned.code,
+            planned.message,
+            planned.code === "move_policy_unavailable" ? { retryable: true } : {},
+          );
     }
     case "writing": {
       const synced = event as MoveSyncedEvent;

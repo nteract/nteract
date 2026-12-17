@@ -59,7 +59,8 @@ browser E2E runs in `pages-browser-e2e.yml`.
 - Project members (viewer, commenter, editor) inherit access to every Page in
   the Project. The Project owner owns every Page in it, including Pages an
   editor adds. Only the owner shares, moves or trashes Project Pages. Direct
-  Page grants never reach a Page's Project, siblings or descendants.
+  and link Page grants inherit downward to active descendants (read, comment,
+  edit) and never reach a Page's Project or siblings.
 - Every stored fact has one normative home, and each table or key says so where
   it is created. Durable Objects and D1 are both durable, and neither is
   inherently the source of truth. Name which kind of state you are adding:

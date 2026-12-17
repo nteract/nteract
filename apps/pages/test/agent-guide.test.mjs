@@ -400,7 +400,7 @@ test("guide teaches project_id content addressing and document_id with no home c
     prose,
     /move_page, delete_page, restore_page and purge_page refuse it with project_content_protected/,
   );
-  assert.match(prose, /A direct Page grant applies only to that Page, never its descendants/);
+  assert.match(prose, /A Page grant applies to that Page and its active descendants/);
   // The quick start shows the project_id form of read_page as valid JSON.
   assert.ok(guide.includes('{"operation":"read_page","arguments":{"project_id":"<project_id'));
   // No home field, flag, URL, code or wording survives; only the user's home
@@ -434,7 +434,7 @@ test("guide distinguishes whole Project sharing from direct Page grants and edit
   );
   assert.match(
     prose,
-    /Without project_id, list_pages is not a complete inventory of inherited access/,
+    /Without project_id or parent_id, list_pages is not a complete inventory of inherited access/,
   );
   assert.match(prose, /removed members and internal signing generations are omitted/);
   assert.match(prose, /Invites contain id, email, role and expiresAt \(epoch milliseconds\)/);
@@ -443,7 +443,7 @@ test("guide distinguishes whole Project sharing from direct Page grants and edit
   assert.match(prose, /manage_access takes action: set_organization_access/);
   assert.match(prose, /list_projects shows the Project only after they open its url once/);
   assert.match(prose, /send them the link yourself/);
-  assert.match(prose, /up to 15 seconds after revocation/);
+  assert.match(prose, /up to 60 seconds if a push is missed/);
   assert.match(prose, /preserve the original nonce and payload rather than guessing success/);
   assert.doesNotMatch(
     prose,

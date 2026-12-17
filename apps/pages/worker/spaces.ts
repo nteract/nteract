@@ -6,8 +6,9 @@
  * (`document_id`, an ordinary Page document outside the Page tree). The Space
  * Durable Object is the authority for that record. Members inherit content
  * access to every Page; editors and the owner add Pages, and only the owner
- * manages sharing and moves or trashes Pages. Direct
- * Page grants remain independent and never propagate to descendants.
+ * manages sharing and moves or trashes Pages. Direct Page grants inherit
+ * downward to active descendants (additively with Project grants) and never
+ * reach a Page's Project or siblings.
  *
  * The owner's Catalog records where each Page is (catalog-location.ts), with
  * the nesting limit from model/location.ts. Page records carry no location.
