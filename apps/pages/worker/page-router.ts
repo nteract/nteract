@@ -953,13 +953,13 @@ export async function run(
       return response;
     }
     if (url.pathname === "/internal/access") {
+      requireSharing(identity);
       const args = prepared?.args ?? (await pageArguments(request));
       if (
         identity.principal !== loadedPageValue(host.metadata, "metadata").owner &&
         identity.credentialKind === "oauth"
       )
         throw new HttpError(403, "Only the Page owner can manage sharing");
-      requireSharing(identity);
       if (args.read)
         return json(
           await sharingProjection(loadedPageValue(host.metadata, "metadata"), identity, host.env),

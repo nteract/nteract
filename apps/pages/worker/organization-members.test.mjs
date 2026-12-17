@@ -1139,7 +1139,7 @@ test("exact email lookup forwards email to Kilo, filters out self, rejects malfo
   const env = kiloEnv(t);
   resetMembershipCache();
   const now = Date.now();
-  const owner = kiloIdentity("user:kilo:owner-person", now);
+  const owner = { ...kiloIdentity("user:kilo:owner-person", now), credentialKind: "oidc" };
   await recordOrganizationMemberships(env, owner.principal, [acme], now, PROOF, [MEMBER_SEARCH]);
 
   const originalFetch = globalThis.fetch;
