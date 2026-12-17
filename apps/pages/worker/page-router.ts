@@ -52,7 +52,15 @@ import { mermaidSyntaxWarnings } from "../model/mermaid-warning.ts";
 import { pagePreview } from "../model/page-preview.ts";
 import { pageCard } from "../model/page-card.ts";
 import { currentSnapshots, saveViewSnapshot } from "./view-snapshots.ts";
-import { authenticate, requireWrite, HttpError, errorResponse, logFailure, json } from "./auth.ts";
+import {
+  authenticate,
+  requireSharing,
+  requireWrite,
+  HttpError,
+  errorResponse,
+  logFailure,
+  json,
+} from "./auth.ts";
 import { incompleteHistory } from "./history-admission.ts";
 import { revisionClock } from "./operation-journal.ts";
 import { headsFor, revisionPlan } from "./revisions.ts";
@@ -964,6 +972,7 @@ export async function run(
       return response;
     }
     if (url.pathname === "/internal/access") {
+      requireSharing(identity);
       const args = prepared?.args ?? (await pageArguments(request));
       if (
         identity.principal !== loadedPageValue(host.metadata, "metadata").owner &&

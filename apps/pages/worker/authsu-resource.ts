@@ -89,6 +89,14 @@ export const AUTHSU_APP_SCOPES: readonly string[] = Object.freeze([
   AUTHSU_PAGES_SHARE_SCOPE,
 ]);
 
+/** The scopes the resource metadata advertises. A client that asks for every
+ * advertised scope must not ask for sharing, so `pages:share` is accepted from
+ * a token but not advertised. */
+export const ADVERTISED_SCOPES: readonly string[] = Object.freeze([
+  AUTHSU_PAGES_READ_SCOPE,
+  AUTHSU_PAGES_WRITE_SCOPE,
+]);
+
 /** What a token may do, from the scopes it carries: `{ canRead, canWrite,
  * canShare }`. Write does not imply read, as for a Pages OAuth grant: a token
  * with only `pages:write` reads nothing. */

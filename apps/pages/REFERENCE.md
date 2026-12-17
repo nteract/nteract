@@ -1382,6 +1382,16 @@ S256, resource validation, sign-in, and consent
   The consent screen identifies the client by its `client_id` host, shows the
   return host, and quotes the document's name as a claim. Token and revocation endpoints never fetch; dynamic registration is
   disabled.
+- **Sharing is the person's choice:** no OAuth metadata advertises
+  `pages:share`. The consent screen offers it to any client that may write, as a
+  separate box that starts unchecked even if the client asked for sharing. The granted scope is what
+  the client requested, with `pages:share` only if the box was checked, so it
+  can be wider or narrower than the request; the token response's `scope` says
+  which. A client that requested only `pages:read` gets no box; one that
+  requested `pages:read pages:share` can be allowed to see access, not change
+  it. Grants that already hold `pages:share` keep it until they expire or the
+  person disconnects them in Connected agents. On an authsu deployment the
+  choice is on authsu's own consent screen.
 - **Tokens, replay & scope limits:** authorization codes are single-use; access
   tokens last 10 minutes; rotating refresh tokens are bounded by an absolute
   30-day grant. Replaying a correctly bound code revokes its family. Refresh
@@ -3949,14 +3959,24 @@ against the current admission validators and follow the documentation links.
 - Every other request is legacy: `initialize` negotiates a revision from
   2024-10-07 to 2025-11-25, and responses are single JSON bodies.
 
+`tools/list` includes `get_access` and `manage_access` only for an OAuth token
+that holds `pages:share` or a browser session. Every other credential, and a request without one,
+gets the list without them. Omitting them is not authorization: the host checks
+each call. An OAuth token without the scope gets `oauth_insufficient_scope` with
+a `pages:share` challenge, and the message names the browser's Share button. An
+API key or a Kilo token has nowhere to record a person's choice to allow sharing,
+so its sharing calls get `sharing_not_allowed`. (A Kilo token can't reach
+`/api/access` at all.) Only a browser session, or an OAuth grant with `pages:share`,
+can share (`maySharePages` in `worker/auth.ts`).
+
 A single `tools/list` or `ping` message needs no credential: tool definitions are
 static and carry no account data. `initialize`, `server/discover`, `tools/call`
 and every other method return the OAuth challenge without one, so MCP clients
 start sign-in from their first such request. A presented credential that fails
 still gets the challenge.
 
-Other endpoints include `/api/access` for sharing, `/api/connect` for native
-admission details, `/api/sync` for binary WebSockets, `/api/saved` for durable
+Other endpoints include `/api/access` for sharing from a browser session,
+`/api/connect` for native admission details, `/api/sync` for binary WebSockets, `/api/saved` for durable
 receipts, and the browser routes `/p/<page_id>/meta.json` and `card.json`
 and `/project/<project_id>/meta.json` and `card.json`
 ([Link previews](#link-previews)). OAuth metadata is public at
@@ -5054,7 +5074,7 @@ anything runs. Projects created before the rename keep their `sp_<uuid>` IDs,
 and `/s/<id>` links open `/project/<id>`. See
 [DEPLOYMENT.md](DEPLOYMENT.md#projects-and-their-storage-identity).
 
-The owner shares a Project with `manage_access` (`project_id`; internal host operation `manage_project_access`). Members inherit access
+The owner shares a Project in the browser, or through an agent they granted `pages:share` with `manage_access` (`project_id`; internal host operation `manage_project_access`). Members inherit access
 to every Page in it by role:
 
 | Role | Pages in the Project | Add Pages | Share, move, Trash |

@@ -14,7 +14,7 @@ import {
 } from "./oauth-store.ts";
 import { browserSessionOptions } from "./browser-account.ts";
 import { authsuLegacyGrantsEnabled } from "./authsu-config.ts";
-import { AUTHSU_APP_SCOPES, authsuResource } from "./authsu-resource.ts";
+import { ADVERTISED_SCOPES, authsuResource } from "./authsu-resource.ts";
 import { logAuthEvent } from "./auth-events.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { forgetServerAppSession } from "./session-memo.ts";
@@ -170,7 +170,8 @@ const publicOrigin = (env: PagesEnv) =>
  * names. The MCP resource is `<origin>/mcp`, which `mcp` selects: RFC 9728
  * clients check `resource` against the URL they connect to, so the document
  * for `/mcp` must name it. Elsewhere Pages is its own authorization server,
- * and its resource is `/mcp` on both paths. */
+ * and its resource is `/mcp` on both paths. Neither document advertises
+ * `pages:share`: a person grants it (sharingChoice). */
 export function oauthProtectedResourceMetadata(
   env: PagesEnv,
   { mcp = false }: { mcp?: boolean } = {},
@@ -181,7 +182,7 @@ export function oauthProtectedResourceMetadata(
     return {
       resource: mcp ? authsu.mcpResource : authsu.resource,
       authorization_servers: [authsu.issuer],
-      scopes_supported: [...AUTHSU_APP_SCOPES],
+      scopes_supported: [...ADVERTISED_SCOPES],
       bearer_methods_supported: ["header"],
       resource_name: "Pages",
       resource_documentation: origin + "/connect",
@@ -189,7 +190,7 @@ export function oauthProtectedResourceMetadata(
   return {
     resource: origin + "/mcp",
     authorization_servers: [origin],
-    scopes_supported: [READ, WRITE, SHARE],
+    scopes_supported: [...ADVERTISED_SCOPES],
     bearer_methods_supported: ["header"],
     resource_name: "Pages",
     resource_documentation: origin + "/connect",
@@ -209,7 +210,7 @@ export function oauthAuthorizationServerMetadata(env: PagesEnv) {
     token_endpoint_auth_methods_supported: ["none"],
     revocation_endpoint_auth_methods_supported: ["none"],
     code_challenge_methods_supported: ["S256"],
-    scopes_supported: [READ, WRITE, SHARE, OFFLINE],
+    scopes_supported: [...ADVERTISED_SCOPES, OFFLINE],
     authorization_response_iss_parameter_supported: true,
     client_id_metadata_document_supported: metadataEgressConfigured(env),
     service_documentation: origin + "/connect",
@@ -346,6 +347,39 @@ function scopeFor(value: string | undefined): string {
     );
   if (requested.has(WRITE)) requested.add(READ);
   return [READ, WRITE, SHARE, OFFLINE].filter((scope) => requested.has(scope)).join(" ");
+}
+
+/**
+ * The consent screen's sharing choice for a requested scope, or null when the
+ * request can't use one. A person decides sharing, so the box starts unchecked
+ * whether or not the client asked for `pages:share`, and it is offered to any
+ * client that may write. A read-only client sees it only if it asked, and then
+ * can read who has access but change nothing.
+ */
+function sharingChoice(scope: string): { label: string; note: string } | null {
+  const scopes = new Set(scope.split(" "));
+  if (scopes.has(WRITE))
+    return {
+      label: "Also let this agent manage sharing",
+      note: "It could add or remove people and change who can open your Pages and Projects. Adding someone to a Project gives them access to every Page in it. Leave this off to keep sharing to yourself, with the Share button.",
+    };
+  if (scopes.has(SHARE))
+    return {
+      label: "Also let this agent see sharing",
+      note: "It could read who has access to your Pages and Projects, but not change it.",
+    };
+  return null;
+}
+
+/** The scope a person approved: what the client asked for, with `pages:share`
+ * only if they checked the sharing box. */
+function approvedScope(requested: string, allowSharing: boolean): string {
+  if (allowSharing && !sharingChoice(requested))
+    throw new OAuthError("invalid_request", "Start the connection again from your client.");
+  const scopes = new Set(requested.split(" "));
+  if (allowSharing) scopes.add(SHARE);
+  else scopes.delete(SHARE);
+  return [READ, WRITE, SHARE, OFFLINE].filter((scope) => scopes.has(scope)).join(" ");
 }
 
 function authorizationRequest(
@@ -580,24 +614,31 @@ async function authorize(
     });
     const scopes = new Set(resolvedAuth.request.scope.split(" "));
     const permissions = ["Read the Pages your account can access."];
-    if (scopes.has(SHARE))
-      permissions.push(
-        "Manage sharing for your Pages and Projects. Adding someone to a Project gives them access to every Page in it.",
-      );
     if (scopes.has(WRITE))
       permissions.push("Create Pages, edit or comment where allowed, and delete Pages you own.");
     permissions.push("Stay connected for up to 30 days. Disconnect anytime from Connected agents.");
+    const sharing = sharingChoice(resolvedAuth.request.scope);
+    const sharingField = sharing
+      ? `<p><label><input type="checkbox" name="allow_sharing" value="yes" autocomplete="off" aria-describedby="sharing-note"> ${escape(sharing.label)}</label></p><p id="sharing-note">${escape(sharing.note)}</p>`
+      : "";
     return html(
       `Connect ${resolvedAuth.client.name} to Pages`,
-      `${consentParties(resolvedAuth.client, resolvedAuth.request.redirectUri, origin)}<p>Signed in as <strong>${escape(current.session.displayName || "your Pages account")}</strong>.</p><ul>${permissions.map((permission) => `<li>${escape(permission)}</li>`).join("")}</ul><form method="post" action="/oauth/authorize"><input type="hidden" name="consent_id" value="${escape(consent.consentId)}"><input type="hidden" name="csrf_token" value="${escape(consent.csrfToken)}"><button class="primary setup-action" name="decision" value="approve" type="submit">Allow access</button> <button name="decision" value="cancel" type="submit">Cancel</button></form>`,
+      `${consentParties(resolvedAuth.client, resolvedAuth.request.redirectUri, origin)}<p>Signed in as <strong>${escape(current.session.displayName || "your Pages account")}</strong>.</p><ul>${permissions.map((permission) => `<li>${escape(permission)}</li>`).join("")}</ul><form method="post" action="/oauth/authorize"><input type="hidden" name="consent_id" value="${escape(consent.consentId)}"><input type="hidden" name="csrf_token" value="${escape(consent.csrfToken)}">${sharingField}<button class="primary setup-action" name="decision" value="approve" type="submit">Allow access</button> <button name="decision" value="cancel" type="submit">Cancel</button></form>`,
     );
   }
   const params = await form(request);
-  if ([...params.keys()].some((key) => !["consent_id", "csrf_token", "decision"].includes(key)))
+  if (
+    [...params.keys()].some(
+      (key) => !["consent_id", "csrf_token", "decision", "allow_sharing"].includes(key),
+    )
+  )
     throw new OAuthError("invalid_request", "Start the connection again from your client.");
   const decision = single(params, "decision");
   if (!["approve", "cancel"].includes(decision))
     throw new OAuthError("invalid_request", "Choose Allow access or Cancel.");
+  const sharing = single(params, "allow_sharing", { required: false, max: 8 });
+  if (sharing !== undefined && sharing !== "yes")
+    throw new OAuthError("invalid_request", "Start the connection again from your client.");
   const saved = await consumeConsent(env, {
     ...binding,
     consentId: single(params, "consent_id", { max: 256 }),
@@ -621,13 +662,15 @@ async function authorize(
     return authorizationResponse(request, saved, origin, { error: "access_denied" });
   }
 
+  const scope = approvedScope(saved.scope, sharing === "yes");
+  const granted = { ...audit, scope };
   let code: string;
   try {
     // The approving session must still exist when the code is written: a
     // sign-out everywhere after the session check above leaves no code.
     ({ code } = await issueAuthorizationCode(
       env,
-      { ...saved, identity: consentIdentity(current.session) },
+      { ...saved, scope, identity: consentIdentity(current.session) },
       { sessionId: current.row.id },
     ));
   } catch (error) {
@@ -635,8 +678,8 @@ async function authorize(
       throw new OAuthError("access_denied", "Your sign-in ended. Sign in and start again.", 403);
     throw error;
   }
-  await logAuthEvent({ action: "oauth.consent_granted", ...audit });
-  await logAuthEvent({ action: "oauth.code_issued", ...audit });
+  await logAuthEvent({ action: "oauth.consent_granted", ...granted });
+  await logAuthEvent({ action: "oauth.code_issued", ...granted });
   return authorizationResponse(request, saved, origin, { code });
 }
 

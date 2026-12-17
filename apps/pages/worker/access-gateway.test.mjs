@@ -2,31 +2,81 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SERVER_SESSION_COOKIE } from "@nteract/session";
 import worker from "./index.ts";
-import { gatewayFixture, privateOrigin, publicOrigin } from "./gateway-fixture.mjs";
+import { gatewayFixture, pageId, privateOrigin, publicOrigin } from "./gateway-fixture.mjs";
 
-for (const credential of ["cookie", "bearer"]) {
-  test(`proxied sharing GET without Origin reauthenticates the ${credential} on the Page`, async (t) => {
-    const fixture = await gatewayFixture(t);
-    const response = await worker.fetch(
-      fixture.request({
-        headers: {
-          [credential === "cookie" ? "cookie" : "authorization"]: fixture[credential],
-          "x-forwarded-host": "attacker.invalid",
-          "x-forwarded-proto": "http",
-        },
-      }),
-      fixture.env,
+test("proxied sharing GET without Origin reauthenticates the cookie on the Page", async (t) => {
+  const fixture = await gatewayFixture(t);
+  const response = await worker.fetch(
+    fixture.request({
+      headers: {
+        cookie: fixture.cookie,
+        "x-forwarded-host": "attacker.invalid",
+        "x-forwarded-proto": "http",
+      },
+    }),
+    fixture.env,
+  );
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal((await response.json()).access.role, "owner");
+  assert.equal(fixture.forwarded.length, 1);
+  const internal = fixture.forwarded[0];
+  assert.equal(internal.method, "POST");
+  assert.equal(new URL(internal.url).origin, privateOrigin);
+  assert.equal(internal.headers.get("origin"), publicOrigin);
+  assert.deepEqual(await internal.json(), { read: true });
+});
+
+test("the owner's API key can neither read nor change sharing on any route", async (t) => {
+  const fixture = await gatewayFixture(t);
+  const headers = { authorization: fixture.bearer, "content-type": "application/json" };
+  const change = {
+    action: "set_role",
+    principal: "user:anaconda-fixture:member-user",
+    role: "editor",
+    expected_revision: 0,
+    nonce: "api-key-share",
+  };
+  const tool = (operation, args) =>
+    new Request(`${privateOrigin}/api/tools`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ operation, arguments: args }),
+    });
+  const requests = [
+    fixture.request({ headers }),
+    fixture.request({ method: "POST", headers, body: change }),
+    tool("get_page_access", { page_id: pageId }),
+    tool("manage_page_access", { page_id: pageId, ...change }),
+    tool("get_project_access", { project_id: `prj_${pageId}` }),
+    tool("manage_project_access", { project_id: `prj_${pageId}`, ...change }),
+  ];
+  const assertRefused = async (response, what) => {
+    assert.equal(response.status, 403, what);
+    const body = await response.json();
+    assert.equal(body.code, "sharing_not_allowed", what);
+    assert.match(body.error, /Share button in the browser/, what);
+  };
+  for (const request of requests)
+    await assertRefused(await worker.fetch(request, fixture.env), request.url);
+  // /api/access leaves the check to the Page; the gateway stops the rest.
+  assert.deepEqual(
+    fixture.forwarded.map((request) => new URL(request.url).pathname),
+    ["/internal/access", "/internal/access"],
+  );
+  // The Page refuses a direct call too.
+  for (const body of [{ read: true }, change])
+    await assertRefused(
+      await fixture.page.fetch(
+        new Request(`${privateOrigin}/internal/access`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        }),
+      ),
+      "/internal/access",
     );
-    assert.equal(response.status, 200, await response.clone().text());
-    assert.equal((await response.json()).access.role, "owner");
-    assert.equal(fixture.forwarded.length, 1);
-    const internal = fixture.forwarded[0];
-    assert.equal(internal.method, "POST");
-    assert.equal(new URL(internal.url).origin, privateOrigin);
-    assert.equal(internal.headers.get("origin"), publicOrigin);
-    assert.deepEqual(await internal.json(), { read: true });
-  });
-}
+  assert.equal(fixture.page.metadata.acl, undefined);
+});
 
 test("the sharing gateway rejects untrusted original requests before adding internal origin evidence", async (t) => {
   const fixture = await gatewayFixture(t);

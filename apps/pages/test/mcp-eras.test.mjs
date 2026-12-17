@@ -160,7 +160,7 @@ test("server/discover advertises versions, capabilities, identity and instructio
       capabilities: { tools: {}, resources: {} },
       instructions: await legacyInstructions(),
       ttlMs: 60_000,
-      cacheScope: "public",
+      cacheScope: "private",
       _meta: { "io.modelcontextprotocol/serverInfo": serverInfo },
     },
   });
@@ -173,7 +173,7 @@ test("2026-07-28 tools/list returns the same catalog with cache hints and server
   assert.deepEqual(body.result.tools, JSON.parse(JSON.stringify(listedTools(env))));
   assert.equal(body.result.resultType, "complete");
   assert.equal(body.result.ttlMs, 60_000);
-  assert.equal(body.result.cacheScope, "public");
+  assert.equal(body.result.cacheScope, "private");
   assert.deepEqual(body.result._meta, {
     "io.modelcontextprotocol/serverInfo": compactServerInfo,
   });

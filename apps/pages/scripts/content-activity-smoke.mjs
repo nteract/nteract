@@ -30,6 +30,7 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import {
   createMcpClient,
+  createSharer,
   createStepLogger,
   launchSmokeBrowser,
   signIn as signInLocal,
@@ -234,7 +235,8 @@ async function waitingThread(pageId, alice, { passage, body, reply }) {
     nonce: crypto.randomUUID(),
     operations: [{ op: "insert_markdown", markdown: `${FILLER}\n\n${passage}` }],
   });
-  await mcp("manage_access", {
+  share ??= createSharer(browser, origin);
+  await share("manage_page_access", {
     page_id: pageId,
     action: "set_role",
     principal: alice,
@@ -468,7 +470,7 @@ async function checkCommentQueue(pageId) {
   complete("a queue read after its cursor returns only the new thread");
 }
 
-let browser, tab;
+let browser, tab, share;
 try {
   const agentTitle = `Agent edits ${Date.now()}`;
   const agentPage = await create(agentTitle);

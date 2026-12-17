@@ -417,6 +417,9 @@ test("guide distinguishes whole Project sharing from direct Page grants and edit
     /Both access tools \(get_access, manage_access\) require separately approved pages:share for OAuth/,
   );
   assert.match(prose, /Editing consent alone never authorizes sharing/);
+  assert.match(prose, /only when the person granted this connection pages:share/);
+  assert.match(prose, /An API key or a Kilo token can't share: its calls get sharing_not_allowed/);
+  assert.match(prose, /ask them to use its Share button/);
   assert.match(
     prose,
     /Project membership covers the Project's content and its Pages at every depth/,
@@ -635,7 +638,7 @@ test("the authsu guide sends a client to authsu through this resource's metadata
     prose,
     /resource_metadata names https:\/\/pages\.example\/\.well-known\/oauth-protected-resource\/mcp/,
   );
-  assert.match(prose, /scopes, pages:read, pages:write and pages:share/);
+  assert.match(prose, /scopes, pages:read and pages:write, and/);
   assert.match(prose, new RegExp(`The client's token is for the resource ${origin}/mcp`));
   assert.match(guide, /"clientId": "https:\/\/kilo\.ai\/docs\/oauth\/kilo\/client\.json"/);
   assert.match(guide, /"scope": "pages:read pages:write"/);

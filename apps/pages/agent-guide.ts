@@ -359,13 +359,21 @@ ${DOCUMENTS_AND_PERMISSIONS}
 `;
 }
 
+/** Who decides sharing, for the sharing guide of every sign-in provider. */
+const SHARING_IS_A_PERSONS_CHOICE = `Sharing is the person's decision. tools/list includes both tools only when the
+person granted this connection pages:share. An API key or a Kilo token can't
+share: its calls get sharing_not_allowed. If the tools are missing, give the
+person the Page or Project url and ask them to use its Share button. Ask for a
+sharing grant only when the person wants you to manage sharing for them.`;
+
 function errorsGuide({ origin, part }: GuideContext) {
   return `# ${PRODUCT_NAME}: Error codes
 
 A refusal's \`code\` is stable; its message is not. JSON puts \`code\` beside \`error\`; MCP puts it in the result with \`result.isError: true\` (check \`isError\` even when HTTP succeeds). Branch on code, not on the error message:
 
 ${part.authErrorItems}
-- oauth_invalid_token (401), oauth_insufficient_scope (403): grant gone or lacks \`pages:read\`/\`pages:write\`/\`pages:share\`. Reconnect (and approve \`pages:share\` separately for sharing).
+- oauth_invalid_token (401), oauth_insufficient_scope (403): grant gone or lacks \`pages:read\`/\`pages:write\`/\`pages:share\`. Reconnect. For sharing, ask the person to use the Share button, or to reconnect and allow sharing.
+- sharing_not_allowed (403): an API key or Kilo token can't share. Ask the person to use the Share button.
 - tool_renamed, argument_renamed: retired name; error names the current one.
 - unknown_tool (MCP), unknown_operation, invalid_arguments: unknown tool/op, invalid JSON/args, or both \`page_id\` and \`project_id\` passed.
 - invalid_page_id, page_not_found: invalid UUID or no accessible Page (\`project_not_found\` when \`project_id\` is inaccessible).
@@ -548,8 +556,8 @@ Official configuration: https://kilo.ai/docs/automate/mcp/using-in-cli`;
 
 function customHarnessCimdSection(origin: string, authsuOAuth: boolean) {
   const scopes = authsuOAuth
-    ? "pages:read pages:write (add pages:share separately for sharing tools)"
-    : "pages:read pages:write offline_access (add pages:share separately for sharing tools)";
+    ? "pages:read pages:write (add pages:share only when the person asks for sharing tools)"
+    : "pages:read pages:write offline_access (leave out pages:share; the person can add it on the consent screen)";
   const lifecycle = authsuOAuth
     ? "Access tokens last 15 minutes, refresh tokens rotate and work once (serialize refreshes), and grants lapse after 30 days without use."
     : `Access tokens last 10 minutes, refresh tokens rotate with a ${OAUTH_REFRESH_REUSE_SECONDS}-second reuse window (later reuse revokes the grant), and grants expire 30 days after authorization.`;
@@ -607,8 +615,8 @@ ${part.authenticationSection}
 
 ${clientDiscovery ? "" : "Client metadata discovery is disabled on this server. Use a configured client such as the Kilo recipe, or ask the operator to enable discovery before using a metadata-based recipe.\n\n"}- Server URL: ${origin}/mcp
 - Authentication: ${clientDiscovery ? "OAuth with discovery / client metadata (CIMD)" : "OAuth (configured clients)"}
-- Permissions: pages:read; add pages:write for editing. Sharing tools require
-  separate pages:share consent; existing editing grants do not gain it. Each Page's current
+- Permissions: pages:read; add pages:write for editing. Sharing is
+  off unless the person separately grants pages:share; existing editing grants do not gain it. Each Page's current
   sharing permissions still apply. The consent screen also explains that the
   connection can remain active for up to 30 days.
 
@@ -787,8 +795,8 @@ required), add a custom MCP server:
 
 - Server URL: ${origin}/mcp
 - Authentication: ${clientDiscovery ? "OAuth with discovery / client metadata (CIMD); leave client ID and secret blank" : "OAuth (configured client); enter client ID pages-chatgpt and leave client secret blank"}
-- Permissions: pages:read; add pages:write for editing. Sharing tools require
-  separate pages:share consent; existing editing grants do not gain it. Each Page's current
+- Permissions: pages:read; add pages:write for editing. Sharing is
+  off unless the person separately grants pages:share; existing editing grants do not gain it. Each Page's current
   sharing permissions still apply. The consent screen also explains that the
   connection can remain active for up to 30 days.
 
@@ -1917,15 +1925,16 @@ If the grant was revoked or expired, run kilo mcp auth pages again.`,
     sharingScopeParagraph: `Both access tools (get_access, manage_access) require separately approved pages:share for OAuth;
 mutations also require pages:write, and all require pages:read. Only the owner
 can manage access. Editing consent alone never authorizes sharing. An OAuth
-scope refusal requires fresh consent, not a different account or a guessed key.`,
-    accessEndpointParagraph: `GET ${origin}/api/access?page=<page_id> returns your effective access; owners also
+scope refusal requires fresh consent, not a different account or a guessed key.
+${SHARING_IS_A_PERSONS_CHOICE}`,
+    accessEndpointParagraph: `get_access with page_id returns your effective access; owners also
 receive members, pending invitations, domainOptions, and domainView.
 domainOptions lists only company domains your own credential proves with a fresh
 verified email; it is empty otherwise. domainProof maps each company domain to
 verified, expired (sign in again with the same account), or missing.
 domainViewOwnerVerified: false means the
 Page is still shared with that company but you cannot currently prove it; you can
-set Restricted. Owners may POST to the same endpoint with
+set Restricted. Owners call manage_access with page_id (or project_id),
 an action, expected_revision from access.revision, and a new nonce.
 Actions are invite (email, role: viewer, commenter or editor), set_role (principal,
 role: viewer, commenter, editor or none to remove), revoke_invite (invite_id), and
@@ -2298,7 +2307,7 @@ deployment's MCP endpoint, ${origin}/mcp. Do not copy browser cookies.`,
     oauthDiscoveryParagraph: `Discovery starts at ${origin}/mcp. An unauthenticated request is answered 401 with a
 WWW-Authenticate header whose resource_metadata names
 ${origin}/.well-known/oauth-protected-resource/mcp. That document names the
-authorization server and the scopes, pages:read, pages:write and pages:share, and
+authorization server and the scopes, pages:read and pages:write, and
 the client takes the rest from the authorization server's own metadata. An MCP
 client that supports OAuth does all of this by itself. The client's token is for
 the resource ${origin}/mcp (or ${origin} for REST clients); send it as
@@ -2487,7 +2496,8 @@ If the grant was revoked or expired, run kilo mcp auth pages again.`,
 mutations also require pages:write, and all require pages:read. Only the owner
 can manage access. Editing consent alone never authorizes sharing. An OAuth
 scope refusal requires fresh consent, not a different account or a guessed
-credential.`,
+credential.
+${SHARING_IS_A_PERSONS_CHOICE}`,
     accessEndpointParagraph,
     fileImportParagraph: `A file import requires pages:read and pages:write plus current Page edit
 access. It does not insert content. It copies the file into private Page storage and returns asset_id,
@@ -2603,7 +2613,7 @@ entries for other deployments may still read it.`,
     authenticationSection: `Browser: ${origin}/ — choose Sign in, or open ${origin}/api/auth/login.
 Agents connect over MCP by OAuth, with the same ${account} account as browser sign-in.
 This deployment has no API keys. The OAuth scopes are pages:read, pages:write
-and, approved separately, pages:share. A browser sign-in cookie and an OAuth
+and, only when the person chooses it, pages:share. A browser sign-in cookie and an OAuth
 access token are separate credentials.
 
 ### Configure the client
