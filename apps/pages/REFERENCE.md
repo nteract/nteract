@@ -220,8 +220,8 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     `content_error: "rich_text_unavailable"` rather than failing the Page.
     Limits: 16,000 text characters (block markers excluded) and 64 KiB of stored
     spans.
-- **Text color and highlight** share one toolbar menu, under More formatting
-  on touch screens. Each can be set or cleared independently on a selection or
+- **Text color and highlight** share one toolbar menu. On touch screens it's under
+  More formatting, and on the bar itself while text is selected. Each can be set or cleared independently on a selection or
   at the caret, including in table cells. Both sync like bold. Six theme-aware text
   colors each have a lighter variant in the row below. For example, `format_match`
   with `"add":{"color":"green","variant":"light"}` on `+4%` projects as

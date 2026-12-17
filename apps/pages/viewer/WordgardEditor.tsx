@@ -302,6 +302,7 @@ export type WordgardEditorProps = {
     fromPicker?: boolean,
   ) => void;
   onRevealComment?: (thread: string, source: string) => void;
+  onGoTo?: () => void;
   onActivate?: () => void;
   onSelection?: (selected: unknown) => void;
 };
@@ -2099,6 +2100,13 @@ export function WordgardEditor(props: WordgardEditorProps) {
           onStyle={(value) => ownsBar() && run(value === "code" ? "code-block" : value)}
           onImage={() => ownsBar() && chooseImage()}
           onComment={() => ownsBar() && commentHere()}
+          onGoTo={() => {
+            if (!ownsBar()) return;
+            // Blur first: the keyboard closes, the header returns, and closing
+            // the sheet doesn't put focus, and the keyboard, back over it.
+            (document.activeElement as HTMLElement | null)?.blur();
+            latest.current.onGoTo?.();
+          }}
           onFocusChange={setBarFocus}
         />
       )}

@@ -603,7 +603,7 @@ try {
     const rect = paragraph.getBoundingClientRect();
     return { x: rect.left + 24, y: rect.top + 12, height: innerHeight };
   });
-  // The bar is 53px tall, so this line sits where it is about to appear.
+  // The bar is 45px tall, so this line sits where it is about to appear.
   assert.ok(lowLine.y > lowLine.height - 45 && lowLine.y < lowLine.height, JSON.stringify(lowLine));
   await phone.touchscreen.tap(lowLine.x, lowLine.y);
   await expect(phone.locator(".mobile-bar")).toBeVisible();
@@ -616,9 +616,9 @@ try {
     await phone.setViewportSize({ width, height: 667 });
     const right = await phone
       .locator(".mobile-bar")
-      .getByRole("button", { name: "More formatting" })
+      .getByRole("button", { name: /^Comment/ })
       .evaluate((button) => button.getBoundingClientRect().right);
-    assert.ok(right <= width, `More ends at ${right}px on a ${width}px screen`);
+    assert.ok(right <= width, `Comment ends at ${right}px on a ${width}px screen`);
   }
   await phone.setViewportSize({ width: 390, height: 844 });
 
@@ -630,6 +630,39 @@ try {
   assert.ok(behind.caret > behind.bar, `the bar covers the caret: ${JSON.stringify(behind)}`);
   await phone.keyboard.insertText("!");
   await clearOfBar();
+
+  // Go to leaves the editor, so the keyboard closes, and opens without raising
+  // it again. Comments, Share and ⋯ open from there.
+  const goTo = phone.getByRole("dialog", { name: "Go to" });
+  const openGoTo = async () => {
+    await phone.locator("wg-content p", { hasText: "Context paragraph 3." }).tap();
+    await phone.locator(".mobile-bar").getByRole("button", { name: "Go to" }).tap();
+    await expect(goTo).toBeVisible();
+  };
+  await openGoTo();
+  await expect(phone.locator(".mobile-bar")).toHaveCount(0);
+  assert.equal(
+    await phone.evaluate(() => document.activeElement?.matches("input, [contenteditable]")),
+    false,
+    "nothing that raises a keyboard has focus",
+  );
+  await phone.screenshot({ path: output + "/phone-go-to.png" });
+  report.screenshots.push("phone-go-to.png");
+  await goTo.getByRole("button", { name: /^Comments/ }).tap();
+  await expect(goTo).toHaveCount(0);
+  await expect(phone.locator("#page-comments")).toBeVisible();
+  await phone
+    .locator("#page-comments")
+    .getByRole("button", { name: /^Close/ })
+    .tap();
+  await openGoTo();
+  await goTo.getByRole("button", { name: "Share" }).tap();
+  await expect(phone.locator(".share-overview")).toBeVisible();
+  await phone.keyboard.press("Escape");
+  await openGoTo();
+  await goTo.getByRole("button", { name: "More page actions" }).tap();
+  await expect(phone.getByRole("menu", { name: "More page actions" })).toBeVisible();
+  await phone.keyboard.press("Escape");
 
   // Editing: typing on a line the header covers scrolls the Page so the
   // caret clears the header (Wordgard coveredMargins).

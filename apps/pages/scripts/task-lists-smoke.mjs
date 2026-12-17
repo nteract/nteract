@@ -319,7 +319,7 @@ try {
     style.removeProperty("--safe-area-bottom");
     return heights;
   });
-  assert.equal(heights.closed, heights.keyboard + 30, JSON.stringify(heights));
+  assert.equal(heights.closed, heights.keyboard + 34, JSON.stringify(heights));
   assert.equal(heights.panned, heights.keyboard, JSON.stringify(heights));
   await prose
     .locator("p")
@@ -352,10 +352,13 @@ try {
   await expect(prose.locator('mark[data-highlight="yellow"]')).toHaveCount(1);
   await mobile.screenshot({ path: output + "/mobile-bar.png" });
 
-  // With a tall keyboard the ⋯ menu stays below the header and scrolls.
-  // Emulation has no software keyboard, so set the visible height the
+  // A keyboard hides the header, and every format fits in the height a small
+  // phone has left. Emulation has no software keyboard, so set what the
   // viewport tracker would publish for one.
-  await mobile.evaluate(() => document.documentElement.style.setProperty("--vv-height", "360px"));
+  await mobile.evaluate(() => {
+    document.documentElement.style.setProperty("--vv-height", "234px");
+    document.documentElement.toggleAttribute("data-keyboard", true);
+  });
   await bar.getByRole("button", { name: "More formatting" }).tap();
   const menu = mobile.getByRole("menu", { name: "More formatting" });
   await expect(menu).toBeVisible();
@@ -363,19 +366,28 @@ try {
     const header = document.querySelector(".app-header").getBoundingClientRect();
     return {
       top: Math.round(element.getBoundingClientRect().top),
+      visibleTop: innerHeight - 234,
       headerBottom: Math.round(header.bottom),
       scrolls: element.scrollHeight > element.clientHeight,
     };
   });
-  assert.ok(fit.top >= fit.headerBottom, JSON.stringify(fit));
-  assert.ok(fit.scrolls, JSON.stringify(fit));
+  assert.ok(fit.top >= fit.visibleTop, JSON.stringify(fit));
+  assert.ok(fit.headerBottom <= 0, JSON.stringify(fit));
+  assert.equal(fit.scrolls, false, JSON.stringify(fit));
 
   // Focus leaving the editor and the bar without a pointer (here, code moving
   // it to the title) closes the menu and drops the bar.
   await mobile.getByRole("textbox", { name: "Page title" }).evaluate((title) => title.focus());
   await expect(menu).toHaveCount(0);
   await expect(bar).toHaveCount(0);
-  await mobile.evaluate(() => document.documentElement.style.removeProperty("--vv-height"));
+  // The title has no bar, so the header stays while its keyboard is up.
+  await expect(
+    mobile.locator(".app-header").getByRole("button", { name: "Comments" }),
+  ).toBeVisible();
+  await mobile.evaluate(() => {
+    document.documentElement.style.removeProperty("--vv-height");
+    document.documentElement.toggleAttribute("data-keyboard", false);
+  });
 
   // Comment on the bar is an action. With only a caret it comments on that
   // paragraph; with a selection, on the selection. Showing the comments list
@@ -389,7 +401,7 @@ try {
   await expect(
     mobile.locator(".app-header").getByRole("button", { name: "Comments" }),
   ).toBeVisible();
-  await expect(bar.locator("button[aria-pressed]")).toHaveCount(3);
+  await expect(bar.locator("button[aria-pressed]")).toHaveCount(0);
   const paragraphText = (await prose.locator("p").first().textContent()).trim();
   const commentParagraph = bar.getByRole("button", { name: "Comment on paragraph", exact: true });
   await expect(commentParagraph).not.toHaveAttribute("aria-pressed");

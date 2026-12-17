@@ -357,6 +357,7 @@ const bannerShows = (error: unknown) =>
 function App() {
   const documentDisclosure = useDismissibleDisclosure(),
     activityDisclosure = useDismissibleDisclosure();
+  const pageCommands = useRef<import("./PageControls.tsx").PageCommands | null>(null);
   const [account, setAccount] = useState<Owner | null | undefined>(undefined),
     [menuAccount, setMenuAccount] = useState<MenuAccount | null>(null),
     [, paint] = useState(0),
@@ -2025,6 +2026,10 @@ function App() {
     : [];
   const brand = readDeploymentBrand();
   const recoveryState = session?.recoveryCapture?.state;
+  const openPicker = () => {
+    setPickerError("");
+    picker.open(authentication.current?.identity?.principal ?? null);
+  };
   const buildUpdate = useBuildUpdate({
     session,
     editorUnavailable: editorUnavailable && !!account,
@@ -2052,10 +2057,7 @@ function App() {
               className="subtle-button pages-trigger document-switcher"
               aria-label={`${page.title || "Untitled"}, switch page`}
               title="Switch page"
-              onClick={() => {
-                setPickerError("");
-                picker.open(authentication.current?.identity?.principal ?? null);
-              }}
+              onClick={openPicker}
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
             >
@@ -2155,6 +2157,7 @@ function App() {
                   followingKey={followState.name === "following" ? followState.targetKey : null}
                   onToggleFollow={toggleFollow}
                   onReveal={revealProgress}
+                  commands={pageCommands}
                   activityDisclosure={activityDisclosure}
                   actionsDisclosure={documentDisclosure}
                 >
@@ -2258,6 +2261,26 @@ function App() {
               onCreateProject: () => setContainerDialog({ kind: "create" }),
               creating: creating || !!session?.authRequired,
               error: pickerError,
+              phone: phoneHeader && !!page,
+              children: phoneHeader && pickerOpen && page && session && editorModule && (
+                <editorModule.GoToPage
+                  session={session}
+                  project={
+                    placement?.project_id && placement.kind !== "project"
+                      ? {
+                          title: placementProject?.title,
+                          open: () => openProject(placement.project_id!),
+                        }
+                      : null
+                  }
+                  openComments={openComments}
+                  onClose={() => picker.close()}
+                  onNavigate={() => dispatchFollow({ type: "userScrolled" })}
+                  onComments={() => commentsOpen || toggleComments()}
+                  onShare={() => pageCommands.current?.share()}
+                  onMore={() => pageCommands.current?.menu()}
+                />
+              ),
             }}
             dialog={containerDialog}
             returnFocus={pageMenuButton}
@@ -2306,6 +2329,7 @@ function App() {
               onActivateBlock={activateBlock}
               onFocusBlock={setFocusBlock}
               onContinueWriting={continueWriting}
+              onGoTo={openPicker}
               panels={panels}
               inbox={inbox}
               inboxCount={inboxCount}

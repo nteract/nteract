@@ -33,6 +33,7 @@ export { SubPages } from "./SubPages.tsx";
 export { ProjectPages } from "./ProjectPages.tsx";
 export { PageFootnotes } from "./PageFootnotes.tsx";
 export { HeadingAnchors } from "./HeadingAnchors.tsx";
+export { GoToPage } from "./GoToPage.tsx";
 export { PageOutline } from "./PageOutline.tsx";
 export {
   PageFollowController,

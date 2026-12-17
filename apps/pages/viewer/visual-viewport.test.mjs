@@ -166,6 +166,7 @@ function fakeRoot() {
         },
         removeProperty: (name) => props.delete(name),
       },
+      toggleAttribute: (name, force) => (force ? props.set(name, "") : props.delete(name)),
     },
   };
 }
@@ -186,6 +187,7 @@ test("the tracker keeps CSS variables current and cleans up", async () => {
   assert.equal(props.get("--vv-top"), "40px");
   assert.equal(props.get("--vv-bottom"), "340px");
   assert.equal(props.get("--vv-keyboard"), "380px");
+  assert.equal(props.has("data-keyboard"), true, "a keyboard is up");
   assert.equal(props.get("--vv-height"), "464px");
   stop();
   for (const name of ["--vv-top", "--vv-bottom", "--vv-keyboard", "--vv-height"])

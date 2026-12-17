@@ -1,0 +1,53 @@
+/* The phone's Go to sheet (PagePicker.tsx with `phone`, GoToPage.tsx). It sits
+   on the bottom of the visual viewport, so searching keeps it above the
+   keyboard. */
+.page-picker-sheet {
+  width: 100%;
+  max-width: none;
+  max-height: min(82dvh, calc(var(--vv-height, 100dvh) - 12px));
+  margin: auto 0 0;
+  border-width: 1px 0 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  box-shadow: var(--shadow-sheet);
+  transform: translateY(calc(-1 * var(--vv-bottom, 0px)));
+  overscroll-behavior: contain;
+}
+.page-picker-sheet .picker-content {
+  padding-bottom: max(0px, calc(var(--safe-area-bottom, 0px) - var(--vv-keyboard, 0px)));
+}
+/* One scroller: the sheet itself. */
+.page-picker-sheet .picker-list {
+  max-height: none;
+  overflow: visible;
+}
+/* Safari zooms into a field whose text is smaller than 16px. */
+.page-picker-sheet .picker-search input {
+  font-size: 16px;
+}
+.go-to-page {
+  padding: 0 0.7rem 0.75rem;
+}
+.go-to-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 0.25rem;
+}
+.go-to-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  border-radius: var(--radius-md);
+}
+.go-to-headings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.go-to-headings [data-level="2"] {
+  padding-left: 1.6rem;
+}
+.go-to-headings :is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) {
+  padding-left: 2.4rem;
+}

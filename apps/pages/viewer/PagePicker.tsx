@@ -30,6 +30,10 @@ export type PagePickerProps = {
   onCreateInProject?: (projectId: string) => void;
   creating?: boolean;
   error?: string | null;
+  /** On a phone this is the Go to sheet: it opens without the keyboard, and
+   * `children` holds what belongs to the open Page (GoToPage.tsx). */
+  phone?: boolean;
+  children?: import("react").ReactNode;
 };
 
 /**
@@ -57,7 +61,10 @@ export function PagePicker({
   onCreateInProject,
   creating,
   error,
+  phone = false,
+  children,
 }: PagePickerProps) {
+  const title = phone ? "Go to" : "Pages";
   const dialog: import("react").RefObject<HTMLDialogElement | null> = useRef(null);
   const [query, setQuery] = useState("");
   useEffect(() => {
@@ -66,9 +73,9 @@ export function PagePicker({
     if (open && !element.open) {
       setQuery("");
       element.showModal();
-      element.querySelector("input")?.focus();
+      if (!phone) element.querySelector("input")?.focus();
     } else if (!open && element.open) element.close();
-  }, [open]);
+  }, [open, phone]);
 
   const matches: PickerPage[] = matchingPages(pages, query);
 
@@ -86,7 +93,7 @@ export function PagePicker({
   return (
     <dialog
       ref={dialog}
-      className="page-picker"
+      className={phone ? "page-picker page-picker-sheet" : "page-picker"}
       aria-labelledby="page-picker-title"
       onClose={() => {
         if (!dialog.current?.open) onClose();
@@ -97,13 +104,13 @@ export function PagePicker({
     >
       <div className="picker-content">
         <div className="picker-heading">
-          <h2 id="page-picker-title">Pages</h2>
+          <h2 id="page-picker-title">{title}</h2>
           <Button
             type="button"
             variant="ghost"
             size="icon"
             className="h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground max-sm:h-11 max-sm:w-11"
-            aria-label="Close Pages"
+            aria-label={`Close ${title}`}
             onClick={onClose}
           >
             <X size={20} aria-hidden="true" />
@@ -135,9 +142,10 @@ export function PagePicker({
             placeholder="Search pages"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            autoFocus
+            autoFocus={!phone}
           />
         </label>
+        {!query && children}
         {createProject && onCreateInProject ? (
           // The current Page is in a Project: New Page can land there or in
           // Your items.

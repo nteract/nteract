@@ -100,11 +100,10 @@
   z-index: 7;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 4px 6px;
+  padding: 0 6px;
   /* Only the home indicator needs room when no keyboard is up. The keyboard
      height holds still while iOS pans, so the bar's height does too. */
-  padding-bottom: max(4px, calc(var(--safe-area-bottom) - var(--vv-keyboard, 0px)));
+  padding-bottom: max(0px, calc(var(--safe-area-bottom) - var(--vv-keyboard, 0px)));
   border-top: 1px solid var(--border);
   background: var(--background);
   box-shadow: var(--shadow-sheet);
@@ -113,8 +112,8 @@
   position: relative;
   display: inline-grid;
   place-items: center;
-  /* The buttons narrow before the text style does, so every action stays on
-     screen on a 320px phone. */
+  /* The icon buttons narrow so Comment, with its label, stays on screen on a
+     320px phone. */
   flex: 0 1 44px;
   min-width: 36px;
   height: 44px;
@@ -129,6 +128,14 @@
 }
 .mobile-bar-button:disabled {
   opacity: 0.4;
+}
+.mobile-bar-comment {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  font: 500 15px system-ui;
 }
 .mobile-bar-style {
   flex: 0 0.01 auto;
@@ -199,11 +206,46 @@
 .mobile-bar-menu button:disabled {
   opacity: 0.4;
 }
+/* Every format fits in three rows, so none scrolls out of reach above a
+   keyboard on a small phone. */
+.mobile-bar-format {
+  left: 6px;
+}
+.mobile-bar-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.mobile-bar-menu .mobile-bar-row button {
+  justify-content: center;
+  padding: 0;
+  font-weight: 500;
+}
+.mobile-bar-menu .mobile-bar-row button.is-active {
+  background: var(--accent);
+}
 @media (max-width: 600px) and (pointer: coarse) {
   /* iOS scrolls the visual viewport under a sticky header while the keyboard
      is up; follow its top edge so the header stays visible. */
   .app-header {
     transform: translateY(var(--vv-top, 0px));
+  }
+  /* While a keyboard is up under the editor, the header gives its row to the
+     text; the bar's Go to and Comment stand in for it. It keeps its place in
+     the layout, so the Page doesn't move. Notices take its spot: with the save
+     status hidden, they are how a problem shows. */
+  :root[data-keyboard]:has(.mobile-bar) .app-header {
+    transform: translateY(calc(var(--vv-top, 0px) - 100%));
+    visibility: hidden;
+  }
+  :root[data-keyboard]:has(.mobile-bar)
+    .app:not(:has(.pages-table-block[data-table-expanded]))
+    .status-stack {
+    top: 0;
+    transform: translateY(var(--vv-top, 0px));
+  }
+  :root[data-keyboard] .mobile-bar-menu {
+    max-height: calc(var(--vv-height, 100dvh) - 64px);
   }
   /* Room to scroll the last line above the bar. */
   .page-blocks,
