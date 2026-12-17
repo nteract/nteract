@@ -232,6 +232,8 @@ try {
           `Context paragraph ${index + 1}. Enough space to verify passage navigation without moving an editing caret.`,
       ),
       `Agent target: investigate the ${anchorText} carefully.`,
+      "## Closing notes",
+      "The last word.",
     ].join("\n\n"),
   });
   pageId = fixture.page_id;
@@ -647,25 +649,23 @@ try {
     "nothing that raises a keyboard has focus",
   );
   // A heading jumps there, and again after scrolling away from it.
-  const heading = goTo.getByRole("link").first();
-  if (await heading.count()) {
-    const name = (await heading.textContent()).trim();
-    const top = () =>
-      phone
-        .locator("wg-content")
-        .getByRole("heading", { name, exact: true })
-        .first()
-        .evaluate((element) => Math.round(element.getBoundingClientRect().top));
-    await heading.tap();
-    await expect(goTo).toHaveCount(0);
-    await expect.poll(top).toBeLessThan(200);
-    const landed = await top();
-    await phone.evaluate(() => scrollBy(0, 600));
-    await openGoTo();
-    await goTo.getByRole("link").first().tap();
-    await expect.poll(top).toBe(landed);
-    await openGoTo();
-  }
+  const closing = () =>
+    phone
+      .locator("wg-content")
+      .getByRole("heading", { name: "Closing notes" })
+      .evaluate((element) => Math.round(element.getBoundingClientRect().top));
+  await phone.evaluate(() => scrollTo(0, 0));
+  assert.ok((await closing()) > 844, "the heading starts below the screen");
+  await goTo.getByRole("link", { name: "Closing notes" }).tap();
+  await expect(goTo).toHaveCount(0);
+  await expect.poll(closing).toBeLessThan(800);
+  await phone.waitForTimeout(600);
+  const landed = await closing();
+  await phone.evaluate(() => scrollTo(0, 0));
+  await openGoTo();
+  await goTo.getByRole("link", { name: "Closing notes" }).tap();
+  await expect.poll(closing).toBe(landed);
+  await openGoTo();
   await phone.screenshot({ path: output + "/phone-go-to.png" });
   report.screenshots.push("phone-go-to.png");
   await goTo.getByRole("button", { name: /^Comments/ }).tap();
