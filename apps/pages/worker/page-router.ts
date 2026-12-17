@@ -974,19 +974,17 @@ export async function run(
           parentAccess: host.parentAccessForCaller(identity),
         };
         const projection = await sharingProjection(effective, identity, host.env);
-        const inheritedFrom =
-          identity.principal === metadata.owner
-            ? inheritedFromSources(
-                (
-                  await resolveInheritedAccess(host.env as ProjectAccessEnv, metadata).catch(
-                    () => null,
-                  )
-                )?.parents ?? [],
-              )
-            : [];
+        if (identity.principal !== metadata.owner) return json(projection);
+        const inherited = await resolveInheritedAccess(
+          host.env as ProjectAccessEnv,
+          metadata,
+        ).catch(() => null);
+        const inheritedFrom = inheritedFromSources(inherited?.parents ?? []);
         return json({
           ...projection,
           ...(inheritedFrom.length > 0 && { inheritedFrom }),
+          // The owner must not read a failed lookup as "not shared".
+          ...((!inherited || inherited.parentsUnavailable) && { inheritedFromUnavailable: true }),
         });
       }
       if (state === "trashed")

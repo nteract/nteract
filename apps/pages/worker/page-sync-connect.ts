@@ -73,7 +73,7 @@ export interface PageSyncConnectHost {
   readonly commentInbox?: CommentInboxWriter | null;
   rehydrated: boolean;
   storedActivity: { epoch: string; revision: number } | null;
-  inheritedLeaseValidUntil(): number | undefined;
+  isInheritedLeaseEnd(deadline: number): boolean;
   formatRefusal(): unknown;
   activityState(): PageActivity;
   supportsHibernation(): boolean;
@@ -309,8 +309,9 @@ function connectPlain(
   const sessionCheck = resident ? null : (host.oidcSessionChecks?.get(identity) ?? null);
   const reauthAt = started + OIDC_REAUTH_MS;
   const projectBound =
+    admittedExpiresAt !== null &&
     Number.isFinite(admittedExpiresAt) &&
-    host.inheritedLeaseValidUntil() === admittedExpiresAt &&
+    host.isInheritedLeaseEnd(admittedExpiresAt) &&
     admissionReason(leaseExpiryError(identity, admittedExpiresAt)) === "project_lease_expired";
   const attachment =
     host.supportsHibernation() && sessionCheck

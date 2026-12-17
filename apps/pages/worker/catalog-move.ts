@@ -247,11 +247,10 @@ async function planMoveEvent(host: CatalogMoveHost, run: MoveRun): Promise<MoveP
       const owner = run.identity.principal;
       const projectsNs = host.env.PROJECTS as NamedDurableObjectNamespace | undefined;
       const pagesNs = host.env.PAGES as NamedDurableObjectNamespace | undefined;
+      const unavailable = () =>
+        refuse("move_policy_unavailable", "Destination sharing policy is temporarily unavailable");
       if ((enteredSpace && !projectsNs) || (addedAncestors.length > 0 && !pagesNs))
-        return refuse(
-          "move_policy_unavailable",
-          "Destination sharing policy is temporarily unavailable",
-        );
+        return unavailable();
       try {
         const [spacePolicy, ancestorPolicies] = await Promise.all([
           enteredSpace && projectsNs
@@ -289,11 +288,11 @@ async function planMoveEvent(host: CatalogMoveHost, run: MoveRun): Promise<MoveP
             "oauth_insufficient_scope",
             "Pages sharing permission is required to move a Page under a shared parent",
           );
+        // This Catalog holds an entry for each of them, so a host that answers
+        // "not found" leaves its sharing unknown, not absent.
+        if ((enteredSpace && !spacePolicy) || ancestorPolicies.includes(null)) return unavailable();
       } catch {
-        return refuse(
-          "move_policy_unavailable",
-          "Destination sharing policy is temporarily unavailable",
-        );
+        return unavailable();
       }
     }
   }

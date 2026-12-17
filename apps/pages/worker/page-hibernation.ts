@@ -19,7 +19,7 @@ import {
 import { hibernatingSocketTransport } from "../sync/wire.ts";
 import { type PlainConnection, type PlainSync, transportReason, treeOf } from "./plain-sync.ts";
 import { organizationLeases } from "./organization-memberships.ts";
-import { PermissionDenied, leaseExpiryError } from "./policy.ts";
+import { PermissionDenied, leaseExpiryError, projectPolicyUnavailable } from "./policy.ts";
 import {
   admissionCloseCode,
   admissionCloseReason,
@@ -28,7 +28,7 @@ import {
   logAdmissionDenied,
   withAdmissionReason,
 } from "./admission-reasons.ts";
-import { ProjectLease } from "./project-lease.ts";
+import { PROJECT_LEASE_RETRY_MS, ProjectLease } from "./project-lease.ts";
 import { pageAccess, pageState } from "./access.ts";
 import { CONTENT_ACTIVITY_INTERVAL_MS, type ContentActivity } from "./content-activity.ts";
 import type { PageCardWriter } from "./page-card-writer.ts";
@@ -132,7 +132,7 @@ export interface PageHibernationHost {
   persistSocketAttachment(entry?: HibernatedEntry): void;
   projectAccessForCaller(identity?: object | null): ProjectAccessSnapshot | null;
   parentAccessForCaller(identity?: object | null): readonly ParentAccessSnapshot[];
-  inheritedLeaseValidUntil(): number | undefined;
+  isInheritedLeaseEnd(deadline: number): boolean;
   resolveProjectAccessFor(
     identity: object,
     metadata: Parameters<typeof resolveInheritedAccess>[1],
@@ -151,17 +151,16 @@ export function ensureProjectLease(host: PageHibernationHost): ProjectLease {
 }
 
 /** Earliest deadline among open browser sockets currently bounded by this
- * Page's cached Project access lease, or null when none are. */
+ * Page's cached Project or ancestor access lease, or null when none are. */
 export function nextProjectLeaseDeadline(host: PageHibernationHost): number | null {
-  const validUntil = host.inheritedLeaseValidUntil();
-  if (!Number.isFinite(validUntil) || !host.plain) return null;
+  if (!host.plain) return null;
   let earliest = null;
   for (const conn of host.plain.host.connections()) {
     if (
       conn.trusted ||
       conn.closed ||
       conn.expiresAt === undefined ||
-      conn.expiresAt !== validUntil
+      !host.isInheritedLeaseEnd(conn.expiresAt)
     )
       continue;
     if (
@@ -204,9 +203,11 @@ function runExtendLeases(host: PageHibernationHost) {
   }
 }
 
-/** Refresh this Page's Project snapshot once for all open Project-bound
- * sockets. Throws on transient Project unavailability so existing socket
- * deadlines remain untouched and still fail closed at `valid_until`. */
+/** Refresh this Page's inherited snapshots once for all open sockets bound to
+ * them. Throws on transient Project unavailability so existing socket
+ * deadlines remain untouched and still fail closed at `valid_until`. When only
+ * an ancestor Page is unavailable, sockets the Project admits are renewed, and
+ * this throws for a retry while the ancestor lease has room for one. */
 export async function renewProjectLease(host: PageHibernationHost): Promise<number | null> {
   const metadata = host.metadata;
   if (!metadata) return null;
@@ -219,11 +220,12 @@ export async function renewProjectLease(host: PageHibernationHost): Promise<numb
       owner: metadata.owner,
       snapshot: inherited.project,
     });
-    host.parentAccessState = parentAccessStep(host.parentAccessState ?? PARENT_ACCESS_EMPTY, {
-      observed: observedParents,
-      owner: metadata.owner,
-      parents: inherited.parents,
-    });
+    if (!inherited.parentsUnavailable)
+      host.parentAccessState = parentAccessStep(host.parentAccessState ?? PARENT_ACCESS_EMPTY, {
+        observed: observedParents,
+        owner: metadata.owner,
+        parents: inherited.parents,
+      });
   }
   if (!host.plain) return null;
   const { extended, closed } = runExtendLeases(host);
@@ -233,6 +235,14 @@ export async function renewProjectLease(host: PageHibernationHost): Promise<numb
     host.broadcastProfiles();
   }
   const deadline = host.nextProjectLeaseDeadline();
+  const parentsEnd = host.parentAccess[0]?.valid_until;
+  if (inherited.parentsUnavailable && deadline !== null && deadline === parentsEnd) {
+    // Two retries of room, so the lease runner arms this one and never goes
+    // idle while the Project still bounds other sockets.
+    if (deadline - Date.now() > 2 * PROJECT_LEASE_RETRY_MS) throw projectPolicyUnavailable();
+    // Sockets on the ancestor lease close at its end; keep renewing the rest.
+    return host.projectAccess?.valid_until ?? null;
+  }
   if (deadline === null && host.projectLease && host.projectLease.state.name !== "idle")
     host.projectLease.socketsGone();
   return deadline;
@@ -255,11 +265,9 @@ export function hasOpenSyncSockets(host: PageHibernationHost): boolean {
 }
 
 function isProjectBound(host: PageHibernationHost, conn: PlainConnection): boolean {
-  const validUntil = host.inheritedLeaseValidUntil();
   return (
-    typeof validUntil === "number" &&
-    Number.isFinite(validUntil) &&
-    conn.expiresAt === validUntil &&
+    typeof conn.expiresAt === "number" &&
+    host.isInheritedLeaseEnd(conn.expiresAt) &&
     admissionReason(leaseExpiryError(conn.identity ?? {}, conn.expiresAt)) ===
       "project_lease_expired"
   );
@@ -559,6 +567,7 @@ export function ensureRehydrated(host: PageHibernationHost): Promise<void> {
     }
     await restoreStoredJoined(host, parsed);
     let projectFailed = false;
+    let parentsFailed = false;
     if (
       needsProject &&
       host.projectAccess === null &&
@@ -573,11 +582,13 @@ export function ensureRehydrated(host: PageHibernationHost): Promise<void> {
           host.projectAccessState ?? PROJECT_ACCESS_EMPTY,
           { observed, owner: host.metadata.owner, snapshot: inherited.project },
         );
-        host.parentAccessState = parentAccessStep(host.parentAccessState ?? PARENT_ACCESS_EMPTY, {
-          observed: observedParents,
-          owner: host.metadata.owner,
-          parents: inherited.parents,
-        });
+        parentsFailed = inherited.parentsUnavailable === true;
+        if (!parentsFailed)
+          host.parentAccessState = parentAccessStep(host.parentAccessState ?? PARENT_ACCESS_EMPTY, {
+            observed: observedParents,
+            owner: host.metadata.owner,
+            parents: inherited.parents,
+          });
       } catch (error) {
         if (!isMap(error) || error.code !== "project_policy_unavailable") throw error;
         projectFailed = true;
@@ -586,7 +597,12 @@ export function ensureRehydrated(host: PageHibernationHost): Promise<void> {
     let restored = 0;
     for (const { ws, att } of parsed) {
       if (ws.readyState !== WebSocket.OPEN) continue;
-      if (projectFailed && att.projectBound) {
+      // Without the ancestors, a socket that needed them would look revoked.
+      // Its access is unknown, so it closes with the retryable reason.
+      const unknown =
+        parentsFailed &&
+        pageAccess(enforcedMetadata(host, att.identity), att.identity).role !== att.access.role;
+      if ((projectFailed && att.projectBound) || unknown) {
         try {
           ws.close(4503, "project_lease_expired");
         } catch {
@@ -1106,18 +1122,19 @@ export async function alarmPass(host: PageHibernationHost): Promise<void> {
 }
 
 /** The Project access resolved for each identity, keyed by that identity:
- * `{ owner, pageId, snapshot, unavailable }`, the raw answer of
- * resolveProjectAccess for that owner and Page (null when it failed or
- * settled outside a Project), before projectAccessStep weighs it. Only the
+ * the raw answer of resolveInheritedAccess for that owner and Page, before
+ * projectAccessStep and parentAccessStep weigh it. `snapshot` is null when the
+ * read failed or settled outside a Project. Only the
  * request that holds the identity can look it up, and the entry goes with
  * the identity. */
 function resolvedProjectAccess(host: PageHibernationHost) {
   return (host.projectAccessResolutions ??= new WeakMap());
 }
 
-/** Resolve the Project access for `identity` on `metadata` and record it
- * for this request: `{ owner, pageId, snapshot, unavailable }`, where
- * `unavailable` means the Project could not be read and `snapshot` is null. */
+/** Resolve the inherited access for `identity` on `metadata` and record it
+ * for this request. `unavailable` means the placement or Project could not be
+ * read, so nothing inherited holds; `parentsUnavailable` means only an
+ * ancestor Page could not be, so `snapshot` holds and `parents` is empty. */
 export async function resolveProjectAccessFor(
   host: PageHibernationHost,
   identity: object,
@@ -1127,8 +1144,10 @@ export async function resolveProjectAccessFor(
   let parents: ParentAccessSnapshot[] = [];
   let scan: string | undefined;
   let unavailable = false;
+  let parentsUnavailable = false;
   try {
     const inherited = await resolveInheritedAccess(host.env, metadata);
+    parentsUnavailable = inherited.parentsUnavailable === true;
     snapshot = inherited.project;
     parents = inherited.parents;
     scan = inherited.scan;
@@ -1144,6 +1163,7 @@ export async function resolveProjectAccessFor(
     parents,
     ...(scan && { scan }),
     unavailable,
+    ...(parentsUnavailable && { parentsUnavailable }),
   };
   resolvedProjectAccess(host).set(identity, resolved);
   return resolved;
@@ -1156,7 +1176,8 @@ export async function resolveProjectAccessFor(
  * to a stranger. A host with no settled snapshot (a cold one) refuses everyone
  * that way. */
 export function projectUnavailable(host: PageHibernationHost, identity?: object | null): boolean {
-  if (!identity || resolvedProjectAccess(host).get(identity)?.unavailable !== true) return false;
+  const resolved = identity && resolvedProjectAccess(host).get(identity);
+  if (!resolved?.unavailable && !resolved?.parentsUnavailable) return false;
   const knownProject = host.projectAccessState?.snapshot;
   const knownParents = host.parentAccessState?.parents;
   if (!knownProject && (!knownParents || knownParents.length === 0)) return false;
@@ -1211,7 +1232,7 @@ export function parentAccessForCaller(
 ): readonly ParentAccessSnapshot[] {
   const resolved = identity && resolvedProjectAccess(host).get(identity);
   if (resolved?.listing) return resolved.parents;
-  return resolved?.unavailable ? [] : host.parentAccess;
+  return resolved?.unavailable || resolved?.parentsUnavailable ? [] : host.parentAccess;
 }
 
 /** The Project access for `identity` on `metadata`: what `identify`

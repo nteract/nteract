@@ -293,7 +293,11 @@ function transition(
             state: { name: "writing", receipt: planned.receipt },
             effects: [effect("write"), effect("sync")],
           }
-        : refuse(planned.code, planned.message);
+        : refuse(
+            planned.code,
+            planned.message,
+            planned.code === "move_policy_unavailable" ? { retryable: true } : {},
+          );
     }
     case "writing": {
       const synced = event as MoveSyncedEvent;

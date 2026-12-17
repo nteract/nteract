@@ -80,7 +80,10 @@ export type ProjectAccessResolution = {
   snapshot: ProjectAccessSnapshot | null;
   parents: ParentAccessSnapshot[];
   scan?: string;
+  /** Nothing inherited could be read: neither `snapshot` nor `parents` holds. */
   unavailable: boolean;
+  /** An ancestor Page could not be read; `snapshot` still holds. */
+  parentsUnavailable?: boolean;
 };
 
 export type ViewEntry = {

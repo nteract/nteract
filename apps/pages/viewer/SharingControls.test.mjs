@@ -1388,3 +1388,11 @@ test("SharingControls shows inherited parent Pages to owners and parent-inherite
   await g.toggle();
   assert.match(g.container.textContent, /Your access is inherited from a parent Page/);
 });
+
+test("SharingControls tells the owner when inherited access could not be checked", async (t) => {
+  const f = await fixture(t, () => json({ ...ledger(), inheritedFromUnavailable: true }));
+  await f.toggle();
+  await flush();
+  await f.manage();
+  assert.match(f.container.textContent, /Couldn't check access inherited from parent Pages/);
+});

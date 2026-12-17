@@ -767,7 +767,7 @@ export class Page {
     const metadata = this.policyMetadata ?? this.metadata;
     if (!metadata?.owner || !metadata.pageId) return;
     const resolved = this.projectAccessResolutions?.get(identity);
-    if (!resolved || resolved.unavailable) return;
+    if (!resolved || resolved.unavailable || resolved.parentsUnavailable) return;
     if (resolved.snapshot !== this.projectAccessForCaller(identity)) return;
     const parents = listingAncestors(metadata, resolved.parents, identity.principal);
     if (!parents) return;
@@ -873,6 +873,7 @@ export class Page {
       snapshot,
       parents = [],
       unavailable,
+      parentsUnavailable,
     } = await this.resolveProjectAccessFor(identity, metadata);
     // An unfinished read is this caller's alone. Only a settled answer
     // replaces the snapshot every caller is decided against.
@@ -887,11 +888,12 @@ export class Page {
         owner: metadata.owner,
         snapshot,
       });
-      this.parentAccessState = parentAccessStep(this.parentAccessState ?? PARENT_ACCESS_EMPTY, {
-        observed: observedParents,
-        owner: metadata.owner,
-        parents,
-      });
+      if (!parentsUnavailable)
+        this.parentAccessState = parentAccessStep(this.parentAccessState ?? PARENT_ACCESS_EMPTY, {
+          observed: observedParents,
+          owner: metadata.owner,
+          parents,
+        });
       this.applyProjectAccessUpdate();
     }
   }
@@ -908,8 +910,12 @@ export class Page {
     return this.parentAccessState?.name === "available" ? this.parentAccessState.parents : [];
   }
 
-  inheritedLeaseValidUntil() {
-    return this.projectAccess?.valid_until ?? this.parentAccess[0]?.valid_until;
+  /** Whether `deadline` is when this host's Project or ancestor lease ends.
+   * The two are installed separately, so they can end at different times. */
+  isInheritedLeaseEnd(deadline: number) {
+    return (
+      this.projectAccess?.valid_until === deadline || this.parentAccess[0]?.valid_until === deadline
+    );
   }
 
   enforcedMetadata(identity?: Partial<CompactIdentity> | null) {

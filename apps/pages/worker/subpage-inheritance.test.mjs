@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BUILD_FORMATS } from "../model/document-types.ts";
+import { BUILD_FORMATS, readableFormats } from "../model/document-types.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { APP_CLIENT_SECRET, startLocalAuthsu } from "../scripts/fixtures/local-authsu.mjs";
+import { encodeSocketAttachment } from "./hibernation.ts";
 import worker, { Page } from "./index.ts";
 import { world } from "./projects-fixture.mjs";
 
@@ -64,6 +65,93 @@ async function grantPageRole(w, pageId, principal, role, expectedRevision = 0) {
   });
   assert.equal(result.status, 200, JSON.stringify(result.body));
   return result.body;
+}
+
+/** A real Page host over `pageId`'s storage that accepts hibernating sockets.
+ * `accepted` holds the sockets that survived an eviction. */
+async function realHost(w, pageId, accepted = []) {
+  const host = new Page(
+    {
+      id: { name: pageId },
+      storage: w.page(pageId).ctx.storage,
+      blockConcurrencyWhile: (fn) => fn(),
+      waitUntil: () => {},
+      getWebSockets: () => accepted.filter((s) => s.readyState === 1),
+      acceptWebSocket: (ws) => {
+        ws.serializeAttachment = (a) => {
+          ws._attachment = a;
+        };
+        ws.deserializeAttachment = () => ws._attachment;
+        accepted.push(ws);
+      },
+    },
+    w.env,
+  );
+  await host.ready;
+  w.pages.set(pageId, host);
+  return host;
+}
+
+async function connect(w, host, pageId, presenceId, who = "member") {
+  const res = await host.fetch(
+    new Request(
+      `https://pages.invalid/api/sync?sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}&presence_id=${presenceId}&page_id=${pageId}`,
+      {
+        headers: {
+          upgrade: "websocket",
+          authorization: `Bearer ${w.token(who)}`,
+          "x-pages-driver": "Browser",
+        },
+      },
+    ),
+  );
+  assert.equal(res.status, 101);
+  return res.webSocket;
+}
+
+async function openSocket(w, pageId, presenceId) {
+  const host = await realHost(w, pageId);
+  return connect(w, host, pageId, presenceId);
+}
+
+/** Answer ancestor policy reads of `pageId` with `status()`, or normally while
+ * it returns undefined. */
+function failPolicy(w, pageId, status) {
+  const getByName = w.env.PAGES.getByName;
+  w.env.PAGES.getByName = (name) => {
+    const stub = getByName(name);
+    return {
+      fetch: async (request, init) => {
+        const failed =
+          name === pageId && new URL(request.url).pathname === "/internal/page/policy" && status();
+        return failed
+          ? Response.json({ error: "Injected outage" }, { status: failed })
+          : stub.fetch(request, init);
+      },
+    };
+  };
+}
+
+const stranger = "user:anaconda-fixture:stranger-user";
+
+/** A sub-page in a Project. `member` edits it through the Project, and
+ * `stranger` only through its parent Page. */
+async function projectTree(w) {
+  const { project_id } = await w.createProject();
+  const parent = (await w.createPage({ project_id })).body.page_id;
+  const child = (await w.createPage({ parent_id: parent })).body.page_id;
+  const shared = await w.call("owner", "manage_project_access", {
+    project_id,
+    action: "set_role",
+    principal: w.member,
+    role: "editor",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(shared.status, 200, JSON.stringify(shared.body));
+  await grantPageRole(w, parent, stranger, "editor", 0);
+  await w.settle();
+  return { parent, child };
 }
 
 test("sub-pages inherit direct grants across multiple levels, list children, and keep share/move/delete owner-only", async (t) => {
@@ -240,46 +328,8 @@ test("revoking on a parent or moving a sub-page out closes live inherited sync s
 
   await grantPageRole(w, parentA.page_id, w.member, "editor", 0);
 
-  const openSocket = async (pageId, presenceId) => {
-    const previous = w.page(pageId);
-    const accepted = [];
-    const real = new Page(
-      {
-        id: { name: pageId },
-        storage: previous.ctx.storage,
-        blockConcurrencyWhile: (fn) => fn(),
-        waitUntil: () => {},
-        getWebSockets: () => accepted.filter((s) => s.readyState === 1),
-        acceptWebSocket: (ws) => {
-          ws.serializeAttachment = (a) => {
-            ws._attachment = a;
-          };
-          ws.deserializeAttachment = () => ws._attachment;
-          accepted.push(ws);
-        },
-      },
-      w.env,
-    );
-    await real.ready;
-    w.pages.set(pageId, real);
-    const res = await real.fetch(
-      new Request(
-        `https://pages.invalid/api/sync?sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}&presence_id=${presenceId}&page_id=${pageId}`,
-        {
-          headers: {
-            upgrade: "websocket",
-            authorization: `Bearer ${w.token("member")}`,
-            "x-pages-driver": "Browser",
-          },
-        },
-      ),
-    );
-    assert.equal(res.status, 101);
-    return res.webSocket;
-  };
-
-  const sock1 = await openSocket(child1.page_id, "p1");
-  const sock2 = await openSocket(child2.page_id, "p2");
+  const sock1 = await openSocket(w, child1.page_id, "p1");
+  const sock2 = await openSocket(w, child2.page_id, "p2");
   t.after(() => {
     sock1.close();
     sock2.close();
@@ -425,6 +475,33 @@ test("OAuth token without pages:share is blocked from moving a Page into a share
   assert.equal(blockedProject.status, 403);
   assert.equal(blockedProject.body.code, "oauth_insufficient_scope");
 
+  // A shared grandparent counts, though the immediate parent holds no grants.
+  const nested = (
+    await callAs(ownerFull, "create_page", {
+      title: "Nested",
+      parent_id: sharedParent.page_id,
+      nonce: w.key(),
+    })
+  ).body;
+  const moveUnderNested = () =>
+    callAs(ownerWriteOnly, "move_page", {
+      page_id: target.page_id,
+      parent_id: nested.page_id,
+      nonce: w.key(),
+    });
+  assert.equal((await moveUnderNested()).body.code, "oauth_insufficient_scope");
+
+  // Sharing that can't be read refuses the move, whatever the host answers.
+  let outage;
+  failPolicy(w, sharedParent.page_id, () => outage);
+  for (outage of [503, 404]) {
+    const unknown = await moveUnderNested();
+    assert.equal(unknown.status, 503, `policy answered ${outage}`);
+    assert.equal(unknown.body.code, "move_policy_unavailable");
+    assert.equal(unknown.body.retryable, true);
+  }
+  outage = undefined;
+
   // Token WITH pages:share CAN move under the shared parent, and write-only CAN move it back out.
   assert.equal(
     (
@@ -483,4 +560,162 @@ test("zero-boot /internal/page/policy reads parent ACL without booting Automerge
   // Reading child succeeds via parent inheritance WITHOUT booting parent's Automerge handle.
   assert.equal((await w.call("member", "read_page", { page_id: child.page_id })).status, 200);
   assert.equal(cold.handle, undefined, "parent stayed cold during ancestor policy read");
+});
+
+test("an unreadable ancestor keeps Project members in and tells parent-only readers to retry", async (t) => {
+  const w = await world(t);
+  const { parent, child } = await projectTree(w);
+  const read = (who) => w.call(who, "read_page", { page_id: child });
+  assert.equal((await read("member")).status, 200);
+  assert.equal((await read("stranger")).status, 200);
+
+  let outage;
+  failPolicy(w, parent, () => outage);
+  for (outage of [503, 404]) {
+    assert.equal((await read("member")).status, 200, `ancestor answered ${outage}`);
+    const unknown = await read("stranger");
+    assert.equal(unknown.status, 503, JSON.stringify(unknown.body));
+    assert.equal(unknown.body.code, "project_policy_unavailable");
+    const access = await w.call("owner", "get_page_access", { page_id: child });
+    assert.equal(access.status, 200);
+    assert.equal(access.body.inheritedFrom, undefined);
+    assert.equal(access.body.inheritedFromUnavailable, true);
+  }
+  outage = undefined;
+  assert.equal((await read("stranger")).status, 200);
+  const access = await w.call("owner", "get_page_access", { page_id: child });
+  assert.equal(access.body.inheritedFrom.length, 1);
+  assert.equal(access.body.inheritedFromUnavailable, undefined);
+});
+
+test("during an ancestor outage Project sockets renew while parent-bound sockets retry, then expire", async (t) => {
+  installWebSocketPair(t);
+  const w = await world(t);
+  const { parent, child } = await projectTree(w);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const host = await realHost(w, child);
+  const viaProject = await connect(w, host, child, "p1", "member");
+  const viaParent = await connect(w, host, child, "p2", "stranger");
+  t.after(() => {
+    viaProject.close();
+    viaParent.close();
+  });
+  // An API key's identity expires with the lease here. Outlive it, as a browser
+  // session does, so the lease is what bounds each socket.
+  for (const conn of host.plain.host.connections())
+    conn.identity = { ...conn.identity, expiresAt: Date.now() + 3_600_000 };
+  const bound = () =>
+    Object.fromEntries(
+      [...host.plain.host.connections()]
+        .filter((conn) => !conn.trusted && !conn.closed)
+        .map((conn) => [conn.identity.principal, conn.expiresAt]),
+    );
+  const before = bound();
+  assert.equal(host.nextProjectLeaseDeadline(), Math.min(before[w.member], before[stranger]));
+
+  let outage = 503;
+  failPolicy(w, parent, () => outage);
+  t.mock.timers.tick(30_000);
+  await assert.rejects(host.renewProjectLease(), { code: "project_policy_unavailable" });
+  const during = bound();
+  assert.ok(during[w.member] > before[w.member], "the Project lease moved on");
+  assert.equal(during[stranger], before[stranger], "the ancestor lease did not");
+  assert.equal(host.nextProjectLeaseDeadline(), before[stranger]);
+
+  // With no room for another retry, renewal continues for the Project alone.
+  t.mock.timers.tick(before[stranger] - Date.now() - 3_000);
+  const next = await host.renewProjectLease();
+  assert.equal(next, bound()[w.member]);
+  assert.ok(next > before[stranger]);
+
+  outage = undefined;
+  await host.renewProjectLease();
+  assert.ok(bound()[stranger] > before[stranger], "a recovered ancestor renews its sockets");
+  assert.equal(viaParent.closed, null);
+
+  outage = 503;
+  t.mock.timers.tick(bound()[stranger] - Date.now() + 1);
+  assert.deepEqual(viaParent.closed, { code: 4503, reason: "project_lease_expired" });
+});
+
+test("a host restarted during an ancestor outage keeps Project sockets and closes parent-bound ones to retry", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const w = await world(t);
+  const { parent, child } = await projectTree(w);
+  // Two hibernated browser sockets admitted as editors before the restart.
+  const now = Date.now();
+  const accepted = [];
+  const hibernated = async (who, principal) => {
+    const { access } = (await w.call(who, "get_page_access", { page_id: child })).body;
+    assert.equal(access.role, "editor");
+    const ws = new Socket();
+    ws.other = new Socket();
+    ws.other.other = ws;
+    const attachment = encodeSocketAttachment({
+      senderId: `sender-${accepted.length}`,
+      started: now,
+      expiresAt: now + 30_000,
+      reauthAt: now + 60_000,
+      projectBound: true,
+      features: BUILD_FEATURES,
+      formats: readableFormats(),
+      access: { ...access, trashed: false },
+      identity: { principal, canWrite: true, expiresAt: now + 3_600_000 },
+      sessionCheck: {
+        entries: [{ kid: "kid", id: "session" }],
+        origin: "https://pages.invalid",
+      },
+      usageState: { name: "open", nextAt: now + 30_000 },
+      pageId: child,
+    });
+    assert.ok(attachment);
+    ws.serializeAttachment = () => {};
+    ws.deserializeAttachment = () => attachment;
+    accepted.push(ws);
+    return ws;
+  };
+  const viaProject = await hibernated("member", w.member);
+  const viaParent = await hibernated("stranger", stranger);
+  t.after(() => {
+    viaProject.close();
+    viaParent.close();
+  });
+  failPolicy(w, parent, () => 503);
+  const restarted = await realHost(w, child, accepted);
+  await restarted.documentReady();
+  await restarted.ensureRehydrated();
+  assert.equal(viaProject.closed, null);
+  assert.deepEqual(viaParent.closed, { code: 4503, reason: "project_lease_expired" });
+});
+
+test("a parent's access change reaches sub-pages while the owner's Catalog queue is busy", async (t) => {
+  const w = await world(t);
+  const parent = (await w.createPage({})).body.page_id;
+  const child = (await w.createPage({ parent_id: parent })).body.page_id;
+  await w.settle();
+  let pushed;
+  const notified = new Promise((resolve) => (pushed = resolve));
+  const getByName = w.env.PAGES.getByName;
+  w.env.PAGES.getByName = (name) => {
+    const stub = getByName(name);
+    return {
+      fetch: (request, init) => {
+        if (new URL(request.url).pathname === "/internal/project-access-changed") pushed(name);
+        return stub.fetch(request, init);
+      },
+    };
+  };
+  let release;
+  const held = w.catalog().queue(() => new Promise((resolve) => (release = resolve)));
+  t.after(() => release());
+  const answer = await w.catalog().fetch(
+    new Request("https://pages.internal/internal/page/access-changed", {
+      method: "POST",
+      body: JSON.stringify({ page_id: parent }),
+    }),
+  );
+  assert.deepEqual(await answer.json(), { ok: true, notified: 1 });
+  assert.equal(await notified, child);
+  release();
+  await held;
 });

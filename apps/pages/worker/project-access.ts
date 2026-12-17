@@ -1,5 +1,5 @@
 import { isMap } from "../model/view-record.ts";
-import { HttpError } from "./auth.ts";
+import { HttpError, logFailure } from "./auth.ts";
 import {
   ancestorObject,
   domainViewRole,
@@ -53,6 +53,9 @@ export type ParentAccessSnapshot = Omit<AuthzAncestor, "invites"> & {
 export type InheritedAccessSnapshot = {
   project: ProjectAccessSnapshot | null;
   parents: ParentAccessSnapshot[];
+  /** An ancestor Page could not be read, so `parents` is empty and what it
+   * would have granted is unknown. The Project answer stands on its own. */
+  parentsUnavailable?: true;
   scan?: string;
 };
 export type ProjectAccessFence = {
@@ -224,8 +227,10 @@ export function projectAccessStep(
  * The Page's Project and ancestor Page snapshots, resolved in one parallel
  * round-trip against one double-placement fence on the owner's Catalog.
  * Root Pages outside a Project return `{ project: null, parents: [] }` with
- * zero policy hops. Any policy failure or mid-read placement change throws
- * `project_policy_unavailable` so the caller fails closed.
+ * zero policy hops. A failed placement or Project read, or a placement change
+ * mid-read, throws `project_policy_unavailable` so the caller fails closed.
+ * A failed ancestor read withholds only ancestor grants and reports
+ * `parentsUnavailable`: grants add up, so the Project's still holds.
  */
 export async function resolveInheritedAccess(
   env: ProjectAccessEnv,
@@ -258,15 +263,8 @@ export async function resolveInheritedAccess(
     needProject && spaceId && env.PROJECTS
       ? readProjectPolicy(env.PROJECTS, owner, spaceId, now)
       : Promise.resolve(null),
-    needParents && env.PAGES
-      ? Promise.all(
-          ancestors.map((ancestorId) => readAncestorPolicy(env.PAGES!, owner, ancestorId, now)),
-        )
-      : Promise.resolve([]),
+    needParents && env.PAGES ? readAncestorPolicies(env.PAGES, owner, ancestors, now) : [],
   ]);
-  if (needParents && parentPolicies.some((policy) => policy === null)) {
-    throw projectPolicyUnavailable();
-  }
   // A move out of a Project or parent can precede a new membership. Never
   // combine an old placement with a newly granted ACL.
   const { location: current, stamp: after } = await placement(env, metadata);
@@ -295,14 +293,37 @@ export async function resolveInheritedAccess(
         ...(current.content === true && { content: true }),
       }
     : null;
-  const parents: ParentAccessSnapshot[] = (
-    parentPolicies as NonNullable<(typeof parentPolicies)[number]>[]
-  ).map((policy) => ({
+  const parents: ParentAccessSnapshot[] = (parentPolicies ?? []).map((policy) => ({
     ...policy,
     location: serialized,
     ...(scan && { scan }),
   }));
-  return { project, parents, ...(scan && { scan }) };
+  return {
+    project,
+    parents,
+    ...(parentPolicies === null && { parentsUnavailable: true as const }),
+    ...(scan && { scan }),
+  };
+}
+
+/** Every ancestor's policy, nearest first, or null when any can't be read. */
+async function readAncestorPolicies(
+  pages: NamedDurableObjectNamespace,
+  owner: string,
+  ancestors: readonly string[],
+  now: number,
+): Promise<ParentAccessSnapshot[] | null> {
+  try {
+    const policies = await Promise.all(
+      ancestors.map((ancestorId) => readAncestorPolicy(pages, owner, ancestorId, now)),
+    );
+    const found = policies.filter((policy) => policy !== null);
+    return found.length === ancestors.length ? found : null;
+  } catch (error) {
+    if (!isMap(error) || error.code !== "project_policy_unavailable")
+      logFailure(error, "parent-access");
+    return null;
+  }
 }
 
 /**

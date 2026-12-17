@@ -55,6 +55,8 @@ export type PageSharingAccessValue = {
   members?: readonly PageSharingMember[];
   invites?: readonly PageSharingInvite[];
   inheritedFrom?: readonly InheritedPageSource[];
+  /** The host could not read the parent Pages, so `inheritedFrom` is unknown. */
+  inheritedFromUnavailable?: boolean;
   memberSearch?: boolean;
   emailInvitationsClaimable?: boolean;
   organizationOptions?: { id: string; name: string }[];
@@ -670,6 +672,11 @@ function PageSharing({
               {inheritedProject && (
                 <p className="page-sharing-note">
                   Members of {inheritedProject} also have access. Manage their roles in the Project.
+                </p>
+              )}
+              {value?.inheritedFromUnavailable && (
+                <p className="page-sharing-note">
+                  Couldn't check access inherited from parent Pages. More people may have access.
                 </p>
               )}
               {inheritedPages.map((source) => {
