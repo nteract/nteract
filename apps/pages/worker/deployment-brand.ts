@@ -203,7 +203,11 @@ export async function injectDeploymentBrand(
   if (brand.name) payload.name = brand.name;
   if (markHref) payload.mark = markHref;
   if (markDarkHref) payload.markDark = markDarkHref;
-  if (Object.keys(payload).length === 0) return response;
+  // A page whose CSP blocks the operator's mark shows no mark: the built-in one
+  // would put the Pages logo on another brand's page.
+  const markBlocked = brand.markUrl !== null && !allowMarks;
+  const hasPayload = Object.keys(payload).length > 0;
+  if (!hasPayload && !markBlocked) return response;
 
   let body = await response.text();
   const headers = new Headers(response.headers);
@@ -240,7 +244,9 @@ export async function injectDeploymentBrand(
       markHref && markDarkHref
         ? `<img class="brand-mark" src="${escapeHtml(markHref)}" alt="" width="24" height="24">` +
           `<img class="brand-mark brand-mark-dark" src="${escapeHtml(markDarkHref)}" alt="" width="24" height="24">`
-        : BRAND_MARK_HTML;
+        : markBlocked
+          ? ""
+          : BRAND_MARK_HTML;
     const renderedName = escapedName ?? PRODUCT_NAME;
     body = body.replace(HEADER_BRAND, () => `>${renderedMark}${renderedName}</a>`);
   } else if (escapedName && body.includes(TEXT_ONLY_HEADER_BRAND)) {
@@ -249,7 +255,7 @@ export async function injectDeploymentBrand(
       () => `<a class="brand" href="/">${escapedName}</a>`,
     );
   }
-  if (body.includes("</head>")) {
+  if (hasPayload && body.includes("</head>")) {
     const meta = `<meta name="pages-brand" content="${escapeHtml(JSON.stringify(payload))}">`;
     body = body.replace("</head>", () => `${meta}</head>`);
   }

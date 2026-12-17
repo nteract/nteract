@@ -8,6 +8,7 @@ import {
 } from "../shared/brand-mark.ts";
 import worker from "./index.ts";
 import { gatewayFixture, publicOrigin } from "./gateway-fixture.mjs";
+import { html as oauthPage } from "./oauth.ts";
 import {
   BRAND_MARK_DARK_PATH,
   BRAND_MARK_PATH,
@@ -118,7 +119,10 @@ test("deploymentBrandAssetResponse redirects to HTTPS asset, falls back on ?defa
   assert.equal(icoView.getUint16(4, true), 1);
   assert.equal(icoBytes[6], 32);
   assert.equal(icoBytes[7], 32);
-  assert.deepEqual(icoBytes.slice(22, 30), [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.deepEqual(
+    Array.from(icoBytes.slice(22, 30)),
+    [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  );
 
   const icoHead = deploymentBrandAssetResponse(new Request(icoUrl, { method: "HEAD" }), icoUrl, {});
   assert.equal(icoHead.status, 200);
@@ -180,6 +184,22 @@ test("injectDeploymentBrand is zero-overhead when unset, rewrites brand safely, 
   assert.match(oauthHtml, /<a class="brand" href="\/">Quill &amp; &quot;Co&quot; &lt;3<\/a>/);
   assert.doesNotMatch(oauthHtml, /\/brand-mark\.svg/, "keeps data: mark under img-src data: CSP");
 
+  // The consent page: a custom mark that its CSP blocks leaves the wordmark alone.
+  const consentPage = () => oauthPage("Connect", "<p>Allow access?</p>");
+  const consentHeader = async (brandEnv) => {
+    const page = await injectDeploymentBrand(consentPage(), brandEnv, { anyStatus: true });
+    const text = await page.text();
+    return { text, header: text.slice(text.indexOf("<header"), text.indexOf("</header>")) };
+  };
+  const branded = await consentHeader(env);
+  assert.match(branded.header, /<a class="brand" href="\/">Quill &amp; &quot;Co&quot; &lt;3<\/a>/);
+  assert.ok(branded.text.includes(FAVICON_LINK), "keeps the inlined tab icon");
+  const markOnly = await consentHeader({ PAGES_BRAND_MARK_URL: env.PAGES_BRAND_MARK_URL });
+  assert.match(markOnly.header, /<a class="brand" href="\/">Pages<\/a>/);
+  assert.doesNotMatch(markOnly.text, /pages-brand/);
+  const nameOnly = await consentHeader({ PAGES_BRAND_NAME: "Quill" });
+  assert.ok(nameOnly.header.includes(`${BRAND_MARK_HTML}Quill</a>`));
+
   // CSP with default-src 'none' and no img-src also skips external mark URLs.
   const strictCspRes = new Response(sampleShell(), {
     status: 503,
@@ -193,6 +213,7 @@ test("injectDeploymentBrand is zero-overhead when unset, rewrites brand safely, 
   ).text();
   assert.match(strictHtml, /<title>Quill &amp; &quot;Co&quot; &lt;3<\/title>/);
   assert.doesNotMatch(strictHtml, /\/brand-mark\.svg/, "respects default-src 'none' fallback");
+  assert.ok(!strictHtml.includes(BRAND_MARK_HTML));
 
   // Bodyless HEAD response passes through untouched.
   const headRes = new Response(null, {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { parse as parseYaml } from "yaml";
 import {
   CLAUDE_PLUGIN_PATH,
   CLAUDE_PLUGIN_VERSION,
@@ -260,4 +261,17 @@ test("worker serves /connect/claude-plugin.zip when enabled", async () => {
   assert.equal(response.headers.get("content-type"), "application/zip");
   const entries = unzipEntries(new Uint8Array(await response.arrayBuffer()));
   assert.equal(JSON.parse(entries[".mcp.json"]).mcpServers.pages.url, `${origin}/mcp`);
+});
+
+test("the skill frontmatter survives brand names with YAML syntax", () => {
+  for (const name of ["Acme: Docs", "Docs #1 team", 'The "Quill" \\ Docs', "Quill"]) {
+    const { files } = claudePluginArchive({ ...cimdEnv, PAGES_BRAND_NAME: name });
+    const skill = files.find((file) => file.path === "skills/pages/SKILL.md").content;
+    const frontmatter = parseYaml(skill.split("\n---\n")[0].replace(/^---\n/, ""));
+    assert.equal(frontmatter.name, "pages");
+    assert.ok(frontmatter.description.startsWith(`Work with ${name} — shared documents`));
+    assert.ok(
+      frontmatter.description.endsWith("a link to a Page on https://pages-dev.kiloapps.io."),
+    );
+  }
 });

@@ -121,9 +121,13 @@ function pluginMcpConfig(origin: string) {
 }
 
 function pluginSkillMarkdown(origin: string, displayName: string): string {
+  // Brand names are free text; a JSON string is also a valid YAML scalar.
+  const description = JSON.stringify(
+    `Work with ${displayName} — shared documents that people and agents edit together — through the plugin's \`pages\` MCP server. Use when the user asks to list, read, create, edit, comment on, or share a Page or Project, add images, datasets or charts to one, or pastes a link to a Page on ${origin}.`,
+  );
   return `---
 name: pages
-description: Work with ${displayName} — shared documents that people and agents edit together — through the plugin's \`pages\` MCP server. Use when the user asks to list, read, create, edit, comment on, or share a Page or Project, add images, datasets or charts to one, or pastes a link to a Page on ${origin}.
+description: ${description}
 ---
 
 # ${displayName}

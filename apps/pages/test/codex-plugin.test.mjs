@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { parse as parseYaml } from "yaml";
 import {
   CODEX_PLUGIN_PATH,
   CODEX_PLUGIN_VERSION,
@@ -205,4 +206,17 @@ test("codexPluginResponse and worker route handle GET, HEAD, disabled deployment
       .pages.url,
     `${origin}/mcp`,
   );
+});
+
+test("the skill frontmatter survives brand names with YAML syntax", () => {
+  for (const name of ["Acme: Docs", "Docs #1 team", 'The "Quill" \\ Docs', "Quill"]) {
+    const { files } = codexPluginArchive({ ...cimdEnv, PAGES_BRAND_NAME: name });
+    const skill = files.find((file) => file.path === "skills/pages/SKILL.md").content;
+    const frontmatter = parseYaml(skill.split("\n---\n")[0].replace(/^---\n/, ""));
+    assert.equal(frontmatter.name, "pages");
+    assert.ok(frontmatter.description.startsWith(`Work with ${name} — shared documents`));
+    assert.ok(
+      frontmatter.description.endsWith("a link to a Page on https://pages-dev.kiloapps.io."),
+    );
+  }
 });
