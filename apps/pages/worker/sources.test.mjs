@@ -951,6 +951,98 @@ test("new table bindings require a source and retained revision; failed edits le
   });
 });
 
+test("dataframe source bindings derive media_type from the bound source and refuse mismatches or non-table sources", async (t) => {
+  const h = await sourcesHost(t, { store: true });
+  h.assets.head = async (key) => (key.endsWith(first) ? parquetHead(first) : null);
+  const csvSource = await h.setSource(h.host, [
+    {
+      op: "set_source",
+      source_id: "metrics-csv",
+      media_type: "text/csv",
+      text: "day,count\n2026-01-01,10\n",
+    },
+    {
+      op: "set_source",
+      source_id: "config-json",
+      media_type: "application/json",
+      text: '{"limit":10}',
+    },
+    usage(),
+  ]);
+  assert.equal(csvSource.status, 200, JSON.stringify(csvSource.body));
+
+  // Omitting media_type on insert_node takes text/csv from the bound source.
+  const read0 = await h.tool(h.host, "read_page", { include_content: false });
+  const insertArgs = {
+    revision: read0.body.revision,
+    nonce: "csv-binding-insert",
+    operations: [
+      { op: "insert_node", type: "dataframe", attrs: { binding: { source_id: "metrics-csv" } } },
+    ],
+  };
+  const inserted = await h.tool(h.host, "edit_page", insertArgs);
+  assert.equal(inserted.status, 200, JSON.stringify(inserted.body));
+  const csvNodeId = inserted.body.result.edits[0].nodes[0];
+
+  // Exact replay with omitted media_type still matches the receipt fingerprint.
+  const replayed = await h.tool(h.host, "edit_page", insertArgs);
+  assert.equal(replayed.status, 200, JSON.stringify(replayed.body));
+  assert.deepEqual(replayed.body.result.edits, inserted.body.result.edits);
+
+  const outline1 = await h.tool(h.host, "read_page", { include_content: false });
+  const csvEntry = outline1.body.outline.entries.find((n) => n.node_id === csvNodeId);
+  assert.equal(csvEntry.attrs.media_type, "text/csv");
+
+  // Rebinding a CSV dataframe to a Parquet source updates media_type automatically.
+  const reboundToParquet = await h.setSource(h.host, [
+    { op: "set_node", node_id: csvNodeId, attrs: { binding: { source_id: "usage" } } },
+  ]);
+  assert.equal(reboundToParquet.status, 200, JSON.stringify(reboundToParquet.body));
+  const outline2 = await h.tool(h.host, "read_page", { include_content: false });
+  assert.equal(
+    outline2.body.outline.entries.find((n) => n.node_id === csvNodeId).attrs.media_type,
+    PARQUET,
+  );
+
+  // Rebinding back to a pinned CSV revision whose source later became Parquet takes the pinned revision's media_type.
+  const upgraded = await h.setSource(h.host, [
+    { op: "set_source", source_id: "metrics-csv", asset_id: first, source_revision: "1" },
+  ]);
+  assert.equal(upgraded.status, 200, JSON.stringify(upgraded.body));
+  const reboundToPinnedCsv = await h.setSource(h.host, [
+    {
+      op: "set_node",
+      node_id: csvNodeId,
+      attrs: { binding: { source_id: "metrics-csv", revision: "1" } },
+    },
+  ]);
+  assert.equal(reboundToPinnedCsv.status, 200, JSON.stringify(reboundToPinnedCsv.body));
+  const outline3 = await h.tool(h.host, "read_page", { include_content: false });
+  assert.equal(
+    outline3.body.outline.entries.find((n) => n.node_id === csvNodeId).attrs.media_type,
+    "text/csv",
+  );
+
+  // Explicit media_type that disagrees with the bound source is refused with 415.
+  const mismatch = await h.setSource(h.host, [
+    {
+      op: "insert_node",
+      type: "dataframe",
+      attrs: { binding: { source_id: "metrics-csv", revision: "1" }, media_type: PARQUET },
+    },
+  ]);
+  assert.equal(mismatch.status, 415, JSON.stringify(mismatch.body));
+  assert.match(mismatch.body.error, /text\/csv/);
+
+  // Binding a JSON source to a dataframe is refused with 415 and points to views.
+  const jsonBound = await h.setSource(h.host, [
+    { op: "insert_node", type: "dataframe", attrs: { binding: { source_id: "config-json" } } },
+  ]);
+  assert.equal(jsonBound.status, 415, JSON.stringify(jsonBound.body));
+  assert.match(jsonBound.body.error, /application\/json/);
+  assert.match(jsonBound.body.error, /view/i);
+});
+
 test("ESM and WAV sources bind to an executable view through the real Page host", async (t) => {
   const h = await sourcesHost(t);
   h.assets.head = async (key) => ({

@@ -176,7 +176,7 @@ test("an abandoned attempt frees its key, and its late result changes nothing", 
   // At the attempt's deadline the starter gives up and the attempt expires,
   // so the waiter starts the second attempt itself.
   t.mock.timers.tick(isolateSetupTimeouts.poll);
-  assert.equal(await first, "Pages is starting. Try again.");
+  assert.equal(await first, "Pages is starting; no changes were made. Try again.");
   await turns();
   assert.equal(runs, 2);
   // The abandoned attempt fails late. It names an old generation, so the
@@ -409,7 +409,7 @@ test(
     const refused = await first;
     assert.equal(refused.status, 503);
     assert.deepEqual(await refused.json(), {
-      error: "Pages is starting. Try again.",
+      error: "Pages is starting; no changes were made. Try again.",
       code: "request_timeout",
       retryable: true,
     });

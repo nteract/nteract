@@ -257,7 +257,7 @@ function startingGateway(t, extra = {}) {
 }
 
 const STARTING_JSON = {
-  error: "Pages is starting. Try again.",
+  error: "Pages is starting; no changes were made. Try again.",
   code: "request_timeout",
   retryable: true,
 };

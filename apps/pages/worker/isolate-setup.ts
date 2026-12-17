@@ -51,7 +51,7 @@ const startingRefusals: WeakSet<object> = new WeakSet();
 // Plain fields, not HttpError: auth.ts imports a module that uses this one.
 const waitTimeout = () => {
   const error = withAdmissionReason(
-    Object.assign(new Error("Pages is starting. Try again."), {
+    Object.assign(new Error("Pages is starting; no changes were made. Try again."), {
       status: 503,
       code: "request_timeout",
     }),

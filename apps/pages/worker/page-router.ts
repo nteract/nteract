@@ -23,6 +23,7 @@ import { agentPictureKey, agentProfileLabel, agentProfileSlug } from "../shared/
 import { withRegisteredAgentProfile } from "./agent-profiles-store.ts";
 import { commentThreads } from "../model/comments-doc.ts";
 import { listSources, readSource } from "../model/sources-doc.ts";
+import { DATAFRAME_MEDIA_TYPES } from "../shared/dataset-assets.ts";
 import { commentsDocUuid, commentsDocumentId, derivedDocumentId } from "./comments-store.ts";
 import { MEMBER_FORMATS, pageDocuments, recordDocumentFormats } from "../model/document-types.ts";
 import { readTargets, writeTargets } from "../model/agent-presence.ts";
@@ -1344,6 +1345,9 @@ export async function run(
         heads?: string[];
         commentHeads?: string[];
       } = {};
+      const bindingKey = (binding: { source_id: string; revision?: string }) =>
+        `${binding.source_id}\0${binding.revision ?? ""}`;
+      const bindingMediaTypes = new Map<string, string>();
 
       // A move re-anchors the comment threads on the text it moves. Both the
       // Page change and the comments rewrite are journaled in one entry under
@@ -1414,15 +1418,27 @@ export async function run(
                 const binding = op.attrs?.binding;
                 if (!binding) continue;
                 const source = readSource(host.sourcesView(), binding.source_id);
-                if (
-                  binding.revision !== undefined &&
-                  !source.history.some((state) => state.revision === binding.revision)
-                )
+                const target =
+                  binding.revision !== undefined
+                    ? source.history.find((state) => state.revision === binding.revision)
+                    : source;
+                if (!target)
                   throw new HttpError(
                     400,
                     "The source history does not hold that revision",
                     "unknown_source_revision",
                   );
+                if (!DATAFRAME_MEDIA_TYPES.includes(target.media_type))
+                  throw new HttpError(
+                    415,
+                    `A dataframe can only bind Parquet or CSV sources; source "${binding.source_id}" is ${target.media_type}. Use a view to display it.`,
+                  );
+                if (op.attrs.media_type !== undefined && op.attrs.media_type !== target.media_type)
+                  throw new HttpError(
+                    415,
+                    `Source "${binding.source_id}" is ${target.media_type}, not ${op.attrs.media_type}`,
+                  );
+                bindingMediaTypes.set(bindingKey(binding), target.media_type);
               }
               // Each view node names a view this Page holds. The refusal
               // names the ones a view node can name, at most MAX_VIEWS.
@@ -1451,9 +1467,32 @@ export async function run(
         apply: (doc, effectiveArgs) => {
           try {
             const trace: import("../model/agent-presence.ts").EditTraceEntry[] = [];
+            const resolvedArgs =
+              bindingMediaTypes.size > 0 && Array.isArray(effectiveArgs.operations)
+                ? {
+                    ...effectiveArgs,
+                    operations: effectiveArgs.operations.map((op) => {
+                      if (
+                        !isMap(op) ||
+                        !(
+                          (op.op === "insert_node" && op.type === "dataframe") ||
+                          op.op === "set_node"
+                        ) ||
+                        !isMap(op.attrs) ||
+                        !isMap(op.attrs.binding) ||
+                        op.attrs.media_type !== undefined
+                      )
+                        return op;
+                      const media_type = bindingMediaTypes.get(
+                        bindingKey(op.attrs.binding as { source_id: string; revision?: string }),
+                      );
+                      return media_type ? { ...op, attrs: { ...op.attrs, media_type } } : op;
+                    }),
+                  }
+                : effectiveArgs;
             const options = {
               operation: body.operation,
-              arguments: effectiveArgs,
+              arguments: resolvedArgs,
               identity: publicIdentity(identity),
               trace,
               comments: moves,
