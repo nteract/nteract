@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
+import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { COMMENT_INBOX_PUSH_KEY } from "./comment-inbox-push.ts";
 import { commentsDocumentId } from "./comments-store.ts";
@@ -8,6 +9,7 @@ import { Page } from "./index.ts";
 import { pumpAfterSyncFrame } from "./page-hibernation.ts";
 import { treeOf } from "./plain-sync.ts";
 import { Storage } from "./trash-fixture.mjs";
+import { browserSession, SESSION_SECRET } from "./browser-session-fixture.mjs";
 import {
   applyInboxPush,
   applyInboxRemoval,
@@ -67,6 +69,8 @@ async function host(t, { gate }) {
   };
   const env = {
     ...auth.env,
+    NOTEBOOK_CLOUD_APP_SESSION_SECRET: SESSION_SECRET,
+    DB: sqliteD1(t).open(),
     PAGES_SEARCH_INDEX: "false",
     ...(!gate && { PAGES_COMMENT_INBOX: "false" }),
     CATALOGS: {
@@ -137,14 +141,21 @@ async function host(t, { gate }) {
   const firstBlock = async () =>
     (await tool("read_page", { comments: "none" })).body.outline.entries[0].node_id;
   const setRole = async (role, nonce) => {
-    const response = await call("/internal/access", {
+    // The owner shares from the browser; their API key can't.
+    const session = await browserSession(env, `user:anaconda-fixture:${auth.subject}`, {
+      origin: "https://pages.invalid",
+    });
+    const shared = requestFor("", "/internal/access", {
       action: "set_role",
       principal: COMMENTER,
       role,
       expected_revision: page.metadata.acl?.revision ?? 0,
       nonce,
     });
-    assert.equal(response.status, 200, JSON.stringify(response.body));
+    shared.headers.delete("authorization");
+    for (const [name, value] of Object.entries(session)) shared.headers.set(name, value);
+    const response = await page.fetch(shared);
+    assert.equal(response.status, 200, await response.clone().text());
     await settle();
   };
   return {

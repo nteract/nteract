@@ -1061,7 +1061,9 @@ authsu rather than running its own `/oauth/*` authorization server:
 - `/.well-known/oauth-protected-resource` advertises `resource: <origin>` and
   `/.well-known/oauth-protected-resource/mcp` advertises
   `resource: <origin>/mcp`, both pointing `authorization_servers` at authsu
-  with scopes `pages:read`, `pages:write`, and `pages:share`.
+  with scopes `pages:read` and `pages:write`. Pages also accepts `pages:share`
+  from a token but doesn't advertise it, so a client that requests every
+  advertised scope doesn't ask for sharing.
 - `/oauth/authorize` and `/.well-known/oauth-authorization-server` return
   `404`. The token and revocation endpoints also return `404` by default.
 - Set `PAGES_AUTHSU_OAUTH_MODE=pages` to retain Pages-issued agent OAuth
@@ -1625,7 +1627,7 @@ host alone for any other metadata-document client ([Outbound requests](#outbound
 | `sign_in.failed` | An OIDC callback was refused. No principal. | `reason`, `phase`, `kind`, `outcome` (`failure_page` or `already_signed_in`) |
 | `sign_out` | `POST /api/auth/logout` deleted a live session, or `POST /api/auth/logout-all` signed the account out everywhere. | `scope`: `all` for sign out everywhere |
 | `session.expired` | A session in use ended at refresh. | `reason`: `refresh_rejected`, `identity_rejected`, `lease_abandoned`, `seal_unreadable` |
-| `oauth.consent_granted`, `oauth.consent_denied` | A person chose Allow access or Cancel. | `client_id`, `scope` |
+| `oauth.consent_granted`, `oauth.consent_denied` | A person chose Allow access or Cancel. | `client_id`, `scope` (what was granted, or what was requested when denied) |
 | `oauth.code_issued` | An authorization code followed consent. | `client_id`, `scope` |
 | `oauth.token_issued` | `/oauth/token` issued tokens. | `grant`, `grant_type` (`authorization_code` or `refresh_token`), `scope`, `refresh` |
 | `oauth.token_refused` | `/oauth/token` refused a request, including a 503. | `grant_type`, `reason` (OAuth error code) |

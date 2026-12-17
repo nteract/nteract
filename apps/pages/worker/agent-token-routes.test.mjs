@@ -16,7 +16,7 @@ const secret = "kilo-exchange-fixture-secret-0123456789";
 // The fixture replaces fetch; the fake Kilo needs the real one.
 const send = globalThis.fetch;
 
-async function oauthToken(env, identity) {
+async function oauthToken(env, identity, scope = "pages:read pages:write offline_access") {
   const verifier = "v".repeat(43);
   const client = {
     clientId: "https://chatgpt.com/oauth/client.json",
@@ -25,7 +25,7 @@ async function oauthToken(env, identity) {
   };
   const { code } = await issueAuthorizationCode(env, {
     ...client,
-    scope: "pages:read pages:write offline_access",
+    scope,
     codeChallenge: await secretHash(verifier),
     identity,
   });
@@ -117,7 +117,7 @@ test("a Kilo agent token previews and confirms delete_project", async (t) => {
 
 /** A Project member adds a Page to the owner's Project: the member's Catalog
  * forwards the creation to the owner's. */
-async function memberCreates(env, { ownerToken, memberToken, member }) {
+async function memberCreates(env, { ownerToken, sharerToken = ownerToken, memberToken, member }) {
   env.PAGES_ASSETS = new Bucket();
   const created = await mcp(env, ownerToken, "manage_project", {
     action: "create",
@@ -126,7 +126,7 @@ async function memberCreates(env, { ownerToken, memberToken, member }) {
   });
   assert.equal(created.isError, false, JSON.stringify(created.body));
   const projectId = created.body.project_id;
-  const shared = await mcp(env, ownerToken, "manage_access", {
+  const shared = await mcp(env, sharerToken, "manage_access", {
     project_id: projectId,
     action: "set_role",
     principal: member,
@@ -227,9 +227,50 @@ test("a Project member adds a Page and discovers modules with a Kilo agent token
   });
   await memberCreates(w.env, {
     ownerToken: kilo.mintToken({ id: "sharing-owner" }, { audience }),
+    // A Kilo token can't share, so the owner shares through an OAuth grant.
+    sharerToken: await oauthToken(
+      w.env,
+      {
+        principal: "user:kilo:sharing-owner",
+        namespace: "user:kilo",
+        displayName: "Sharing Owner",
+      },
+      "pages:read pages:write pages:share offline_access",
+    ),
     memberToken: kilo.mintToken({ id: "sharing-member" }, { audience }),
     member: "user:kilo:sharing-member",
   });
+  // The same owner's Kilo token can neither read nor change sharing.
+  const ownerToken = kilo.mintToken({ id: "sharing-owner" }, { audience });
+  const { body: listed } = await mcp(w.env, ownerToken, "list_projects", {});
+  const [{ project_id }] = listed.projects;
+  for (const [name, args] of [
+    ["get_access", { project_id }],
+    [
+      "manage_access",
+      {
+        project_id,
+        action: "set_role",
+        principal: "user:kilo:sharing-member",
+        role: null,
+        expected_revision: 1,
+        nonce: crypto.randomUUID(),
+      },
+    ],
+  ]) {
+    const refused = await mcp(w.env, ownerToken, name, args);
+    assert.equal(refused.isError, true, name);
+    assert.equal(refused.body.code, "sharing_not_allowed", name);
+  }
+  const kept = await mcp(
+    w.env,
+    kilo.mintToken({ id: "sharing-member" }, { audience }),
+    "list_projects",
+    {
+      project_id,
+    },
+  );
+  assert.equal(kept.body.role, "editor");
   await w.settle();
 });
 

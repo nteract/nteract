@@ -14,6 +14,7 @@ import { pageAddress, pageIdOf } from "./page-address.mjs";
 import {
   api as browserApi,
   createMcpClient,
+  createSharer,
   createStepLogger,
   launchSmokeBrowser,
   keepListView,
@@ -30,6 +31,7 @@ const browser = await launchSmokeBrowser();
 const report = { completed: [], errors: [] };
 const complete = createStepLogger("Projects E2E", report);
 const mcp = createMcpClient({ origin, keys, driver: "Projects E2E agent" });
+const share = createSharer(browser, origin);
 const ok = async (name, operation, args) => {
   const result = await mcp(name, operation, args);
   assert.equal(result.isError, false, `${operation}: ${JSON.stringify(result.body)}`);
@@ -1499,7 +1501,7 @@ try {
     ["alice@localhost", "editor"],
     ["bob@localhost", "viewer"],
   ]) {
-    const invited = await ok("owner", "manage_access", {
+    const invited = await share("manage_project_access", {
       project_id: team.project_id,
       action: "invite",
       email,
@@ -1961,8 +1963,8 @@ try {
     project_id: leaseProject.project_id,
     nonce: crypto.randomUUID(),
   });
-  const grant = await ok("owner", "get_access", { project_id: leaseProject.project_id });
-  await ok("owner", "manage_access", {
+  const grant = await share("get_project_access", { project_id: leaseProject.project_id });
+  await share("manage_project_access", {
     project_id: leaseProject.project_id,
     action: "invite",
     email: "alice@localhost",
@@ -2012,7 +2014,7 @@ try {
   await expect(
     member.getByRole("link", { name: "Inherited lease Page", exact: true }),
   ).toBeVisible();
-  const claimed = await ok("owner", "get_access", { project_id: leaseProject.project_id });
+  const claimed = await share("get_project_access", { project_id: leaseProject.project_id });
   const memberPrincipal = (await browserApi(member, "/api/auth/session")).body.identity.principal;
   assert.equal(claimed.members[memberPrincipal]?.role, "editor");
   assert.equal(claimed.invites.length, 0, "verified login claims the Project email invitation");
@@ -2047,11 +2049,11 @@ try {
   await member.keyboard.press("End");
   await member.keyboard.insertText(" Unsynced lease recovery.");
   await expect(leaseContent).toContainText("Unsynced lease recovery.");
-  const latestAccess = await ok("owner", "get_access", {
+  const latestAccess = await share("get_project_access", {
     project_id: leaseProject.project_id,
   });
   const revokedAt = Date.now();
-  await ok("owner", "manage_access", {
+  await share("manage_project_access", {
     project_id: leaseProject.project_id,
     action: "set_role",
     principal: memberPrincipal,

@@ -23,7 +23,7 @@
  * The directory still checks the caller's membership live on each call. The
  * credential travels only from D1 to the directory: it never reaches a
  * response, an identity or a log line. */
-import { HttpError, json, readJson } from "./auth.ts";
+import { HttpError, json, readJson, requireSharing } from "./auth.ts";
 import {
   DirectoryProtocolError,
   DirectoryRateLimited,
@@ -140,8 +140,7 @@ async function searchContext(
   const directory = organizationDirectory(env) as OrganizationDirectoryAdapter | null;
   if (!directory)
     throw new HttpError(404, "Organization search isn't used here", MEMBER_SEARCH_UNAVAILABLE);
-  if (identity?.credentialKind === "oauth" && !identity.canShare)
-    throw new HttpError(403, "Pages sharing permission is required", "oauth_insufficient_scope");
+  requireSharing(identity);
   const id = checkedId(organizationId, "an organization");
   const proofByOrg = (await organizationProof(env, identity, [id], now)) as Record<
     string,

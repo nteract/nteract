@@ -151,7 +151,7 @@ This plugin signs in with OAuth. There are no API keys in the plugin. Never ask 
 - Before editing a Page others may be in, catch up with \`read_page_changes\`.
 - Every write (\`create_page\`, \`edit_page\`, …) takes a fresh \`nonce\` (${NONCE_MIN_LENGTH}–${NONCE_MAX_LENGTH} non-control characters, not whitespace-only). On a retry, resend the same payload with the same nonce.
 - Results carry \`url\`. Give the user that link rather than a raw \`page_id\`.
-- Sharing tools need the separate \`pages:share\` permission, which this plugin doesn't request by default. If a sharing call fails for scope, tell the user.
+- Sharing is the user's decision. The sharing tools appear only if the user allowed sharing when they connected. Otherwise give them the link and ask them to use the Share button there.
 
 For anything else — images, datasets, Vega-Lite charts, anywidgets, tags, trash, error codes — fetch only the guide you need from ${origin}/llms.txt and the guides it links under ${origin}/llms/.
 
