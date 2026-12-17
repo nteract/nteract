@@ -996,6 +996,9 @@ details.document-actions > div button {
   padding: 0.25rem 0;
   margin: 0 0 1.25rem;
   border-radius: 0;
+  /* The title is a one-line input. Browsers drop the ellipsis while it has
+     focus, so the whole title can be read and edited. */
+  text-overflow: ellipsis;
 }
 .document-title::placeholder {
   color: var(--muted-foreground);

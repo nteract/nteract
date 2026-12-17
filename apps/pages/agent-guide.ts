@@ -37,7 +37,7 @@ import {
   saveKeyCommand,
 } from "./agent-client-setup.ts";
 import { PRODUCT_NAME } from "./shared/product.ts";
-import { MAX_PAGE_TITLE } from "./shared/page-title.ts";
+import { MAX_PAGE_TITLE, SUGGESTED_PAGE_TITLE } from "./shared/page-title.ts";
 import {
   INLINE_SOURCE_BATCH_MAX_BYTES,
   INLINE_SOURCE_MAX_BYTES,
@@ -1110,7 +1110,9 @@ A Project has editable content and a hierarchy of Pages, with its own ID startin
 (older Projects keep IDs that start with sp_). Page IDs are bare UUIDs. Passing one where the other belongs returns code
 project_id_as_page_id or page_id_as_project_id, naming the right tool and argument.
 
-- manage_project (action: "create"): title, optional description and nonce. It returns project_id,
+- manage_project (action: "create"): title, optional description and nonce. Keep the title
+  under ${SUGGESTED_PAGE_TITLE} characters and put scope in the description; a longer one, here or in an
+  update, is saved with the advisory warning title_too_long. It returns project_id,
   title, description, revision, role, owner, url and document_id. Resending the
   same nonce and payload while its receipt is kept finishes the same Project;
   it never creates a second one. A receipt is kept for at most seven days, and
@@ -1233,24 +1235,26 @@ misses are no longer served.
 
 ### One title, with the body left intact
 
-The title field is already rendered as the large Page heading above the body and
-used in navigation. Put the document title there once. For create_page, supply
-body-only markdown: start with introductory prose or a real section heading,
-not another heading that repeats or paraphrases the Page title. The same applies
-when inserting or replacing opening content with edit_page. To rename the Page,
-use set_title rather than adding a new heading to its body.
+The title field is the large heading above the body and the name in navigation.
+For create_page, supply body-only markdown: start with introductory prose or a
+real section heading, not one that repeats or paraphrases the title. The same
+applies to opening content in edit_page. To rename the Page, use set_title, not
+a new heading.
 
 A title is a string of up to ${MAX_PAGE_TITLE} characters, for create_page and
 set_title alike; a longer one is refused, never cut. set_title takes "" and
 stores it: the Page then shows as Untitled in listings. null is refused, since
 a Page always has a title; null clears only an image's title.
 
-For example, a Page titled "Release plan" can start its body with "We are preparing
-the next release." followed by a "## Checklist" section. It should not also start
-with "# Release plan" or "# Our release plan". If importing a complete Markdown
-document with its own title, put that title in the title field and the remaining
-content in markdown, unless the user explicitly wants the original layout.
-Pages preserves supplied body content; it does not silently delete headings.
+Keep a title under ${SUGGESTED_PAGE_TITLE} characters: the header shows one line. Put a subtitle or
+scope in the opening paragraph, and omit what the Project or parent title says.
+A longer title is saved with the advisory warning title_too_long, which may
+carry a suggested_title. Keep a long title the user chose.
+
+For example, a Page titled "Release plan" can start with "We are preparing the
+next release.", not "# Release plan" or "# Our release plan". To import Markdown
+with its own title, put that title in the title field and the rest in markdown,
+unless the user wants the original layout.
 
 Read back the opening after creating a Page. create_page and edit_page can
 return advisory warnings with code opening_heading_repeats_title, the heading's

@@ -45,6 +45,7 @@ import { assetReadArguments } from "./asset-reads.ts";
 import { DOWNLOAD_AUTHORIZE_PATH, issueAssetDownload } from "./asset-downloads.ts";
 import { RENDER_HOST_PATHS, RENDER_SYNC_PATH } from "./render-links.ts";
 import { applyCommentRewrites, moveComments } from "../model/move-nodes.ts";
+import { titleLengthWarning } from "../model/title-length-warning.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
 import { listStartWarning } from "../model/list-start-warning.ts";
 import { mermaidSyntaxWarnings } from "../model/mermaid-warning.ts";
@@ -551,6 +552,7 @@ export async function run(
           );
           assertDocumentLimits(doc);
           const warnings = [
+            titleLengthWarning(doc.title),
             openingTitleWarning(doc),
             listStartWarning(args.markdown),
             ...mermaidSyntaxWarnings(doc),

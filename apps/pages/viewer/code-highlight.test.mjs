@@ -231,6 +231,57 @@ test("structural edits leave the same decorations as a freshly built field", asy
   }
 });
 
+// A mark change leaves adjacent unchanged sections in the change set. Mapping
+// the token ranges has to step over all of them before the next replacement.
+test("formatting text above a code block and editing in one change keeps its tokens in place", async () => {
+  const { GardState, decode, projectChanges, config, block, ranges } = await harness();
+  const text = (value, marks) => ({ type: "text", value, ...(marks && { marks }) });
+  const nested = (type, params) => {
+    const span = block(type, params);
+    return { ...span, value: { ...span.value, parents: ["unordered-list-item"] } };
+  };
+  const source =
+    "const knownProject = resolved.unavailable\n  ? host.projectAccessState?.snapshot\n  : resolved.snapshot;";
+  const strong = { strong: true };
+  const plain = [text("See the snippet below now")];
+  const cases = [
+    ["a mark alone", plain, [text("See the "), text("snippet", strong), text(" below now")]],
+    [
+      "a mark, then an insertion",
+      plain,
+      [text("See the "), text("snippet", strong), text(" below now!")],
+    ],
+    ["a mark, then a deletion", plain, [text("See the "), text("snippet", strong), text(" below")]],
+    [
+      "a mark removed, then an insertion",
+      [text("See the "), text("snippet", strong), text(" below now")],
+      [text("See the snippet below now!")],
+    ],
+    [
+      "an insertion, then a mark",
+      plain,
+      [text("Go see the "), text("snippet", strong), text(" below now")],
+    ],
+  ];
+  for (const [placement, code] of [
+    ["top level", [block("code-block", "ts"), text(source)]],
+    [
+      "in a list item",
+      [block("unordered-list-item"), text("Fix:"), nested("code-block", "ts"), text(source)],
+    ],
+  ])
+    for (const [name, before, after] of cases) {
+      const page = (intro) => decode([block("paragraph"), ...intro, ...code]).doc;
+      const start = GardState.create({ doc: page(before), config });
+      const target = page(after);
+      const { state } = start.update({ changes: projectChanges(start.doc, target) });
+      assert.ok(state.doc.eq(target), `${placement}, ${name}: edit applied`);
+      const fresh = ranges(GardState.create({ doc: target, config }));
+      assert.ok(fresh.length > 0, `${placement}: the block has tokens`);
+      assert.deepEqual(ranges(state), fresh, `${placement}, ${name}`);
+    }
+});
+
 test("built-in functions such as Python's print get a token color", () => {
   assert.equal(tokenClass("builtin"), "special");
   const { parser } = languageFor("python");

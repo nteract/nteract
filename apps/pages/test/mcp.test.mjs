@@ -830,6 +830,9 @@ test("MCP initialization guides title authoring and successful receipts preserve
   );
   const createTool = listedTools({}).find((tool) => tool.name === "create_page");
   assert.match(createTool.description, /in chat, refer to it by title or url, never page_id/);
+  assert.match(createTool.inputSchema.properties.title.description, /under 60 characters/);
+  const projectTool = listedTools({}).find((tool) => tool.name === "manage_project");
+  assert.match(projectTool.inputSchema.properties.title.description, /under 60 characters/i);
   const receipt = {
     page_id: pageId,
     heads: ["b".repeat(64)],

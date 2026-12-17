@@ -8,6 +8,7 @@ import { TestScheduler } from "rxjs/testing";
 import {
   MEMBER_SEARCH_IDLE,
   createMemberSearch,
+  exactLookupEmail,
   memberSearchTransition,
   searchMembers,
   shownMembers,
@@ -508,4 +509,91 @@ test("dispose then activate during a rate-limit wait preserves the remaining dea
   ]);
   assert.ok(pastDeadline.seen.includes("1200 idle:jess"));
   assert.equal(pastDeadline.seen.at(-1), "1225 results:jess");
+});
+
+test("exact email lookup is opt-in, ignores partial emails, uses emailDebounceMs, and sends { email } for complete addresses", async () => {
+  assert.equal(exactLookupEmail("  Denis@Anaconda.COM  "), "denis@anaconda.com");
+  assert.equal(exactLookupEmail("denis@"), null);
+  assert.equal(exactLookupEmail("denis@localhost"), null);
+  assert.equal(exactLookupEmail("denis"), null);
+
+  // With emailLookup enabled, partial email stays idle; complete email (including >100 chars) enters waiting.
+  assert.equal(
+    memberSearchTransition(
+      MEMBER_SEARCH_IDLE,
+      { type: "typed", organizationId: org, query: "denis@anaco" },
+      { emailLookup: true },
+    ).name,
+    "idle",
+  );
+  assert.deepEqual(
+    memberSearchTransition(
+      MEMBER_SEARCH_IDLE,
+      { type: "typed", organizationId: org, query: "denis@anaconda.com" },
+      { emailLookup: true },
+    ),
+    { name: "waiting", organizationId: org, query: "denis@anaconda.com" },
+  );
+  const longEmail = `${"a".repeat(120)}@example.com`;
+  assert.equal(
+    memberSearchTransition(
+      MEMBER_SEARCH_IDLE,
+      { type: "typed", organizationId: org, query: longEmail },
+      { emailLookup: true },
+    ).name,
+    "waiting",
+  );
+
+  // Email lookups wait for emailDebounceMs so half-typed domains do not fire early.
+  const scheduler = new TestScheduler((actual, expected) => assert.deepEqual(actual, expected));
+  const firedAt = [];
+  scheduler.run(({ cold, flush }) => {
+    const picker = createMemberSearch({
+      emailLookup: true,
+      debounceMs: 25,
+      emailDebounceMs: 60,
+      scheduler,
+      search: ({ query }) => {
+        firedAt.push({ query, at: scheduler.now() });
+        return of({ members: [] });
+      },
+    });
+    cold("0ms a").subscribe(() => picker.type(org, "denis@anaconda.c"));
+    cold("40ms a").subscribe(() => picker.type(org, "denis@anaconda.com"));
+    flush();
+    picker.dispose();
+  });
+  assert.deepEqual(firedAt, [{ query: "denis@anaconda.com", at: 100 }]);
+
+  const calls = [];
+  const fakeSend = (path, init) => {
+    calls.push({ path, body: JSON.parse(init.body) });
+    return Promise.resolve({ members: [] });
+  };
+  const controller = new AbortController();
+  await searchMembers(
+    { organizationId: org, query: "Denis@Anaconda.COM" },
+    controller.signal,
+    fakeSend,
+    { emailLookup: true },
+  );
+  await searchMembers(
+    { organizationId: org, query: "Denis@Anaconda.COM" },
+    controller.signal,
+    fakeSend,
+  );
+  await searchMembers({ organizationId: org, query: "Denis" }, controller.signal, fakeSend, {
+    emailLookup: true,
+  });
+  assert.deepEqual(calls, [
+    {
+      path: "/api/organization-members",
+      body: { organization_id: org, email: "denis@anaconda.com" },
+    },
+    {
+      path: "/api/organization-members",
+      body: { organization_id: org, query: "Denis@Anaconda.COM" },
+    },
+    { path: "/api/organization-members", body: { organization_id: org, query: "Denis" } },
+  ]);
 });

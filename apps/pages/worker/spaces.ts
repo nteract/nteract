@@ -18,6 +18,7 @@
  * the `Space` class behind the `PROJECTS` binding. Messages and error codes
  * are not stored, so they use the Project name.
  */
+import { titleLengthWarning } from "../model/title-length-warning.ts";
 import {
   HttpError,
   authenticate,
@@ -1034,7 +1035,9 @@ export class Space {
       revision: record.revision + 1,
       updated_at: new Date().toISOString(),
     };
-    const receipt = publicSpace(next);
+    const tooLong =
+      next.title !== record.title ? titleLengthWarning(next.title, "project_update") : null;
+    const receipt = { ...publicSpace(next), ...(tooLong && { warnings: [tooLong] }) };
     await this.ctx.storage.put({
       [RECORD]: next,
       [receiptKey(key)]: { fingerprint: digest, receipt, at: Date.now() },
