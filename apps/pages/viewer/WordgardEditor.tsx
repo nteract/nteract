@@ -65,7 +65,7 @@ import { validAlignment, ALIGNMENTS } from "../model/node-registry.ts";
 import { MobileBar } from "./MobileBar.tsx";
 import { paragraphTargets, registerMobilePassages } from "./mobile-passage.ts";
 import { mobileCommentScope } from "./mobile-comment.ts";
-import { MOBILE_EDITOR_QUERY } from "./visual-viewport.ts";
+import { caretCovered, MOBILE_EDITOR_QUERY } from "./visual-viewport.ts";
 import {
   resolveUploadPreview,
   setUploadPreview,
@@ -1617,6 +1617,18 @@ export function WordgardEditor(props: WordgardEditorProps) {
     media.addEventListener("change", change);
     return () => media.removeEventListener("change", change);
   }, []);
+  const barShown = mobile && editable && !pickingParagraph && !!(format?.focused || barFocus);
+  // Tapping a line low on the screen brings up the keyboard and the bar on top
+  // of it. Scroll the caret clear of them without waiting for a keystroke.
+  useEffect(() => {
+    if (!barShown) return;
+    const subscription = caretCovered().subscribe(() => {
+      const editor = view.current;
+      if (!editor?.hasFocus) return;
+      editor.dispatch({ effects: Wordgard.scrollIntoView(editor.state.selection.head) });
+    });
+    return () => subscription.unsubscribe();
+  }, [barShown]);
   useEffect(() => {
     const editor = view.current,
       element = toolbar.current;
@@ -2074,7 +2086,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
           </button>
         </div>
       )}
-      {mobile && editable && !pickingParagraph && (format?.focused || barFocus) && (
+      {barShown && (
         <MobileBar
           imageAlignmentControl={imageAlignmentControl}
           barRef={mobileBar}

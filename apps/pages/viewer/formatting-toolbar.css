@@ -113,7 +113,10 @@
   position: relative;
   display: inline-grid;
   place-items: center;
-  flex: 0 0 44px;
+  /* The buttons narrow before the text style does, so every action stays on
+     screen on a 320px phone. */
+  flex: 0 1 44px;
+  min-width: 36px;
   height: 44px;
   padding: 0;
   border: 0;
@@ -128,6 +131,8 @@
   opacity: 0.4;
 }
 .mobile-bar-style {
+  flex: 0 0.01 auto;
+  min-width: 0;
   height: 44px;
   max-width: 108px;
   padding: 0 8px;

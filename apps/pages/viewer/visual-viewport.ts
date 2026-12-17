@@ -12,7 +12,22 @@
 // already keeps fixed and sticky elements on screen for those on its
 // compositor. Following them from script would move the bars a frame or more
 // behind the scroll, which reads as a jiggle, so the insets stay at zero then.
-import { animationFrameScheduler, auditTime, fromEvent, merge } from "rxjs";
+import {
+  animationFrameScheduler,
+  asyncScheduler,
+  auditTime,
+  EMPTY,
+  filter,
+  fromEvent,
+  map,
+  merge,
+  Observable,
+  scan,
+  startWith,
+  switchMap,
+  timer,
+  type SchedulerLike,
+} from "rxjs";
 
 export type VisualViewportMetrics = { offsetTop?: number; height?: number; scale?: number };
 export type ViewportInsets = { top: number; bottom: number; keyboard: number; height: number };
@@ -170,4 +185,66 @@ export function trackVisualViewport(
     for (const name of ["--vv-top", "--vv-bottom", "--vv-keyboard", "--vv-height"])
       root.style.removeProperty(name);
   };
+}
+
+/** How long the visible area must hold still before the caret is scrolled.
+ * For 100ms after a touch, Wordgard places the caret from the finger's spot on
+ * screen, so a scroll inside that time would move the caret to another line. */
+export const CARET_SETTLE_MS = 150;
+
+/** `settling` waits for the visible area to hold still; the other two name
+ * what the last settled or measured keyboard was. */
+export type CaretPhase = "settling" | "keyboard-closed" | "keyboard-open";
+export type CaretEvent = { type: "measured" | "settled"; keyboard: number };
+
+/**
+ * The next phase once the visible area changes or holds still. Only a keyboard
+ * opening starts another wait: browser toolbars, panning and a suggestions row
+ * change the visible area while someone scrolls away from the caret on purpose.
+ */
+export function caretPhase(phase: CaretPhase, { type, keyboard }: CaretEvent): CaretPhase {
+  const open = keyboard >= KEYBOARD_MIN_HEIGHT;
+  if (phase === "settling")
+    return type === "measured" ? "settling" : open ? "keyboard-open" : "keyboard-closed";
+  if (!open) return "keyboard-closed";
+  return phase === "keyboard-open" ? "keyboard-open" : "settling";
+}
+
+/**
+ * Emits each time the caret may have come to rest behind the formatting bar:
+ * once the bar has just appeared (on subscribe), and again after a keyboard
+ * opens under it. Each waits for the visible area to hold still.
+ */
+export function caretCovered(
+  win: ViewportWindowLike = window,
+  scheduler: SchedulerLike = asyncScheduler,
+): Observable<void> {
+  const viewport = win.visualViewport;
+  const root = win.document?.documentElement;
+  const keyboard = () =>
+    viewport && root
+      ? viewportInsets({ visualViewport: viewport, layoutHeight: root.clientHeight, editing: true })
+          .keyboard
+      : 0;
+  const changes = viewport
+    ? merge(fromEvent(viewport, "resize"), fromEvent(viewport, "scroll"))
+    : EMPTY;
+  return changes.pipe(
+    startWith(null),
+    switchMap(() =>
+      timer(CARET_SETTLE_MS, scheduler).pipe(
+        map((): CaretEvent => ({ type: "settled", keyboard: keyboard() })),
+        startWith<CaretEvent>({ type: "measured", keyboard: keyboard() }),
+      ),
+    ),
+    scan(
+      ({ phase }, event) => {
+        const next = caretPhase(phase, event);
+        return { phase: next, settled: phase === "settling" && next !== "settling" };
+      },
+      { phase: "settling" as CaretPhase, settled: false },
+    ),
+    filter(({ settled }) => settled),
+    map(() => undefined),
+  );
 }

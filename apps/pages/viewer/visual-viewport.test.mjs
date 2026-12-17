@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { TestScheduler } from "rxjs/testing";
 import {
+  CARET_SETTLE_MS,
   KEYBOARD_MIN_HEIGHT,
+  caretCovered,
+  caretPhase,
   isEditable,
   trackVisualViewport,
   viewportInsets,
@@ -284,4 +288,90 @@ test("without a visual viewport the height falls back to CSS", () => {
   assert.equal(props.has("--vv-height"), false);
   assert.equal(props.get("--vv-bottom"), "0px");
   stop();
+});
+
+test("only a keyboard opening makes a settled caret settle again", () => {
+  const under = KEYBOARD_MIN_HEIGHT - 1,
+    over = KEYBOARD_MIN_HEIGHT;
+  for (const [phase, type, keyboard, next] of [
+    ["settling", "measured", 0, "settling"],
+    ["settling", "measured", over, "settling"],
+    ["settling", "settled", under, "keyboard-closed"],
+    ["settling", "settled", over, "keyboard-open"],
+    ["keyboard-closed", "measured", under, "keyboard-closed"],
+    ["keyboard-closed", "measured", over, "settling"],
+    ["keyboard-closed", "settled", under, "keyboard-closed"],
+    ["keyboard-closed", "settled", over, "settling"],
+    ["keyboard-open", "measured", under, "keyboard-closed"],
+    ["keyboard-open", "measured", over, "keyboard-open"],
+    ["keyboard-open", "settled", under, "keyboard-closed"],
+    ["keyboard-open", "settled", over, "keyboard-open"],
+  ])
+    assert.equal(
+      caretPhase(phase, { type, keyboard }),
+      next,
+      `${phase} + ${type} at ${keyboard}px`,
+    );
+});
+
+/** Runs caretCovered in virtual time. `steps` are [ms, visible height];
+ * returns the times it emitted. */
+function caretReveals(steps, until = 3000) {
+  const viewport = Object.assign(new EventTarget(), { offsetTop: 0, height: L, scale: 1 });
+  const win = {
+    visualViewport: viewport,
+    document: { documentElement: { clientHeight: L } },
+  };
+  const scheduler = new TestScheduler(() => {});
+  const times = [];
+  scheduler.run(() => {
+    for (const [at, height] of steps)
+      scheduler.schedule(() => {
+        const event = height === viewport.height ? "scroll" : "resize";
+        viewport.height = height;
+        viewport.dispatchEvent(new Event(event));
+      }, at);
+    const subscription = caretCovered(win, scheduler).subscribe(() => times.push(scheduler.now()));
+    scheduler.schedule(() => subscription.unsubscribe(), until);
+  });
+  return times;
+}
+
+test("the caret is revealed once the bar appears and once the keyboard settles", () => {
+  assert.deepEqual(caretReveals([]), [CARET_SETTLE_MS], "no keyboard");
+  assert.deepEqual(
+    caretReveals([[400, 464]]),
+    [CARET_SETTLE_MS, 400 + CARET_SETTLE_MS],
+    "a keyboard that opens after the bar",
+  );
+  assert.deepEqual(
+    caretReveals([
+      [50, 700],
+      [100, 464],
+      [160, 464],
+    ]),
+    [160 + CARET_SETTLE_MS],
+    "a keyboard that animates and pans while the bar appears",
+  );
+});
+
+test("scrolling away from the caret with the keyboard open is left alone", () => {
+  assert.deepEqual(
+    caretReveals([
+      [50, 464],
+      [1000, 464],
+      [1200, 420],
+      [1400, 464],
+    ]),
+    [50 + CARET_SETTLE_MS],
+  );
+  assert.deepEqual(
+    caretReveals([
+      [50, 464],
+      [1000, L],
+      [2000, 464],
+    ]),
+    [50 + CARET_SETTLE_MS, 2000 + CARET_SETTLE_MS],
+    "closing and reopening the keyboard reveals it again",
+  );
 });

@@ -571,6 +571,66 @@ try {
   await expect(phoneMenu).toHaveCount(0);
   await phone.evaluate(() => document.documentElement.style.removeProperty("--vv-height"));
 
+  // Editing: tapping a line low on the screen brings the formatting bar up on
+  // top of it. The caret moves clear of the bar before anything is typed, and
+  // typing on a line the bar covers scrolls the Page the same way.
+  const caretAndBar = () =>
+    phone.evaluate(() => {
+      const range = getSelection().getRangeAt(0);
+      const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
+      return {
+        caret: Math.round(rect.bottom),
+        bar: Math.round(document.querySelector(".mobile-bar").getBoundingClientRect().top),
+      };
+    });
+  const clearOfBar = () =>
+    expect
+      .poll(async () => {
+        const { caret, bar } = await caretAndBar();
+        return caret <= bar;
+      })
+      .toBe(true);
+  const low = phone.locator("wg-content p", { hasText: "Context paragraph 9." });
+  // Closing the panel above can hand focus back to the editor, which shows the
+  // bar. Leave the editor until it stays away.
+  await expect(async () => {
+    await phone.evaluate(() => document.activeElement?.blur());
+    await phone.waitForTimeout(300);
+    await expect(phone.locator(".mobile-bar")).toHaveCount(0, { timeout: 100 });
+  }).toPass({ timeout: 15000 });
+  const lowLine = await low.evaluate((paragraph) => {
+    scrollBy(0, paragraph.getBoundingClientRect().top - innerHeight + 34);
+    const rect = paragraph.getBoundingClientRect();
+    return { x: rect.left + 24, y: rect.top + 12, height: innerHeight };
+  });
+  // The bar is 53px tall, so this line sits where it is about to appear.
+  assert.ok(lowLine.y > lowLine.height - 45 && lowLine.y < lowLine.height, JSON.stringify(lowLine));
+  await phone.touchscreen.tap(lowLine.x, lowLine.y);
+  await expect(phone.locator(".mobile-bar")).toBeVisible();
+  await clearOfBar();
+  await phone.screenshot({ path: output + "/phone-bar-editing.png" });
+  report.screenshots.push("phone-bar-editing.png");
+
+  // Every action fits on the narrowest phones.
+  for (const width of [375, 320]) {
+    await phone.setViewportSize({ width, height: 667 });
+    const right = await phone
+      .locator(".mobile-bar")
+      .getByRole("button", { name: "More formatting" })
+      .evaluate((button) => button.getBoundingClientRect().right);
+    assert.ok(right <= width, `More ends at ${right}px on a ${width}px screen`);
+  }
+  await phone.setViewportSize({ width: 390, height: 844 });
+
+  // Let the last settle pass, then put the caret's line behind the bar.
+  await phone.waitForTimeout(300);
+  const above = await caretAndBar();
+  await phone.evaluate(({ caret, bar }) => scrollBy(0, caret - bar - 10), above);
+  const behind = await caretAndBar();
+  assert.ok(behind.caret > behind.bar, `the bar covers the caret: ${JSON.stringify(behind)}`);
+  await phone.keyboard.insertText("!");
+  await clearOfBar();
+
   // Editing: typing on a line the header covers scrolls the Page so the
   // caret clears the header (Wordgard coveredMargins).
   const caretTop = () =>
