@@ -1755,7 +1755,7 @@ for (const visibleSibling of [false, true])
     t.mock.method(child, "fetch", async (request) => {
       if (!moved && new URL(request.url).pathname === "/internal/catalog") {
         assert.equal((await request.clone().json()).project.space_id, null);
-        moved = await w.call("owner", "move_page", { page_id, project_id, nonce: w.key() });
+        moved = await w.asPerson("owner", "move_page", { page_id, project_id, nonce: w.key() });
       }
       return fetch(request);
     });

@@ -1800,12 +1800,13 @@ try {
     await ok("owner", "read_page", { page_id: plan.page_id, include_content: false })
   ).revision;
   const moveKey = () => crypto.randomUUID();
-  const moved = await ok("owner", "move_page", {
-    page_id: plan.page_id,
-    parent_id: roadmap.page_id,
-    position: "first",
-    nonce: moveKey(),
-  });
+  // Roadmap is shared, so the move shares the Page: an API key is refused and
+  // the person does it.
+  const nest = { page_id: plan.page_id, parent_id: roadmap.page_id, position: "first" };
+  const keyed = await mcp("owner", "move_page", { ...nest, nonce: moveKey() });
+  assert.equal(keyed.isError, true);
+  assert.equal(keyed.body.code, "sharing_not_allowed");
+  const moved = await share("move_page", { ...nest, nonce: moveKey() });
   assert.equal(moved.parent_id, roadmap.page_id);
   assert.equal(moved.project_id, project.project_id);
   assert.ok(Number.isSafeInteger(moved.location_revision) && moved.location_revision >= 1);
@@ -1840,7 +1841,7 @@ try {
     nonce: moveKey(),
   });
   assert.equal(cycle.body.code, "placement_cycle");
-  complete("move_page nested a Page under another over MCP; listing and breadcrumbs follow");
+  complete("move_page nested a Page under a shared one for its owner, not for an API key");
 
   // A person creates a Project from /projects, then moves a loose Page into
   // it from the Page's menu on a phone. The Page keeps its heads, its sub-page
@@ -1928,7 +1929,7 @@ try {
   phones.delete("move");
   complete("Move to… on a phone moved a Page from Your items into the new Project");
 
-  const across = await ok("owner", "move_page", {
+  const across = await share("move_page", {
     page_id: loose.page_id,
     parent_id: roadmap.page_id,
     nonce: moveKey(),
@@ -1947,7 +1948,7 @@ try {
     nonce: moveKey(),
   });
   assert.equal(missing.body.code, "move_destination_required");
-  complete("move_page moved the Page between Projects and out to Your items over MCP");
+  complete("move_page moved the Page between Projects, and out to Your items over MCP");
 
   // A real browser claims an email invitation, stays connected across one full
   // 60-second Project lease via alarm renewal, then closes immediately on

@@ -298,7 +298,7 @@ test("moving a Page under a shared parent grants subtree access, moving out revo
   assert.equal((await w.call("member", "read_page", { page_id: draft.page_id })).status, 403);
 
   // Move draft under sharedParent: member immediately gains viewer access to draft.
-  const moveIn = await w.call("owner", "move_page", {
+  const moveIn = await w.asPerson("owner", "move_page", {
     page_id: draft.page_id,
     parent_id: sharedParent.page_id,
     nonce: w.key(),
@@ -307,7 +307,7 @@ test("moving a Page under a shared parent grants subtree access, moving out revo
   assert.equal((await w.call("member", "read_page", { page_id: draft.page_id })).status, 200);
 
   // Move draft back out to Your items: inherited access on draft ends, direct grant on draftChild survives.
-  const moveOut = await w.call("owner", "move_page", {
+  const moveOut = await w.asPerson("owner", "move_page", {
     page_id: draft.page_id,
     project_id: null,
     nonce: w.key(),
@@ -808,4 +808,62 @@ test("OAuth token without pages:share can't restore a Page into a shared locatio
     await w.settle();
     assert.equal(await read(page), 200);
   }
+});
+
+test("an API key can't share a Page by moving or restoring it into a shared place", async (t) => {
+  const w = await world(t);
+  const create = async (args) =>
+    (await w.call("owner", "create_page", { title: "Page", nonce: w.key(), ...args })).body.page_id;
+  const move = (page_id, destination, send = w.call) =>
+    send("owner", "move_page", { page_id, nonce: w.key(), ...destination });
+  const restore = (page_id, send = w.call) =>
+    send("owner", "restore_page", { page_id, nonce: w.key() });
+  const ok = async (result) => {
+    const { status, body } = await result;
+    assert.equal(status, 200, JSON.stringify(body));
+  };
+  const refused = async (result) => {
+    const { status, body } = await result;
+    assert.equal(status, 403, JSON.stringify(body));
+    assert.equal(body.code, "sharing_not_allowed");
+  };
+  const memberReads = async (page_id) =>
+    (await w.call("member", "read_page", { page_id })).status === 200;
+
+  const parent = await create();
+  const { project_id } = (
+    await w.call("owner", "create_project", { title: "Project", nonce: w.key() })
+  ).body;
+  const child = await create({ parent_id: parent });
+  const loose = await create();
+
+  // Private places stay open to a key.
+  for (const destination of [{ parent_id: parent }, { project_id }, { project_id: null }])
+    await ok(move(loose, destination));
+  await ok(w.call("owner", "delete_page", { page_id: child, nonce: w.key() }));
+  await ok(restore(child));
+
+  await ok(w.call("owner", "delete_page", { page_id: child, nonce: w.key() }));
+  const grant = {
+    action: "set_role",
+    principal: w.member,
+    role: "viewer",
+    expected_revision: 0,
+  };
+  await ok(w.call("owner", "manage_page_access", { page_id: parent, ...grant, nonce: w.key() }));
+  await ok(w.call("owner", "manage_project_access", { project_id, ...grant, nonce: w.key() }));
+
+  await refused(move(loose, { parent_id: parent }));
+  await refused(move(loose, { project_id }));
+  await refused(restore(child));
+  assert.equal(await memberReads(loose), false);
+  assert.equal(await memberReads(child), false);
+
+  // The person can do both, and a key can still move a Page back out.
+  await ok(restore(child, w.asPerson));
+  await ok(move(loose, { parent_id: parent }, w.asPerson));
+  assert.equal(await memberReads(loose), true);
+  assert.equal(await memberReads(child), true);
+  await ok(move(loose, { project_id: null }));
+  assert.equal(await memberReads(loose), false);
 });

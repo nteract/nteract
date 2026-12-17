@@ -2,7 +2,7 @@ import type { DurableObjectState, DurableObjectStorage } from "@cloudflare/worke
 import type { PlannedMoveWrite } from "../model/location.ts";
 import { deriveLocation, planMove, subtreeOf } from "../model/location.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
-import { json, logFailure } from "./auth.ts";
+import { json, logFailure, maySharePages, sharingRefusalCode } from "./auth.ts";
 import type { countedStorage } from "./catalog-counts.ts";
 import {
   locationScan,
@@ -229,9 +229,9 @@ async function planMoveEvent(host: CatalogMoveHost, run: MoveRun): Promise<MoveP
     .map((record) => record.space_id);
   const plan = planMove({ revision, entries, contents, projects }, pageId, destination, position);
   if (!plan.ok) return refuse(plan.code, plan.message);
-  // An OAuth credential without `pages:share` may organize private Pages,
-  // but cannot move a Page into a shared Project or under a shared ancestor.
-  if (run.identity.credentialKind === "oauth" && !run.identity.canShare) {
+  // A credential that may not share can organize private Pages, but can't
+  // move a Page into a shared Project or under a shared ancestor.
+  if (!maySharePages(run.identity)) {
     const enteredSpace =
       plan.moved.space_id && plan.moved.space_id !== sourceSpace ? plan.moved.space_id : null;
     const destAncestors = plan.moved.parent_id
@@ -249,7 +249,7 @@ async function planMoveEvent(host: CatalogMoveHost, run: MoveRun): Promise<MoveP
       );
     if (audience !== "private")
       return refuse(
-        "oauth_insufficient_scope",
+        sharingRefusalCode(run.identity),
         audience === "project"
           ? "Pages sharing permission is required to move a Page into a shared Project"
           : "Pages sharing permission is required to move a Page under a shared parent",

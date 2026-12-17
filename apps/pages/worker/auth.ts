@@ -306,16 +306,20 @@ export const maySharePages = (identity: { credentialKind?: string; canShare?: bo
   identity.credentialKind === "oidc" ||
   (identity.credentialKind === "oauth" && identity.canShare === true);
 
-/** Refuses a credential that may not share (maySharePages). Only an OAuth
- * refusal carries the scope code, since only OAuth can be granted the scope. */
+/** The code a credential that may not share is refused with. Only OAuth can be
+ * granted the scope, so only its refusal carries the scope code. */
+export const sharingRefusalCode = (identity: { credentialKind?: string }) =>
+  identity.credentialKind === "oauth" ? "oauth_insufficient_scope" : "sharing_not_allowed";
+
+/** Refuses a credential that may not share (maySharePages). */
 export function requireSharing(identity: { credentialKind?: string; canShare?: boolean }): void {
   if (maySharePages(identity)) return;
   if (identity.credentialKind === "oauth")
-    throw new HttpError(403, SHARING_PERMISSION_REQUIRED, "oauth_insufficient_scope");
+    throw new HttpError(403, SHARING_PERMISSION_REQUIRED, sharingRefusalCode(identity));
   throw new HttpError(
     403,
     "This credential can't manage sharing. Ask the person to use the Share button in the browser, or to connect this client with OAuth and allow sharing.",
-    "sharing_not_allowed",
+    sharingRefusalCode(identity),
   );
 }
 

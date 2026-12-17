@@ -1,6 +1,7 @@
 import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import { deriveLocation } from "../model/location.ts";
-import { HttpError, json, logFailure } from "./auth.ts";
+import type { AuthenticatedPagesIdentity } from "./auth.ts";
+import { HttpError, json, logFailure, maySharePages, sharingRefusalCode } from "./auth.ts";
 import type { CountedPrefix, countedStorage } from "./catalog-counts.ts";
 import type { OwnedIndexItem, PageIndexMark } from "./catalog-index.ts";
 import { markPagesForIndex } from "./catalog-index.ts";
@@ -116,15 +117,13 @@ export async function runLifecycle(
     digest,
     inspected,
     limit,
-    principal,
-    canShare,
+    identity,
   }: {
     key: string;
     digest: string;
     inspected: Inspection;
     limit: number;
-    principal: string;
-    canShare: boolean;
+    identity: AuthenticatedPagesIdentity;
   },
 ) {
   const storage = host.storage;
@@ -137,7 +136,7 @@ export async function runLifecycle(
     key,
     digest,
     limit,
-    principal,
+    principal: identity.principal,
   };
   run.row = inspected.entry;
   let state = await intentState(storage, key, operation, pageId);
@@ -156,10 +155,10 @@ export async function runLifecycle(
   }
   if (
     operation === "restore_page" &&
-    !canShare &&
+    !maySharePages(identity) &&
     ["absent", "reserved", "forwarded"].includes(state.name)
   ) {
-    await requirePrivateRestore(host, pageId, principal);
+    await requirePrivateRestore(host, pageId, identity);
     // Settling this Page's reservation can have moved the intent on.
     state = await intentState(storage, key, operation, pageId);
   }
@@ -399,7 +398,7 @@ async function forwardIntent(
 async function requirePrivateRestore(
   host: CatalogLifecycleHost,
   pageId: string,
-  principal: string,
+  identity: AuthenticatedPagesIdentity,
 ) {
   const storage = host.storage;
   await settleReservation(host, pageId);
@@ -410,7 +409,7 @@ async function requirePrivateRestore(
   const entries = await locationEntries(storage);
   const parentId = typeof location.parent_id === "string" ? location.parent_id : null;
   const parent = parentId ? deriveLocation(entries, parentId) : null;
-  const audience = await inheritedAudience(host.env as ProjectAccessEnv, principal, {
+  const audience = await inheritedAudience(host.env as ProjectAccessEnv, identity.principal, {
     spaceId: parentId
       ? projectOf(entries, parentId)
       : typeof location.space_id === "string"
@@ -428,7 +427,7 @@ async function requirePrivateRestore(
     throw new HttpError(
       403,
       `Pages sharing permission is required to restore a Page ${audience === "project" ? "into a shared Project" : "under a shared parent"}. Its owner can restore it in the browser`,
-      "oauth_insufficient_scope",
+      sharingRefusalCode(identity),
     );
 }
 
