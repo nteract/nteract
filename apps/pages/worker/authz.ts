@@ -487,8 +487,8 @@ export function decide(
 }
 
 /**
- * The strongest relation a principal holds on an object through direct or
- * project grants, ignoring lifecycle, credentials and leased memberships.
+ * The strongest relation a principal holds on an object through direct,
+ * project or parent grants, ignoring lifecycle, credentials and leased memberships.
  * Disclosure of a trashed or deleted item asks this question: the lifecycle
  * overlay removes every capability, but the owner and current grant holders
  * may still learn what happened to it.
