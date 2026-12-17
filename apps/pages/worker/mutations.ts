@@ -1,5 +1,6 @@
 import * as A from "@automerge/automerge";
 import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
+import { titleLengthWarning } from "../model/title-length-warning.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
 import { mermaidSyntaxWarnings, touchedEditNodeIds } from "../model/mermaid-warning.ts";
 import { NONCE_ERROR_MESSAGE } from "../model/nonce.ts";
@@ -488,6 +489,7 @@ export async function documentMutation({
       const warnings =
         operation === "edit_page"
           ? [
+              after.title !== before.title && titleLengthWarning(after.title),
               openingTitleWarning(after),
               ...editWarnings(result),
               ...mermaidSyntaxWarnings(after, touchedEditNodeIds(result)),

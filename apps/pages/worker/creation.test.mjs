@@ -36,6 +36,9 @@ class Storage {
 }
 const pageId = "33333333-3333-4333-8333-333333333333";
 
+// Longer than the suggested title, with a part that can stand alone.
+const title = "Launch plan for Pages: scope, owners, and the open decisions we have";
+
 for (const fault of ["metadata", "flush", "final-sync"]) {
   test(`create retries ${fault} failure before returning its original receipt`, async (t) => {
     const auth = await createAuthFixture();
@@ -72,26 +75,28 @@ for (const fault of ["metadata", "flush", "final-sync"]) {
         headers: { authorization: `Bearer ${token}`, "x-pages-driver": "ChatGPT" },
         body: JSON.stringify({
           page_id: pageId,
-          title: "Test",
-          markdown: "# Test\n\nOriginal content\n\n4. Fourth step",
+          title,
+          markdown: `# ${title}\n\nOriginal content\n\n4. Fourth step`,
         }),
       });
     assert.equal((await page.run(request())).status, 500);
     const receipt = structuredClone(page.metadata.createdReceipt);
     assert.deepEqual(
       receipt.warnings.map(({ code }) => code),
-      ["opening_heading_repeats_title", "list_numbers_reset"],
+      ["title_too_long", "opening_heading_repeats_title", "list_numbers_reset"],
     );
-    assert.deepEqual(receipt.warnings[1].lists, [{ start: 4, first_item: "Fourth step" }]);
-    assert.equal(receipt.warnings[0].code, "opening_heading_repeats_title");
-    assert.equal(receipt.warnings[0].heading, "Test");
+    assert.equal(receipt.title, title);
+    const [tooLong, opening, lists] = receipt.warnings;
+    assert.equal(tooLong.suggested_title, "Launch plan for Pages");
+    assert.deepEqual(lists.lists, [{ start: 4, first_item: "Fourth step" }]);
+    assert.equal(opening.heading, title);
     // Its nodes' ids, so the first edit needs no read; the warning names the
     // heading by its id.
     const key = Object.keys(doc.blocks)[0];
     assert.deepEqual(receipt.nodes, nodeAddresses(doc, key));
     assert.equal(receipt.node_id, undefined);
     assert.equal(receipt.nodes.length, 3);
-    assert.equal(receipt.warnings[0].node_id, receipt.nodes[0]);
+    assert.equal(opening.node_id, receipt.nodes[0]);
     const recordedCreation = await storage.get("host/creation");
     assert.deepEqual(
       recordedCreation?.metadata.createdReceipt ??
@@ -116,7 +121,7 @@ for (const fault of ["metadata", "flush", "final-sync"]) {
     assert.equal(doc.concurrentNote, "Keep this edit");
     assert.equal(doc.title, "Changed title");
     assert.match(doc.blocks[Object.keys(doc.blocks)[0]].richText, /Keep this later body edit/);
-    assert.equal(A.view(doc, receipt.heads).title, "Test");
+    assert.equal(A.view(doc, receipt.heads).title, title);
     assert.deepEqual(await storage.get("host/document"), page.metadata);
     assert.equal(await storage.get("host/creation"), undefined);
     assert.ok(flushes >= 1);

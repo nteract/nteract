@@ -194,6 +194,28 @@ test("opening title warnings describe receipt heads before concurrent native edi
   assert.equal(f.applications(), 1);
 });
 
+test("a set_title past the suggested length is saved and answered with title_too_long once", async (t) => {
+  const f = richMutationFixture(t);
+  const long = "Seed Orders, Bed Assignments, and Watering Rota — Planning & Open Questions";
+  const edit = async (nonce, operations) =>
+    documentMutation(f.context({ nonce, revision: await f.revision(), operations }));
+  const codes = (receipt) => (receipt.warnings ?? []).map(({ code }) => code);
+  const renamed = await edit("long-title", [{ op: "set_title", title: long }]);
+  assert.equal(f.handle.doc().title, long);
+  assert.deepEqual(codes(renamed), ["title_too_long"]);
+  assert.equal(
+    renamed.warnings[0].suggested_title,
+    "Seed Orders, Bed Assignments, and Watering Rota",
+  );
+  // An edit that leaves the title as it was doesn't repeat the advice.
+  const body = await edit("body-only", [{ op: "insert_markdown", markdown: "More text." }]);
+  assert.deepEqual(codes(body), []);
+  const short = await edit("short-title", [
+    { op: "set_title", title: renamed.warnings[0].suggested_title },
+  ]);
+  assert.deepEqual(codes(short), []);
+});
+
 for (const recovery of ["retry", "startup"]) {
   test(`opening title warning survives pending ${recovery}, later edits, and terminal replay`, async (t) => {
     const f = richMutationFixture(t);
