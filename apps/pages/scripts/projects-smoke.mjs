@@ -357,8 +357,10 @@ try {
   await owner.getByRole("button", { name: "Share", exact: true }).click();
   const pageSharing = owner.getByRole("dialog", { name: "Share Page", exact: true });
   await pageSharing.getByRole("button", { name: /^Manage access/ }).click();
-  const projectNote = pageSharing.locator(".page-sharing-note");
-  await expect(projectNote).toContainText("Manage their roles in the Project");
+  const projectNote = pageSharing
+    .locator(".page-sharing-note")
+    .filter({ hasText: "Manage their roles in the Project" });
+  await expect(projectNote).toBeVisible();
   const padding = await projectNote.evaluate((node) => {
     const style = getComputedStyle(node);
     return [parseFloat(style.paddingLeft), parseFloat(style.paddingRight)];
