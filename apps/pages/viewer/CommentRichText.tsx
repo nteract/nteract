@@ -265,8 +265,7 @@ export function CommentRichText({
         editor.dispatch({
           changes: {
             from: pending.pos,
-            insert: [PagesImage.of({ src: asset.url, alt, title: null })],
-            fit: true,
+            fit: [PagesImage.of({ src: asset.url, alt, title: null })],
           },
           effects: setUploadPreview.of(null),
           userEvent: "input.image",

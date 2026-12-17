@@ -74,7 +74,7 @@ function paste(f, insert) {
   // The end of the first paragraph's text.
   const end = state.doc.content[0].length - 1;
   f.binding.applyEditorTransaction(
-    state.update({ changes: { from: end, insert, fit: true }, userEvent: "input.paste" }),
+    state.update({ changes: { from: end, fit: insert }, userEvent: "input.paste" }),
   );
   validateRich(f.replica.doc.blocks[f.id]);
   const stored = decode(A.spans(f.replica.doc, textPath(f.id))).doc;
@@ -293,7 +293,7 @@ function pasteHTML(t, html, { start = "", back = 0 } = {}) {
     filters: state.facet(Wordgard.clipboardInputFilter.reader),
   });
   for (const tr of Transaction.append(
-    state.update({ changes: { from: end, insert: slice, fit: true }, userEvent: "input.paste" }),
+    state.update({ changes: { from: end, fit: slice }, userEvent: "input.paste" }),
   )) {
     f.binding.applyEditorTransaction(tr);
     state = tr.state;

@@ -220,6 +220,25 @@ test("structural edits leave the same decorations as a freshly built field", asy
       before: [...para("x = 1"), ...py("y = 2")],
       after: [...py("x = 1"), ...py("y = 2")],
     },
+    {
+      // The text survives as prose, so its token ranges have to be dropped.
+      name: "a code block in a list item turned into a bold heading",
+      before: [
+        block("unordered-list-item"),
+        { type: "text", value: "item" },
+        {
+          type: "block",
+          value: {
+            type: "code-block",
+            parents: ["unordered-list-item"],
+            attrs: { params: "python" },
+            isEmbed: false,
+          },
+        },
+        { type: "text", value: "x = f(2)" },
+      ],
+      after: [block("heading"), { type: "text", value: "x = f(2)", marks: { strong: true } }],
+    },
   ];
   for (const item of cases) {
     let state = GardState.create({ doc: decode(item.before).doc, config });

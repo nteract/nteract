@@ -23,8 +23,7 @@ export type HeldPasteTarget = { from: unknown; to: unknown };
 export type HeldPasteChange = {
   from: number;
   to?: number;
-  insert: import("wordgard/doc").Slice;
-  fit: true;
+  fit: import("wordgard/doc").Slice;
 };
 export type DataframeCopyJob = {
   html: string;
@@ -189,14 +188,12 @@ export function readsPastedHTML(
  * selected, `target.from` to `target.to` (two captured insertions,
  * image-upload.ts), as Wordgard's own paste does. When an end no longer
  * resolves, the paste goes in at the end that does, the caret end first.
- * The editor dispatches it in `{ correct, local: true }`, as Wordgard's own
- * paste does.
  */
 export function heldPasteChange(
   replica: unknown,
   target: HeldPasteTarget,
   map: unknown,
-  insert: import("wordgard/doc").Slice,
+  fit: import("wordgard/doc").Slice,
 ): HeldPasteChange {
   const resolve = (end: unknown): number | null => {
     try {
@@ -209,8 +206,8 @@ export function heldPasteChange(
     from = target.from === target.to ? to : resolve(target.from);
   if (to === null && from === null)
     throw Error("The place you pasted changed before the table copied. Paste again.");
-  if (to !== null && from !== null && from <= to) return { from, to, insert, fit: true };
-  return { from: (to ?? from) as number, insert, fit: true };
+  if (to !== null && from !== null && from <= to) return { from, to, fit };
+  return { from: (to ?? from) as number, fit };
 }
 
 /**
@@ -239,8 +236,8 @@ export function heldPasteSelection(
 
 /**
  * Land a held paste: replace the captured range with `slice`, in the shape
- * Wordgard's own paste dispatches (corrected as a whole and kept narrow, so
- * an opened node doesn't swallow what follows), and put the caret after it
+ * Wordgard's own paste dispatches (fitted to the document, so an opened node
+ * doesn't swallow what follows), and put the caret after it
  * when the selection hasn't moved. `dispatch(spec)` applies the transaction
  * through the editor and returns whether the Page accepted it (the binding's
  * commit didn't refuse it). Throws when it was refused. A paste that changes
@@ -263,7 +260,7 @@ export function landHeldPaste({
 }) {
   const change = heldPasteChange(replica, target, map, slice);
   const accepted = dispatch({
-    changes: { correct: change, local: true },
+    changes: change,
     selection: heldPasteSelection(replica, target, map, selection, change),
     userEvent: "input.paste",
   });

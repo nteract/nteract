@@ -895,14 +895,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
             bottom: bar ? Math.max(0, bottomEdge - bar.top) : 0,
           };
         }),
-        // Wordgard 0.7.0's scrollTo shrinks the caret's rect by the covered
-        // margins where it should grow it, so with any covered margin the
-        // caret can stop under the header or the bar; margins taller than a
-        // line flip the rect and skip the scroll entirely. Desktop's header
-        // has the same bug. On phones, scroll the caret between the header
-        // and the bar here first; Wordgard's own pass then finds it in view
-        // and only handles horizontal scrolling. This handler can go once
-        // Wordgard grows the rect by the margins.
+        // On phones, scroll the caret between the header and the bar here
+        // first, against the visual viewport; Wordgard's own pass then finds
+        // it in view and only handles horizontal scrolling.
         Wordgard.scrollHandler.of((wg, target) => {
           const scrollTarget = target as typeof target & {
             assoc: 1 | -1 | undefined;

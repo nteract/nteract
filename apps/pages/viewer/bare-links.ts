@@ -86,7 +86,7 @@ export function pasteBareLink(wg: Wordgard, slice: Slice): boolean {
   const url = slice.textContent();
   const { from, to } = wg.state.selection;
   const insert = wg.state.update({
-    changes: { from, to, insert: slice, fit: true },
+    changes: { from, to, fit: slice },
     selection: (cx, changes) => GardSelection.near(cx, changes.mapPos(to, 1), -1),
     userEvent: "input.paste",
     scrollIntoView: true,

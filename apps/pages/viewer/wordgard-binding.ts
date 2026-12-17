@@ -41,7 +41,7 @@ import { MARK_NAMES, markExpand } from "../model/marks.ts";
 import { updateSpansExactly } from "../model/richtext-format.ts";
 import { stampMarks, stampSpans } from "../model/schema-features.ts";
 
-export type ChangeSpec = import("wordgard/doc").ChangeSet.Spec;
+export type Change = import("wordgard/doc").ChangeSet.Change;
 export type WGDoc = import("wordgard/doc").Plot.Doc;
 export type Pos = import("wordgard/doc").Pos;
 export type PosPlot = import("wordgard/doc").Pos.Plot;
@@ -98,7 +98,7 @@ export type BindingReplica = {
 // LineBreak leaf through its own one-character replacement, and mark removals
 // skip those characters so the two kinds of change never overlap.
 
-const unmark = (from: number, text: string, marks: readonly Mark[]): ChangeSpec[] =>
+const unmark = (from: number, text: string, marks: readonly Mark[]): Change[] =>
   marks.length
     ? text
         .split("\n")
@@ -109,8 +109,8 @@ const unmark = (from: number, text: string, marks: readonly Mark[]): ChangeSpec[
         .flatMap((range) => marks.map((mark) => ({ ...range, remove: mark })))
     : [];
 
-const normalizeCode = (position: PosPlot): ChangeSpec[] | null => {
-  const changes: ChangeSpec[] = [];
+const normalizeCode = (position: PosPlot): Change[] | null => {
+  const changes: Change[] = [];
   let from = position.start;
   for (const child of position.node.content) {
     if (child.isText) {
@@ -179,7 +179,7 @@ export const insertPlainLineBreak = (target: { state: GardState }): false | Tran
   if (!brk || !state.doc.schema.canContain(state.sel.from.parent.node.type, brk.type))
     return insertLineBreak(target, null);
   const { from, to } = state.selection;
-  const changes = ChangeSet.create(state.doc, { from, to, insert: [brk], fit: true });
+  const changes = ChangeSet.create(state.doc, { from, to, fit: [brk] });
   const pos = changes.findInserted((node) => node.type === brk.type);
   return {
     changes,
@@ -214,7 +214,7 @@ export const wordgardListStarts = Correction.onContent(OrderedList, (position) =
 const JOINED_LISTS: readonly unknown[] = [BulletList.type, OrderedList, TaskList.type];
 
 export const wordgardListJoins = Correction.onChildList(Node.Group.Plot, (position) => {
-  const changes: ChangeSpec[] = [];
+  const changes: Change[] = [];
   let at = position.start,
     previous: import("wordgard/doc").Node | null = null;
   for (const child of position.node.content) {
@@ -771,11 +771,15 @@ export function createWordgardBinding(
               // Foreign marks pack multiple native keys. A typed removal or
               // replacement doesn't carry the old keys, which can differ
               // across this range. Encode the resulting spans in that case.
-              if (mod.type === PagesForeignMarks || "plus" in mod) {
+              if (mod.type === PagesForeignMarks) {
                 structural = true;
-              } else if ("mark" in mod) {
-                const add = toMarks([mod.mark]) as Record<string, A.MarkValue>;
-                formats.push({ from, to, add });
+                continue;
+              }
+              // What the modification leaves on unmarked text is the mark it
+              // adds; a removal leaves nothing.
+              const added = mod.apply(Mark.none);
+              if (added.length) {
+                formats.push({ from, to, add: toMarks(added) as Record<string, A.MarkValue> });
               } else {
                 const name = markTypeName(mod.type);
                 if (!name) structural = true;
