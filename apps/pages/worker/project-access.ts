@@ -402,6 +402,53 @@ export async function readProjectPolicy(
   };
 }
 
+/**
+ * Who a Page placed in `spaceId` and under `ancestors` would be shared with
+ * by inheritance. An OAuth credential without `pages:share` may put a Page
+ * only where this answers `private`. The owner's Catalog holds an entry for
+ * each container named, so a host that answers "not found" leaves its sharing
+ * unknown (`unavailable`), not absent.
+ */
+export async function inheritedAudience(
+  env: ProjectAccessEnv,
+  owner: string,
+  { spaceId, ancestors }: { spaceId: string | null; ancestors: readonly string[] },
+): Promise<"private" | "project" | "parent" | "unavailable"> {
+  const { PROJECTS: projects, PAGES: pages } = env;
+  if ((spaceId && !projects) || (ancestors.length > 0 && !pages)) return "unavailable";
+  try {
+    const [project, parents] = await Promise.all([
+      spaceId && projects ? readProjectPolicy(projects, owner, spaceId) : null,
+      Promise.all(ancestors.map((id) => (pages ? readAncestorPolicy(pages, owner, id) : null))),
+    ]);
+    if (
+      project &&
+      aclHasSharedAccess({
+        members: project.members,
+        invites: project.invites,
+        organizationAccess: project.organizationAccess,
+      } as AclRecord)
+    )
+      return "project";
+    if (
+      parents.some(
+        (parent) =>
+          parent &&
+          aclHasSharedAccess({
+            members: parent.members,
+            invites: parent.invites,
+            domainView: parent.domainView,
+            organizationAccess: parent.organizationAccess,
+          } as AclRecord),
+      )
+    )
+      return "parent";
+    return (spaceId && !project) || parents.includes(null) ? "unavailable" : "private";
+  } catch {
+    return "unavailable";
+  }
+}
+
 export const LOCATION_SCAN_HEADER = "x-pages-location-scan";
 export const CHILD_PROJECT_HEADER = "x-pages-children-project";
 export const LISTING_HEADER = "x-pages-catalog-listing";

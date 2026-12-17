@@ -4991,6 +4991,12 @@ the Page, makes the absence permanent; the Page then answers like a missing
 Page. A tombstone answers only after its deleted record is durable. If that
 write or sync fails, the next tombstone repeats it.
 
+An OAuth credential without `pages:share` can't restore a Page into a shared
+Project or under a shared parent. The Catalog checks before it reserves or
+forwards anything, so a refusal leaves the Page in Trash. The destination can
+have been shared while the Page was there, and grants carry no time, so any
+shared destination refuses, even one shared before the Page was trashed.
+
 `restore_page` waits for the restored record to be durable, like an access
 increase, then returns the same ID, content, comments, and ACL. Grants and key
 generations are untouched by Trash, so collaborators reconnect with their

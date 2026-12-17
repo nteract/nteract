@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { pageAccess, pageGrant } from "./access.ts";
 import { projectObject } from "./authz.ts";
 import { DocumentPolicy, leaseExpiryError } from "./policy.ts";
+import { projectUnavailable } from "./page-hibernation.ts";
 import {
   listingSnapshot,
   PARENT_ACCESS_EMPTY,
@@ -314,4 +315,29 @@ test("an unreadable ancestor withholds ancestor grants and leaves the Project's"
     assert.deepEqual(partial.parents, []);
     assert.equal(partial.parentsUnavailable, true);
   }
+});
+
+test("a caller this request saw removed from the Project is refused, not told to retry", () => {
+  const snapshot = (members, revision) => ({
+    ...projectObject({ ...project, acl: { revision, members } }),
+    members,
+    valid_until: 16000,
+  });
+  const member = project.acl.members;
+  const host = (resolved) => ({
+    metadata: { ...metadata, projectAccess: undefined },
+    projectAccessState: { name: "available", snapshot: snapshot(member, 1), fence: null },
+    parentAccessState: PARENT_ACCESS_EMPTY,
+    projectAccessResolutions: new WeakMap([[identity, { parents: [], ...resolved }]]),
+  });
+  const caller = { ...identity, expiresAt: Date.now() + 60_000 };
+  const ask = (resolved) => {
+    const state = host(resolved);
+    state.projectAccessResolutions.set(caller, { parents: [], ...resolved });
+    return projectUnavailable(state, caller);
+  };
+  const partial = { unavailable: false, parentsUnavailable: true };
+  assert.equal(ask({ ...partial, snapshot: snapshot({}, 2) }), false);
+  assert.equal(ask({ ...partial, snapshot: snapshot(member, 2) }), true);
+  assert.equal(ask({ unavailable: true, snapshot: null }), true, "nothing read: last known");
 });

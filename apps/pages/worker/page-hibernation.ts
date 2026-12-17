@@ -1178,7 +1178,9 @@ export async function resolveProjectAccessFor(
 export function projectUnavailable(host: PageHibernationHost, identity?: object | null): boolean {
   const resolved = identity && resolvedProjectAccess(host).get(identity);
   if (!resolved?.unavailable && !resolved?.parentsUnavailable) return false;
-  const knownProject = host.projectAccessState?.snapshot;
+  // With only ancestors unread, this request's own Project answer is settled
+  // and may already show the caller removed.
+  const knownProject = resolved.unavailable ? host.projectAccessState?.snapshot : resolved.snapshot;
   const knownParents = host.parentAccessState?.parents;
   if (!knownProject && (!knownParents || knownParents.length === 0)) return false;
   const metadata = host.policyMetadata ?? host.metadata;

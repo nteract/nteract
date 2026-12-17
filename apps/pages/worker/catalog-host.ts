@@ -912,6 +912,7 @@ export class Catalog {
             inspected,
             limit,
             principal: identity.principal,
+            canShare: identity.credentialKind !== "oauth" || identity.canShare === true,
           },
         );
       // A placement in a Project another account owns goes to that owner's
@@ -1066,6 +1067,7 @@ export class Catalog {
       inspected: Inspection;
       limit: number;
       principal: string;
+      canShare: boolean;
     },
   ) {
     return runLifecycle(this, request, operation, args, options);

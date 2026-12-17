@@ -354,7 +354,8 @@ test("revoking on a parent or moving a sub-page out closes live inherited sync s
   assert.equal(sock2.closed?.reason, "access_changed");
 });
 
-test("OAuth token without pages:share is blocked from moving a Page into a shared Project or under a shared parent", async (t) => {
+/** A world whose owner has one OAuth token that may share and one that may not. */
+async function oauthWorld(t) {
   const origin = "https://pages.invalid";
   const authsu = await startLocalAuthsu({ appOrigin: origin, appClientSecret: APP_CLIENT_SECRET });
   t.after(() => authsu.close());
@@ -393,6 +394,11 @@ test("OAuth token without pages:share is blocked from moving a Page into a share
     );
     return { status: response.status, body: await response.json() };
   };
+  return { w, callAs, ownerFull, ownerWriteOnly, memberPerson, memberPrincipal, authsu };
+}
+
+test("OAuth token without pages:share is blocked from moving a Page into a shared Project or under a shared parent", async (t) => {
+  const { w, callAs, ownerFull, ownerWriteOnly, memberPrincipal } = await oauthWorld(t);
 
   const privateParent = (
     await callAs(ownerFull, "create_page", { title: "Private Parent", nonce: w.key() })
@@ -718,4 +724,88 @@ test("a parent's access change reaches sub-pages while the owner's Catalog queue
   assert.equal(await notified, child);
   release();
   await held;
+});
+
+test("OAuth token without pages:share can't restore a Page into a shared location", async (t) => {
+  const { w, callAs, ownerFull, ownerWriteOnly, memberPerson, memberPrincipal, authsu } =
+    await oauthWorld(t);
+  const member = authsu.appToken(memberPerson, {
+    agentId: "agent-member",
+    scope: "pages:read pages:write",
+  }).token;
+  const create = async (args) =>
+    (await callAs(ownerFull, "create_page", { title: "Page", nonce: w.key(), ...args })).body
+      .page_id;
+  const trash = async (page_id) => {
+    const result = await callAs(ownerWriteOnly, "delete_page", { page_id, nonce: w.key() });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+  };
+  const restore = (page_id, token = ownerWriteOnly, nonce = w.key()) =>
+    callAs(token, "restore_page", { page_id, nonce });
+  const share = async (operation, target) => {
+    const shared = await callAs(ownerFull, operation, {
+      ...target,
+      action: "set_role",
+      principal: memberPrincipal,
+      role: "viewer",
+      expected_revision: 0,
+      nonce: w.key(),
+    });
+    assert.equal(shared.status, 200, JSON.stringify(shared.body));
+  };
+  const read = async (page_id) => (await callAs(member, "read_page", { page_id })).status;
+
+  const root = await create();
+  const parent = await create({ parent_id: root });
+  const child = await create({ parent_id: parent });
+  const { project_id } = (
+    await callAs(ownerFull, "create_project", { title: "Project", nonce: w.key() })
+  ).body;
+  const inProject = await create({ project_id });
+
+  // Private destinations restore, and the same request replays.
+  for (const page of [child, inProject]) {
+    await trash(page);
+    const nonce = w.key();
+    assert.equal((await restore(page, ownerWriteOnly, nonce)).status, 200);
+    assert.equal((await restore(page, ownerWriteOnly, nonce)).status, 200);
+  }
+
+  // Both destinations gain a reader while the Page is in Trash: one through a
+  // grandparent, one through the Project.
+  for (const page of [child, inProject]) await trash(page);
+  await share("manage_page_access", { page_id: root });
+  await share("manage_project_access", { project_id });
+  for (const page of [child, inProject]) {
+    const nonce = w.key();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const refused = await restore(page, ownerWriteOnly, nonce);
+      assert.equal(refused.status, 403, JSON.stringify(refused.body));
+      assert.equal(refused.body.code, "oauth_insufficient_scope");
+    }
+    await w.settle();
+    assert.notEqual(await read(page), 200);
+    const inTrash = await callAs(ownerFull, "list_pages", { in_trash: true });
+    assert.ok(inTrash.body.pages.some((entry) => entry.page_id === page));
+  }
+
+  // Unreadable sharing is not private.
+  let outage = 503;
+  failPolicy(w, root, () => outage);
+  for (outage of [503, 404]) {
+    const unknown = await restore(child);
+    if (outage === 503) {
+      assert.equal(unknown.status, 503, JSON.stringify(unknown.body));
+      assert.equal(unknown.body.code, "project_policy_unavailable");
+      assert.equal(unknown.body.retryable, true);
+    } else assert.equal(unknown.status, 503);
+  }
+  outage = undefined;
+
+  // A credential that may share restores both, and the reader sees them.
+  for (const page of [child, inProject]) {
+    assert.equal((await restore(page, ownerFull)).status, 200);
+    await w.settle();
+    assert.equal(await read(page), 200);
+  }
 });

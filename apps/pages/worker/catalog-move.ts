@@ -32,12 +32,7 @@ import { replies } from "./operation-intent.ts";
 import type { OperationEntry } from "./operation-journal.ts";
 import { inspectOperation, reserveOperation } from "./operation-journal.ts";
 import { validateMoveInput } from "./page-request.ts";
-import {
-  aclHasSharedAccess,
-  readAncestorPolicy,
-  readProjectPolicy,
-  type NamedDurableObjectNamespace,
-} from "./project-access.ts";
+import { inheritedAudience, type ProjectAccessEnv } from "./project-access.ts";
 import { STORAGE_KEYS_PER_CALL } from "./storage-guard.ts";
 
 export interface CatalogMoveHost {
@@ -243,58 +238,22 @@ async function planMoveEvent(host: CatalogMoveHost, run: MoveRun): Promise<MoveP
       ? [plan.moved.parent_id, ...(derivedParent?.ok ? derivedParent.ancestors : [])]
       : [];
     const addedAncestors = destAncestors.filter((id) => !sourceAncestors.has(id));
-    if (enteredSpace || addedAncestors.length > 0) {
-      const owner = run.identity.principal;
-      const projectsNs = host.env.PROJECTS as NamedDurableObjectNamespace | undefined;
-      const pagesNs = host.env.PAGES as NamedDurableObjectNamespace | undefined;
-      const unavailable = () =>
-        refuse("move_policy_unavailable", "Destination sharing policy is temporarily unavailable");
-      if ((enteredSpace && !projectsNs) || (addedAncestors.length > 0 && !pagesNs))
-        return unavailable();
-      try {
-        const [spacePolicy, ancestorPolicies] = await Promise.all([
-          enteredSpace && projectsNs
-            ? readProjectPolicy(projectsNs, owner, enteredSpace)
-            : Promise.resolve(null),
-          addedAncestors.length > 0 && pagesNs
-            ? Promise.all(addedAncestors.map((id) => readAncestorPolicy(pagesNs, owner, id)))
-            : Promise.resolve([]),
-        ]);
-        if (
-          spacePolicy &&
-          aclHasSharedAccess({
-            members: spacePolicy.members,
-            invites: spacePolicy.invites,
-            organizationAccess: spacePolicy.organizationAccess,
-          })
-        )
-          return refuse(
-            "oauth_insufficient_scope",
-            "Pages sharing permission is required to move a Page into a shared Project",
-          );
-        if (
-          ancestorPolicies.some(
-            (policy) =>
-              policy &&
-              aclHasSharedAccess({
-                members: policy.members,
-                invites: policy.invites,
-                domainView: policy.domainView,
-                organizationAccess: policy.organizationAccess,
-              }),
-          )
-        )
-          return refuse(
-            "oauth_insufficient_scope",
-            "Pages sharing permission is required to move a Page under a shared parent",
-          );
-        // This Catalog holds an entry for each of them, so a host that answers
-        // "not found" leaves its sharing unknown, not absent.
-        if ((enteredSpace && !spacePolicy) || ancestorPolicies.includes(null)) return unavailable();
-      } catch {
-        return unavailable();
-      }
-    }
+    const audience = await inheritedAudience(host.env as ProjectAccessEnv, run.identity.principal, {
+      spaceId: enteredSpace,
+      ancestors: addedAncestors,
+    });
+    if (audience === "unavailable")
+      return refuse(
+        "move_policy_unavailable",
+        "Destination sharing policy is temporarily unavailable",
+      );
+    if (audience !== "private")
+      return refuse(
+        "oauth_insufficient_scope",
+        audience === "project"
+          ? "Pages sharing permission is required to move a Page into a shared Project"
+          : "Pages sharing permission is required to move a Page under a shared parent",
+      );
   }
   const trashedIds = subtreeOf(entries, pageId)
     .filter(({ page_id }) => entries.get(page_id)?.state === "trashed")
