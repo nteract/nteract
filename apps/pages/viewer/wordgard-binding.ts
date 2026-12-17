@@ -752,6 +752,9 @@ export function createWordgardBinding(
       // `adjusted`) is written through encode, which stores the tree the
       // editor drew.
       let structural = !!base.adjusted;
+      // Whether the transaction changes any mark, including one that
+      // `formats` can't hold (a node's mark, or foreign marks).
+      let marksChanged = false;
       tr.changes.iterChanges(
         (from, to, fromB, toB, inserted) => {
           const removed = tr.startState.doc.slice(from, to);
@@ -763,6 +766,7 @@ export function createWordgardBinding(
           replacements.push({ from, to, fromB, toB, inserted });
         },
         (fromA, toA, from, to, modifications) => {
+          if (modifications?.length) marksChanged = true;
           // Formatting inside unmarked text, or a selection that reaches
           // into it, is written through encode too, which marks it.
           if (modifications?.length && !rangeMarked(base, fromA, toA)) structural = true;
@@ -846,12 +850,14 @@ export function createWordgardBinding(
       // without re-encoding the whole block. Verification must make the same
       // write, then decode it independently. Re-encoding can materialize an
       // unrelated implicit paragraph and change the Automerge history.
+      // It writes nothing but the break, so a transaction that also changes a
+      // mark goes through encode.
       const singleLineBreak = (() => {
         if (
           !structural ||
           base.adjusted ||
           encodeSpans !== encode ||
-          formats.length > 0 ||
+          marksChanged ||
           replacements.length !== 1
         )
           return null;

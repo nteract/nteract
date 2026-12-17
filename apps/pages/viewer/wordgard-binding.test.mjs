@@ -1401,6 +1401,24 @@ test("replacing a foreign mark drops keys missing from its new value", () => {
   editor.binding.destroy();
 });
 
+test("a line break and a mark change in one transaction are both stored", () => {
+  const lineBreak = { from: 1, insert: [schema.lineBreak] };
+  for (const [name, replica, change] of [
+    ["code language", fixture("```\nabc\n```"), { from: 0, add: CodeBlockLanguage.of("python") }],
+    [
+      "foreign mark",
+      foreignFixture({ future: "v1" }),
+      { from: 1, to: 5, add: PagesForeignMarks.of({ future: "v2" }) },
+    ],
+    ["readable mark", fixture("word"), { from: 1, to: 5, add: Strong }],
+  ]) {
+    const editor = editorFor(replica, "one");
+    editor.dispatch({ changes: [lineBreak, change] });
+    assertInSync(editor, replica, "one", name);
+    editor.binding.destroy();
+  }
+});
+
 test("a readable mark applied over a stored value of the same name replaces it", () => {
   const link = { href: "https://example.org", title: null };
   for (const [name, stored, mark, written] of [
