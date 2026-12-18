@@ -466,23 +466,19 @@ try {
     await a.keyboard.press("Shift+Tab");
     await expect(editor).not.toBeFocused();
     if (width === 1280) {
-      const check = a.locator(".save-status--saved svg");
-      await expect(check).toBeAttached();
-      // Sample the actual animation without racing the browser's paint clock.
-      const opacity = await check.evaluate((icon) => {
-        // Restart the CSS animation in case the host receipt landed before
-        // Playwright picked up the icon on a busy runner.
-        icon.style.animationName = "none";
-        icon.getAnimations();
-        icon.style.removeProperty("animation-name");
-        const animation = icon.getAnimations()[0];
-        animation.pause();
-        animation.currentTime = 500;
-        const typing = getComputedStyle(icon).opacity;
-        animation.finish();
-        return [typing, getComputedStyle(icon).opacity];
+      // Saved draws nothing and takes no room beside the account.
+      const savedStatus = a.locator(".save-status--saved");
+      await expect(savedStatus).toBeAttached();
+      await expect(savedStatus.locator("svg, .status-dot")).toHaveCount(0);
+      const gap = await a.evaluate(() => {
+        const controls = document.querySelector(".document-controls").getBoundingClientRect();
+        const account = document.querySelector(".account-actions").getBoundingClientRect();
+        return account.left - controls.right;
       });
-      assert.deepEqual(opacity, ["0", "1"]);
+      assert.ok(
+        gap >= 0 && gap <= 10,
+        `the saved status leaves no hole in the header and overlaps nothing: ${gap}px`,
+      );
     }
   }
   await a.setViewportSize({ width: 1280, height: 900 });
