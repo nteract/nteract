@@ -152,7 +152,11 @@ import { storedBinding } from "./dataframe-binding.ts";
 import { COMMENT_ACCESS_EVENT } from "./embed-discussion.ts";
 import { wordgardImages } from "./wordgard-images.ts";
 import { pageNodes } from "./wordgard-page-config.ts";
-import { selectionToolbarPosition, visibleViewport } from "./selection-toolbar.ts";
+import {
+  sameToolbarPlacement,
+  selectionToolbarPlacement,
+  visibleViewport,
+} from "./selection-toolbar.ts";
 import { linkDestination, openInNewTab, wantsNewTab } from "./link-destination.ts";
 import { pagesLinkShape } from "./page-link-shape.ts";
 import { linkAnchorRect, pageChits } from "./page-chits.ts";
@@ -404,10 +408,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
     useRef(null);
   const permissions = useRef(GardState.Compartment.define());
   const [format, setFormat] = useState(null as EditorFormatSnapshot | null);
-  const [floating, setFloating] = useState(
-    null as import("./selection-toolbar.ts").ToolbarPosition | null,
-  );
-  const [contextualToolbar, setContextualToolbar] = useState(false);
+  const [placement, setPlacement] = useState<import("./selection-toolbar.ts").ToolbarPlacement>({
+    state: "idle",
+  });
   const [remoteCarets, setRemoteCarets] = useState([] as RemoteCaretDisplay[]);
   const [link, setLink] = useState(null as ActiveLinkState | null);
   const [editingLink, setEditingLink] = useState(false);
@@ -1619,8 +1622,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
     const editor = view.current,
       element = toolbar.current;
     if (!editor || !element || !toolbarHost || !toolbarUsable) {
-      setFloating(null);
-      setContextualToolbar(false);
+      setPlacement({ state: "idle" });
       return;
     }
 
@@ -1633,7 +1635,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       // into a dock here shifts the text underneath the selection gesture.
       if (dragging) return;
 
-      let next: import("./selection-toolbar.ts").ToolbarPosition | null = null;
+      let next: import("./selection-toolbar.ts").ToolbarPlacement = { state: "idle" };
       const selection = editor.state.selection;
       // A read-only editor may not take focus; its selection lives in the DOM.
       const domSelection = document.getSelection();
@@ -1653,7 +1655,6 @@ export function WordgardEditor(props: WordgardEditorProps) {
           selectedHere ||
           element.contains(document.activeElement) ||
           !!element.querySelector('[aria-expanded="true"]'));
-      setContextualToolbar(contextual);
       // The pinned bar's left edge follows the text column.
       if (toolbarOpen && column) {
         const pad = parseFloat(getComputedStyle(column).paddingLeft) || 0;
@@ -1667,19 +1668,27 @@ export function WordgardEditor(props: WordgardEditorProps) {
           code = selectedCodeBlock(editor.state),
           start = editor.coordsAtPos(selection.from),
           end = editor.coordsAtPos(selection.to);
-        if (start && end)
-          next = selectionToolbarPosition({
-            start,
-            end,
-            width: box.width,
-            height: box.height,
-            block: code ? editor.nodeDOM(code.before)?.getBoundingClientRect() : undefined,
-            viewport: visibleViewport(),
-          });
+        next =
+          start && end
+            ? selectionToolbarPlacement({
+                start,
+                end,
+                width: box.width,
+                height: box.height,
+                block: code ? editor.nodeDOM(code.before)?.getBoundingClientRect() : undefined,
+                viewport: visibleViewport(),
+              })
+            : { state: "corner" };
+        // Hiding drops focus from the bar's controls and leaves an open menu
+        // with no bar. The editor takes focus, which also closes the menu.
+        if (
+          next.state === "away" &&
+          (element.contains(document.activeElement) ||
+            element.querySelector('[aria-expanded="true"]'))
+        )
+          editor.focus();
       }
-      setFloating((previous) =>
-        previous?.left === next?.left && previous?.top === next?.top ? previous : next,
-      );
+      setPlacement((previous) => (sameToolbarPlacement(previous, next) ? previous : next));
     };
     const schedule = () => {
       if (frame === null) frame = requestAnimationFrame(position);
@@ -2008,9 +2017,16 @@ export function WordgardEditor(props: WordgardEditorProps) {
         createPortal(
           <div
             ref={toolbar}
-            className={`rich-toolbar ${toolbarOpen ? "is-pinned" : "is-contextual"}${floating ? " is-floating" : ""}`}
-            hidden={!toolbarUsable || (!toolbarOpen && !contextualToolbar)}
-            style={floating || undefined}
+            className={`rich-toolbar ${toolbarOpen ? "is-pinned" : "is-contextual"}${placement.state === "beside" ? " is-floating" : ""}`}
+            hidden={
+              !toolbarUsable ||
+              (!toolbarOpen && (placement.state === "idle" || placement.state === "away"))
+            }
+            style={
+              placement.state === "beside"
+                ? { left: placement.left, top: placement.top }
+                : undefined
+            }
             role="toolbar"
             aria-label={
               format?.atom === "dataframe"
