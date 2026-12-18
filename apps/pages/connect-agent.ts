@@ -33,7 +33,15 @@ import {
 } from "./agent-client-setup.ts";
 import { BRAND_MARK_HTML, FAVICON_LINK } from "./shared/brand-mark.ts";
 import { CLAUDE_PLUGIN_PATH, claudePluginFilename } from "./claude-plugin.ts";
-import { CODEX_PLUGIN_PATH, codexPluginFilename } from "./codex-plugin.ts";
+import {
+  CODEX_PLUGIN_DIR,
+  CODEX_PLUGIN_INSTALL,
+  CODEX_MARKETPLACE_FILE,
+  CODEX_PLUGIN_PATH,
+  codexMarketplaceJson,
+  codexPluginFilename,
+  codexPluginUnzipCommand,
+} from "./codex-plugin.ts";
 import { DESCRIBED_BY } from "./worker/agent-shell.ts";
 import { siteTags, socialCard } from "./worker/site-tags.ts";
 import { PRODUCT_NAME, tabTitle } from "./shared/product.ts";
@@ -159,6 +167,38 @@ function customHarnessCimdDetails(origin: string, susu: boolean) {
       <button type="button" class="setup-copy" data-copy="cimd-client-json" data-copy-message="Client metadata JSON copied. Host it at your client_id HTTPS URL." hidden>Copy client.json</button>
       <p>Loopback <code>http://127.0.0.1</code> and <code>http://localhost</code> callbacks match any port on the same host, path, and query. Request ${scopes}. ${refreshNote} Keep a separate token store per harness rather than sharing tokens across separate harnesses.</p>
       <p class="setup-note"><a href="/llms/connect.txt">Full CIMD requirements in the connection guide</a></p>
+    </details>`;
+}
+
+function codexPluginInstallHtml(origin: string) {
+  return `<details class="setup-details" id="codex-plugin-details">
+      <summary>Use the Codex plugin with the Pages skill</summary>
+      <p>The plugin includes the server. Skip the standalone setup below. A separate <code>[mcp_servers.pages]</code> entry overrides the plugin’s server.</p>
+      <p class="setup-actions"><a class="primary setup-action" id="codex-plugin-download" href="${CODEX_PLUGIN_PATH}" download="${escapeHtml(codexPluginFilename(origin))}">Download Codex plugin (.zip)</a></p>
+      <ol class="setup-steps">
+        <li>If reinstalling, move the old <code>${CODEX_PLUGIN_DIR}</code> folder aside first. Run this where you saved the ZIP.
+          <pre class="setup-value setup-prose"><code id="codex-plugin-unzip">${escapeHtml(codexPluginUnzipCommand(origin))}</code></pre>
+          <button type="button" class="setup-copy" data-copy="codex-plugin-unzip" data-copy-message="Extract command copied. Run it where you saved the archive." hidden>Copy extract command</button>
+        </li>
+        <li>Create or update <code>${escapeHtml(CODEX_MARKETPLACE_FILE).replaceAll("/", "/<wbr>")}</code>.
+          <details class="setup-details"><summary>Create a new marketplace</summary>
+            <pre class="setup-value"><code id="codex-marketplace-json">${escapeHtml(codexMarketplaceJson())}</code></pre>
+            <button type="button" class="setup-copy" data-copy="codex-marketplace-json" data-copy-message="Marketplace copied. Save it as ${CODEX_MARKETPLACE_FILE}." hidden>Copy marketplace.json</button>
+          </details>
+          <details class="setup-details"><summary>Add Pages to an existing marketplace</summary>
+            <p>Keep the file’s <code>name</code> and other plugins. Add this entry to the <code>plugins</code> array or update the existing entry for this deployment.</p>
+            <pre class="setup-value"><code id="codex-marketplace-entry">${escapeHtml(codexMarketplaceJson("entry"))}</code></pre>
+            <button type="button" class="setup-copy" data-copy="codex-marketplace-entry" data-copy-message="Pages entry copied. Merge it into the plugins array." hidden>Copy Pages entry</button>
+          </details>
+        </li>
+        <li><strong>Desktop</strong> — Restart the app. In the Plugins Directory, choose Personal or your existing marketplace, install the plugin and connect Pages.
+          <p><strong>CLI</strong> — Replace <code>personal</code> with your marketplace’s <code>name</code> if different.</p>
+          <pre class="setup-value"><code id="codex-plugin-install">${CODEX_PLUGIN_INSTALL}</code></pre>
+          <button type="button" class="setup-copy" data-copy="codex-plugin-install" data-copy-message="Install command copied. Check the marketplace name before running it." hidden>Copy install command</button>
+          <p>Check that <code>codex mcp get pages</code> points to <code>${escapeHtml(origin)}/mcp</code> before running <code>${escapeHtml(codexOAuthLoginCommand)}</code>.</p>
+        </li>
+        <li>Approve access in your browser. Start a new session and ask <strong>“List my Pages.”</strong></li>
+      </ol>
     </details>`;
 }
 
@@ -325,14 +365,13 @@ ${clientPicker("Choose your coding agent", localTabs)}
     </details>${
       metadataEnabled
         ? `\n    <details class="setup-details" id="codex-oauth"><summary>Codex with OAuth</summary>
+      ${codexPluginInstallHtml(setup.origin)}
       <p>In Codex Desktop / ChatGPT desktop app: open <strong>Settings &rarr; MCP servers &rarr; Add server</strong>, name it <code>pages</code>, paste the server URL above (leave OAuth client ID and secret blank), then click <strong>Authenticate</strong> on the server row.</p>
       <p>Or run from Codex CLI:</p>
       <pre class="setup-value"><code id="codex-oauth-add">${escapeHtml(codexOAuthAddCommand(setup.origin))}</code></pre>
       <button type="button" class="setup-copy" data-copy="codex-oauth-add" data-copy-message="Codex add command copied. Run it in your terminal." hidden>Copy add command</button>
       <p class="setup-note">If your browser doesn't open automatically, run <code>${escapeHtml(codexOAuthLoginCommand)}</code>. Remove any API-key helper or <code>Authorization</code> header on <code>[mcp_servers.pages]</code> before using OAuth.</p>
-      <p>Need a portable Agent Plugins 1.0.0 package with the ${escapeHtml(PRODUCT_NAME)} workflow skill for a local Codex marketplace or OpenAI Plugins upload?</p>
-      <p class="setup-actions"><a class="primary setup-action" id="codex-plugin-download" href="${CODEX_PLUGIN_PATH}" download="${escapeHtml(codexPluginFilename(setup.origin))}">Download Codex plugin (.zip)</a></p>
-      <p class="setup-note">Extract with <code>unzip ${escapeHtml(codexPluginFilename(setup.origin))} -d ~/.codex/plugins/pages</code> and point <code>~/.agents/plugins/marketplace.json</code> at <code>./.codex/plugins/pages</code>, or upload to <strong>platform.openai.com/plugins</strong>. <a href="/llms/connect/codex.txt">Full Codex guide</a></p>
+      <p class="setup-note"><a href="/llms/connect/codex.txt">Full Codex guide</a></p>
     </details>
     <details class="setup-details" id="claude-oauth"><summary>Claude with OAuth (plugin or connector)</summary>
       <p>Download the pre-configured plugin for this deployment. It bundles the remote MCP connector with the ${escapeHtml(PRODUCT_NAME)} workflow skill and works across claude.ai web chat, Claude Desktop, Cowork, and synced Claude Code sessions.</p>
@@ -422,6 +461,7 @@ function oauthOnlyContent(
         body: `        <div class="setup-callout">
           <p><strong>Using corporate or Enterprise ChatGPT?</strong> Workspace admins often turn off custom MCP connectors in ChatGPT chat. Codex has its own MCP server list and connects to Pages directly — Codex CLI, the ChatGPT desktop app, and the IDE extension share <code>~/.codex/config.toml</code>.</p>
         </div>
+        ${codexPluginInstallHtml(setup.origin)}
         <h4>Codex Desktop / ChatGPT desktop app</h4>
         <ol class="setup-steps">
           <li>Open <strong>Settings &rarr; MCP servers &rarr; Add server</strong>.</li>
@@ -441,11 +481,6 @@ function oauthOnlyContent(
           </li>
           <li>Start a new session and ask: <strong>"List my Pages."</strong></li>
         </ol>
-        <details class="setup-details" id="codex-plugin-details"><summary>Download portable Codex &amp; ChatGPT plugin (.zip)</summary>
-          <p>Bundles this deployment's remote MCP server (<code>mcp.json</code>), ${escapeHtml(PRODUCT_NAME)} workflow skill (<code>skills/pages/SKILL.md</code>), and light/dark brand marks in the Agent Plugins 1.0.0 format.</p>
-          <p class="setup-actions"><a class="primary setup-action" id="codex-plugin-download" href="${CODEX_PLUGIN_PATH}" download="${escapeHtml(codexPluginFilename(setup.origin))}">Download Codex plugin (.zip)</a></p>
-          <p class="setup-note">Extract into a local Codex marketplace with <code>unzip ${escapeHtml(codexPluginFilename(setup.origin))} -d ~/.codex/plugins/pages</code> and add an entry in <code>~/.agents/plugins/marketplace.json</code>, or upload the archive at <strong>platform.openai.com/plugins</strong>.</p>
-        </details>
         <details class="setup-details"><summary>Equivalent ~/.codex/config.toml entry</summary>
           <p>Remove any older <code>Authorization</code> header, <code>bearer_token_env_var</code>, or <code>http_headers_helper</code> on <code>[mcp_servers.pages]</code> before running <code>codex mcp login pages</code>.</p>
           <pre class="setup-value"><code id="codex-oauth-config">${escapeHtml(codexOAuthConfig(setup.origin))}</code></pre>

@@ -86,7 +86,7 @@ test("claudePluginArchive bakes deployment origin into manifest, .mcp.json, skil
   assert.equal(
     entries["LICENSE"],
     readFileSync(new URL("../../../LICENSE", import.meta.url), "utf8"),
-    "PLUGIN_LICENSE_TEXT in claude-plugin.ts must match repo-root LICENSE",
+    "PLUGIN_LICENSE_TEXT in plugin-shared.ts must match repo-root LICENSE",
   );
   assert.equal(entries["logo.png"].width, 256);
   assert.equal(entries["logo.png"].height, 256);

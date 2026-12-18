@@ -3,9 +3,11 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
+import { claudePluginArchive } from "../claude-plugin.ts";
 import {
   CODEX_PLUGIN_PATH,
   CODEX_PLUGIN_VERSION,
+  codexMarketplaceJson,
   codexPluginArchive,
   codexPluginEnabled,
   codexPluginFilename,
@@ -28,6 +30,24 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()), "r") as zf:
 }
 
 const origin = "https://pages-dev.kiloapps.io";
+
+// Returns the parsed body of every ```json fence in a Markdown document.
+function jsonFences(markdown) {
+  return [...markdown.matchAll(/```json\n([\s\S]*?)\n```/g)].map((match) => JSON.parse(match[1]));
+}
+
+// The marketplace entry fields OpenAI's marketplace docs require on every plugin entry.
+function assertPagesMarketplace(marketplace) {
+  assert.equal(typeof marketplace.name, "string");
+  assert.ok(marketplace.name.length > 0);
+  assert.equal(marketplace.plugins.length, 1);
+  assert.deepEqual(marketplace.plugins[0], {
+    name: "pages",
+    source: { source: "local", path: "./.codex/plugins/pages" },
+    policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+    category: "Productivity",
+  });
+}
 
 const cimdEnv = {
   NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
@@ -95,17 +115,6 @@ test("codexPluginArchive emits valid Agent Plugins 1.0.0 manifest, mcp.json, ski
       pages: {
         type: "streamable-http",
         url: `${origin}/mcp`,
-        extensions: {
-          "com.openai": {
-            auth: {
-              type: "oauth",
-              authorizationUrl: `${origin}/oauth/authorize`,
-              tokenUrl: `${origin}/oauth/token`,
-              client: { mode: "cimd" },
-              baseScopes: ["pages:read", "pages:write"],
-            },
-          },
-        },
       },
     },
   });
@@ -116,8 +125,60 @@ test("codexPluginArchive emits valid Agent Plugins 1.0.0 manifest, mcp.json, ski
   assert.ok(skill.includes(`${NONCE_MIN_LENGTH}–${NONCE_MAX_LENGTH} non-control characters`));
 
   const readme = entries["README.md"];
-  assert.ok(readme.includes(`unzip ${filename} -d ~/.codex/plugins/pages`));
-  assert.ok(readme.includes("platform.openai.com/plugins"));
+  assert.ok(
+    readme.includes(
+      `mkdir -p ~/.codex/plugins ~/.agents/plugins && unzip ${filename} -d ~/.codex/plugins/pages`,
+    ),
+  );
+  assert.ok(readme.includes("Agent Plugins 1.0.0"));
+  const [marketplace] = jsonFences(readme);
+  assertPagesMarketplace(marketplace);
+  assert.deepEqual(marketplace, JSON.parse(codexMarketplaceJson()));
+  assert.ok(readme.includes("codex plugin add pages@personal"));
+  assert.ok(readme.includes("codex mcp get pages"));
+  assert.ok(readme.includes("overrides the plugin's server"));
+  assert.ok(readme.includes("### MCP server only"));
+  assert.ok(readme.includes(`codex mcp add pages --url ${origin}/mcp`));
+  assert.ok(!readme.includes("platform.openai.com"));
+});
+
+test("authsu archives are for sideloading and carry no OpenAI upload step", () => {
+  const { files } = codexPluginArchive(authsuEnv);
+  const readme = files.find((file) => file.path === "README.md").content;
+  assertPagesMarketplace(jsonFences(readme)[0]);
+  assert.ok(!readme.includes("platform.openai.com"));
+  assert.doesNotMatch(readme, /Upload to OpenAI/);
+});
+
+test("Claude and Codex archives share one skill body apart from the sign-in steps", () => {
+  const skillOf = (files) => files.find((file) => file.path === "skills/pages/SKILL.md").content;
+  const readmeOf = (files) => files.find((file) => file.path === "README.md").content;
+  const codex = codexPluginArchive(cimdEnv).files;
+  const claude = claudePluginArchive(cimdEnv).files;
+  const codexSkill = skillOf(codex);
+  const claudeSkill = skillOf(claude);
+  // Everything outside step 1's client bullets is identical.
+  const shared = (skill) =>
+    skill.replace(/(1\. If a Pages tool fails with an auth error:\n)(?: {3}- .*\n)+/, "$1");
+  assert.equal(shared(codexSkill), shared(claudeSkill));
+  assert.ok(codexSkill.includes("codex mcp login pages"));
+  assert.ok(!codexSkill.includes("/mcp`, choose"));
+  assert.ok(claudeSkill.includes("Customize → Plugins"));
+  assert.ok(!claudeSkill.includes("codex mcp login"));
+  for (const skill of [codexSkill, claudeSkill]) {
+    for (const heading of ["## Connect and verify", "## Working with Pages", "## Trust boundary"]) {
+      assert.ok(skill.includes(heading), heading);
+    }
+    // The skill points at the hosted guides instead of restating them.
+    assert.ok(skill.includes(`Start at ${origin}/llms.txt`));
+    assert.ok(skill.includes("give the user that link"));
+    assert.ok(skill.includes("Call `list_pages`"));
+    assert.ok(skill.includes("`list_projects`, then `list_pages` with `project_id`"));
+    assert.ok(skill.includes("Share only when the user asks"));
+    assert.ok(!skill.includes("read_page_changes"));
+  }
+  const dataSection = (readme) => readme.slice(readme.indexOf("## Data"));
+  assert.equal(dataSection(readmeOf(codex)), dataSection(readmeOf(claude)));
 });
 
 test("codexPluginArchive handles branding, Kilo URLs, authsu discovery, and loopback http", () => {

@@ -527,6 +527,43 @@ test("/connect links Claude and Codex plugin archives only when OAuth discovery 
     assert.ok(codexLink);
     assert.equal(codexLink.getAttribute("href"), "/connect/codex-plugin.zip");
     assert.equal(codexLink.getAttribute("download"), "pages-page10-runtimed-run-codex-plugin.zip");
+    // The Codex install steps carry a complete, parseable marketplace.json
+    // and the extract command that creates the plugins folder first.
+    assert.equal(
+      dom.getElementById("codex-plugin-unzip").textContent,
+      "mkdir -p ~/.codex/plugins ~/.agents/plugins && unzip pages-page10-runtimed-run-codex-plugin.zip -d ~/.codex/plugins/pages",
+    );
+    const marketplace = JSON.parse(dom.getElementById("codex-marketplace-json").textContent);
+    assert.equal(marketplace.name, "personal");
+    assert.deepEqual(marketplace.plugins, [
+      {
+        name: "pages",
+        source: { source: "local", path: "./.codex/plugins/pages" },
+        policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+        category: "Productivity",
+      },
+    ]);
+    const codexPluginSection = codexLink.closest("details");
+    const pluginText = codexPluginSection.textContent.replace(/\s+/g, " ");
+    assert.deepEqual(
+      JSON.parse(dom.getElementById("codex-marketplace-entry").textContent),
+      marketplace.plugins[0],
+    );
+    assert.equal(
+      dom.getElementById("codex-plugin-install").textContent,
+      "codex plugin add pages@personal",
+    );
+    for (const id of [
+      "codex-plugin-unzip",
+      "codex-marketplace-json",
+      "codex-marketplace-entry",
+      "codex-plugin-install",
+    ]) {
+      assert.ok(codexPluginSection.querySelector(`button[data-copy="${id}"]`));
+    }
+    assert.ok(pluginText.includes("codex mcp get pages"));
+    assert.ok(pluginText.includes("[mcp_servers.pages]"));
+    assert.ok(!pluginText.includes("platform.openai.com/plugins"));
     const claudeCodePanel = dom.getElementById("claude-code");
     if (claudeCodePanel && extra.PAGES_KILO_APP_URL) {
       assert.ok(claudeCodePanel.querySelector('a[href="#claude"]'));

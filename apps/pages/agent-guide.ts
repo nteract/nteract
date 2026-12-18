@@ -1,7 +1,12 @@
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 import { CHECK_VIEW_PATH, checkViewScript } from "./agent-check-view.ts";
 import { CLAUDE_PLUGIN_PATH, claudePluginEnabled } from "./claude-plugin.ts";
-import { CODEX_PLUGIN_PATH, codexPluginEnabled } from "./codex-plugin.ts";
+import {
+  AGENT_PLUGINS_VERSION,
+  CODEX_PLUGIN_PATH,
+  codexPluginEnabled,
+  codexPluginInstallMarkdown,
+} from "./codex-plugin.ts";
 import {
   DATA_FORMAT_ADVICE,
   IMAGE_TRANSFER_PATHS,
@@ -747,17 +752,11 @@ see ${origin}/llms/connect.txt.
 `
       : "";
   const pluginSection = codexPluginEnabled(env)
-    ? `### Codex & ChatGPT portable plugin archive
+    ? `### Local Codex plugin (alternative to the standalone server)
 
-Download the pre-configured Agent Plugins 1.0.0 ZIP for this deployment at:
-${origin}${CODEX_PLUGIN_PATH}
+Download the Agent Plugins ${AGENT_PLUGINS_VERSION} ZIP from ${origin}${CODEX_PLUGIN_PATH}.
 
-It bundles root \`plugin.json\`, \`mcp.json\` pointing at ${origin}/mcp, light
-and dark brand marks, \`LICENSE\`, and \`skills/pages/SKILL.md\`. Extract into
-\`~/.codex/plugins/pages\` and register it in \`~/.agents/plugins/marketplace.json\`
-for local Codex CLI / desktop app use, or upload the ZIP at
-https://platform.openai.com/plugins for workspace or directory distribution.
-
+${codexPluginInstallMarkdown(origin)}
 `
     : "";
   return `# ${PRODUCT_NAME}: Connect Codex Desktop / CLI

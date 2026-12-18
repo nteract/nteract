@@ -807,6 +807,25 @@ test("guides stay free of drift, broken links, and duplicate boilerplate", () =>
       assert.match(claude, /Upload plugin/);
       assert.match(codex, /\/connect\/codex-plugin\.zip/);
       assert.match(codex, /Agent Plugins 1\.0\.0/);
+      assert.match(
+        codex,
+        /mkdir -p ~\/\.codex\/plugins ~\/\.agents\/plugins && unzip pages-pages-example-codex-plugin\.zip -d ~\/\.codex\/plugins\/pages/,
+      );
+      const fence = codex.match(/```json\n([\s\S]*?)\n```/);
+      assert.ok(fence, "codex.txt carries a marketplace.json example");
+      const marketplace = JSON.parse(fence[1]);
+      assert.equal(marketplace.name, "personal");
+      assert.deepEqual(marketplace.plugins, [
+        {
+          name: "pages",
+          source: { source: "local", path: "./.codex/plugins/pages" },
+          policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+          category: "Productivity",
+        },
+      ]);
+      assert.match(codex, /codex plugin add pages@personal/);
+      assert.match(codex, /codex mcp get pages/);
+      assert.doesNotMatch(codex, /platform\.openai\.com/);
     } else {
       assert.doesNotMatch(claude, /\/connect\/claude-plugin\.zip/);
       assert.doesNotMatch(codex, /\/connect\/codex-plugin\.zip/);
