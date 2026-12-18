@@ -381,7 +381,7 @@ try {
   await expect(owner.locator("wg-content").first()).toContainText("Where the launch lives.");
   await owner.getByRole("button", { name: /^Go to, / }).click();
   const switcher = owner.getByRole("dialog", { name: "Go to" });
-  await expect(switcher.getByRole("navigation", { name: "Projects" })).toContainText(title);
+  await expect(switcher.getByRole("group", { name: "Projects" })).toContainText(title);
   const browse = switcher.getByRole("navigation", { name: "Browse" });
   await expect(browse.getByRole("link", { name: "All Pages" })).toHaveAttribute("href", "/");
   await expect(browse.getByRole("link", { name: "All Projects" })).toHaveAttribute(

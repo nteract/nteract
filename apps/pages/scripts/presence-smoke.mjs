@@ -664,7 +664,7 @@ try {
   // order, as it is on screen.
   await expect(goTo.getByRole("button", { name: "Close Go to" })).toBeFocused();
   await phone.keyboard.press("Shift+Tab");
-  await expect(goTo.getByRole("textbox")).toBeFocused();
+  await expect(goTo.getByRole("combobox")).toBeFocused();
   // Closing it leaves focus on the header's switcher: the bar's own Go to
   // button went away with the editor's focus.
   await phone.keyboard.press("Escape");
@@ -679,19 +679,19 @@ try {
       .evaluate((element) => Math.round(element.getBoundingClientRect().top));
   await phone.evaluate(() => document.querySelector("main.workspace.document").scrollTo(0, 0));
   assert.ok((await closing()) > 844, "the heading starts below the screen");
-  await goTo.getByRole("link", { name: "Closing notes" }).tap();
+  await goTo.getByRole("option", { name: "Closing notes" }).tap();
   await expect(goTo).toHaveCount(0);
   await expect.poll(closing).toBeLessThan(800);
   await phone.waitForTimeout(600);
   const landed = await closing();
   await phone.evaluate(() => document.querySelector("main.workspace.document").scrollTo(0, 0));
   await openGoTo();
-  await goTo.getByRole("link", { name: "Closing notes" }).tap();
+  await goTo.getByRole("option", { name: "Closing notes" }).tap();
   await expect.poll(closing).toBe(landed);
   await openGoTo();
   await phone.screenshot({ path: output + "/phone-go-to.png" });
   report.screenshots.push("phone-go-to.png");
-  await goTo.getByRole("button", { name: /^Comments/ }).tap();
+  await goTo.getByRole("option", { name: /^Comments/ }).tap();
   await expect(goTo).toHaveCount(0);
   await expect(phone.locator("#page-comments")).toBeVisible();
   await phone
@@ -699,7 +699,7 @@ try {
     .getByRole("button", { name: /^Close/ })
     .tap();
   await openGoTo();
-  await goTo.getByRole("button", { name: "Share" }).tap();
+  await goTo.getByRole("option", { name: "Share" }).tap();
   await expect(phone.locator(".share-overview")).toBeVisible();
   await phone.keyboard.press("Escape");
   await openGoTo();
@@ -747,21 +747,21 @@ try {
   );
   // Escape on the page actions closes the sheet, and it opens on its list
   // again with focus on a control.
-  await goTo.getByRole("button", { name: "More page actions" }).tap();
+  await goTo.getByRole("option", { name: "More page actions" }).tap();
   await phone.keyboard.press("Escape");
   await expect(goTo).toHaveCount(0);
   await openGoTo();
-  await expect(goTo.getByRole("textbox")).toBeVisible();
+  await expect(goTo.getByRole("combobox")).toBeVisible();
   await expect(goTo.getByRole("button", { name: "Close Go to" })).toBeFocused();
   // More stays in the sheet: the page actions take the place of the search.
-  await goTo.getByRole("button", { name: "More page actions" }).tap();
+  await goTo.getByRole("option", { name: "More page actions" }).tap();
   await expect(goTo.getByRole("button", { name: "Copy link" })).toBeVisible();
-  await expect(goTo.getByRole("textbox")).toHaveCount(0);
+  await expect(goTo.getByRole("combobox")).toHaveCount(0);
   await expect(phone.getByRole("menu", { name: "More page actions" })).toHaveCount(0);
   await phone.screenshot({ path: output + "/phone-go-to-more.png" });
   report.screenshots.push("phone-go-to-more.png");
   await goTo.getByRole("button", { name: "Back to Go to" }).tap();
-  await expect(goTo.getByRole("button", { name: "More page actions" })).toBeFocused();
+  await expect(goTo.getByRole("option", { name: "More page actions" })).toBeFocused();
   await goTo.getByRole("button", { name: "Close Go to" }).tap();
   await expect(goTo).toHaveCount(0);
 
