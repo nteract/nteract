@@ -21,6 +21,12 @@ import {
   type GoToExpandedEvent,
   type GoToGroup,
 } from "./go-to-results.ts";
+import {
+  goToActiveTransition,
+  goToEnterRow,
+  goToKeyMove,
+  initialGoToActive,
+} from "./go-to-active.ts";
 import { GoToTextSearch, type GoToTextSearchOptions } from "./go-to-text-search.ts";
 import { Store, useStore } from "./store.ts";
 import {
@@ -76,6 +82,22 @@ export type PagePickerProps = {
 
 /** What the text search's stores read as before the search exists. */
 const NO_STORE = new Store<unknown>(null);
+
+/** The id of Go to's list of rows, which its field controls. */
+const GO_TO_ROWS = "go-to-rows";
+/** What every row's id starts with. */
+const GO_TO_ROW = "go-to-row-";
+
+/** Go to's rows as the list its field controls; the Pages switcher's as they are. */
+function Rows({ listbox, children }: { listbox: boolean; children: import("react").ReactNode }) {
+  return listbox ? (
+    <div className="go-to-rows" role="listbox" id={GO_TO_ROWS} aria-label="Go to">
+      {children}
+    </div>
+  ) : (
+    <>{children}</>
+  );
+}
 
 /**
  * With text in Go to's field, the lists become three groups (go-to-results.ts):
@@ -144,6 +166,7 @@ export function PagePicker({
     if (!element) return;
     if (open && !element.open) {
       setQuery("");
+      setActiveRow((state) => goToActiveTransition(state, { type: "reset" }));
       setExpanded((state) => goToExpandedTransition(state, { type: "opened" }));
       setSheetState((state) => goToSheetTransition(state, { type: "opened" }));
       // Opening a dialog focuses its first control, or the one marked
@@ -172,11 +195,46 @@ export function PagePicker({
     expandedEffects.current = goToExpandedEffects(expanded, next, event);
     if (next !== expanded) setExpanded(next);
   };
+  // The arrow keys' row (go-to-active.ts). Focus stays in the field; the
+  // rows are read from the dialog, in the order they show, so the open
+  // Page's own rows (GoToPage.tsx) take part.
+  const [activeRow, setActiveRow] = useState(initialGoToActive);
+  const rowIds = () =>
+    [...(dialog.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
+      .filter((row) => !(row as HTMLButtonElement).disabled)
+      .map((row) => row.id);
+  /** A row of the list: what the field's arrow keys move through. */
+  const row = (key: string) =>
+    goTo ? ({ role: "option", id: `${GO_TO_ROW}${key}` } as const) : {};
+  // After every draw: a row that left the screen is active no longer, and
+  // each row says whether it is the active one.
   useLayoutEffect(() => {
-    for (const effect of expandedEffects.current.splice(0))
-      dialog.current
-        ?.querySelectorAll<HTMLElement>(`[data-go-to-group="${effect.group}"] a`)
-        [effect.index]?.focus();
+    if (!goTo) return;
+    const rows = rowIds();
+    const next = goToActiveTransition(activeRow, { type: "rows", rows });
+    if (next !== activeRow) setActiveRow(next);
+    for (const option of dialog.current?.querySelectorAll('[role="option"]') ?? [])
+      option.setAttribute("aria-selected", String(option.id === activeRow.active));
+  });
+  useLayoutEffect(() => {
+    if (activeRow.active)
+      document.getElementById(activeRow.active)?.scrollIntoView?.({ block: "nearest" });
+  }, [activeRow.active]);
+  useLayoutEffect(() => {
+    for (const effect of expandedEffects.current.splice(0)) {
+      const revealed = dialog.current?.querySelectorAll<HTMLElement>(
+        `[data-go-to-group="${effect.group}"] a`,
+      )[effect.index];
+      if (!revealed) continue;
+      // From the field, Show all was the active row: the row it revealed is
+      // active next, and focus stays in the field.
+      if (goTo && document.activeElement === dialog.current?.querySelector("input")) {
+        const rows = rowIds();
+        setActiveRow((state) =>
+          goToActiveTransition(state, { type: "activate", id: revealed.id, rows }),
+        );
+      } else revealed.focus();
+    }
   }, [expanded]);
   const searches = goTo && !!search;
   // `search` is read once: its `call` is the viewer's own, and the account
@@ -340,6 +398,7 @@ export function PagePicker({
       className="picker-page"
       href={pageLinkPath(page)}
       key={page.page_id}
+      {...row(`page-${page.page_id}`)}
       aria-current={page.page_id === currentId ? "page" : undefined}
       onClick={(event) => {
         if (!isPlainNavigation(event)) return;
@@ -359,6 +418,7 @@ export function PagePicker({
       className="picker-page"
       href={projectPath(project.project_id)}
       key={project.project_id}
+      {...row(`project-${project.project_id}`)}
       aria-current={project.project_id === currentProjectId ? "page" : undefined}
       onClick={(event) => {
         if (!isPlainNavigation(event)) return;
@@ -373,7 +433,12 @@ export function PagePicker({
     </a>
   );
   const showAll = (group: GoToGroup, label: string) => (
-    <button type="button" className="go-to-show-all" onClick={expand(group)}>
+    <button
+      type="button"
+      className="go-to-show-all"
+      {...row(`show-${group}`)}
+      onClick={expand(group)}
+    >
       {label}
     </button>
   );
@@ -389,70 +454,80 @@ export function PagePicker({
   const segments = textSearch?.loader.module?.snippetSegments;
   const results = (
     <>
-      {titles.total > 0 && (
-        <nav className="picker-list go-to-group" aria-label="Titles" data-go-to-group="titles">
-          <h3 className="picker-section">
-            Titles <span className="go-to-count">{titles.total}</span>
-          </h3>
-          {titles.rows.map((row) =>
-            row.kind === "page" ? pageLink(row.page) : projectLink(row.project, "Project"),
-          )}
-          {titles.hidden > 0 && showAll("titles", `Show all ${titles.total} titles`)}
-        </nav>
-      )}
-      {thisPage(shows("page") ? null : GO_TO_GROUP_ROWS)}
-      {textRows.total > 0 && segments && (
-        <nav
-          className="picker-list go-to-group"
-          aria-label="Text in other Pages"
-          aria-busy={text?.stale}
-          data-go-to-group="text"
-        >
-          <h3 className="picker-section">
-            Text in other Pages <span className="go-to-count">{textRows.total}</span>
-          </h3>
-          {textRows.rows.map((result) => {
-            const [section] = result.sections;
-            return (
-              <a
-                className="picker-page go-to-match"
-                key={result.page_id}
-                href={`${pageLinkPath(result)}${anchorFragment(section.anchor)}`}
-                onClick={(event) => {
-                  if (!isPlainNavigation(event)) return;
-                  event.preventDefault();
-                  onClose();
-                  void onOpen(result.page_id, {
-                    slug: pageTitleSlug(result.title),
-                    anchor: section.anchor,
-                  });
-                }}
-              >
-                <span className="go-to-match-heading">{result.title || "Untitled"}</span>
-                <span className="go-to-match-snippet">
-                  {segments(section.snippet).map((segment, at) =>
-                    segment.marked ? <mark key={at}>{segment.text}</mark> : segment.text,
-                  )}
-                </span>
-              </a>
-            );
-          })}
-          {textRows.hidden > 0 && showAll("text", `Show all ${textRows.total} Pages`)}
-        </nav>
-      )}
-      {onCreateNamed && (
-        <div className="go-to-group go-to-create">
-          <button
-            type="button"
-            className="picker-page"
-            disabled={creating}
-            onClick={() => onCreateNamed(name)}
+      <Rows listbox>
+        {titles.total > 0 && (
+          <nav
+            className="picker-list go-to-group"
+            role="group"
+            aria-label="Titles"
+            data-go-to-group="titles"
           >
-            <Plus size={18} aria-hidden="true" />
-            <span>{`New Page “${name}”`}</span>
-          </button>
-        </div>
-      )}
+            <h3 className="picker-section">
+              Titles <span className="go-to-count">{titles.total}</span>
+            </h3>
+            {titles.rows.map((row) =>
+              row.kind === "page" ? pageLink(row.page) : projectLink(row.project, "Project"),
+            )}
+            {titles.hidden > 0 && showAll("titles", `Show all ${titles.total} titles`)}
+          </nav>
+        )}
+        {thisPage(shows("page") ? null : GO_TO_GROUP_ROWS)}
+        {textRows.total > 0 && segments && (
+          <nav
+            className="picker-list go-to-group"
+            role="group"
+            aria-label="Text in other Pages"
+            aria-busy={text?.stale}
+            data-go-to-group="text"
+          >
+            <h3 className="picker-section">
+              Text in other Pages <span className="go-to-count">{textRows.total}</span>
+            </h3>
+            {textRows.rows.map((result) => {
+              const [section] = result.sections;
+              return (
+                <a
+                  className="picker-page go-to-match"
+                  key={result.page_id}
+                  {...row(`text-${result.page_id}`)}
+                  href={`${pageLinkPath(result)}${anchorFragment(section.anchor)}`}
+                  onClick={(event) => {
+                    if (!isPlainNavigation(event)) return;
+                    event.preventDefault();
+                    onClose();
+                    void onOpen(result.page_id, {
+                      slug: pageTitleSlug(result.title),
+                      anchor: section.anchor,
+                    });
+                  }}
+                >
+                  <span className="go-to-match-heading">{result.title || "Untitled"}</span>
+                  <span className="go-to-match-snippet">
+                    {segments(section.snippet).map((segment, at) =>
+                      segment.marked ? <mark key={at}>{segment.text}</mark> : segment.text,
+                    )}
+                  </span>
+                </a>
+              );
+            })}
+            {textRows.hidden > 0 && showAll("text", `Show all ${textRows.total} Pages`)}
+          </nav>
+        )}
+        {onCreateNamed && (
+          <div className="go-to-group go-to-create">
+            <button
+              type="button"
+              className="picker-page"
+              {...row("create")}
+              disabled={creating}
+              onClick={() => onCreateNamed(name)}
+            >
+              <Plus size={18} aria-hidden="true" />
+              <span>{`New Page “${name}”`}</span>
+            </button>
+          </div>
+        )}
+      </Rows>
       {error && (
         <p className="error picker-error" role="alert">
           {error}
@@ -467,10 +542,32 @@ export function PagePicker({
         aria-label={goTo ? "Search this Page and your Pages" : "Search Pages"}
         placeholder={goTo ? "Go to or search" : "Search pages"}
         value={query}
+        {...(goTo && {
+          role: "combobox",
+          "aria-expanded": true,
+          "aria-controls": GO_TO_ROWS,
+          "aria-autocomplete": "list",
+          "aria-activedescendant": activeRow.active ?? undefined,
+        })}
         onChange={(event) => {
           const text = event.target.value;
           setQuery(text);
+          setActiveRow((state) => goToActiveTransition(state, { type: "reset" }));
           setExpanded((state) => goToExpandedTransition(state, { type: "typed", query: text }));
+        }}
+        onKeyDown={(event) => {
+          if (!goTo || event.nativeEvent.isComposing) return;
+          const rows = rowIds();
+          const to = goToKeyMove(event.key);
+          if (to) {
+            event.preventDefault();
+            setActiveRow((state) => goToActiveTransition(state, { type: "move", to, rows }));
+          } else if (event.key === "Enter") {
+            const target = goToEnterRow(activeRow, rows, typing);
+            if (!target) return;
+            event.preventDefault();
+            document.getElementById(target)?.click();
+          }
         }}
         autoFocus={!phone}
       />
@@ -479,49 +576,65 @@ export function PagePicker({
   // Hundreds of rows: built only when they show.
   const resting = typing ? null : (
     <>
-      {thisPage(null)}
-      {!footer && create}
-      {error && (
+      {goTo && error && (
         <p className="error picker-error" role="alert">
           {error}
         </p>
       )}
-      <nav className="picker-list" aria-label="Pages" aria-busy={loading}>
-        {matches.map(pageLink)}
-        {!matches.length ? (
-          <p className="muted" role={loading ? "status" : undefined}>
-            {loading ? "Loading…" : query ? "No matching pages." : "No pages yet."}
+      <Rows listbox={goTo}>
+        {thisPage(null)}
+        {!footer && create}
+        {!goTo && error && (
+          <p className="error picker-error" role="alert">
+            {error}
           </p>
-        ) : (
-          loading && (
-            <p className="muted picker-loading" role="status">
-              Loading every Page…
-            </p>
-          )
         )}
-      </nav>
-      {onOpenProject && (projects.length > 0 || onCreateProject) && (
-        <nav className="picker-list picker-projects" aria-label="Projects">
-          <div className="picker-section-heading">
-            <h3 className="picker-section">Projects</h3>
-            {onCreateProject && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="picker-new-project h-8 px-2"
-                onClick={() => {
-                  onClose();
-                  onCreateProject();
-                }}
-              >
-                <Plus size={16} aria-hidden="true" /> New Project
-              </Button>
-            )}
-          </div>
-          {matchedProjects.map((project) => projectLink(project))}
+        <nav
+          className="picker-list"
+          role={goTo ? "group" : undefined}
+          aria-label="Pages"
+          aria-busy={loading}
+        >
+          {matches.map(pageLink)}
+          {!matches.length ? (
+            <p className="muted" role={loading ? "status" : undefined}>
+              {loading ? "Loading…" : query ? "No matching pages." : "No pages yet."}
+            </p>
+          ) : (
+            loading && (
+              <p className="muted picker-loading" role="status">
+                Loading every Page…
+              </p>
+            )
+          )}
         </nav>
-      )}
+        {onOpenProject && (projects.length > 0 || onCreateProject) && (
+          <nav
+            className="picker-list picker-projects"
+            role={goTo ? "group" : undefined}
+            aria-label="Projects"
+          >
+            <div className="picker-section-heading">
+              <h3 className="picker-section">Projects</h3>
+              {onCreateProject && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="picker-new-project h-8 px-2"
+                  onClick={() => {
+                    onClose();
+                    onCreateProject();
+                  }}
+                >
+                  <Plus size={16} aria-hidden="true" /> New Project
+                </Button>
+              )}
+            </div>
+            {matchedProjects.map((project) => projectLink(project))}
+          </nav>
+        )}
+      </Rows>
       {!footer && trash}
       {footer && (
         <div className="picker-footer">

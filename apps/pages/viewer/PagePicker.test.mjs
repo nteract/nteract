@@ -268,7 +268,7 @@ test("typing in Go to lists titles in a group of three with Show all, then New P
   // New Page takes the text as its title, and is the last row.
   const create = dialog.querySelector(".go-to-create button");
   assert.equal(create.textContent, "New Page “rollout”");
-  assert.equal(dialog.querySelector(".picker-content").lastElementChild, create.parentElement);
+  assert.ok(dialog.querySelector(".go-to-rows").lastElementChild === create.parentElement);
   await act(() => create.click());
   assert.deepEqual(calls, ["create rollout"]);
   // Clearing the field brings the resting lists and the footer back.

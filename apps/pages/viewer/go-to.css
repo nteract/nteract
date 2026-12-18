@@ -393,3 +393,12 @@
 .go-to-group[aria-busy="true"] > :not(.picker-section) {
   opacity: 0.55;
 }
+/* Go to's rows are laid out as the panel's own children. */
+.go-to-rows {
+  display: contents;
+}
+/* The row the field's arrow keys are on. */
+.page-picker [role="option"][aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}

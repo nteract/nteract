@@ -39,6 +39,10 @@ function snippetRuns({ text, marks }: { text: string; marks: readonly [number, n
   return runs;
 }
 
+/** A row of Go to's list, which its field's arrow keys move through
+ * (PagePicker.tsx reads the rows from the dialog). */
+const row = (key: string) => ({ role: "option", id: `go-to-row-this-${key}` }) as const;
+
 /**
  * The open Page's part of Go to: its Project, its headings, and the header's
  * Comments and Share, plus More on a phone, within a thumb's reach there.
@@ -89,15 +93,16 @@ export function GoToPage({
       );
     const shown = matchLimit == null ? matches : matches.slice(0, matchLimit);
     return (
-      <nav className="go-to-page" aria-label="On this Page" data-go-to-group="page">
+      <nav className="go-to-page" role="group" aria-label="On this Page" data-go-to-group="page">
         <h3 className="picker-section">
           On this Page <span className="go-to-count">{matches.length}</span>
         </h3>
-        <ul className="go-to-headings">
+        <ul className="go-to-headings" role="presentation">
           {shown.map((match) => (
-            <li key={match.id}>
+            <li key={match.id} role="presentation">
               <a
                 className="picker-page go-to-match"
+                {...row(`match-${match.id}`)}
                 href={match.heading ? anchorFragment(match.heading.anchor) : "#"}
                 onClick={(event) => {
                   onNavigate();
@@ -116,7 +121,12 @@ export function GoToPage({
           ))}
         </ul>
         {shown.length < matches.length && (
-          <button type="button" className="go-to-show-all" onClick={onShowAllMatches}>
+          <button
+            type="button"
+            className="go-to-show-all"
+            {...row("show-page")}
+            onClick={onShowAllMatches}
+          >
             Show all {matches.length} matches
           </button>
         )}
@@ -126,11 +136,11 @@ export function GoToPage({
   return (
     <div className="go-to-page">
       <div className="go-to-actions" role="group" aria-label="This Page">
-        <button type="button" onClick={leaveFor(onComments)}>
+        <button type="button" {...row("comments")} onClick={leaveFor(onComments)}>
           <MessageSquare size={18} aria-hidden="true" />
           <span>Comments{openComments > 0 && <span className="muted"> {openComments}</span>}</span>
         </button>
-        <button type="button" onClick={leaveFor(onShare)}>
+        <button type="button" {...row("share")} onClick={leaveFor(onShare)}>
           <Share2 size={18} aria-hidden="true" />
           <span>Share</span>
         </button>
@@ -138,6 +148,7 @@ export function GoToPage({
           <button
             type="button"
             className="go-to-more-button"
+            {...row("more")}
             aria-label="More page actions"
             onClick={onMore}
           >
@@ -147,21 +158,27 @@ export function GoToPage({
         )}
       </div>
       {project && (
-        <button type="button" className="picker-page" onClick={leaveFor(project.open)}>
+        <button
+          type="button"
+          className="picker-page"
+          {...row("project")}
+          onClick={leaveFor(project.open)}
+        >
           <Boxes size={18} aria-hidden="true" />
           <span>{project.title || "Project"}</span>
         </button>
       )}
       {headings.length > 0 && (
-        <nav aria-labelledby="go-to-headings">
+        <nav role="group" aria-labelledby="go-to-headings">
           <h3 className="picker-section" id="go-to-headings">
             On this Page
           </h3>
-          <ul className="go-to-headings">
+          <ul className="go-to-headings" role="presentation">
             {headings.map((item) => (
-              <li key={item.id}>
+              <li key={item.id} role="presentation">
                 <a
                   className="picker-page"
+                  {...row(`heading-${item.id}`)}
                   data-level={item.level}
                   href={anchorFragment(item.anchor)}
                   // HeadingAnchors follows the click: it scrolls to the
