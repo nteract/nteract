@@ -1,5 +1,5 @@
-// Where an insert with no node anchor goes, so a Page stays one flow
-// (DIRECTION.md, "One flow per Page"). An omitted after_node_id writes after
+// Where an insert with no node anchor goes, so a Page stays one flow.
+// An omitted after_node_id writes after
 // the last top-level node of the last block, and null writes before the
 // first node of the first block, with insertInPlace.
 //
@@ -54,7 +54,7 @@ const LISTS = new Set(["bullet-list", "ordered-list", "task-list"]);
 /** Soft ceiling (UTF-16 units) for appending into an existing edge block.
  * Past this size, an unanchored append starts a new storage block so per-block
  * Automerge span reads, editor writes, and passage guards stay bounded while
- * leaving existing nodes and comment anchors untouched (DIRECTION.md). */
+ * leaving existing nodes and comment anchors untouched. */
 export const MAX_FLOW_BLOCK_LENGTH = Math.min(FLOW_BLOCK_LIMIT, MAX_PASSAGE_BLOCK_LENGTH);
 
 const width = (span: import("@automerge/automerge/slim").Span) =>

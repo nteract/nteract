@@ -29,7 +29,7 @@ Start here to understand a subsystem. This is not a complete inventory.
 
 | Topic | Start with |
 |-------|------------|
-| Pages: product, editor, Projects, comments, and agent tools | [Pages guide](../apps/pages/README.md), [direction](../apps/pages/DIRECTION.md), [behavior reference](../apps/pages/REFERENCE.md), [contributor instructions](../apps/pages/AGENTS.md), [deployment](../apps/pages/DEPLOYMENT.md) |
+| Pages: product, editor, Projects, comments, and agent tools | [Pages guide](../apps/pages/README.md), [behavior reference](../apps/pages/REFERENCE.md), [contributor instructions](../apps/pages/AGENTS.md), [deployment](../apps/pages/DEPLOYMENT.md) |
 | Pages: indexed search over body text (research) | [`memos/pages-indexed-search.md`](memos/pages-indexed-search.md) |
 | Pages: comment notifications and the comment inbox (design) | [`memos/pages-comment-notifications.md`](memos/pages-comment-notifications.md) |
 | Pages: render links for agents and server-side renders (proposed) | [`adr/pages-render-links.md`](adr/pages-render-links.md) |
