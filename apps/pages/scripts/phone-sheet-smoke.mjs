@@ -45,6 +45,24 @@ try {
   await page.goto(`${origin}/p/${page_id}`);
   const editor = page.locator("wg-content").first();
   const sheet = page.locator(".phone-sheet");
+  // One header row: the switcher, the save status, then Comments, ⋯ and the
+  // account at the far end.
+  await expect(editor).toBeVisible();
+  const row = await page.evaluate(() =>
+    [".document-switcher", ".document-status", ".comments-toggle", ".account-actions"].map(
+      (selector) => {
+        const box = document.querySelector(selector).getBoundingClientRect();
+        return { selector, left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+      },
+    ),
+  );
+  for (let n = 1; n < row.length; n++)
+    assert.ok(row[n].left >= row[n - 1].right - 1, `header order: ${JSON.stringify(row)}`);
+  assert.ok(
+    row.every((box) => box.top >= 0 && box.bottom <= 48.5),
+    `header is one row: ${JSON.stringify(row)}`,
+  );
+  assert.ok(row[1].left - row[0].right < 8, `status sits by the switcher: ${JSON.stringify(row)}`);
   // Emulation has no software keyboard, so publish what the viewport tracker
   // (visual-viewport.ts) would for one.
   const keyboard = (up) =>

@@ -166,3 +166,12 @@
     order: -1;
   }
 }
+/* A touch phone's header is one row (.document-meta is display: contents in
+   style.css), so the dot's order counts among the header's own children:
+   the switcher and an update notice stay ahead of it. */
+@media (max-width: 600px) and (pointer: coarse) {
+  .has-document .header-navigation,
+  .has-document .build-update-action {
+    order: -2;
+  }
+}
