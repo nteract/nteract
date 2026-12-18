@@ -7,7 +7,7 @@ import { ColorPalette, type PickColor } from "./ColorPalette.tsx";
 import { FormatGrid } from "./FormatGrid.tsx";
 import {
   COLORS,
-  HISTORY_COMMANDS,
+  REDO,
   LIST_COMMANDS,
   MARK_COMMANDS,
   SELECTION_COMMANDS,
@@ -41,11 +41,21 @@ export type MobileBarProps = {
 
 export type MobileMenu = "format" | "insert" | "colors";
 
-// The format menu's rows under the text styles (FormatGrid.tsx).
-const FORMAT_ROWS = [
-  { label: "Format", commands: [...MARK_COMMANDS, COLORS] },
-  { label: "Lists and history", commands: [...LIST_COMMANDS, ...HISTORY_COMMANDS] },
+// The format menu is two rows (FormatGrid.tsx): the text styles, then one of
+// these. While typing, the marks and color; the lists are in Insert. With text
+// selected the bar itself holds Bold, Italic and color and has no Insert, so
+// the row holds the other marks and the lists.
+const TYPING_ROWS = [{ label: "Format", commands: [...MARK_COMMANDS, COLORS] }];
+const SELECTION_ROWS = [
+  {
+    label: "Format and lists",
+    commands: [
+      ...MARK_COMMANDS.filter((command) => !SELECTION_COMMANDS.includes(command)),
+      ...LIST_COMMANDS,
+    ],
+  },
 ];
+const isList = (name?: string) => LIST_COMMANDS.some((entry) => entry[0] === name);
 const HINT_MS = 3000;
 
 /**
@@ -251,6 +261,7 @@ export function MobileBar({
         <>
           {menuButton("insert", "Insert", Plus)}
           {barButton(UNDO)}
+          {barButton(REDO)}
         </>
       )}
       <span className="mobile-bar-spacer" />
@@ -302,7 +313,7 @@ export function MobileBar({
               format={format}
               editable={editable}
               styles={styles}
-              rows={FORMAT_ROWS}
+              rows={textSelected ? SELECTION_ROWS : TYPING_ROWS}
               onStyle={(value) => {
                 setMenu(null);
                 onStyle(value);
@@ -311,19 +322,31 @@ export function MobileBar({
             />
           )}
           {menu === "insert" &&
-            insertCommands(format).map(([name, label, Icon]) => (
-              <button
-                key={name}
-                type="button"
-                role="menuitem"
-                disabled={!enabled(name)}
-                onPointerDown={keep}
-                onClick={() => pick(name)}
-              >
-                <Icon size={18} aria-hidden="true" />
-                <span>{label}</span>
-              </button>
-            ))}
+            [...insertCommands(format), ...LIST_COMMANDS].map(([name, label, Icon], index, all) => {
+              const list = isList(name);
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  role={list ? "menuitemcheckbox" : "menuitem"}
+                  className={
+                    [
+                      list && format?.[name] && "is-active",
+                      list && index > 0 && !isList(all[index - 1][0]) && "starts-group",
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || undefined
+                  }
+                  aria-checked={list ? !!format?.[name] : undefined}
+                  disabled={!enabled(name)}
+                  onPointerDown={keep}
+                  onClick={() => pick(name)}
+                >
+                  <Icon size={18} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
         </div>
       )}
       <p className="mobile-bar-hint" role="status">

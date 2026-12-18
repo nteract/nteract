@@ -351,9 +351,12 @@ try {
     "the editor keeps focus, so the keyboard stays up",
   );
   await bold.tap();
+  // With text selected, color is on the bar, and the format menu's second row
+  // holds the lists.
   await bar.getByRole("button", { name: "More formatting" }).tap();
-  await expect(mobile.getByRole("menuitem", { name: "Text color and highlight" })).toBeVisible();
-  await mobile.getByRole("menuitem", { name: "Text color and highlight" }).tap();
+  await expect(mobile.getByRole("menuitemcheckbox", { name: "Task list" })).toBeVisible();
+  await expect(mobile.getByRole("menuitem", { name: "Text color and highlight" })).toHaveCount(0);
+  await bar.getByRole("button", { name: "Text color and highlight" }).tap();
   await mobile.getByRole("menuitemradio", { name: "Yellow highlight" }).tap();
   await expect(prose.locator('mark[data-highlight="yellow"]')).toHaveCount(1);
   await mobile.screenshot({ path: output + "/mobile-bar.png" });
