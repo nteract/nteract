@@ -120,9 +120,8 @@ const HINT_MS = 3000;
  * The compact bar for narrow touch screens. It's fixed to the bottom of the
  * visual viewport (--vv-bottom), so it rides above the iOS keyboard and its
  * accessory row. Buttons keep the editor focused, so the keyboard stays up
- * while formatting. The header is hidden while a keyboard is up, so Go to is
- * the way out of the Page from here; it's the one button that leaves the
- * editor. A maximized table has no Go to: leaving the table closes it, and
+ * while formatting. Go to is the way out of the Page from here, within a
+ * thumb's reach; it's the one button that leaves the editor. A maximized table has no Go to: leaving the table closes it, and
  * its own header holds the way out.
  *
  * With text selected, the buttons that act on a selection take the place of Go

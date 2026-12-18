@@ -42,7 +42,6 @@ export type ViewportRootLike = {
     setProperty(name: string, value: string): void;
     removeProperty(name: string): unknown;
   };
-  toggleAttribute(name: string, force: boolean): unknown;
 };
 export type ViewportWindowLike = {
   visualViewport?: (VisualViewportMetrics & EventTarget) | null;
@@ -168,8 +167,7 @@ export function isEditable(element: EditableElementLike | null | undefined): boo
 }
 
 /**
- * Keep the `--vv-*` variables on `root` current, and `data-keyboard` while a
- * software keyboard is up. Returns a stop function.
+ * Keep the `--vv-*` variables on `root` current. Returns a stop function.
  */
 export function trackVisualViewport(
   win: ViewportWindowLike = window,
@@ -185,7 +183,6 @@ export function trackVisualViewport(
     published.set(name, value);
     root.style.setProperty(name, value);
   };
-  let keyboardUp: boolean | null = null;
   const apply = () => {
     const { top, bottom, keyboard, height } = viewportInsets({
       visualViewport: viewport,
@@ -195,10 +192,6 @@ export function trackVisualViewport(
     set("--vv-top", `${top}px`);
     set("--vv-bottom", `${bottom}px`);
     set("--vv-keyboard", `${keyboard}px`);
-    if (keyboardUp !== keyboard >= KEYBOARD_MIN_HEIGHT) {
-      keyboardUp = keyboard >= KEYBOARD_MIN_HEIGHT;
-      root.toggleAttribute("data-keyboard", keyboardUp);
-    }
     // Without a visual viewport nothing would keep this current, so leave it
     // unset and let CSS fall back to 100dvh.
     if (viewport && height) set("--vv-height", `${height}px`);
@@ -217,7 +210,6 @@ export function trackVisualViewport(
     subscription.unsubscribe();
     for (const name of ["--vv-top", "--vv-bottom", "--vv-keyboard", "--vv-height"])
       root.style.removeProperty(name);
-    root.toggleAttribute("data-keyboard", false);
   };
 }
 

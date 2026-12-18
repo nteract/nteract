@@ -17,7 +17,7 @@ export type GoToPageProps = {
 
 /**
  * The open Page's part of the phone's Go to sheet: its Project, its headings,
- * and the header's Comments, Share and ⋯, which are hidden while typing. The
+ * and the header's Comments, Share and ⋯, within a thumb's reach. The
  * headings are read once, as the sheet opens over the Page.
  */
 export function GoToPage({

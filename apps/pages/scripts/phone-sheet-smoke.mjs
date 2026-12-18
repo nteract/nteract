@@ -54,7 +54,6 @@ try {
         root.style.setProperty("--vv-height", `${visible}px`);
         root.style.setProperty("--vv-bottom", `${height - visible}px`);
         root.style.setProperty("--vv-keyboard", `${height - visible}px`);
-        root.toggleAttribute("data-keyboard", visible < height);
         visualViewport.dispatchEvent(new Event("resize"));
       },
       [HEIGHT, up ? HEIGHT - KEYBOARD : HEIGHT],
@@ -97,7 +96,8 @@ try {
   const address = sheet.getByRole("textbox", { name: "Link address" });
   await expect(address).toBeFocused();
   await placed(manual, HEIGHT - KEYBOARD);
-  await expect(page.locator(".app-header")).toBeHidden();
+  // The header holds its place while the sheet's field has the keyboard.
+  await expect(page.locator(".app-header")).toBeVisible();
   await shoot("link-edit");
   await address.fill("https://example.com/guide");
   await sheet.getByRole("button", { name: "Save link" }).tap();

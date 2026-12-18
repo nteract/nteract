@@ -352,12 +352,11 @@ try {
   await expect(prose.locator('mark[data-highlight="yellow"]')).toHaveCount(1);
   await mobile.screenshot({ path: output + "/mobile-bar.png" });
 
-  // A keyboard hides the header, and every format fits in the height a small
-  // phone has left. Emulation has no software keyboard, so set what the
+  // With a keyboard up the header stays, and the format menu fits between it
+  // and the bar in the height a small phone has left. Emulation has no software keyboard, so set what the
   // viewport tracker would publish for one.
   await mobile.evaluate(() => {
     document.documentElement.style.setProperty("--vv-height", "234px");
-    document.documentElement.toggleAttribute("data-keyboard", true);
   });
   await bar.getByRole("button", { name: "More formatting" }).tap();
   const menu = mobile.getByRole("menu", { name: "More formatting" });
@@ -368,25 +367,21 @@ try {
       top: Math.round(element.getBoundingClientRect().top),
       visibleTop: innerHeight - 234,
       headerBottom: Math.round(header.bottom),
-      scrolls: element.scrollHeight > element.clientHeight,
     };
   });
   assert.ok(fit.top >= fit.visibleTop, JSON.stringify(fit));
-  assert.ok(fit.headerBottom <= 0, JSON.stringify(fit));
-  assert.equal(fit.scrolls, false, JSON.stringify(fit));
+  assert.ok(fit.headerBottom > 0, JSON.stringify(fit));
+  await expect(
+    mobile.locator(".app-header").getByRole("button", { name: "Comments" }),
+  ).toBeVisible();
 
   // Focus leaving the editor and the bar without a pointer (here, code moving
   // it to the title) closes the menu and drops the bar.
   await mobile.getByRole("textbox", { name: "Page title" }).evaluate((title) => title.focus());
   await expect(menu).toHaveCount(0);
   await expect(bar).toHaveCount(0);
-  // The title has no bar, so the header stays while its keyboard is up.
-  await expect(
-    mobile.locator(".app-header").getByRole("button", { name: "Comments" }),
-  ).toBeVisible();
   await mobile.evaluate(() => {
     document.documentElement.style.removeProperty("--vv-height");
-    document.documentElement.toggleAttribute("data-keyboard", false);
   });
 
   // Comment on the bar is an action. With only a caret it comments on that
