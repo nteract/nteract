@@ -336,6 +336,47 @@ test("a refusal prints a spec's data names bounded and escaped, on one line", ()
   assert.match(many, /"d7" and 4 more\)/);
 });
 
+test("module set_view names stray node fields together without repeating their values", () => {
+  const operation = {
+    op: "set_view",
+    view_id: "private_view",
+    view_type: "module",
+    module: { source_id: "private_entry" },
+  };
+  const type = "private_type";
+  const attrs = { title: "private_title" };
+  for (const [extra, fields] of [
+    [{ type }, "type"],
+    [{ attrs }, "attrs"],
+    [{ type, attrs }, "type and attrs"],
+    [{ attrs, type }, "type and attrs"],
+  ]) {
+    assert.throws(
+      () => validateViewOperation({ ...operation, ...extra }),
+      (error) => {
+        assert.equal(error.code, "invalid_view");
+        assert.equal(error.status, 400);
+        assert.ok(error.message.startsWith(`Remove ${fields} from set_view.`), error.message);
+        assert.doesNotMatch(error.message, /private_/);
+        return true;
+      },
+    );
+  }
+  assert.deepEqual(validateViewOperation(operation).spec, { module: operation.module });
+  assert.throws(() => validateViewOperation({ ...operation, extra: true }), {
+    code: "invalid_view",
+    message: "set_view does not take extra",
+  });
+  assert.throws(() => validateViewOperation(op({ attrs })), {
+    code: "invalid_view",
+    message: "set_view does not take attrs",
+  });
+  assert.throws(() => validateViewOperation({ ...operation, type, spec: {} }), {
+    code: "invalid_view",
+    message: "A module view takes module, data and imports.",
+  });
+});
+
 test("module authoring binds an entry, ranged files and JavaScript aliases in one view", () => {
   const operation = {
     op: "set_view",

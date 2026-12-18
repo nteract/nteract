@@ -134,6 +134,22 @@ const moduleView = (fields = {}) => ({
 });
 const render = "export function render({ el }) { el.textContent = 'hi'; }";
 
+test("a refused module set_view leaves no view and its example saves as written", async (t) => {
+  const h = await importsHost(t);
+  h.code.set(ENTRY, render);
+  const refused = await h.edit([moduleView({ attrs: { view_id: "chart" }, type: "view" })]);
+  assert.equal(refused.status, 400);
+  assert.equal(refused.body.code, "invalid_view");
+  assert.match(refused.body.error, /Remove type and attrs from set_view/);
+  assert.deepEqual(await h.views(), []);
+
+  const example = JSON.parse(refused.body.error.slice(refused.body.error.indexOf("{")));
+  assert.equal(example.view_type, "module");
+  const saved = await h.edit([example]);
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.result.edits[0].view_revision, "1");
+});
+
 test("a module view whose static import can't resolve is refused, and nothing is written", async (t) => {
   const h = await importsHost(t);
   h.code.set(ENTRY, `import _ from "lodash";\nimport "./util.js";\n${render}`);

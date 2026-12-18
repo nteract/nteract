@@ -216,6 +216,15 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
   }
   const unknown = Object.keys(op).find((field) => !FIELDS.includes(field));
   if (unknown) {
+    if (rawOp.view_type === "module") {
+      const stray = ["type", "attrs"].filter((field) => Object.hasOwn(op, field));
+      if (stray.length)
+        fail(
+          "invalid_view",
+          `Remove ${stray.join(" and ")} from set_view. Keep view_type and module at the top level. ` +
+            'Replace the example IDs in {"op":"set_view","view_id":"chart","view_type":"module","module":{"source_id":"main"}}',
+        );
+    }
     if (unknown === "name") fail("invalid_view", "set_view uses title, not name");
     if (unknown === "type")
       fail("invalid_view", "set_view uses view_type (module, anywidget, or vega-lite), not type");
