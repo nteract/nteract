@@ -66,6 +66,7 @@ import { MobileBar } from "./MobileBar.tsx";
 import { paragraphTargets, registerMobilePassages } from "./mobile-passage.ts";
 import { mobileCommentScope } from "./mobile-comment.ts";
 import { pageScroller, scrollPageBy } from "./page-scroller.ts";
+import { selectMore } from "./select-more.ts";
 import { caretCovered, MOBILE_EDITOR_QUERY } from "./visual-viewport.ts";
 import {
   resolveUploadPreview,
@@ -524,6 +525,25 @@ export function WordgardEditor(props: WordgardEditorProps) {
         comment();
       },
     };
+  }
+  // The phone bar's Select: the word at the caret, then its sentence, then
+  // its paragraph (select-more.ts). Only inside one paragraph's text.
+  function growSelection(editor: NonNullable<typeof view.current>) {
+    if (editor.state.selection instanceof GardSelection.Node) return;
+    const block = editor.state.sel.head.textblockParent;
+    const { anchor, head } = editor.state.selection;
+    const from = Math.min(anchor, head),
+      to = Math.max(anchor, head);
+    if (!block || from < block.start || to > block.end) return;
+    const next = selectMore(block.node.textContent(), {
+      from: from - block.start,
+      to: to - block.start,
+    });
+    editor.dispatch({
+      selection: { anchor: block.start + next.from, head: block.start + next.to },
+      effects: Wordgard.scrollIntoView(block.start + next.from),
+    });
+    editor.focus();
   }
   // The phone bar's Comment: the selection, or else the caret's whole
   // paragraph. The desktop toolbar's Comment needs a selection.
@@ -1760,6 +1780,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
     const editor = view.current;
     if (editor && name === "comment" && commentable) return comment();
     if (!editor || !editable) return;
+    if (name === "select") return growSelection(editor);
     // With a node selected, only undo and redo apply; the toolbars disable
     // the rest, and this holds for any caller with a stale snapshot.
     if (editor.state.selection instanceof GardSelection.Node && name !== "undo" && name !== "redo")

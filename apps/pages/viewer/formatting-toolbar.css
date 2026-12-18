@@ -137,6 +137,12 @@
   padding: 0 8px;
   font: 500 15px system-ui;
 }
+/* The narrowest phones have no room for the word beside the icon. */
+@media (max-width: 359px) {
+  .mobile-bar-comment > span {
+    display: none;
+  }
+}
 .mobile-bar-style {
   flex: 0 0.01 auto;
   min-width: 0;

@@ -65,3 +65,4 @@ export {
  * The heads a Trash move compares with the host's copy.
  */
 export const pageHeads = (doc: A.Doc<unknown>): A.Heads => A.getHeads(doc);
+export { holdKeyboard } from "./keyboard-handoff.ts";

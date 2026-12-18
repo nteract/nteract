@@ -1,4 +1,3 @@
-import { holdKeyboard } from "./keyboard-handoff.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { timer } from "rxjs";
@@ -138,9 +137,9 @@ export function useDocumentPanels({
         return editorModule.sendCommentDraft(currentSession, current.draft, body);
       },
       // The composer mounts after this call. On a phone the keyboard stays
-      // up across that frame (keyboard-handoff.ts).
+      // up across that frame (keyboard-handoff.ts, loaded with the editor).
       focusComposer: () => {
-        const release = holdKeyboard();
+        const release = editorModule.holdKeyboard();
         requestAnimationFrame(() => {
           document
             .querySelector<HTMLElement>('#comment-popover [role="textbox"]')
