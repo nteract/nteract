@@ -583,6 +583,7 @@ function App() {
     setToolbarOpen(false);
     setFocusBlock(null);
     continuation.current = null;
+    releaseKeyboard.current?.();
     setTitleFocusRequest(null);
     setLocalRecoveries([]);
   }

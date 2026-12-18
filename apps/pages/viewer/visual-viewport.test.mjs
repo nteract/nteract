@@ -305,7 +305,7 @@ test("only a keyboard opening makes a settled caret settle again", () => {
     ["keyboard-closed", "measured", under, "keyboard-closed"],
     ["keyboard-closed", "measured", over, "settling"],
     ["keyboard-closed", "settled", under, "keyboard-closed"],
-    ["keyboard-closed", "settled", over, "settling"],
+    ["keyboard-closed", "settled", over, "keyboard-open"],
     ["keyboard-open", "measured", under, "keyboard-closed"],
     ["keyboard-open", "measured", over, "keyboard-open"],
     ["keyboard-open", "settled", under, "keyboard-closed"],

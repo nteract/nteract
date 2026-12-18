@@ -167,6 +167,10 @@ test("a maximized table has no Go to", async (t) => {
   const view = await renderBar(t, { format: { table: true, expandedTable: true } });
   assert.equal(view.button("Go to"), undefined);
   assert.ok(view.button("Insert"));
+  // A selection in a cell still gets the buttons that act on it.
+  await view.rerender({ table: true, expandedTable: true, commentScope: "selection" });
+  assert.ok(view.button("Bold"));
+  assert.ok(view.button("Text color and highlight"));
 });
 
 test("Go to closes an open menu and leaves the editor", async (t) => {

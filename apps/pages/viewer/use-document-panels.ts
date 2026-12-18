@@ -140,7 +140,9 @@ export function useDocumentPanels({
       // up across that frame (keyboard-handoff.ts, loaded with the editor).
       focusComposer: () => {
         const before = document.activeElement as HTMLElement | null;
-        const release = editorModule.holdKeyboard();
+        // `open`: iOS may have taken focus from the editor during the tap
+        // that got here, and a composer opened from reading wants a keyboard.
+        const release = editorModule.holdKeyboard(document, { open: true });
         requestAnimationFrame(() => {
           // No composer after all: focus goes back where it was, so removing
           // the stand-in doesn't close the keyboard.

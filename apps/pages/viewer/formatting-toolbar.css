@@ -281,4 +281,11 @@
   .app.has-document .page-block :is(h1, h2, h3, h4, h5, h6) {
     scroll-margin-top: 1rem;
   }
+  /* Likewise a long table's actions stick to the top of the box, not under a
+     header that sits over a scrolling window. */
+  .app.has-document:has(> main.workspace.document:not(.page-preview))
+    .pages-table-block:not([data-table-expanded])
+    > .pages-table-actions:has(.pages-table-maximize) {
+    top: 4px;
+  }
 }

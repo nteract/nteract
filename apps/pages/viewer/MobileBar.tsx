@@ -325,12 +325,12 @@ export function MobileBar({
         onFocusChange?.(false);
       }}
     >
-      {format?.expandedTable ? null : textSelected ? (
+      {textSelected ? (
         <>
           {SELECTION_ACTIONS.map((entry) => barButton(entry, entry[0] !== "link"))}
           {menuButton("colors", "Text color and highlight", Baseline)}
         </>
-      ) : (
+      ) : format?.expandedTable ? null : (
         <button
           type="button"
           className="mobile-bar-button"
