@@ -171,6 +171,7 @@ test("Claude and Codex archives share one skill body apart from the sign-in step
     }
     // The skill points at the hosted guides instead of restating them.
     assert.ok(skill.includes(`Start at ${origin}/llms.txt`));
+    assert.ok(skill.includes(`Figure kit at ${origin}/llms/figures.txt`));
     assert.ok(skill.includes("give the user that link"));
     assert.ok(skill.includes("Call `list_pages`"));
     assert.ok(skill.includes("`list_projects`, then `list_pages` with `project_id`"));

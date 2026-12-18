@@ -103,7 +103,7 @@ ${signInSteps.trimEnd()}
 
 ## Working with Pages
 
-Use the MCP tool descriptions first. Need more detail? Start at ${origin}/llms.txt and fetch only the relevant guide.
+Use the MCP tool descriptions first. Need more detail? Start at ${origin}/llms.txt and fetch only the relevant guide. For charts, start with the Figure kit at ${origin}/llms/figures.txt.
 
 - Every write (\`create_page\`, \`edit_page\`, …) takes a fresh \`nonce\` (${NONCE_MIN_LENGTH}–${NONCE_MAX_LENGTH} non-control characters, not whitespace-only). Reuse the same nonce only when retrying an unchanged request.
 - When a result includes \`url\`, give the user that link.

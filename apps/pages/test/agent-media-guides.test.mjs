@@ -116,6 +116,10 @@ test("a Page author can discover the same catalog setup through MCP and the publ
       /set_source: [^\n]*source_from:\{project_id,source_id,revision:source_revision\}/,
     );
     assert.match(editTool.description, /set_view: [^\n]*imports\?/);
+    assert.match(
+      editTool.description,
+      /set_view: [^\n]*\/llms\/figures\.txt for Figure \+ FigureControls/,
+    );
     const ops = editTool.inputSchema.properties.operations.items.properties.op.enum;
     assert.ok(!ops.includes("set_widget_imports"));
     assert.deepEqual(
@@ -658,6 +662,13 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
   const firstRead = mediaGuide("/llms/views.txt", origin).slice(0, 10000);
   const [component] = examples[0][1].split("export async function render");
   assert.ok(firstRead.includes(component));
+  for (const text of [guide, firstRead]) {
+    const intro = text.slice(0, text.indexOf(component));
+    assert.match(intro, /compare side by side/);
+    assert.match(intro, /Slider.*threshold/);
+    assert.match(intro, /FigureControls.*default underline/);
+  }
+  assert.match(component, /h\("table"[\s\S]*h\(FigureControls/);
   for (const [, code] of examples) {
     assert.ok(code.includes('from "@/components/ui/figure"'));
     assert.match(code, /export (?:async )?function render/);

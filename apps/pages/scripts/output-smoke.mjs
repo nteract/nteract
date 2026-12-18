@@ -717,6 +717,14 @@ try {
     const figure = comparisonFrame.locator('[data-slot="figure"]');
     await expect(figure).toHaveCSS("display", "flex");
     await expect(figure).toHaveCSS("border-top-width", "0px");
+    const comparisonTable = figure.getByRole("table", { name: "Run comparison" });
+    const cells = comparisonTable.getByRole("cell");
+    await expect(comparisonTable.getByRole("columnheader")).toHaveText(["Run", "Tasks", "Minutes"]);
+    await expect(comparisonTable.getByRole("rowheader")).toHaveText(["Base", "Latest"]);
+    await expect(cells).toHaveText(["50", "60", "63", "25"]);
+    await mousePage.setViewportSize({ width: 390, height: 844 });
+    await expect(comparisonTable).toBeInViewport({ ratio: 1 });
+    await mousePage.setViewportSize({ width: 1200, height: 850 });
     const plot = figure.locator('[data-slot="figure-plot"] svg');
     await expect(plot).toBeVisible();
     const bars = plot.locator('g[aria-label="bar"] rect');
@@ -748,8 +756,11 @@ try {
     await bars.last().hover();
     await expect(plot.locator('g[aria-label="tip"]')).toContainText("Latest 25");
     await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Latest 25");
+    await expect(cells).toHaveText(["50", "60", "63", "25"]);
     await mousePage.evaluate(() => window.fixture.updateRuns());
     await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Next 22");
+    await expect(comparisonTable.getByRole("rowheader")).toHaveText(["Base", "Next"]);
+    await expect(cells).toHaveText(["50", "60", "65", "22"]);
     await expect(bars.last()).toHaveAttribute("fill", "var(--figure-accent)");
     await mousePage.evaluate(() => window.fixture.endLibraryView());
     await mousePage.evaluate(
