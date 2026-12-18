@@ -17,7 +17,8 @@ export type GoToPageProps = {
   /** Comments and Share, where the header does not show them: on a phone. */
   onComments?: () => void;
   onShare?: () => void;
-  /** Opens the ⋯ menu. A phone passes it; a wide window has ⋯ in its header. */
+  /** Shows the page actions in the sheet. A phone passes it; a wide window
+   * has ⋯ in its header. */
   onMore?: () => void;
 };
 
@@ -38,9 +39,10 @@ function snippetRuns({ text, marks }: { text: string; marks: readonly [number, n
 
 /**
  * The open Page's part of Go to: its Project and its headings. On a phone
- * it starts with the header's Comments, Share and ⋯, within a thumb's reach
- * there; a wide window has those in its header and gets none here. The
- * headings are read once, as Go to opens over the Page.
+ * it starts with the header's Comments and Share, plus More, within a
+ * thumb's reach there; a wide window has those in its header and gets none
+ * here. More stays in the sheet. The headings are read once, as Go to opens
+ * over the Page.
  *
  * With something to search for, it lists where this Page's text holds it
  * instead (model/page-text-search.ts). A match goes to the heading it sits
@@ -130,7 +132,12 @@ export function GoToPage({
             </button>
           )}
           {onMore && (
-            <button type="button" aria-label="More page actions" onClick={leaveFor(onMore)}>
+            <button
+              type="button"
+              className="go-to-more-button"
+              aria-label="More page actions"
+              onClick={onMore}
+            >
               <MoreHorizontal size={18} aria-hidden="true" />
               <span>More</span>
             </button>

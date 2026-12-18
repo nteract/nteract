@@ -2338,7 +2338,7 @@ function App() {
                 page &&
                 hasDocument(session) &&
                 editorModule &&
-                ((query: string) => (
+                ((query: string, showMore: () => void) => (
                   <editorModule.GoToPage
                     query={query}
                     session={session}
@@ -2356,9 +2356,23 @@ function App() {
                     // A wide window has Comments and Share in its header.
                     onComments={phoneHeader ? () => commentsOpen || toggleComments() : undefined}
                     onShare={phoneHeader ? () => pageCommands.current?.share() : undefined}
-                    onMore={phoneHeader ? () => pageCommands.current?.menu() : undefined}
+                    onMore={phoneHeader ? showMore : undefined}
                   />
                 )),
+              more:
+                pickerOpen && phoneHeader && page && hasDocument(session) && editorModule
+                  ? {
+                      title: page.title || "Untitled",
+                      render: () => (
+                        <editorModule.PageActionsList
+                          session={session}
+                          actions={pageActions}
+                          onClose={() => picker.close()}
+                          onActivity={(count) => pageCommands.current?.activity(count)}
+                        />
+                      ),
+                    }
+                  : null,
             }}
             dialog={containerDialog}
             returnFocus={pageMenuButton}

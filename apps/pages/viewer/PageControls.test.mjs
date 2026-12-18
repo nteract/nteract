@@ -50,7 +50,7 @@ const bundle = await build({
     },
   ],
 });
-const { PageControls, copyMarkdownAction } = await import(
+const { PageActionsList, PageControls, copyMarkdownAction } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
 const { createElement, act } = await import("react");
@@ -582,4 +582,78 @@ test("Copy as Markdown reads on demand, rechecks access and reports clipboard fa
   await action.run();
   assert.equal(reads, 2);
   assert.equal(messages.length, 2);
+});
+
+test("the Go to sheet lists who is here and the page actions in their sections", async (t) => {
+  const frames = [];
+  globalThis.requestAnimationFrame = (run) => frames.push(run);
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  t.after(async () => {
+    delete globalThis.requestAnimationFrame;
+    await act(() => root.unmount());
+    container.remove();
+  });
+  const calls = [];
+  const actions = [
+    { key: "copy-link", group: "copy", label: "Copy link", run: () => calls.push("copy-link") },
+    { key: "move", group: "page", label: "Move to…", detail: "Search beta", run: () => {} },
+    { key: "trash", group: "danger", label: "Move to Trash", danger: true, run: () => {} },
+  ];
+  await act(() =>
+    root.render(
+      createElement(PageActionsList, {
+        session: session({ agents: 2 }),
+        actions,
+        onClose: () => calls.push("close"),
+        onActivity: (count) => calls.push(`activity ${count}`),
+      }),
+    ),
+  );
+  assert.deepEqual(
+    [...container.querySelector(".go-to-more").children].map((element) =>
+      element.matches("h3")
+        ? `# ${element.textContent}`
+        : (element.getAttribute("role") ?? element.textContent),
+    ),
+    [
+      "Here now2 sessions",
+      "# Copy and export",
+      "Copy link",
+      "# Page",
+      "Move to…",
+      "separator",
+      "Move to Trash",
+    ],
+  );
+  const [here, copy] = container.querySelectorAll("button");
+  await act(() => copy.click());
+  // The sheet closes first; the action runs on the next frame, once.
+  assert.deepEqual(calls, ["close"]);
+  await act(() => here.click());
+  assert.equal(frames.length, 1);
+  frames[0]();
+  assert.deepEqual(calls, ["close", "copy-link"]);
+});
+
+test("the activity command opens the phone's activity panel", async (t) => {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  t.after(async () => {
+    await act(() => root.unmount());
+    container.remove();
+  });
+  const commands = { current: null };
+  await act(() =>
+    root.render(
+      createElement(PageControls, { phone: true, session: session(), actions: [], commands }),
+    ),
+  );
+  const panel = () => container.querySelector('[role="dialog"][aria-label="Page activity"]');
+  await act(() => commands.current.activity(0));
+  assert.equal(panel(), null, "nobody here: no panel");
+  assert.equal(container.querySelector('[role="menu"]'), null);
+  await act(() => commands.current.activity(1));
+  assert.ok(panel());
+  assert.equal(container.querySelector('[role="menu"]'), null);
 });

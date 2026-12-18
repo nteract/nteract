@@ -44,7 +44,7 @@ export {
 export { FOLLOW_MODE_IDLE, stepFollowMode } from "./follow-mode-machine.ts";
 export { CommentPopover } from "./CommentPopover.tsx";
 export { SaveStatus } from "./SaveStatus.tsx";
-export { PageControls, copyMarkdownAction } from "./PageControls.tsx";
+export { PageActionsList, PageControls, copyMarkdownAction } from "./PageControls.tsx";
 export { PageNotices } from "./PageNotices.tsx";
 export { PageLinkCard } from "./PageLinkCard.tsx";
 export { PageTitleInput } from "./PageTitleInput.tsx";

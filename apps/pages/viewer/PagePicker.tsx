@@ -7,8 +7,15 @@ import {
   isPlainNavigation,
 } from "../shared/routes.ts";
 import { useLayoutEffect, useRef, useState } from "react";
-import { Boxes, Check, FileText, Files, Plus, Search, Trash2, X } from "lucide-react";
+import { Boxes, Check, ChevronLeft, FileText, Files, Plus, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  goToSheetEffects,
+  goToSheetTransition,
+  initialGoToSheet,
+  type GoToSheetEffect,
+  type GoToSheetEvent,
+} from "./go-to-sheet.ts";
 
 export type PickerPage = { page_id: string; title?: string | null; [key: string]: unknown };
 export type PickerProject = { project_id: string; title?: string; [key: string]: unknown };
@@ -35,7 +42,10 @@ export type PagePickerProps = {
   goTo?: boolean;
   /** On a phone Go to is a bottom sheet, and it opens without the keyboard. */
   phone?: boolean;
-  children?: ((query: string) => import("react").ReactNode) | null | false;
+  children?: ((query: string, showMore: () => void) => import("react").ReactNode) | null | false;
+  /** The page actions, which the phone sheet shows in place of its search
+   * when `children` calls `showMore`. `title` names the Page they act on. */
+  more?: { title: string; render: () => import("react").ReactNode } | null;
 };
 
 /**
@@ -67,6 +77,7 @@ export function PagePicker({
   goTo = false,
   phone = false,
   children,
+  more,
 }: PagePickerProps) {
   const title = goTo ? "Go to" : "Pages";
   const dialog: import("react").RefObject<HTMLDialogElement | null> = useRef(null);
@@ -74,6 +85,23 @@ export function PagePicker({
   // tell a press outside the panel from a drag out of it.
   const pressedOn = useRef<EventTarget | null>(null);
   const [query, setQuery] = useState("");
+  // The phone sheet's view (go-to-sheet.ts). Its focus effects wait for the
+  // commit that draws the view they focus in.
+  const [sheetState, setSheetState] = useState(initialGoToSheet);
+  const sheetEffects: import("react").RefObject<GoToSheetEffect[]> = useRef([]);
+  const send = (event: GoToSheetEvent) => {
+    const next = goToSheetTransition(sheetState, event);
+    sheetEffects.current = goToSheetEffects(sheetState, next, event);
+    if (next !== sheetState) setSheetState(next);
+  };
+  useLayoutEffect(() => {
+    for (const effect of sheetEffects.current.splice(0))
+      dialog.current
+        ?.querySelector<HTMLElement>(
+          effect === "focusBack" ? ".picker-more-back" : ".go-to-more-button",
+        )
+        ?.focus({ preventScroll: true });
+  }, [sheetState]);
   // Whether New Page shows its places (below). Focus follows them in.
   const [placing, setPlacing] = useState(false);
   useLayoutEffect(() => {
@@ -87,10 +115,18 @@ export function PagePicker({
     if (!element) return;
     if (open && !element.open) {
       setQuery("");
+      setSheetState((state) => goToSheetTransition(state, { type: "opened" }));
+      // Opening a dialog focuses its first control, or the one marked
+      // autofocus. On the sheet that is the close button, which raises no
+      // keyboard; the field comes before it in the tab order.
+      element.querySelector(".picker-close")?.toggleAttribute("autofocus", phone);
       setPlacing(false);
       element.showModal();
       if (!phone) element.querySelector("input")?.focus();
-    } else if (!open && element.open) element.close();
+    } else if (!open && element.open) {
+      element.close();
+      setSheetState((state) => goToSheetTransition(state, { type: "closed" }));
+    }
   }, [open, phone]);
 
   const matches: PickerPage[] = matchingPages(pages, query);
@@ -139,9 +175,13 @@ export function PagePicker({
       observer?.disconnect();
     };
   }, [open, overField]);
-  // Over an open Page off a phone, the ways out of this Page sit in a footer
-  // under the lists: New Page, the indexes and Trash.
-  const footer = overField;
+  // Over an open Page, the ways out of it sit in a footer under the lists:
+  // New Page, the indexes and Trash.
+  const footer = goTo;
+  // The phone sheet has no title row: its field is the first row, with the
+  // close button beside it.
+  const sheet = goTo && phone;
+  const showingMore = sheet && !!more && sheetState.view === "more";
   const index = onOpenIndex && (
     <nav className="picker-index" aria-label="Browse">
       {indexLinks.map(({ kind, href, label, Icon }) => (
@@ -228,6 +268,127 @@ export function PagePicker({
       <Trash2 size={16} aria-hidden="true" /> <span>Trash</span>
     </Button>
   );
+  const close = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="picker-close h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground max-sm:h-11 max-sm:w-11"
+      aria-label={`Close ${title}`}
+      onClick={onClose}
+    >
+      <X size={20} aria-hidden="true" />
+    </Button>
+  );
+  const search = (
+    <label className="picker-search">
+      <Search size={18} aria-hidden="true" />
+      <input
+        aria-label={goTo ? "Search this Page and your Pages" : "Search Pages"}
+        placeholder={goTo ? "Go to or search" : "Search pages"}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        autoFocus={!phone}
+      />
+    </label>
+  );
+  const list = (
+    <>
+      {!footer && index}
+      {sheet ? (
+        <div className="picker-field-row">
+          {search}
+          {close}
+        </div>
+      ) : (
+        search
+      )}
+      {children && children(query, () => send({ type: "more" }))}
+      {!footer && create}
+      {error && (
+        <p className="error picker-error" role="alert">
+          {error}
+        </p>
+      )}
+      <nav className="picker-list" aria-label="Pages" aria-busy={loading}>
+        {matches.map((page) => (
+          <a
+            className="picker-page"
+            href={pageLinkPath(page)}
+            key={page.page_id}
+            aria-current={page.page_id === currentId ? "page" : undefined}
+            onClick={(event) => {
+              if (!isPlainNavigation(event)) return;
+              event.preventDefault();
+              onClose();
+              void onOpen(page.page_id, { slug: pageTitleSlug(page.title) });
+            }}
+          >
+            <FileText size={18} aria-hidden="true" />
+            <span>{page.title || "Untitled"}</span>
+            {page.page_id === currentId && <Check size={16} aria-hidden="true" />}
+          </a>
+        ))}
+        {!matches.length ? (
+          <p className="muted" role={loading ? "status" : undefined}>
+            {loading ? "Loading…" : query ? "No matching pages." : "No pages yet."}
+          </p>
+        ) : (
+          loading && (
+            <p className="muted picker-loading" role="status">
+              Loading every Page…
+            </p>
+          )
+        )}
+      </nav>
+      {onOpenProject && (projects.length > 0 || onCreateProject) && (
+        <nav className="picker-list picker-projects" aria-label="Projects">
+          <div className="picker-section-heading">
+            <h3 className="picker-section">Projects</h3>
+            {onCreateProject && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="picker-new-project h-8 px-2"
+                onClick={() => {
+                  onClose();
+                  onCreateProject();
+                }}
+              >
+                <Plus size={16} aria-hidden="true" /> New Project
+              </Button>
+            )}
+          </div>
+          {matchedProjects.map((project) => (
+            <a
+              className="picker-page"
+              href={projectPath(project.project_id)}
+              key={project.project_id}
+              aria-current={project.project_id === currentProjectId ? "page" : undefined}
+              onClick={(event) => {
+                if (!isPlainNavigation(event)) return;
+                event.preventDefault();
+                onClose();
+                onOpenProject(project.project_id);
+              }}
+            >
+              <Boxes size={18} aria-hidden="true" />
+              <span>{project.title || "Untitled"}</span>
+            </a>
+          ))}
+        </nav>
+      )}
+      {!footer && trash}
+      {footer && (
+        <div className="picker-footer">
+          {create}
+          {index}
+          {trash}
+        </div>
+      )}
+    </>
+  );
   return (
     <dialog
       ref={dialog}
@@ -240,6 +401,9 @@ export function PagePicker({
       }
       aria-labelledby="page-picker-title"
       onClose={() => {
+        // Every way of closing ends here, Escape and the system's Back
+        // included, which close the dialog before `open` changes.
+        setSheetState((state) => goToSheetTransition(state, { type: "closed" }));
         if (!dialog.current?.open) onClose();
         // Closing returns focus to the opener. The phone bar's Go to button
         // is gone by then: opening the sheet blurred the editor, and the bar
@@ -265,119 +429,35 @@ export function PagePicker({
       }}
     >
       <div className="picker-content">
-        <div className="picker-heading">
-          <h2 id="page-picker-title">{title}</h2>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground max-sm:h-11 max-sm:w-11"
-            aria-label={`Close ${title}`}
-            onClick={onClose}
-          >
-            <X size={20} aria-hidden="true" />
-          </Button>
-        </div>
-        {!footer && index}
-        <label className="picker-search">
-          <Search size={18} aria-hidden="true" />
-          <input
-            aria-label={goTo ? "Search this Page and your Pages" : "Search Pages"}
-            placeholder={
-              overField
-                ? "Go to or search"
-                : goTo
-                  ? "Search this Page and your Pages"
-                  : "Search pages"
-            }
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            autoFocus={!phone}
-          />
-        </label>
-        {children && children(query)}
-        {!footer && create}
-        {error && (
-          <p className="error picker-error" role="alert">
-            {error}
-          </p>
-        )}
-        <nav className="picker-list" aria-label="Pages" aria-busy={loading}>
-          {matches.map((page) => (
-            <a
-              className="picker-page"
-              href={pageLinkPath(page)}
-              key={page.page_id}
-              aria-current={page.page_id === currentId ? "page" : undefined}
-              onClick={(event) => {
-                if (!isPlainNavigation(event)) return;
-                event.preventDefault();
-                onClose();
-                void onOpen(page.page_id, { slug: pageTitleSlug(page.title) });
-              }}
-            >
-              <FileText size={18} aria-hidden="true" />
-              <span>{page.title || "Untitled"}</span>
-              {page.page_id === currentId && <Check size={16} aria-hidden="true" />}
-            </a>
-          ))}
-          {!matches.length ? (
-            <p className="muted" role={loading ? "status" : undefined}>
-              {loading ? "Loading…" : query ? "No matching pages." : "No pages yet."}
-            </p>
-          ) : (
-            loading && (
-              <p className="muted picker-loading" role="status">
-                Loading every Page…
-              </p>
-            )
-          )}
-        </nav>
-        {onOpenProject && (projects.length > 0 || onCreateProject) && (
-          <nav className="picker-list picker-projects" aria-label="Projects">
-            <div className="picker-section-heading">
-              <h3 className="picker-section">Projects</h3>
-              {onCreateProject && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="picker-new-project h-8 px-2"
-                  onClick={() => {
-                    onClose();
-                    onCreateProject();
-                  }}
-                >
-                  <Plus size={16} aria-hidden="true" /> New Project
-                </Button>
-              )}
-            </div>
-            {matchedProjects.map((project) => (
-              <a
-                className="picker-page"
-                href={projectPath(project.project_id)}
-                key={project.project_id}
-                aria-current={project.project_id === currentProjectId ? "page" : undefined}
-                onClick={(event) => {
-                  if (!isPlainNavigation(event)) return;
-                  event.preventDefault();
-                  onClose();
-                  onOpenProject(project.project_id);
-                }}
-              >
-                <Boxes size={18} aria-hidden="true" />
-                <span>{project.title || "Untitled"}</span>
-              </a>
-            ))}
-          </nav>
-        )}
-        {!footer && trash}
-        {footer && (
-          <div className="picker-footer">
-            {create}
-            {index}
-            {trash}
+        {sheet ? (
+          <h2 id="page-picker-title" className="sr-only">
+            {title}
+          </h2>
+        ) : (
+          <div className="picker-heading">
+            <h2 id="page-picker-title">{title}</h2>
+            {close}
           </div>
+        )}
+        {showingMore ? (
+          <>
+            <div className="picker-more-heading">
+              <Button
+                type="button"
+                variant="ghost"
+                className="picker-more-back"
+                aria-label={`Back to ${title}`}
+                onClick={() => send({ type: "back" })}
+              >
+                <ChevronLeft size={18} aria-hidden="true" /> {title}
+              </Button>
+              <h3>{more.title}</h3>
+              {close}
+            </div>
+            {more.render()}
+          </>
+        ) : (
+          list
         )}
       </div>
     </dialog>

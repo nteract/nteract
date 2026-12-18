@@ -16,6 +16,16 @@
 .page-picker-sheet .picker-content {
   padding-bottom: max(0px, calc(var(--safe-area-bottom, 0px) - var(--vv-keyboard, 0px)));
 }
+/* The footer sticks to the sheet's foot, so it holds the space for the home
+   indicator itself, at every scroll position. */
+.page-picker-sheet .picker-content:has(> .picker-footer) {
+  padding-bottom: 0;
+}
+.page-picker-sheet .picker-footer {
+  padding-bottom: calc(
+    0.5rem + max(0px, calc(var(--safe-area-bottom, 0px) - var(--vv-keyboard, 0px)))
+  );
+}
 /* One scroller: the sheet itself. */
 .page-picker-sheet .picker-list {
   max-height: none;
@@ -24,6 +34,59 @@
 /* Safari zooms into a field whose text is smaller than 16px. */
 .page-picker-sheet .picker-search input {
   font-size: 16px;
+}
+/* The sheet's first row: the field, with the close button after it. */
+.picker-field-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.75rem 0.5rem 0.5rem 0.7rem;
+}
+.picker-field-row .picker-search {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+/* More's view of the sheet (PageControls.tsx's PageActionsList): Back, the
+   Page's title, close. */
+.picker-more-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.75rem 0.5rem 0.25rem 0.4rem;
+}
+.picker-more-heading h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-more-back {
+  gap: 0.15rem;
+  min-height: 44px;
+  padding: 0 0.5rem 0 0.25rem;
+  color: var(--muted-foreground);
+}
+.go-to-more {
+  padding: 0 0.7rem 0.75rem;
+}
+.go-to-more .picker-page {
+  min-height: 44px;
+}
+.go-to-more .danger,
+.go-to-more .danger svg {
+  color: var(--destructive);
+}
+/* Two New Page places share the sheet's width. */
+.page-picker-sheet .picker-create-choices .picker-create {
+  flex: 1 1 0;
+  gap: 0.3rem;
+  padding: 0 0.35rem;
 }
 .go-to-page {
   padding: 0 0.7rem 0.75rem;
