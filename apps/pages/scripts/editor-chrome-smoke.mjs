@@ -627,6 +627,74 @@ try {
   await a.evaluate(() => localStorage.removeItem("nteract.pages.theme"));
   complete("Dark-mode cell selection keeps a highlight's own text color");
 
+  stage = "selection toolbar leaves with its selection";
+  const scrolledId = await create(
+    a,
+    "Selection toolbar and scrolling",
+    Array.from(
+      { length: 40 },
+      (_, index) => `Line ${index + 1}. ${"Words to scroll past. ".repeat(8)}`,
+    ).join("\n\n"),
+  );
+  await a.setViewportSize({ width: 1440, height: 900 });
+  await openPage(a, scrolledId, "Line 40.");
+  const bubble = a.locator("#page-formatting .rich-toolbar");
+  const chosen = content(a).first().locator("p", { hasText: "Line 20." });
+  /** Scroll so the selected line's top is `offset` pixels below the header. */
+  const scrollChosen = (offset) =>
+    chosen.evaluate((element, offset) => {
+      const header = document.querySelector(".app-header").getBoundingClientRect().bottom;
+      window.scrollBy(0, element.getBoundingClientRect().top - header - offset);
+    }, offset);
+  /** The gap between the toolbar and the selection, whichever side it is on. */
+  const bubbleGap = () =>
+    bubble.evaluate((element) => {
+      const bar = element.getBoundingClientRect();
+      const range = getSelection().getRangeAt(0).getBoundingClientRect();
+      return Math.round(Math.max(range.top - bar.bottom, bar.top - range.bottom));
+    });
+  const besideSelection = async () => {
+    await expect(bubble).toBeVisible();
+    await expect.poll(bubbleGap).toBeGreaterThanOrEqual(8);
+    assert.ok((await bubbleGap()) <= 12, "formatting sits beside the selected words");
+  };
+  await scrollChosen(300);
+  const line = await chosen.boundingBox();
+  await a.mouse.move(line.x + 2, line.y + 12);
+  await a.mouse.down();
+  await a.mouse.move(line.x + 300, line.y + 12, { steps: 8 });
+  await a.mouse.up();
+  await besideSelection();
+  const selected = await a.evaluate(() => getSelection().toString());
+  // Past the top, then past the bottom. Each return brings the toolbar back.
+  for (const offset of [-200, 1400]) {
+    await scrollChosen(offset);
+    await expect(bubble).toBeHidden();
+    await shot(a, `selection-toolbar-away-${offset < 0 ? "above" : "below"}`);
+    await scrollChosen(300);
+    await besideSelection();
+  }
+  // An open menu closes with the toolbar, and the editor keeps the focus.
+  await bubble.getByRole("button", { name: "Text, text style" }).click();
+  const styleMenu = a.getByRole("menu", { name: "Text style and formatting" });
+  await expect(styleMenu.locator(":focus")).toHaveCount(1);
+  await scrollChosen(-200);
+  await expect(bubble).toBeHidden();
+  await expect(styleMenu).toHaveCount(0);
+  await expect(content(a).first()).toBeFocused();
+  assert.equal(await a.evaluate(() => getSelection().toString()), selected);
+  await scrollChosen(300);
+  await besideSelection();
+  // A selection taller than the view keeps its toolbar in the text column.
+  await a.keyboard.press("ControlOrMeta+a");
+  await scrollChosen(300);
+  await expect(bubble).toBeVisible();
+  await expect
+    .poll(async () => (await bubble.boundingBox()).x)
+    .toBeGreaterThan((await content(a).first().boundingBox()).x);
+  await a.setViewportSize({ width: 1280, height: 900 });
+  complete("The selection toolbar hides with a scrolled-away selection and returns with it");
+
   stage = "Go to from the header's field";
   await a.setViewportSize({ width: 1280, height: 900 });
   const goToId = await create(
