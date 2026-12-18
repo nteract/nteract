@@ -30,12 +30,12 @@ export type PagePickerProps = {
   onCreateInProject?: (projectId: string) => void;
   creating?: boolean;
   error?: string | null;
-  /** Over an open Page this is Go to: `children` holds what belongs to that
-   * Page (GoToPage.tsx). */
+  /** Over an open Page this is Go to: `children` draws what belongs to that
+   * Page (GoToPage.tsx), given what the search field holds. */
   goTo?: boolean;
   /** On a phone Go to is a bottom sheet, and it opens without the keyboard. */
   phone?: boolean;
-  children?: import("react").ReactNode;
+  children?: ((query: string) => import("react").ReactNode) | null | false;
 };
 
 /**
@@ -159,14 +159,14 @@ export function PagePicker({
         <label className="picker-search">
           <Search size={18} aria-hidden="true" />
           <input
-            aria-label="Search Pages"
-            placeholder="Search pages"
+            aria-label={goTo ? "Search this Page and your Pages" : "Search Pages"}
+            placeholder={goTo ? "Search this Page and your Pages" : "Search pages"}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             autoFocus={!phone}
           />
         </label>
-        {!query && children}
+        {children && children(query)}
         {createProject && onCreateInProject ? (
           // The current Page is in a Project: New Page can land there or in
           // Your items.

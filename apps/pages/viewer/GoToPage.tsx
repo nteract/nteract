@@ -1,10 +1,14 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Boxes, MessageSquare, MoreHorizontal, Share2 } from "lucide-react";
 import { pageOutline, type PageOutlineDoc } from "../model/page-outline.ts";
+import { PAGE_TEXT_QUERY_MIN, pageTextMatches } from "../model/page-text-search.ts";
 import { anchorFragment } from "../shared/routes.ts";
+import { scrollPageTo } from "./page-scroller.ts";
 import "./go-to.css";
 
 export type GoToPageProps = {
+  /** What Go to's search field holds. */
+  query?: string;
   session: { doc?: PageOutlineDoc | null };
   project?: { title?: string; open: () => void } | null;
   openComments: number;
@@ -16,12 +20,32 @@ export type GoToPageProps = {
   onMore?: () => void;
 };
 
+/** A snippet with each match in a <mark>. pageTextMatches gives the marks in
+ * order and apart, so this needs none of search-snippet.ts's repairs, and
+ * that module stays in the library's search chunk. */
+function snippetRuns({ text, marks }: { text: string; marks: readonly [number, number][] }) {
+  const runs: import("react").ReactNode[] = [];
+  let at = 0;
+  for (const [start, end] of marks) {
+    if (start > at) runs.push(text.slice(at, start));
+    runs.push(<mark key={start}>{text.slice(start, end)}</mark>);
+    at = end;
+  }
+  if (at < text.length) runs.push(text.slice(at));
+  return runs;
+}
+
 /**
  * The open Page's part of Go to: its Project, its headings, and the header's
  * Comments and Share, plus ⋯ on a phone, within a thumb's reach there. The
  * headings are read once, as Go to opens over the Page.
+ *
+ * With something to search for, it lists where this Page's text holds it
+ * instead (model/page-text-search.ts). A match goes to the heading it sits
+ * under, or to the top of the Page before the first heading.
  */
 export function GoToPage({
+  query = "",
   session,
   project,
   openComments,
@@ -31,7 +55,13 @@ export function GoToPage({
   onShare,
   onMore,
 }: GoToPageProps) {
-  const [headings] = useState(() => pageOutline(session.doc).filter((item) => item.text.trim()));
+  const [doc] = useState(() => session.doc);
+  const [headings] = useState(() => pageOutline(doc).filter((item) => item.text.trim()));
+  const searching = query.trim().length >= PAGE_TEXT_QUERY_MIN;
+  const matches = useMemo(
+    () => (searching ? pageTextMatches(doc, query) : []),
+    [doc, query, searching],
+  );
   // A closing dialog returns focus to whatever opened it. Let that happen
   // first, so it doesn't take focus from the panel this opens.
   const left = useRef(false);
@@ -41,6 +71,44 @@ export function GoToPage({
     onClose();
     requestAnimationFrame(run);
   };
+  if (query.trim()) {
+    if (!searching) return null;
+    if (!matches.length)
+      return (
+        <p className="go-to-page go-to-none muted" role="status">
+          Nothing in this Page matches.
+        </p>
+      );
+    return (
+      <nav className="go-to-page" aria-labelledby="go-to-matches">
+        <h3 className="picker-section" id="go-to-matches">
+          In this Page
+        </h3>
+        <ul className="go-to-headings">
+          {matches.map((match) => (
+            <li key={match.id}>
+              <a
+                className="picker-page go-to-match"
+                href={match.heading ? anchorFragment(match.heading.anchor) : "#"}
+                onClick={(event) => {
+                  onNavigate();
+                  onClose();
+                  // HeadingAnchors follows a heading's link. Text before the
+                  // first heading has no anchor: it is at the top.
+                  if (match.heading) return;
+                  event.preventDefault();
+                  scrollPageTo(0);
+                }}
+              >
+                {match.heading && <span className="go-to-match-heading">{match.heading.text}</span>}
+                <span className="go-to-match-snippet">{snippetRuns(match.snippet)}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    );
+  }
   return (
     <div className="go-to-page">
       <div className="go-to-actions" role="group" aria-label="This Page">
