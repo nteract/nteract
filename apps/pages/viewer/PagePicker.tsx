@@ -69,6 +69,9 @@ export function PagePicker({
 }: PagePickerProps) {
   const title = goTo ? "Go to" : "Pages";
   const dialog: import("react").RefObject<HTMLDialogElement | null> = useRef(null);
+  // Where the press under way began, so a click that ends on the dialog can
+  // tell a press outside the panel from a drag out of it.
+  const pressedOn = useRef<EventTarget | null>(null);
   const [query, setQuery] = useState("");
   // Before paint: closing returns focus to the opener, and whatever the
   // closing action opens next (GoToPage.tsx) takes focus after that.
@@ -113,7 +116,20 @@ export function PagePicker({
     };
     place();
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    // The header's field also moves when the header's own content changes
+    // size, with the window as it was.
+    const header = document.querySelector(".app-header");
+    const observer =
+      header && typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
+    if (header) {
+      observer?.observe(header);
+      for (const part of header.querySelectorAll(".document-switcher, .brand, .header-actions"))
+        observer?.observe(part);
+    }
+    return () => {
+      window.removeEventListener("resize", place);
+      observer?.disconnect();
+    };
   }, [open, overField]);
   // Over an open Page off a phone, the ways out of this Page sit in a footer
   // under the lists: New Page, the indexes and Trash.
@@ -217,8 +233,16 @@ export function PagePicker({
             .querySelector<HTMLElement>(".app-header .document-switcher")
             ?.focus({ preventScroll: true });
       }}
+      // A press outside the panel closes Go to. A press that began inside,
+      // such as a selection dragged out of the field, does not: its click
+      // lands on the dialog too.
+      onPointerDown={(event) => {
+        pressedOn.current = event.target;
+      }}
       onClick={(event) => {
-        if (event.target === dialog.current) onClose();
+        const began = pressedOn.current;
+        pressedOn.current = null;
+        if (event.target === dialog.current && (!began || began === dialog.current)) onClose();
       }}
     >
       <div className="picker-content">

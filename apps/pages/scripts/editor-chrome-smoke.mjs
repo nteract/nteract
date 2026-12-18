@@ -694,6 +694,12 @@ try {
   assert.ok(inPlace.field && inPlace.panel >= 64 && inPlace.footer, JSON.stringify(inPlace));
   await expect(goTo.getByRole("heading", { name: "Go to" })).toBeHidden();
   await expect(goTo.getByRole("button", { name: "Close Go to" })).toBeHidden();
+  // The field's ring follows focus: it leaves when focus moves to the panel.
+  const ring = () =>
+    goTo.locator(".picker-search").evaluate((element) => getComputedStyle(element).outlineStyle);
+  assert.equal(await ring(), "solid");
+  await a.keyboard.press("Tab");
+  assert.equal(await ring(), "none");
   // This Page's part: Comments and Share, then its headings. ⋯ stays in the header.
   assert.deepEqual(
     await goTo
@@ -740,6 +746,14 @@ try {
   // A narrow window keeps the chevron beside the brand.
   await a.setViewportSize({ width: 390, height: 900 });
   await expect(field.locator(".go-to-field-label")).toBeHidden();
+  // A narrow window with a mouse is not the phone's sheet: Go to is a titled
+  // dialog there, and it still ends in the footer.
+  await field.click();
+  await expect(goTo.getByRole("heading", { name: "Go to" })).toBeVisible();
+  await expect(goTo.locator(".picker-footer")).toBeVisible();
+  await expect(goTo.locator(".picker-footer").getByRole("button", { name: "Trash" })).toBeVisible();
+  await goTo.getByRole("button", { name: "Close Go to" }).click();
+  await expect(goTo).toHaveCount(0);
   await a.setViewportSize({ width: 1280, height: 900 });
   complete("Go to opens from the header's field with this Page's headings and actions");
 

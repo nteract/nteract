@@ -112,3 +112,52 @@ test("the Pages switcher and the phone's sheet keep New Page over the list, with
     assert.ok(create.compareDocumentPosition(list) & 4, "New Page precedes the list");
   }
 });
+
+test("a press outside the panel closes Go to; a drag out of the field does not", async (t) => {
+  const { dialog, calls } = await picker(t, { goTo: true });
+  const press = (target) =>
+    act(() => target.dispatchEvent(new window.Event("pointerdown", { bubbles: true })));
+  const click = (target) =>
+    act(() => target.dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  // The press began in the field and ended outside: the click lands on the
+  // dialog, their nearest common ancestor.
+  await press(dialog.querySelector(".picker-search input"));
+  await click(dialog);
+  assert.deepEqual(calls, []);
+  await press(dialog);
+  await click(dialog);
+  assert.deepEqual(calls, ["close"]);
+  // A click with no press, as a screen reader sends, still closes.
+  await click(dialog);
+  assert.deepEqual(calls, ["close", "close"]);
+  // A click inside the panel never does.
+  await press(dialog.querySelector(".picker-content"));
+  await click(dialog.querySelector(".picker-content"));
+  assert.deepEqual(calls, ["close", "close"]);
+});
+
+test("Go to's field follows the header's field when the header changes size", async (t) => {
+  const observers = [];
+  globalThis.ResizeObserver = class {
+    constructor(callback) {
+      this.callback = callback;
+      this.targets = [];
+      observers.push(this);
+    }
+    observe(target) {
+      this.targets.push(target);
+    }
+    disconnect() {
+      this.targets = [];
+    }
+  };
+  t.after(() => delete globalThis.ResizeObserver);
+  const { dialog } = await picker(t, { goTo: true });
+  const field = document.querySelector(".app-header .document-switcher");
+  assert.equal(dialog.style.getPropertyValue("--go-to-field-left"), "440px");
+  assert.ok(observers[0].targets.includes(field));
+  field.getBoundingClientRect = () => ({ left: 300, top: 14, width: 360, height: 36 });
+  await act(() => observers[0].callback());
+  assert.equal(dialog.style.getPropertyValue("--go-to-field-left"), "300px");
+  assert.equal(dialog.style.getPropertyValue("--go-to-field-width"), "360px");
+});

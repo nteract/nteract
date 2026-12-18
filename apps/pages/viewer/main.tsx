@@ -2123,7 +2123,12 @@ function App() {
                 <>
                   <Search className="go-to-field-icon" size={15} aria-hidden="true" />
                   <span className="go-to-field-label" aria-hidden="true">
-                    {fieldProject && `${fieldProject} / `}
+                    {fieldProject && (
+                      <>
+                        <span className="go-to-field-project">{fieldProject}</span>
+                        <span className="go-to-field-separator"> / </span>
+                      </>
+                    )}
                     <b>{page.title || "Untitled"}</b>
                   </span>
                 </>

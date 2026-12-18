@@ -2784,6 +2784,48 @@ test("a rename shows when Back returns to the library", async (t) => {
   await settle();
 });
 
+test("the header's Go to field names the Project and the Page, apart, and a Project's own content has no prefix", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Design Doc");
+  const projects = { list_projects: { projects: [{ project_id: PROJECT, title: "Search beta" }] } };
+  const field = () => document.querySelector("button.pages-trigger.document-switcher");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  await boot(signedIn, {
+    ...catalog,
+    ...projects,
+    read_page: { page_id: ROADMAP, project_id: PROJECT, kind: "page", breadcrumbs: [] },
+  });
+  await until(() => field()?.querySelector(".go-to-field-project"));
+  assert.equal(field().querySelector(".go-to-field-label").textContent, "Search beta / Design Doc");
+  // The Project and the Page are separate parts, so a long Project name is
+  // cut before the Page's title.
+  assert.equal(field().querySelector(".go-to-field-project").textContent, "Search beta");
+  assert.equal(field().querySelector(".go-to-field-label b").textContent, "Design Doc");
+  assert.equal(field().getAttribute("aria-label"), "Go to, Search beta, Design Doc");
+  assert.equal(field().querySelector(".go-to-field-label").getAttribute("aria-hidden"), "true");
+});
+
+test("the header's Go to field has no Project prefix on a Project's own content", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Search beta");
+  const field = () => document.querySelector("button.pages-trigger.document-switcher");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  const placed = deferredAnswer();
+  await boot(signedIn, {
+    ...catalog,
+    list_projects: { projects: [{ project_id: PROJECT, title: "Search beta" }] },
+    read_page: () => placed.promise,
+  });
+  await until(() => field()?.querySelector(".go-to-field-label"));
+  placed.resolve({ page_id: ROADMAP, project_id: PROJECT, kind: "project", breadcrumbs: [] });
+  await settle();
+  assert.equal(field().querySelector(".go-to-field-project"), null);
+  assert.equal(field().querySelector(".go-to-field-label").textContent, "Search beta");
+  assert.equal(field().getAttribute("aria-label"), "Go to, Search beta");
+});
+
 test("Back from an open Page closes the switcher picker and hides it on the dashboard", async (t) => {
   cleanUp(t);
   globalThis.__editor = editorSurface;
