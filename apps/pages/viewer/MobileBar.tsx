@@ -17,7 +17,6 @@ import {
   Strikethrough,
   Table,
   TextSearch,
-  TextSelect,
   Rows3,
   Columns3,
   Trash2,
@@ -202,15 +201,14 @@ export function MobileBar({
   const nodeSelected = !!format?.atom || !!format?.nodeSelected;
   const textSelected = format?.commentScope === "selection" && !nodeSelected;
 
-  const enabled = (name: string) => {
-    if (!editable || (format?.codeBlock && MARKS.has(name))) return false;
-    if (name === "image") return true;
-    // Select works on a paragraph's text, so it needs some.
-    if (name === "select") return !nodeSelected && format?.commentScope !== "none";
-    if (name === "undo" || name === "redo") return !!format?.[name];
-    if (nodeSelected) return false;
-    return name === "link" ? !!format?.link : name !== "table" || !format?.table;
-  };
+  const enabled = (name: string) =>
+    editable &&
+    !(format?.codeBlock && MARKS.has(name)) &&
+    (name === "image" ||
+      (name === "undo" || name === "redo"
+        ? !!format?.[name]
+        : !nodeSelected &&
+          (name === "link" ? !!format?.link : name !== "table" || !format?.table)));
 
   const open = (next: MobileMenu) => (event: import("react").MouseEvent<HTMLButtonElement>) => {
     opener.current = event.currentTarget;
@@ -329,7 +327,6 @@ export function MobileBar({
     >
       {format?.expandedTable ? null : textSelected ? (
         <>
-          {barButton(["select", "Select more", TextSelect])}
           {SELECTION_ACTIONS.map((entry) => barButton(entry, entry[0] !== "link"))}
           {menuButton("colors", "Text color and highlight", Baseline)}
         </>
@@ -354,7 +351,6 @@ export function MobileBar({
         <>
           {menuButton("insert", "Insert", Plus)}
           {barButton(["undo", "Undo", Undo2])}
-          {barButton(["select", "Select word", TextSelect])}
         </>
       )}
       <span className="mobile-bar-spacer" />

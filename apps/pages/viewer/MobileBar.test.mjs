@@ -116,29 +116,21 @@ test("the comment scope is the selection, else a paragraph with text, else nothi
 
 const names = (view) => [...view.bar.querySelectorAll("button")].map((button) => button.ariaLabel);
 
-test("while typing the bar is Go to, formats, Insert, Undo, Select and Comment", async (t) => {
-  const ran = [];
-  const view = await renderBar(t, {
-    format: { commentScope: "paragraph" },
-    onRun: (name) => ran.push(name),
-  });
+test("while typing the bar is Go to, formats, Insert, Undo and Comment", async (t) => {
+  const view = await renderBar(t, { format: { commentScope: "paragraph" } });
   assert.deepEqual(names(view), [
     "Go to",
     "More formatting",
     "Insert",
     "Undo",
-    "Select word",
     "Comment on paragraph",
   ]);
-  await click(view.button("Select word"));
-  assert.deepEqual(ran, ["select"]);
   const comment = view.button("Comment on paragraph");
   assert.equal(comment.textContent, "Comment", "the button shows its name");
   assert.equal(comment.hasAttribute("aria-pressed"), false);
   assert.equal(comment.hasAttribute("aria-expanded"), false);
   await view.rerender({ commentScope: "none" });
   assert.equal(view.button("Comment").disabled, false, "an empty paragraph still explains itself");
-  assert.equal(view.button("Select word").disabled, true, "an empty paragraph has no word");
 });
 
 test("with text selected the bar offers what acts on the selection, and Comment stays last", async (t) => {
@@ -148,7 +140,6 @@ test("with text selected the bar offers what acts on the selection, and Comment 
     onRun: (name) => ran.push(name),
   });
   assert.deepEqual(names(view), [
-    "Select more",
     "Bold",
     "Italic",
     "Link",
