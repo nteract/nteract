@@ -4,7 +4,7 @@
 import { HttpError, authenticate, readJson, requireWrite } from "./auth.ts";
 import { pageState } from "./access.ts";
 import { validPageId } from "./registration.ts";
-import { imageAssetKey, readImageBody, inspectImage } from "./image-assets.ts";
+import { imageAssetKey, previewRecordKey, readImageBody, inspectImage } from "./image-assets.ts";
 import { validAssetId } from "../shared/image-assets.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { publishedLinkDescription } from "../shared/preview-description.ts";
@@ -93,6 +93,92 @@ const unavailable = () => new HttpError(404, "Preview unavailable", "preview_una
 const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 
 const reply = (body: unknown) => Response.json(body, { headers });
+
+/**
+ * What the public image route needs to serve a Page's published image without
+ * asking its host. The Page host is the only writer: it writes the record when
+ * a preview is published or a fill asks, and deletes it before any publication
+ * change is stored. The record is a projection of the host's publication
+ * state. Deleting it loses nothing; the next image request fills it again.
+ */
+export type PreviewRecord = {
+  asset_id: string;
+  mime_type: string;
+  revision: number;
+  checked_at: number;
+};
+export { previewRecordKey };
+/** A Project's content Page, as the public image route last resolved it. */
+export type ProjectPreviewPointer = { page_id: string; checked_at: number };
+
+export const projectPreviewPointerKey = (projectId: string): string =>
+  `public-previews/project/${projectId}`;
+
+/**
+ * How a stored record or pointer is used, by the time since it was checked:
+ * - fresh: served as it is.
+ * - stale: served, and checked again behind the response.
+ * - expired: checked before anything is served.
+ * Every withdrawal deletes the record, so these bound only a delete that was
+ * lost. The image then stays up until a check succeeds, and no longer than
+ * PREVIEW_RECORD_MAX_MS when no check can.
+ */
+export const PREVIEW_RECORD_FRESH_MS = 60_000;
+export const PREVIEW_RECORD_MAX_MS = 24 * 60 * 60_000;
+
+export const previewRecordAge = (checkedAt: number, now: number): "fresh" | "stale" | "expired" => {
+  const age = now - checkedAt;
+  // A time in the future says nothing about when the record was checked.
+  if (!(age >= 0) || age >= PREVIEW_RECORD_MAX_MS) return "expired";
+  return age < PREVIEW_RECORD_FRESH_MS ? "fresh" : "stale";
+};
+
+async function storedJson(
+  bucket: PagesR2Bucket,
+  key: string,
+): Promise<Record<string, unknown> | null> {
+  const object = await bucket.get(key);
+  if (!object) return null;
+  try {
+    const value: unknown = JSON.parse(await object.text());
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readPreviewRecord(
+  bucket: PagesR2Bucket,
+  pageId: string,
+): Promise<PreviewRecord | null> {
+  const value = await storedJson(bucket, previewRecordKey(pageId));
+  return value &&
+    typeof value.asset_id === "string" &&
+    validAssetId(value.asset_id) &&
+    typeof value.mime_type === "string" &&
+    typeof value.revision === "number" &&
+    typeof value.checked_at === "number"
+    ? (value as PreviewRecord)
+    : null;
+}
+
+const writePreviewRecord = (
+  bucket: PagesR2Bucket,
+  pageId: string,
+  revision: number,
+  snapshot: PublishedPreviewSnapshot,
+) =>
+  bucket.put(
+    previewRecordKey(pageId),
+    JSON.stringify({
+      asset_id: snapshot.asset_id,
+      mime_type: snapshot.mime_type,
+      revision,
+      checked_at: Date.now(),
+    } satisfies PreviewRecord),
+  );
 
 export function publishedSnapshot(
   record: PublicationHostRecord | null | undefined,
@@ -215,20 +301,34 @@ export function previewFields(command: PreviewCommand): {
  */
 export async function publicationHost(host: PublicationHost, request: Request): Promise<Response> {
   const record = (await host.ctx.storage.get("host/document")) as PublicationHostRecord | undefined;
+  const url = new URL(request.url);
+  const assets = host.env.PAGES_ASSETS as PagesR2Bucket | undefined;
+  // A fill is the public image route asking this host to bring the Page's
+  // preview record up to date. It runs in the serial queue with every
+  // publication change, so a fill never restores a withdrawn image.
+  const fill = url.pathname === PREVIEW_READ && url.searchParams.has("fill");
   if (
     !record ||
     pageState(record) !== "active" ||
     host.pendingLifecycle ||
     (await host.ctx.storage.get("host/creation"))
-  )
+  ) {
+    if (fill && record) await assets?.delete(previewRecordKey(record.pageId));
     throw unavailable();
+  }
   const state =
     ((await host.ctx.storage.get(PREVIEW_KEY)) as PublicationState | undefined) ?? initial();
   // A previous mutation may have lost its durability-barrier response.
   // Reads never advertise that cached record until the barrier succeeds.
   await host.ctx.storage.sync();
-  if (new URL(request.url).pathname === PREVIEW_READ) {
+  if (url.pathname === PREVIEW_READ) {
     const snapshot = publishedSnapshot(record, state);
+    if (fill) {
+      // A failed write leaves the record as it was; the reply still answers.
+      if (snapshot && assets)
+        await writePreviewRecord(assets, record.pageId, state.revision, snapshot).catch(() => {});
+      else await assets?.delete(previewRecordKey(record.pageId));
+    }
     if (!snapshot) throw unavailable();
     return reply({
       revision: state.revision,
@@ -276,7 +376,6 @@ export async function publicationHost(host: PublicationHost, request: Request): 
   let next = publicationTransition(state, command, null);
   if (next !== state && command.action === "publish") {
     const fields = previewFields(command);
-    const assets = host.env.PAGES_ASSETS as PagesR2Bucket | undefined;
     const object = await assets?.get(imageAssetKey(record.pageId, fields.asset_id));
     if (!object) throw new HttpError(400, "Choose an uploaded image from this Page");
     const bytes = await readImageBody(new Response(object.body));
@@ -297,8 +396,17 @@ export async function publicationHost(host: PublicationHost, request: Request): 
       published_at: new Date().toISOString(),
     });
   }
+  // The record goes first. If the store below fails, the image route finds no
+  // record and asks this host, which still answers from the stored state. If
+  // the delete fails, so does the change: an unpublish is not reported done
+  // while the record still serves the image.
+  if (next !== state) await assets?.delete(previewRecordKey(record.pageId));
   await host.ctx.storage.put(PREVIEW_KEY, next);
   await host.ctx.storage.sync();
+  const published = next !== state ? publishedSnapshot(record, next) : null;
+  // Best effort: a failed write leaves no record, and the first image request fills it.
+  if (published && assets)
+    await writePreviewRecord(assets, record.pageId, next.revision, published).catch(() => {});
   return reply(view(next));
 }
 
@@ -306,13 +414,16 @@ export async function readPublishedPreview(
   env: PagesEnv,
   pageId: string,
   timeoutMs: number = 2000,
+  { fill = false }: { fill?: boolean } = {},
 ): Promise<PublishedPreviewPublic | null> {
   if (!validPageId(pageId)) return null;
   const pages = env.PAGES as NamedNamespace;
   const response = await withTimeout(
-    pages
-      .getByName(pageId)
-      .fetch(new Request(`https://pages.internal${PREVIEW_READ}`, { method: "POST" })),
+    pages.getByName(pageId).fetch(
+      new Request(`https://pages.internal${PREVIEW_READ}${fill ? "?fill" : ""}`, {
+        method: "POST",
+      }),
+    ),
     timeoutMs,
     "Preview check timed out",
   );
@@ -326,28 +437,43 @@ export type PublishedProjectPreview = {
 };
 export type PreviewRoutePrefix = "p" | "project";
 
+/**
+ * The Project's content Page, or null when the Project names none. Throws when
+ * the lookup fails or runs out of time, so a caller can tell "no such Project"
+ * from "could not find out".
+ */
+async function projectContentPage(
+  env: PagesEnv,
+  projectId: string,
+  timeoutMs: number,
+): Promise<string | null> {
+  if (!isProjectId(projectId)) return null;
+  if (!env.PROJECTS || !env.CATALOGS || !env.PAGES) return null;
+  const controller = new AbortController();
+  try {
+    const target = await withTimeout(
+      resolveProjectContent(env as ProjectContentEnv, { project_id: projectId }, controller.signal),
+      timeoutMs,
+      "Project preview check timed out",
+    );
+    return typeof target.page_id === "string" && validPageId(target.page_id)
+      ? target.page_id
+      : null;
+  } catch (error) {
+    controller.abort();
+    if (error instanceof HttpError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 export async function readPublishedProjectPreview(
   env: PagesEnv,
   projectId: string,
   timeoutMs: number = 2000,
 ): Promise<PublishedProjectPreview | null> {
-  if (!isProjectId(projectId)) return null;
-  if (!env.PROJECTS || !env.CATALOGS || !env.PAGES) return null;
   const deadline = Date.now() + timeoutMs;
-  const controller = new AbortController();
-  let target: Record<string, unknown>;
-  try {
-    target = await withTimeout(
-      resolveProjectContent(env as ProjectContentEnv, { project_id: projectId }, controller.signal),
-      timeoutMs,
-      "Project preview check timed out",
-    );
-  } catch {
-    controller.abort();
-    return null;
-  }
-  const pageId = typeof target.page_id === "string" ? target.page_id : "";
-  if (!validPageId(pageId)) return null;
+  const pageId = await projectContentPage(env, projectId, timeoutMs).catch(() => null);
+  if (!pageId) return null;
   const remaining = deadline - Date.now();
   if (remaining <= 0) return null;
   const preview = await readPublishedPreview(env, pageId, remaining);
@@ -440,7 +566,6 @@ async function renderPublicPreviewResponse(
   env: PagesEnv,
   routePrefix: PreviewRoutePrefix,
   publicId: string,
-  assetPageId: string | null,
   preview: PublishedPreviewPublic | null,
   file: string | null | undefined,
   fallback?: (() => Promise<Response> | Response) | undefined,
@@ -450,32 +575,19 @@ async function renderPublicPreviewResponse(
     typeof env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN === "string" ? env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN : "";
   const origin = new URL(configuredOrigin || request.url).origin;
   if (file) {
-    if (
-      !preview ||
-      !assetPageId ||
-      (file === "preview.png" &&
-        new URL(request.url).searchParams.get("v") !== String(preview.revision))
-    )
-      return new Response(null, { status: 404, headers });
-    if (file === "preview.json")
-      return new Response(
-        request.method === "HEAD"
-          ? null
-          : JSON.stringify({
-              title: preview.title,
-              description: preview.description,
-              author: preview.author ?? "",
-              image_url: routePreviewImageUrl(origin, routePrefix, publicId, preview.revision),
-              published_at: preview.published_at,
-            }),
-        { headers: { ...headers, "content-type": "application/json" } },
-      );
-    const bucket = env.PAGES_ASSETS as PagesR2Bucket | undefined;
-    const object = await bucket?.get(imageAssetKey(assetPageId, preview.asset_id));
-    if (!object) return new Response(null, { status: 404, headers });
-    return new Response(request.method === "HEAD" ? null : object.body, {
-      headers: { ...headers, "content-type": preview.mime_type },
-    });
+    if (!preview || file !== "preview.json") return new Response(null, { status: 404, headers });
+    return new Response(
+      request.method === "HEAD"
+        ? null
+        : JSON.stringify({
+            title: preview.title,
+            description: preview.description,
+            author: preview.author ?? "",
+            image_url: routePreviewImageUrl(origin, routePrefix, publicId, preview.revision),
+            published_at: preview.published_at,
+          }),
+      { headers: { ...headers, "content-type": "application/json" } },
+    );
   }
   // Fetch the canonical shell asset. celld redirects /index.html to /;
   // passing that redirect through would send every Page link to the library.
@@ -498,6 +610,112 @@ async function renderPublicPreviewResponse(
   return new Response(request.method === "HEAD" ? null : html, { headers: outputHeaders });
 }
 
+/** Holds work that outlives the response, such as `ctx.waitUntil`. */
+export type Background = (work: Promise<unknown>) => void;
+
+const imageHeaders = {
+  "cache-control": "public, max-age=300",
+  "x-content-type-options": "nosniff",
+};
+/** The lookup failed or timed out. The image may exist, so the caller should retry. */
+const imageUnavailable = () =>
+  new Response(null, { status: 503, headers: { ...headers, "retry-after": "1" } });
+
+/**
+ * Checks a stale value again. With something to hold the work, the stored
+ * value answers now and the check runs behind the response. Otherwise the
+ * check runs first and its answer is used; the stored value answers only
+ * when the check fails.
+ */
+const recheck = <T>(
+  background: Background | undefined,
+  stored: T,
+  check: () => Promise<T>,
+): T | Promise<T> => {
+  if (!background) return check().catch(() => stored);
+  background(check().catch(() => {}));
+  return stored;
+};
+
+/**
+ * The Project's content Page for the image route: the stored pointer when
+ * there is one, else a lookup that stores it. An old pointer is still used,
+ * and resolved again behind the response.
+ */
+async function projectPreviewPage(
+  env: PagesEnv,
+  projectId: string,
+  background: Background | undefined,
+): Promise<string | null> {
+  const bucket = env.PAGES_ASSETS as PagesR2Bucket | undefined;
+  if (!bucket) return projectContentPage(env, projectId, 2000);
+  const key = projectPreviewPointerKey(projectId);
+  const resolve = async () => {
+    const pageId = await projectContentPage(env, projectId, 2000);
+    try {
+      if (pageId)
+        await bucket.put(
+          key,
+          JSON.stringify({
+            page_id: pageId,
+            checked_at: Date.now(),
+          } satisfies ProjectPreviewPointer),
+        );
+      else await bucket.delete(key);
+    } catch {
+      // The answer stands without the pointer. A pointer left behind is
+      // resolved again when it is next read stale, and not used once expired.
+    }
+    return pageId;
+  };
+  const stored = await storedJson(bucket, key);
+  if (
+    !stored ||
+    typeof stored.page_id !== "string" ||
+    !validPageId(stored.page_id) ||
+    typeof stored.checked_at !== "number"
+  )
+    return resolve();
+  const age = previewRecordAge(stored.checked_at, Date.now());
+  if (age === "expired") return resolve();
+  if (age === "stale") return recheck<string | null>(background, stored.page_id, resolve);
+  return stored.page_id;
+}
+
+/**
+ * A Page's published image, read from R2 alone when its preview record is
+ * there. `?v=` only names a cache entry: any value gets the current image.
+ * Without a record the Page host is asked once and writes it.
+ */
+async function previewImageResponse(
+  request: Request,
+  env: PagesEnv,
+  pageId: string,
+  background: Background | undefined,
+): Promise<Response> {
+  const bucket = env.PAGES_ASSETS as PagesR2Bucket | undefined;
+  if (!bucket) return new Response(null, { status: 404, headers });
+  const ask = () => readPublishedPreview(env, pageId, 2000, { fill: true });
+  let record: Pick<PreviewRecord, "asset_id" | "mime_type"> | null;
+  let object: Awaited<ReturnType<PagesR2Bucket["get"]>> = null;
+  try {
+    const stored = await readPreviewRecord(bucket, pageId);
+    const age = stored ? previewRecordAge(stored.checked_at, Date.now()) : "expired";
+    if (!stored || age === "expired") record = await ask();
+    else if (age === "stale") record = await recheck<typeof record>(background, stored, ask);
+    else record = stored;
+    if (record) object = await bucket.get(imageAssetKey(pageId, record.asset_id));
+  } catch {
+    // The host or the bucket did not answer. Neither says the image is gone.
+    return imageUnavailable();
+  }
+  if (!record || !object) return new Response(null, { status: 404, headers });
+  if (request.method === "HEAD") void object.body?.cancel();
+  return new Response(request.method === "HEAD" ? null : object.body, {
+    headers: { ...imageHeaders, "content-type": record.mime_type },
+  });
+}
+
 /**
  * Public routes expose only the approved snapshot, even to a signed-in owner.
  * A generic shell for missing/private Pages does not confirm their existence.
@@ -508,11 +726,13 @@ export async function publicPreviewResponse(
   pageId: string,
   file: string | null | undefined,
   fallback?: (() => Promise<Response> | Response) | undefined,
+  background?: Background,
 ): Promise<Response> {
   if (!["GET", "HEAD"].includes(request.method))
     return new Response(null, { status: 405, headers: { ...headers, allow: "GET, HEAD" } });
+  if (file === "preview.png") return previewImageResponse(request, env, pageId, background);
   const preview = await readPublishedPreview(env, pageId).catch(() => null);
-  return renderPublicPreviewResponse(request, env, "p", pageId, pageId, preview, file, fallback);
+  return renderPublicPreviewResponse(request, env, "p", pageId, preview, file, fallback);
 }
 
 /**
@@ -525,16 +745,27 @@ export async function publicProjectPreviewResponse(
   projectId: string,
   file: string | null | undefined,
   fallback?: (() => Promise<Response> | Response) | undefined,
+  background?: Background,
 ): Promise<Response> {
   if (!["GET", "HEAD"].includes(request.method))
     return new Response(null, { status: 405, headers: { ...headers, allow: "GET, HEAD" } });
+  if (file === "preview.png") {
+    let pageId: string | null;
+    try {
+      pageId = await projectPreviewPage(env, projectId, background);
+    } catch {
+      return imageUnavailable();
+    }
+    return pageId
+      ? previewImageResponse(request, env, pageId, background)
+      : new Response(null, { status: 404, headers });
+  }
   const resolved = await readPublishedProjectPreview(env, projectId).catch(() => null);
   return renderPublicPreviewResponse(
     request,
     env,
     "project",
     projectId,
-    resolved?.pageId ?? null,
     resolved?.preview ?? null,
     file,
     fallback,

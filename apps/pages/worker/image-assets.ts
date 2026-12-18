@@ -80,6 +80,11 @@ export type UploadExpectation = {
 
 export const imageAssetKey = (pageId: string, assetId: string): string =>
   `pages/${pageId}/assets/${assetId}`;
+/**
+ * The Page's public preview record (published-preview.ts). It sits outside the
+ * Page's asset prefix, so listing or deleting uploads never touches it.
+ */
+export const previewRecordKey = (pageId: string): string => `public-previews/p/${pageId}`;
 /** Listing pages one deletion reads. R2 lists up to 1,000 keys a page. */
 const ASSET_DELETE_PAGES = 16;
 

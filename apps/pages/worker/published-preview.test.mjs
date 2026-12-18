@@ -11,7 +11,12 @@ import {
   publicationTransition,
   publishedSnapshot,
   previewTags,
+  PREVIEW_RECORD_FRESH_MS,
+  PREVIEW_RECORD_MAX_MS,
+  previewRecordAge,
+  previewRecordKey,
   projectPreviewImageUrl,
+  projectPreviewPointerKey,
   readPublishedProjectPreview,
 } from "./published-preview.ts";
 
@@ -140,8 +145,13 @@ test("snapshot updates are fenced; replay is safe; unpublishing revokes old imag
   const second = command(1);
   second.title = "New approved title";
   assert.equal((await manage(second)).status, 200);
-  assert.equal((await send(`/p/${id}/preview.png?v=1`)).status, 404);
-  assert.equal((await send(`/p/${id}/preview.png?v=2`)).status, 200);
+  // `?v=` names a cache entry. An older one gets the current image.
+  for (const v of ["?v=1", "?v=2", ""]) {
+    const png = await send(`/p/${id}/preview.png${v}`);
+    assert.equal(png.status, 200, v);
+    assert.equal(png.headers.get("cache-control"), "public, max-age=300");
+    assert.deepEqual(new Uint8Array(await png.arrayBuffer()), image);
+  }
   assert.equal(
     (await manage({ action: "unpublish", expected_revision: 2, nonce: crypto.randomUUID() }))
       .status,
@@ -214,18 +224,42 @@ test("unknown, cross-Page, and non-image assets never publish; escaping prevents
 test("trash and restore cannot resurrect a published snapshot", async (t) => {
   const { w, id, manage, command, send } = await fixture(t);
   assert.equal((await manage(command())).status, 200);
+  assert.equal((await send(`/p/${id}/preview.png?v=1`)).status, 200);
   const trashed = await w.call("owner", "delete_page", {
     page_id: id,
     nonce: w.key(),
   });
   assert.equal(trashed.status, 200, JSON.stringify(trashed.body));
   assert.equal((await send(`/p/${id}/preview.json`)).status, 404);
+  assert.equal((await send(`/p/${id}/preview.png?v=1`)).status, 404);
   const restored = await w.call("owner", "restore_page", { page_id: id, nonce: w.key() });
   assert.equal(restored.status, 200, JSON.stringify(restored.body));
   assert.equal((await send(`/p/${id}/preview.json`)).status, 404);
+  assert.equal((await send(`/p/${id}/preview.png?v=1`)).status, 404);
   assert.equal((await manage()).status, 200);
   assert.equal((await (await manage()).json()).snapshot, null);
   assert.equal((await manage(command(1))).status, 200);
+});
+
+test("a trash whose record delete fails still succeeds; the next recheck removes the record", async (t) => {
+  const { w, id, manage, command, send } = await fixture(t);
+  const bucket = w.env.PAGES_ASSETS;
+  const key = previewRecordKey(id);
+  assert.equal((await manage(command())).status, 200);
+  const remove = bucket.delete;
+  bucket.delete = async () => {
+    throw Error("object store unavailable");
+  };
+  const trashed = await w.call("owner", "delete_page", { page_id: id, nonce: w.key() });
+  bucket.delete = remove;
+  assert.equal(trashed.status, 200, JSON.stringify(trashed.body));
+  const left = JSON.parse(bucket.objects.get(key).text);
+  await bucket.put(
+    key,
+    JSON.stringify({ ...left, checked_at: Date.now() - PREVIEW_RECORD_FRESH_MS }),
+  );
+  assert.equal((await send(`/p/${id}/preview.png?v=1`)).status, 404);
+  assert.equal(bucket.objects.has(key), false);
 });
 
 test("an uncertain publication barrier never exposes a snapshot; retry keeps its revision", async (t) => {
@@ -449,10 +483,50 @@ test("Project previews resolve through host mappings without leaking document_id
     const png = await send(pngRoute);
     assert.equal(png.status, 200, pngRoute);
     assert.equal(png.headers.get("content-type"), "image/png");
-    assert.equal(png.headers.get("cache-control"), "no-store");
+    assert.equal(png.headers.get("cache-control"), "public, max-age=300");
     assert.deepEqual(new Uint8Array(await png.arrayBuffer()), image);
   }
-  assert.equal((await send(`/project/${projectId}/preview.png?v=2`)).status, 404);
+  assert.equal((await send(`/project/${projectId}/preview.png?v=2`)).status, 200);
+  // The image route stored where the Project points, and needs no host after that.
+  const pointerKey = projectPreviewPointerKey(projectId);
+  assert.equal(JSON.parse(w.env.PAGES_ASSETS.objects.get(pointerKey).text).page_id, pageId);
+  const hosts = { PROJECTS: w.env.PROJECTS, CATALOGS: w.env.CATALOGS, PAGES: w.env.PAGES };
+  const down = { getByName: () => ({ fetch: async () => new Response(null, { status: 500 }) }) };
+  Object.assign(w.env, { PROJECTS: down, CATALOGS: down, PAGES: down });
+  assert.equal((await send(`/project/${projectId}/preview.png?v=1`)).status, 200);
+  // An old pointer still answers while the hosts do not; past its limit it does not.
+  const pointerAt = (age) =>
+    w.env.PAGES_ASSETS.put(
+      pointerKey,
+      JSON.stringify({ page_id: pageId, checked_at: Date.now() - age }),
+    );
+  const pointer = () => JSON.parse(w.env.PAGES_ASSETS.objects.get(pointerKey).text);
+  await pointerAt(PREVIEW_RECORD_FRESH_MS);
+  assert.equal((await send(`/project/${projectId}/preview.png?v=1`)).status, 200);
+  await pointerAt(PREVIEW_RECORD_MAX_MS);
+  assert.equal((await send(`/project/${projectId}/preview.png?v=1`)).status, 503);
+  // With the hosts back, an old pointer is resolved again and stored.
+  Object.assign(w.env, hosts);
+  await pointerAt(PREVIEW_RECORD_FRESH_MS);
+  assert.equal((await send(`/project/${projectId}/preview.png?v=1`)).status, 200);
+  assert.equal(previewRecordAge(pointer().checked_at, Date.now()), "fresh");
+  // A pointer that cannot be stored does not stop the image.
+  await w.env.PAGES_ASSETS.delete(pointerKey);
+  const store = w.env.PAGES_ASSETS.put;
+  w.env.PAGES_ASSETS.put = async () => {
+    throw Error("object store unavailable");
+  };
+  assert.equal((await send(`/project/${projectId}/preview.png?v=1`)).status, 200);
+  w.env.PAGES_ASSETS.put = store;
+  assert.equal(w.env.PAGES_ASSETS.objects.has(pointerKey), false);
+  Object.assign(w.env, { PROJECTS: down, CATALOGS: down, PAGES: down });
+  // With no pointer and no answer, the image may still exist: retry, not 404.
+  await w.env.PAGES_ASSETS.delete(pointerKey);
+  const unavailable = await send(`/project/${projectId}/preview.png?v=1`);
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get("retry-after"), "1");
+  assert.equal(unavailable.headers.get("cache-control"), "no-store");
+  Object.assign(w.env, hosts);
   const head = await send(`/project/${projectId}`, { method: "HEAD" });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");
@@ -495,4 +569,162 @@ test("Project previews resolve through host mappings without leaking document_id
   assert.ok(!deletedHtml.includes(pageId));
   assert.equal((await send(`/project/${projectId}/preview.json`)).status, 404);
   assert.equal((await send(`/project/${projectId}/preview.png?v=3`)).status, 404);
+  // An old pointer to a Project that is gone is deleted when it is resolved again.
+  await pointerAt(PREVIEW_RECORD_FRESH_MS);
+  assert.equal((await send(`/project/${projectId}/preview.png?v=3`)).status, 404);
+  assert.equal(w.env.PAGES_ASSETS.objects.has(pointerKey), false);
+});
+
+test("a record is fresh for its window only, and a clock that ran back is not trusted", () => {
+  assert.equal(previewRecordAge(1000, 1000), "fresh");
+  assert.equal(previewRecordAge(1000, 1000 + PREVIEW_RECORD_FRESH_MS - 1), "fresh");
+  assert.equal(previewRecordAge(1000, 1000 + PREVIEW_RECORD_FRESH_MS), "stale");
+  assert.equal(previewRecordAge(1000, 1000 + PREVIEW_RECORD_MAX_MS - 1), "stale");
+  assert.equal(previewRecordAge(1000, 1000 + PREVIEW_RECORD_MAX_MS), "expired");
+  assert.equal(previewRecordAge(1000, 999), "expired");
+  assert.equal(previewRecordAge(Number.NaN, 1000), "expired");
+});
+
+test("the published image is served from stored records; the Page host is asked only to fill or recheck", async (t) => {
+  const { w, id, send, manage, command } = await fixture(t);
+  const bucket = w.env.PAGES_ASSETS;
+  const key = previewRecordKey(id);
+  const record = () => bucket.objects.has(key) && JSON.parse(bucket.objects.get(key).text);
+  const png = (ctx) => worker.fetch(new Request(`${origin}/p/${id}/preview.png?v=1`), w.env, ctx);
+
+  // Nothing published: no record, and asking writes none.
+  assert.equal((await png()).status, 404);
+  assert.equal(record(), false);
+
+  // Publishing writes the record, so the first reader needs no host.
+  assert.equal((await manage(command())).status, 200);
+  assert.deepEqual(
+    { ...record(), checked_at: 0 },
+    { asset_id: asset, mime_type: "image/png", revision: 1, checked_at: 0 },
+  );
+  const pages = w.env.PAGES;
+  let asked = 0;
+  const counted = {
+    getByName: (name) => {
+      asked++;
+      return pages.getByName(name);
+    },
+  };
+  const down = { getByName: () => ({ fetch: async () => new Response(null, { status: 500 }) }) };
+  w.env.PAGES = down;
+  const served = await png();
+  assert.equal(served.status, 200);
+  assert.deepEqual(new Uint8Array(await served.arrayBuffer()), image);
+  const head = await worker.fetch(
+    new Request(`${origin}/p/${id}/preview.png?v=1`, { method: "HEAD" }),
+    w.env,
+  );
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+
+  // No record and no answer from the host: the image may exist, so retry.
+  await bucket.delete(key);
+  const unavailable = await png();
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get("retry-after"), "1");
+  assert.equal(unavailable.headers.get("cache-control"), "no-store");
+
+  // The host fills a missing record on the next request.
+  w.env.PAGES = counted;
+  assert.equal((await png()).status, 200);
+  assert.equal(asked, 1);
+  assert.equal(record().revision, 1);
+  assert.equal((await png()).status, 200);
+  assert.equal(asked, 1, "a fresh record asks no host");
+
+  // An old record is served at once and rechecked behind the response.
+  await bucket.put(
+    key,
+    JSON.stringify({ ...record(), checked_at: Date.now() - PREVIEW_RECORD_FRESH_MS }),
+  );
+  const held = [];
+  assert.equal((await png({ waitUntil: (work) => held.push(work) })).status, 200);
+  assert.equal(held.length, 1);
+  await Promise.all(held);
+  assert.equal(asked, 2);
+  assert.equal(previewRecordAge(record().checked_at, Date.now()), "fresh");
+
+  // An old record still answers while the host does not, held or not.
+  const old = JSON.stringify({ ...record(), checked_at: Date.now() - PREVIEW_RECORD_FRESH_MS });
+  await bucket.put(key, old);
+  w.env.PAGES = down;
+  assert.equal((await png()).status, 200);
+  const failed = [];
+  assert.equal((await png({ waitUntil: (work) => failed.push(work) })).status, 200);
+  await Promise.all(failed);
+  assert.equal(bucket.objects.get(key).text, old);
+  w.env.PAGES = counted;
+
+  // A recheck that finds the preview withdrawn deletes the record. Here the
+  // stored publication is cleared behind the host's back, as a lost delete would leave it.
+  await w
+    .page(id)
+    .ctx.storage.put(PREVIEW_KEY, { name: "unpublished", revision: 2, snapshot: null });
+  await bucket.put(
+    key,
+    JSON.stringify({ ...record(), checked_at: Date.now() - PREVIEW_RECORD_FRESH_MS }),
+  );
+  const withdrawn = bucket.objects.get(key).text;
+  const late = [];
+  assert.equal(
+    (await png({ waitUntil: (work) => late.push(work) })).status,
+    200,
+    "the old record answers the request that starts the recheck",
+  );
+  await Promise.all(late);
+  assert.equal(record(), false);
+  assert.equal((await png()).status, 404);
+  // With nothing to hold the recheck it runs first, and its answer is the reply.
+  await bucket.put(key, withdrawn);
+  assert.equal((await png()).status, 404);
+  assert.equal(record(), false);
+
+  // Past its limit a record is not served until the host answers.
+  await w.page(id).ctx.storage.delete(PREVIEW_KEY);
+  assert.equal((await manage(command())).status, 200);
+  await bucket.put(
+    key,
+    JSON.stringify({ ...record(), checked_at: Date.now() - PREVIEW_RECORD_MAX_MS }),
+  );
+  w.env.PAGES = down;
+  assert.equal((await png()).status, 503);
+  w.env.PAGES = counted;
+  assert.equal((await png()).status, 200);
+  assert.equal(previewRecordAge(record().checked_at, Date.now()), "fresh");
+
+  // A bucket that does not answer is a retry, not a missing image.
+  bucket.beforeGet = () => {
+    throw Error("object store unavailable");
+  };
+  assert.equal((await png()).status, 503);
+  bucket.beforeGet = null;
+
+  // An unpublish whose record delete fails is not reported done.
+  const remove = bucket.delete.bind(bucket);
+  bucket.delete = async () => {
+    throw Error("object store unavailable");
+  };
+  const refused = await manage({
+    action: "unpublish",
+    expected_revision: 1,
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(refused.status, 500);
+  assert.equal((await send(`/p/${id}/preview.json`)).status, 200);
+  bucket.delete = remove;
+
+  // Unpublishing deletes the record before the reply.
+  assert.equal(record().revision, 1);
+  assert.equal(
+    (await manage({ action: "unpublish", expected_revision: 1, nonce: crypto.randomUUID() }))
+      .status,
+    200,
+  );
+  assert.equal(record(), false);
+  assert.equal((await png()).status, 404);
 });
