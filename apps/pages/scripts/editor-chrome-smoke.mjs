@@ -451,10 +451,24 @@ try {
       "Link",
       "Text color and highlight",
       "Insert",
-      "Comment on selection",
+      "Comment on paragraph",
     ],
     JSON.stringify(order),
   );
+  // With nothing selected, the bar's Comment takes the caret's paragraph.
+  await a.getByRole("button", { name: "Comment on paragraph", exact: true }).click();
+  const paragraphComposer = a.getByRole("dialog", { name: "Comment on selection", exact: true });
+  await expect(paragraphComposer.getByRole("textbox")).toBeFocused();
+  await expect(a.locator(".comment-draft-passage")).toHaveText("Intro");
+  await a.keyboard.press("Escape");
+  await a.keyboard.press("Escape");
+  await expect(paragraphComposer).toHaveCount(0);
+  // An empty paragraph has nothing to comment on.
+  await caretAtFinalEnd(a);
+  await a.keyboard.press("Enter");
+  await expect(a.getByRole("button", { name: "Comment on selection", exact: true })).toBeDisabled();
+  await a.keyboard.press("Backspace");
+  await caretAt(a, { type: "Paragraph", offset: 2 });
   await a.locator("#page-formatting .rich-toolbar.is-pinned").screenshot({
     path: `${output}/toolbar-order.png`,
   });

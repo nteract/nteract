@@ -55,7 +55,7 @@ import { CODE_LANGUAGES, codeHighlighting } from "./code-highlight.ts";
 import { validAlignment, ALIGNMENTS } from "../model/node-registry.ts";
 import { MobileBar } from "./MobileBar.tsx";
 import { paragraphTargets, registerMobilePassages } from "./mobile-passage.ts";
-import { mobileCommentScope } from "./mobile-comment.ts";
+import { MOBILE_COMMENT_LABELS, mobileCommentScope } from "./mobile-comment.ts";
 import { pageScroller, scrollPageBy } from "./page-scroller.ts";
 import { caretCovered, MOBILE_EDITOR_QUERY } from "./visual-viewport.ts";
 import {
@@ -492,8 +492,8 @@ export function WordgardEditor(props: WordgardEditorProps) {
       },
     };
   }
-  // The phone bar's Comment: the selection, or else the caret's whole
-  // paragraph. The desktop toolbar's Comment needs a selection.
+  // The phone bar's Comment and the desktop pinned bar's: the selection, or
+  // else the caret's whole paragraph.
   function commentHere() {
     const editor = view.current;
     if (!editor) return false;
@@ -1858,16 +1858,28 @@ export function WordgardEditor(props: WordgardEditorProps) {
   function formatButton([name, label, Icon]: FormatCommand) {
     const action = actions.has(name);
     const comment = name === "comment";
+    // With nothing selected, the pinned bar's Comment takes the caret's
+    // paragraph, as the phone bar's does. A commenter's read-only editor has
+    // no caret, so there Comment needs a selection.
+    const paragraph =
+      comment &&
+      editable &&
+      toolbarOpen &&
+      !format?.comment &&
+      format?.commentScope === "paragraph";
+    const shown = paragraph ? MOBILE_COMMENT_LABELS.paragraph : label;
     return (
       <button
         key={name}
         className={`toolbar-button${comment ? " toolbar-comment" : ""}${format?.[name] && !action ? " is-active" : ""}`}
-        aria-label={label}
-        title={label}
+        aria-label={shown}
+        title={shown}
         aria-pressed={action ? undefined : !!format?.[name]}
-        disabled={!(editable || (comment && commentable)) || (action && !format?.[name])}
+        disabled={
+          !(editable || (comment && commentable)) || (action && !format?.[name] && !paragraph)
+        }
         onPointerDown={(event) => event.preventDefault()}
-        onClick={() => run(name)}
+        onClick={() => (paragraph ? commentHere() : run(name))}
       >
         <Icon size={18} aria-hidden="true" />
         {comment && <span>Comment</span>}
