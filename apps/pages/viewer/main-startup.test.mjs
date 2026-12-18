@@ -158,6 +158,7 @@ const bundle = await build({
             "const pick = (name, fallback) => (...args) => (globalThis.__editor?.[name] ?? fallback)(...args);\n" +
             "export function prepareExecutableImage(img) { if (img) img.dataset.prepared = 'yes'; }\n" +
             "export const SaveStatus = pick('SaveStatus', () => null);\n" +
+            "export const GoToPage = pick('GoToPage', () => null);\n" +
             "export const copyMarkdownAction = pick('copyMarkdownAction', () => null);\n" +
             "export const PageControls = pick('PageControls', () => null);\n" +
             "export const CommentsPanel = pick('CommentsPanel', () => null);\n" +
@@ -2890,7 +2891,7 @@ test("closing the switcher picker aborts its walk, whose late 401 starts no reco
   await click(document.querySelector("button.pages-trigger.document-switcher"));
   await settle();
   assert.ok(document.querySelector("dialog.page-picker[open]"), "the walk is in flight");
-  await click(document.querySelector('button[aria-label="Close Pages"]'));
+  await click(document.querySelector('button[aria-label="Close Go to"]'));
   await settle();
   gate.release();
   await settle();
@@ -2961,7 +2962,7 @@ test("the switcher picker never repaints a walk past the age limit or after a 40
   const pickerStatus = () =>
     document.querySelector('dialog.page-picker [role="status"]')?.textContent ?? null;
   const reopen = async () => {
-    await click(document.querySelector('button[aria-label="Close Pages"]'));
+    await click(document.querySelector('button[aria-label="Close Go to"]'));
     await settle();
     Object.assign(gate, closed());
     await click(switcher());
@@ -2983,7 +2984,7 @@ test("the switcher picker never repaints a walk past the age limit or after a 40
   t.mock.restoreAll();
 
   // A tool call refused as signed out, while the picker is closed.
-  await click(document.querySelector('button[aria-label="Close Pages"]'));
+  await click(document.querySelector('button[aria-label="Close Go to"]'));
   await settle();
   await click(document.querySelector("header a.brand"));
   await settle();
@@ -3095,7 +3096,7 @@ test("a 401 with the switcher picker open stops, says why while signed in, and c
         SIGNED_OUT_MESSAGE,
       );
       assert.equal(document.querySelectorAll("dialog.page-picker .picker-page").length, 0);
-      await click(document.querySelector('button[aria-label="Close Pages"]'));
+      await click(document.querySelector('button[aria-label="Close Go to"]'));
       await settle();
     }
   }
@@ -3127,13 +3128,13 @@ test("a switcher walk answered for another account says to retry once the sessio
   assert.equal(listings(app.requests, from).list_pages, 1, "one walk, and no other");
   assert.ok(sessionRequests(app) > sessions, "the session was checked");
   // Reopening is the retry: one more walk.
-  await click(document.querySelector('button[aria-label="Close Pages"]'));
+  await click(document.querySelector('button[aria-label="Close Go to"]'));
   await settle();
   await click(document.querySelector("button.pages-trigger.document-switcher"));
   for (let i = 0; i < 6; i++) await settle();
   assert.equal(listings(app.requests, from).list_pages, 2);
   assert.equal(error(), SAME_ACCOUNT_MESSAGE);
-  await click(document.querySelector('button[aria-label="Close Pages"]'));
+  await click(document.querySelector('button[aria-label="Close Go to"]'));
   await settle();
 });
 
@@ -3166,7 +3167,7 @@ test("a switcher walk's session check that answers counts, even when the Project
     document.querySelector("dialog.page-picker .picker-error")?.textContent,
     SAME_ACCOUNT_MESSAGE,
   );
-  await click(document.querySelector('button[aria-label="Close Pages"]'));
+  await click(document.querySelector('button[aria-label="Close Go to"]'));
   await settle();
 });
 
@@ -3199,7 +3200,7 @@ test("a switcher walk answered for another account says so when the session chec
   assert.equal(document.querySelectorAll("dialog.page-picker .picker-page").length, 0);
   assert.equal(listings(app.requests, from).list_pages, 1, "one walk, and no other");
   assert.ok(sessions > 1, "the session was checked");
-  await click(document.querySelector('button[aria-label="Close Pages"]'));
+  await click(document.querySelector('button[aria-label="Close Go to"]'));
   await settle();
 });
 

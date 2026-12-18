@@ -2099,13 +2099,22 @@ function App() {
           {account && page && (
             <button
               className="subtle-button pages-trigger document-switcher"
-              aria-label={`${page.title || "Untitled"}, switch page`}
-              title="Switch page"
+              // The name starts with the words a wide window shows on it.
+              aria-label={`Go to, ${page.title || "Untitled"}`}
+              title="Go to"
               onClick={openPicker}
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
             >
-              <ChevronDown size={14} aria-hidden="true" />
+              {editorModule && (
+                <>
+                  <Search className="go-to-field-icon" size={15} aria-hidden="true" />
+                  <span className="go-to-field-label" aria-hidden="true">
+                    Go to
+                  </span>
+                </>
+              )}
+              <ChevronDown className="document-switcher-chevron" size={14} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -2305,30 +2314,27 @@ function App() {
               onCreateProject: () => setContainerDialog({ kind: "create" }),
               creating: creating || !!session?.authRequired,
               error: pickerError,
+              goTo: !!page && hasDocument(session),
               phone: phoneHeader && !!page && hasDocument(session),
-              children: phoneHeader &&
-                pickerOpen &&
-                page &&
-                hasDocument(session) &&
-                editorModule && (
-                  <editorModule.GoToPage
-                    session={session}
-                    project={
-                      placement?.project_id && placement.kind !== "project"
-                        ? {
-                            title: placementProject?.title,
-                            open: () => openProject(placement.project_id!),
-                          }
-                        : null
-                    }
-                    openComments={openComments}
-                    onClose={() => picker.close()}
-                    onNavigate={() => dispatchFollow({ type: "userScrolled" })}
-                    onComments={() => commentsOpen || toggleComments()}
-                    onShare={() => pageCommands.current?.share()}
-                    onMore={() => pageCommands.current?.menu()}
-                  />
-                ),
+              children: pickerOpen && page && hasDocument(session) && editorModule && (
+                <editorModule.GoToPage
+                  session={session}
+                  project={
+                    placement?.project_id && placement.kind !== "project"
+                      ? {
+                          title: placementProject?.title,
+                          open: () => openProject(placement.project_id!),
+                        }
+                      : null
+                  }
+                  openComments={openComments}
+                  onClose={() => picker.close()}
+                  onNavigate={() => dispatchFollow({ type: "userScrolled" })}
+                  onComments={() => commentsOpen || toggleComments()}
+                  onShare={() => pageCommands.current?.share()}
+                  onMore={phoneHeader ? () => pageCommands.current?.menu() : undefined}
+                />
+              ),
             }}
             dialog={containerDialog}
             returnFocus={pageMenuButton}

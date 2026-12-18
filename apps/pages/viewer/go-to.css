@@ -1,6 +1,7 @@
-/* The phone's Go to sheet (PagePicker.tsx with `phone`, GoToPage.tsx). It sits
-   on the bottom of the visual viewport, so searching keeps it above the
-   keyboard. */
+/* Go to (PagePicker.tsx with `goTo`, GoToPage.tsx): a bottom sheet on a
+   phone, and on a wide window a panel under the header's field (both below).
+   The sheet sits on the bottom of the visual viewport, so searching keeps it
+   above the keyboard. */
 .page-picker-sheet {
   width: 100%;
   max-width: none;
@@ -53,4 +54,76 @@
 }
 .go-to-headings :is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) {
   padding-left: 2.4rem;
+}
+/* Go to over an open Page on a wide window: a panel under the header's
+   field, anchored at the top so it doesn't jump as results change its height. */
+.page-picker-go-to {
+  width: min(640px, calc(100vw - 2rem));
+  max-height: min(80dvh, 720px);
+  margin-top: calc(var(--page-header-height) + 4px);
+}
+.page-picker-go-to .go-to-actions {
+  display: flex;
+  justify-content: flex-start;
+  gap: 0.25rem;
+}
+.page-picker-go-to .go-to-actions button {
+  min-height: 36px;
+}
+@media (pointer: coarse) {
+  .page-picker-go-to .go-to-actions button {
+    min-height: 44px;
+  }
+}
+/* A wide window shows the switcher as a field in the middle of the header
+   (below); a narrow one shows its chevron beside the brand. These rules load
+   with the editor, which is when main.tsx gives the switcher its field parts. */
+.go-to-field-icon,
+.pages-trigger > .go-to-field-label {
+  display: none;
+}
+@media (min-width: 600.01px) {
+  .has-document .app-header:has(.document-switcher) {
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, 400px) minmax(max-content, 1fr);
+  }
+  /* The brand and the field are the header's own columns. */
+  .has-document .app-header:has(.document-switcher) .header-navigation {
+    display: contents;
+  }
+  .has-document .app-header:has(.document-switcher) .brand {
+    justify-self: start;
+  }
+  .has-document .app-header:has(.document-switcher) .header-actions {
+    justify-self: end;
+  }
+  .has-document .pages-trigger.document-switcher {
+    justify-content: flex-start;
+    gap: 0.5rem;
+    width: 100%;
+    max-width: none;
+    min-height: 36px;
+    padding-inline: 0.75rem;
+    border-radius: var(--radius-md);
+    background: var(--muted);
+    color: var(--muted-foreground);
+  }
+  .has-document .pages-trigger.document-switcher:hover {
+    background: var(--accent);
+  }
+  .has-document .document-switcher .go-to-field-icon {
+    display: block;
+    flex-shrink: 0;
+  }
+  .has-document .document-switcher > .go-to-field-label {
+    display: block;
+  }
+  .has-document .document-switcher-chevron {
+    display: none;
+  }
+}
+@media (min-width: 600.01px) and (pointer: coarse) {
+  .has-document .pages-trigger.document-switcher {
+    min-height: 44px;
+  }
 }

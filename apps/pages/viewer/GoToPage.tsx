@@ -12,13 +12,14 @@ export type GoToPageProps = {
   onNavigate: () => void;
   onComments: () => void;
   onShare: () => void;
-  onMore: () => void;
+  /** Opens the ⋯ menu. A phone passes it; a wide window has ⋯ in its header. */
+  onMore?: () => void;
 };
 
 /**
- * The open Page's part of the phone's Go to sheet: its Project, its headings,
- * and the header's Comments, Share and ⋯, within a thumb's reach. The
- * headings are read once, as the sheet opens over the Page.
+ * The open Page's part of Go to: its Project, its headings, and the header's
+ * Comments and Share, plus ⋯ on a phone, within a thumb's reach there. The
+ * headings are read once, as Go to opens over the Page.
  */
 export function GoToPage({
   session,
@@ -51,10 +52,12 @@ export function GoToPage({
           <Share2 size={18} aria-hidden="true" />
           <span>Share</span>
         </button>
-        <button type="button" aria-label="More page actions" onClick={leaveFor(onMore)}>
-          <MoreHorizontal size={18} aria-hidden="true" />
-          <span>More</span>
-        </button>
+        {onMore && (
+          <button type="button" aria-label="More page actions" onClick={leaveFor(onMore)}>
+            <MoreHorizontal size={18} aria-hidden="true" />
+            <span>More</span>
+          </button>
+        )}
       </div>
       {project && (
         <button type="button" className="picker-page" onClick={leaveFor(project.open)}>

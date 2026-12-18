@@ -193,7 +193,7 @@ export const REJECT = Object.freeze({
 /** What the picker says once a tool call was refused as signed out. The
  * shell closes it if the session check then finds another account or none. */
 export const SIGNED_OUT_MESSAGE =
-  "The server asked this tab to sign in again, so this list was cleared. Close Pages and open it again to retry.";
+  "The server asked this tab to sign in again, so this list was cleared. Close this list and open it again to retry.";
 
 /** What the picker says when a walk was answered for another account, while
  * the session check runs. */
@@ -202,12 +202,12 @@ export const OTHER_ACCOUNT_MESSAGE =
 
 /** What the picker says once that check found the same account. */
 export const SAME_ACCOUNT_MESSAGE =
-  "This tab is still signed in to the same account. Close Pages and open it again to retry.";
+  "This tab is still signed in to the same account. Close this list and open it again to retry.";
 
 /** What the picker says when that check couldn't reach the server, or the
  * server failed: who is signed in is still unknown. */
 export const CHECK_FAILED_MESSAGE =
-  "Couldn't check who is signed in. Close Pages and open it again to retry.";
+  "Couldn't check who is signed in. Close this list and open it again to retry.";
 
 const walking = (
   current: PickerWalkState,

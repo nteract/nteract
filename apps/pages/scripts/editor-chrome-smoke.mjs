@@ -618,6 +618,87 @@ try {
   await a.evaluate(() => localStorage.removeItem("nteract.pages.theme"));
   complete("Dark-mode cell selection keeps a highlight's own text color");
 
+  stage = "Go to from the header's field";
+  await a.setViewportSize({ width: 1280, height: 900 });
+  const goToId = await create(
+    a,
+    "Go to fixture",
+    [
+      "## First part",
+      "Opening text.",
+      ...Array(30).fill("Filler line."),
+      "## Last part",
+      "End.",
+    ].join("\n\n"),
+  );
+  await openPage(a, goToId, "Opening text.");
+  const field = a.getByRole("button", { name: /^Go to, Go to fixture/ });
+  await expect(field).toHaveText("Go to");
+  // The field sits in the middle of the header, clear of the brand and the
+  // Page's controls.
+  const placed = await a.evaluate(() => {
+    const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const field = box(".app-header .document-switcher");
+    return {
+      centre: (field.left + field.right) / 2,
+      width: field.width,
+      brand: box(".app-header .brand").right,
+      actions: box(".app-header .header-actions").left,
+      left: field.left,
+      right: field.right,
+    };
+  });
+  assert.ok(Math.abs(placed.centre - 640) < 2, JSON.stringify(placed));
+  assert.ok(placed.width > 300 && placed.width <= 400, JSON.stringify(placed));
+  assert.ok(placed.brand < placed.left && placed.right < placed.actions, JSON.stringify(placed));
+  // A narrower window shrinks the field before it crowds its neighbours.
+  await a.setViewportSize({ width: 700, height: 900 });
+  const narrow = await a.evaluate(() => {
+    const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const field = box(".app-header .document-switcher");
+    return {
+      width: field.width,
+      clear:
+        box(".app-header .brand").right <= field.left &&
+        field.right <= box(".app-header .header-actions").left,
+    };
+  });
+  assert.ok(narrow.clear && narrow.width >= 120, JSON.stringify(narrow));
+  await a.setViewportSize({ width: 1280, height: 900 });
+  await field.click();
+  const goTo = a.getByRole("dialog", { name: "Go to", exact: true });
+  // The panel opens under the header.
+  assert.ok((await goTo.boundingBox()).y >= 64, "Go to opens under the header");
+  await expect(goTo.getByRole("textbox", { name: "Search Pages" })).toBeFocused();
+  // This Page's part: Comments and Share, then its headings. ⋯ stays in the header.
+  assert.deepEqual(
+    await goTo
+      .getByRole("group", { name: "This Page" })
+      .getByRole("button")
+      .evaluateAll((buttons) => buttons.map((button) => button.textContent.trim())),
+    ["Comments", "Share"],
+  );
+  await a.screenshot({ path: `${output}/go-to.png` });
+  report.screenshots.push(`${output}/go-to.png`);
+  await goTo.getByRole("link", { name: "Last part" }).click();
+  await expect(goTo).toHaveCount(0);
+  await expect(content(a).first().locator("h2", { hasText: "Last part" })).toBeInViewport();
+  // Escape returns to the field; Share opens from Go to.
+  await field.click();
+  await a.keyboard.press("Escape");
+  await expect(goTo).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await field.click();
+  await goTo.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(goTo).toHaveCount(0);
+  await expect(a.getByRole("dialog", { name: /Share/ })).toBeVisible();
+  await a.keyboard.press("Escape");
+  // A narrow window keeps the chevron beside the brand.
+  await a.setViewportSize({ width: 390, height: 900 });
+  await expect(field.locator(".go-to-field-label")).toBeHidden();
+  await a.setViewportSize({ width: 1280, height: 900 });
+  complete("Go to opens from the header's field with this Page's headings and actions");
+
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = { stage, message: String(error?.message ?? error).slice(0, 2000) };
