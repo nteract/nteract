@@ -32,6 +32,7 @@ import {
   setupPrompt,
 } from "./agent-client-setup.ts";
 import { BRAND_MARK_HTML, FAVICON_LINK } from "./shared/brand-mark.ts";
+import { CODEX_INSTALLER_PATH, codexInstallCommand } from "./codex-installer.ts";
 import { CLAUDE_PLUGIN_PATH, claudePluginFilename } from "./claude-plugin.ts";
 import {
   CODEX_PLUGIN_DIR,
@@ -173,7 +174,13 @@ function customHarnessCimdDetails(origin: string, susu: boolean) {
 function codexPluginInstallHtml(origin: string) {
   return `<details class="setup-details" id="codex-plugin-details">
       <summary>Use the Codex plugin with the Pages skill</summary>
-      <p>The plugin includes the server. Skip the standalone setup below. A separate <code>[mcp_servers.pages]</code> entry overrides the plugin’s server.</p>
+      <p>Run this in Bash or Zsh with Codex CLI and Python 3. It adds Pages to your personal marketplace and opens your browser to sign in. Your other plugins stay in place.</p>
+      <pre class="setup-value setup-prose"><code id="codex-plugin-install">${escapeHtml(codexInstallCommand(origin))}</code></pre>
+      <button type="button" class="setup-copy" data-copy="codex-plugin-install" data-copy-message="Install command copied. Run it in your terminal and approve access in your browser." hidden>Copy install command</button>
+      <p class="setup-note"><a href="${CODEX_INSTALLER_PATH}">Inspect the installer</a> before running code from this deployment. The plugin includes the MCP server, so skip the standalone setup below.</p>
+      <p>After sign-in, start a new Codex session and ask <strong>“List my Pages.”</strong></p>
+      <details class="setup-details"><summary>Install manually from the ZIP</summary>
+      <p>A separate <code>[mcp_servers.pages]</code> entry overrides the plugin’s server.</p>
       <p class="setup-actions"><a class="primary setup-action" id="codex-plugin-download" href="${CODEX_PLUGIN_PATH}" download="${escapeHtml(codexPluginFilename(origin))}">Download Codex plugin (.zip)</a></p>
       <ol class="setup-steps">
         <li>If reinstalling, move the old <code>${CODEX_PLUGIN_DIR}</code> folder aside first. Run this where you saved the ZIP.
@@ -193,12 +200,13 @@ function codexPluginInstallHtml(origin: string) {
         </li>
         <li><strong>Desktop</strong> — Restart the app. In the Plugins Directory, choose Personal or your existing marketplace, install the plugin and connect Pages.
           <p><strong>CLI</strong> — Replace <code>personal</code> with your marketplace’s <code>name</code> if different.</p>
-          <pre class="setup-value"><code id="codex-plugin-install">${CODEX_PLUGIN_INSTALL}</code></pre>
-          <button type="button" class="setup-copy" data-copy="codex-plugin-install" data-copy-message="Install command copied. Check the marketplace name before running it." hidden>Copy install command</button>
+          <pre class="setup-value"><code id="codex-plugin-add">${CODEX_PLUGIN_INSTALL}</code></pre>
+          <button type="button" class="setup-copy" data-copy="codex-plugin-add" data-copy-message="Plugin add command copied. Check the marketplace name before running it." hidden>Copy plugin add command</button>
           <p>Check that <code>codex mcp get pages</code> points to <code>${escapeHtml(origin)}/mcp</code> before running <code>${escapeHtml(codexOAuthLoginCommand)}</code>.</p>
         </li>
         <li>Approve access in your browser. Start a new session and ask <strong>“List my Pages.”</strong></li>
       </ol>
+      </details>
     </details>`;
 }
 

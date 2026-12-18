@@ -134,6 +134,7 @@ test("codexPluginArchive emits valid Agent Plugins 1.0.0 manifest, mcp.json, ski
   const [marketplace] = jsonFences(readme);
   assertPagesMarketplace(marketplace);
   assert.deepEqual(marketplace, JSON.parse(codexMarketplaceJson()));
+  assert.ok(readme.includes("https://pages-dev.kiloapps.io/connect/codex.py') && python3 -I -c"));
   assert.ok(readme.includes("codex plugin add pages@personal"));
   assert.ok(readme.includes("codex mcp get pages"));
   assert.ok(readme.includes("overrides the plugin's server"));

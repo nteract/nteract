@@ -543,7 +543,10 @@ test("/connect links Claude and Codex plugin archives only when OAuth discovery 
         category: "Productivity",
       },
     ]);
-    const codexPluginSection = codexLink.closest("details");
+    const codexPluginSection = dom.getElementById("codex-plugin-details");
+    assert.ok(codexPluginSection.querySelector('a[href="/connect/codex.py"]'));
+    assert.equal(dom.getElementById("codex-plugin-install").closest("details"), codexPluginSection);
+    assert.notEqual(codexLink.closest("details"), codexPluginSection);
     const pluginText = codexPluginSection.textContent.replace(/\s+/g, " ");
     assert.deepEqual(
       JSON.parse(dom.getElementById("codex-marketplace-entry").textContent),
@@ -551,6 +554,10 @@ test("/connect links Claude and Codex plugin archives only when OAuth discovery 
     );
     assert.equal(
       dom.getElementById("codex-plugin-install").textContent,
+      "(src=$(curl -qfsS 'https://page10.runtimed.run/connect/codex.py') && python3 -I -c \"${src:?empty installer}\")",
+    );
+    assert.equal(
+      dom.getElementById("codex-plugin-add").textContent,
       "codex plugin add pages@personal",
     );
     for (const id of [
@@ -558,6 +565,7 @@ test("/connect links Claude and Codex plugin archives only when OAuth discovery 
       "codex-marketplace-json",
       "codex-marketplace-entry",
       "codex-plugin-install",
+      "codex-plugin-add",
     ]) {
       assert.ok(codexPluginSection.querySelector(`button[data-copy="${id}"]`));
     }

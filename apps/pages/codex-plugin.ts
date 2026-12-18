@@ -1,3 +1,8 @@
+import {
+  CODEX_INSTALLER_PATH,
+  codexInstallCommand,
+  codexInstallerScript,
+} from "./codex-installer.ts";
 import { identityProvider } from "./identity-provider.ts";
 import {
   KILO_DIRECTORY_URLS,
@@ -11,12 +16,12 @@ import {
 import { BRAND_MARK_DARK_SVG, BRAND_MARK_SVG } from "./shared/brand-mark.ts";
 import { PRODUCT_NAME } from "./shared/product.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
-import { createZip, type ZipEntry } from "./shared/zip.ts";
+import { createZip } from "./shared/zip.ts";
 import { DESCRIBED_BY } from "./worker/agent-shell.ts";
 import { resolveDeploymentBrand } from "./worker/deployment-brand.ts";
 
 export const CODEX_PLUGIN_PATH = "/connect/codex-plugin.zip";
-export const CODEX_PLUGIN_VERSION = "0.2.0";
+export const CODEX_PLUGIN_VERSION = "0.2.1";
 
 // Codex CLI 0.167 rejects 1.1.0 at install time. Keep both files on 1.0.0.
 // Its MCP schema disallows per-server extensions, so this local package uses
@@ -146,6 +151,20 @@ export function codexPluginInstallMarkdown(origin: string): string {
   return `The local plugin includes the Pages skill and MCP server. Skip the standalone
 server setup. An existing \`[mcp_servers.pages]\` entry overrides the plugin's server.
 
+### One-command install
+
+With Codex CLI and Python 3 installed, run this in Bash or Zsh on macOS or Linux.
+It adds Pages to your personal marketplace, keeping its name and other plugins,
+then starts browser sign-in. [Inspect the installer](${origin}${CODEX_INSTALLER_PATH})
+before running code from this deployment.
+
+\`\`\`sh
+${codexInstallCommand(origin)}
+\`\`\`
+
+### Manual install from the ZIP
+
+Download the Agent Plugins ${AGENT_PLUGINS_VERSION} ZIP from ${origin}${CODEX_PLUGIN_PATH}.
 For a reinstall, move the old \`${CODEX_PLUGIN_DIR}\` folder aside first.
 Run this from the folder where you saved the ZIP.
 
@@ -184,13 +203,13 @@ To connect without the plugin or its skill, run \`codex mcp add pages --url ${or
 ${pluginDataMarkdown(origin)}`;
 }
 
-export function codexPluginFiles(env: PluginEnvironment): ZipEntry[] {
+export function codexPluginFiles(env: PluginEnvironment) {
   const origin = pagesPublicOrigin(env);
   const brand = resolveDeploymentBrand(env);
   const displayName = brand.name ?? PRODUCT_NAME;
   const hasBundledIcons = brand.markUrl === null;
   const isKiloDeployment = identityProvider(env).id === "kilo";
-  const entries: ZipEntry[] = [
+  const entries = [
     {
       path: "plugin.json",
       content:
@@ -250,6 +269,22 @@ export function codexPluginResponse(request: Request, env: PluginEnvironment): R
         "X-Content-Type-Options": "nosniff",
       },
     });
+  }
+  if (new URL(request.url).pathname === CODEX_INSTALLER_PATH) {
+    return new Response(
+      request.method === "HEAD"
+        ? null
+        : codexInstallerScript(codexPluginFiles(env), codexMarketplaceJson()),
+      {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "public, max-age=300",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'",
+          "Referrer-Policy": "same-origin",
+        },
+      },
+    );
   }
   const { filename, bytes } = codexPluginArchive(env);
   return new Response(request.method === "HEAD" ? null : bytes, {
