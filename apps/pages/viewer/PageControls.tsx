@@ -33,11 +33,6 @@ export type PageMenuAction = {
    * a row whose groups differ. */
   group?: PageMenuGroup;
   label: string;
-  /** A short fact beside the label, such as where Move to… starts from. */
-  detail?: string;
-  /** How a screen reader says `detail` after the label, such as "in Search
-   * beta". Without it the detail is read as it is written. */
-  detailLabel?: string;
   icon?: import("react").ComponentType<{
     size?: number;
     "aria-hidden"?: boolean | "true" | "false";
@@ -71,11 +66,6 @@ export function copyMarkdownAction(
     },
   };
 }
-
-/** An entry's accessible name when it has a detail: the label, then the
- * detail, apart. The row's own text would run the two together. */
-const detailedName = ({ label, detail, detailLabel }: PageMenuAction) =>
-  detail ? `${label}, ${detailLabel ?? detail}` : undefined;
 
 /** The menu's entries with a separator wherever the group changes. */
 function menuRows(
@@ -270,17 +260,11 @@ function Controls({
       </summary>
       <div className="menu-popover">
         {menuRows(actions, (action) => {
-          const { label, detail, icon: Icon, kbd, danger, attributes, run } = action;
+          const { label, icon: Icon, kbd, danger, attributes, run } = action;
           return (
-            <button
-              className={danger ? "danger" : undefined}
-              aria-label={detailedName(action)}
-              {...attributes}
-              onClick={run}
-            >
+            <button className={danger ? "danger" : undefined} {...attributes} onClick={run}>
               {Icon && <Icon size={16} aria-hidden="true" />}
               {label}
-              {detail && <span className="menu-detail">{detail}</span>}
               {kbd && <kbd>{kbd}</kbd>}
             </button>
           );
@@ -461,12 +445,10 @@ function PageMenu({
                 role="menuitem"
                 tabIndex={-1}
                 className={action.danger ? "danger" : undefined}
-                aria-label={detailedName(action)}
                 onClick={() => choose("action", action)}
               >
                 {Icon && <Icon size={18} aria-hidden="true" />}
                 <span>{action.label}</span>
-                {action.detail && <span className="menu-detail">{action.detail}</span>}
               </button>
             );
           })}
