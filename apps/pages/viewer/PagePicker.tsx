@@ -424,6 +424,9 @@ export function PagePicker({
           className="picker-list go-to-group"
           aria-label="Text in other Pages"
           aria-busy={text?.stale}
+          // Rows that answer older text than the field holds stay in place,
+          // dimmed, and take no click or key until the answer catches up.
+          inert={text?.stale}
           data-go-to-group="text"
         >
           <h3 className="picker-section">
@@ -437,6 +440,7 @@ export function PagePicker({
                 key={result.page_id}
                 href={`${pageLinkPath(result)}${anchorFragment(section.anchor)}`}
                 onClick={(event) => {
+                  if (text?.stale) return event.preventDefault();
                   if (!isPlainNavigation(event)) return;
                   event.preventDefault();
                   onClose();
@@ -468,6 +472,7 @@ export function PagePicker({
           >
             <Plus size={18} aria-hidden="true" />
             <span>{`New Page “${name}”`}</span>
+            <span className="menu-detail">Without a project</span>
           </button>
         </div>
       )}

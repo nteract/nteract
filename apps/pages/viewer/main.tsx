@@ -2323,7 +2323,12 @@ function App() {
               loading: pickerLoading,
               currentId: page?.page_id,
               onClose: () => picker.close(),
-              onOpen: open,
+              onOpen: (id, options) => {
+                // A match in another Page's text opens that Page at the
+                // match's heading, as the library's does.
+                if (options?.anchor) headingScroll.request(id, options.anchor);
+                return open(id, options);
+              },
               onCreate: create,
               onCreateNamed: (title) => void createNamed(title),
               search: { call: tool, principal: account?.principal },

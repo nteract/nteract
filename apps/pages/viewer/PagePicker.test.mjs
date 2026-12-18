@@ -289,7 +289,8 @@ test("typing in Go to lists titles in a group of three with Show all, then New P
   assert.equal(names(titles).at(-1), "Show all 5 titles");
   // New Page takes the text as its title, and is the last row.
   const create = dialog.querySelector(".go-to-create button");
-  assert.equal(create.textContent, "New Page “rollout”");
+  // It says where the Page lands.
+  assert.equal(create.textContent, "New Page “rollout”Without a project");
   assert.equal(dialog.querySelector(".picker-content").lastElementChild, create.parentElement);
   await act(() => create.click());
   assert.deepEqual(calls, ["create rollout"]);
@@ -372,9 +373,17 @@ test("text in other Pages lists what search_pages finds, without the open Page",
   await type(dialog, "rollouts");
   assert.equal(text.getAttribute("aria-busy"), "true");
   assert.equal(asked.length, 1);
+  // The old rows take no click: the field no longer says what they answer.
+  assert.equal(text.hasAttribute("inert"), true);
+  const before = calls.length;
+  const stale = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+  await act(() => text.querySelector("a").dispatchEvent(stale));
+  assert.equal(calls.length, before);
+  assert.equal(stale.defaultPrevented, true, "the link is not followed either");
   // The same text with a space after it is the same search.
   await type(dialog, "rollout ");
   assert.equal(text.getAttribute("aria-busy"), "false");
+  assert.equal(text.hasAttribute("inert"), false);
 });
 
 test("the Pages switcher filters its list as before", async (t) => {

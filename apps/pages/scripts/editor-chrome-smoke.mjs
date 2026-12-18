@@ -763,6 +763,37 @@ try {
   await a.setViewportSize({ width: 1280, height: 900 });
   complete("Go to opens from the header's field with this Page's headings and actions");
 
+  stage = "A text match in another Page";
+  const word = `quokkawort${Date.now()}`;
+  const farId = await create(
+    a,
+    "Far fixture",
+    [
+      "## Near part",
+      "Opening text.",
+      ...Array(40).fill("Filler line."),
+      "## Deep part",
+      `The ${word} is here.`,
+    ].join("\n\n"),
+  );
+  for (let started = Date.now(); ; await a.waitForTimeout(200)) {
+    const answer = await tool(a, "search_pages", { query: word });
+    if (answer.results?.some((result) => result.page_id === farId)) break;
+    assert.ok(Date.now() - started < 20000, "the far fixture never became searchable");
+  }
+  await openPage(a, goToId, "Opening text.");
+  await field.click();
+  await search.fill(word);
+  const elsewhere = goTo.getByRole("navigation", { name: "Text in other Pages" });
+  await expect(elsewhere.getByRole("link")).toHaveCount(1);
+  await expect(elsewhere).toHaveAttribute("aria-busy", "false");
+  await elsewhere.getByRole("link").click();
+  await expect(goTo).toHaveCount(0);
+  await expect(a).toHaveURL(new RegExp(`/p/${farId}.*#deep-part$`));
+  // The first click lands on the match's heading, well below the fold.
+  await expect(content(a).first().locator("h2", { hasText: "Deep part" })).toBeInViewport();
+  complete("A text match in another Page opens that Page at the match's heading");
+
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = { stage, message: String(error?.message ?? error).slice(0, 2000) };
