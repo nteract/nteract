@@ -325,32 +325,32 @@ See ${link(origin, "/llms/views.txt", "Rendering and views")} for saving, placin
 }
 
 const comparisonAdvice =
-  "Show the values readers need to compare side by side. Label units and denominators. Use a common scale for like quantities and separate columns for different units. Keep both visible on a phone. Use a Slider to explore a numeric threshold or time. For one of a few named views, use FigureControls from `@/components/ui/figure` with its default underline. Keep the comparison visible as the selection changes.";
+  "Choose the composition that best answers the reader’s question. Show the values needed to check the claim without hovering. Label units and denominators. Use a common scale for like quantities and distinguish different units. Keep the evidence legible on a phone. A Slider can explore a numeric threshold or time. For named choices, FigureControls from `@/components/ui/figure` uses an underline by default. Keep the comparison visible as the selection changes.";
 
 // Keep the standalone example and the data-bound entry on the same recipe.
 function comparisonEntry(loadRows: string) {
   return `import { createElement as h, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as Plot from "@observablehq/plot";
-import { Figure, FigureHeader, FigureControls, FigurePlot, FigureReadout } from "@/components/ui/figure";
+import { Figure, FigureHeader, FigurePlot, FigureReadout } from "@/components/ui/figure";
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 
 export function Compare({rows, highlight = rows.at(-1)?.run}) {
   const [metric, select] = useState("Tasks");
   const label = d => d.run + " " + d[metric];
   return h(Figure, null,
     h(FigureHeader, {title:"Run comparison"}),
-    h("table", {"aria-label":"Run comparison", style:{maxWidth:"28rem", textAlign:"right"}},
-      h("thead", null, h("tr", null, ["Run","Tasks","Minutes"].map(k => h("th", {key:k, scope:"col"}, k)))),
-      h("tbody", null, rows.map(d => h("tr", {key:d.run},
-        h("th", {scope:"row"}, d.run), h("td", null, d.Tasks), h("td", null, d.Minutes))))),
-    h(FigureControls, {label:"Plot metric", options:["Tasks","Minutes"], value:metric, onValueChange:select}),
+    h(Select, {value:metric, onValueChange:select},
+      h(SelectTrigger, {"aria-label":"Plot metric"}, h(SelectValue)),
+      h(SelectContent, null, ["Tasks","Minutes"].map(m => h(SelectItem, {key:m, value:m}, m)))),
     h(FigurePlot, {draw:width => Plot.plot({
       width, height:132, marginLeft:80, x:{grid:true, label:null, ticks:4}, y:{domain:rows.map(d => d.run), label:null},
       color:{type:"identity"}, marks:[
         Plot.barX(rows, {y:"run", x:metric, fill:d => d.run === highlight ? "var(--figure-accent)" : "var(--figure-muted)"}),
         Plot.tip(rows, Plot.pointerY({y:"run", x:metric, title:d => metric + " · " + label(d)}))
       ]})}),
-    h(FigureReadout, {"aria-live":"polite"}, metric + " · " + rows.map(label).join(" · ")));
+    h(FigureReadout, {"aria-live":"polite"}, rows.map(d =>
+      d.run + ": " + d.Tasks + " tasks in " + d.Minutes + " minutes").join(" · ")));
 }
 export async function render({ model, el }) {
   const root = createRoot(el);
@@ -375,13 +375,13 @@ const reuseComparison = `Copy the Project renderer \`team-figures\` and bind the
 Project edits leave the copy intact. Update scores to refresh.`;
 
 function figuresGuide(origin: string) {
-  return `For a few values, use prose or a table. Put the claim above Figure and a numbered source caption below. Each module stands alone. ${link(origin, "/llms/views.txt", "Save and place a view")}.
+  return `Choose the simplest form that makes the claim clear. State the claim in the Page text and give Figure a numbered source caption. Each module stands alone. ${link(origin, "/llms/views.txt", "Save and place a view")}.
 
 ## Compare two metrics with Plot
 
 ${comparisonAdvice}
 
-Tuned finishes more tasks but takes longer. FigureControls takes nonempty strings or {value, label} pairs. FigurePlot redraws on width or draw changes.
+Tuned finishes more tasks but takes longer. The reader can explore either metric. FigurePlot redraws on width or draw changes.
 
 \`\`\`js
 ${comparisonEntry('const rows = [{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned", Tasks:63, Minutes:75}];')}
@@ -546,41 +546,31 @@ Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<bu
 
 | Interaction | Control |
 | --- | --- |
-| Switch views, modes, or chart tabs | \`Tabs\` (\`TabsList\`, \`TabsTrigger\`, \`TabsContent\`) from \`@/components/ui/tabs\` |
+| Tabbed panels | \`Tabs\` (\`TabsList\`, \`TabsTrigger\`, \`TabsContent\`) from \`@/components/ui/tabs\` |
 | Segmented single- or multi-choice filter | \`ToggleGroup\` (\`ToggleGroupItem\`, \`variant="outline"\`) from \`@/components/ui/toggle-group\` |
 | Binary on/off setting | \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\` |
 | Mutually exclusive list of options | \`RadioGroup\` (\`RadioGroupItem\`) from \`@/components/ui/radio-group\` |
 | Multi-select filter or boolean flag | \`Checkbox\` + \`Label\` from \`@/components/ui/checkbox\` and \`@/components/ui/label\` |
 | Numeric threshold or range | \`Slider\` from \`@/components/ui/slider\` |
-| Compact dropdown (5+ options) | \`Select\` from \`@/components/ui/select\` |
+| Compact single choice | \`Select\` from \`@/components/ui/select\` |
 
 Reserve \`Badge\` for non-interactive status labels and \`Button\` for one-shot actions (reset, export, bookmark).
 
 For grouped chart controls and a compact header, see ${link(origin, "/llms/figures.txt", "editorial figures")} (\`@/components/ui/figure\`).
 
-## Segmented controls, tabs and switches
+## A binary chart setting
 
-Use \`Tabs\` for switching panels or chart modes, \`ToggleGroup\` (\`type="single"\` with \`onValueChange={(v) => v && setMetric(v)}\` so clicking the active item keeps a selection) for segmented metric/granularity pickers, and \`Switch\` + \`Label\` for binary toggles:
+Pair a Switch with a visible Label. Here the reader can change the scale while exploring a metric.
 
 \`\`\`js
-import { createElement as h, useState } from "react";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { createElement as h } from "react";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 
-function ChartControls({ view, onViewChange, metric, onMetricChange, logScale, onLogScaleChange }) {
-  return h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px", marginBottom: "12px" } },
-    h(Tabs, { value: view, onValueChange: onViewChange },
-      h(TabsList, null,
-        h(TabsTrigger, { value: "trend" }, "Trend"),
-        h(TabsTrigger, { value: "breakdown" }, "Breakdown"))),
-    h(ToggleGroup, { type: "single", variant: "outline", value: metric, onValueChange: (v) => v && onMetricChange(v) },
-      h(ToggleGroupItem, { value: "daily" }, "Daily"),
-      h(ToggleGroupItem, { value: "weekly" }, "Weekly")),
-    h("div", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
-      h(Switch, { id: "log-scale", checked: logScale, onCheckedChange: onLogScaleChange }),
-      h(Label, { htmlFor: "log-scale" }, "Log scale")));
+function ScaleControl({ logScale, onLogScaleChange }) {
+  return h("div", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
+    h(Switch, { id: "log-scale", checked: logScale, onCheckedChange: onLogScaleChange }),
+    h(Label, { htmlFor: "log-scale" }, "Log scale"));
 }
 \`\`\`
 
@@ -709,7 +699,7 @@ Start with the reader’s task. Use a library for common chart scales and axes. 
 
 ${comparisonAdvice}
 
-The table answers the comparison at a glance. The selector changes the plot and readout. Bind a CSV or JSON array to data.results. Give each row a distinct run label and numeric Tasks and Minutes. Include the baseline and put the highlighted run last. The React root keeps the selection across updates. FigurePlot handles resizing.
+The reader can explore either metric while the readout keeps both values visible. Bind a CSV or JSON array to data.results. Give each row a distinct run label and numeric Tasks and Minutes. Include the baseline and put the highlighted run last. The React root keeps the selection across updates. FigurePlot handles resizing.
 
 \`\`\`js
 ${comparisonEntry(`const file = model.get("results");
@@ -724,7 +714,7 @@ ${reuseComparison}
 
 Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<button>\` or \`<Badge>\` elements as clickable pill bubbles (\`border-radius: 999px\`). Shipped controls follow the Page's \`rounded-md\` radius, focus ring, keyboard navigation, and light/dark theme:
 
-- Mode or panel switching: \`Tabs\` (\`TabsList\`, \`TabsTrigger\`, \`TabsContent\`) from \`@/components/ui/tabs\`
+- Tabbed panels: \`Tabs\` (\`TabsList\`, \`TabsTrigger\`, \`TabsContent\`) from \`@/components/ui/tabs\`
 - Segmented single- or multi-choice filter: \`ToggleGroup\` (\`ToggleGroupItem\`, \`variant="outline"\`) from \`@/components/ui/toggle-group\`
 - Binary on/off setting: \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\`
 - Single choice: \`RadioGroup\` or \`Select\`; multi-select: \`Checkbox\`; numeric cutoff: \`Slider\`
