@@ -33,7 +33,14 @@ import {
 } from "./agent-client-setup.ts";
 import { BRAND_MARK_HTML, FAVICON_LINK } from "./shared/brand-mark.ts";
 import { CLAUDE_PLUGIN_PATH, claudePluginFilename } from "./claude-plugin.ts";
-import { CODEX_PLUGIN_PATH, codexPluginFilename } from "./codex-plugin.ts";
+import {
+  AGENT_PLUGINS_VERSION,
+  CODEX_MARKETPLACE_FILE,
+  CODEX_PLUGIN_PATH,
+  codexMarketplaceJson,
+  codexPluginFilename,
+  codexPluginUnzipCommand,
+} from "./codex-plugin.ts";
 import { DESCRIBED_BY } from "./worker/agent-shell.ts";
 import { siteTags, socialCard } from "./worker/site-tags.ts";
 import { PRODUCT_NAME, tabTitle } from "./shared/product.ts";
@@ -160,6 +167,25 @@ function customHarnessCimdDetails(origin: string, susu: boolean) {
       <p>Loopback <code>http://127.0.0.1</code> and <code>http://localhost</code> callbacks match any port on the same host, path, and query. Request ${scopes}. ${refreshNote} Keep a separate token store per harness rather than sharing tokens across separate harnesses.</p>
       <p class="setup-note"><a href="/llms/connect.txt">Full CIMD requirements in the connection guide</a></p>
     </details>`;
+}
+
+// Local Codex marketplace install for the plugin archive. An authsu archive
+// has no explicit OAuth block, which OpenAI's directory upload requires, so it
+// gets no upload note.
+function codexPluginInstallHtml(origin: string, uploadNote: boolean) {
+  return `<p class="setup-actions"><a class="primary setup-action" id="codex-plugin-download" href="${CODEX_PLUGIN_PATH}" download="${escapeHtml(codexPluginFilename(origin))}">Download Codex plugin (.zip)</a></p>
+      <ol class="setup-steps">
+        <li>Extract it into your personal Codex plugins folder:
+          <pre class="setup-value"><code id="codex-plugin-unzip">${escapeHtml(codexPluginUnzipCommand(origin))}</code></pre>
+          <button type="button" class="setup-copy" data-copy="codex-plugin-unzip" data-copy-message="Extract command copied. Run it where you saved the archive." hidden>Copy extract command</button>
+        </li>
+        <li>Create <code>${escapeHtml(CODEX_MARKETPLACE_FILE)}</code> with this content. If the file already exists, keep its <code>name</code> and add the <code>pages</code> object to its <code>plugins</code> array:
+          <pre class="setup-value"><code id="codex-marketplace-json">${escapeHtml(codexMarketplaceJson())}</code></pre>
+          <button type="button" class="setup-copy" data-copy="codex-marketplace-json" data-copy-message="Marketplace JSON copied. Save it as ~/.agents/plugins/marketplace.json, or merge its pages entry into an existing file." hidden>Copy marketplace.json</button>
+        </li>
+        <li>Restart the ChatGPT / Codex desktop app, install ${escapeHtml(PRODUCT_NAME)} from the marketplace in the Plugins Directory, and approve access in your browser.</li>
+      </ol>
+      ${uploadNote ? '<p class="setup-note">Optional: to distribute it through OpenAI instead, upload the archive at <strong>platform.openai.com/plugins</strong>.</p>' : ""}`;
 }
 
 function oauthLifecycleDetails(susu: boolean, hasApiKey: boolean) {
@@ -330,9 +356,9 @@ ${clientPicker("Choose your coding agent", localTabs)}
       <pre class="setup-value"><code id="codex-oauth-add">${escapeHtml(codexOAuthAddCommand(setup.origin))}</code></pre>
       <button type="button" class="setup-copy" data-copy="codex-oauth-add" data-copy-message="Codex add command copied. Run it in your terminal." hidden>Copy add command</button>
       <p class="setup-note">If your browser doesn't open automatically, run <code>${escapeHtml(codexOAuthLoginCommand)}</code>. Remove any API-key helper or <code>Authorization</code> header on <code>[mcp_servers.pages]</code> before using OAuth.</p>
-      <p>Need a portable Agent Plugins 1.0.0 package with the ${escapeHtml(PRODUCT_NAME)} workflow skill for a local Codex marketplace or OpenAI Plugins upload?</p>
-      <p class="setup-actions"><a class="primary setup-action" id="codex-plugin-download" href="${CODEX_PLUGIN_PATH}" download="${escapeHtml(codexPluginFilename(setup.origin))}">Download Codex plugin (.zip)</a></p>
-      <p class="setup-note">Extract with <code>unzip ${escapeHtml(codexPluginFilename(setup.origin))} -d ~/.codex/plugins/pages</code> and point <code>~/.agents/plugins/marketplace.json</code> at <code>./.codex/plugins/pages</code>, or upload to <strong>platform.openai.com/plugins</strong>. <a href="/llms/connect/codex.txt">Full Codex guide</a></p>
+      <p>Need a portable Agent Plugins ${AGENT_PLUGINS_VERSION} package with the ${escapeHtml(PRODUCT_NAME)} workflow skill? Install it through a local Codex marketplace.</p>
+      ${codexPluginInstallHtml(setup.origin, true)}
+      <p class="setup-note"><a href="/llms/connect/codex.txt">Full Codex guide</a></p>
     </details>
     <details class="setup-details" id="claude-oauth"><summary>Claude with OAuth (plugin or connector)</summary>
       <p>Download the pre-configured plugin for this deployment. It bundles the remote MCP connector with the ${escapeHtml(PRODUCT_NAME)} workflow skill and works across claude.ai web chat, Claude Desktop, Cowork, and synced Claude Code sessions.</p>
@@ -442,9 +468,8 @@ function oauthOnlyContent(
           <li>Start a new session and ask: <strong>"List my Pages."</strong></li>
         </ol>
         <details class="setup-details" id="codex-plugin-details"><summary>Download portable Codex &amp; ChatGPT plugin (.zip)</summary>
-          <p>Bundles this deployment's remote MCP server (<code>mcp.json</code>), ${escapeHtml(PRODUCT_NAME)} workflow skill (<code>skills/pages/SKILL.md</code>), and light/dark brand marks in the Agent Plugins 1.0.0 format.</p>
-          <p class="setup-actions"><a class="primary setup-action" id="codex-plugin-download" href="${CODEX_PLUGIN_PATH}" download="${escapeHtml(codexPluginFilename(setup.origin))}">Download Codex plugin (.zip)</a></p>
-          <p class="setup-note">Extract into a local Codex marketplace with <code>unzip ${escapeHtml(codexPluginFilename(setup.origin))} -d ~/.codex/plugins/pages</code> and add an entry in <code>~/.agents/plugins/marketplace.json</code>, or upload the archive at <strong>platform.openai.com/plugins</strong>.</p>
+          <p>Bundles this deployment's remote MCP server (<code>mcp.json</code>), ${escapeHtml(PRODUCT_NAME)} workflow skill (<code>skills/pages/SKILL.md</code>), and light/dark brand marks in the Agent Plugins ${AGENT_PLUGINS_VERSION} format.</p>
+          ${codexPluginInstallHtml(setup.origin, !susu)}
         </details>
         <details class="setup-details"><summary>Equivalent ~/.codex/config.toml entry</summary>
           <p>Remove any older <code>Authorization</code> header, <code>bearer_token_env_var</code>, or <code>http_headers_helper</code> on <code>[mcp_servers.pages]</code> before running <code>codex mcp login pages</code>.</p>

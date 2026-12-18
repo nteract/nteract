@@ -527,6 +527,32 @@ test("/connect links Claude and Codex plugin archives only when OAuth discovery 
     assert.ok(codexLink);
     assert.equal(codexLink.getAttribute("href"), "/connect/codex-plugin.zip");
     assert.equal(codexLink.getAttribute("download"), "pages-page10-runtimed-run-codex-plugin.zip");
+    // The Codex install steps carry a complete, parseable marketplace.json
+    // and the extract command that creates the plugins folder first.
+    assert.equal(
+      dom.getElementById("codex-plugin-unzip").textContent,
+      "mkdir -p ~/.codex/plugins && unzip pages-page10-runtimed-run-codex-plugin.zip -d ~/.codex/plugins/pages",
+    );
+    const marketplace = JSON.parse(dom.getElementById("codex-marketplace-json").textContent);
+    assert.equal(marketplace.name, "personal");
+    assert.deepEqual(marketplace.plugins, [
+      {
+        name: "pages",
+        source: { source: "local", path: "./.codex/plugins/pages" },
+        policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+        category: "Productivity",
+      },
+    ]);
+    const codexPluginSection = codexLink.closest("details");
+    const pluginText = codexPluginSection.textContent.replace(/\s+/g, " ");
+    assert.ok(pluginText.includes("Agent Plugins 1.1.0"));
+    assert.ok(pluginText.includes("add the pages object to its plugins array"));
+    // An authsu archive omits the explicit OAuth block OpenAI's upload requires.
+    assert.equal(
+      pluginText.includes("platform.openai.com/plugins"),
+      !extra.PAGES_AUTHSU_URL,
+      JSON.stringify(extra),
+    );
     const claudeCodePanel = dom.getElementById("claude-code");
     if (claudeCodePanel && extra.PAGES_KILO_APP_URL) {
       assert.ok(claudeCodePanel.querySelector('a[href="#claude"]'));

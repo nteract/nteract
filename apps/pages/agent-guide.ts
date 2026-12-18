@@ -1,7 +1,14 @@
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 import { CHECK_VIEW_PATH, checkViewScript } from "./agent-check-view.ts";
 import { CLAUDE_PLUGIN_PATH, claudePluginEnabled } from "./claude-plugin.ts";
-import { CODEX_PLUGIN_PATH, codexPluginEnabled } from "./codex-plugin.ts";
+import {
+  AGENT_PLUGINS_VERSION,
+  CODEX_MARKETPLACE_FILE,
+  CODEX_PLUGIN_PATH,
+  codexMarketplaceJson,
+  codexPluginEnabled,
+  codexPluginUnzipCommand,
+} from "./codex-plugin.ts";
 import {
   DATA_FORMAT_ADVICE,
   IMAGE_TRANSFER_PATHS,
@@ -749,15 +756,35 @@ see ${origin}/llms/connect.txt.
   const pluginSection = codexPluginEnabled(env)
     ? `### Codex & ChatGPT portable plugin archive
 
-Download the pre-configured Agent Plugins 1.0.0 ZIP for this deployment at:
+Download the pre-configured Agent Plugins ${AGENT_PLUGINS_VERSION} ZIP for this deployment at:
 ${origin}${CODEX_PLUGIN_PATH}
 
 It bundles root \`plugin.json\`, \`mcp.json\` pointing at ${origin}/mcp, light
-and dark brand marks, \`LICENSE\`, and \`skills/pages/SKILL.md\`. Extract into
-\`~/.codex/plugins/pages\` and register it in \`~/.agents/plugins/marketplace.json\`
-for local Codex CLI / desktop app use, or upload the ZIP at
-https://platform.openai.com/plugins for workspace or directory distribution.
+and dark brand marks, \`LICENSE\`, and \`skills/pages/SKILL.md\`. For local
+Codex CLI / desktop app use, extract it into your personal plugins folder:
 
+\`\`\`sh
+${codexPluginUnzipCommand(origin)}
+\`\`\`
+
+Then register it in \`${CODEX_MARKETPLACE_FILE}\`. If that file doesn't
+exist, create it with this content. If it exists, keep its top-level \`name\`
+and add the \`pages\` object to its \`plugins\` array:
+
+\`\`\`json
+${codexMarketplaceJson().trimEnd()}
+\`\`\`
+
+Restart the ChatGPT / Codex desktop app, install the plugin from that
+marketplace in the Plugins Directory, and approve access in the browser.
+${
+  authsuOAuth
+    ? ""
+    : `
+Optional: to distribute it through OpenAI instead, upload the ZIP at
+https://platform.openai.com/plugins.
+`
+}
 `
     : "";
   return `# ${PRODUCT_NAME}: Connect Codex Desktop / CLI
