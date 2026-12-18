@@ -533,7 +533,8 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     Automerge document like comments so view edits never touch Page content or
     history).
 - **Tables:** native row/cell markers live in the same rich-text field as prose.
-  Insert table chooses dimensions; Table options changes rows and columns. Tab
+  Insert table adds a three-by-three table. Inside a table, the Insert menu
+  holds the row and column actions in its place. Tab
   moves between cells and appends a row at the end. The first row is the header.
   Column resizing/moving and merged cells are not implemented.
 - **List shortcuts:** at the start of an existing paragraph, type `1. ` to

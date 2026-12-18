@@ -13,15 +13,7 @@ import {
   wordgardMathEditing,
   type ActiveMathEditorState,
 } from "./wordgard-math.ts";
-import {
-  Fragment,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as A from "@automerge/automerge/slim";
 import { Wordgard, Decoration, KeyBinding } from "wordgard/editor";
@@ -44,9 +36,8 @@ import {
   selectedTable,
 } from "./wordgard-tables.ts";
 import { closeExpandedTable, expandedTable, tableMaximization } from "./wordgard-table-maximize.ts";
-import { TableMenu } from "./TableMenu.tsx";
 
-// The phone bar's table actions, by MobileBar TABLE_ACTIONS name.
+// The table actions, by their TABLE_ACTIONS name (format-commands.ts).
 
 const TABLE_COMMANDS: Record<
   string,
@@ -74,6 +65,19 @@ import {
   uploadPreviews,
 } from "./upload-preview.ts";
 import { HighlightMenu } from "./HighlightMenu.tsx";
+import { ToolbarMenu } from "./ToolbarMenu.tsx";
+import { FormatGrid } from "./FormatGrid.tsx";
+import {
+  HISTORY_COMMANDS,
+  LIST_COMMANDS,
+  MARK_COMMANDS,
+  SELECTION_COMMANDS,
+  STYLE_LABELS,
+  TEXT_STYLES,
+  commandEnabled,
+  insertCommands,
+  type FormatCommand,
+} from "./format-commands.ts";
 import { monotonicNow } from "./monotonic.ts";
 import type { ColorState, PickColor } from "./ColorPalette.tsx";
 import {
@@ -98,20 +102,7 @@ import {
   BulletList,
   OrderedList,
 } from "wordgard/types";
-import {
-  Bold,
-  Italic,
-  Strikethrough as StrikethroughIcon,
-  Code as CodeIcon,
-  List,
-  ListOrdered,
-  ListTodo,
-  Undo2,
-  Redo2,
-  MessageSquarePlus,
-  Link as LinkIcon,
-  ImagePlus,
-} from "lucide-react";
+import { ALargeSmall, ChevronDown, MessageSquarePlus, Plus } from "lucide-react";
 import {
   commitEditorTransactions,
   createWordgardBinding,
@@ -190,7 +181,6 @@ import { caretGlideFor, createGlideRunner, mediaMatches$ } from "./caret-glide.t
 import { glideSettings } from "./feature-flags.ts";
 import { passageReveal } from "./comment-reveal.ts";
 
-export type ToolbarControl = [string, string, import("lucide-react").LucideIcon];
 export type CustomStyle = import("react").CSSProperties &
   Record<string, string | number | undefined>;
 export type LinkAttrs = { href: string; title?: string | null };
@@ -310,39 +300,16 @@ export type WordgardEditorProps = {
 export type EmbedComments = import("./embed-discussion.ts").EmbedComments;
 export type WordgardBindingEvent = import("./wordgard-binding.ts").BindingChangeEvent;
 
-const styles: readonly [string, string][] = [
-  ["p", "Paragraph"],
-  ["h1", "Heading 1"],
-  ["h2", "Heading 2"],
-  ["h3", "Heading 3"],
-  ["code", "Code block"],
-];
-// Toolbar order, by how often each is reached for: history, the text style,
-// marks (the highlight menu follows inline code), lists, then the insert
-// actions (table, image) at the far end. Comment always ends the bar.
-
-const historyControls: readonly ToolbarControl[] = [
-  ["undo", "Undo", Undo2],
-  ["redo", "Redo", Redo2],
-];
-
-const markControls: readonly ToolbarControl[] = [
-  ["bold", "Bold", Bold],
-  ["italic", "Italic", Italic],
-  ["strike", "Strikethrough", StrikethroughIcon],
-  ["link", "Link", LinkIcon],
-  ["code", "Inline code", CodeIcon],
-];
-
-const listControls: readonly ToolbarControl[] = [
-  ["bullet", "Bulleted list", List],
-  ["ordered", "Numbered list", ListOrdered],
-  ["task", "Task list", ListTodo],
+// The desktop Format menu's rows under the text styles (FormatGrid.tsx).
+// Bold, Italic, Link and the colors stay on the bar beside it.
+const FORMAT_ROWS = [
+  { label: "Format", commands: MARK_COMMANDS },
+  { label: "Lists", commands: LIST_COMMANDS },
 ];
 // The plus marks an action that adds a comment. The header's Comments button,
 // which shows the comments, keeps the plain bubble.
 
-const commentControl: ToolbarControl = ["comment", "Comment on selection", MessageSquarePlus];
+const commentControl: FormatCommand = ["comment", "Comment on selection", MessageSquarePlus];
 // Link and Comment act on a selection; they aren't toggles.
 const actions = new Set(["link", "comment"]);
 
@@ -1657,6 +1624,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       return;
     }
 
+    const column = toolbarHost instanceof HTMLElement ? toolbarHost : null;
     let frame: number | null = null;
     let dragging = false;
     const position = () => {
@@ -1686,6 +1654,14 @@ export function WordgardEditor(props: WordgardEditorProps) {
           element.contains(document.activeElement) ||
           !!element.querySelector('[aria-expanded="true"]'));
       setContextualToolbar(contextual);
+      // The pinned bar's left edge follows the text column.
+      if (toolbarOpen && column) {
+        const pad = parseFloat(getComputedStyle(column).paddingLeft) || 0;
+        const offset = Math.round(
+          editor.dom.getBoundingClientRect().left - column.getBoundingClientRect().left - pad,
+        );
+        column.style.setProperty("--toolbar-column-offset", `${Math.max(0, offset)}px`);
+      }
       if (contextual && !toolbarOpen) {
         const box = element.getBoundingClientRect(),
           code = selectedCodeBlock(editor.state),
@@ -1741,6 +1717,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       observer.disconnect();
       listeners.forEach(([target, name, fn]) => target?.removeEventListener(name, fn, true));
       positionToolbar.current = () => {};
+      column?.style.removeProperty("--toolbar-column-offset");
     };
   }, [toolbarHost, toolbarOpen, toolbarUsable, editable, generation, mobile]);
 
@@ -1878,36 +1855,106 @@ export function WordgardEditor(props: WordgardEditorProps) {
       ))}
     </select>
   );
-  const insertImageButton = (
-    <button
-      className="toolbar-button"
-      aria-label="Insert image"
-      title="Insert image"
-      disabled={!editable || imageStatus?.pending}
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={chooseImage}
-    >
-      <ImagePlus size={18} aria-hidden="true" />
-    </button>
-  );
-
-  function formatButton([name, label, Icon]: ToolbarControl) {
+  function formatButton([name, label, Icon]: FormatCommand) {
     const action = actions.has(name);
+    const comment = name === "comment";
     return (
       <button
         key={name}
-        className={`toolbar-button${format?.[name] && !action ? " is-active" : ""}`}
+        className={`toolbar-button${comment ? " toolbar-comment" : ""}${format?.[name] && !action ? " is-active" : ""}`}
         aria-label={label}
         title={label}
         aria-pressed={action ? undefined : !!format?.[name]}
-        disabled={!(editable || (name === "comment" && commentable)) || (action && !format?.[name])}
+        disabled={!(editable || (comment && commentable)) || (action && !format?.[name])}
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => run(name)}
       >
         <Icon size={18} aria-hidden="true" />
+        {comment && <span>Comment</span>}
       </button>
     );
   }
+  const separator = <span className="toolbar-separator" role="separator" />;
+  const styleLabel = STYLE_LABELS[format?.style ?? "p"] ?? STYLE_LABELS.p;
+  // The text style, then every mark and list: the phone bar's Format menu
+  // (MobileBar.tsx) draws the same grid.
+  const formatMenu = (
+    <ToolbarMenu
+      label={`${styleLabel}, text style`}
+      menuLabel="Text style and formatting"
+      title="Text style and formatting"
+      className="toolbar-button toolbar-menu-button toolbar-format"
+      menuClassName="toolbar-menu"
+      disabled={!editable}
+      arrows
+      trigger={
+        <>
+          <ALargeSmall size={18} aria-hidden="true" />
+          <span>{styleLabel}</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </>
+      }
+    >
+      {(close) => (
+        <FormatGrid
+          format={format}
+          editable={editable}
+          styles={TEXT_STYLES}
+          rows={FORMAT_ROWS}
+          onStyle={(value) => {
+            close();
+            run(value === "code" ? "code-block" : value);
+          }}
+          onPick={(name) => {
+            close();
+            run(name);
+          }}
+        />
+      )}
+    </ToolbarMenu>
+  );
+  // The desktop bar offers no image while a table is maximized.
+  const insertEntries = insertCommands(format).filter(
+    ([name]) => name !== "image" || !format?.expandedTable,
+  );
+  const insertMenu = (
+    <ToolbarMenu
+      label="Insert"
+      className="toolbar-button toolbar-menu-button"
+      menuClassName="toolbar-menu"
+      disabled={!editable}
+      arrows
+      trigger={
+        <>
+          <Plus size={18} aria-hidden="true" />
+          <span>Insert</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </>
+      }
+    >
+      {(close) =>
+        insertEntries.map(([name, label, Icon]) => (
+          <button
+            key={name}
+            type="button"
+            role="menuitem"
+            disabled={
+              !commandEnabled(name, format, editable) || (name === "image" && imageStatus?.pending)
+            }
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => {
+              close();
+              if (name === "image") chooseImage();
+              else run(name);
+            }}
+          >
+            <Icon size={18} aria-hidden="true" />
+            <span>{label}</span>
+          </button>
+        ))
+      }
+    </ToolbarMenu>
+  );
   const getMathAnchorRect = useCallback(() => {
     const editor = view.current;
     if (!editor) return null;
@@ -1976,26 +2023,25 @@ export function WordgardEditor(props: WordgardEditorProps) {
             onKeyDown={toolbarKeys}
           >
             {toolbarOpen &&
-              historyControls.map(([name, label, Icon]) => (
+              HISTORY_COMMANDS.map(([name, label, Icon]) => (
                 <button
                   key={name}
                   className="toolbar-button"
                   aria-label={label}
                   title={label}
-                  disabled={!editable || !format?.[name]}
+                  disabled={!commandEnabled(name, format, editable)}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => run(name)}
                 >
                   <Icon size={18} aria-hidden="true" />
                 </button>
               ))}
-            {toolbarOpen && <span className="toolbar-separator" role="separator" />}
+            {toolbarOpen && separator}
             {!editable ? (
               formatButton(commentControl)
             ) : format?.atom || format?.nodeSelected ? (
-              // A selected node: text style, marks, lists and the table menu
-              // don't apply to it. Insert image (it inserts after the node)
-              // and Comment still do.
+              // A selected node: text style, marks and lists don't apply to
+              // it. Insert (an image goes in after the node) and Comment do.
               <>
                 <span className="image-selection-label">
                   {format.atom === "dataframe"
@@ -2007,54 +2053,29 @@ export function WordgardEditor(props: WordgardEditorProps) {
                         : "Block"}
                 </span>
                 {format.image && imageAlignmentControl}
-                {toolbarOpen && !format?.expandedTable && insertImageButton}
+                {toolbarOpen && !format?.expandedTable && insertMenu}
                 {formatButton(commentControl)}
               </>
             ) : (
               <>
-                {!format?.expandedTable && (
+                {formatMenu}
+                {/* In a code block the text style and Comment are what apply. */}
+                {!format?.codeBlock && (
                   <>
-                    <select
-                      className="toolbar-select"
-                      aria-label="Text style"
-                      disabled={!editable || format?.table}
-                      value={format?.style ?? "p"}
-                      onChange={(event) =>
-                        run(event.target.value === "code" ? "code-block" : event.target.value)
-                      }
-                    >
-                      {styles.map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                    <span className="toolbar-separator" role="separator" />
+                    {separator}
+                    {SELECTION_COMMANDS.map(formatButton)}
+                    <HighlightMenu format={format} editable={editable} onPick={pickColor} />
                   </>
                 )}
-                {/* In a code block the text style and Comment are what apply. */}
-                {!format?.codeBlock &&
-                  markControls.map((control) => (
-                    <Fragment key={control[0]}>
-                      {formatButton(control)}
-                      {control[0] === "code" && (
-                        <HighlightMenu format={format} editable={editable} onPick={pickColor} />
-                      )}
-                    </Fragment>
-                  ))}
-                {toolbarOpen && !format?.expandedTable && listControls.map(formatButton)}
+                {/* The bubble keeps Insert only inside a table, for its row
+                    and column actions. */}
                 {(toolbarOpen || format?.table) && (
                   <>
-                    <span className="toolbar-separator" role="separator" />
-                    <TableMenu
-                      editor={view.current}
-                      inTable={!!format?.table}
-                      editable={editable}
-                      onError={report}
-                    />
+                    {separator}
+                    {insertMenu}
                   </>
                 )}
-                {toolbarOpen && !format?.expandedTable && insertImageButton}
+                {separator}
                 {formatButton(commentControl)}
               </>
             )}
@@ -2118,7 +2139,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
           barRef={mobileBar}
           format={format}
           editable={editable}
-          styles={styles}
+          styles={TEXT_STYLES}
           editorDom={view.current?.dom}
           onColor={(kind, value) => ownsBar() && pickColor(kind, value)}
           onRun={(name) => ownsBar() && run(name)}

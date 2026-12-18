@@ -6,8 +6,97 @@
   padding: 0.3rem 1.5rem;
   min-height: 0;
 }
+/* The pinned bar is a card on the text column, on the selection bubble's
+   surface. Its left edge follows the column (--toolbar-column-offset, set by
+   WordgardEditor.tsx). The host around it draws nothing and takes no clicks,
+   so the Page scrolls and is clicked past the card's sides. */
+.toolbar-host {
+  border-bottom: 0;
+  background: transparent;
+  pointer-events: none;
+}
+.toolbar-host > .rich-toolbar {
+  pointer-events: auto;
+}
 .toolbar-host > .rich-toolbar.is-pinned {
-  margin-inline: auto;
+  margin-left: var(--toolbar-column-offset, 0px);
+  max-width: calc(100% - var(--toolbar-column-offset, 0px));
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+}
+/* A bar button that opens a menu: its icon, what it's set to, and a chevron. */
+.toolbar-menu-button {
+  gap: 4px;
+  padding-inline: 8px;
+  font-weight: 500;
+}
+.toolbar-menu-button > svg:last-child {
+  color: var(--muted-foreground);
+}
+/* The bubble's Format button is the text style alone. */
+.rich-toolbar.is-contextual .toolbar-format > svg:first-child {
+  display: none;
+}
+/* The bar's Format and Insert menus (ToolbarMenu.tsx). */
+.toolbar-menu {
+  position: fixed;
+  z-index: 100;
+  display: grid;
+  min-width: 220px;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+  font:
+    13px/1.4 ui-sans-serif,
+    system-ui,
+    sans-serif;
+}
+.toolbar-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.toolbar-menu button:hover:not(:disabled),
+.toolbar-menu button:focus-visible {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.toolbar-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.toolbar-menu .format-row button {
+  justify-content: center;
+  min-width: 44px;
+  padding: 0;
+  font-weight: 500;
+}
+.toolbar-menu .format-row button.is-active {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.toolbar-menu .format-row + .format-row {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
 }
 .rich-toolbar[hidden] {
   display: none;
@@ -75,6 +164,17 @@
   .rich-toolbar .toolbar-select {
     height: 44px;
     width: 124px;
+  }
+  .rich-toolbar .toolbar-menu-button {
+    flex: 0 0 auto;
+    padding-inline: 10px;
+  }
+  .toolbar-host > .rich-toolbar.is-pinned {
+    margin-left: 0;
+    max-width: 100%;
+  }
+  .toolbar-menu button {
+    min-height: 44px;
   }
   .rich-toolbar .toolbar-separator,
   .rich-toolbar .toolbar-comment > span {
@@ -216,17 +316,19 @@
   right: auto;
   left: 6px;
 }
-.mobile-bar-row {
+/* The Format menu's rows (FormatGrid.tsx), in the phone bar's menu and the
+   desktop bar's. */
+.format-row {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
 }
-.mobile-bar-menu .mobile-bar-row button {
+.mobile-bar-menu .format-row button {
   justify-content: center;
   padding: 0;
   font-weight: 500;
 }
-.mobile-bar-menu .mobile-bar-row button.is-active {
+.mobile-bar-menu .format-row button.is-active {
   background: var(--accent);
 }
 @media (max-width: 600px) and (pointer: coarse) {

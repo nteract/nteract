@@ -215,15 +215,21 @@ try {
   stage = "toolbar converts prose to tasks and back with accurate pressed state";
   await selectText(a, "Keep this note as prose.");
   await showFormatting(a);
-  const taskButton = a.getByRole("button", { name: "Task list", exact: true });
-  await expect(taskButton).toHaveAttribute("aria-pressed", "false");
-  await taskButton.click();
-  await expect(taskButton).toHaveAttribute("aria-pressed", "true");
+  // Task list is in the Format menu, which closes on a pick.
+  const formatButton = a.getByRole("button", { name: /text style$/ });
+  const taskItem = a.getByRole("menuitemcheckbox", { name: "Task list", exact: true });
+  await formatButton.click();
+  await expect(taskItem).toHaveAttribute("aria-checked", "false");
+  await taskItem.click();
+  await formatButton.click();
+  await expect(taskItem).toHaveAttribute("aria-checked", "true");
   for (const page of [a, b])
     await expect(checkbox(page, "Keep this note as prose.")).not.toBeChecked();
-  await taskButton.click();
+  await taskItem.click();
   for (const page of [a, b]) await expect(tasks(page)).toHaveCount(3);
-  await expect(taskButton).toHaveAttribute("aria-pressed", "false");
+  await formatButton.click();
+  await expect(taskItem).toHaveAttribute("aria-checked", "false");
+  await a.keyboard.press("Escape");
   checkpoint(stage);
 
   stage = "Enter after checked task starts unchecked; empty Enter exits the checklist";
@@ -464,8 +470,8 @@ try {
   });
   await reader.goto(origin + "/p/" + imported.page_id);
   await expect(content(reader)).toHaveAttribute("contenteditable", "false");
-  // Readers get no formatting dock, so no list controls at all.
-  await expect(reader.getByRole("button", { name: "Task list", exact: true })).toHaveCount(0);
+  // Readers get no formatting bar, so no Format menu and no list controls.
+  await expect(reader.getByRole("button", { name: /text style$/ })).toHaveCount(0);
   for (const input of await reader.getByRole("checkbox").all()) await expect(input).toBeDisabled();
   const before = await call(a, "read_page", { page_id: imported.page_id });
   await content(reader).click();

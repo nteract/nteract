@@ -1,48 +1,25 @@
 import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  ALargeSmall,
-  Bold,
-  Code as CodeIcon,
-  Baseline,
-  Image as ImageIcon,
-  Italic,
-  Link as LinkIcon,
-  List,
-  ListOrdered,
-  ListTodo,
-  MessageSquarePlus,
-  Plus,
-  Redo2,
-  Strikethrough,
-  Table,
-  TextSearch,
-  Rows3,
-  Columns3,
-  Trash2,
-  Undo2,
-} from "lucide-react";
+import { ALargeSmall, MessageSquarePlus, Plus, TextSearch } from "lucide-react";
 import { MOBILE_COMMENT_HINT, MOBILE_COMMENT_LABELS } from "./mobile-comment.ts";
 
-import { ColorPalette, type ColorState, type PickColor } from "./ColorPalette.tsx";
+import { ColorPalette, type PickColor } from "./ColorPalette.tsx";
+import { FormatGrid } from "./FormatGrid.tsx";
+import {
+  COLORS,
+  HISTORY_COMMANDS,
+  LIST_COMMANDS,
+  MARK_COMMANDS,
+  SELECTION_COMMANDS,
+  UNDO,
+  commandEnabled,
+  insertCommands,
+  toggles,
+  type FormatCommand,
+  type FormatState,
+} from "./format-commands.ts";
 
-export type MobileActionEntry = [string, string, import("lucide-react").LucideIcon];
-export type MobileFormatState = ColorState & {
-  atom?: import("./WordgardEditor.tsx").EditorFormatSnapshot["atom"];
-  nodeSelected?: boolean;
-  codeBlock?: boolean;
-  undo?: boolean;
-  redo?: boolean;
-  link?: boolean;
-  table?: boolean;
-  image?: boolean;
-  bold?: boolean;
-  italic?: boolean;
-  bullet?: boolean;
-  style?: string;
-  commentScope?: import("./mobile-comment.ts").MobileCommentScope;
-  [key: string]: unknown;
-};
+export type MobileFormatState = FormatState;
 export type MobileBarProps = {
   format?: MobileFormatState | null;
   editable: boolean;
@@ -64,58 +41,11 @@ export type MobileBarProps = {
 
 export type MobileMenu = "format" | "insert" | "colors";
 
-const MARK_ACTIONS: MobileActionEntry[] = [
-  ["bold", "Bold", Bold],
-  ["italic", "Italic", Italic],
-  ["strike", "Strikethrough", Strikethrough],
-  ["code", "Inline code", CodeIcon],
-  ["colors", "Text color and highlight", Baseline],
+// The format menu's rows under the text styles (FormatGrid.tsx).
+const FORMAT_ROWS = [
+  { label: "Format", commands: [...MARK_COMMANDS, COLORS] },
+  { label: "Lists and history", commands: [...LIST_COMMANDS, ...HISTORY_COMMANDS] },
 ];
-const LIST_ACTIONS: MobileActionEntry[] = [
-  ["bullet", "Bulleted list", List],
-  ["ordered", "Numbered list", ListOrdered],
-  ["task", "Task list", ListTodo],
-];
-const HISTORY_ACTIONS: MobileActionEntry[] = [
-  ["undo", "Undo", Undo2],
-  ["redo", "Redo", Redo2],
-];
-const INSERT_ACTIONS: MobileActionEntry[] = [
-  ["image", "Insert image or dataset", ImageIcon],
-  ["table", "Insert table", Table],
-  ["link", "Link", LinkIcon],
-];
-// Inside a table, Insert table gives way to row and column actions: a phone
-// keyboard has no Tab to append a row, and the desktop Table menu isn't shown.
-
-export const TABLE_ACTIONS: MobileActionEntry[] = [
-  ["row-after", "Insert row below", Rows3],
-  ["row-before", "Insert row above", Rows3],
-  ["column-after", "Insert column right", Columns3],
-  ["column-before", "Insert column left", Columns3],
-  ["row-delete", "Delete row", Trash2],
-  ["column-delete", "Delete column", Trash2],
-];
-
-/** The bar's buttons while text is selected, between which Comment stays put. */
-const SELECTION_ACTIONS: MobileActionEntry[] = [
-  ["bold", "Bold", Bold],
-  ["italic", "Italic", Italic],
-  ["link", "Link", LinkIcon],
-];
-/** Text styles as the format menu's one-row buttons show them. */
-const STYLE_LABELS: Record<string, string> = {
-  p: "Text",
-  h1: "H1",
-  h2: "H2",
-  h3: "H3",
-  code: "Code",
-};
-/** A style button's name starts with the text it shows, for voice control. */
-const styleName = (value: string, label: string) =>
-  STYLE_LABELS[value] && STYLE_LABELS[value] !== label ? `${STYLE_LABELS[value]}, ${label}` : label;
-// Off inside a code block: code text carries no marks.
-const MARKS = new Set(["bold", "italic", "strike", "code", "colors", "link"]);
 const HINT_MS = 3000;
 
 /**
@@ -193,22 +123,12 @@ export function MobileBar({
   }, [barRef, editorDom, onFocusChange]);
 
   const keep = (event: import("react").PointerEvent) => event.preventDefault();
-  // With a node selected (an image, a dataframe, a rule, an unknown block),
-  // the text style, marks, lists and every Insert entry but the image are off:
-  // Insert table and Link would replace the node, the lists would wrap it, and
-  // the marks don't apply to it. That includes an image inside a table cell,
-  // so row and column actions are off then too, as on desktop.
+  // With a node selected, the buttons that act on a selection don't show:
+  // none of them applies to it (commandEnabled in format-commands.ts).
   const nodeSelected = !!format?.atom || !!format?.nodeSelected;
   const textSelected = format?.commentScope === "selection" && !nodeSelected;
 
-  const enabled = (name: string) =>
-    editable &&
-    !(format?.codeBlock && MARKS.has(name)) &&
-    (name === "image" ||
-      (name === "undo" || name === "redo"
-        ? !!format?.[name]
-        : !nodeSelected &&
-          (name === "link" ? !!format?.link : name !== "table" || !format?.table)));
+  const enabled = (name: string) => commandEnabled(name, format, editable);
 
   const open = (next: MobileMenu) => (event: import("react").MouseEvent<HTMLButtonElement>) => {
     opener.current = event.currentTarget;
@@ -240,13 +160,13 @@ export function MobileBar({
     else onRun(name);
   };
 
-  const barButton = ([name, label, Icon]: MobileActionEntry, toggles = false) => (
+  const barButton = ([name, label, Icon]: FormatCommand) => (
     <button
       key={name}
       type="button"
-      className={`mobile-bar-button${toggles && format?.[name] ? " is-active" : ""}`}
+      className={`mobile-bar-button${toggles(name) && format?.[name] ? " is-active" : ""}`}
       aria-label={label}
-      aria-pressed={toggles ? !!format?.[name] : undefined}
+      aria-pressed={toggles(name) ? !!format?.[name] : undefined}
       disabled={!enabled(name)}
       onPointerDown={keep}
       onClick={() => {
@@ -278,26 +198,6 @@ export function MobileBar({
       <Icon size={20} aria-hidden="true" />
     </button>
   );
-  const formatItem = ([name, label, Icon]: MobileActionEntry) => {
-    const toggles = name !== "colors" && name !== "undo" && name !== "redo";
-    return (
-      <button
-        key={name}
-        type="button"
-        role={toggles ? "menuitemcheckbox" : "menuitem"}
-        data-name={name}
-        className={toggles && format?.[name] ? "is-active" : undefined}
-        aria-label={label}
-        aria-checked={toggles ? !!format?.[name] : undefined}
-        aria-haspopup={name === "colors" ? "menu" : undefined}
-        disabled={!enabled(name)}
-        onPointerDown={keep}
-        onClick={() => pick(name)}
-      >
-        <Icon size={20} aria-hidden="true" />
-      </button>
-    );
-  };
   const menuLabel = {
     format: "More formatting",
     insert: "Insert",
@@ -327,8 +227,8 @@ export function MobileBar({
     >
       {textSelected ? (
         <>
-          {SELECTION_ACTIONS.map((entry) => barButton(entry, entry[0] !== "link"))}
-          {menuButton("colors", "Text color and highlight", Baseline)}
+          {SELECTION_COMMANDS.map(barButton)}
+          {menuButton("colors", COLORS[1], COLORS[2])}
         </>
       ) : format?.expandedTable ? null : (
         <button
@@ -350,7 +250,7 @@ export function MobileBar({
       {!textSelected && (
         <>
           {menuButton("insert", "Insert", Plus)}
-          {barButton(["undo", "Undo", Undo2])}
+          {barButton(UNDO)}
         </>
       )}
       <span className="mobile-bar-spacer" />
@@ -398,40 +298,20 @@ export function MobileBar({
             />
           )}
           {menu === "format" && (
-            <>
-              <div className="mobile-bar-row" role="group" aria-label="Text style">
-                {styles.map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    role="menuitemradio"
-                    className={(format?.style ?? "p") === value ? "is-active" : undefined}
-                    aria-label={styleName(value, label)}
-                    aria-checked={(format?.style ?? "p") === value}
-                    disabled={!editable || !!format?.table || nodeSelected}
-                    onPointerDown={keep}
-                    onClick={() => {
-                      setMenu(null);
-                      onStyle(value);
-                    }}
-                  >
-                    {STYLE_LABELS[value] ?? label}
-                  </button>
-                ))}
-              </div>
-              <div className="mobile-bar-row" role="group" aria-label="Format">
-                {MARK_ACTIONS.map(formatItem)}
-              </div>
-              <div className="mobile-bar-row" role="group" aria-label="Lists and history">
-                {LIST_ACTIONS.map(formatItem)}
-                {HISTORY_ACTIONS.map(formatItem)}
-              </div>
-            </>
+            <FormatGrid
+              format={format}
+              editable={editable}
+              styles={styles}
+              rows={FORMAT_ROWS}
+              onStyle={(value) => {
+                setMenu(null);
+                onStyle(value);
+              }}
+              onPick={pick}
+            />
           )}
           {menu === "insert" &&
-            INSERT_ACTIONS.flatMap((entry) =>
-              entry[0] === "table" && format?.table ? TABLE_ACTIONS : [entry],
-            ).map(([name, label, Icon]) => (
+            insertCommands(format).map(([name, label, Icon]) => (
               <button
                 key={name}
                 type="button"
