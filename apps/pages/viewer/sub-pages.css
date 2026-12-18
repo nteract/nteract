@@ -50,23 +50,17 @@
 .page-pages .sub-pages-trigger[aria-expanded="true"] .sub-pages-chevron {
   transform: rotate(90deg);
 }
-/* A long title is cut like a source's name (.sources-line-name). */
-.page-pages,
-.page-pages .sub-pages-trigger {
-  min-width: 0;
-  max-width: 100%;
-}
+/* A long title is cut like a source's name (.sources-line-name). The count
+   before it is never cut. */
 .page-pages .sub-pages-trigger > span {
-  display: flex;
-  min-width: 0;
-  gap: 0.25em;
   white-space: nowrap;
 }
 .sub-pages-title {
-  min-width: 0;
+  display: inline-block;
   max-width: 26ch;
   overflow: hidden;
   text-overflow: ellipsis;
+  vertical-align: bottom;
 }
 .page-facts > .page-pages {
   position: static;
