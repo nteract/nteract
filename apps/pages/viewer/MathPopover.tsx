@@ -25,7 +25,8 @@ export type MathPopoverProps = {
 
 /**
  * Floating KaTeX MathML preview pill anchored above the inline `$<input>$`
- * reveal chip, plus error/syntax feedback and conflict resolution actions.
+ * reveal chip, plus error/syntax feedback, Cancel and Done, and conflict
+ * resolution actions. A click away commits, as Done does.
  */
 export function MathPopover({
   state,
@@ -190,7 +191,7 @@ export function MathPopover({
       ref={element}
       className={`math-preview-pill${isConflict ? " is-conflict" : ""}${phone ? " phone-sheet" : ""}`}
       style={phone ? undefined : position}
-      role={isConflict ? "dialog" : phone ? "group" : "status"}
+      role={isConflict ? "dialog" : "group"}
       aria-label={isConflict ? "Equation edit conflict" : "Equation preview"}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -243,10 +244,16 @@ export function MathPopover({
           )}
         </div>
       )}
-      {/* Done is the keyboard's Return; a phone keyboard has no Escape. Keeping focus in the equation keeps
-          the keyboard up, and the caret goes back to the text after it. */}
-      {phone && !isConflict && (
-        <div className="phone-sheet-actions">
+      {/* Done is the keyboard's Return and Cancel is Escape; a phone keyboard has no Escape. Keeping focus in
+          the equation keeps the keyboard up, and the caret goes back to the text after it. Desktop names the
+          keys beside the buttons. */}
+      {!isConflict && (
+        <div className={phone ? "phone-sheet-actions" : "math-preview-pill-actions"}>
+          {!phone && (
+            <span className="math-preview-pill-keys" aria-hidden="true">
+              <kbd>esc</kbd> Cancel <kbd>↵</kbd> Done
+            </span>
+          )}
           <button
             type="button"
             className="pages-equation-btn"
