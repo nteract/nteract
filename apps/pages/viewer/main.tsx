@@ -463,6 +463,9 @@ function App() {
       noAccess: NoAccessState;
     } | null>(null),
     article = useRef<HTMLElement | null>(null),
+    // Removes the stand-in field that holds a phone's keyboard until the
+    // continuation paragraph has focus.
+    releaseKeyboard = useRef<(() => void) | null>(null),
     // The block id when focusBlock came from "Continue writing": its caret
     // goes at the end of the block (placeContinuationCaret), not at its start.
     continuation = useRef<string | null>(null),
@@ -1484,6 +1487,7 @@ function App() {
           if (document.activeElement !== element) editor.module!.placeContinuationCaret(view);
           view.focus();
         } else element.focus();
+        releaseKeyboard.current?.();
         element.scrollIntoView({ block: "nearest" });
         setFocusBlock(null);
       }
@@ -1835,6 +1839,17 @@ function App() {
         failed: (block) => !!within(block, "[data-block-error]"),
       });
       if (!id || host.current !== session) return;
+      // The new paragraph takes focus a frame from now. On a phone a stand-in
+      // field takes it during this tap, so the keyboard comes up, or stays up
+      // (keyboard-handoff.ts). The timer covers a focus that never arrives.
+      releaseKeyboard.current?.();
+      const release = editor.module!.holdKeyboard(document, { open: true });
+      const timer = setTimeout(release, 1000);
+      releaseKeyboard.current = () => {
+        clearTimeout(timer);
+        release();
+        releaseKeyboard.current = null;
+      };
       activateBlock(id);
       continuation.current = id;
       setFocusBlock(id);

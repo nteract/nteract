@@ -8,12 +8,16 @@ import { isEditable, MOBILE_EDITOR_QUERY } from "./visual-viewport.ts";
 /**
  * Call during the tap. If a keyboard is up, a stand-in field takes focus now
  * and holds the keyboard. Focus the real field, then call the returned
- * function to remove the stand-in. Does nothing off phones or with no
- * keyboard up.
+ * function to remove the stand-in. Does nothing off phones. With no keyboard
+ * up it does nothing either, unless `open` asks it to raise one: for a tap
+ * that means "type here" on something that isn't a field.
  */
-export function holdKeyboard(doc: Document = document): () => void {
+export function holdKeyboard(doc: Document = document, { open = false } = {}): () => void {
   const win = doc.defaultView;
-  if (!win?.matchMedia?.(MOBILE_EDITOR_QUERY).matches || !isEditable(doc.activeElement as never))
+  if (
+    !win?.matchMedia?.(MOBILE_EDITOR_QUERY).matches ||
+    !(open || isEditable(doc.activeElement as never))
+  )
     return () => {};
   const field = doc.createElement("input");
   field.setAttribute("aria-hidden", "true");

@@ -44,6 +44,15 @@ test("on a phone with a keyboard up, a stand-in field holds it until released", 
   assert.equal(made[0].removed, true);
 });
 
+test("a tap that means type here raises a keyboard on a phone, and only there", () => {
+  const phone = fakeDocument({ phone: true, active: { tagName: "BUTTON" } });
+  holdKeyboard(phone.doc, { open: true });
+  assert.equal(phone.made[0]?.focused, true);
+  const desktop = fakeDocument({ phone: false, active: { tagName: "BUTTON" } });
+  holdKeyboard(desktop.doc, { open: true });
+  assert.equal(desktop.made.length, 0);
+});
+
 test("nothing happens off phones or without a keyboard", () => {
   for (const options of [
     { phone: false, active: editing },
