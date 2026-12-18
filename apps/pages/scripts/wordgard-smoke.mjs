@@ -591,6 +591,23 @@ try {
   const previewPill = a.locator(".math-preview-pill");
   await expect(inlineReveal).toBeVisible();
   await expect(previewPill).toBeVisible();
+  // The pill's Cancel discards the draft and its Done commits, on desktop too.
+  await inlineReveal.getByLabel("LaTeX equation").fill("x^9");
+  await previewPill.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(previewPill).toHaveCount(0);
+  await expect(content(a).locator(".pages-equation annotation").first()).toHaveText("x^2");
+  await expect
+    .poll(() => a.evaluate(() => !!document.activeElement?.closest("wg-content")))
+    .toBe(true);
+  await a.getByRole("button", { name: "Edit equation: x^2", exact: true }).click();
+  await inlineReveal.getByLabel("LaTeX equation").fill("x^4");
+  await previewPill.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(previewPill).toHaveCount(0);
+  await expect(content(a).locator(".pages-equation annotation").first()).toHaveText("x^4");
+  await expect
+    .poll(() => a.evaluate(() => !!document.activeElement?.closest("wg-content")))
+    .toBe(true);
+  await a.getByRole("button", { name: "Edit equation: x^4", exact: true }).click();
   await inlineReveal.getByLabel("LaTeX equation").fill("x^3");
   await expect(previewPill.locator("annotation").first()).toHaveText("x^3");
   await inlineReveal.getByLabel("LaTeX equation").press("Enter");

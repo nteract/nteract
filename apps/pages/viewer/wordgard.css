@@ -1858,6 +1858,38 @@ div.pages-equation .pages-equation-rendered {
   padding-top: 6px;
   border-top: 1px solid var(--border);
 }
+.math-preview-pill-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+/* One hairline: under a hint or error, the foot's line is the separator. */
+.math-preview-pill-foot + .math-preview-pill-actions {
+  padding-top: 0;
+  border-top: 0;
+}
+.math-preview-pill-keys {
+  margin-right: auto;
+  padding-right: 12px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.math-preview-pill-keys kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 11px;
+}
+.math-preview-pill-keys kbd:not(:first-child) {
+  margin-left: 8px;
+}
 
 /* Match prose typography for text runs inside equations (`\text{…}`).
    Chromium's MathML Core defaults `<math>` to serif `math` and ignores
