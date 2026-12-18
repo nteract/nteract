@@ -1998,8 +1998,6 @@ function App() {
             key: "move",
             group: "page",
             label: "Move to…",
-            detail: placementProject?.title || undefined,
-            detailLabel: placementProject?.title ? `in ${placementProject.title}` : undefined,
             icon: FolderInput,
             run: startMove,
           },
@@ -2325,7 +2323,12 @@ function App() {
               loading: pickerLoading,
               currentId: page?.page_id,
               onClose: () => picker.close(),
-              onOpen: open,
+              onOpen: (id, options) => {
+                // A match in another Page's text opens that Page at the
+                // match's heading, as the library's does.
+                if (options?.anchor) headingScroll.request(id, options.anchor);
+                return open(id, options);
+              },
               onCreate: create,
               onCreateNamed: (title) => void createNamed(title),
               search: { call: tool, principal: account?.principal },
@@ -2366,8 +2369,9 @@ function App() {
                     openComments={openComments}
                     onClose={() => picker.close()}
                     onNavigate={() => dispatchFollow({ type: "userScrolled" })}
-                    onComments={() => commentsOpen || toggleComments()}
-                    onShare={() => pageCommands.current?.share()}
+                    // A wide window has Comments and Share in its header.
+                    onComments={phoneHeader ? () => commentsOpen || toggleComments() : undefined}
+                    onShare={phoneHeader ? () => pageCommands.current?.share() : undefined}
                     onMore={phoneHeader ? showMore : undefined}
                   />
                 )),

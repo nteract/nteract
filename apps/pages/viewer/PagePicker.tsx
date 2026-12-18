@@ -159,6 +159,12 @@ export function PagePicker({
         )
         ?.focus({ preventScroll: true });
   }, [sheetState]);
+  // Whether New Page shows its places (below). Focus follows them in.
+  const [placing, setPlacing] = useState(false);
+  useLayoutEffect(() => {
+    if (placing)
+      dialog.current?.querySelector<HTMLElement>(".picker-create-choices button")?.focus();
+  }, [placing]);
   // Before paint: closing returns focus to the opener, and whatever the
   // closing action opens next (GoToPage.tsx) takes focus after that.
   useLayoutEffect(() => {
@@ -173,6 +179,7 @@ export function PagePicker({
       // autofocus. On the sheet that is the close button, which raises no
       // keyboard; the field comes before it in the tab order.
       element.querySelector(".picker-close")?.toggleAttribute("autofocus", phone);
+      setPlacing(false);
       element.showModal();
       if (!phone) element.querySelector("input")?.focus();
     } else if (!open && element.open) {
@@ -201,7 +208,9 @@ export function PagePicker({
   const [activeRow, setActiveRow] = useState(initialGoToActive);
   const rowIds = () =>
     [...(dialog.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
-      .filter((row) => !(row as HTMLButtonElement).disabled)
+      // A disabled row, or one in a group that is inert while its results
+      // are old, is not a row the keys can reach.
+      .filter((row) => !(row as HTMLButtonElement).disabled && !row.closest("[inert]"))
       .map((row) => row.id);
   /** A row of the list: what the field's arrow keys move through. */
   const row = (key: string) =>
@@ -326,35 +335,46 @@ export function PagePicker({
     </nav>
   );
   const quiet = footer ? ("ghost" as const) : undefined;
+  // One New Page. When the open Page is in a Project there is a choice of
+  // where it lands, and the button gives way to the two places.
   const create =
     createProject && onCreateInProject ? (
-      // The current Page is in a Project: New Page can land there or in
-      // Your items.
-      <div className="picker-create-choices" role="group" aria-label="New Page">
+      placing ? (
+        <div className="picker-create-choices" role="group" aria-label="New Page in">
+          <span className="picker-create-label">New Page in</span>
+          <Button
+            type="button"
+            variant={quiet ?? "outline"}
+            className="picker-create"
+            disabled={creating}
+            aria-label={`New Page in ${createProject.title || "Project"}`}
+            onClick={() => onCreateInProject(createProject.project_id)}
+          >
+            <span className="picker-create-where">{createProject.title || "Project"}</span>
+          </Button>
+          <Button
+            type="button"
+            variant={quiet ?? "outline"}
+            className="picker-create"
+            disabled={creating}
+            aria-label="New Page without a project"
+            onClick={onCreate}
+          >
+            <span className="picker-create-where">Without a project</span>
+          </Button>
+        </div>
+      ) : (
         <Button
           type="button"
           variant={quiet}
           className="picker-create"
           disabled={creating}
-          title={`New Page in ${createProject.title || "Project"}`}
-          onClick={() => onCreateInProject(createProject.project_id)}
+          aria-expanded={false}
+          onClick={() => setPlacing(true)}
         >
-          <Plus size={18} aria-hidden="true" />
-          <span className="picker-create-label">New Page</span>{" "}
-          <span className="picker-create-where">{`In ${createProject.title || "Project"}`}</span>
+          <Plus size={18} aria-hidden="true" /> New Page
         </Button>
-        <Button
-          type="button"
-          variant={quiet ?? "outline"}
-          className="picker-create"
-          disabled={creating}
-          onClick={onCreate}
-        >
-          <Plus size={18} aria-hidden="true" />
-          <span className="picker-create-label">New Page</span>{" "}
-          <span className="picker-create-where">In Your items</span>
-        </Button>
-      </div>
+      )
     ) : (
       <Button
         type="button"
@@ -478,6 +498,9 @@ export function PagePicker({
             role="group"
             aria-label="Text in other Pages"
             aria-busy={text?.stale}
+            // Rows that answer older text than the field holds stay in place,
+            // dimmed, and take no click or key until the answer catches up.
+            inert={text?.stale}
             data-go-to-group="text"
           >
             <h3 className="picker-section">
@@ -492,6 +515,7 @@ export function PagePicker({
                   {...row(`text-${result.page_id}`)}
                   href={`${pageLinkPath(result)}${anchorFragment(section.anchor)}`}
                   onClick={(event) => {
+                    if (text?.stale) return event.preventDefault();
                     if (!isPlainNavigation(event)) return;
                     event.preventDefault();
                     onClose();
@@ -524,6 +548,7 @@ export function PagePicker({
             >
               <Plus size={18} aria-hidden="true" />
               <span>{`New Page “${name}”`}</span>
+              <span className="menu-detail">Without a project</span>
             </button>
           </div>
         )}
