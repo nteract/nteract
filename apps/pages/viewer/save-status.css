@@ -10,23 +10,11 @@
 .save-status svg {
   flex-shrink: 0;
 }
+/* Saved draws nothing. On a phone it keeps the footprint of the dot that
+   replaces it, so the header doesn't shift when a save starts. */
 .save-status--saved {
   width: 24px;
   min-height: 24px;
-  color: var(--muted-foreground);
-}
-/* Show the check after Saved holds for 1.5 seconds. Its accessible label
-   and tooltip reflect the host receipt immediately. */
-.save-status--saved svg {
-  animation: save-status-confirmed 1.5s step-end;
-}
-@keyframes save-status-confirmed {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 .save-status--attention {
   color: var(--warning);
@@ -110,5 +98,71 @@
   .save-status--catching-up .save-status-label {
     right: auto;
     left: calc(100% + 2px);
+  }
+}
+/* Desktop: the status belongs with the account, at the end of the header.
+   A connection is this person's, not the Page's, and the middle of the
+   header stays clear. Saved and a quiet save draw nothing and take no room.
+   Work in progress is a dot on the account button's corner, so nothing in
+   the header moves when it comes and goes. A status with words (Offline, Not
+   saved, Catching up) sits in the row before the account, set off from the
+   Page's controls by a hairline. */
+@media (min-width: 600.01px) {
+  .header-actions {
+    position: relative;
+  }
+  .document-meta > .document-status:not(:has(.save-status-label, button)) {
+    margin-left: -0.6rem;
+    gap: 0;
+  }
+  .document-meta > .document-status:has(.save-status-label) {
+    padding-left: 0.6rem;
+    border-left: 1px solid var(--border);
+  }
+  /* A 1px box, as .sr-only is: the live region stays in the accessibility
+     tree, with its label, and takes no room. */
+  .document-meta .save-status--saved,
+  .document-meta .save-status--quiet {
+    position: absolute;
+    width: 1px;
+    min-height: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  /* The account button is the header's last control, 40px square around a
+     28px picture: the dot sits on the picture's top right corner. */
+  .document-meta .save-status--dot:not(.save-status--catching-up) {
+    position: absolute;
+    top: calc(50% - 17px);
+    right: 3px;
+    z-index: 1;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--background);
+    /* The corner stays part of the account button's click target. */
+    pointer-events: none;
+  }
+  .document-meta .save-status--catching-up {
+    width: auto;
+    gap: 0.35rem;
+  }
+  .document-meta .save-status--catching-up .save-status-label {
+    position: static;
+    order: -1;
+    transform: none;
+  }
+}
+/* The account button is 44px square on a narrow window. */
+@media (min-width: 600.01px) and (max-width: 900px) {
+  .document-meta .save-status--dot:not(.save-status--catching-up) {
+    right: 5px;
+  }
+}
+/* The status follows the Page's controls in the document, where desktop shows
+   it. A phone shows its dot at the start of the row. */
+@media (max-width: 600px) {
+  .document-meta > .document-status {
+    order: -1;
   }
 }

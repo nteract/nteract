@@ -2164,23 +2164,6 @@ function App() {
           )}
           {hasDocument(session) && page && editorModule && (
             <div className="document-meta">
-              <div className="document-status">
-                {(session.statusKey !== "saved" || !banners.some(hidesSavedIndicator)) && (
-                  <editorModule.SaveStatus
-                    status={session.status}
-                    statusKey={session.statusKey}
-                    compact={phoneHeader}
-                  />
-                )}
-                {session.statusRetry && (
-                  <button
-                    className="subtle-button"
-                    onClick={() => session.retryConnection({ retryReceipt: true })}
-                  >
-                    Retry
-                  </button>
-                )}
-              </div>
               <div className="document-controls">
                 <editorModule.PageControls
                   phone={phoneHeader}
@@ -2222,6 +2205,23 @@ function App() {
                     {openComments > 0 && <span className="comment-count">{openComments}</span>}
                   </button>
                 </editorModule.PageControls>
+              </div>
+              <div className="document-status">
+                {(session.statusKey !== "saved" || !banners.some(hidesSavedIndicator)) && (
+                  <editorModule.SaveStatus
+                    status={session.status}
+                    statusKey={session.statusKey}
+                    compact={phoneHeader}
+                  />
+                )}
+                {session.statusRetry && (
+                  <button
+                    className="subtle-button"
+                    onClick={() => session.retryConnection({ retryReceipt: true })}
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
             </div>
           )}

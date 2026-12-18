@@ -75,7 +75,7 @@ const DRAWN = {
   "Syncing (syncing)": { kind: "working", ...DOT, pulse: false },
   "Syncing (quiet)": { kind: "quiet" },
   "Syncing (saving)": { kind: "working", ...DOT, pulse: true },
-  "Saved (saved)": { kind: "saved", icon: true, text: false, dot: false, pulse: false },
+  "Saved (saved)": { kind: "saved", icon: false, text: false, dot: false, pulse: false },
   "Saved locally (attention)": {
     kind: "attention",
     icon: true,
@@ -160,7 +160,8 @@ for (const [name, status] of STATUSES) {
     if (saved) {
       // Quiet, with the same accessible meaning.
       assert.equal(element.getAttribute("aria-label"), "All changes saved");
-      assert.equal(element.title, "All changes saved");
+      // Nothing is drawn, so there is nothing to hover for a tooltip.
+      assert.equal(element.getAttribute("title"), null);
       assert.equal(element.querySelector(".sr-only").textContent, "Saved");
       assert.equal(element.querySelector(".save-status-label"), null);
     } else {

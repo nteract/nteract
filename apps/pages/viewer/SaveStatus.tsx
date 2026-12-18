@@ -1,4 +1,4 @@
-import { Check, CircleAlert } from "lucide-react";
+import { CircleAlert } from "lucide-react";
 import "./save-status.css";
 
 export type StatusDisplayKind = "working" | "plain" | "quiet" | "saved" | "attention" | "error";
@@ -41,8 +41,8 @@ function QuietStatus({ compact }: { compact: boolean }) {
 // One dot whose color and motion carry the state, with the label for screen
 // readers and in the tooltip. On phones it draws every status; on desktop,
 // sync in progress. Saving pulses (a still dot with reduced motion), syncing
-// and connecting are a still dot, saved shows nothing, and anything that
-// needs attention or failed takes a warning color.
+// and connecting are a still dot, saved shows nothing on either, and anything
+// that needs attention or failed takes a warning color.
 
 function StatusDot({
   status,
@@ -106,10 +106,12 @@ export function SaveStatus({ status, statusKey, compact = false }: SaveStatusPro
   if (statusKey === "catching-up") return <CatchingUp status={status} />;
   if (compact || IN_PROGRESS.has(statusKey))
     return <StatusDot status={status} statusKey={statusKey} kind={kind} />;
+  // Saved draws nothing, as on phones: the header speaks only when something
+  // needs a look. Its label stays for screen readers.
   // Text stays for what needs a decision: Not saved, Offline and the other
   // attention and failure statuses, and a status this table doesn't know.
   const saved = kind === "saved";
-  const Icon = saved ? Check : kind === "attention" || kind === "error" ? CircleAlert : null;
+  const alert = kind === "attention" || kind === "error";
   return (
     <span
       className={`save-status save-status--${kind}`}
@@ -117,9 +119,8 @@ export function SaveStatus({ status, statusKey, compact = false }: SaveStatusPro
       aria-live="polite"
       aria-atomic="true"
       aria-label={saved ? "All changes saved" : undefined}
-      title={saved ? "All changes saved" : undefined}
     >
-      {Icon && <Icon size={15} aria-hidden="true" />}
+      {alert && <CircleAlert size={15} aria-hidden="true" />}
       <span className={saved ? "sr-only" : "save-status-label"}>{status}</span>
     </span>
   );
