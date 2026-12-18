@@ -116,13 +116,14 @@ test("the comment scope is the selection, else a paragraph with text, else nothi
 
 const names = (view) => [...view.bar.querySelectorAll("button")].map((button) => button.ariaLabel);
 
-test("while typing the bar is Go to, formats, Insert, Undo and Comment", async (t) => {
+test("while typing the bar is Go to, formats, Insert, Undo, Redo and Comment", async (t) => {
   const view = await renderBar(t, { format: { commentScope: "paragraph" } });
   assert.deepEqual(names(view), [
     "Go to",
     "More formatting",
     "Insert",
     "Undo",
+    "Redo",
     "Comment on paragraph",
   ]);
   const comment = view.button("Comment on paragraph");
@@ -211,7 +212,7 @@ const on = (view) =>
     .filter(([, item]) => !item.disabled)
     .map(([name]) => name);
 
-test("the format menu holds every style, mark and list, and shows which apply", async (t) => {
+test("the format menu holds every style and mark in two rows, and shows which apply", async (t) => {
   const ran = [];
   const view = await renderBar(t, {
     format: { style: "h1", strike: true, undo: true, redo: true },
@@ -227,12 +228,8 @@ test("the format menu holds every style, mark and list, and shows which apply", 
     "Strikethrough",
     "Inline code",
     "Text color and highlight",
-    "Bulleted list",
-    "Numbered list",
-    "Task list",
-    "Undo",
-    "Redo",
   ]);
+  assert.equal(view.bar.querySelectorAll("[role='menu'] [role='group']").length, 2);
   const checked = entries(view)
     .filter(([, item]) => item.getAttribute("aria-checked") === "true")
     .map(([name]) => name);
@@ -288,7 +285,14 @@ test("inside a table, Insert offers row and column actions instead of Insert tab
     onRun: (name) => ran.push(name),
   });
   await click(view.button("Insert"));
-  assert.deepEqual(on(view), ["Insert image or dataset", "Insert table", "Link"]);
+  assert.deepEqual(on(view), [
+    "Insert image or dataset",
+    "Insert table",
+    "Link",
+    "Bulleted list",
+    "Numbered list",
+    "Task list",
+  ]);
   await view.rerender({ table: true, link: true });
   assert.deepEqual(on(view), [
     "Insert image or dataset",
@@ -299,6 +303,9 @@ test("inside a table, Insert offers row and column actions instead of Insert tab
     "Delete row",
     "Delete column",
     "Link",
+    "Bulleted list",
+    "Numbered list",
+    "Task list",
   ]);
   await click(entries(view).find(([name]) => name === "Insert row below")[1]);
   assert.deepEqual(ran, ["row-after"]);
@@ -317,8 +324,10 @@ for (const [kind, node] of [
       onRun: (name) => ran.push(name),
     });
     assert.ok(view.button("Go to"), "the text buttons don't show for a node");
+    assert.equal(view.button("Undo").disabled, false);
+    assert.equal(view.button("Redo").disabled, false);
     await click(view.button("More formatting"));
-    assert.deepEqual(on(view), ["Undo", "Redo"]);
+    assert.deepEqual(on(view), []);
     for (const [, item] of entries(view).filter(([, entry]) => entry.disabled)) await click(item);
     // Insert table would replace the selected node.
     await click(view.button("Insert"));
@@ -331,15 +340,68 @@ test("in a code block the marks are disabled; text style, lists and the rest sta
     format: { codeBlock: true, style: "code", undo: true, redo: true, link: true },
   });
   await click(view.button("More formatting"));
+  assert.deepEqual(on(view), ["Text, Paragraph", "H1, Heading 1"]);
+  await click(view.button("Insert"));
   assert.deepEqual(on(view), [
-    "Text, Paragraph",
-    "H1, Heading 1",
+    "Insert image or dataset",
+    "Insert table",
     "Bulleted list",
     "Numbered list",
     "Task list",
-    "Undo",
-    "Redo",
   ]);
+});
+
+test("Redo stays on the bar, off until there is something to redo", async (t) => {
+  const ran = [];
+  const view = await renderBar(t, {
+    format: { undo: true },
+    onRun: (name) => ran.push(name),
+  });
+  assert.equal(view.button("Redo").disabled, true);
+  await view.rerender({ undo: true, redo: true });
+  await click(view.button("Redo"));
+  assert.deepEqual(ran, ["redo"]);
+});
+
+test("with text selected the format menu holds the other marks and the lists", async (t) => {
+  const ran = [];
+  const view = await renderBar(t, {
+    format: { commentScope: "selection", ordered: true },
+    onRun: (name) => ran.push(name),
+  });
+  await click(view.button("More formatting"));
+  assert.equal(view.bar.querySelectorAll("[role='menu'] [role='group']").length, 2);
+  assert.deepEqual(
+    on(view).filter((name) => !/^(Text|H\d|Code),/.test(name)),
+    ["Strikethrough", "Inline code", "Bulleted list", "Numbered list", "Task list"],
+  );
+  const item = (name) => entries(view).find(([label]) => label === name)[1];
+  assert.equal(item("Numbered list").getAttribute("aria-checked"), "true");
+  assert.equal(item("Task list").getAttribute("aria-checked"), "false");
+  await click(item("Bulleted list"));
+  assert.deepEqual(ran, ["bullet"]);
+});
+
+test("the lists are in Insert, and show which one applies", async (t) => {
+  const ran = [];
+  const view = await renderBar(t, {
+    format: { task: true },
+    onRun: (name) => ran.push(name),
+  });
   await click(view.button("Insert"));
-  assert.deepEqual(on(view), ["Insert image or dataset", "Insert table"]);
+  const task = entries(view).find(([name]) => name === "Task list")[1];
+  assert.equal(task.getAttribute("role"), "menuitemcheckbox");
+  assert.equal(task.getAttribute("aria-checked"), "true");
+  const bullet = entries(view).find(([name]) => name === "Bulleted list")[1];
+  assert.equal(bullet.getAttribute("aria-checked"), "false");
+  // A hairline sets the lists off from what Insert adds: the first list only.
+  assert.deepEqual(
+    entries(view)
+      .filter(([, item]) => item.classList.contains("starts-group"))
+      .map(([name]) => name),
+    ["Bulleted list"],
+  );
+  await click(entries(view).find(([name]) => name === "Bulleted list")[1]);
+  assert.deepEqual(ran, ["bullet"]);
+  assert.equal(view.bar.querySelector("[role='menu']"), null, "a pick closes the menu");
 });

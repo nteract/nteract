@@ -306,7 +306,7 @@
 .mobile-bar-menu button:disabled {
   opacity: 0.4;
 }
-/* Every format fits in three rows, so none scrolls out of reach above a
+/* Every format fits in two rows, so none scrolls out of reach above a
    keyboard on a small phone. */
 .mobile-bar-format {
   left: 6px;
@@ -315,6 +315,20 @@
 .mobile-bar-insert {
   right: auto;
   left: 6px;
+}
+/* The lists follow what Insert adds, set off by a hairline. */
+.mobile-bar-insert .starts-group {
+  margin-top: 6px;
+  position: relative;
+}
+.mobile-bar-insert .starts-group::before {
+  content: "";
+  position: absolute;
+  inset: -3.5px 4px auto;
+  border-top: 1px solid var(--border);
+}
+.mobile-bar-insert button.is-active {
+  background: var(--accent);
 }
 /* The Format menu's rows (FormatGrid.tsx), in the phone bar's menu and the
    desktop bar's. */
