@@ -6,6 +6,55 @@
 .sub-pages-line + .sources-line {
   margin-bottom: 0.25rem;
 }
+/* A Page's facts under its title (PageWorkspace.tsx): its sources, then the
+   line that names the Pages it holds, side by side while they fit. */
+.page-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.5rem;
+  margin: 0 0 0.25rem;
+}
+.page-facts:empty {
+  display: none;
+}
+.page-facts:has(> .sources-line) {
+  margin-bottom: 1.25rem;
+}
+.page-facts > .sources-line {
+  min-width: 0;
+  margin: 0;
+}
+.document article:has(> .page-facts > .sources-line) {
+  container-type: inline-size;
+  container-name: page-sources;
+}
+.document-title:has(+ .page-facts:not(:empty)) {
+  margin-bottom: 0;
+}
+.document-title:has(+ .page-facts > .sub-pages-line:first-child) {
+  padding-bottom: 0;
+}
+/* The Pages line reads as a fact, like a source's name: muted until hovered. */
+.page-pages .sub-pages-trigger {
+  color: var(--muted-foreground);
+  font-weight: 450;
+}
+.page-pages .sub-pages-trigger:hover,
+.page-pages .sub-pages-trigger[aria-expanded="true"] {
+  color: var(--foreground);
+}
+.page-pages .sub-pages-trigger[aria-expanded="true"] .sub-pages-chevron {
+  transform: rotate(90deg);
+}
+/* The list opens under the whole row, so it stays inside the article
+   wherever the Pages line sits in it. */
+.page-facts {
+  position: relative;
+}
+.page-facts > .page-pages {
+  position: static;
+}
 .sub-pages-line {
   position: relative;
   display: flex;

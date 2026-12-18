@@ -1758,7 +1758,7 @@ const cleanUp = (t) =>
     history.replaceState(null, "", "/");
   });
 
-test("subpage navigation stays between the title and a single sources row after updates", async (t) => {
+test("a Page's sources and the Pages it holds share one row under the title after updates", async (t) => {
   cleanUp(t);
   globalThis.__editor = {
     ...editorSurface,
@@ -1773,8 +1773,14 @@ test("subpage navigation stays between the title and a single sources row after 
   assert.ok(menu);
   await act(() => session.rename("Roadmap v2"));
   assert.equal(document.querySelectorAll('article [aria-label="Sources"]').length, 1);
-  assert.ok(menu.previousElementSibling.matches(".document-title"));
-  assert.equal(menu.nextElementSibling.getAttribute("aria-label"), "Sources");
+  const facts = menu.parentElement;
+  assert.equal(facts.className, "page-facts");
+  assert.ok(facts.previousElementSibling.matches(".document-title"));
+  // Sources first, then the Pages line.
+  assert.deepEqual(
+    [...facts.children].map((element) => element.getAttribute("aria-label")),
+    ["Sources", "Sub-pages"],
+  );
 });
 
 test("Project and legacy links open the existing document editor and tree", async (t) => {

@@ -1862,12 +1862,13 @@ test("sub-pages render nothing on leaf pages", async () => {
   }
 });
 
-test("sub-pages show quick links under the title, filter in the popover, and trigger New sub-page", async () => {
+test("the Pages line names the Page, lists its Pages in place, and triggers New sub-page", async () => {
   const opened = [];
   let created = 0;
   const { host, unmount } = await mount(
     createElement(SubPages, {
       pageId: id(1),
+      title: "Roadmap",
       principal: "reader",
       onOpen(pageId) {
         opened.push(pageId);
@@ -1893,17 +1894,21 @@ test("sub-pages show quick links under the title, filter in the popover, and tri
   );
   try {
     await settle();
-    const trigger = button(host, "6 sub-pages");
+    const trigger = button(host, "6 Pages in Roadmap");
     assert.ok(trigger);
-    assert.equal(host.querySelectorAll(".sub-pages-chip").length, 2);
-    assert.ok(button(host, "+4 more"));
+    // The line is the count and the Page's name: no Page's own link sits on it.
+    assert.equal(host.querySelectorAll("a").length, 0);
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
     await click(trigger);
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
     assert.equal(host.querySelectorAll(".sub-pages-item").length, 6);
     await click(button(host, "New sub-page"));
     assert.equal(created, 1);
     assert.equal(host.querySelector(".sub-pages-popover"), null);
-    await click(host.querySelector(".sub-pages-chip"));
+    await click(trigger);
+    await click(host.querySelector(".sub-pages-item"));
     assert.deepEqual(opened, [id(2)]);
+    assert.equal(host.querySelector(".sub-pages-popover"), null);
   } finally {
     await unmount();
   }
@@ -1933,7 +1938,7 @@ test("sub-pages check account on each batch and do not render another account's 
   try {
     await settle();
     assert.ok(calls >= 1);
-    await click(button(host, "Sub-pages"));
+    await click(button(host, "Pages in Untitled"));
     assert.doesNotMatch(host.textContent, /No sub-pages/);
     await click(button(host, "Load more sub-pages"));
     await settle();
@@ -1964,7 +1969,7 @@ test("sub-pages that were already listed stay readable while the next batch is o
   );
   try {
     await settle();
-    await click(button(host, "1+ sub-pages"));
+    await click(button(host, "1+ Pages in Untitled"));
     await click(button(host, "Load more sub-pages"));
     await settle();
     assert.ok(host.querySelector('[role="alert"]'));
@@ -1997,7 +2002,7 @@ test("sub-pages stay readable with Try again when Load more fails with a 500 or 
     );
     try {
       await settle();
-      await click(button(host, "1+ sub-pages"));
+      await click(button(host, "1+ Pages in Untitled"));
       await click(button(host, "Load more sub-pages"));
       await settle();
       assert.equal(host.querySelector('[role="alert"]').textContent, error.message);

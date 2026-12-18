@@ -486,6 +486,8 @@ try {
   await owner.goto(`${origin}/p/${roadmap.page_id}`);
   const subPages = owner.getByRole("navigation", { name: "Sub-pages", exact: true });
   await expect(subPages).toBeVisible({ timeout: 30000 });
+  // The line names the Page and the Pages in it, and lists them in place.
+  await subPages.getByRole("button", { name: /^\d+ Pages? in / }).click();
   await subPages.getByRole("link", { name: "Q4 plan" }).click();
   await expect(owner).toHaveURL(pageAddress(origin, plan.page_id));
   await owner.goto(`${origin}/p/${topPage.page_id}`);

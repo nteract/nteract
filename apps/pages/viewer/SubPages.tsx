@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useId, useRef, useState } from "react";
-import { ChevronDown, FileText, Files, Plus, Search } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronRight, FileText, Files, Plus, Search } from "lucide-react";
 import { ListingFooter, useConnected } from "./IndexViews.tsx";
 import { Listing, listingView, PAGES_PER_REQUEST } from "./listing.ts";
 import { useStore } from "./store.ts";
@@ -7,14 +7,15 @@ import { isPlainNavigation, pageLinkPath, pageTitleSlug } from "../shared/routes
 import type { PageOpenHandler, ProjectPageRow, ProjectToolCaller } from "./ProjectView.tsx";
 
 const accountChanged = "Your account changed. Checking your sign-in…";
-const QUICK_SUBPAGE_LIMIT = 2;
 
 /**
- * Quiet under-title disclosure line for an open Page's authorized sub-pages.
- * Renders nothing on leaf Pages (zero sub-pages and no remaining pages to load).
+ * The line under an open Page's title that names the Pages it holds, such as
+ * "2 Pages in Design Doc", beside the Page's sources (PageWorkspace.tsx). It
+ * opens their list where it stands. Renders nothing on a Page that holds none.
  */
 export function SubPages({
   pageId,
+  title,
   principal,
   call,
   onOpen,
@@ -23,6 +24,8 @@ export function SubPages({
   creating = false,
 }: {
   pageId: string;
+  /** The open Page's title, which the line names. */
+  title?: string | null;
   principal: string;
   call: ProjectToolCaller;
   onOpen: PageOpenHandler;
@@ -93,19 +96,16 @@ export function SubPages({
     return null;
   }
 
-  const countLabel =
-    items.length === 0
-      ? "Sub-pages"
-      : `${items.length}${view.canLoadMore ? "+" : ""} ${items.length === 1 && !view.canLoadMore ? "sub-page" : "sub-pages"}`;
-  const quickItems = items.slice(0, QUICK_SUBPAGE_LIMIT);
-  const overflowCount = items.length - quickItems.length;
+  const count = `${items.length}${view.canLoadMore ? "+" : ""}`;
+  const noun = items.length === 1 && !view.canLoadMore ? "Page" : "Pages";
+  const countLabel = `${items.length === 0 ? "" : `${count} `}${noun} in ${title || "Untitled"}`;
   const trimmed = query.trim().toLowerCase();
   const filtered = trimmed
     ? items.filter((page) => (page.title || "Untitled").toLowerCase().includes(trimmed))
     : items;
 
   return (
-    <nav className="sub-pages-line" aria-label="Sub-pages" ref={containerRef}>
+    <nav className="sub-pages-line page-pages" aria-label="Sub-pages" ref={containerRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -116,45 +116,8 @@ export function SubPages({
       >
         <Files size={13} aria-hidden="true" />
         <span>{countLabel}</span>
-        <ChevronDown size={13} className="sub-pages-chevron" aria-hidden="true" />
+        <ChevronRight size={13} className="sub-pages-chevron" aria-hidden="true" />
       </button>
-      {quickItems.length > 0 && (
-        <span className="sub-pages-quick">
-          {quickItems.map((page, index) => (
-            <Fragment key={page.page_id}>
-              {index > 0 && (
-                <span className="sub-pages-sep" aria-hidden="true">
-                  ·
-                </span>
-              )}
-              <a
-                className="sub-pages-chip"
-                href={pageLinkPath(page)}
-                onClick={(event) => {
-                  if (!isPlainNavigation(event)) return;
-                  event.preventDefault();
-                  setOpen(false);
-                  void onOpen(page.page_id, { slug: pageTitleSlug(page.title) });
-                }}
-              >
-                {page.title || "Untitled"}
-              </a>
-            </Fragment>
-          ))}
-          {(overflowCount > 0 || view.canLoadMore) && (
-            <>
-              <span className="sub-pages-sep" aria-hidden="true">
-                ·
-              </span>
-              <button type="button" className="sub-pages-more" onClick={() => setOpen(true)}>
-                {overflowCount > 0
-                  ? `+${overflowCount}${view.canLoadMore ? "+" : ""} more`
-                  : "More…"}
-              </button>
-            </>
-          )}
-        </span>
-      )}
       {open && (
         <div id={popoverId} className="sub-pages-popover" role="region" aria-label="Sub-pages list">
           {items.length > 5 && (

@@ -401,7 +401,10 @@ try {
     // subscribes; no table/chart is needed to trigger the lookup.
     await expect(line).toContainText("Usage", { timeout: 75000 });
     await expect(title).toHaveCSS("margin-bottom", "0px");
-    await expect(line).toHaveCSS("margin-bottom", "20px");
+    // The row the line shares with the Pages a Page holds carries the space
+    // before the body.
+    await expect(line.locator("xpath=..")).toHaveClass("page-facts");
+    await expect(line.locator("xpath=..")).toHaveCSS("margin-bottom", "20px");
     await expect(line).toContainText("added just now");
     await expect(line.locator("svg")).toHaveCount(1);
     const firstTime = await line.locator("time").getAttribute("datetime");
