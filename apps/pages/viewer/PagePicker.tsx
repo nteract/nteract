@@ -659,11 +659,17 @@ export function PagePicker({
         )}
         {(!goTo || matches.length > 0) && (
           <nav
-            className="picker-list"
+            className={goTo ? "picker-list go-to-pages" : "picker-list"}
             role={goTo ? "group" : undefined}
             aria-label="Pages"
             aria-busy={loading}
           >
+            {/* Says where the open Page's own rows end and every Page begins. */}
+            {goTo && (
+              <h3 className="picker-section" role="presentation">
+                Pages
+              </h3>
+            )}
             {matches.map(pageLink)}
             {!goTo && pagesStatus}
           </nav>

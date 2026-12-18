@@ -118,6 +118,31 @@
 .go-to-headings :is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) {
   padding-left: 2.4rem;
 }
+/* A rule between the open Page's own rows (its Project, its outline) and
+   the list of every Page, as the Projects group has. */
+.go-to-page:not(:empty) + .go-to-pages {
+  margin-top: 0.25rem;
+  border-top: 1px solid var(--border);
+}
+/* The reader's section and who is under each heading, as the Page's own
+   outline marks them (page-outline.css). */
+.go-to-headings [aria-current="location"] {
+  position: relative;
+  font-weight: 600;
+}
+.go-to-headings [aria-current="location"]::before {
+  content: "";
+  position: absolute;
+  left: 0.35rem;
+  top: 0.5rem;
+  bottom: 0.5rem;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--foreground);
+}
+.go-to-headings .page-outline-pips {
+  margin-left: auto;
+}
 /* Go to over an open Page off a phone: a panel anchored under the header, so
    it doesn't jump as results change its height. Its footer holds the ways
    out of this Page and stays in view while the lists scroll. */
