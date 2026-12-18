@@ -28,7 +28,13 @@ const NONE: GoToActive = Object.freeze({ active: null });
 export const initialGoToActive = (): GoToActive => NONE;
 
 const at = (state: GoToActive, id: string | null | undefined): GoToActive =>
-  id == null ? (state.active === null ? state : NONE) : state.active === id ? state : { active: id };
+  id == null
+    ? state.active === null
+      ? state
+      : NONE
+    : state.active === id
+      ? state
+      : { active: id };
 
 /** The next state. Pure: returns `state` itself when the event changes nothing. */
 export function goToActiveTransition(
