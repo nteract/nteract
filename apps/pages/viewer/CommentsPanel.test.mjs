@@ -795,7 +795,7 @@ test("the table excerpt keeps row labels, highlighted empty cells and live heade
   page.innerHTML = `<section class="page-block" data-block-id="block"><table>
     <tr><th>Task</th><th>Owner</th><th>Status</th></tr>
     <tr><td>Omitted</td><td>Mo</td><td>Ready</td></tr>
-    <tr><td>Search</td><td id="live" class="comment-passage wg-selected-cell" data-comment-thread="first" contenteditable="true"><b>Jo</b></td><td class="comment-passage" data-comment-thread="first"></td></tr>
+    <tr><td>Search</td><td id="live" class="comment-passage wg-selected-cell" data-comment-thread="first" contenteditable="true"><b class="peer-selection">Jo</b></td><td class="comment-passage" data-comment-thread="first"></td></tr>
   </table></section>`;
   t.after(() => page.remove());
   const item = thread("first");
@@ -810,7 +810,9 @@ test("the table excerpt keeps row labels, highlighted empty cells and live heade
   assert.deepEqual(values(".copy-passage-active"), ["Jo", ""]);
   assert.deepEqual(values(".copy-passage-active b"), ["Jo"]);
   assert.equal(
-    snippet.querySelector("[id], [contenteditable], [data-comment-thread], .wg-selected-cell"),
+    snippet.querySelector(
+      "[id], [contenteditable], [data-comment-thread], .wg-selected-cell, .peer-selection",
+    ),
     null,
   );
   assert.ok(snippet.hasAttribute("inert"));

@@ -100,6 +100,14 @@ function prepareCopy(copy: Element, threadId: string): Element {
     element.removeAttribute("contenteditable");
     element.removeAttribute("tabindex");
     element.removeAttribute("aria-describedby");
+    // A collaborator's selection can cross the comment. Keep their text
+    // without carrying the transient highlight into the read-only copy.
+    element.classList.remove(
+      "peer-selection",
+      "agent-selection",
+      "agent-progress-passage",
+      "remote-edit",
+    );
     if (element.matches?.("input, textarea, select, button")) element.setAttribute("disabled", "");
   }
   // Copies get their own passage classes and attribute, so nothing that
