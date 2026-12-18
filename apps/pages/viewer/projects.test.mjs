@@ -213,10 +213,13 @@ test("the Project eyebrow identifies the Project without rendering a clickable l
   assert.doesNotMatch(html, /<a\b/);
 });
 
-test("the picker offers New Page in the current Project and in Your items", () => {
+test("the picker has one New Page, with or without a Project to add to", () => {
   const props = { open: false, pages: [], onClose() {}, onOpen() {}, onCreate() {} };
+  const count = (html) => html.match(/New Page/g)?.length ?? 0;
   const plain = renderToStaticMarkup(createElement(PagePicker, props));
-  assert.doesNotMatch(plain, /In Your items/);
+  assert.equal(count(plain), 1);
+  // The places are asked for when New Page is pressed (PagePicker.test.mjs),
+  // so the resting markup names neither.
   const split = renderToStaticMarkup(
     createElement(PagePicker, {
       ...props,
@@ -224,8 +227,8 @@ test("the picker offers New Page in the current Project and in Your items", () =
       onCreateInProject() {},
     }),
   );
-  assert.match(split, /In Launch/);
-  assert.match(split, /In Your items/);
+  assert.equal(count(split), 1);
+  assert.doesNotMatch(split, /Launch|Without a project/);
 });
 
 test("a Page's location is asked for again as its session registers and connects", async () => {
