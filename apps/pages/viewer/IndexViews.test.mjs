@@ -1914,6 +1914,44 @@ test("the Pages line names the Page, lists its Pages in place, and triggers New 
   }
 });
 
+test("a Page that holds one Page says so in the singular, and Escape closes its list", async () => {
+  const { host, unmount } = await mount(
+    createElement(SubPages, {
+      pageId: id(1),
+      title: "A very long title that the line has to cut",
+      principal: "reader",
+      onOpen() {},
+      onOtherAccount() {},
+      async call() {
+        return { principal: "reader", pages: [{ page_id: id(2), title: "Alpha" }] };
+      },
+    }),
+  );
+  try {
+    await settle();
+    const trigger = button(host, "1 Page in A very long title that the line has to cut");
+    assert.ok(trigger);
+    // The title is its own part, so the stylesheet can cut it and keep the count.
+    assert.equal(
+      trigger.querySelector(".sub-pages-title").textContent,
+      "A very long title that the line has to cut",
+    );
+    await click(trigger);
+    assert.ok(host.querySelector(".sub-pages-popover"));
+    host.querySelector(".sub-pages-item").focus();
+    await act(() =>
+      document.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      ),
+    );
+    assert.equal(host.querySelector(".sub-pages-popover"), null);
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(document.activeElement, trigger);
+  } finally {
+    await unmount();
+  }
+});
+
 test("sub-pages check account on each batch and do not render another account's pages", async () => {
   let calls = 0,
     mismatches = 0;

@@ -7,8 +7,11 @@
   margin-bottom: 0.25rem;
 }
 /* A Page's facts under its title (PageWorkspace.tsx): its sources, then the
-   line that names the Pages it holds, side by side while they fit. */
+   line that names the Pages it holds, side by side while they fit. The list
+   opens under the whole row (the Pages line is not its anchor), so it stays
+   inside the article wherever the line sits in the row. */
 .page-facts {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -47,10 +50,23 @@
 .page-pages .sub-pages-trigger[aria-expanded="true"] .sub-pages-chevron {
   transform: rotate(90deg);
 }
-/* The list opens under the whole row, so it stays inside the article
-   wherever the Pages line sits in it. */
-.page-facts {
-  position: relative;
+/* A long title is cut like a source's name (.sources-line-name). */
+.page-pages,
+.page-pages .sub-pages-trigger {
+  min-width: 0;
+  max-width: 100%;
+}
+.page-pages .sub-pages-trigger > span {
+  display: flex;
+  min-width: 0;
+  gap: 0.25em;
+  white-space: nowrap;
+}
+.sub-pages-title {
+  min-width: 0;
+  max-width: 26ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .page-facts > .page-pages {
   position: static;

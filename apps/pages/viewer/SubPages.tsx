@@ -98,7 +98,8 @@ export function SubPages({
 
   const count = `${items.length}${view.canLoadMore ? "+" : ""}`;
   const noun = items.length === 1 && !view.canLoadMore ? "Page" : "Pages";
-  const countLabel = `${items.length === 0 ? "" : `${count} `}${noun} in ${title || "Untitled"}`;
+  // "2 Pages in", then the Page's title, which is cut when it is long.
+  const countLabel = `${items.length === 0 ? "" : `${count} `}${noun} in`;
   const trimmed = query.trim().toLowerCase();
   const filtered = trimmed
     ? items.filter((page) => (page.title || "Untitled").toLowerCase().includes(trimmed))
@@ -115,7 +116,9 @@ export function SubPages({
         onClick={() => setOpen((was) => !was)}
       >
         <Files size={13} aria-hidden="true" />
-        <span>{countLabel}</span>
+        <span>
+          {countLabel} <span className="sub-pages-title">{title || "Untitled"}</span>
+        </span>
         <ChevronRight size={13} className="sub-pages-chevron" aria-hidden="true" />
       </button>
       {open && (
