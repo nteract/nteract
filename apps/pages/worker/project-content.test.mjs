@@ -692,6 +692,201 @@ test("renaming Project content updates list_projects, get_project, D1 space inde
   assert.equal((await w.call("member", "list_projects")).body.projects[0].title, "Editor rename");
 });
 
+test("update_project's title becomes the content document's title, which the header shows", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Launch");
+  writableContent(w, project);
+  const contentTitle = async () =>
+    (await w.call("owner", "read_page", { project_id: project.project_id })).body.title;
+  const update = (fields, nonce = w.key()) =>
+    w.call("owner", "update_project", { project_id: project.project_id, nonce, ...fields });
+
+  const renamed = await update({ title: "Launch v2", expected_revision: 0 }, "rename-1");
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+  assert.equal(renamed.body.warnings, undefined);
+  assert.equal(await contentTitle(), "Launch v2");
+  await w.settle();
+  // The content's own projection of the same title moves nothing.
+  const after = await w.call("owner", "get_project", { project_id: project.project_id });
+  assert.equal(after.body.title, "Launch v2");
+  assert.equal(after.body.revision, 1);
+  assert.equal((await w.receipt("rename-1")).phase, "ready");
+  assert.deepEqual(
+    (await update({ title: "Launch v2", expected_revision: 0 }, "rename-1")).body,
+    renamed.body,
+  );
+
+  // A description alone leaves a title someone gave the content since.
+  const read = (await w.call("owner", "read_page", { project_id: project.project_id })).body;
+  const edited = await w.call("owner", "edit_page", {
+    project_id: project.project_id,
+    revision: read.revision,
+    nonce: w.key(),
+    operations: [{ op: "set_title", title: "Typed in the header" }],
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  await w.settle();
+  const described = await update({ description: "Spring", expected_revision: 1 });
+  assert.equal(described.status, 200, JSON.stringify(described.body));
+  assert.equal(described.body.title, "Typed in the header");
+  assert.equal(await contentTitle(), "Typed in the header");
+});
+
+test("an update_project interrupted before its content retitle resumes there on retry", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Launch");
+  writableContent(w, project);
+  const args = {
+    project_id: project.project_id,
+    title: "Launch v2",
+    expected_revision: 0,
+    nonce: "rename-interrupted",
+  };
+  const contentTitle = async () =>
+    (await w.call("owner", "read_page", { project_id: project.project_id })).body.title;
+  // The content document fails once, after the Project took the rename.
+  const pages = w.env.PAGES.getByName;
+  let failures = 1;
+  w.env.PAGES.getByName = (id) => {
+    const stub = pages(id);
+    return {
+      fetch: async (request) =>
+        failures-- > 0
+          ? Response.json({ error: "Injected outage" }, { status: 503 })
+          : stub.fetch(request),
+    };
+  };
+  const first = await w.call("owner", "update_project", args);
+  assert.equal(first.status, 503, JSON.stringify(first.body));
+  const pending = await w.receipt("rename-interrupted");
+  assert.equal(pending.pending, true);
+  assert.equal(pending.phase, "space_updated");
+  assert.equal(await contentTitle(), "Launch");
+
+  const retry = await w.call("owner", "update_project", args);
+  assert.equal(retry.status, 200, JSON.stringify(retry.body));
+  assert.equal(retry.body.title, "Launch v2");
+  assert.equal(retry.body.revision, 1, "the Project took the rename once");
+  assert.equal(await contentTitle(), "Launch v2");
+  assert.equal((await w.receipt("rename-interrupted")).phase, "ready");
+  await w.settle();
+  assert.equal(
+    (await w.call("owner", "get_project", { project_id: project.project_id })).body.title,
+    "Launch v2",
+  );
+});
+
+test("a resumed update_project leaves the content title to a newer rename", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Launch");
+  writableContent(w, project);
+  const args = {
+    project_id: project.project_id,
+    title: "Older rename",
+    expected_revision: 0,
+    nonce: "rename-older",
+  };
+  const pages = w.env.PAGES.getByName;
+  let failures = 1;
+  w.env.PAGES.getByName = (id) => {
+    const stub = pages(id);
+    return {
+      fetch: async (request) =>
+        failures-- > 0
+          ? Response.json({ error: "Injected outage" }, { status: 503 })
+          : stub.fetch(request),
+    };
+  };
+  assert.equal((await w.call("owner", "update_project", args)).status, 503);
+  const newer = await w.call("owner", "update_project", {
+    project_id: project.project_id,
+    title: "Newer rename",
+    expected_revision: 1,
+    nonce: w.key(),
+  });
+  assert.equal(newer.status, 200, JSON.stringify(newer.body));
+  const retry = await w.call("owner", "update_project", args);
+  assert.equal(retry.status, 200, JSON.stringify(retry.body));
+  assert.equal(retry.body.title, "Older rename", "the receipt is the update as it applied");
+  const read = await w.call("owner", "read_page", { project_id: project.project_id });
+  assert.equal(read.body.title, "Newer rename");
+  assert.equal(
+    (await w.call("owner", "get_project", { project_id: project.project_id })).body.title,
+    "Newer rename",
+  );
+});
+
+test("a resumed update_project leaves a content title someone typed since", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Launch");
+  writableContent(w, project);
+  const args = {
+    project_id: project.project_id,
+    title: "Agent rename",
+    expected_revision: 0,
+    nonce: "rename-raced",
+  };
+  const pages = w.env.PAGES.getByName;
+  let failures = 1;
+  w.env.PAGES.getByName = (id) => {
+    const stub = pages(id);
+    return {
+      fetch: async (request) =>
+        failures-- > 0
+          ? Response.json({ error: "Injected outage" }, { status: 503 })
+          : stub.fetch(request),
+    };
+  };
+  assert.equal((await w.call("owner", "update_project", args)).status, 503);
+  const read = (await w.call("owner", "read_page", { project_id: project.project_id })).body;
+  const typed = await w.call("owner", "edit_page", {
+    project_id: project.project_id,
+    revision: read.revision,
+    nonce: w.key(),
+    operations: [{ op: "set_title", title: "Typed in the header" }],
+  });
+  assert.equal(typed.status, 200, JSON.stringify(typed.body));
+  await w.settle();
+  assert.equal((await w.call("owner", "update_project", args)).status, 200);
+  await w.settle();
+  const after = await w.call("owner", "read_page", { project_id: project.project_id });
+  assert.equal(after.body.title, "Typed in the header");
+  assert.equal(
+    (await w.call("owner", "get_project", { project_id: project.project_id })).body.title,
+    "Typed in the header",
+  );
+});
+
+test("a rename whose content refuses the edit still renames the Project and says so", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Launch");
+  writableContent(w, project);
+  const pages = w.env.PAGES.getByName;
+  w.env.PAGES.getByName = (id) => {
+    const stub = pages(id);
+    return {
+      fetch: async (request) => {
+        const body = await request.clone().json();
+        return body.operation === "edit_page"
+          ? Response.json({ error: "Refused", code: "page_trashed" }, { status: 409 })
+          : stub.fetch(request);
+      },
+    };
+  };
+  const renamed = await w.call("owner", "update_project", {
+    project_id: project.project_id,
+    title: "Launch v2",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+  assert.equal(renamed.body.title, "Launch v2");
+  assert.deepEqual(
+    renamed.body.warnings.map(({ code, reason }) => [code, reason]),
+    [["project_header_title_unchanged", "page_trashed"]],
+  );
+});
+
 test("stale content title projection and ACL fan-out do not overwrite a newer update_project title", async (t) => {
   const w = await world(t);
   const project = await w.createProject("Launch");

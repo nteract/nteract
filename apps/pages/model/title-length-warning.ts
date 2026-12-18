@@ -30,8 +30,8 @@ function nameBeforeSubtitle(title: string): string | undefined {
   return name;
 }
 
-// How to shorten each title. A set_title on a Project's content renames the
-// Project too; manage_project's update renames the Project alone.
+// How to shorten each title. A Project's title and its content document's
+// title follow each other, so either tool renames a Project.
 const ACTIONS = {
   page: "The title was saved. The Page header cuts long titles off. Unless the user chose this wording, consider set_title with a shorter name and put the rest in the opening paragraph.",
   project:

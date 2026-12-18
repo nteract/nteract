@@ -400,7 +400,7 @@ test("search_pages is listed and callable by default, and neither where search i
 test("Project tools describe document_id and project_id content addressing, never a home", () => {
   const descriptor = (name) => tools.find((tool) => tool.name === name);
   assert.match(descriptor("manage_project").description, /Create a Project.*update/i);
-  assert.match(descriptor("manage_project").description, /doesn't edit content/);
+  assert.match(descriptor("manage_project").description, /body unchanged/);
   assert.match(
     descriptor("list_projects").description,
     /document_id[\s\S]*read_page with project_id/,
