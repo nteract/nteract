@@ -5,6 +5,7 @@ import {
   loadParentChoices,
   moveArguments,
   moveDestinations,
+  moveOriginPlace,
   movePage,
   parentChoices,
 } from "./container-actions.ts";
@@ -160,4 +161,32 @@ test("loadParentChoices lists a Project's Pages, or the Pages outside any Projec
   assert.deepEqual(await loadParentChoices(call, null, "x"), [
     { page_id: "loose", title: "Loose", depth: 0 },
   ]);
+});
+
+test("the Move dialog says where the Page is now", () => {
+  const destinations = moveDestinations([{ project_id: "prj_a", title: "Field Notes" }]);
+  const parents = [{ page_id: "p1", title: "Survey" }];
+  assert.deepEqual(moveOriginPlace({ target: null, parent_id: null }, destinations), {
+    place: "Your items",
+    parent: null,
+  });
+  assert.deepEqual(moveOriginPlace({ target: "prj_a", parent_id: null }, destinations), {
+    place: "Field Notes",
+    parent: null,
+  });
+  // The Project and the Page it sits under are told apart.
+  assert.deepEqual(moveOriginPlace({ target: "prj_a", parent_id: "p1" }, destinations, parents), {
+    place: "Field Notes",
+    parent: "Survey",
+  });
+  // The parent's title is not known until its list loads.
+  assert.deepEqual(moveOriginPlace({ target: "prj_a", parent_id: "p1" }, destinations), {
+    place: "Field Notes",
+    parent: "another Page",
+  });
+  assert.deepEqual(moveOriginPlace(null, destinations), { place: "Your items", parent: null });
+  assert.deepEqual(moveOriginPlace({ target: "prj_x", parent_id: null }, destinations), {
+    place: "This Project",
+    parent: null,
+  });
 });

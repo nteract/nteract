@@ -506,10 +506,14 @@ try {
   // Your items. "In <Project>" lands at the Project's top level and opens it.
   await owner.getByRole("button", { name: /^Go to, / }).click();
   const picker = owner.getByRole("dialog", { name: "Go to" });
-  const pickerCreate = picker.getByRole("group", { name: "New Page" });
-  await expect(pickerCreate.getByRole("button", { name: `New Page In ${title}` })).toBeVisible();
-  await expect(pickerCreate.getByRole("button", { name: "New Page In Your items" })).toBeVisible();
-  // A long Project name truncates; "New Page" itself never wraps.
+  // One New Page; chosen, it asks where the Page lands.
+  await picker.getByRole("button", { name: "New Page", exact: true }).click();
+  const pickerCreate = picker.getByRole("group", { name: "New Page in" });
+  await expect(pickerCreate.getByRole("button", { name: `New Page in ${title}` })).toBeFocused();
+  await expect(
+    pickerCreate.getByRole("button", { name: "New Page without a project" }),
+  ).toBeVisible();
+  // A long Project name truncates; "New Page in" itself never wraps.
   for (const lines of await pickerCreate.locator(".picker-create-label").evaluateAll((labels) =>
     labels.map((label) => {
       const range = document.createRange();
@@ -520,7 +524,7 @@ try {
     assert.equal(lines, 1, "the picker's New Page label wraps");
   await owner.screenshot({ path: `${output}/picker-in-project.png` });
   const beforePicker = await ok("owner", "list_pages", { project_id: project.project_id });
-  await pickerCreate.getByRole("button", { name: `New Page In ${title}` }).click();
+  await pickerCreate.getByRole("button", { name: `New Page in ${title}` }).click();
   await expect(picker).toBeHidden({ timeout: 30000 });
   await expect(owner).not.toHaveURL(pageAddress(origin, topPage.page_id), { timeout: 30000 });
   await expect(owner.getByLabel("Page title")).toBeVisible({ timeout: 30000 });

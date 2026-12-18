@@ -93,16 +93,38 @@ test("Go to on a wide window covers the header's field and ends in a footer", as
   assert.deepEqual(calls, ["close", "trash"]);
 });
 
-test("Go to's footer offers New Page in the Project and in Your items", async (t) => {
-  const { dialog } = await picker(t, {
+test("New Page is one button; in a Project it asks where the Page lands", async (t) => {
+  const { dialog, calls, rerender } = await picker(t, {
     goTo: true,
     createProject: { project_id: "prj_a", title: "Search beta" },
-    onCreateInProject: () => {},
+    onCreateInProject: (id) => calls.push(`create in ${id}`),
   });
-  assert.deepEqual(
-    names(dialog.querySelector('.picker-footer [role="group"][aria-label="New Page"]')),
-    ["New Page In Search beta", "New Page In Your items"],
-  );
+  const footer = dialog.querySelector(".picker-footer");
+  assert.deepEqual(names(footer), ["New Page", "All Pages", "All Projects", "Trash"]);
+  const button = footer.querySelector(".picker-create");
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  await act(() => button.click());
+  assert.deepEqual(calls, [], "nothing is created until a place is chosen");
+  const places = footer.querySelector('[role="group"][aria-label="New Page in"]');
+  assert.deepEqual(names(places), ["New Page in Search beta", "New Page without a project"]);
+  // The places say where, once: "New Page in", then each place.
+  assert.equal(places.textContent, "New Page inSearch betaWithout a project");
+  assert.ok(document.activeElement === places.querySelector("button"), "focus follows");
+  await act(() => places.querySelectorAll("button")[0].click());
+  await act(() => places.querySelectorAll("button")[1].click());
+  assert.deepEqual(calls, ["create in prj_a", "create"]);
+  // Opened again, it is one button again.
+  await rerender({ open: false });
+  await rerender({ open: true });
+  assert.deepEqual(names(dialog.querySelector(".picker-footer")).slice(0, 1), ["New Page"]);
+});
+
+test("without a Project, New Page creates at once", async (t) => {
+  const { dialog, calls } = await picker(t, { goTo: true });
+  const button = dialog.querySelector(".picker-footer .picker-create");
+  assert.equal(button.hasAttribute("aria-expanded"), false);
+  await act(() => button.click());
+  assert.deepEqual(calls, ["create"]);
 });
 
 test("the Pages switcher keeps New Page over the list, with no footer", async (t) => {
