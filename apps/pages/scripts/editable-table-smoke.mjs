@@ -91,7 +91,7 @@ async function commentOnCells(body, count) {
 }
 async function action(page, name) {
   await showFormatting(page);
-  await page.getByRole("button", { name: "Table options", exact: true }).click();
+  await page.getByRole("button", { name: "Insert", exact: true }).click();
   await page.getByRole("menuitem", { name, exact: true }).click();
 }
 async function create(markdown, title) {
@@ -290,7 +290,7 @@ try {
     await expect(cell(page, 2, 1)).toHaveText("Reviewed B");
   }
   await expect(close).toBeVisible();
-  await expect(a.getByRole("button", { name: "Table options" })).toBeVisible();
+  await expect(a.getByRole("button", { name: "Insert", exact: true })).toBeVisible();
   await expect(block).toHaveCSS("position", "fixed");
   await expect(a.locator(".wordgard-caret-layer .peer-caret")).toHaveCount(1);
   await a.screenshot({ path: output + "/table-expanded.png" });
@@ -420,7 +420,7 @@ try {
   await selectCell(a, 1, 0, true);
   await block.hover();
   await maximize.click();
-  await a.getByRole("button", { name: "Table options", exact: true }).click();
+  await a.getByRole("button", { name: "Insert", exact: true }).click();
   await a.getByRole("menuitem", { name: "Insert column right" }).click();
   for (const page of [a, b]) await shape(page, 3, 4);
   await close.click();
@@ -547,13 +547,21 @@ try {
   await a.setViewportSize({ width: 1280, height: 900 });
   await selectCell(a, 1, 0, true);
   await showFormatting(a);
-  await a.getByRole("button", { name: "Table options", exact: true }).click();
-  await expect(a.getByRole("menu", { name: "Table options", exact: true })).toBeVisible();
-  await expect(a.getByRole("menuitem", { name: "Insert row above", exact: true })).toBeFocused();
+  // In a table, Insert holds the row and column actions in place of Insert table.
+  await a.getByRole("button", { name: "Insert", exact: true }).click();
+  const insertMenu = a.getByRole("menu", { name: "Insert", exact: true });
+  await expect(insertMenu).toBeVisible();
+  await expect(insertMenu.getByRole("menuitem").first()).toBeFocused();
+  await expect(insertMenu.getByRole("menuitem", { name: "Insert table", exact: true })).toHaveCount(
+    0,
+  );
+  await a.keyboard.press("ArrowDown");
+  await expect(a.getByRole("menuitem", { name: "Insert row below", exact: true })).toBeFocused();
   await saved(a);
   await a.screenshot({ path: output + "/editable-table-menu.png", fullPage: true });
   await a.keyboard.press("Escape");
-  await expect(a.getByRole("menu", { name: "Table options", exact: true })).toHaveCount(0);
+  await expect(insertMenu).toHaveCount(0);
+  await expect(a.getByRole("button", { name: "Insert", exact: true })).toBeFocused();
   await a.setViewportSize({ width: 390, height: 844 });
   assert.equal(
     await a.evaluate(() => document.documentElement.scrollWidth > innerWidth),
@@ -564,7 +572,7 @@ try {
   await expect(block.locator(".pages-wide-toggle")).toBeHidden();
   await maximize.click();
   await expect(close).toBeVisible();
-  await expect(a.getByRole("button", { name: "Table options" })).toBeVisible();
+  await expect(a.getByRole("button", { name: "Insert", exact: true })).toBeVisible();
   assert.ok(
     await block.evaluate((el) => {
       const rect = el.getBoundingClientRect();
@@ -604,9 +612,7 @@ try {
   await reader.getByRole("button", { name: "Maximize table" }).click();
   await expect(reader.getByRole("button", { name: "Close expanded table" })).toBeVisible();
   await expect(
-    reader
-      .getByRole("button", { name: /^(Table options|Insert table)$/ })
-      .and(reader.locator(":enabled")),
+    reader.getByRole("button", { name: "Insert", exact: true }).and(reader.locator(":enabled")),
   ).toHaveCount(0);
   const before = await call(a, "read_page", { page_id: fixture.page_id });
   await cell(reader, 2, 0).dblclick({ position: { x: 22, y: 18 } });
@@ -703,19 +709,12 @@ try {
   await a.keyboard.press("ControlOrMeta+End");
   await a.keyboard.press("Enter");
   await showFormatting(a);
-  await a.getByRole("button", { name: "Insert table", exact: true }).click();
-  // The dialog focuses Columns on its next frame; type only after that lands.
-  await expect(a.getByLabel("Columns", { exact: true })).toBeFocused();
-  await a.getByLabel("Columns", { exact: true }).fill("");
-  await expect(a.getByLabel("Columns", { exact: true })).toHaveValue("");
-  await a.getByLabel("Columns", { exact: true }).fill("3");
-  await a.keyboard.press("Tab");
-  await expect(a.getByRole("dialog", { name: "Insert table", exact: true })).toBeVisible();
-  await expect(a.getByLabel("Rows", { exact: true })).toBeFocused();
-  await a.getByLabel("Rows", { exact: true }).fill("");
-  await expect(a.getByLabel("Rows", { exact: true })).toHaveValue("");
-  await a.getByLabel("Rows", { exact: true }).fill("2");
-  await a.getByRole("button", { name: "Insert table", exact: true }).last().click();
+  await a.getByRole("button", { name: "Insert", exact: true }).click();
+  await a.getByRole("menuitem", { name: "Insert table", exact: true }).click();
+  // A new table is three by three; the row and column actions resize it.
+  for (const page of [a, b]) await shape(page, 3, 3);
+  await selectCell(a, 2, 0, true);
+  await action(a, "Delete row");
   for (const page of [a, b]) await shape(page, 2, 3);
   await selectCell(a, 0, 0, true);
   await a.keyboard.insertText("First heading");

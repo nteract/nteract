@@ -274,8 +274,9 @@ async function assertStableSelectionToolbar(page) {
       for (const name of [
         "Undo",
         "Redo",
-        "Insert table",
-        "Insert image",
+        "Insert",
+        "Strikethrough",
+        "Inline code",
         "Bulleted list",
         "Numbered list",
         "Task list",
@@ -1091,7 +1092,8 @@ try {
   await a.keyboard.press("Shift+Enter");
   await a.keyboard.type("three");
   await selectText(a, "two");
-  await a.getByRole("combobox", { name: "Text style" }).selectOption("h1");
+  await a.getByRole("button", { name: "Text, text style" }).click();
+  await a.getByRole("menuitemradio", { name: "H1, Heading 1" }).click();
   await expect(content(a).locator("h1")).toHaveText("two");
   // `* ` starts a bulleted list, as `- ` does.
   await selectText(a, "three");
@@ -1418,7 +1420,7 @@ try {
   await a.keyboard.press("Shift+ArrowLeft");
   const codeBar = a.getByRole("toolbar", { name: "Code block actions" });
   await expect(codeBar).toHaveClass(/is-floating/);
-  await expect(codeBar.getByRole("combobox", { name: "Text style" })).toBeVisible();
+  await expect(codeBar.getByRole("button", { name: "Code, text style" })).toBeVisible();
   await expect(codeBar.getByRole("button", { name: "Bold", exact: true })).toHaveCount(0);
   const barBox = await codeBar.boundingBox(),
     codeBox = await pastedCode.boundingBox();

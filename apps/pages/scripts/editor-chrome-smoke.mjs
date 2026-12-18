@@ -258,7 +258,7 @@ try {
   await expect(a.locator("#page-comments")).toBeVisible();
   await a
     .locator("#page-formatting")
-    .getByRole("button", { name: "Insert image" })
+    .getByRole("button", { name: "Insert", exact: true })
     .click({ trial: true });
   await a.getByRole("button", { name: "Close comments", exact: true }).click();
   // A phone-sized window keeps it under the header too.
@@ -406,9 +406,33 @@ try {
   // The block-type menu offers code blocks.
   await caretAt(a, { type: "Paragraph", offset: 2 });
   await a.keyboard.press("Alt+F10");
-  const style = a.locator("#page-formatting select[aria-label='Text style']");
-  await expect(style.locator("option", { hasText: "Code block" })).toHaveCount(1);
-  // Common controls first, insert actions at the far end, Comment last.
+  const style = a.locator("#page-formatting").getByRole("button", { name: "Text, text style" });
+  await style.click();
+  const formatMenu = a.getByRole("menu", { name: "Text style and formatting" });
+  await expect(formatMenu.getByRole("menuitemradio", { name: "Code, Code block" })).toHaveCount(1);
+  // The menu holds the styles, then every mark and list, a row each.
+  assert.deepEqual(
+    await formatMenu.evaluate((menu) =>
+      [...menu.querySelectorAll('[role="group"]')].map((row) =>
+        [...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")),
+      ),
+    ),
+    [
+      ["Text, Paragraph", "H1, Heading 1", "H2, Heading 2", "H3, Heading 3", "Code, Code block"],
+      ["Bold", "Italic", "Strikethrough", "Inline code"],
+      ["Bulleted list", "Numbered list", "Task list"],
+    ],
+  );
+  // Arrows walk the grid; Escape returns to the button.
+  await expect(formatMenu.getByRole("menuitemradio", { name: "Text, Paragraph" })).toBeFocused();
+  await a.keyboard.press("ArrowRight");
+  await expect(formatMenu.getByRole("menuitemradio", { name: "H1, Heading 1" })).toBeFocused();
+  await a.keyboard.press("ArrowDown");
+  await expect(formatMenu.getByRole("menuitemcheckbox", { name: "Italic" })).toBeFocused();
+  await a.keyboard.press("Escape");
+  await expect(formatMenu).toHaveCount(0);
+  await expect(style).toBeFocused();
+  // History, the Format menu, the marks used most, Insert, and Comment last.
   const order = await a
     .locator("#page-formatting .rich-toolbar.is-pinned")
     .evaluate((bar) =>
@@ -421,18 +445,12 @@ try {
     [
       "Undo",
       "Redo",
-      "Text style",
+      "Text, text style",
       "Bold",
       "Italic",
-      "Strikethrough",
       "Link",
-      "Inline code",
       "Text color and highlight",
-      "Bulleted list",
-      "Numbered list",
-      "Task list",
-      "Insert table",
-      "Insert image",
+      "Insert",
       "Comment on selection",
     ],
     JSON.stringify(order),

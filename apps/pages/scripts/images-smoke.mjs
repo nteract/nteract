@@ -333,10 +333,11 @@ try {
     { times: 1 },
   );
   await atEnd(owner);
-  // A collapsed caret hides contextual formatting; open the dock for Insert image.
+  // A collapsed caret hides contextual formatting; open the bar for Insert.
   await owner.keyboard.press("Alt+F10");
   const chooser = owner.waitForEvent("filechooser");
-  await owner.getByRole("button", { name: "Insert image", exact: true }).click();
+  await owner.getByRole("button", { name: "Insert", exact: true }).click();
+  await owner.getByRole("menuitem", { name: "Insert image or dataset", exact: true }).click();
   await (
     await chooser
   ).setFiles({ name: "shared-screenshot.png", mimeType: "image/png", buffer: fixture });
@@ -419,7 +420,7 @@ try {
     `selecting the image changed its paragraph's height: ${blockHeights.join(", ")}`,
   );
   await expect(owner.getByRole("button", { name: "Bold", exact: true })).toHaveCount(0);
-  await expect(owner.getByRole("combobox", { name: "Text style" })).toHaveCount(0);
+  await expect(owner.getByRole("button", { name: /text style$/ })).toHaveCount(0);
   // Mark and heading keys on a selected image leave the document alone.
   {
     const markdown = async () =>
@@ -677,8 +678,8 @@ try {
   );
   await viewer.reload();
   await expectImages(viewer, 3);
-  // Readers get no formatting dock, so no Insert image control at all.
-  await expect(viewer.getByRole("button", { name: "Insert image", exact: true })).toHaveCount(0);
+  // Readers get no formatting bar, so no Insert menu at all.
+  await expect(viewer.getByRole("button", { name: "Insert", exact: true })).toHaveCount(0);
   let readonlyUploads = 0;
   viewer.on("request", (request) => {
     if (request.url() === origin + uploadPath && request.method() === "POST") readonlyUploads++;
@@ -893,7 +894,7 @@ try {
     await owner.waitForTimeout(300);
     await expect(owner.locator(".rich-toolbar:not([hidden])")).toHaveCount(0);
     await expect(owner.getByRole("button", { name: "Bold", exact: true })).toBeHidden();
-    await expect(owner.getByRole("combobox", { name: "Text style" })).toBeHidden();
+    await expect(owner.getByRole("button", { name: /text style$/ })).toBeHidden();
     await owner.keyboard.press("ControlOrMeta+k");
     await owner.waitForTimeout(300);
     await expect(owner.getByRole("dialog")).toHaveCount(0);

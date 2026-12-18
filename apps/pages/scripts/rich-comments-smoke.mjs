@@ -381,9 +381,8 @@ try {
   await expect(page.locator("#page-comments.comments-sheet")).toBeVisible();
   const touchTarget = await bold.boundingBox();
   assert.ok(touchTarget.width >= 40 && touchTarget.height >= 40);
-  await expect(thread.getByRole("button", { name: /^(Insert table|Table options)$/ })).toHaveCount(
-    0,
-  );
+  // A comment takes no table: its composer has no Insert menu.
+  await expect(thread.getByRole("button", { name: /^Insert( table)?$/ })).toHaveCount(0);
   assert.equal(
     await editor.evaluate((el) => el.parentElement.scrollLeft),
     0,
