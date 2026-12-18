@@ -1230,7 +1230,11 @@ const editorSurface = {
       "div",
       { className: "fake-page-actions" },
       actions.map((action) =>
-        createElement("button", { key: action.key, onClick: action.run }, action.label),
+        createElement(
+          "button",
+          { key: action.key, "data-group": action.group, onClick: action.run },
+          action.label,
+        ),
       ),
     ),
 };
@@ -2502,6 +2506,40 @@ test("a tool call refused as signed out forgets the rows, checks the session and
   gate.release();
   await settle();
   assert.deepEqual(rows(), ["Roadmap"]);
+});
+
+test("the page menu puts each action in its section and has no Save recovery copy", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  const session = Object.assign(fakeSession(ROADMAP, "one", "Roadmap"), {
+    canWrite: true,
+    // A refused sync is when the notice offers Save recovery copy. The menu
+    // still has no such entry.
+    refusalEvidence: { code: "schema_refused", correlated: true },
+    recoveryCapture: { state: { name: "idle" } },
+  });
+  globalThis.__openPage = async () => session;
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  await boot(signedIn, {
+    ...catalog,
+    read_page: ({ page_id }) => ({ page_id, kind: "page", breadcrumbs: [] }),
+  });
+  await until(() => pageAction("Move to Trash"));
+  const groups = [...document.querySelectorAll(".fake-page-actions button")].map((button) => [
+    button.textContent,
+    button.dataset.group,
+  ]);
+  assert.deepEqual(groups, [
+    ["Show formatting", "view"],
+    ["Copy link", "copy"],
+    ["Sources", "page"],
+    ["Move to…", "page"],
+    ["Move to Trash", "danger"],
+  ]);
+  assert.equal(
+    groups.some(([label]) => /recovery copy/i.test(label)),
+    false,
+  );
 });
 
 test("Project content documents offer neither Move nor Trash", async (t) => {
