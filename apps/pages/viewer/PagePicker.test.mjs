@@ -128,7 +128,8 @@ test("the phone's sheet starts with its field and ends in the footer", async (t)
   assert.equal(title.nextElementSibling, row);
   assert.deepEqual(
     [...row.children].map((element) => element.getAttribute("aria-label") ?? element.className),
-    ["Close Go to", "picker-search"],
+    // In the order they show, so Tab goes from the field to the button.
+    ["picker-search", "Close Go to"],
   );
   const footer = dialog.querySelector(".picker-footer");
   assert.deepEqual(names(footer), ["New Page", "All Pages", "All Projects", "Trash"]);
@@ -169,6 +170,33 @@ test("More swaps the sheet for the page actions, and Back returns", async (t) =>
   await rerender({ open: true });
   assert.equal(dialog.querySelector(".go-to-more"), null);
   assert.ok(dialog.querySelector(".picker-field-row"));
+});
+
+test("Escape on the page actions leaves the sheet on its list for the next open", async (t) => {
+  const more = {
+    title: "Design Doc",
+    render: () => createElement("div", { className: "go-to-more" }, "actions"),
+  };
+  const children = (_query, showMore) =>
+    createElement("button", { className: "go-to-more-button", onClick: showMore }, "More");
+  const { dialog, rerender, calls } = await picker(t, { goTo: true, phone: true, more, children });
+  await act(() => dialog.querySelector(".go-to-more-button").click());
+  assert.ok(dialog.querySelector(".go-to-more"));
+  // The browser closes the dialog itself, then tells the page.
+  await act(() => {
+    dialog.removeAttribute("open");
+    dialog.dispatchEvent(new window.Event("close"));
+  });
+  assert.deepEqual(calls, ["close"]);
+  // The list is back before the sheet opens again, so the open sheet never
+  // draws the page actions and focus has a control to land on.
+  assert.equal(dialog.querySelector(".go-to-more"), null);
+  await rerender({ open: false });
+  await rerender({ open: true });
+  assert.equal(dialog.querySelector(".go-to-more"), null);
+  assert.ok(dialog.querySelector(".picker-field-row"));
+  // The close button is the control the opening dialog focuses.
+  assert.equal(dialog.querySelector(".picker-close").hasAttribute("autofocus"), true);
 });
 
 test("a wide window has no More view", async (t) => {

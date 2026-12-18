@@ -16,6 +16,16 @@
 .page-picker-sheet .picker-content {
   padding-bottom: max(0px, calc(var(--safe-area-bottom, 0px) - var(--vv-keyboard, 0px)));
 }
+/* The footer sticks to the sheet's foot, so it holds the space for the home
+   indicator itself, at every scroll position. */
+.page-picker-sheet .picker-content:has(> .picker-footer) {
+  padding-bottom: 0;
+}
+.page-picker-sheet .picker-footer {
+  padding-bottom: calc(
+    0.5rem + max(0px, calc(var(--safe-area-bottom, 0px) - var(--vv-keyboard, 0px)))
+  );
+}
 /* One scroller: the sheet itself. */
 .page-picker-sheet .picker-list {
   max-height: none;
@@ -25,11 +35,9 @@
 .page-picker-sheet .picker-search input {
   font-size: 16px;
 }
-/* The sheet's first row: the field, with the close button after it. The
-   button comes first in the document (PagePicker.tsx). */
+/* The sheet's first row: the field, with the close button after it. */
 .picker-field-row {
   display: flex;
-  flex-direction: row-reverse;
   align-items: center;
   gap: 0.25rem;
   padding: 0.75rem 0.5rem 0.5rem 0.7rem;

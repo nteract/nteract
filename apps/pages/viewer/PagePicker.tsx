@@ -109,6 +109,10 @@ export function PagePicker({
     if (open && !element.open) {
       setQuery("");
       setSheetState((state) => goToSheetTransition(state, { type: "opened" }));
+      // Opening a dialog focuses its first control, or the one marked
+      // autofocus. On the sheet that is the close button, which raises no
+      // keyboard; the field comes before it in the tab order.
+      element.querySelector(".picker-close")?.toggleAttribute("autofocus", phone);
       element.showModal();
       if (!phone) element.querySelector("input")?.focus();
     } else if (!open && element.open) {
@@ -273,11 +277,9 @@ export function PagePicker({
     <>
       {!footer && index}
       {sheet ? (
-        // Opening a dialog focuses its first control. That is the close
-        // button, which raises no keyboard; go-to.css draws it after the field.
         <div className="picker-field-row">
-          {close}
           {search}
+          {close}
         </div>
       ) : (
         search
@@ -380,6 +382,9 @@ export function PagePicker({
       }
       aria-labelledby="page-picker-title"
       onClose={() => {
+        // Every way of closing ends here, Escape and the system's Back
+        // included, which close the dialog before `open` changes.
+        setSheetState((state) => goToSheetTransition(state, { type: "closed" }));
         if (!dialog.current?.open) onClose();
         // Closing returns focus to the opener. The phone bar's Go to button
         // is gone by then: opening the sheet blurred the editor, and the bar
