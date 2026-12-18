@@ -1,11 +1,12 @@
 /* The page menu's sections (PageControls.tsx): Document actions on a wide
-   window and the ⋯ menu on a phone. A rule separates two sections, and a
-   row's detail sits at its end. */
+   window and the ⋯ menu on a phone. A rule separates two sections. */
 .menu-separator {
   height: 1px;
   margin: 0.3rem 0.25rem;
   background: var(--border);
 }
+/* A short fact at the end of a row, such as the session count beside "Here
+   now" in the Go to sheet's actions (PageActionsList). */
 .menu-detail {
   margin-left: auto;
   padding-left: 1rem;
