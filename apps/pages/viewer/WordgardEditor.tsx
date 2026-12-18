@@ -2125,7 +2125,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
           onImage={() => ownsBar() && chooseImage()}
           onComment={() => ownsBar() && commentHere()}
           onPress={() => {
-            if (view.current?.hasFocus) barPressed.current = performance.now();
+            // Each press while the bar is this editor's renews the claim, so
+            // a pick from a menu that stayed open a while still counts.
+            if (ownsBar()) barPressed.current = performance.now();
           }}
           onGoTo={() => {
             if (!ownsBar()) return;

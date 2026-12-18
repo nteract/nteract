@@ -660,6 +660,12 @@ try {
     false,
     "nothing that raises a keyboard has focus",
   );
+  // Closing it leaves focus on the header's switcher: the bar's own Go to
+  // button went away with the editor's focus.
+  await phone.keyboard.press("Escape");
+  await expect(goTo).toHaveCount(0);
+  await expect(phone.locator(".app-header .document-switcher")).toBeFocused();
+  await openGoTo();
   // A heading jumps there, and again after scrolling away from it.
   const closing = () =>
     phone

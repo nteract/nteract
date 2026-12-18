@@ -53,8 +53,8 @@ export type ViewportWindowLike = {
   } | null;
 };
 
-/** Narrow touch screens get the compact bar; desktop keeps its toolbar. */
-export const MOBILE_EDITOR_QUERY = "(max-width: 600px) and (pointer: coarse)";
+import { MOBILE_EDITOR_QUERY } from "./mobile-query.ts";
+export { MOBILE_EDITOR_QUERY };
 
 /** The least a software keyboard covers, in CSS pixels. Browser toolbars
  * change the visible height by less; a phone keyboard, even without its
@@ -274,7 +274,10 @@ export function caretPhase(phase: CaretPhase, { type, keyboard }: CaretEvent): C
   if (phase === "settling")
     return type === "measured" ? "settling" : open ? "keyboard-open" : "keyboard-closed";
   if (!open) return "keyboard-closed";
-  return phase === "keyboard-open" ? "keyboard-open" : "settling";
+  if (phase === "keyboard-open") return "keyboard-open";
+  // A keyboard that opened: wait for it to hold still. If this is already the
+  // end of a wait, which first measured it closed, it has.
+  return type === "measured" ? "settling" : "keyboard-open";
 }
 
 /**
@@ -310,7 +313,12 @@ export function caretCovered(
     scan(
       ({ phase }, event) => {
         const next = caretPhase(phase, event);
-        return { phase: next, settled: phase === "settling" && next !== "settling" };
+        return {
+          phase: next,
+          settled:
+            (phase === "settling" && next !== "settling") ||
+            (phase === "keyboard-closed" && next === "keyboard-open"),
+        };
       },
       { phase: "settling" as CaretPhase, settled: false },
     ),
