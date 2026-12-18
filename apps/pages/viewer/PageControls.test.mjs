@@ -103,8 +103,26 @@ async function fixture(t, { phone, agents = 1, icon = null, avatar = null } = {}
   const root = createRoot(container);
   const ran = [];
   const actions = [
-    { key: "copy-link", label: "Copy link", run: () => ran.push("copy-link") },
-    { key: "trash", label: "Move to Trash", danger: true, run: () => ran.push("trash") },
+    { key: "copy-link", group: "copy", label: "Copy link", run: () => ran.push("copy-link") },
+    {
+      key: "copy-markdown",
+      group: "copy",
+      label: "Copy as Markdown",
+      run: () => ran.push("copy-markdown"),
+    },
+    {
+      key: "move",
+      group: "page",
+      label: "Move to…",
+      run: () => ran.push("move"),
+    },
+    {
+      key: "trash",
+      group: "danger",
+      label: "Move to Trash",
+      danger: true,
+      run: () => ran.push("trash"),
+    },
   ];
   const current = session({ agents, icon, avatar });
   const render = (phone) =>
@@ -238,7 +256,14 @@ test("⋯ lists Share, Activity and the page actions, and focus moves into the m
     [...f.menu().querySelectorAll('[role="menuitem"]')].map(
       (element) => element.getAttribute("aria-label") ?? element.textContent.trim(),
     ),
-    ["Share", "Activity, 1 active session", "Copy link", "Move to Trash"],
+    [
+      "Share",
+      "Activity, 1 active session",
+      "Copy link",
+      "Copy as Markdown",
+      "Move to…",
+      "Move to Trash",
+    ],
   );
   for (const element of f.menu().querySelectorAll('[role="menuitem"]'))
     assert.equal(element.tagName, "BUTTON");
@@ -247,6 +272,37 @@ test("⋯ lists Share, Activity and the page actions, and focus moves into the m
   assert.equal(document.activeElement, f.item("Activity, 1 active session"));
   await f.key("End");
   assert.equal(document.activeElement, f.item("Move to Trash"));
+});
+
+// A menu's rows in order, with "—" for each rule between two sections.
+const sections = (menu) =>
+  [...menu.children].map((element) =>
+    element.getAttribute("role") === "separator" ? "—" : element.textContent.trim(),
+  );
+
+test("a rule separates the page menu's sections in both layouts", async (t) => {
+  const phone = await fixture(t, { phone: true });
+  await phone.open();
+  assert.deepEqual(sections(phone.menu()), [
+    "Share",
+    "Activity1",
+    "—",
+    "Copy link",
+    "Copy as Markdown",
+    "—",
+    "Move to…",
+    "—",
+    "Move to Trash",
+  ]);
+  const desktop = await fixture(t, { phone: false });
+  assert.deepEqual(sections(desktop.container.querySelector(".menu-popover")), [
+    "Copy link",
+    "Copy as Markdown",
+    "—",
+    "Move to…",
+    "—",
+    "Move to Trash",
+  ]);
 });
 
 test("choosing Share opens the sharing panel; Escape closes it and returns to ⋯", async (t) => {
@@ -334,7 +390,7 @@ test("without activity, ⋯ has no dot and the menu has no Activity entry", asyn
   await f.open();
   assert.deepEqual(
     [...f.menu().querySelectorAll('[role="menuitem"]')].map((element) => element.textContent),
-    ["Share", "Copy link", "Move to Trash"],
+    ["Share", "Copy link", "Copy as Markdown", "Move to…", "Move to Trash"],
   );
 });
 

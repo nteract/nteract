@@ -5,7 +5,12 @@ import { exceptionMessage } from "./error-message.ts";
 import { Button } from "@/components/ui/button";
 import { ContainerDialog, useContainerDialog } from "./ContainerDialog.tsx";
 import { formReady, initialMove } from "./container-dialog-machine.ts";
-import { loadParentChoices, moveDestinations, movePage } from "./container-actions.ts";
+import {
+  loadParentChoices,
+  moveDestinations,
+  moveOriginPlace,
+  movePage,
+} from "./container-actions.ts";
 
 export type ProjectSummary = { project_id: string; title?: string };
 export type ParentChoiceRow = { page_id: string; title: string; depth: number };
@@ -79,6 +84,12 @@ export function MoveDialog({
   const destinations = moveDestinations(projects, currentProject);
   const { parents } = state;
   const parentRows = parents.rows as ParentChoiceRow[];
+  // Where the Page is now. The menu's row says only "Move to…".
+  const now = moveOriginPlace(
+    state.origin,
+    destinations,
+    parents.target === state.origin.target ? parentRows : [],
+  );
   return (
     <ContainerDialog
       title={`Move “${title || "Untitled"}”`}
@@ -94,6 +105,15 @@ export function MoveDialog({
           dispatch({ type: "submit" });
         }}
       >
+        <p className="muted container-note">
+          Now in <b>{now.place}</b>
+          {now.parent && (
+            <>
+              , under <b>{now.parent}</b>
+            </>
+          )}
+          .
+        </p>
         <label className="container-field">
           <span>Move to</span>
           <select

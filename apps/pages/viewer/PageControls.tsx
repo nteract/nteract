@@ -13,6 +13,7 @@ import { SharingControls } from "./SharingControls.tsx";
 import { ProjectSharing } from "./ProjectSharing.tsx";
 import { ActivityList, PageActivity, activitySessions, usePageActivity } from "./PageActivity.tsx";
 import { initialPageMenu, pageMenuEffects, transition } from "./page-menu-machine.ts";
+import "./page-menu.css";
 
 export type ActivitySession = import("./PageActivity.tsx").ActivitySession;
 export type ActivityPassage = import("./PageActivity.tsx").ActivityPassage;
@@ -24,8 +25,13 @@ export type ProjectSharingProject = import("./ProjectSharing.tsx").ProjectSharin
 export type ProjectSharingTool = import("./ProjectSharing.tsx").ProjectSharingTool;
 export type SharingControlsSession = import("./SharingControls.tsx").SharingControlsSession;
 export type PageControlsSession = ActivitySession & SharingControlsSession;
+/** The page menu's sections, in the order they show. */
+export type PageMenuGroup = "view" | "copy" | "page" | "danger";
 export type PageMenuAction = {
   key: string;
+  /** The menu section the entry belongs to. A rule separates two entries in
+   * a row whose groups differ. */
+  group?: PageMenuGroup;
   label: string;
   icon?: import("react").ComponentType<{
     size?: number;
@@ -44,6 +50,7 @@ export function copyMarkdownAction(
   if (!session.access?.canRead || session.accessDenied) return null;
   return {
     key: "copy-markdown",
+    group: "copy",
     label: "Copy as Markdown",
     icon: Copy,
     async run() {
@@ -58,6 +65,21 @@ export function copyMarkdownAction(
       }
     },
   };
+}
+
+/** The menu's entries with a separator wherever the group changes. */
+function menuRows(
+  actions: readonly PageMenuAction[],
+  row: (action: PageMenuAction) => import("react").ReactNode,
+) {
+  return actions.map((action, index) => (
+    <Fragment key={action.key}>
+      {index > 0 && action.group !== actions[index - 1].group && (
+        <div className="menu-separator" role="separator" />
+      )}
+      {row(action)}
+    </Fragment>
+  ));
 }
 
 /** Opens the phone header's surfaces from elsewhere, such as the Go to sheet. */
@@ -237,13 +259,16 @@ function Controls({
         <MoreHorizontal size={20} aria-hidden="true" />
       </summary>
       <div className="menu-popover">
-        {actions.map(({ key, label, icon: Icon, kbd, danger, attributes, run }) => (
-          <button key={key} className={danger ? "danger" : undefined} {...attributes} onClick={run}>
-            {Icon && <Icon size={16} aria-hidden="true" />}
-            {label}
-            {kbd && <kbd>{kbd}</kbd>}
-          </button>
-        ))}
+        {menuRows(actions, (action) => {
+          const { label, icon: Icon, kbd, danger, attributes, run } = action;
+          return (
+            <button className={danger ? "danger" : undefined} {...attributes} onClick={run}>
+              {Icon && <Icon size={16} aria-hidden="true" />}
+              {label}
+              {kbd && <kbd>{kbd}</kbd>}
+            </button>
+          );
+        })}
       </div>
     </details>,
   ];
@@ -411,11 +436,11 @@ function PageMenu({
               </span>
             </button>
           )}
-          {actions.map((action) => {
+          {actions.length > 0 && <div className="menu-separator" role="separator" />}
+          {menuRows(actions, (action) => {
             const Icon = action.icon;
             return (
               <button
-                key={action.key}
                 type="button"
                 role="menuitem"
                 tabIndex={-1}
