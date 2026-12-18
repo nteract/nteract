@@ -806,6 +806,7 @@ test("guides stay free of drift, broken links, and duplicate boilerplate", () =>
       assert.match(claude, /\/connect\/claude-plugin\.zip/);
       assert.match(claude, /Upload plugin/);
       assert.match(codex, /\/connect\/codex-plugin\.zip/);
+      assert.ok(codex.indexOf("/connect/codex-plugin.zip") < codex.indexOf("unzip pages-"));
       assert.match(codex, /Agent Plugins 1\.0\.0/);
       assert.match(
         codex,

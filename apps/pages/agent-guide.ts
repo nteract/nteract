@@ -1,12 +1,7 @@
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 import { CHECK_VIEW_PATH, checkViewScript } from "./agent-check-view.ts";
 import { CLAUDE_PLUGIN_PATH, claudePluginEnabled } from "./claude-plugin.ts";
-import {
-  AGENT_PLUGINS_VERSION,
-  CODEX_PLUGIN_PATH,
-  codexPluginEnabled,
-  codexPluginInstallMarkdown,
-} from "./codex-plugin.ts";
+import { codexPluginEnabled, codexPluginInstallMarkdown } from "./codex-plugin.ts";
 import {
   DATA_FORMAT_ADVICE,
   IMAGE_TRANSFER_PATHS,
@@ -755,7 +750,6 @@ see ${origin}/llms/connect.txt.
     ? `### Local Codex plugin (alternative to the standalone server)
 
 ${codexPluginInstallMarkdown(origin)}
-For the manual steps, get the Agent Plugins ${AGENT_PLUGINS_VERSION} ZIP from ${origin}${CODEX_PLUGIN_PATH}.
 `
     : "";
   return `# ${PRODUCT_NAME}: Connect Codex Desktop / CLI

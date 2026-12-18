@@ -164,6 +164,7 @@ ${codexInstallCommand(origin)}
 
 ### Manual install from the ZIP
 
+Download the Agent Plugins ${AGENT_PLUGINS_VERSION} ZIP from ${origin}${CODEX_PLUGIN_PATH}.
 For a reinstall, move the old \`${CODEX_PLUGIN_DIR}\` folder aside first.
 Run this from the folder where you saved the ZIP.
 

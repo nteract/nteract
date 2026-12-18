@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -59,11 +67,14 @@ cat "$HOME/installer"
 echo "$*" >> "$HOME/calls"
 case "$*" in
   "plugin add pages@"*) touch "$HOME/installed" ;;
+  "mcp list --json")
+    printf '%s' "\${LISTING:-[]}"
+    exit "\${LIST_RESULT:-0}" ;;
   "mcp get pages --json")
     if [ -e "$HOME/installed" ] && [ -n "$AFTER_INSTALL" ]; then echo "$AFTER_INSTALL"; exit 0; fi
     if [ -n "$CONFIG" ]; then echo "$CONFIG"; exit 0; fi
     if [ ! -e "$HOME/installed" ] && [ -z "$SERVER" ]; then
-      echo "Error: No MCP server named 'pages' found." >&2
+      echo "Lookup failed" >&2
       exit 1
     fi
     printf '{"enabled":true,"transport":{"url":"%s"}}' "\${SERVER:-${origin}/mcp}" ;;
@@ -110,6 +121,23 @@ test("one paste installs every ZIP file and retries a cancelled sign-in without 
   );
 });
 
+test("only a successful server listing can confirm absence after a failed lookup", async (t) => {
+  const { home, catalog, folder, run } = await fixture(t);
+  for (const extra of [
+    { LIST_RESULT: "1" },
+    { LISTING: "malformed" },
+    { LISTING: "{}" },
+    { LISTING: "[{}]" },
+    { LISTING: '[{"name":"pages","enabled":false}]' },
+  ]) {
+    assert.notEqual(run(extra).status, 0);
+    assert.equal(existsSync(catalog), false);
+    assert.equal(existsSync(folder), false);
+  }
+  assert.doesNotMatch(read(join(home, "calls")), /plugin add|mcp login/);
+  assert.equal(run({ LISTING: '[{"name":"other"}]' }).status, 0);
+});
+
 test("merge into a named marketplace and preserve its metadata, policies and other entries", async (t) => {
   const { home, catalog, run, existing } = await fixture(t);
   const custom = {
@@ -137,6 +165,11 @@ test("stop before sign-in on invalid or conflicting setup without overwriting lo
   const { home, catalog, folder, run, existing } = await fixture(t);
   for (const content of [
     "{",
+    '{"name":"one","name":"two","plugins":[]}',
+    JSON.stringify({
+      name: "custom",
+      plugins: Array(2).fill(JSON.parse(codexMarketplaceJson("entry"))),
+    }),
     '{"name":"custom","plugins":{}}',
     '{"name":"custom","plugins":[{"name":"pages","source":{"source":"local","path":"./other"}}]}',
   ]) {
@@ -151,6 +184,28 @@ test("stop before sign-in on invalid or conflicting setup without overwriting lo
   assert.doesNotMatch(read(join(home, "calls")), /plugin add|mcp login/);
 });
 
+test("leave symlinked marketplace files and plugin directories untouched", async (t) => {
+  for (const target of ["catalog", "folder"]) {
+    const { home, catalog, folder, run } = await fixture(t);
+    const original = join(home, "original");
+    if (target === "catalog") {
+      mkdirSync(join(home, ".agents/plugins"), { recursive: true });
+      writeFileSync(original, '{"name":"custom","plugins":[]}');
+      symlinkSync(original, catalog);
+    } else {
+      mkdirSync(join(home, ".codex/plugins"), { recursive: true });
+      mkdirSync(original);
+      symlinkSync(original, folder);
+    }
+    const result = run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /symlink/);
+    if (target === "catalog") assert.equal(read(catalog), '{"name":"custom","plugins":[]}');
+    else assert.equal(existsSync(catalog), false);
+    assert.doesNotMatch(read(join(home, "calls")), /plugin add|mcp login/);
+  }
+});
+
 test("refresh the same deployment with a recoverable backup, never replace a different one", async (t) => {
   const { folder, run } = await fixture(t);
   assert.equal(run().status, 0);
@@ -161,6 +216,12 @@ test("refresh the same deployment with a recoverable backup, never replace a dif
   const backup = update.stdout.match(/Previous Pages plugin saved in (.*)/)[1];
   assert.equal(read(join(backup, "README.md")), "Older version");
   assert.match(read(readme), /One-command install/);
+  const manifest = join(folder, "plugin.json");
+  const original = read(manifest);
+  writeFileSync(manifest, '{"name":"other"}');
+  assert.notEqual(run().status, 0);
+  assert.equal(read(manifest), '{"name":"other"}');
+  writeFileSync(manifest, original);
   const mcp = join(folder, "mcp.json");
   const other = read(mcp).replace(origin, "https://other.example");
   writeFileSync(mcp, other);

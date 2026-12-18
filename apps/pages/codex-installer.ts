@@ -14,7 +14,7 @@ export function codexInstallerScript(
   marketplace: string,
 ) {
   const files = Object.fromEntries(entries.map(({ path, content }) => [path, content]));
-  return String.raw`# Pages for Codex. Run with python3 -I - from a trusted Pages deployment.
+  return String.raw`# Pages for Codex. Use the install command from a trusted Pages deployment.
 import fcntl
 import json
 import os
@@ -62,7 +62,12 @@ def write_catalog(original, current):
         staged = Path(tmp) / catalog.name
         staged.write_text(json.dumps(current, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         if original is None:
-            os.link(staged, catalog)
+            try:
+                os.link(staged, catalog)
+            except FileExistsError:
+                sys.exit("The marketplace appeared during installation. Run the command again.")
+            except OSError as error:
+                sys.exit(f"Could not create {catalog} with a hard link ({error}). Use the manual marketplace steps.")
         else:
             shutil.copymode(catalog, staged)
             # External editors don't take our lock. Recheck just before replacing.
@@ -109,8 +114,16 @@ def install_files(folder, files, endpoint):
 def check_server(endpoint, required):
     result = subprocess.run(["codex", "mcp", "get", "pages", "--json"], capture_output=True)
     if result.returncode:
-        if not required and b"No MCP server named" in result.stderr:
-            return
+        if not required:
+            # A failed lookup alone cannot distinguish an absent server from a broken config.
+            listing = subprocess.run(["codex", "mcp", "list", "--json"], capture_output=True)
+            if not listing.returncode:
+                servers = json.loads(listing.stdout)
+                if isinstance(servers, list) and all(
+                    isinstance(item, dict) and isinstance(item.get("name"), str)
+                    and item["name"] and item["name"] != "pages" for item in servers
+                ):
+                    return
         sys.exit("Could not verify the Pages server. Check codex mcp get pages before signing in.")
     server = json.loads(result.stdout)
     transport = server["transport"]
