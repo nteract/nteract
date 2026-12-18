@@ -611,6 +611,7 @@ test("views and components guides steer toward charting libraries and shipped co
     assert.ok(guide.includes("@/components/ui/toggle-group"), `${label} shows ToggleGroup`);
     assert.ok(guide.includes("@/components/ui/switch"), `${label} shows Switch`);
     for (const [, code] of guide.matchAll(/```js\n([\s\S]*?)\n```/g)) {
+      assert.doesNotMatch(code, /h\((Tabs|TabsTrigger|ToggleGroup)\b/);
       for (const [, spec] of code.matchAll(/from\s+"([^"]+)"/g)) {
         assert.ok(
           standardImports.includes(spec),
@@ -664,11 +665,13 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
   assert.ok(firstRead.includes(component));
   for (const text of [guide, firstRead]) {
     const intro = text.slice(0, text.indexOf(component));
-    assert.match(intro, /compare side by side/);
+    assert.match(intro, /values needed to check the claim without hovering/);
+    assert.match(intro, /units and denominators/);
     assert.match(intro, /Slider.*threshold/);
-    assert.match(intro, /FigureControls.*default underline/);
+    assert.match(intro, /FigureControls.*underline by default/);
   }
-  assert.match(component, /h\("table"[\s\S]*h\(FigureControls/);
+  assert.match(component, /FigureReadout/);
+  assert.doesNotMatch(component, /h\("table"|h\(FigureControls/);
   for (const [, code] of examples) {
     assert.ok(code.includes('from "@/components/ui/figure"'));
     assert.match(code, /export (?:async )?function render/);
