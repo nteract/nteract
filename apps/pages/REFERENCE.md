@@ -69,9 +69,28 @@ does not silently republish it.
 `GET /api/link-preview?page=<id>` reads owner settings; `POST` publishes or
 removes them. Anonymous readers of `/p/<id>` get OG metadata from the approved
 snapshot, or generic product metadata when no preview is published. The
-public `/p/<id>/preview.json` and `/p/<id>/preview.png?v=<revision>` routes
-serve only the current publication and use `no-store`. A removed or superseded
-image URL returns 404. Other services may retain copies they already fetched.
+public `/p/<id>/preview.json` route serves only the current publication and
+uses `no-store`.
+
+`/p/<id>/preview.png?v=<revision>` serves the current published image with
+`public, max-age=300`. `?v=` only names a cache entry: an older or missing
+value gets the current image. The route reads R2 alone when the Page's
+preview record is there (`public-previews/p/<pageId>`: asset, type, revision,
+time checked). The Page host is the only writer of that record. It writes it
+on publish, deletes it before it stores any publication change, and deletes
+it when the Page is trashed or deleted. With no record, the route asks the
+host once, and the host writes it. A record older than 60 seconds is still
+served, and checked with the host behind the response. A record older than a
+day is checked before anything is served. So an image whose delete was lost
+stays up until a check succeeds, and for a day at most when the host cannot
+be reached. An unpublish whose delete fails is refused, not reported done.
+A Project link reads a pointer to its content Page first
+(`public-previews/project/<projectId>`), which the route writes and rechecks
+the same way. A removed image returns 404. With no usable record, a lookup
+or bucket read that fails or times out returns 503 with `retry-after`, not
+404. A Project that moves to another content Page keeps the old pointer until
+its next check. Other services may retain copies
+they already fetched.
 Private `meta.json`, `card.json`, assets and document routes retain their access
 checks. There is no public Page mode or model-provider dependency.
 

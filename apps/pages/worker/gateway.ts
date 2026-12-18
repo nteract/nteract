@@ -2165,6 +2165,12 @@ const gateway = {
       }
       const linkRoute = readLinkRoute(url.pathname);
       if (linkRoute) return await handleLinkPreview(request, env, linkRoute, { logFailure });
+      // The preview image route answers from stored records and checks them
+      // again behind the response when the runtime can hold that work.
+      const background =
+        typeof ctx?.waitUntil === "function"
+          ? (work: Promise<unknown>) => ctx.waitUntil?.(work)
+          : undefined;
       const publicPreview = /^\/p\/([^/]+)(?:\/(preview\.json|preview\.png))?\/?$/.exec(
         url.pathname,
       );
@@ -2175,7 +2181,14 @@ const gateway = {
         return await decorateHtmlResponse(
           agentShellResponse(
             request,
-            await publicPreviewResponse(request, env, publicPreview[1], publicPreview[2]),
+            await publicPreviewResponse(
+              request,
+              env,
+              publicPreview[1],
+              publicPreview[2],
+              undefined,
+              background,
+            ),
           ),
           env,
           url,
@@ -2186,7 +2199,14 @@ const gateway = {
         return await decorateHtmlResponse(
           agentShellResponse(
             request,
-            await publicProjectPreviewResponse(request, env, projectPreview[1], projectPreview[2]),
+            await publicProjectPreviewResponse(
+              request,
+              env,
+              projectPreview[1],
+              projectPreview[2],
+              undefined,
+              background,
+            ),
           ),
           env,
           url,
