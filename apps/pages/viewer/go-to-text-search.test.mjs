@@ -147,3 +147,60 @@ test("no account, no request", async () => {
   assert.deepEqual(calls, [["search_pages", "rollout"]]);
   disconnect();
 });
+
+test("results for older text read as stale from the keystroke, not from the request", async () => {
+  const { textSearch, calls, advance } = search();
+  const disconnect = textSearch.connect();
+  textSearch.typed("rollout");
+  advance(GO_TO_SEARCH_DELAY);
+  await settle();
+  assert.equal(textSearch.view(HERE, "rollout").stale, false);
+  // The field changed; the search has not been told yet (PagePicker tells it
+  // in an effect), and then waits out the delay.
+  assert.equal(textSearch.view(HERE, "rollouts").stale, true);
+  textSearch.typed("rollouts");
+  advance(GO_TO_SEARCH_DELAY - 1);
+  assert.equal(calls.length, 1);
+  assert.equal(textSearch.view(HERE, "rollouts").stale, true);
+  assert.equal(textSearch.view(HERE, "rollouts").results.length, 1, "the old rows stay");
+  advance(1);
+  await settle();
+  assert.equal(textSearch.view(HERE, "rollouts").stale, false);
+  // Space around the text is not other text.
+  assert.equal(textSearch.view(HERE, " rollouts ").stale, false);
+  disconnect();
+});
+
+test("a second search waits for the first, and the first answer never reads as current", async () => {
+  const answers = new Map();
+  const { textSearch, calls, advance } = search({
+    answer: ({ query }) => new Promise((resolve) => answers.set(query, resolve)),
+  });
+  const disconnect = textSearch.connect();
+  const titles = (text) => {
+    const view = textSearch.view(HERE, text);
+    return [view.results.map((result) => result.title), view.stale];
+  };
+  textSearch.typed("first");
+  advance(GO_TO_SEARCH_DELAY);
+  await settle();
+  textSearch.typed("second");
+  advance(GO_TO_SEARCH_DELAY);
+  await settle();
+  // One request at a time: the newer text waits for the one in flight.
+  assert.deepEqual(calls, [["search_pages", "first"]]);
+  assert.deepEqual(titles("second"), [[], false]);
+  // The first answer comes back late. It belongs to text the field no longer
+  // holds, so it is not shown, and the waiting text is asked.
+  answers.get("first")({ principal: "p", results: [hit(THERE, "First")] });
+  await settle();
+  assert.deepEqual(calls, [
+    ["search_pages", "first"],
+    ["search_pages", "second"],
+  ]);
+  assert.deepEqual(titles("second")[0], []);
+  answers.get("second")({ principal: "p", results: [hit(THERE, "Second")] });
+  await settle();
+  assert.deepEqual(titles("second"), [["Second"], false]);
+  disconnect();
+});

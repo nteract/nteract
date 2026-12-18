@@ -45,6 +45,9 @@ export class GoToTextSearch {
 
   #scheduler: SchedulerLike;
 
+  /** The text the search last took up, normalized. */
+  #asked = "";
+
   constructor({
     call,
     principal,
@@ -75,9 +78,13 @@ export class GoToTextSearch {
           query ? timer(GO_TO_SEARCH_DELAY, this.#scheduler).pipe(map(() => query)) : of(query),
         ),
       )
-      .subscribe((query) => this.loader.show({ query }));
+      .subscribe((query) => {
+        this.#asked = query;
+        this.loader.show({ query });
+      });
     return () => {
       asking.unsubscribe();
+      this.#asked = "";
       disconnect();
     };
   }
@@ -91,15 +98,17 @@ export class GoToTextSearch {
   }
   /**
    * The Pages whose text matched, without Page `currentId`, whose matches Go
-   * to lists itself. `stale` says a newer search is on its way.
+   * to lists itself. `stale` says the results answer older text than `text`,
+   * what the field holds now: a search for it is waiting out the delay or on
+   * its way.
    */
-  view(currentId?: string | null): GoToTextView {
+  view(currentId?: string | null, text = this.#asked): GoToTextView {
     const state = this.loader.search?.snapshot();
     const section = state && this.loader.module?.bodySearchView(state).section;
     if (!section) return NO_RESULTS;
     return {
       results: section.results.filter((result) => result.page_id !== currentId),
-      stale: section.stale,
+      stale: section.stale || normalizePagesQuery(text) !== this.#asked,
     };
   }
 }

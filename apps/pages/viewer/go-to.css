@@ -16,6 +16,16 @@
 .page-picker-sheet .picker-content {
   padding-bottom: max(0px, calc(var(--safe-area-bottom, 0px) - var(--vv-keyboard, 0px)));
 }
+/* The footer sticks to the sheet's foot, so it holds the space for the home
+   indicator itself, at every scroll position. */
+.page-picker-sheet .picker-content:has(> .picker-footer) {
+  padding-bottom: 0;
+}
+.page-picker-sheet .picker-footer {
+  padding-bottom: calc(
+    0.5rem + max(0px, calc(var(--safe-area-bottom, 0px) - var(--vv-keyboard, 0px)))
+  );
+}
 /* One scroller: the sheet itself. */
 .page-picker-sheet .picker-list {
   max-height: none;
@@ -25,11 +35,9 @@
 .page-picker-sheet .picker-search input {
   font-size: 16px;
 }
-/* The sheet's first row: the field, with the close button after it. The
-   button comes first in the document (PagePicker.tsx). */
+/* The sheet's first row: the field, with the close button after it. */
 .picker-field-row {
   display: flex;
-  flex-direction: row-reverse;
   align-items: center;
   gap: 0.25rem;
   padding: 0.75rem 0.5rem 0.5rem 0.7rem;
@@ -229,13 +237,29 @@
   }
   /* Where you are: the Project, then the Page. */
   .has-document .document-switcher > .go-to-field-label {
-    display: block;
+    display: flex;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  /* A long Project name gives way first, down to a few letters. The Page's
+     title is cut only when it does not fit on its own. */
+  .go-to-field-project,
+  .go-to-field-label b {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  .go-to-field-project {
+    flex: 0 1000 auto;
+    min-width: 4ch;
+    max-width: 50%;
+  }
+  .go-to-field-separator {
+    flex: none;
+    white-space: pre;
   }
   .go-to-field-label b {
+    flex: 0 1 auto;
     color: var(--foreground);
     font-weight: 500;
   }
@@ -292,13 +316,8 @@
     gap: 0.5rem;
     margin: 0;
     padding: 0 0.75rem;
-    border-color: var(--ring);
     border-radius: var(--radius-md);
     background: var(--popover);
-  }
-  /* The border is the focus ring here. */
-  .page-picker-go-to .picker-search:focus-within {
-    outline: 0;
   }
   .page-picker-go-to .picker-search svg {
     width: 15px;
@@ -369,4 +388,8 @@
   .go-to-show-all {
     min-height: 44px;
   }
+}
+/* Results that answer older text than the field holds. */
+.go-to-group[aria-busy="true"] > :not(.picker-section) {
+  opacity: 0.55;
 }

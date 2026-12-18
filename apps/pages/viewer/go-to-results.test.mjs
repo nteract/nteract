@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   GO_TO_GROUP_ROWS,
+  goToExpandedEffects,
   goToExpandedTransition,
   goToGroupRows,
   goToTitles,
@@ -38,6 +39,60 @@ test("Show all expands its group for the text it was chosen under", () => {
     query: "x",
     groups: ["text"],
   });
+});
+
+test("opening collapses every group, also for the text that was there", () => {
+  const state = { query: "roll", groups: ["titles", "text"] };
+  const opened = goToExpandedTransition(state, { type: "opened" });
+  assert.deepEqual(opened, initialGoToExpanded());
+  assert.equal(goToExpandedTransition(opened, { type: "opened" }), opened);
+  // The same text typed after the open is new text.
+  assert.deepEqual(goToExpandedTransition(opened, { type: "typed", query: "roll" }), {
+    query: "roll",
+    groups: [],
+  });
+});
+
+test("every event from every kind of state", () => {
+  const states = [
+    initialGoToExpanded(),
+    { query: "roll", groups: [] },
+    { query: "roll", groups: ["titles"] },
+    { query: "roll", groups: ["titles", "page", "text"] },
+  ];
+  for (const state of states) {
+    assert.deepEqual(goToExpandedTransition(state, { type: "opened" }), { query: "", groups: [] });
+    for (const query of ["roll", "other"])
+      assert.deepEqual(goToExpandedTransition(state, { type: "typed", query }), {
+        query,
+        groups: query === state.query ? state.groups : [],
+      });
+    for (const group of ["titles", "page", "text"]) {
+      const event = { type: "expand", query: "roll", group };
+      const next = goToExpandedTransition(state, event);
+      assert.equal(next.query, "roll");
+      assert.ok(next.groups.includes(group));
+      const kept = state.query === "roll" ? state.groups : [];
+      assert.deepEqual(
+        next.groups,
+        kept.includes(group) ? kept : [...kept, group],
+        JSON.stringify([state, event]),
+      );
+    }
+  }
+});
+
+test("Show all sends focus to the first row it reveals; nothing else moves focus", () => {
+  const state = { query: "roll", groups: [] };
+  const expand = { type: "expand", query: "roll", group: "text" };
+  const next = goToExpandedTransition(state, expand);
+  assert.deepEqual(goToExpandedEffects(state, next, expand), [
+    { type: "focusRow", group: "text", index: GO_TO_GROUP_ROWS },
+  ]);
+  // An expanded group expanded again changes nothing.
+  assert.deepEqual(goToExpandedEffects(next, goToExpandedTransition(next, expand), expand), []);
+  for (const event of [{ type: "opened" }, { type: "typed", query: "other" }])
+    assert.deepEqual(goToExpandedEffects(next, goToExpandedTransition(next, event), event), []);
 });
 
 test("an unknown event changes nothing", () => {

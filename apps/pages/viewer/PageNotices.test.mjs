@@ -81,3 +81,33 @@ test("PageNotices renders all five page-level banners as full-bleed chrome strip
   assert.equal(notices[4].getAttribute("role"), "alert");
   assert.match(notices[4].textContent, /Reload/);
 });
+
+// Which notice states offer Save recovery copy. The page menu has no such
+// entry, so these are the only places it shows.
+const recoveryButtons = (frag) =>
+  [...frag.querySelectorAll("button")]
+    .filter((button) => /recovery copy/i.test(button.textContent))
+    .map((button) => `${button.textContent}${button.disabled ? " (disabled)" : ""}`);
+
+test("Save recovery copy shows after a sync refusal, and while a capture is under way", () => {
+  const capture = (name) => ({ state: { name } });
+  for (const [label, overrides, expected] of [
+    ["nothing wrong", {}, []],
+    ["a capture that never started", { recoveryCapture: capture("idle") }, []],
+    [
+      "an access problem alone",
+      { accessProblem: "You no longer have access.", recoveryCapture: capture("idle") },
+      [],
+    ],
+    ["a refusal with no capture to run", { refusalEvidence: { code: "schema_refused" } }, []],
+    [
+      "a sync refusal",
+      { refusalEvidence: { code: "schema_refused" }, recoveryCapture: capture("idle") },
+      ["Save recovery copy"],
+    ],
+    ["capturing", { recoveryCapture: capture("capturing") }, ["Save recovery copy (disabled)"]],
+    ["persisting", { recoveryCapture: capture("persisting") }, ["Save recovery copy (disabled)"]],
+    ["a failed capture", { recoveryCapture: capture("failed") }, ["Retry saving recovery copy"]],
+  ])
+    assert.deepEqual(recoveryButtons(renderNotices(overrides)), expected, label);
+});

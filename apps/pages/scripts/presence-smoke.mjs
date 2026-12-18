@@ -660,6 +660,11 @@ try {
     false,
     "nothing that raises a keyboard has focus",
   );
+  // Focus starts on the close button. The field is before it in the tab
+  // order, as it is on screen.
+  await expect(goTo.getByRole("button", { name: "Close Go to" })).toBeFocused();
+  await phone.keyboard.press("Shift+Tab");
+  await expect(goTo.getByRole("textbox")).toBeFocused();
   // Closing it leaves focus on the header's switcher: the bar's own Go to
   // button went away with the editor's focus.
   await phone.keyboard.press("Escape");
@@ -717,6 +722,37 @@ try {
     sheetBoxes.footer <= sheetBoxes.screen + 1 && sheetBoxes.footer > sheetBoxes.screen - 60,
     `the footer is not at the foot of the sheet: ${JSON.stringify(sheetBoxes)}`,
   );
+  // The footer holds the home indicator's space itself, so it clears the
+  // indicator wherever the sheet is scrolled.
+  const inset = await goTo.evaluate((dialog) => {
+    document.documentElement.style.setProperty("--safe-area-bottom", "34px");
+    const padding = (selector) => getComputedStyle(dialog.querySelector(selector)).paddingBottom;
+    const footer = dialog.querySelector(".picker-footer");
+    const result = {
+      footer: padding(".picker-footer"),
+      content: padding(".picker-content"),
+      lastControl: Math.max(
+        ...[...footer.querySelectorAll("a, button")].map(
+          (element) => element.getBoundingClientRect().bottom,
+        ),
+      ),
+      screen: innerHeight,
+    };
+    document.documentElement.style.removeProperty("--safe-area-bottom");
+    return result;
+  });
+  assert.ok(
+    inset.footer === "42px" && inset.content === "0px" && inset.lastControl <= inset.screen - 34,
+    `the footer does not clear the home indicator: ${JSON.stringify(inset)}`,
+  );
+  // Escape on the page actions closes the sheet, and it opens on its list
+  // again with focus on a control.
+  await goTo.getByRole("button", { name: "More page actions" }).tap();
+  await phone.keyboard.press("Escape");
+  await expect(goTo).toHaveCount(0);
+  await openGoTo();
+  await expect(goTo.getByRole("textbox")).toBeVisible();
+  await expect(goTo.getByRole("button", { name: "Close Go to" })).toBeFocused();
   // More stays in the sheet: the page actions take the place of the search.
   await goTo.getByRole("button", { name: "More page actions" }).tap();
   await expect(goTo.getByRole("button", { name: "Copy link" })).toBeVisible();

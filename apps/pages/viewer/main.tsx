@@ -34,6 +34,7 @@ import {
 } from "./alerts.ts";
 import { listLocalPages, markLocalPageTrashed, retireLocalPage } from "./local-catalog.ts";
 import { recoveryDownloadAction } from "./recovery-capture.ts";
+import type { PageMenuAction } from "./PageControls.tsx";
 import {
   INBOX_PATH,
   LIBRARY_DEFAULTS,
@@ -1936,7 +1937,7 @@ function App() {
   const recoveryDownload = recoveryDownloadAction(localRecoveries, downloadDraft);
   // The page menu: Document actions on desktop, the ⋯ menu on phones. A run
   // of entries with one `group` is one section of it.
-  const pageActions = session
+  const pageActions: PageMenuAction[] = session
     ? [
         session.canWrite && {
           key: "formatting",
@@ -1998,6 +1999,7 @@ function App() {
             group: "page",
             label: "Move to…",
             detail: placementProject?.title || undefined,
+            detailLabel: placementProject?.title ? `in ${placementProject.title}` : undefined,
             icon: FolderInput,
             run: startMove,
           },
@@ -2062,7 +2064,7 @@ function App() {
             }
           );
         })(),
-      ].filter((action) => !!action)
+      ].filter((action): action is PageMenuAction => !!action)
     : [];
   // The header's Go to field names the Project a Page is in. A Project's own
   // content is titled with the Project's name already.
@@ -2128,7 +2130,12 @@ function App() {
                 <>
                   <Search className="go-to-field-icon" size={15} aria-hidden="true" />
                   <span className="go-to-field-label" aria-hidden="true">
-                    {fieldProject && `${fieldProject} / `}
+                    {fieldProject && (
+                      <>
+                        <span className="go-to-field-project">{fieldProject}</span>
+                        <span className="go-to-field-separator"> / </span>
+                      </>
+                    )}
                     <b>{page.title || "Untitled"}</b>
                   </span>
                 </>
