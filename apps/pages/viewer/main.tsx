@@ -2357,6 +2357,7 @@ function App() {
                     query={query}
                     matchLimit={matches.limit}
                     onShowAllMatches={matches.expand}
+                    status={matches.status}
                     session={session}
                     project={
                       placement?.project_id && placement.kind !== "project"

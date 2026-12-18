@@ -679,7 +679,7 @@ try {
   const goTo = a.getByRole("dialog", { name: "Go to", exact: true });
   // Go to opens in place: its field covers the header's, the panel hangs
   // under the header, and it has no title row or close button.
-  const typed = goTo.getByRole("textbox", { name: "Search this Page and your Pages" });
+  const typed = goTo.getByRole("combobox", { name: "Search this Page and your Pages" });
   await expect(typed).toBeFocused();
   const inPlace = await a.evaluate(() => {
     const box = (selector) => document.querySelector(selector).getBoundingClientRect();
@@ -702,11 +702,11 @@ try {
   assert.equal(await ring(), "none");
   // Comments, Share and ⋯ are in the header at this width, so the panel has
   // none of them: it starts with this Page's headings.
-  await expect(goTo.getByRole("group", { name: "This Page" })).toHaveCount(0);
+  await expect(goTo.getByRole("group", { name: "This Page", exact: true })).toHaveCount(0);
   await expect(goTo.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
   await a.screenshot({ path: `${output}/go-to.png` });
   report.screenshots.push(`${output}/go-to.png`);
-  await goTo.getByRole("link", { name: "Last part" }).click();
+  await goTo.getByRole("option", { name: "Last part" }).click();
   await expect(goTo).toHaveCount(0);
   await expect(content(a).first().locator("h2", { hasText: "Last part" })).toBeInViewport();
   // Escape returns to the field.
@@ -718,35 +718,59 @@ try {
   // each sits in, in place of the Page's actions and outline.
   await a.evaluate(() => scrollTo(0, 0));
   await field.click();
-  const search = goTo.getByRole("textbox", { name: "Search this Page and your Pages" });
-  const found = goTo.getByRole("navigation", { name: "On this Page" });
+  const search = goTo.getByRole("combobox", { name: "Search this Page and your Pages" });
+  const found = goTo.getByRole("group", { name: "On this Page" });
   // With text in the field the groups replace the resting lists and the
   // footer. A group shows three rows until Show all.
   await search.fill("filler");
-  await expect(found.getByRole("heading")).toHaveText("On this Page 8");
-  await expect(found.getByRole("link")).toHaveCount(3);
-  await found.getByRole("button", { name: "Show all 8 matches" }).click();
-  await expect(found.getByRole("link")).toHaveCount(8);
+  await expect(found.locator(".picker-section")).toHaveText("On this Page 8");
+  await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toHaveCount(3);
+  await found.getByRole("option", { name: "Show all 8 matches" }).click();
+  await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toHaveCount(8);
   // Show all is gone; focus is on the first row it revealed.
-  await expect(found.getByRole("link").nth(3)).toBeFocused();
-  await expect(goTo.getByRole("group", { name: "This Page" })).toHaveCount(0);
-  await expect(goTo.getByRole("navigation", { name: "Pages", exact: true })).toHaveCount(0);
+  await expect(found.getByRole("option", { name: /^(?!Show all)/ }).nth(3)).toBeFocused();
+  await expect(goTo.getByRole("group", { name: "This Page", exact: true })).toHaveCount(0);
+  await expect(goTo.getByRole("group", { name: "Pages", exact: true })).toHaveCount(0);
   await expect(goTo.locator(".picker-footer")).toHaveCount(0);
-  await expect(goTo.getByRole("button", { name: "New Page “filler”" })).toBeVisible();
+  await expect(goTo.getByRole("option", { name: "New Page “filler”" })).toBeVisible();
   // A title that holds the text is in Titles, first.
   await search.fill("go to fix");
   await expect(
-    goTo.getByRole("navigation", { name: "Titles" }).getByRole("link").first(),
+    goTo.getByRole("group", { name: "Titles" }).getByRole("option").first(),
   ).toContainText("Go to fixture");
+  // The arrow keys move through the rows with focus in the field, and Enter
+  // opens the active one. With none active, Enter opens the first result.
+  await expect(search).toHaveAttribute("role", "combobox");
+  await search.press("ArrowDown");
+  const firstRow = goTo.getByRole("option").first();
+  await expect(firstRow).toHaveAttribute("aria-selected", "true");
+  await expect(search).toHaveAttribute("aria-activedescendant", await firstRow.getAttribute("id"));
+  await expect(search).toBeFocused();
+  await search.fill("end.");
+  await expect(found.getByRole("option")).toHaveCount(1);
+  await expect(goTo.locator('[role="option"][aria-selected="true"]')).toHaveCount(0);
+  await search.press("Enter");
+  await expect(goTo).toHaveCount(0);
+  await expect(content(a).first().locator("h2", { hasText: "Last part" })).toBeInViewport();
+  await a.evaluate(() => scrollTo(0, 0));
+  await field.click();
   await search.fill("zebra");
   await expect(goTo.getByText("Nothing in this Page matches.")).toBeVisible();
+  // The list holds rows only: the line follows it.
+  await expect(goTo.getByRole("listbox").getByText("Nothing in this Page matches.")).toHaveCount(0);
+  // With no result, Enter creates nothing: New Page needs the arrow first.
+  await search.press("Enter");
+  await expect(goTo).toBeVisible();
+  // Shift with an arrow selects in the field and moves no row.
+  await search.press("Shift+ArrowUp");
+  await expect(goTo.locator('[role="option"][aria-selected="true"]')).toHaveCount(0);
   await search.fill("end.");
-  await expect(found.getByRole("link")).toHaveCount(1);
-  await expect(found.getByRole("link")).toContainText("Last part");
+  await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toHaveCount(1);
+  await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toContainText("Last part");
   await expect(found.locator("mark")).toHaveText("End.");
   await a.screenshot({ path: `${output}/go-to-search.png` });
   report.screenshots.push(`${output}/go-to-search.png`);
-  await found.getByRole("link").click();
+  await found.getByRole("option", { name: /^(?!Show all)/ }).click();
   await expect(goTo).toHaveCount(0);
   await expect(content(a).first().locator("h2", { hasText: "Last part" })).toBeInViewport();
   // A narrow window keeps the chevron beside the brand.
@@ -784,10 +808,10 @@ try {
   await openPage(a, goToId, "Opening text.");
   await field.click();
   await search.fill(word);
-  const elsewhere = goTo.getByRole("navigation", { name: "Text in other Pages" });
-  await expect(elsewhere.getByRole("link")).toHaveCount(1);
+  const elsewhere = goTo.getByRole("group", { name: "Text in other Pages" });
+  await expect(elsewhere.getByRole("option")).toHaveCount(1);
   await expect(elsewhere).toHaveAttribute("aria-busy", "false");
-  await elsewhere.getByRole("link").click();
+  await elsewhere.getByRole("option").click();
   await expect(goTo).toHaveCount(0);
   await expect(a).toHaveURL(new RegExp(`/p/${farId}.*#deep-part$`));
   // The first click lands on the match's heading, well below the fold.

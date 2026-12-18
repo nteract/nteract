@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Boxes, MessageSquare, MoreHorizontal, Share2 } from "lucide-react";
 import { pageOutline, type PageOutlineDoc } from "../model/page-outline.ts";
 import { PAGE_TEXT_QUERY_MIN, pageTextMatches } from "../model/page-text-search.ts";
@@ -12,6 +13,9 @@ export type GoToPageProps = {
   /** How many matches in this Page show before "Show all"; none for all. */
   matchLimit?: number | null;
   onShowAllMatches?: () => void;
+  /** Where "nothing matches" is drawn. Go to's rows are a listbox, which
+   * holds rows only, so the picker gives a place after them. */
+  status?: HTMLElement | null;
   session: { doc?: PageOutlineDoc | null };
   project?: { title?: string; open: () => void } | null;
   openComments: number;
@@ -40,6 +44,10 @@ function snippetRuns({ text, marks }: { text: string; marks: readonly [number, n
   return runs;
 }
 
+/** A row of Go to's list, which its field's arrow keys move through
+ * (PagePicker.tsx reads the rows from the dialog). */
+const row = (key: string) => ({ role: "option", id: `go-to-row-this-${key}` }) as const;
+
 /**
  * The open Page's part of Go to: its Project and its headings. On a phone
  * it starts with the header's Comments and Share, plus More, within a
@@ -56,6 +64,7 @@ export function GoToPage({
   query = "",
   matchLimit = null,
   onShowAllMatches,
+  status,
   session,
   project,
   openComments,
@@ -85,21 +94,26 @@ export function GoToPage({
     if (!searching) return null;
     if (!matches.length)
       return (
-        <p className="go-to-page go-to-none muted" role="status">
-          Nothing in this Page matches.
-        </p>
+        status &&
+        createPortal(
+          <p className="go-to-page go-to-none muted" role="status">
+            Nothing in this Page matches.
+          </p>,
+          status,
+        )
       );
     const shown = matchLimit == null ? matches : matches.slice(0, matchLimit);
     return (
-      <nav className="go-to-page" aria-label="On this Page" data-go-to-group="page">
-        <h3 className="picker-section">
+      <nav className="go-to-page" role="group" aria-label="On this Page" data-go-to-group="page">
+        <h3 className="picker-section" role="presentation">
           On this Page <span className="go-to-count">{matches.length}</span>
         </h3>
-        <ul className="go-to-headings">
+        <ul className="go-to-headings" role="presentation">
           {shown.map((match) => (
-            <li key={match.id}>
+            <li key={match.id} role="presentation">
               <a
                 className="picker-page go-to-match"
+                {...row(`match-${match.id}`)}
                 href={match.heading ? anchorFragment(match.heading.anchor) : "#"}
                 onClick={(event) => {
                   onNavigate();
@@ -118,7 +132,12 @@ export function GoToPage({
           ))}
         </ul>
         {shown.length < matches.length && (
-          <button type="button" className="go-to-show-all" onClick={onShowAllMatches}>
+          <button
+            type="button"
+            className="go-to-show-all"
+            {...row("show-page")}
+            onClick={onShowAllMatches}
+          >
             Show all {matches.length} matches
           </button>
         )}
@@ -130,7 +149,7 @@ export function GoToPage({
       {(onComments || onShare || onMore) && (
         <div className="go-to-actions" role="group" aria-label="This Page">
           {onComments && (
-            <button type="button" onClick={leaveFor(onComments)}>
+            <button type="button" {...row("comments")} onClick={leaveFor(onComments)}>
               <MessageSquare size={18} aria-hidden="true" />
               <span>
                 Comments{openComments > 0 && <span className="muted"> {openComments}</span>}
@@ -138,7 +157,7 @@ export function GoToPage({
             </button>
           )}
           {onShare && (
-            <button type="button" onClick={leaveFor(onShare)}>
+            <button type="button" {...row("share")} onClick={leaveFor(onShare)}>
               <Share2 size={18} aria-hidden="true" />
               <span>Share</span>
             </button>
@@ -147,6 +166,7 @@ export function GoToPage({
             <button
               type="button"
               className="go-to-more-button"
+              {...row("more")}
               aria-label="More page actions"
               onClick={onMore}
             >
@@ -157,21 +177,27 @@ export function GoToPage({
         </div>
       )}
       {project && (
-        <button type="button" className="picker-page" onClick={leaveFor(project.open)}>
+        <button
+          type="button"
+          className="picker-page"
+          {...row("project")}
+          onClick={leaveFor(project.open)}
+        >
           <Boxes size={18} aria-hidden="true" />
           <span>{project.title || "Project"}</span>
         </button>
       )}
       {headings.length > 0 && (
-        <nav aria-labelledby="go-to-headings">
-          <h3 className="picker-section" id="go-to-headings">
+        <nav role="group" aria-labelledby="go-to-headings">
+          <h3 className="picker-section" role="presentation" id="go-to-headings">
             On this Page
           </h3>
-          <ul className="go-to-headings">
+          <ul className="go-to-headings" role="presentation">
             {headings.map((item) => (
-              <li key={item.id}>
+              <li key={item.id} role="presentation">
                 <a
                   className="picker-page"
+                  {...row(`heading-${item.id}`)}
                   data-level={item.level}
                   href={anchorFragment(item.anchor)}
                   // HeadingAnchors follows the click: it scrolls to the
