@@ -5437,6 +5437,15 @@ so a retry can never apply once the Project has moved past that revision, even
 after the Project evicted the key's receipt (it keeps the latest 64). Such a retry
 returns `superseded: true, applied: false` with the current Project.
 
+An update that names a title then gives the content document that title, with
+the caller's credentials, because the Project's header shows the content
+document's title. The intent is at `space_updated` between the two steps
+(`worker/space-lifecycle.ts`), and a retry resumes there. A resumed retitle
+writes only while the Project is still at the receipt's revision and the
+content still has the title the update replaced. A content document that
+refuses the edit leaves the Project renamed, and the receipt carries the
+advisory warning `project_header_title_unchanged`.
+
 `delete_project` permanently deletes a Project its owner no longer needs.
 Anyone else is refused as for `update_project`: a member with `403`, everyone
 else with `project_not_found`. A Project that still holds a Page, active,

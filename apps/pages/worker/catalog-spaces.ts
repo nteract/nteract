@@ -53,14 +53,19 @@ import type {
   SpaceDeletionEvent,
   SpaceDeletionPhase,
   SpaceDeletionState,
+  SpaceUpdateEvent,
+  SpaceUpdateState,
 } from "./space-lifecycle.ts";
 import {
   PROJECT_NOT_EMPTY,
   SPACE_CREATION_STATES,
   SPACE_DELETION_STATES,
+  SPACE_UPDATE_STATES,
   spaceCreationEffect,
   spaceCreationTransition,
   spaceDeletion,
+  spaceUpdateEffect,
+  spaceUpdateTransition,
 } from "./space-lifecycle.ts";
 import type { SpaceRecord } from "./spaces.ts";
 import {
@@ -165,6 +170,24 @@ export function projectCreation(entry: OperationEntry): entry is ProjectCreation
     typeof entry.spaceId === "string" &&
     typeof entry.createdAt === "string" &&
     (entry.phase === undefined || SPACE_CREATION_STATES.some((phase) => phase === entry.phase))
+  );
+}
+
+export type ProjectUpdate = OperationEntry & {
+  spaceId: string;
+  expectedRevision?: unknown;
+  // Absent on an intent stored before updates had phases: `reserved`.
+  phase?: SpaceUpdateState;
+  previousTitle?: string;
+  receipt?: CatalogObject;
+};
+
+export function projectUpdate(entry: OperationEntry): entry is ProjectUpdate {
+  return (
+    typeof entry.spaceId === "string" &&
+    (entry.receipt === undefined || catalogObject(entry.receipt)) &&
+    (entry.previousTitle === undefined || typeof entry.previousTitle === "string") &&
+    (entry.phase === undefined || SPACE_UPDATE_STATES.some((phase) => phase === entry.phase))
   );
 }
 
@@ -360,6 +383,10 @@ export async function updateSpace(
   // it the request can never apply again, even after the Space has evicted
   // this key's receipt.
   if (!intent) {
+    const known =
+      typeof args.space_id === "string"
+        ? await storage.get<CatalogSpaceEntry>(`space/${args.space_id}`)
+        : undefined;
     intent = await reserveOperation(storage, {
       key,
       entry: {
@@ -367,62 +394,169 @@ export async function updateSpace(
         pending: true,
         spaceId: args.space_id,
         expectedRevision: args.expected_revision,
+        phase: "reserved" satisfies SpaceUpdateState,
+        // The title this update replaces, for a resumed retitle to tell an
+        // untouched content title from one someone changed since.
+        ...(known && !known.pending && { previousTitle: known.title }),
       },
     });
     await storage.put(key, intent);
   }
-  if (typeof intent.spaceId !== "string") throw new Error("Missing Project ID in update intent");
-  const response = await host.env.PROJECTS.getByName(intent.spaceId).fetch(
-    forwarded(request, "/internal/space/update", {
-      space_id: intent.spaceId,
-      // The Space keys its receipt as this Catalog does: by account and nonce.
-      nonce: args.nonce,
-      expected_revision: intent.expectedRevision,
-      ...(args.title !== undefined && { title: args.title }),
-      ...(args.description !== undefined && { description: args.description }),
-    }),
-  );
-  if (response.status >= 400 && response.status < 500) {
-    const failure = await response.json();
-    // A retry past its fence may already have applied before its receipt
-    // was evicted, or lost to a newer change. Either way it must not apply
-    // now; the outcome is the Space as it is.
-    if (inspected.entry && failure.code === "project_revision_conflict") {
-      const current = await host.env.PROJECTS.getByName(intent.spaceId).fetch(
-        forwarded(request, "/internal/space/read", { space_id: intent.spaceId }),
+  if (!projectUpdate(intent)) throw new Error("Invalid Project update journal entry");
+  const spaceId = intent.spaceId;
+  // The intent was stored by an earlier attempt, which may have stopped
+  // anywhere after it.
+  const resumed = inspected.entry !== undefined;
+  intent.phase ??= "reserved";
+  for (let effect = spaceUpdateEffect(intent.phase); effect; ) {
+    let event: SpaceUpdateEvent;
+    if (effect === "update_space_record") {
+      const response = await host.env.PROJECTS.getByName(spaceId).fetch(
+        forwarded(request, "/internal/space/update", {
+          space_id: spaceId,
+          // The Space keys its receipt as this Catalog does: by account and nonce.
+          nonce: args.nonce,
+          expected_revision: intent.expectedRevision,
+          ...(args.title !== undefined && { title: args.title }),
+          ...(args.description !== undefined && { description: args.description }),
+        }),
       );
-      if (!current.ok) return current;
-      intent.receipt = { superseded: true, applied: false, space: await current.json() };
+      if (response.status >= 400 && response.status < 500) {
+        const failure = await response.json();
+        // A retry past its fence may already have applied before its receipt
+        // was evicted, or lost to a newer change. Either way it must not apply
+        // now; the outcome is the Space as it is.
+        if (resumed && failure.code === "project_revision_conflict") {
+          const current = await host.env.PROJECTS.getByName(spaceId).fetch(
+            forwarded(request, "/internal/space/read", { space_id: spaceId }),
+          );
+          if (!current.ok) return current;
+          intent.receipt = { superseded: true, applied: false, space: await current.json() };
+          intent.pending = false;
+          await storage.put(key, intent);
+          await storage.sync();
+          return json(intent.receipt);
+        }
+        // Otherwise the Space rejected input, access or a stale fence before
+        // changing anything; the key is free for a corrected request.
+        await storage.delete(key);
+        await storage.sync();
+        return json(failure, response.status);
+      }
+      if (!response.ok) return response;
+      const receipt: unknown = await response.json();
+      if (!catalogObject(receipt) || typeof receipt.updated_at !== "string")
+        throw new Error("Invalid Project update receipt");
+      intent.receipt = receipt;
+      const entry = await storage.get<CatalogSpaceEntry>(`space/${spaceId}`);
+      if (entry && !entry.pending && entry.updated_at <= receipt.updated_at) {
+        await storage.put(`space/${spaceId}`, {
+          ...entry,
+          title: receipt.title,
+          description: receipt.description,
+          updated_at: receipt.updated_at,
+        });
+        await markSpaceIndexDirty(storage);
+      }
+      event = "space_updated";
+    } else {
+      if (args.title !== undefined) {
+        const warning = await retitleContent(host, request, intent, resumed);
+        if (warning && intent.receipt)
+          intent.receipt = {
+            ...intent.receipt,
+            warnings: [...receiptWarnings(intent.receipt), warning],
+          };
+      }
       intent.pending = false;
-      await storage.put(key, intent);
-      await storage.sync();
-      return json(intent.receipt);
+      event = "content_settled";
     }
-    // Otherwise the Space rejected input, access or a stale fence before
-    // changing anything; the key is free for a corrected request.
-    await storage.delete(key);
-    await storage.sync();
-    return json(failure, response.status);
+    ({ state: intent.phase, effect } = spaceUpdateTransition(intent.phase, event));
+    await storage.put(key, intent);
   }
-  if (!response.ok) return response;
-  const receipt: unknown = await response.json();
-  if (!catalogObject(receipt) || typeof receipt.updated_at !== "string")
-    throw new Error("Invalid Project update receipt");
-  intent.receipt = receipt;
-  const entry = await storage.get<CatalogSpaceEntry>(`space/${intent.spaceId}`);
-  if (entry && !entry.pending && entry.updated_at <= receipt.updated_at) {
-    await storage.put(`space/${intent.spaceId}`, {
-      ...entry,
-      title: receipt.title,
-      description: receipt.description,
-      updated_at: receipt.updated_at,
-    });
-    await markSpaceIndexDirty(storage);
-  }
-  intent.pending = false;
-  await storage.put(key, intent);
   await storage.sync();
   return json(intent.receipt);
+}
+
+const receiptWarnings = (receipt: CatalogObject): unknown[] =>
+  Array.isArray(receipt.warnings) ? receipt.warnings : [];
+
+/** How many times a retitle reads the content again after another edit
+ * moved it between the read and the write. */
+const RETITLE_ATTEMPTS = 3;
+
+/**
+ * update_project's `retitle_content` effect: give the Project's content
+ * document the title the Space now holds, with the caller's credentials.
+ * Returns nothing when the content has that title, or when a resumed update
+ * finds a newer rename: a later update_project, or a content title that is
+ * neither this update's nor the one it replaced. Returns an advisory warning when the content refuses the edit:
+ * the Project is renamed either way. Throws when the outcome is open, so
+ * the intent stays at `space_updated` for the retry.
+ */
+async function retitleContent(
+  host: CatalogSpacesHost,
+  request: Request,
+  intent: ProjectUpdate,
+  resumed: boolean,
+): Promise<CatalogObject | undefined> {
+  const receipt = intent.receipt;
+  if (!receipt || typeof receipt.title !== "string") return;
+  const title = receipt.title;
+  const entry = await host.storage.get<CatalogSpaceEntry>(`space/${intent.spaceId}`);
+  if (!entry || entry.pending || entry.deletion) return;
+  if (resumed) {
+    // Time passed since the Space took this update. A newer update_project
+    // owns the title. The Space's own title is no guide: while the content
+    // keeps the old title, its projection puts that title back on the Space.
+    const current = await host.env.PROJECTS.getByName(intent.spaceId).fetch(
+      forwarded(request, "/internal/space/read", { space_id: intent.spaceId }),
+    );
+    if (current.status >= 500) throw new HttpError(503, "Project unavailable; retry");
+    const space: unknown = current.ok ? await current.json() : undefined;
+    if (!current.ok) await current.body?.cancel();
+    if (!catalogObject(space) || space.revision !== receipt.revision) return;
+  }
+  const page = host.env.PAGES.getByName(entry.document_id);
+  const tool = (operation: string, toolArgs: CatalogObject) =>
+    page.fetch(
+      forwarded(request, "/internal/tool", {
+        operation,
+        arguments: { page_id: entry.document_id, ...toolArgs },
+      }),
+    );
+  const unchanged = (code: unknown) => ({
+    code: "project_header_title_unchanged",
+    ...(typeof code === "string" && { reason: code }),
+    suggested_action:
+      "The Project was renamed, but its header still shows the old title. Set it with edit_page (project_id, set_title).",
+  });
+  for (let attempt = 0; attempt < RETITLE_ATTEMPTS; attempt++) {
+    const read = await tool("read_page", { include_content: false, comments: "none" });
+    if (read.status >= 500) throw new HttpError(503, "Project content unavailable; retry");
+    const content: unknown = await read.json();
+    if (!read.ok || !catalogObject(content))
+      return unchanged(catalogObject(content) && content.code);
+    if (content.title === title) return;
+    // Someone retitled the content since this update began: theirs is newer.
+    if (resumed && content.title !== intent.previousTitle) return;
+    // A new nonce each time: the revision differs, and writing a title the
+    // content already has changes nothing.
+    const edited = await tool("edit_page", {
+      revision: content.revision,
+      nonce: `pu_${crypto.randomUUID()}`,
+      operations: [{ op: "set_title", title }],
+    });
+    if (edited.ok) {
+      await edited.body?.cancel();
+      return;
+    }
+    if (edited.status >= 500) throw new HttpError(503, "Project content unavailable; retry");
+    const failure: unknown = await edited.json();
+    const code = catalogObject(failure) ? failure.code : undefined;
+    if (code !== "stale_revision") return unchanged(code);
+  }
+  throw new HttpError(503, "Project content kept changing; retry");
 }
 
 /**

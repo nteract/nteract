@@ -6,7 +6,11 @@ import {
   SPACE_CREATION_STATES,
   spaceCreationEffect,
   spaceCreationTransition,
+  SPACE_UPDATE_EVENTS,
+  SPACE_UPDATE_STATES,
   spaceDeletion,
+  spaceUpdateEffect,
+  spaceUpdateTransition,
 } from "./space-lifecycle.ts";
 
 const DELETION_TABLE = new URL("../test/fixtures/machines/space-deletion.json", import.meta.url);
@@ -50,6 +54,30 @@ test("Space deletion resumes from any persisted phase and records its receipt la
     }
     assert.deepEqual(ran, Object.keys(answers).slice(phases.indexOf(start)), start);
   }
+});
+
+test("Space update: every state and event has exactly one outcome", () => {
+  const expected = {
+    reserved: { space_updated: ["space_updated", "retitle_content"] },
+    space_updated: { content_settled: ["ready", null] },
+    ready: {},
+  };
+  for (const state of SPACE_UPDATE_STATES)
+    for (const event of SPACE_UPDATE_EVENTS) {
+      const outcome = expected[state][event];
+      if (outcome)
+        assert.deepEqual(spaceUpdateTransition(state, event), {
+          state: outcome[0],
+          effect: outcome[1],
+        });
+      else assert.throws(() => spaceUpdateTransition(state, event), /cannot take/);
+    }
+  assert.deepEqual(SPACE_UPDATE_STATES.map(spaceUpdateEffect), [
+    "update_space_record",
+    "retitle_content",
+    null,
+  ]);
+  assert.throws(() => spaceUpdateEffect("updating"), /Unknown/);
 });
 
 test("Space creation: every state and event has exactly one outcome", () => {

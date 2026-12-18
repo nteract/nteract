@@ -394,7 +394,7 @@ test("guide teaches project_id content addressing and document_id with no home c
   assert.match(prose, /direct access never reveals the Project/);
   assert.match(
     prose,
-    /manage_project action "update" changes catalog metadata, not the content document's title or body/,
+    /manage_project action "update" changes the Project's title and description\. A new title also\s+becomes the content document's title/,
   );
   assert.match(
     prose,

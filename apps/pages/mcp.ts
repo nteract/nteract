@@ -586,7 +586,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "manage_project",
-    "Create a Project (action:'create', title, description?, nonce) or update its catalog title/description (action:'update', project_id, expected_revision, nonce; doesn't edit content).",
+    "Create a Project (action:'create', title, description?, nonce) or update its title/description (action:'update', project_id, expected_revision, nonce; body unchanged).",
     {
       action: choice("create", "update"),
       project_id: project,
