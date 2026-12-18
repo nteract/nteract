@@ -1998,8 +1998,6 @@ function App() {
             key: "move",
             group: "page",
             label: "Move to…",
-            detail: placementProject?.title || undefined,
-            detailLabel: placementProject?.title ? `in ${placementProject.title}` : undefined,
             icon: FolderInput,
             run: startMove,
           },
@@ -2366,8 +2364,9 @@ function App() {
                     openComments={openComments}
                     onClose={() => picker.close()}
                     onNavigate={() => dispatchFollow({ type: "userScrolled" })}
-                    onComments={() => commentsOpen || toggleComments()}
-                    onShare={() => pageCommands.current?.share()}
+                    // A wide window has Comments and Share in its header.
+                    onComments={phoneHeader ? () => commentsOpen || toggleComments() : undefined}
+                    onShare={phoneHeader ? () => pageCommands.current?.share() : undefined}
                     onMore={phoneHeader ? showMore : undefined}
                   />
                 )),
