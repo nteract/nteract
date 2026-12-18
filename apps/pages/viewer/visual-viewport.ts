@@ -53,8 +53,8 @@ export type ViewportWindowLike = {
   } | null;
 };
 
-/** Narrow touch screens get the compact bar; desktop keeps its toolbar. */
-export const MOBILE_EDITOR_QUERY = "(max-width: 600px) and (pointer: coarse)";
+import { MOBILE_EDITOR_QUERY } from "./mobile-query.ts";
+export { MOBILE_EDITOR_QUERY };
 
 /** The least a software keyboard covers, in CSS pixels. Browser toolbars
  * change the visible height by less; a phone keyboard, even without its

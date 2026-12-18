@@ -66,3 +66,4 @@ export {
  */
 export const pageHeads = (doc: A.Doc<unknown>): A.Heads => A.getHeads(doc);
 export { holdKeyboard } from "./keyboard-handoff.ts";
+export { trackVisualViewport } from "./visual-viewport.ts";

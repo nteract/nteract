@@ -132,7 +132,9 @@ export const tableMaximization = [
       if (win?.history.scrollRestoration === "manual") win.history.scrollRestoration = "auto";
     };
     // Tabbing out to the Page must never leave keyboard focus behind
-    // the table. Formatting tools and their portaled menus stay usable.
+    // the table. Formatting tools and their portaled menus stay usable, and
+    // so does a footnote opened from a cell: its popup takes focus but sits
+    // in the top layer, over the table.
     const onFocus = (event: FocusEvent) => {
       const target = event.target;
       // Chromium focuses the scroller when selecting read-only cell text.
@@ -142,7 +144,10 @@ export const tableMaximization = [
         target === editor.scrollDOM
       )
         return;
-      if (target.closest(".app") && !target.closest("[data-table-expanded], .status-stack"))
+      if (
+        target.closest(".app") &&
+        !target.closest("[data-table-expanded], .status-stack, .page-footnote-popup")
+      )
         close();
     };
     const escape = (event: KeyboardEvent) => {

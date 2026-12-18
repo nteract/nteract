@@ -98,7 +98,7 @@ import { EditorLoader } from "./editor-loader.ts";
 import { editorBoot, preloadWasm } from "./wasm-preload.ts";
 import { SessionHost } from "./session-host.ts";
 import { Store, useStore } from "./store.ts";
-import { MOBILE_EDITOR_QUERY, trackVisualViewport } from "./visual-viewport.ts";
+import { MOBILE_EDITOR_QUERY } from "./mobile-query.ts";
 import { glideSettings, gridRequested, marginRequested } from "./feature-flags.ts";
 import { writeDisplayMode } from "./display-mode.ts";
 import { bootRenderPage, takeRenderRoute } from "./render-route.ts";
@@ -1164,8 +1164,11 @@ function App() {
       if (!host.current) showError(error);
     });
   }
-  // Publish the visual viewport's edges for the mobile bar and header.
-  useEffect(() => trackVisualViewport(), []);
+  // Publish the visual viewport's edges for the phone shell, bar and sheets.
+  // Everything that reads them needs a keyboard or the shell, and both come
+  // with an open Page, so the tracker loads with the editor and stays off
+  // the home route's critical path.
+  useEffect(() => editorModule?.trackVisualViewport(), [editorModule]);
   // Link previews resolve for the account shown; another drops them all.
   useEffect(() => pageRefs.account(account?.principal ?? null), [account]);
   // The Browse picker reports here.

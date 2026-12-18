@@ -99,6 +99,16 @@ export function PagePicker({
       aria-labelledby="page-picker-title"
       onClose={() => {
         if (!dialog.current?.open) onClose();
+        // Closing returns focus to the opener. The phone bar's Go to button
+        // is gone by then: opening the sheet blurred the editor, and the bar
+        // leaves with the editor's focus. So focus is still in the closed
+        // sheet, or nowhere, and goes to the header's switcher, which opens
+        // the same sheet.
+        const active = document.activeElement;
+        if (phone && (!active || active === document.body || dialog.current?.contains(active)))
+          document
+            .querySelector<HTMLElement>(".app-header .document-switcher")
+            ?.focus({ preventScroll: true });
       }}
       onClick={(event) => {
         if (event.target === dialog.current) onClose();
