@@ -34,6 +34,7 @@ import {
 } from "./alerts.ts";
 import { listLocalPages, markLocalPageTrashed, retireLocalPage } from "./local-catalog.ts";
 import { recoveryDownloadAction } from "./recovery-capture.ts";
+import type { PageMenuAction } from "./PageControls.tsx";
 import {
   INBOX_PATH,
   LIBRARY_DEFAULTS,
@@ -1929,7 +1930,7 @@ function App() {
   const recoveryDownload = recoveryDownloadAction(localRecoveries, downloadDraft);
   // The page menu: Document actions on desktop, the ⋯ menu on phones. A run
   // of entries with one `group` is one section of it.
-  const pageActions = session
+  const pageActions: PageMenuAction[] = session
     ? [
         session.canWrite && {
           key: "formatting",
@@ -1991,6 +1992,7 @@ function App() {
             group: "page",
             label: "Move to…",
             detail: placementProject?.title || undefined,
+            detailLabel: placementProject?.title ? `in ${placementProject.title}` : undefined,
             icon: FolderInput,
             run: startMove,
           },
@@ -2055,7 +2057,7 @@ function App() {
             }
           );
         })(),
-      ].filter((action) => !!action)
+      ].filter((action): action is PageMenuAction => !!action)
     : [];
   const brand = readDeploymentBrand();
   const recoveryState = session?.recoveryCapture?.state;
