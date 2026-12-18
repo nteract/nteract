@@ -719,10 +719,25 @@ try {
   await a.evaluate(() => scrollTo(0, 0));
   await field.click();
   const search = goTo.getByRole("textbox", { name: "Search this Page and your Pages" });
-  const found = goTo.getByRole("navigation", { name: "In this Page" });
+  const found = goTo.getByRole("navigation", { name: "On this Page" });
+  // With text in the field the groups replace the resting lists and the
+  // footer. A group shows three rows until Show all.
   await search.fill("filler");
+  await expect(found.getByRole("heading")).toHaveText("On this Page 8");
+  await expect(found.getByRole("link")).toHaveCount(3);
+  await found.getByRole("button", { name: "Show all 8 matches" }).click();
   await expect(found.getByRole("link")).toHaveCount(8);
+  // Show all is gone; focus is on the first row it revealed.
+  await expect(found.getByRole("link").nth(3)).toBeFocused();
   await expect(goTo.getByRole("group", { name: "This Page" })).toHaveCount(0);
+  await expect(goTo.getByRole("navigation", { name: "Pages", exact: true })).toHaveCount(0);
+  await expect(goTo.locator(".picker-footer")).toHaveCount(0);
+  await expect(goTo.getByRole("button", { name: "New Page “filler”" })).toBeVisible();
+  // A title that holds the text is in Titles, first.
+  await search.fill("go to fix");
+  await expect(
+    goTo.getByRole("navigation", { name: "Titles" }).getByRole("link").first(),
+  ).toContainText("Go to fixture");
   await search.fill("zebra");
   await expect(goTo.getByText("Nothing in this Page matches.")).toBeVisible();
   await search.fill("end.");
@@ -747,6 +762,37 @@ try {
   await expect(goTo).toHaveCount(0);
   await a.setViewportSize({ width: 1280, height: 900 });
   complete("Go to opens from the header's field with this Page's headings and actions");
+
+  stage = "A text match in another Page";
+  const word = `quokkawort${Date.now()}`;
+  const farId = await create(
+    a,
+    "Far fixture",
+    [
+      "## Near part",
+      "Opening text.",
+      ...Array(40).fill("Filler line."),
+      "## Deep part",
+      `The ${word} is here.`,
+    ].join("\n\n"),
+  );
+  for (let started = Date.now(); ; await a.waitForTimeout(200)) {
+    const answer = await tool(a, "search_pages", { query: word });
+    if (answer.results?.some((result) => result.page_id === farId)) break;
+    assert.ok(Date.now() - started < 20000, "the far fixture never became searchable");
+  }
+  await openPage(a, goToId, "Opening text.");
+  await field.click();
+  await search.fill(word);
+  const elsewhere = goTo.getByRole("navigation", { name: "Text in other Pages" });
+  await expect(elsewhere.getByRole("link")).toHaveCount(1);
+  await expect(elsewhere).toHaveAttribute("aria-busy", "false");
+  await elsewhere.getByRole("link").click();
+  await expect(goTo).toHaveCount(0);
+  await expect(a).toHaveURL(new RegExp(`/p/${farId}.*#deep-part$`));
+  // The first click lands on the match's heading, well below the fold.
+  await expect(content(a).first().locator("h2", { hasText: "Deep part" })).toBeInViewport();
+  complete("A text match in another Page opens that Page at the match's heading");
 
   assert.deepEqual(report.errors, []);
 } catch (error) {

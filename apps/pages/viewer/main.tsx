@@ -1510,9 +1510,14 @@ function App() {
    * placed or not (pageCreations in page-create-machine.ts). */
   async function create() {
     if (creations.pending || host.current?.authRequired) return;
-    await creations.exclusive(createDraft);
+    await creations.exclusive(() => createDraft());
   }
-  async function createDraft() {
+  /** New Page in Your items with the title Go to's field holds. */
+  async function createNamed(title: string) {
+    if (creations.pending || host.current?.authRequired) return;
+    await creations.exclusive(() => createDraft(title));
+  }
+  async function createDraft(title = "") {
     setCreating(true);
     setError("");
     setPickerError("");
@@ -1525,7 +1530,7 @@ function App() {
       if (!loaded) return;
       const { PageSession } = loaded;
       const next = await PageSession.create(
-        { title: "Untitled" },
+        { title: title || "Untitled" },
         {
           authentication: authentication.current,
           refreshSession: () => auth.current!.refresh(),
@@ -1542,7 +1547,9 @@ function App() {
       setNotice("");
       // The account's own views gain the new Page.
       listingCache.forgetOwnedViews();
-      if (await install(next, revision, { focusEmpty: false })) setTitleFocusRequest(next);
+      // An unnamed Page names itself first.
+      if ((await install(next, revision, { focusEmpty: false })) && !title)
+        setTitleFocusRequest(next);
       void refresh().catch(() => {});
     } catch (error) {
       if (host.isCurrent(revision) && !bannerShows(error)) {
@@ -2316,8 +2323,15 @@ function App() {
               loading: pickerLoading,
               currentId: page?.page_id,
               onClose: () => picker.close(),
-              onOpen: open,
+              onOpen: (id, options) => {
+                // A match in another Page's text opens that Page at the
+                // match's heading, as the library's does.
+                if (options?.anchor) headingScroll.request(id, options.anchor);
+                return open(id, options);
+              },
               onCreate: create,
+              onCreateNamed: (title) => void createNamed(title),
+              search: { call: tool, principal: account?.principal },
               createProject:
                 addsToProject && placement?.project_id
                   ? { project_id: placement.project_id, title: placementProject?.title }
@@ -2338,9 +2352,11 @@ function App() {
                 page &&
                 hasDocument(session) &&
                 editorModule &&
-                ((query: string, showMore: () => void) => (
+                ((query, showMore, matches) => (
                   <editorModule.GoToPage
                     query={query}
+                    matchLimit={matches.limit}
+                    onShowAllMatches={matches.expand}
                     session={session}
                     project={
                       placement?.project_id && placement.kind !== "project"

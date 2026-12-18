@@ -367,3 +367,39 @@
   padding: 0.25rem 1.5rem 0.75rem;
   font-size: 0.85rem;
 }
+/* With text in the field (go-to-results.ts): each group's heading carries
+   its count, and "Show all" reveals the rows past the first three. */
+.go-to-count {
+  float: right;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.picker-list.go-to-group {
+  padding-bottom: 0.5rem;
+}
+.go-to-show-all {
+  display: block;
+  min-height: 36px;
+  padding: 0 0.8rem;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+}
+.go-to-show-all:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.go-to-create {
+  margin-top: 0.25rem;
+  padding: 0.4rem 0.7rem;
+  border-top: 1px solid var(--border);
+}
+@media (pointer: coarse) {
+  .go-to-show-all {
+    min-height: 44px;
+  }
+}
+/* Results that answer older text than the field holds. */
+.go-to-group[aria-busy="true"] > :not(.picker-section) {
+  opacity: 0.55;
+}
