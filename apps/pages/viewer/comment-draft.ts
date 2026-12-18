@@ -1,5 +1,9 @@
 import * as A from "@automerge/automerge/slim";
-import { selectionContext } from "../model/comments.ts";
+import {
+  selectionContext,
+  resolvedCommentTarget,
+  type SelectionAnchor,
+} from "../model/comments.ts";
 import { draftComment, hasDraftText } from "./comment-composer.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
@@ -11,16 +15,19 @@ export type CommentDraftEndpoint = Readonly<{
 }>;
 export type CommentDraftTarget =
   | Readonly<{ kind: "block"; blockId: string }>
-  | Readonly<{ kind: "selection"; anchor: CommentDraftEndpoint; head: CommentDraftEndpoint }>;
+  | Readonly<SelectionAnchor>;
 export type CommentDraft = Readonly<{
   blockId: string;
   blockObjectId: string;
   target: CommentDraftTarget;
 }>;
-export type CommentDraftSelection = { text: string; occurrence: number };
+export type CommentDraftSelection =
+  | { text: string; occurrence: number }
+  | { text: string; cells: { first: number; last: number } };
 export type ResolvedCommentTarget =
   | { block_id: string }
-  | { block_id: string; selected_text: string; occurrence: number };
+  | { block_id: string; selected_text: string; occurrence: number }
+  | { block_id: string; selected_text: string; [resolvedCommentTarget]: SelectionAnchor };
 export type CommentDraftSessionLike = {
   doc: PageDoc;
   commentThreads?: Record<string, unknown> | null;
@@ -49,6 +56,27 @@ export function captureCommentDraft(
 
   let target: CommentDraftTarget = { kind: "block", blockId };
   if (selection) {
+    const field = "richText",
+      source = block[field],
+      textObjectId = A.getObjectId(block, field);
+    if (typeof source !== "string" || !textObjectId) throw changedPassage();
+    const endpoint = (offset: number): CommentDraftEndpoint =>
+      Object.freeze({
+        blockId,
+        textObjectId,
+        relativePositionBase64: btoa(A.getCursor(doc, ["blocks", blockId, field], offset)),
+      });
+    if ("cells" in selection) {
+      const { first, last } = selection.cells;
+      target = Object.freeze({
+        kind: "selection",
+        cells: true,
+        anchor: endpoint(first),
+        head: endpoint(last),
+      });
+      if (selectionContext(doc, target)?.status !== "attached") throw changedPassage();
+      return Object.freeze({ blockId, blockObjectId, target });
+    }
     const { text, occurrence } = selection;
     if (
       typeof text !== "string" ||
@@ -58,22 +86,12 @@ export function captureCommentDraft(
       occurrence > 10000
     )
       throw Error("Select a passage before commenting");
-    const field = "richText",
-      source = block[field],
-      textObjectId = A.getObjectId(block, field);
-    if (typeof source !== "string" || !textObjectId) throw changedPassage();
     let start = -1;
     for (let i = 0; i < occurrence; i++) {
       start = source.indexOf(text, start + 1);
       if (start < 0) throw changedPassage();
     }
 
-    const endpoint = (offset: number): CommentDraftEndpoint =>
-      Object.freeze({
-        blockId,
-        textObjectId,
-        relativePositionBase64: btoa(A.getCursor(doc, ["blocks", blockId, field], offset)),
-      });
     const lastChar = Array.from(text).at(-1) ?? "";
     target = {
       kind: "selection",
@@ -104,6 +122,12 @@ export function resolveCommentDraft(doc: PageDoc, draft: CommentDraft): Resolved
     const offset = A.getCursorPosition(doc, path, cursor);
     if (A.getCursor(doc, path, offset) !== cursor) throw changedPassage();
   }
+  if (draft.target.cells)
+    return {
+      block_id: draft.blockId,
+      selected_text: context.text,
+      [resolvedCommentTarget]: draft.target,
+    };
   const source = block[field],
     start = context.start.offsetUtf16,
     selected = source.slice(start, context.end.offsetUtf16);

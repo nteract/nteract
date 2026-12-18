@@ -1863,7 +1863,12 @@ Shape ([model/comments-doc.ts](model/comments-doc.ts)):
 A message's `author` is `{ principal, displayName, driver, agent? }`; `agent` is `{ name?, model? }`
 in the `_meta.agent` bounds, set when the message is created and admitted on any message.
 `target` is a cursor anchor into the Page document, `{ kind: "block", blockId }`
-or `{ kind: "selection", anchor, head, quote? }`, resolved against the Page on read.
+or `{ kind: "selection", anchor, head, quote?, cells? }`, resolved against the Page on read.
+A Wordgard cell selection stamps `comment-cells` in the comments document.
+With `cells: true` the endpoints name the top-left and bottom-right cell
+markers, including empty cells. The rectangle follows intervening edits.
+Removing either corner detaches it. Earlier clients without this feature
+open these comments read-only. Existing passage anchors keep their meaning.
 New passage comments carry the `comment-quote` schema feature. The sidebar
 shows the live passage while its anchor survives, and its saved excerpt (up
 to 320 UTF-16 code units) if the passage is removed. Earlier selection anchors
@@ -6376,6 +6381,18 @@ them (`nodeAt` in [model/addresses.ts](model/addresses.ts), `agentView` in
 `list_page_comments` reports a thread's `node_id` and its
 `selectionContext.start` and `end` offsets the same way
 ([model/read-comments.ts](model/read-comments.ts)).
+In an editable table the thread still names the table. `selectionContext.table`
+adds the current zero-based `row` and `column`, `row_id` (null if unaddressable),
+`header`, `cell`, and parallel `headers` and `cells` arrays starting at
+`column_start`. Row 0 is the header. A `text` selection keeps its exact
+passage. For a `cells` selection the offsets enclose the two corner markers,
+and `row_count` and `column_count` give the rectangle. A multi-row selection
+includes `rows` with each row's index, ID and cells. The preview sets
+`truncated` beyond eight rows, twelve columns or 128 UTF-16 units per cell.
+Header names stay exact for use as a row edit's `column`. A name longer than
+the 1,024-unit selector limit reads as null and sets `truncated`.
+Read the table by its ID for omitted context. The inbox quote is a compact
+snapshot from the last comment push. Page-scoped reads resolve current values.
 
 An agent's write with no text range to show (a deleted node, a changed image or
 dataframe, content written into an empty Page) is kept as a cursor on the place

@@ -1386,6 +1386,12 @@
   background: color-mix(in oklab, var(--muted) 75%, var(--card));
   z-index: 4;
 }
+/* A cell can be empty or pinned. Keep its discussion visible over its
+   own background without moving the grid or obscuring a selection. */
+.wordgard-document wg-content :is(td, th):is(.comment-passage, .comment-draft-passage) {
+  outline: 1px solid var(--comment-anchor-line);
+  outline-offset: -1px;
+}
 /* Selection takes precedence over header, hover and sticky-column styling. */
 .wordgard-document :is(wg-content, :where(.preview-content)) .wg-selected-cell {
   background: var(--accent) !important;

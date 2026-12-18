@@ -1524,12 +1524,11 @@ Comments tolerate concurrent typing. add matches selected_text and occurrence at
 revision, the revision you read, and anchors native cursors there. It succeeds
 while the passage still exists, even if the Page changed since. A passage deleted
 since the read returns edit_conflict; a revision the host no longer knows returns
-resync_required. A comment without selected_text needs only its node to exist. list_page_comments
-returns each thread's node_id, the node its passage starts in, and selectionContext
-offsets counted from that node's start, as presence offsets are. reply, resolve,
-reopen, edit and delete_message do not read Page text: revision is optional and
-never compared.
-If you send it, keep it unchanged on retries, because it is part of the payload.
+resync_required. A comment without selected_text needs only its node to exist.
+list_page_comments returns node_id and selectionContext offsets from that node's
+start. In tables, selectionContext.table includes headers, cells and row_id.
+reply, resolve, reopen, edit and delete_message ignore revision. If supplied,
+keep it unchanged on retries because it is part of the payload.
 
 To resolve or reopen many threads, send thread_ids instead of thread_id: 1–100
 unique IDs, never both fields. The batch is one comments change under one

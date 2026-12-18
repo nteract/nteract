@@ -1,7 +1,7 @@
 import * as A from "@automerge/automerge/slim";
 import { splitGfmRow } from "./table-row-markdown.ts";
 import { textPath } from "./richtext-format.ts";
-import { Table, Alignment } from "./wordgard-doc.ts";
+import { Table, Alignment, LineBreak, PagesImage } from "./wordgard-doc.ts";
 import { blockAddresses } from "./node-addresses.ts";
 import { parseInlineMarkdown } from "./markdown-inline.ts";
 import { markExpand } from "./marks.ts";
@@ -11,7 +11,7 @@ import { spendInPlaceRead } from "./insert-in-place.ts";
 import { refused } from "./edit-refusals.ts";
 import { blockReads } from "./block-reads.ts";
 
-const MAX_COLUMN_LENGTH = 1024;
+export const MAX_COLUMN_LENGTH = 1024;
 import type { PageDoc } from "../types/pages.d.ts";
 import type { BlockReads } from "./block-reads.ts";
 import type { EditTraceEntry } from "./agent-presence.ts";
@@ -27,6 +27,7 @@ export type TableCellInfo = {
   hasMarker: boolean;
   align: string | null;
   text: string;
+  displayText?: string;
 };
 export type TableRowInfo = {
   id: string | null;
@@ -98,6 +99,19 @@ export function tableRowsInBlock(
         const align = cell.mark(Alignment) ?? null;
         // Strip embedded object-replacement chars when reading visible header text.
         const text = visibleSlice(richText, addr.opening, contentStart, ce);
+        // Keep the existing column selector in text. A preview also needs
+        // breaks between words and a label for an image-only cell.
+        const displayText =
+          cell.isPlot && text.length !== ce - contentStart
+            ? cell.content
+                .map((part) => {
+                  if (part.isText) return String(part.param);
+                  if (part.type === LineBreak.type) return "\n";
+                  if (part.type === PagesImage) return "[Image]";
+                  return "[Embed]";
+                })
+                .join("")
+            : undefined;
         cells.push({
           index: colIndex,
           start: cs,
@@ -106,6 +120,7 @@ export function tableRowsInBlock(
           hasMarker: hasCellMarker,
           align: typeof align === "string" ? align : null,
           text,
+          ...(displayText !== undefined && { displayText }),
         });
         cellWg += cell.length;
       }

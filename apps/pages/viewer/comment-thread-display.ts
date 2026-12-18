@@ -455,7 +455,8 @@ export function passageExcerpt(
     const from = context.start.offsetUtf16;
     const to = context.end ? context.end.offsetUtf16 : from;
     const passageText = context.text ?? "";
-    if (!source || to > source.length) return { before: "", passage: passageText, after: "" };
+    if ("cells" in target || !source || to > source.length)
+      return { before: "", passage: passageText, after: "" };
     let head = source.slice(0, from);
     head = head.slice(Math.max(...[...head].map((c, i) => (BOUNDARY.test(c) ? i + 1 : 0)), 0));
     let tail = source.slice(to);

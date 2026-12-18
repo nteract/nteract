@@ -4,6 +4,7 @@ import { commentBodyProjection, setCommentContent } from "./comment-content.ts";
 import {
   COMMENTS_FEATURE,
   COMMENT_AGENT_FEATURE,
+  COMMENT_CELLS_FEATURE,
   COMMENT_QUOTE_FEATURE,
   COMMENT_QUOTE_LENGTH,
   commentThreads,
@@ -11,6 +12,7 @@ import {
 import { commentDecision, requireCommentDecision } from "./comment-rules.ts";
 import { documentFeatures, stampFeatures } from "./schema-features.ts";
 import { storedFormUnsupported } from "./stored-form.ts";
+import { commentTables, selectedCellText, type TableContext } from "./comment-table.ts";
 import { markerType } from "./node-registry.ts";
 import { readViewNode, VIEW_BLOCK } from "../shared/views.ts";
 
@@ -30,6 +32,7 @@ export type SelectionContext =
       start: { blockId: string; offsetUtf16: number };
       end: { blockId: string; offsetUtf16: number };
       text: string;
+      table?: TableContext;
     }
   | { status: "detached" };
 export type SelectionAnchor = Extract<CommentAnchor, { kind: "selection" }>;
@@ -86,7 +89,15 @@ export function selectedEmbedLabel(
 export function selectionContext(
   doc: CommentPageDoc,
   target: CommentAnchor | null | undefined,
-  { requireOriginalEnd = false } = {},
+  {
+    requireOriginalEnd = false,
+    tables,
+    onCell,
+  }: {
+    requireOriginalEnd?: boolean;
+    tables?: ReturnType<typeof commentTables>;
+    onCell?: (contentStart: number, end: number) => void;
+  } = {},
 ): SelectionContext | undefined {
   if (target?.kind !== "selection") return undefined;
   const page = doc as PageDoc;
@@ -99,9 +110,30 @@ export function selectionContext(
     const path = ["blocks", a.blockId, "richText"];
     if ([a, b].some((p) => A.getObjectId(block, "richText") !== String(p.textObjectId)))
       return { status: "detached" };
-    const from = A.getCursorPosition(doc, path, atob(String(a.relativePositionBase64)));
+    const anchor = atob(String(a.relativePositionBase64));
+    const from = A.getCursorPosition(doc, path, anchor);
     const head = atob(String(b.relativePositionBase64));
     let last = A.getCursorPosition(doc, path, head);
+    if (target.cells) {
+      // Cell markers must both survive. A cursor moved by deletion must never
+      // silently point a discussion at the next row or column.
+      if (A.getCursor(doc, path, from) !== anchor || A.getCursor(doc, path, last) !== head)
+        return { status: "detached" };
+      const rect = (tables ?? commentTables(page))(a.blockId, from, last + 1, true);
+      if (!rect) return { status: "detached" };
+      if (onCell) {
+        for (let row = rect.first; row <= rect.last; row++)
+          for (const cell of rect.rows[row].cells.slice(rect.left, rect.right + 1))
+            if (cell.hasMarker) onCell(cell.contentStart, cell.end);
+      }
+      return {
+        status: "attached",
+        start: { blockId: a.blockId, offsetUtf16: from },
+        end: { blockId: b.blockId, offsetUtf16: last + 1 },
+        text: selectedCellText(rect.table),
+        table: rect.table,
+      };
+    }
     if (A.getCursor(doc, path, last) !== head) {
       // The stored cursor moves right on deletion. If both ends now resolve
       // to that boundary, the entire selection has gone.
@@ -115,10 +147,12 @@ export function selectionContext(
     if (point === undefined) return { status: "detached" };
     const to = last + (point > 0xffff ? 2 : 1);
     if (to <= from) return { status: "detached" };
+    const table = tables?.(a.blockId, from, to, false)?.table;
     return {
       status: "attached",
       start: { blockId: a.blockId, offsetUtf16: from },
       end: { blockId: b.blockId, offsetUtf16: to },
+      ...(table && { table }),
       text:
         selectedEmbedLabel(doc, a.blockId, from, to) ??
         block.richText.slice(from, to).replaceAll("\ufffc", "\n"),
@@ -151,12 +185,19 @@ export function threadsOf(
   return commentsDoc ? commentThreads(commentsDoc) : {};
 }
 
+// The viewer needs the table projection only to render cell ranges. Agent
+// reads also request surrounding rows for ordinary text passages.
 export function projectComments(page: CommentPageDoc, commentsDoc: unknown) {
+  const tables = commentTables(page as PageDoc);
   return Object.entries(threadsOf(page, commentsDoc)).map(([id, t]) => ({
     ...t,
     id,
     state: t.status?.value,
-    selectionContext: selectionContext(page, t.target),
+    selectionContext: selectionContext(
+      page,
+      t.target,
+      t.target?.kind === "selection" && t.target.cells ? { tables } : {},
+    ),
     messages: Object.entries(t.messages ?? {})
       .map(([msgId, m]) => {
         const record = m as CommentMessage & { body?: unknown };
@@ -428,6 +469,10 @@ export function applyComment(
       target = captureSelectionTarget(page, id, String(input.selected_text), input.occurrence);
     if (target.kind === "selection") {
       const ctx = selectionContext(page, target);
+      if (target.cells) {
+        if (ctx?.status !== "attached") throw Error("Selected cells changed; select them again");
+        stampFeatures(stampable, [COMMENT_CELLS_FEATURE]);
+      }
       const text = ctx?.status === "attached" ? ctx.text : undefined;
       if (text) {
         const excerpt =

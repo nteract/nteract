@@ -1,3 +1,4 @@
+import { inlineCellQuote } from "../model/comment-table.ts";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { EmptyStateArt } from "./EmptyStateArt.tsx";
@@ -1286,7 +1287,9 @@ function ThreadRow({
             {anchor.kind === "block" && <ListChecks size={12} aria-hidden="true" />}
             <span>
               {anchor.kind === "selection"
-                ? anchor.text
+                ? thread.target?.kind === "selection" && thread.target.cells
+                  ? inlineCellQuote(anchor.text)
+                  : anchor.text
                 : anchor.kind === "block"
                   ? anchor.label
                   : "Passage removed"}
@@ -1412,7 +1415,10 @@ function ThreadView({
         <div className={"thread-passage thread-passage-" + location.anchor.kind}>
           {excerpt ? (
             <PassageSnippet thread={thread}>
-              <p className="thread-passage-text">
+              <p
+                className="thread-passage-text"
+                data-cells={thread.target?.kind === "selection" ? thread.target.cells : undefined}
+              >
                 {excerpt.before}
                 <mark>{excerpt.passage}</mark>
                 {excerpt.after}
