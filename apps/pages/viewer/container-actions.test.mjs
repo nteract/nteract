@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { JSDOM } from "jsdom";
+import { MoveDialog } from "./MoveDialog.tsx";
 import {
   createProject,
   loadParentChoices,
@@ -189,4 +193,77 @@ test("the Move dialog says where the Page is now", () => {
     place: "This Project",
     parent: null,
   });
+});
+
+test("the Move dialog opens with where the Page is now", async (t) => {
+  const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
+    url: "https://pages.example/",
+  });
+  const names = [
+    "window",
+    "document",
+    "Node",
+    "NodeFilter",
+    "Element",
+    "HTMLElement",
+    "HTMLInputElement",
+    "HTMLDialogElement",
+    "Event",
+    "CustomEvent",
+    "MutationObserver",
+  ];
+  const saved = Object.fromEntries(
+    [...names, "getComputedStyle", "IS_REACT_ACT_ENVIRONMENT"].map((name) => [
+      name,
+      globalThis[name],
+    ]),
+  );
+  for (const name of names) globalThis[name] = name === "window" ? dom.window : dom.window[name];
+  globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  dom.window.HTMLDialogElement.prototype.showModal ??= function () {
+    this.open = true;
+  };
+  dom.window.HTMLDialogElement.prototype.close ??= function () {
+    this.open = false;
+  };
+  const roots = [];
+  t.after(async () => {
+    for (const root of roots) act(() => root.unmount());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    dom.window.close();
+    Object.assign(globalThis, saved);
+  });
+  const PROJECT = "prj_f4f2c02f-31bc-46f3-876c-1f67991e9f51";
+  const now = async (origin) => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => {
+      root.render(
+        createElement(MoveDialog, {
+          // No Pages to go under: the parent's title never loads.
+          tool: async () => ({ pages: [] }),
+          pageId: "32a5706d-9a23-40b3-846e-c63798eac825",
+          title: "Design Doc",
+          origin,
+          projects: [{ project_id: PROJECT, title: "Search beta" }],
+          onClose() {},
+          onMoved() {},
+        }),
+      );
+    });
+    // The dialog's surface is a lazy chunk.
+    for (let i = 0; i < 20 && !host.ownerDocument.querySelector(".move-dialog p"); i++)
+      await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    // The first note in the form; the second is the standing advice.
+    return [...document.querySelectorAll(".move-dialog")].at(-1).querySelector(".container-note")
+      .textContent;
+  };
+  assert.equal(await now({ target: PROJECT, parent_id: null }), "Now in Search beta.");
+  assert.equal(await now(null), "Now in Your items.");
+  assert.equal(
+    await now({ target: PROJECT, parent_id: "0b0e6c7e-3f2b-4a55-9d0c-2f6f8f1f7a11" }),
+    "Now in Search beta, under another Page.",
+  );
 });
