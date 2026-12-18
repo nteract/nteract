@@ -53,6 +53,8 @@ export type MobileBarProps = {
   onImage: () => void;
   imageAlignmentControl?: import("react").ReactNode;
   onComment: () => boolean;
+  /** A pointer went down on the bar. */
+  onPress?: () => void;
   /** Leave the editor for the Go to sheet. */
   onGoTo?: () => void;
   onFocusChange?: (focused: boolean) => void;
@@ -138,6 +140,7 @@ export function MobileBar({
   onImage,
   imageAlignmentControl,
   onComment,
+  onPress,
   onGoTo,
   onFocusChange,
   barRef,
@@ -306,6 +309,13 @@ export function MobileBar({
       className="mobile-bar"
       role="toolbar"
       aria-label="Text formatting"
+      // iOS takes focus from the editor on the mouse events it sends after a
+      // touch, whatever pointerdown did. Refuse those too, and tell the editor
+      // a press began while it still has focus, in case focus goes anyway.
+      onPointerDownCapture={() => onPress?.()}
+      onMouseDown={(event) => {
+        if (!(event.target as Element).closest("select, input")) event.preventDefault();
+      }}
       onFocus={() => onFocusChange?.(true)}
       onBlur={(event) => {
         const next = event.relatedTarget as Node | null;

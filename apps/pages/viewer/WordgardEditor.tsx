@@ -380,6 +380,10 @@ const NODE_TEXT_KEYS = [
   ...Array.from({ length: 7 }, (_, level) => `Ctrl-Shift-${level}`),
 ];
 
+/** How long after a press on the phone bar its click still counts as the
+ * editor's. A tap is over well inside this. */
+const BAR_PRESS_MS = 1000;
+
 export function WordgardEditor(props: WordgardEditorProps) {
   const {
     replica,
@@ -450,6 +454,8 @@ export function WordgardEditor(props: WordgardEditorProps) {
   const [barFocus, setBarFocus] = useState(false);
 
   const mobileBar: import("react").RefObject<HTMLDivElement | null> = useRef(null);
+  // When a press on the bar last began with this editor focused.
+  const barPressed = useRef(-Infinity);
   // Agent caret glide is an experiment; with it off the caret layer is unchanged.
   const glide = glideSettings();
   const flushGlide = useRef(() => {});
@@ -1790,10 +1796,17 @@ export function WordgardEditor(props: WordgardEditorProps) {
       report(error);
     }
   }
-  // Mobile bar commands act only while this editor or its bar holds focus.
+  // Mobile bar commands act only while this editor or its bar holds focus,
+  // or when the press on the bar began while the editor had it: iOS can take
+  // focus from the editor between a button's pointerdown and its click.
   function ownsBar() {
     const editor = view.current;
-    return !!editor && (editor.hasFocus || !!mobileBar.current?.contains(document.activeElement));
+    return (
+      !!editor &&
+      (editor.hasFocus ||
+        !!mobileBar.current?.contains(document.activeElement) ||
+        performance.now() - barPressed.current < BAR_PRESS_MS)
+    );
   }
   function chooseImage() {
     const editor = view.current;
@@ -2111,6 +2124,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
           onStyle={(value) => ownsBar() && run(value === "code" ? "code-block" : value)}
           onImage={() => ownsBar() && chooseImage()}
           onComment={() => ownsBar() && commentHere()}
+          onPress={() => {
+            if (view.current?.hasFocus) barPressed.current = performance.now();
+          }}
           onGoTo={() => {
             if (!ownsBar()) return;
             // Blur first: the keyboard closes, the header returns, and closing
