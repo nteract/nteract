@@ -16,16 +16,15 @@ anchored to passages. People write in the Wordgard editor. Agents read and edit
 the same content over HTTP and MCP. Projects organize Pages. Code blocks display
 source; notebooks execute it.
 
-[DIRECTION.md](DIRECTION.md) is the one direction for this work: where Pages
-is going, the order of work, and the rules for deployed targets. Read it
-before changing the document model, sync, or agent tools.
+Pages is feature-complete; current work is polish and performance. Read
+[AGENTS.md](AGENTS.md) before changing the document model, sync, or agent
+tools.
 
 ## Documents
 
 | Doc | Read it for |
 | --- | --- |
 | [AGENTS.md](AGENTS.md) | Contributor rules and workflow |
-| [DIRECTION.md](DIRECTION.md) | Destination, what changes, order of work, rules for targets |
 | [REFERENCE.md](REFERENCE.md) | Current host, viewer and tool behavior on `main` |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Targets, release, rollback, operations |
 | [UPSTREAM.md](UPSTREAM.md) | Direct Automerge sync and the Wordgard release Pages uses |

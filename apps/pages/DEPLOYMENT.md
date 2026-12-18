@@ -686,8 +686,7 @@ still list, trash, restore and permanently delete it
 ([REFERENCE.md](REFERENCE.md#document-formats-in-the-host-record)).
 
 A record without the stamp, or stamped with `pages.page` 2 and
-`pages.comments` 1, is refused the same way. Format 3 moves node ids
-([DIRECTION.md](DIRECTION.md#rules-for-the-work)), so a deployment moves to it
+`pages.comments` 1, is refused the same way. Format 3 moves node ids, so a deployment moves to it
 by starting empty: a Page that remains in an earlier format is refused one by
 one rather than opened. No command empties a deployment.
 

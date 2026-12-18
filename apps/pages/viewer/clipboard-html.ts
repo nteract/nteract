@@ -207,7 +207,7 @@ const BLOCK_ELEMENTS = new Set(
  * text keeps a block boundary from what's around it. Inner asides unwrap
  * first, so a nested one's text stays apart from its parent's.
  * Pages has no Markdown form for an aside, and whether it should hold one
- * is open (DIRECTION.md). An aside copied inside Pages keeps its attribute
+ * is open. An aside copied inside Pages keeps its attribute
  * and pastes back as an aside.
  */
 export function unwrapPastedAsides(html: string, parser: DOMParser = new DOMParser()): string {

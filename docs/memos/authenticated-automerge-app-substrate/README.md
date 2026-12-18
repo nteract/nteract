@@ -11,7 +11,7 @@ host.
 | Today | Where |
 | --- | --- |
 | Pages syncs with plain Automerge sync through its own `AutomergeSyncBackend`, on a pinned Repo 3 package with source-hash-checked patches | [apps/pages/UPSTREAM.md](../../../apps/pages/UPSTREAM.md) |
-| Pages direction: destination, order of work, target rules | [apps/pages/DIRECTION.md](../../../apps/pages/DIRECTION.md) |
+| Pages contributor rules for documents, sync and tools | [apps/pages/AGENTS.md](../../../apps/pages/AGENTS.md) |
 | Unmet infrastructure promotion gates | [celld memo](../celld-hosted-room-substrate.md) |
 | What applications may store and edit | [Extensible document contracts](../extensible-automerge-document-contracts.md) |
 | October 2026 Repo 3 and Subduction evaluation | [archive/subduction-evaluation-2026-10.md](archive/subduction-evaluation-2026-10.md) |

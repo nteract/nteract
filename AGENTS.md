@@ -37,7 +37,6 @@ in both products. Name the product and its state owner when describing a change.
   organize Pages. Its source is in `apps/pages` (in the root pnpm workspace); start with
   the [Pages guide](apps/pages/README.md) and
   [scoped instructions](apps/pages/AGENTS.md).
-  Pages work starts at [DIRECTION.md](apps/pages/DIRECTION.md).
 - **Sift** is the data explorer and table UI used by notebooks and Pages, also
   available as a standalone library. Start with [its guide](packages/sift/README.md).
 - **Runtime and client libraries** support notebook execution and programmatic
