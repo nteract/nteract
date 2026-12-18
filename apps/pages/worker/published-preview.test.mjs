@@ -647,6 +647,21 @@ test("the published image is served from stored records; the Page host is asked 
   assert.equal((await png()).status, 200);
   assert.equal(asked, 1, "a fresh record asks no host");
 
+  // A record without the envelope's text reads as missing, and the host writes it whole.
+  await bucket.put(
+    key,
+    JSON.stringify({
+      asset_id: asset,
+      mime_type: "image/png",
+      revision: 1,
+      checked_at: Date.now(),
+    }),
+  );
+  assert.equal((await png()).status, 200);
+  assert.equal(asked, 2);
+  assert.equal(record().title, "Approved title");
+  asked = 1;
+
   // An old record is served at once and rechecked behind the response.
   await bucket.put(
     key,

@@ -689,7 +689,8 @@ async function projectPreviewPage(
  * A Page's published preview, read from R2 alone when its preview record is
  * there. Without a record the Page host is asked once and writes it. Null
  * means nothing is published. Throws when neither the record nor the host
- * answers in time, so a caller never reports a published preview as missing.
+ * answers, so a caller never reports a published preview as missing.
+ * `timeoutMs` bounds each host call, not the R2 reads around it.
  */
 export async function storedPublishedPreview(
   env: PagesEnv,
@@ -701,14 +702,11 @@ export async function storedPublishedPreview(
   const bucket = env.PAGES_ASSETS as PagesR2Bucket | undefined;
   if (!bucket) return readPublishedPreview(env, pageId, timeoutMs);
   const ask = () => readPublishedPreview(env, pageId, timeoutMs, { fill: true });
-  const read = async (): Promise<PublishedPreviewPublic | null> => {
-    const stored = await readPreviewRecord(bucket, pageId);
-    const age = stored ? previewRecordAge(stored.checked_at, Date.now()) : "expired";
-    if (!stored || age === "expired") return ask();
-    if (age === "stale") return recheck<PublishedPreviewPublic | null>(background, stored, ask);
-    return stored;
-  };
-  return withTimeout(read(), timeoutMs, "Preview check timed out");
+  const stored = await readPreviewRecord(bucket, pageId);
+  const age = stored ? previewRecordAge(stored.checked_at, Date.now()) : "expired";
+  if (!stored || age === "expired") return ask();
+  if (age === "stale") return recheck<PublishedPreviewPublic | null>(background, stored, ask);
+  return stored;
 }
 
 /**
@@ -721,16 +719,8 @@ export async function storedPublishedProjectPreview(
   background?: Background,
   timeoutMs: number = 2000,
 ): Promise<PublishedPreviewPublic | null> {
-  const deadline = Date.now() + timeoutMs;
-  const pageId = await withTimeout(
-    projectPreviewPage(env, projectId, background, timeoutMs),
-    timeoutMs,
-    "Project preview check timed out",
-  );
-  if (!pageId) return null;
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) throw new HttpError(503, "Project preview check timed out");
-  return storedPublishedPreview(env, pageId, background, remaining);
+  const pageId = await projectPreviewPage(env, projectId, background, timeoutMs);
+  return pageId ? storedPublishedPreview(env, pageId, background, timeoutMs) : null;
 }
 
 /**

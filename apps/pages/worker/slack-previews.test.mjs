@@ -350,7 +350,8 @@ test("unfurls read stored preview records; a lookup that fails is retried, never
   const held = [];
   await share(`${origin}/p/${id}`, { background: (work) => held.push(work) });
   assert.equal(image(), `${origin}/p/${id}/preview.png?v=3`);
-  assert.equal(held.length, 1);
+  // The lookup itself is held, and so is the check it started.
+  assert.equal(held.length, 2);
   await Promise.all(held);
 
   // No record and no answer: Slack retries. A card without the image is not sent.
@@ -361,4 +362,45 @@ test("unfurls read stored preview records; a lookup that fails is retried, never
   objects.delete(`public-previews/project/${projectId}`);
   await assert.rejects(share(`${origin}/project/${projectId}`));
   assert.equal(calls.length, sent);
+
+  // A link that fails does not hold back one that answers. The error still
+  // asks Slack to send the event again.
+  objects.set(`public-previews/p/${id}`, record(0));
+  const mixed = await signed({
+    type: "event_callback",
+    team_id: "T_TEST",
+    event: {
+      type: "link_shared",
+      channel: "C_TEST",
+      message_ts: "1.2",
+      links: [{ url: `${origin}/project/${projectId}` }, { url: `${origin}/p/${id}` }],
+    },
+  });
+  await assert.rejects(handleSlackPreview(mixed, stored, { send }), { status: 503 });
+  assert.equal(calls.length, sent + 1);
+  assert.equal(calls.at(-1).metadata.entities.length, 1);
+  assert.equal(image(), `${origin}/p/${id}/preview.png?v=3`);
+
+  // A lookup that outlasts its budget is an error, but its work is held, so
+  // the pointer is stored and the next delivery reads it.
+  const slow = {
+    getByName: () => ({
+      fetch: async () => {
+        await new Promise((done) => setTimeout(done, 900));
+        return Response.json({ owner: "owner-1", page_id: id });
+      },
+    }),
+  };
+  const ok = { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) };
+  Object.assign(stored, { PROJECTS: slow, CATALOGS: ok, PAGES: ok });
+  const late = [];
+  const background = (work) => late.push(work);
+  await assert.rejects(share(`${origin}/project/${projectId}`, { background }), {
+    message: "Preview check timed out",
+  });
+  await Promise.all(late);
+  assert.equal(JSON.parse(objects.get(`public-previews/project/${projectId}`)).page_id, id);
+  Object.assign(stored, { PROJECTS: down, CATALOGS: down, PAGES: down });
+  await share(`${origin}/project/${projectId}`, { background });
+  assert.equal(image(), `${origin}/project/${projectId}/preview.png?v=3`);
 });
