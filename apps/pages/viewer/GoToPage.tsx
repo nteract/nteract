@@ -89,7 +89,7 @@ export function GoToPage({
       );
     const shown = matchLimit == null ? matches : matches.slice(0, matchLimit);
     return (
-      <nav className="go-to-page" aria-label="On this Page">
+      <nav className="go-to-page" aria-label="On this Page" data-go-to-group="page">
         <h3 className="picker-section">
           On this Page <span className="go-to-count">{matches.length}</span>
         </h3>

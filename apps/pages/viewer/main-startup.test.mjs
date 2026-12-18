@@ -1230,7 +1230,11 @@ const editorSurface = {
       "div",
       { className: "fake-page-actions" },
       actions.map((action) =>
-        createElement("button", { key: action.key, onClick: action.run }, action.label),
+        createElement(
+          "button",
+          { key: action.key, "data-group": action.group, onClick: action.run },
+          action.label,
+        ),
       ),
     ),
 };
@@ -2510,6 +2514,40 @@ test("a tool call refused as signed out forgets the rows, checks the session and
   assert.deepEqual(rows(), ["Roadmap"]);
 });
 
+test("the page menu puts each action in its section and has no Save recovery copy", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  const session = Object.assign(fakeSession(ROADMAP, "one", "Roadmap"), {
+    canWrite: true,
+    // A refused sync is when the notice offers Save recovery copy. The menu
+    // still has no such entry.
+    refusalEvidence: { code: "schema_refused", correlated: true },
+    recoveryCapture: { state: { name: "idle" } },
+  });
+  globalThis.__openPage = async () => session;
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  await boot(signedIn, {
+    ...catalog,
+    read_page: ({ page_id }) => ({ page_id, kind: "page", breadcrumbs: [] }),
+  });
+  await until(() => pageAction("Move to Trash"));
+  const groups = [...document.querySelectorAll(".fake-page-actions button")].map((button) => [
+    button.textContent,
+    button.dataset.group,
+  ]);
+  assert.deepEqual(groups, [
+    ["Show formatting", "view"],
+    ["Copy link", "copy"],
+    ["Sources", "page"],
+    ["Move to…", "page"],
+    ["Move to Trash", "danger"],
+  ]);
+  assert.equal(
+    groups.some(([label]) => /recovery copy/i.test(label)),
+    false,
+  );
+});
+
 test("Project content documents offer neither Move nor Trash", async (t) => {
   cleanUp(t);
   globalThis.__editor = editorSurface;
@@ -2750,6 +2788,48 @@ test("a rename shows when Back returns to the library", async (t) => {
   assert.deepEqual(rows(), ["Roadmap v2", "Plan"], "the new title paints from memory");
   gate.release();
   await settle();
+});
+
+test("the header's Go to field names the Project and the Page, apart, and a Project's own content has no prefix", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Design Doc");
+  const projects = { list_projects: { projects: [{ project_id: PROJECT, title: "Search beta" }] } };
+  const field = () => document.querySelector("button.pages-trigger.document-switcher");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  await boot(signedIn, {
+    ...catalog,
+    ...projects,
+    read_page: { page_id: ROADMAP, project_id: PROJECT, kind: "page", breadcrumbs: [] },
+  });
+  await until(() => field()?.querySelector(".go-to-field-project"));
+  assert.equal(field().querySelector(".go-to-field-label").textContent, "Search beta / Design Doc");
+  // The Project and the Page are separate parts, so a long Project name is
+  // cut before the Page's title.
+  assert.equal(field().querySelector(".go-to-field-project").textContent, "Search beta");
+  assert.equal(field().querySelector(".go-to-field-label b").textContent, "Design Doc");
+  assert.equal(field().getAttribute("aria-label"), "Go to, Search beta, Design Doc");
+  assert.equal(field().querySelector(".go-to-field-label").getAttribute("aria-hidden"), "true");
+});
+
+test("the header's Go to field has no Project prefix on a Project's own content", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Search beta");
+  const field = () => document.querySelector("button.pages-trigger.document-switcher");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  const placed = deferredAnswer();
+  await boot(signedIn, {
+    ...catalog,
+    list_projects: { projects: [{ project_id: PROJECT, title: "Search beta" }] },
+    read_page: () => placed.promise,
+  });
+  await until(() => field()?.querySelector(".go-to-field-label"));
+  placed.resolve({ page_id: ROADMAP, project_id: PROJECT, kind: "project", breadcrumbs: [] });
+  await settle();
+  assert.equal(field().querySelector(".go-to-field-project"), null);
+  assert.equal(field().querySelector(".go-to-field-label").textContent, "Search beta");
+  assert.equal(field().getAttribute("aria-label"), "Go to, Search beta");
 });
 
 test("Back from an open Page closes the switcher picker and hides it on the dashboard", async (t) => {

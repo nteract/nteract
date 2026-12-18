@@ -5,12 +5,14 @@
 // anything else collapses them all.
 //
 // Events:
+//   { type: "opened" }                Go to opened, with an empty field
 //   { type: "typed", query }          the field's text changed
 //   { type: "expand", query, group }  "Show all" chosen in `group`
 
 export type GoToGroup = "titles" | "page" | "text";
 export type GoToExpanded = { query: string; groups: readonly GoToGroup[] };
 export type GoToExpandedEvent =
+  | { type: "opened" }
   | { type: "typed"; query: string }
   | { type: "expand"; query: string; group: GoToGroup };
 
@@ -27,6 +29,10 @@ export function goToExpandedTransition(
   event: GoToExpandedEvent | null | undefined,
 ): GoToExpanded {
   switch (event?.type) {
+    case "opened":
+      // Not `typed` with "": the same text typed after a reopen starts
+      // collapsed, and `typed` keeps the state for an unchanged query.
+      return state.query === "" && !state.groups.length ? state : initialGoToExpanded();
     case "typed":
       if (event.query === state.query) return state;
       return { query: event.query, groups: NONE };
@@ -38,6 +44,22 @@ export function goToExpandedTransition(
     default:
       return state;
   }
+}
+
+/** Focus moves to row `index` of `group`, counted from 0. */
+export type GoToExpandedEffect = { type: "focusRow"; group: GoToGroup; index: number };
+
+/**
+ * What runs once the new rows are on screen. "Show all" leaves the screen
+ * when its group expands, so focus goes to the first row it revealed.
+ */
+export function goToExpandedEffects(
+  previous: GoToExpanded,
+  next: GoToExpanded,
+  event: GoToExpandedEvent,
+): GoToExpandedEffect[] {
+  if (previous === next || event.type !== "expand") return [];
+  return [{ type: "focusRow", group: event.group, index: GO_TO_GROUP_ROWS }];
 }
 
 /**

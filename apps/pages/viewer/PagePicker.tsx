@@ -16,6 +16,9 @@ import {
   goToTitles,
   initialGoToExpanded,
   GO_TO_GROUP_ROWS,
+  goToExpandedEffects,
+  type GoToExpandedEffect,
+  type GoToExpandedEvent,
   type GoToGroup,
 } from "./go-to-results.ts";
 import { GoToTextSearch, type GoToTextSearchOptions } from "./go-to-text-search.ts";
@@ -113,6 +116,9 @@ export function PagePicker({
 }: PagePickerProps) {
   const title = goTo ? "Go to" : "Pages";
   const dialog: import("react").RefObject<HTMLDialogElement | null> = useRef(null);
+  // Where the press under way began, so a click that ends on the dialog can
+  // tell a press outside the panel from a drag out of it.
+  const pressedOn = useRef<EventTarget | null>(null);
   const [query, setQuery] = useState("");
   // The phone sheet's view (go-to-sheet.ts). Its focus effects wait for the
   // commit that draws the view they focus in.
@@ -138,7 +144,12 @@ export function PagePicker({
     if (!element) return;
     if (open && !element.open) {
       setQuery("");
+      setExpanded((state) => goToExpandedTransition(state, { type: "opened" }));
       setSheetState((state) => goToSheetTransition(state, { type: "opened" }));
+      // Opening a dialog focuses its first control, or the one marked
+      // autofocus. On the sheet that is the close button, which raises no
+      // keyboard; the field comes before it in the tab order.
+      element.querySelector(".picker-close")?.toggleAttribute("autofocus", phone);
       element.showModal();
       if (!phone) element.querySelector("input")?.focus();
     } else if (!open && element.open) {
@@ -152,8 +163,21 @@ export function PagePicker({
   const typing = goTo && query.trim() !== "";
   const [expanded, setExpanded] = useState(initialGoToExpanded);
   const shows = (group: GoToGroup) => expanded.query === query && expanded.groups.includes(group);
-  const expand = (group: GoToGroup) => () =>
-    setExpanded((state) => goToExpandedTransition(state, { type: "expand", query, group }));
+  // "Show all" leaves the screen when its group expands. The focus it held
+  // waits for the commit that draws the rows it revealed.
+  const expandedEffects: import("react").RefObject<GoToExpandedEffect[]> = useRef([]);
+  const expand = (group: GoToGroup) => () => {
+    const event: GoToExpandedEvent = { type: "expand", query, group };
+    const next = goToExpandedTransition(expanded, event);
+    expandedEffects.current = goToExpandedEffects(expanded, next, event);
+    if (next !== expanded) setExpanded(next);
+  };
+  useLayoutEffect(() => {
+    for (const effect of expandedEffects.current.splice(0))
+      dialog.current
+        ?.querySelectorAll<HTMLElement>(`[data-go-to-group="${effect.group}"] a`)
+        [effect.index]?.focus();
+  }, [expanded]);
   const searches = goTo && !!search;
   // `search` is read once: its `call` is the viewer's own, and the account
   // reaches the search through `bind`.
@@ -202,7 +226,20 @@ export function PagePicker({
     };
     place();
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    // The header's field also moves when the header's own content changes
+    // size, with the window as it was.
+    const header = document.querySelector(".app-header");
+    const observer =
+      header && typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
+    if (header) {
+      observer?.observe(header);
+      for (const part of header.querySelectorAll(".document-switcher, .brand, .header-actions"))
+        observer?.observe(part);
+    }
+    return () => {
+      window.removeEventListener("resize", place);
+      observer?.disconnect();
+    };
   }, [open, overField]);
   // Over an open Page, the ways out of it sit in a footer under the lists:
   // New Page, the indexes and Trash.
@@ -347,13 +384,13 @@ export function PagePicker({
     typing ? goToTitles(pages, onOpenProject ? projects : [], query) : [],
     shows("titles"),
   );
-  const text = typing ? textSearch?.view(currentId) : undefined;
+  const text = typing ? textSearch?.view(currentId, query) : undefined;
   const textRows = goToGroupRows(text?.results ?? [], shows("text"));
   const segments = textSearch?.loader.module?.snippetSegments;
   const results = (
     <>
       {titles.total > 0 && (
-        <nav className="picker-list go-to-group" aria-label="Titles">
+        <nav className="picker-list go-to-group" aria-label="Titles" data-go-to-group="titles">
           <h3 className="picker-section">
             Titles <span className="go-to-count">{titles.total}</span>
           </h3>
@@ -369,6 +406,7 @@ export function PagePicker({
           className="picker-list go-to-group"
           aria-label="Text in other Pages"
           aria-busy={text?.stale}
+          data-go-to-group="text"
         >
           <h3 className="picker-section">
             Text in other Pages <span className="go-to-count">{textRows.total}</span>
@@ -399,7 +437,7 @@ export function PagePicker({
               </a>
             );
           })}
-          {textRows.hidden > 0 && showAll("text", `Show all ${textRows.total} text matches`)}
+          {textRows.hidden > 0 && showAll("text", `Show all ${textRows.total} Pages`)}
         </nav>
       )}
       {onCreateNamed && (
@@ -438,7 +476,8 @@ export function PagePicker({
       />
     </label>
   );
-  const resting = (
+  // Hundreds of rows: built only when they show.
+  const resting = typing ? null : (
     <>
       {thisPage(null)}
       {!footer && create}
@@ -497,11 +536,9 @@ export function PagePicker({
     <>
       {!footer && index}
       {sheet ? (
-        // Opening a dialog focuses its first control. That is the close
-        // button, which raises no keyboard; go-to.css draws it after the field.
         <div className="picker-field-row">
-          {close}
           {field}
+          {close}
         </div>
       ) : (
         field
@@ -521,6 +558,9 @@ export function PagePicker({
       }
       aria-labelledby="page-picker-title"
       onClose={() => {
+        // Every way of closing ends here, Escape and the system's Back
+        // included, which close the dialog before `open` changes.
+        setSheetState((state) => goToSheetTransition(state, { type: "closed" }));
         if (!dialog.current?.open) onClose();
         // Closing returns focus to the opener. The phone bar's Go to button
         // is gone by then: opening the sheet blurred the editor, and the bar
@@ -533,8 +573,16 @@ export function PagePicker({
             .querySelector<HTMLElement>(".app-header .document-switcher")
             ?.focus({ preventScroll: true });
       }}
+      // A press outside the panel closes Go to. A press that began inside,
+      // such as a selection dragged out of the field, does not: its click
+      // lands on the dialog too.
+      onPointerDown={(event) => {
+        pressedOn.current = event.target;
+      }}
       onClick={(event) => {
-        if (event.target === dialog.current) onClose();
+        const began = pressedOn.current;
+        pressedOn.current = null;
+        if (event.target === dialog.current && (!began || began === dialog.current)) onClose();
       }}
     >
       <div className="picker-content">

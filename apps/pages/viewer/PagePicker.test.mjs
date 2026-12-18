@@ -130,7 +130,8 @@ test("the phone's sheet starts with its field and ends in the footer", async (t)
   assert.equal(title.nextElementSibling, row);
   assert.deepEqual(
     [...row.children].map((element) => element.getAttribute("aria-label") ?? element.className),
-    ["Close Go to", "picker-search"],
+    // In the order they show, so Tab goes from the field to the button.
+    ["picker-search", "Close Go to"],
   );
   const footer = dialog.querySelector(".picker-footer");
   assert.deepEqual(names(footer), ["New Page", "All Pages", "All Projects", "Trash"]);
@@ -171,6 +172,33 @@ test("More swaps the sheet for the page actions, and Back returns", async (t) =>
   await rerender({ open: true });
   assert.equal(dialog.querySelector(".go-to-more"), null);
   assert.ok(dialog.querySelector(".picker-field-row"));
+});
+
+test("Escape on the page actions leaves the sheet on its list for the next open", async (t) => {
+  const more = {
+    title: "Design Doc",
+    render: () => createElement("div", { className: "go-to-more" }, "actions"),
+  };
+  const children = (_query, showMore) =>
+    createElement("button", { className: "go-to-more-button", onClick: showMore }, "More");
+  const { dialog, rerender, calls } = await picker(t, { goTo: true, phone: true, more, children });
+  await act(() => dialog.querySelector(".go-to-more-button").click());
+  assert.ok(dialog.querySelector(".go-to-more"));
+  // The browser closes the dialog itself, then tells the page.
+  await act(() => {
+    dialog.removeAttribute("open");
+    dialog.dispatchEvent(new window.Event("close"));
+  });
+  assert.deepEqual(calls, ["close"]);
+  // The list is back before the sheet opens again, so the open sheet never
+  // draws the page actions and focus has a control to land on.
+  assert.equal(dialog.querySelector(".go-to-more"), null);
+  await rerender({ open: false });
+  await rerender({ open: true });
+  assert.equal(dialog.querySelector(".go-to-more"), null);
+  assert.ok(dialog.querySelector(".picker-field-row"));
+  // The close button is the control the opening dialog focuses.
+  assert.equal(dialog.querySelector(".picker-close").hasAttribute("autofocus"), true);
 });
 
 test("a wide window has no More view", async (t) => {
@@ -222,7 +250,9 @@ test("typing in Go to lists titles in a group of three with Show all, then New P
   const titles = dialog.querySelector('nav[aria-label="Titles"]');
   assert.deepEqual(names(titles), ["Rollout a", "Rollout b", "Rollout c", "Show all 5 titles"]);
   assert.equal(dialog.querySelector(".this-page").textContent, " rollout  3");
-  await act(() => titles.querySelector(".go-to-show-all").click());
+  const showAllTitles = titles.querySelector(".go-to-show-all");
+  showAllTitles.focus();
+  await act(() => showAllTitles.click());
   assert.deepEqual(names(titles), [
     "Rollout a",
     "Rollout b",
@@ -230,6 +260,8 @@ test("typing in Go to lists titles in a group of three with Show all, then New P
     "Rollout d",
     "RolloutProject",
   ]);
+  // Show all is gone; focus is on the first row it revealed.
+  assert.equal(document.activeElement.textContent, "Rollout d");
   // Other text collapses the group again.
   await type(dialog, "rollout");
   assert.equal(names(titles).at(-1), "Show all 5 titles");
@@ -243,6 +275,20 @@ test("typing in Go to lists titles in a group of three with Show all, then New P
   await type(dialog, "");
   assert.ok(dialog.querySelector(".picker-footer"));
   assert.ok(dialog.querySelector('nav[aria-label="Pages"]'));
+});
+
+test("groups expanded before Go to closed start collapsed when it opens again", async (t) => {
+  const { dialog, rerender } = await picker(t, { goTo: true, pages: TITLED });
+  await type(dialog, "rollout");
+  const titles = () => dialog.querySelector('nav[aria-label="Titles"]');
+  await act(() => titles().querySelector(".go-to-show-all").click());
+  assert.equal(titles().querySelector(".go-to-show-all"), null);
+  await rerender({ open: false });
+  await rerender({ open: true });
+  assert.equal(dialog.querySelector("input").value, "");
+  // The same text again: the open cleared the field without a typed event.
+  await type(dialog, "rollout");
+  assert.equal(names(titles()).at(-1), "Show all 4 titles");
 });
 
 test("the open Page's matches expand through Show all", async (t) => {
@@ -285,6 +331,7 @@ test("text in other Pages lists what search_pages finds, without the open Page",
   });
   await type(dialog, "rollout");
   assert.deepEqual(asked, [], "nothing is asked until the field rests");
+  assert.equal(dialog.querySelector(".picker-list.go-to-group[aria-busy]"), null);
   await act(async () => {
     scheduler.flush();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -298,6 +345,14 @@ test("text in other Pages lists what search_pages finds, without the open Page",
   assert.equal(row.getAttribute("href"), `/p/${OTHER}/Launch-notes#plan`);
   await act(() => row.click());
   assert.deepEqual(calls, ["close", [OTHER, { slug: "Launch-notes", anchor: "plan" }]]);
+  // Other text marks these results as old at once, before the search asks.
+  assert.equal(text.getAttribute("aria-busy"), "false");
+  await type(dialog, "rollouts");
+  assert.equal(text.getAttribute("aria-busy"), "true");
+  assert.equal(asked.length, 1);
+  // The same text with a space after it is the same search.
+  await type(dialog, "rollout ");
+  assert.equal(text.getAttribute("aria-busy"), "false");
 });
 
 test("the Pages switcher filters its list as before", async (t) => {
@@ -306,4 +361,53 @@ test("the Pages switcher filters its list as before", async (t) => {
   assert.deepEqual(sections(dialog), []);
   assert.equal(dialog.querySelectorAll('nav[aria-label="Pages"] a').length, 4);
   assert.equal(dialog.querySelector(".go-to-create"), null);
+});
+
+test("a press outside the panel closes Go to; a drag out of the field does not", async (t) => {
+  const { dialog, calls } = await picker(t, { goTo: true });
+  const press = (target) =>
+    act(() => target.dispatchEvent(new window.Event("pointerdown", { bubbles: true })));
+  const click = (target) =>
+    act(() => target.dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  // The press began in the field and ended outside: the click lands on the
+  // dialog, their nearest common ancestor.
+  await press(dialog.querySelector(".picker-search input"));
+  await click(dialog);
+  assert.deepEqual(calls, []);
+  await press(dialog);
+  await click(dialog);
+  assert.deepEqual(calls, ["close"]);
+  // A click with no press, as a screen reader sends, still closes.
+  await click(dialog);
+  assert.deepEqual(calls, ["close", "close"]);
+  // A click inside the panel never does.
+  await press(dialog.querySelector(".picker-content"));
+  await click(dialog.querySelector(".picker-content"));
+  assert.deepEqual(calls, ["close", "close"]);
+});
+
+test("Go to's field follows the header's field when the header changes size", async (t) => {
+  const observers = [];
+  globalThis.ResizeObserver = class {
+    constructor(callback) {
+      this.callback = callback;
+      this.targets = [];
+      observers.push(this);
+    }
+    observe(target) {
+      this.targets.push(target);
+    }
+    disconnect() {
+      this.targets = [];
+    }
+  };
+  t.after(() => delete globalThis.ResizeObserver);
+  const { dialog } = await picker(t, { goTo: true });
+  const field = document.querySelector(".app-header .document-switcher");
+  assert.equal(dialog.style.getPropertyValue("--go-to-field-left"), "440px");
+  assert.ok(observers[0].targets.includes(field));
+  field.getBoundingClientRect = () => ({ left: 300, top: 14, width: 360, height: 36 });
+  await act(() => observers[0].callback());
+  assert.equal(dialog.style.getPropertyValue("--go-to-field-left"), "300px");
+  assert.equal(dialog.style.getPropertyValue("--go-to-field-width"), "360px");
 });
