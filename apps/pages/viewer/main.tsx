@@ -117,6 +117,8 @@ import { useFollowMode } from "./use-follow-mode.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
+import { readScrollFrom } from "../shared/routes.ts";
+import { pageScrollTop } from "./page-scroller.ts";
 import type { LibraryProps } from "./Library.tsx";
 import type { CommentThread } from "./CommentsPanel.tsx";
 import type { NoAccessState } from "./no-access.ts";
@@ -170,6 +172,10 @@ type OpenOptions = {
   slug?: string | null;
   thread?: string | null;
 };
+
+// A push records where the Page is scrolled, which on a phone is its own
+// scroll box, not the window.
+readScrollFrom(() => pageScrollTop());
 
 function routedDocument() {
   const route = readPageRoute(location.href);
@@ -357,6 +363,7 @@ const bannerShows = (error: unknown) =>
 function App() {
   const documentDisclosure = useDismissibleDisclosure(),
     activityDisclosure = useDismissibleDisclosure();
+  const pageCommands = useRef<import("./PageControls.tsx").PageCommands | null>(null);
   const [account, setAccount] = useState<Owner | null | undefined>(undefined),
     [menuAccount, setMenuAccount] = useState<MenuAccount | null>(null),
     [, paint] = useState(0),
@@ -462,6 +469,9 @@ function App() {
       noAccess: NoAccessState;
     } | null>(null),
     article = useRef<HTMLElement | null>(null),
+    // Removes the stand-in field that holds a phone's keyboard until the
+    // continuation paragraph has focus.
+    releaseKeyboard = useRef<(() => void) | null>(null),
     // The block id when focusBlock came from "Continue writing": its caret
     // goes at the end of the block (placeContinuationCaret), not at its start.
     continuation = useRef<string | null>(null),
@@ -1483,6 +1493,7 @@ function App() {
           if (document.activeElement !== element) editor.module!.placeContinuationCaret(view);
           view.focus();
         } else element.focus();
+        releaseKeyboard.current?.();
         element.scrollIntoView({ block: "nearest" });
         setFocusBlock(null);
       }
@@ -1834,6 +1845,17 @@ function App() {
         failed: (block) => !!within(block, "[data-block-error]"),
       });
       if (!id || host.current !== session) return;
+      // The new paragraph takes focus a frame from now. On a phone a stand-in
+      // field takes it during this tap, so the keyboard comes up, or stays up
+      // (keyboard-handoff.ts). The timer covers a focus that never arrives.
+      releaseKeyboard.current?.();
+      const release = editor.module!.holdKeyboard(document, { open: true });
+      const timer = setTimeout(release, 1000);
+      releaseKeyboard.current = () => {
+        clearTimeout(timer);
+        release();
+        releaseKeyboard.current = null;
+      };
       activateBlock(id);
       continuation.current = id;
       setFocusBlock(id);
@@ -2025,6 +2047,10 @@ function App() {
     : [];
   const brand = readDeploymentBrand();
   const recoveryState = session?.recoveryCapture?.state;
+  const openPicker = () => {
+    setPickerError("");
+    picker.open(authentication.current?.identity?.principal ?? null);
+  };
   const buildUpdate = useBuildUpdate({
     session,
     editorUnavailable: editorUnavailable && !!account,
@@ -2036,7 +2062,26 @@ function App() {
     >
       <header className={dashboardScreen ? "app-header dashboard-header" : "app-header"}>
         <div className="header-navigation">
-          <a href="/" className="brand" onClick={account ? home : undefined}>
+          <a
+            href="/"
+            className="brand"
+            // On a phone the mark and the switcher beside it are one corner
+            // too small to aim between, so with a Page open both open Go to,
+            // which lists the way home.
+            aria-haspopup={account && page && phoneHeader ? "dialog" : undefined}
+            aria-expanded={account && page && phoneHeader ? pickerOpen : undefined}
+            onClick={
+              !account
+                ? undefined
+                : page && phoneHeader
+                  ? (event) => {
+                      if (!isPlainNavigation(event)) return;
+                      event.preventDefault();
+                      openPicker();
+                    }
+                  : home
+            }
+          >
             <img className="brand-mark" src={brand.mark} alt="" width={24} height={24} />
             <img
               className="brand-mark brand-mark-dark"
@@ -2052,10 +2097,7 @@ function App() {
               className="subtle-button pages-trigger document-switcher"
               aria-label={`${page.title || "Untitled"}, switch page`}
               title="Switch page"
-              onClick={() => {
-                setPickerError("");
-                picker.open(authentication.current?.identity?.principal ?? null);
-              }}
+              onClick={openPicker}
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
             >
@@ -2155,6 +2197,7 @@ function App() {
                   followingKey={followState.name === "following" ? followState.targetKey : null}
                   onToggleFollow={toggleFollow}
                   onReveal={revealProgress}
+                  commands={pageCommands}
                   activityDisclosure={activityDisclosure}
                   actionsDisclosure={documentDisclosure}
                 >
@@ -2258,6 +2301,30 @@ function App() {
               onCreateProject: () => setContainerDialog({ kind: "create" }),
               creating: creating || !!session?.authRequired,
               error: pickerError,
+              phone: phoneHeader && !!page && hasDocument(session),
+              children: phoneHeader &&
+                pickerOpen &&
+                page &&
+                hasDocument(session) &&
+                editorModule && (
+                  <editorModule.GoToPage
+                    session={session}
+                    project={
+                      placement?.project_id && placement.kind !== "project"
+                        ? {
+                            title: placementProject?.title,
+                            open: () => openProject(placement.project_id!),
+                          }
+                        : null
+                    }
+                    openComments={openComments}
+                    onClose={() => picker.close()}
+                    onNavigate={() => dispatchFollow({ type: "userScrolled" })}
+                    onComments={() => commentsOpen || toggleComments()}
+                    onShare={() => pageCommands.current?.share()}
+                    onMore={() => pageCommands.current?.menu()}
+                  />
+                ),
             }}
             dialog={containerDialog}
             returnFocus={pageMenuButton}
@@ -2306,6 +2373,7 @@ function App() {
               onActivateBlock={activateBlock}
               onFocusBlock={setFocusBlock}
               onContinueWriting={continueWriting}
+              onGoTo={openPicker}
               panels={panels}
               inbox={inbox}
               inboxCount={inboxCount}

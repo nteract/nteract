@@ -65,7 +65,8 @@ import { validAlignment, ALIGNMENTS } from "../model/node-registry.ts";
 import { MobileBar } from "./MobileBar.tsx";
 import { paragraphTargets, registerMobilePassages } from "./mobile-passage.ts";
 import { mobileCommentScope } from "./mobile-comment.ts";
-import { MOBILE_EDITOR_QUERY } from "./visual-viewport.ts";
+import { pageScroller, scrollPageBy } from "./page-scroller.ts";
+import { caretCovered, MOBILE_EDITOR_QUERY } from "./visual-viewport.ts";
 import {
   resolveUploadPreview,
   setUploadPreview,
@@ -302,6 +303,7 @@ export type WordgardEditorProps = {
     fromPicker?: boolean,
   ) => void;
   onRevealComment?: (thread: string, source: string) => void;
+  onGoTo?: () => void;
   onActivate?: () => void;
   onSelection?: (selected: unknown) => void;
 };
@@ -378,6 +380,10 @@ const NODE_TEXT_KEYS = [
   ...Array.from({ length: 7 }, (_, level) => `Ctrl-Shift-${level}`),
 ];
 
+/** How long after a press on the phone bar its click still counts as the
+ * editor's. A tap is over well inside this. */
+const BAR_PRESS_MS = 1000;
+
 export function WordgardEditor(props: WordgardEditorProps) {
   const {
     replica,
@@ -448,6 +454,8 @@ export function WordgardEditor(props: WordgardEditorProps) {
   const [barFocus, setBarFocus] = useState(false);
 
   const mobileBar: import("react").RefObject<HTMLDivElement | null> = useRef(null);
+  // When a press on the bar last began with this editor focused.
+  const barPressed = useRef(-Infinity);
   // Agent caret glide is an experiment; with it off the caret layer is unchanged.
   const glide = glideSettings();
   const flushGlide = useRef(() => {});
@@ -888,6 +896,14 @@ export function WordgardEditor(props: WordgardEditorProps) {
           const header = document.querySelector(".app-header")?.getBoundingClientRect();
           const stack = document.querySelector(".status-stack")?.getBoundingClientRect();
           const covered = Math.max(header?.bottom ?? 0, stack?.bottom ?? 0);
+          // The phone's scroll box starts under the header and ends at the
+          // keyboard, so only what overlaps the box covers it.
+          const box = pageScroller()?.getBoundingClientRect();
+          if (box)
+            return {
+              top: Math.max(0, covered - box.top),
+              bottom: bar ? Math.max(0, box.bottom - bar.top) : 0,
+            };
           const viewport = window.visualViewport;
           const bottomEdge = viewport ? viewport.offsetTop + viewport.height : innerHeight;
           return {
@@ -919,14 +935,16 @@ export function WordgardEditor(props: WordgardEditorProps) {
           if (!start || !end) return false;
           const margins = scrollView.getScrollMargins();
           const viewport = window.visualViewport;
-          const visibleTop = (viewport?.offsetTop ?? 0) + margins.top;
+          const box = pageScroller()?.getBoundingClientRect();
+          const visibleTop = (box ? box.top : (viewport?.offsetTop ?? 0)) + margins.top;
           const visibleBottom =
-            (viewport ? viewport.offsetTop + viewport.height : innerHeight) - margins.bottom;
+            (box ? box.bottom : viewport ? viewport.offsetTop + viewport.height : innerHeight) -
+            margins.bottom;
           const top = Math.min(start.top, end.top),
             bottom = Math.max(start.bottom, end.bottom),
             margin = scrollTarget.spec.yMargin ?? 5;
-          if (top < visibleTop) window.scrollBy(0, top - visibleTop - margin);
-          else if (bottom > visibleBottom) window.scrollBy(0, bottom - visibleBottom + margin);
+          if (top < visibleTop) scrollPageBy(top - visibleTop - margin);
+          else if (bottom > visibleBottom) scrollPageBy(bottom - visibleBottom + margin);
           return false;
         }),
         Wordgard.exceptionSink.of(report),
@@ -1617,6 +1635,18 @@ export function WordgardEditor(props: WordgardEditorProps) {
     media.addEventListener("change", change);
     return () => media.removeEventListener("change", change);
   }, []);
+  const barShown = mobile && editable && !pickingParagraph && !!(format?.focused || barFocus);
+  // Tapping a line low on the screen brings up the keyboard and the bar on top
+  // of it. Scroll the caret clear of them without waiting for a keystroke.
+  useEffect(() => {
+    if (!barShown) return;
+    const subscription = caretCovered().subscribe(() => {
+      const editor = view.current;
+      if (!editor?.hasFocus) return;
+      editor.dispatch({ effects: Wordgard.scrollIntoView(editor.state.selection.head) });
+    });
+    return () => subscription.unsubscribe();
+  }, [barShown]);
   useEffect(() => {
     const editor = view.current,
       element = toolbar.current;
@@ -1766,10 +1796,17 @@ export function WordgardEditor(props: WordgardEditorProps) {
       report(error);
     }
   }
-  // Mobile bar commands act only while this editor or its bar holds focus.
+  // Mobile bar commands act only while this editor or its bar holds focus,
+  // or when the press on the bar began while the editor had it: iOS can take
+  // focus from the editor between a button's pointerdown and its click.
   function ownsBar() {
     const editor = view.current;
-    return !!editor && (editor.hasFocus || !!mobileBar.current?.contains(document.activeElement));
+    return (
+      !!editor &&
+      (editor.hasFocus ||
+        !!mobileBar.current?.contains(document.activeElement) ||
+        performance.now() - barPressed.current < BAR_PRESS_MS)
+    );
   }
   function chooseImage() {
     const editor = view.current;
@@ -2074,7 +2111,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
           </button>
         </div>
       )}
-      {mobile && editable && !pickingParagraph && (format?.focused || barFocus) && (
+      {barShown && (
         <MobileBar
           imageAlignmentControl={imageAlignmentControl}
           barRef={mobileBar}
@@ -2087,6 +2124,16 @@ export function WordgardEditor(props: WordgardEditorProps) {
           onStyle={(value) => ownsBar() && run(value === "code" ? "code-block" : value)}
           onImage={() => ownsBar() && chooseImage()}
           onComment={() => ownsBar() && commentHere()}
+          onPress={() => {
+            if (view.current?.hasFocus) barPressed.current = performance.now();
+          }}
+          onGoTo={() => {
+            if (!ownsBar()) return;
+            // Blur first: the keyboard closes, the header returns, and closing
+            // the sheet doesn't put focus, and the keyboard, back over it.
+            (document.activeElement as HTMLElement | null)?.blur();
+            latest.current.onGoTo?.();
+          }}
           onFocusChange={setBarFocus}
         />
       )}

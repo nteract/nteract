@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input";
 import { linkDestination } from "./link-destination.ts";
 import { inAppLink } from "./heading-links.ts";
 import { linkMenuOpened } from "./link-menu.ts";
+import { PageLinkSummary } from "./PageLinkCard.tsx";
+import { keepAboveSheet, usePhoneSheet } from "./phone-sheet.ts";
 import "./link-popover.css";
 
 export type PopoverPosition = { left: number; top: number; visibility?: "hidden" | "visible" };
@@ -40,7 +42,10 @@ export function LinkPopover({
   // one to a heading on this Page reads as going there.
   const inApp = destination ? inAppLink(destination, location.href) : null;
   const toSection = !!inApp?.samePage && !!inApp.anchor;
-  const positioned = position.visibility !== "hidden";
+  const phone = usePhoneSheet();
+  const positioned = phone || position.visibility !== "hidden";
+  const anchorRect = useRef(getAnchorRect);
+  anchorRect.current = getAnchorRect;
   // A Page-link card closes while this menu shows (page-link-card.ts).
   useEffect(() => linkMenuOpened(), []);
   useEffect(() => {
@@ -58,9 +63,16 @@ export function LinkPopover({
       input?.select();
     }
   }, [editing, positioned]);
+  useEffect(() => {
+    if (!phone || !element.current) return;
+    return keepAboveSheet(element.current, () => {
+      const rect = anchorRect.current();
+      return rect && { top: "top" in rect ? rect.top : rect.bottom, bottom: rect.bottom };
+    });
+  }, [phone]);
   useLayoutEffect(() => {
     const node = element.current;
-    if (!node) return;
+    if (!node || phone) return;
     const place = () => {
       const anchor = getAnchorRect();
       if (!element.current || !anchor) return;
@@ -89,7 +101,7 @@ export function LinkPopover({
       window.visualViewport?.removeEventListener("resize", place);
       window.visualViewport?.removeEventListener("scroll", place);
     };
-  }, [getAnchorRect]);
+  }, [getAnchorRect, phone]);
   useEffect(() => {
     const outside = (event: PointerEvent) => {
       const eventTarget = event.target as Node | null;
@@ -106,11 +118,12 @@ export function LinkPopover({
       setError(exceptionMessage(problem));
     }
   }
+  const address = <span title={target.attrs.href}>{target.attrs.href}</span>;
   return createPortal(
     <div
       ref={element}
-      className="link-popover"
-      style={position}
+      className={phone ? "link-popover phone-sheet" : "link-popover"}
+      style={phone ? undefined : position}
       role="dialog"
       aria-label="Link"
       onKeyDown={(event) => {
@@ -122,7 +135,11 @@ export function LinkPopover({
       }}
     >
       <div className="link-popover-header">
-        <span title={target.attrs.href}>{target.attrs.href}</span>
+        {phone && !editing ? (
+          <PageLinkSummary href={target.attrs.href}>{address}</PageLinkSummary>
+        ) : (
+          address
+        )}
         <Button
           type="button"
           variant="ghost"

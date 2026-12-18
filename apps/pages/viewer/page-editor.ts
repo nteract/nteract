@@ -28,11 +28,13 @@ export { MarginThreads } from "./MarginThreads.tsx";
 export { CommentComposer, draftRecord, hasDraftText } from "./comment-composer.ts";
 export { SourcesPanel } from "./SourcesPanel.tsx";
 import "./sub-pages.css";
+import "./phone-sheet.css";
 export { SourcesLine } from "./SourcesLine.tsx";
 export { SubPages } from "./SubPages.tsx";
 export { ProjectPages } from "./ProjectPages.tsx";
 export { PageFootnotes } from "./PageFootnotes.tsx";
 export { HeadingAnchors } from "./HeadingAnchors.tsx";
+export { GoToPage } from "./GoToPage.tsx";
 export { PageOutline } from "./PageOutline.tsx";
 export {
   PageFollowController,
@@ -63,3 +65,4 @@ export {
  * The heads a Trash move compares with the host's copy.
  */
 export const pageHeads = (doc: A.Doc<unknown>): A.Heads => A.getHeads(doc);
+export { holdKeyboard } from "./keyboard-handoff.ts";

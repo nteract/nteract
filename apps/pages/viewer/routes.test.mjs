@@ -17,6 +17,7 @@ import {
   shownThread,
   writePageRoute,
   writeRoute,
+  readScrollFrom,
   rememberScroll,
   savedScroll,
   SCROLL_STATE_KEY,
@@ -894,4 +895,21 @@ test("a library request is the view without its grouping", () => {
   for (const change of [{ query: "b" }, { access: null }, { sort: "title" }, { projectId: null }])
     assert.equal(sameLibraryRequest(request, { ...request, ...change }), false);
   assert.equal(sameLibraryRequest(undefined, request), false);
+});
+
+test("a push records the position from the named scroll source, not the window", (t) => {
+  const location = { pathname: "/p/a", search: "", hash: "" };
+  const states = [null];
+  const history = {
+    get state() {
+      return states.at(-1);
+    },
+    pushState: (state) => states.push(state),
+    replaceState: (state) => (states[states.length - 1] = state),
+  };
+  // A phone's Page scrolls in its own box while the window stays at 0.
+  readScrollFrom(() => 2000);
+  t.after(() => readScrollFrom(() => globalThis.scrollY));
+  writeRoute("/p/b", { history, location });
+  assert.deepEqual(states[0], { [SCROLL_STATE_KEY]: { path: "/p/a", y: 2000 } });
 });

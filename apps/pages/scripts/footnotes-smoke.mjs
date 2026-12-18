@@ -121,9 +121,9 @@ try {
     range.selectNodeContents(p.firstChild);
     return range.getClientRects()[0].toJSON();
   });
-  const column = await sentence.boundingBox();
-  assert.ok(Math.abs(card.x - column.x) < 2 && Math.abs(card.width - column.width) < 2);
-  assert.ok(card.y >= line.y + line.height - 2 || card.y + card.height <= line.y + 2);
+  // On a phone the note is a sheet on the bottom edge, clear of its sentence.
+  assert.deepEqual([card.x, card.width, Math.round(card.y + card.height)], [0, 390, 844]);
+  assert.ok(line.y + line.height <= card.y, JSON.stringify({ line, card }));
   await reader.screenshot({ path: output + "/reader-phone.png" });
   const beforeDismiss = await sentence.boundingBox();
   await reader.getByRole("heading", { name: "Results" }).tap();

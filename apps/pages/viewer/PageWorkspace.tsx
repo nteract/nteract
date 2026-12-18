@@ -66,6 +66,7 @@ export type PageWorkspaceProps = {
   onActivateBlock: (id: string | null) => void;
   onFocusBlock: (id: string | null) => void;
   onContinueWriting: () => void;
+  onGoTo: () => void;
   panels: DocumentPanels;
   inbox: ReturnType<InboxCount["store"]["snapshot"]>;
   inboxCount: InboxCount;
@@ -109,6 +110,7 @@ export function PageWorkspace({
   onActivateBlock,
   onFocusBlock,
   onContinueWriting,
+  onGoTo,
   panels,
   inbox,
   inboxCount,
@@ -251,6 +253,7 @@ export function PageWorkspace({
                 pickingParagraph={phoneHeader && session.canComment && pickingParagraph}
                 onComment={(selected, reading) => startComment(block.id, selected, reading)}
                 onRevealComment={selectComment}
+                onGoTo={onGoTo}
                 toolbarHost={activeBlockId === block.id ? toolbar : null}
                 toolbarOpen={toolbarOpen}
                 onActivate={() => onActivateBlock(block.id)}

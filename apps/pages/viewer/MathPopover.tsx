@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ActiveMathEditorState } from "./math-editor-machine.ts";
+import { keepAboveSheet, usePhoneSheet } from "./phone-sheet.ts";
 import { renderMathPreview } from "./wordgard-math.ts";
 
 export type MathPopoverPosition = {
@@ -42,6 +43,7 @@ export function MathPopover({
     visibility: "hidden",
   });
 
+  const phone = usePhoneSheet();
   const isConflict = state.name === "conflict";
   const isDeletedConflict = isConflict && state.pos === null;
 
@@ -66,9 +68,14 @@ export function MathPopover({
     setSyntaxHint(err);
   }, [state.draft, state.session]);
 
+  useEffect(() => {
+    if (!phone || !element.current) return;
+    return keepAboveSheet(element.current, getAnchorRect);
+  }, [phone, getAnchorRect]);
+
   useLayoutEffect(() => {
     const node = element.current;
-    if (!node) return;
+    if (!node || phone) return;
     const place = () => {
       const box = element.current;
       if (!box) return;
@@ -118,7 +125,7 @@ export function MathPopover({
       window.visualViewport?.removeEventListener("resize", place);
       window.visualViewport?.removeEventListener("scroll", place);
     };
-  }, [getAnchorRect, state.session, state.pos, state.draft]);
+  }, [getAnchorRect, phone, state.session, state.pos, state.draft]);
 
   useEffect(() => {
     let suppressClick: ((event: MouseEvent) => void) | null = null;
@@ -181,9 +188,9 @@ export function MathPopover({
   return createPortal(
     <div
       ref={element}
-      className={`math-preview-pill${isConflict ? " is-conflict" : ""}`}
-      style={position}
-      role={isConflict ? "dialog" : "status"}
+      className={`math-preview-pill${isConflict ? " is-conflict" : ""}${phone ? " phone-sheet" : ""}`}
+      style={phone ? undefined : position}
+      role={isConflict ? "dialog" : phone ? "group" : "status"}
       aria-label={isConflict ? "Equation edit conflict" : "Equation preview"}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -234,6 +241,30 @@ export function MathPopover({
               )}
             </div>
           )}
+        </div>
+      )}
+      {/* Done is the keyboard's Return; a phone keyboard has no Escape. Keeping focus in the equation keeps
+          the keyboard up, and the caret goes back to the text after it. */}
+      {phone && !isConflict && (
+        <div className="phone-sheet-actions">
+          <button
+            type="button"
+            className="pages-equation-btn"
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => onCancel(true)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="pages-equation-btn pages-equation-btn-primary"
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() =>
+              onCommit({ allowEmptyRevert: false, forceOverwrite: false, returnFocus: true })
+            }
+          >
+            Done
+          </button>
         </div>
       )}
     </div>,

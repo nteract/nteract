@@ -12,7 +12,22 @@
 // already keeps fixed and sticky elements on screen for those on its
 // compositor. Following them from script would move the bars a frame or more
 // behind the scroll, which reads as a jiggle, so the insets stay at zero then.
-import { animationFrameScheduler, auditTime, fromEvent, merge } from "rxjs";
+import {
+  animationFrameScheduler,
+  asyncScheduler,
+  auditTime,
+  EMPTY,
+  filter,
+  fromEvent,
+  map,
+  merge,
+  Observable,
+  scan,
+  startWith,
+  switchMap,
+  timer,
+  type SchedulerLike,
+} from "rxjs";
 
 export type VisualViewportMetrics = { offsetTop?: number; height?: number; scale?: number };
 export type ViewportInsets = { top: number; bottom: number; keyboard: number; height: number };
@@ -110,6 +125,60 @@ export function viewportInsets({
   };
 }
 
+/**
+ * Where the phone's Page shell goes (formatting-toolbar.css, "The phone
+ * shell"): the part of the screen a reader can see, so the Page's scroll box
+ * ends at the keyboard and the browser has nothing to pan. It follows the
+ * visual viewport's top only while a keyboard covers the screen; a stale
+ * offset from a collapsing toolbar isn't worth a move. Pinch zoom is the
+ * exception. A zoomed reader moves around the whole Page, so the shell keeps
+ * the full layout height and stays at the top.
+ */
+export function pageShell({
+  visualViewport,
+  layoutHeight,
+}: {
+  visualViewport?: VisualViewportMetrics | null;
+  layoutHeight: number;
+}): { top: number; height: number } {
+  const full = { top: 0, height: finite(layoutHeight) && layoutHeight > 0 ? layoutHeight : 0 };
+  const offsetTop = visualViewport?.offsetTop;
+  const height = visualViewport?.height;
+  const scale = visualViewport?.scale ?? 1;
+  if (typeof offsetTop !== "number" || typeof height !== "number") return full;
+  if (!finite(offsetTop, height, scale) || height <= 0) return full;
+  if (Math.abs(scale - 1) > ZOOM_EPSILON) return full;
+  const visible = full.height ? Math.min(height, full.height) : height;
+  const covered = full.height - visible >= KEYBOARD_MIN_HEIGHT;
+  return { top: covered ? Math.max(0, Math.round(offsetTop)) : 0, height: Math.round(visible) };
+}
+
+const rulers = new WeakMap<object, { getBoundingClientRect(): { height: number } }>();
+
+/**
+ * The height `position: fixed` elements are laid out in: what the bars'
+ * `bottom: 0` is measured from. A hidden fixed element reports it. The root's
+ * clientHeight is not it: Chrome on iOS keeps the root at the height with its
+ * toolbars showing while fixed elements get the taller area without them, and
+ * a bar placed from the root's height then sits that much too low, behind the
+ * keyboard. `fallback` serves where there's no document to measure in.
+ */
+export function fixedLayoutHeight(doc: object | null | undefined, fallback: number): number {
+  const page = doc as Partial<Pick<Document, "createElement" | "body">> | null | undefined;
+  if (!page?.createElement || !page.body) return fallback;
+  let ruler = rulers.get(page);
+  if (!ruler) {
+    const element = page.createElement("div");
+    element.setAttribute("aria-hidden", "true");
+    element.style.cssText =
+      "position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1";
+    page.body.append(element);
+    rulers.set(page, (ruler = element));
+  }
+  const height = ruler.getBoundingClientRect().height;
+  return height > 0 ? height : fallback;
+}
+
 const NOT_TYPED_INTO =
   "[type=button], [type=checkbox], [type=color], [type=file], [type=image], [type=radio], [type=range], [type=reset], [type=submit]";
 
@@ -143,11 +212,17 @@ export function trackVisualViewport(
     root.style.setProperty(name, value);
   };
   const apply = () => {
+    const layoutHeight = fixedLayoutHeight(doc, root.clientHeight);
     const { top, bottom, keyboard, height } = viewportInsets({
       visualViewport: viewport,
-      layoutHeight: root.clientHeight,
+      layoutHeight,
       editing: isEditable(doc?.activeElement),
     });
+    if (viewport) {
+      const shell = pageShell({ visualViewport: viewport, layoutHeight });
+      set("--page-shell-top", `${shell.top}px`);
+      if (shell.height) set("--page-shell-height", `${shell.height}px`);
+    }
     set("--vv-top", `${top}px`);
     set("--vv-bottom", `${bottom}px`);
     set("--vv-keyboard", `${keyboard}px`);
@@ -167,7 +242,79 @@ export function trackVisualViewport(
     .subscribe(apply);
   return () => {
     subscription.unsubscribe();
-    for (const name of ["--vv-top", "--vv-bottom", "--vv-keyboard", "--vv-height"])
+    for (const name of [
+      "--vv-top",
+      "--vv-bottom",
+      "--vv-keyboard",
+      "--vv-height",
+      "--page-shell-top",
+      "--page-shell-height",
+    ])
       root.style.removeProperty(name);
   };
+}
+
+/** How long the visible area must hold still before the caret is scrolled.
+ * For 100ms after a touch, Wordgard places the caret from the finger's spot on
+ * screen, so a scroll inside that time would move the caret to another line. */
+export const CARET_SETTLE_MS = 150;
+
+/** `settling` waits for the visible area to hold still; the other two name
+ * what the last settled or measured keyboard was. */
+export type CaretPhase = "settling" | "keyboard-closed" | "keyboard-open";
+export type CaretEvent = { type: "measured" | "settled"; keyboard: number };
+
+/**
+ * The next phase once the visible area changes or holds still. Only a keyboard
+ * opening starts another wait: browser toolbars, panning and a suggestions row
+ * change the visible area while someone scrolls away from the caret on purpose.
+ */
+export function caretPhase(phase: CaretPhase, { type, keyboard }: CaretEvent): CaretPhase {
+  const open = keyboard >= KEYBOARD_MIN_HEIGHT;
+  if (phase === "settling")
+    return type === "measured" ? "settling" : open ? "keyboard-open" : "keyboard-closed";
+  if (!open) return "keyboard-closed";
+  return phase === "keyboard-open" ? "keyboard-open" : "settling";
+}
+
+/**
+ * Emits each time the caret may have come to rest behind the formatting bar:
+ * once the bar has just appeared (on subscribe), and again after a keyboard
+ * opens under it. Each waits for the visible area to hold still.
+ */
+export function caretCovered(
+  win: ViewportWindowLike = window,
+  scheduler: SchedulerLike = asyncScheduler,
+): Observable<void> {
+  const viewport = win.visualViewport;
+  const root = win.document?.documentElement;
+  const keyboard = () =>
+    viewport && root
+      ? viewportInsets({
+          visualViewport: viewport,
+          layoutHeight: fixedLayoutHeight(win.document, root.clientHeight),
+          editing: true,
+        }).keyboard
+      : 0;
+  const changes = viewport
+    ? merge(fromEvent(viewport, "resize"), fromEvent(viewport, "scroll"))
+    : EMPTY;
+  return changes.pipe(
+    startWith(null),
+    switchMap(() =>
+      timer(CARET_SETTLE_MS, scheduler).pipe(
+        map((): CaretEvent => ({ type: "settled", keyboard: keyboard() })),
+        startWith<CaretEvent>({ type: "measured", keyboard: keyboard() }),
+      ),
+    ),
+    scan(
+      ({ phase }, event) => {
+        const next = caretPhase(phase, event);
+        return { phase: next, settled: phase === "settling" && next !== "settling" };
+      },
+      { phase: "settling" as CaretPhase, settled: false },
+    ),
+    filter(({ settled }) => settled),
+    map(() => undefined),
+  );
 }

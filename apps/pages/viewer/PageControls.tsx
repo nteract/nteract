@@ -1,4 +1,12 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Copy, MoreHorizontal, Share2, UsersRound } from "lucide-react";
 import { pageMarkdown } from "../model/markdown-export.ts";
 import { SharingControls } from "./SharingControls.tsx";
@@ -52,6 +60,9 @@ export function copyMarkdownAction(
   };
 }
 
+/** Opens the phone header's surfaces from elsewhere, such as the Go to sheet. */
+export type PageCommands = { share: () => void; menu: () => void };
+
 export type PageControlsProps = {
   phone: boolean;
   session: PageControlsSession;
@@ -64,6 +75,7 @@ export type PageControlsProps = {
   onReveal?: (passage: ActivityPassage) => void;
   activityDisclosure?: import("react").Ref<HTMLDetailsElement>;
   actionsDisclosure?: import("react").Ref<HTMLDetailsElement>;
+  commands?: import("react").Ref<PageCommands>;
   children?: import("react").ReactNode;
 };
 
@@ -102,6 +114,7 @@ function Controls({
   onReveal,
   activityDisclosure,
   actionsDisclosure,
+  commands,
   children,
 }: PageControlsProps) {
   const [state, setState] = useState(() => initialPageMenu(phone));
@@ -157,6 +170,12 @@ function Controls({
     if (next !== previous) setState(next);
     run(pageMenuEffects(previous, next, event), domEvent);
   };
+  useImperativeHandle(commands, () => ({
+    share: () => dispatch({ type: "share", open: true }),
+    menu: () => {
+      if (current.current.view !== "menu") dispatch({ type: "toggle" });
+    },
+  }));
   const projectTool = tool as ProjectSharingTool;
   const sharing = project ? (
     <ProjectSharing

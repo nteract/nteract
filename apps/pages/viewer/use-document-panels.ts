@@ -136,12 +136,20 @@ export function useDocumentPanels({
         if (!hasDocument(currentSession) || !current) throw Error("Page closed");
         return editorModule.sendCommentDraft(currentSession, current.draft, body);
       },
-      focusComposer: () =>
-        requestAnimationFrame(() =>
-          document
-            .querySelector<HTMLElement>('#comment-popover [role="textbox"]')
-            ?.focus({ preventScroll: true }),
-        ),
+      // The composer mounts after this call. On a phone the keyboard stays
+      // up across that frame (keyboard-handoff.ts, loaded with the editor).
+      focusComposer: () => {
+        const before = document.activeElement as HTMLElement | null;
+        const release = editorModule.holdKeyboard();
+        requestAnimationFrame(() => {
+          // No composer after all: focus goes back where it was, so removing
+          // the stand-in doesn't close the keyboard.
+          (
+            document.querySelector<HTMLElement>('#comment-popover [role="textbox"]') ?? before
+          )?.focus({ preventScroll: true });
+          release();
+        });
+      },
       // Keyboard closes only; pointer dismissals leave focus where the
       // pointer put it. The draft's block may be gone by now.
       returnFocus: (current) =>
