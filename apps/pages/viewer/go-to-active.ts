@@ -8,7 +8,9 @@
 // Events carry `rows`, the ids of the rows on screen in order, across every
 // group, "Show all" and New Page included:
 //   { type: "move", to, rows }     an arrow key, Page Up or Page Down
-//   { type: "activate", id, rows } a row became the active one by other means
+//   { type: "activate", id, rows } a row became the active one by other means:
+//                                  the pointer moved onto it, focus moved
+//                                  onto it, or Show all revealed it
 //   { type: "rows", rows }         the rows on screen changed
 //   { type: "reset" }              the field's text changed, or Go to opened
 //                                  or closed
@@ -65,21 +67,50 @@ export function goToActiveTransition(
 }
 
 /**
- * The row Enter opens: the active row, or with none active the first row
- * while the field holds text. An empty field with no active row opens
- * nothing: its first row is an action on the open Page, not a result.
+ * The row Enter opens: the active row, or with none active the first of
+ * `results`, the rows that answer the field's text. An action row, such as
+ * New Page “text”, is not a result: Enter reaches it only as the active row,
+ * so mistyped text and Enter create nothing. An empty field has no results.
  */
 export function goToEnterRow(
   state: GoToActive,
   rows: readonly string[],
-  typing: boolean,
+  results: readonly string[],
 ): string | null {
   if (state.active !== null && rows.includes(state.active)) return state.active;
-  return typing ? (rows[0] ?? null) : null;
+  return results.find((id) => rows.includes(id)) ?? null;
 }
 
-/** The move a key makes in the field, or null for a key that is the field's own. */
-export function goToKeyMove(key: string): GoToMove | null {
+/** The keys held with a key press. */
+export type GoToKeyModifiers = {
+  shiftKey?: boolean;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+};
+
+const held = (event: GoToKeyModifiers) =>
+  !!(event.shiftKey || event.metaKey || event.ctrlKey || event.altKey);
+
+/**
+ * What Enter does with the row it opens. Plain Enter opens it in place. With
+ * ⌘ or Ctrl alone a link opens in a new tab, as a click with that key would.
+ * Any other held key, or ⌘ or Ctrl on a row that is not a link, does nothing.
+ */
+export function goToEnterAction(event: GoToKeyModifiers, link: boolean): "open" | "tab" | null {
+  if (!held(event)) return "open";
+  return link && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey
+    ? "tab"
+    : null;
+}
+
+/**
+ * The move a key makes in the field, or null for a key that is the field's
+ * own. With Shift, ⌘, Ctrl or Alt held the key is the field's: it selects
+ * text or moves the caret.
+ */
+export function goToKeyMove(key: string, event: GoToKeyModifiers = {}): GoToMove | null {
+  if (held(event)) return null;
   if (key === "ArrowDown") return "next";
   if (key === "ArrowUp") return "previous";
   if (key === "PageDown") return "last";

@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Boxes, MessageSquare, MoreHorizontal, Share2 } from "lucide-react";
 import { pageOutline, type PageOutlineDoc } from "../model/page-outline.ts";
 import { PAGE_TEXT_QUERY_MIN, pageTextMatches } from "../model/page-text-search.ts";
@@ -12,6 +13,9 @@ export type GoToPageProps = {
   /** How many matches in this Page show before "Show all"; none for all. */
   matchLimit?: number | null;
   onShowAllMatches?: () => void;
+  /** Where "nothing matches" is drawn. Go to's rows are a listbox, which
+   * holds rows only, so the picker gives a place after them. */
+  status?: HTMLElement | null;
   session: { doc?: PageOutlineDoc | null };
   project?: { title?: string; open: () => void } | null;
   openComments: number;
@@ -60,6 +64,7 @@ export function GoToPage({
   query = "",
   matchLimit = null,
   onShowAllMatches,
+  status,
   session,
   project,
   openComments,
@@ -89,14 +94,18 @@ export function GoToPage({
     if (!searching) return null;
     if (!matches.length)
       return (
-        <p className="go-to-page go-to-none muted" role="status">
-          Nothing in this Page matches.
-        </p>
+        status &&
+        createPortal(
+          <p className="go-to-page go-to-none muted" role="status">
+            Nothing in this Page matches.
+          </p>,
+          status,
+        )
       );
     const shown = matchLimit == null ? matches : matches.slice(0, matchLimit);
     return (
       <nav className="go-to-page" role="group" aria-label="On this Page" data-go-to-group="page">
-        <h3 className="picker-section">
+        <h3 className="picker-section" role="presentation">
           On this Page <span className="go-to-count">{matches.length}</span>
         </h3>
         <ul className="go-to-headings" role="presentation">
@@ -180,7 +189,7 @@ export function GoToPage({
       )}
       {headings.length > 0 && (
         <nav role="group" aria-labelledby="go-to-headings">
-          <h3 className="picker-section" id="go-to-headings">
+          <h3 className="picker-section" role="presentation" id="go-to-headings">
             On this Page
           </h3>
           <ul className="go-to-headings" role="presentation">

@@ -23,6 +23,7 @@ import {
 } from "./go-to-results.ts";
 import {
   goToActiveTransition,
+  goToEnterAction,
   goToEnterRow,
   goToKeyMove,
   initialGoToActive,
@@ -71,7 +72,13 @@ export type PagePickerProps = {
         query: string,
         showMore: () => void,
         /** This Page's matches: how many show, and "Show all". */
-        matches: { limit: number | null; expand: () => void },
+        matches: {
+          limit: number | null;
+          expand: () => void;
+          /** Where "nothing matches" goes: Go to's rows are a listbox, which
+           * holds rows only. */
+          status: HTMLElement | null;
+        },
       ) => import("react").ReactNode)
     | null
     | false;
@@ -213,6 +220,17 @@ export function PagePicker({
       // are old, is not a row the keys can reach.
       .filter((row) => !(row as HTMLButtonElement).disabled && !row.closest("[inert]"))
       .map((row) => row.id);
+  /** The pointer moved onto a row, or focus did: that row is the active one,
+   * so one row at most looks chosen. */
+  const activate = (target: EventTarget | null) => {
+    if (!goTo) return;
+    const option = (target as Element | null)?.closest?.('[role="option"]');
+    if (!option || option.id === activeRow.active) return;
+    const rows = rowIds();
+    setActiveRow((state) => goToActiveTransition(state, { type: "activate", id: option.id, rows }));
+  };
+  // Where the open Page's rows put "nothing matches" (GoToPage.tsx).
+  const [status, setStatus] = useState<HTMLElement | null>(null);
   /** A row of the list: what the field's arrow keys move through. */
   const row = (key: string) =>
     goTo ? ({ role: "option", id: `${GO_TO_ROW}${key}` } as const) : {};
@@ -464,7 +482,8 @@ export function PagePicker({
     </button>
   );
   const thisPage = (limit: number | null) =>
-    children && children(query, () => send({ type: "more" }), { limit, expand: expand("page") });
+    children &&
+    children(query, () => send({ type: "more" }), { limit, expand: expand("page"), status });
   const name = query.trim();
   const titles = goToGroupRows(
     typing ? goToTitles(pages, onOpenProject ? projects : [], query) : [],
@@ -483,7 +502,7 @@ export function PagePicker({
             aria-label="Titles"
             data-go-to-group="titles"
           >
-            <h3 className="picker-section">
+            <h3 className="picker-section" role="presentation">
               Titles <span className="go-to-count">{titles.total}</span>
             </h3>
             {titles.rows.map((row) =>
@@ -504,7 +523,7 @@ export function PagePicker({
             inert={text?.stale}
             data-go-to-group="text"
           >
-            <h3 className="picker-section">
+            <h3 className="picker-section" role="presentation">
               Text in other Pages <span className="go-to-count">{textRows.total}</span>
             </h3>
             {textRows.rows.map((result) => {
@@ -554,6 +573,7 @@ export function PagePicker({
           </div>
         )}
       </Rows>
+      <div ref={setStatus} />
       {error && (
         <p className="error picker-error" role="alert">
           {error}
@@ -582,22 +602,44 @@ export function PagePicker({
           setExpanded((state) => goToExpandedTransition(state, { type: "typed", query: text }));
         }}
         onKeyDown={(event) => {
-          if (!goTo || event.nativeEvent.isComposing) return;
+          // An IME's own keys. Safari reports the Enter that commits a
+          // composition as not composing, with keyCode 229.
+          if (!goTo || event.nativeEvent.isComposing || event.keyCode === 229) return;
           const rows = rowIds();
-          const to = goToKeyMove(event.key);
+          const to = goToKeyMove(event.key, event);
           if (to) {
             event.preventDefault();
             setActiveRow((state) => goToActiveTransition(state, { type: "move", to, rows }));
           } else if (event.key === "Enter") {
-            const target = goToEnterRow(activeRow, rows, typing);
+            // New Page “text” is an action, not a result.
+            const results = typing ? rows.filter((id) => id !== `${GO_TO_ROW}create`) : [];
+            const target = document.getElementById(goToEnterRow(activeRow, rows, results) ?? "");
             if (!target) return;
+            const link = target.tagName === "A";
+            const action = goToEnterAction(event, link);
+            if (!action) return;
             event.preventDefault();
-            document.getElementById(target)?.click();
+            if (action === "tab")
+              window.open((target as HTMLAnchorElement).href, "_blank", "noopener");
+            else target.click();
           }
         }}
         autoFocus={!phone}
       />
     </label>
+  );
+  // No Pages, or more on their way. Go to's rows are a listbox, which holds
+  // rows only, so there this follows the list.
+  const pagesStatus = !matches.length ? (
+    <p className="muted" role={loading ? "status" : undefined}>
+      {loading ? "Loading…" : query ? "No matching pages." : "No pages yet."}
+    </p>
+  ) : (
+    loading && (
+      <p className="muted picker-loading" role="status">
+        Loading every Page…
+      </p>
+    )
   );
   // Hundreds of rows: built only when they show.
   const resting = typing ? null : (
@@ -615,25 +657,17 @@ export function PagePicker({
             {error}
           </p>
         )}
-        <nav
-          className="picker-list"
-          role={goTo ? "group" : undefined}
-          aria-label="Pages"
-          aria-busy={loading}
-        >
-          {matches.map(pageLink)}
-          {!matches.length ? (
-            <p className="muted" role={loading ? "status" : undefined}>
-              {loading ? "Loading…" : query ? "No matching pages." : "No pages yet."}
-            </p>
-          ) : (
-            loading && (
-              <p className="muted picker-loading" role="status">
-                Loading every Page…
-              </p>
-            )
-          )}
-        </nav>
+        {(!goTo || matches.length > 0) && (
+          <nav
+            className="picker-list"
+            role={goTo ? "group" : undefined}
+            aria-label="Pages"
+            aria-busy={loading}
+          >
+            {matches.map(pageLink)}
+            {!goTo && pagesStatus}
+          </nav>
+        )}
         {onOpenProject && (projects.length > 0 || onCreateProject) && (
           <nav
             className="picker-list picker-projects"
@@ -641,13 +675,16 @@ export function PagePicker({
             aria-label="Projects"
           >
             <div className="picker-section-heading">
-              <h3 className="picker-section">Projects</h3>
+              <h3 className="picker-section" role={goTo ? "presentation" : undefined}>
+                Projects
+              </h3>
               {onCreateProject && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   className="picker-new-project h-8 px-2"
+                  {...row("new-project")}
                   onClick={() => {
                     onClose();
                     onCreateProject();
@@ -661,6 +698,7 @@ export function PagePicker({
           </nav>
         )}
       </Rows>
+      {goTo && pagesStatus && <div className="picker-list">{pagesStatus}</div>}
       {!footer && trash}
       {footer && (
         <div className="picker-footer">
@@ -724,7 +762,11 @@ export function PagePicker({
         if (event.target === dialog.current && (!began || began === dialog.current)) onClose();
       }}
     >
-      <div className="picker-content">
+      <div
+        className="picker-content"
+        onPointerMove={(event) => activate(event.target)}
+        onFocus={(event) => activate(event.target)}
+      >
         {sheet ? (
           <h2 id="page-picker-title" className="sr-only">
             {title}

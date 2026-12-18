@@ -723,7 +723,7 @@ try {
   // With text in the field the groups replace the resting lists and the
   // footer. A group shows three rows until Show all.
   await search.fill("filler");
-  await expect(found.getByRole("heading")).toHaveText("On this Page 8");
+  await expect(found.locator(".picker-section")).toHaveText("On this Page 8");
   await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toHaveCount(3);
   await found.getByRole("option", { name: "Show all 8 matches" }).click();
   await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toHaveCount(8);
@@ -756,6 +756,14 @@ try {
   await field.click();
   await search.fill("zebra");
   await expect(goTo.getByText("Nothing in this Page matches.")).toBeVisible();
+  // The list holds rows only: the line follows it.
+  await expect(goTo.getByRole("listbox").getByText("Nothing in this Page matches.")).toHaveCount(0);
+  // With no result, Enter creates nothing: New Page needs the arrow first.
+  await search.press("Enter");
+  await expect(goTo).toBeVisible();
+  // Shift with an arrow selects in the field and moves no row.
+  await search.press("Shift+ArrowUp");
+  await expect(goTo.locator('[role="option"][aria-selected="true"]')).toHaveCount(0);
   await search.fill("end.");
   await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toHaveCount(1);
   await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toContainText("Last part");

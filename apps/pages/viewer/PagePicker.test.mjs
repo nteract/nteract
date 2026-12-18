@@ -443,14 +443,17 @@ test("Go to's field follows the header's field when the header changes size", as
   assert.equal(dialog.style.getPropertyValue("--go-to-field-width"), "360px");
 });
 
-const key = (dialog, name) =>
-  act(() =>
-    dialog
-      .querySelector("input")
-      .dispatchEvent(
-        new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }),
-      ),
-  );
+/** A key in the field. Answers whether the field kept the key for itself. */
+const key = async (dialog, name, init = {}) => {
+  const event = new window.KeyboardEvent("keydown", {
+    key: name,
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  await act(() => dialog.querySelector("input").dispatchEvent(event));
+  return !event.defaultPrevented;
+};
 const activeRow = (dialog) => {
   const input = dialog.querySelector("input");
   const id = input.getAttribute("aria-activedescendant");
@@ -592,4 +595,188 @@ test("text results that answer older text are not rows for the keys", async (t) 
   assert.equal(activeRow(dialog), null);
   await key(dialog, "Enter");
   assert.deepEqual(calls, []);
+});
+
+test("an IME's keys are its own, Safari's committing Enter included", async (t) => {
+  const { dialog, calls } = await picker(t, {
+    goTo: true,
+    pages: TITLED,
+    onOpen: (id) => calls.push(`open ${id}`),
+  });
+  dialog.querySelector("input").focus();
+  await type(dialog, "rollout");
+  // Composing: the arrows pick a candidate and Enter commits it.
+  assert.ok(await key(dialog, "ArrowDown", { isComposing: true }));
+  assert.equal(activeRow(dialog), null);
+  assert.ok(await key(dialog, "Enter", { isComposing: true }));
+  // Safari: the committing Enter says it is not composing, with keyCode 229.
+  assert.ok(await key(dialog, "Enter", { keyCode: 229 }));
+  assert.ok(await key(dialog, "ArrowDown", { keyCode: 229 }));
+  assert.equal(activeRow(dialog), null);
+  assert.deepEqual(calls, []);
+  await key(dialog, "Enter");
+  assert.deepEqual(calls, ["close", `open ${TITLED[1].page_id}`]);
+});
+
+test("arrows with a key held are the field's; Enter with ⌘ opens a link in a new tab", async (t) => {
+  const { dialog, calls } = await picker(t, {
+    goTo: true,
+    pages: TITLED,
+    onOpen: (id) => calls.push(`open ${id}`),
+    onCreateNamed: (title) => calls.push(`create ${title}`),
+  });
+  const opened = [];
+  window.open = (...args) => opened.push(args);
+  dialog.querySelector("input").focus();
+  await type(dialog, "rollout");
+  for (const held of ["shiftKey", "metaKey", "ctrlKey", "altKey"])
+    assert.ok(await key(dialog, "ArrowDown", { [held]: true }), held);
+  assert.equal(activeRow(dialog), null);
+  // The first result is a link.
+  assert.ok(await key(dialog, "Enter", { shiftKey: true }));
+  assert.ok(await key(dialog, "Enter", { altKey: true }));
+  assert.deepEqual([calls, opened], [[], []]);
+  assert.equal(await key(dialog, "Enter", { metaKey: true }), false);
+  assert.equal(opened.length, 1);
+  assert.match(opened[0][0], new RegExp(`/p/${TITLED[1].page_id}`));
+  assert.deepEqual(opened[0].slice(1), ["_blank", "noopener"]);
+  assert.deepEqual(calls, [], "Go to stays open and nothing opens in place");
+  // New Page is a button: ⌘ Enter does nothing with it.
+  await key(dialog, "PageDown");
+  assert.match(activeRow(dialog), /^New Page/);
+  assert.ok(await key(dialog, "Enter", { metaKey: true }));
+  assert.deepEqual(calls, []);
+});
+
+test("with no results, Enter does not create a Page until New Page is the active row", async (t) => {
+  const { dialog, calls } = await picker(t, {
+    goTo: true,
+    pages: TITLED,
+    onOpen: (id) => calls.push(`open ${id}`),
+    onCreateNamed: (title) => calls.push(`create ${title}`),
+  });
+  dialog.querySelector("input").focus();
+  await type(dialog, "rolout");
+  assert.equal(dialog.querySelectorAll('[role="option"]').length, 1);
+  assert.ok(await key(dialog, "Enter"));
+  assert.deepEqual(calls, []);
+  await key(dialog, "ArrowDown");
+  await key(dialog, "Enter");
+  assert.deepEqual(calls, ["create rolout"]);
+});
+
+test("the active row follows the pointer and focus, so one row at most is marked", async (t) => {
+  const { dialog } = await picker(t, { goTo: true, pages: TITLED });
+  const input = dialog.querySelector("input");
+  input.focus();
+  const rows = [...dialog.querySelectorAll('[role="option"]')];
+  await key(dialog, "ArrowDown");
+  assert.equal(activeRow(dialog), "Design Doc");
+  // The pointer moves onto another row.
+  await act(() => rows[2].dispatchEvent(new window.MouseEvent("pointermove", { bubbles: true })));
+  assert.equal(activeRow(dialog), rows[2].textContent);
+  // The keys go on from there.
+  await key(dialog, "ArrowDown");
+  assert.equal(activeRow(dialog), rows[3].textContent);
+  // Tab moves focus onto a row.
+  await act(() => rows[1].focus());
+  assert.equal(activeRow(dialog), rows[1].textContent);
+  assert.equal(dialog.querySelectorAll('[aria-selected="true"]').length, 1);
+});
+
+test("the active row is scrolled into view", async (t) => {
+  const { dialog } = await picker(t, { goTo: true, pages: TITLED });
+  const seen = [];
+  window.HTMLElement.prototype.scrollIntoView = function (options) {
+    seen.push([this.textContent, options]);
+  };
+  t.after(() => delete window.HTMLElement.prototype.scrollIntoView);
+  dialog.querySelector("input").focus();
+  await key(dialog, "ArrowDown");
+  await key(dialog, "ArrowDown");
+  await key(dialog, "ArrowDown");
+  assert.deepEqual(seen, [
+    ["Design Doc", { block: "nearest" }],
+    ["Rollout a", { block: "nearest" }],
+    ["Rollout b", { block: "nearest" }],
+  ]);
+  // The last row holds: nothing new to scroll to.
+  await key(dialog, "PageDown");
+  await key(dialog, "ArrowDown");
+  assert.equal(seen.length, 4);
+});
+
+test("Go to's list holds rows and groups of rows only", async (t) => {
+  const { dialog } = await picker(t, {
+    goTo: true,
+    pages: [],
+    projects: [],
+    loading: true,
+    onOpenProject: () => {},
+    onCreateProject: () => {},
+  });
+  const list = dialog.querySelector('[role="listbox"]');
+  // What a listbox may hold: options, and groups whose rows are options.
+  const stray = (root) =>
+    [...root.querySelectorAll("p, button, a, h1, h2, h3, [role='status'], [role='alert']")].filter(
+      (element) => !["option", "presentation"].includes(element.getAttribute("role")),
+    );
+  assert.deepEqual(stray(list), []);
+  assert.equal(list.querySelector('[role="group"][aria-label="Pages"]'), null, "no empty group");
+  // New Project is a row the keys reach.
+  dialog.querySelector("input").focus();
+  await key(dialog, "ArrowDown");
+  assert.equal(activeRow(dialog).trim(), "New Project");
+  // The status follows the list.
+  const status = dialog.querySelector('p[role="status"]');
+  assert.equal(status.textContent, "Loading…");
+  assert.equal(list.contains(status), false);
+});
+
+test("a row that leaves the list while it is active is active no longer", async (t) => {
+  const scheduler = new VirtualTimeScheduler();
+  const hit = (page_id, title) => ({
+    page_id,
+    title,
+    source: "owned",
+    sections: [
+      { anchor: "plan", heading: "Plan", snippet: { text: "the kelp plan", marks: [[4, 8]] } },
+    ],
+  });
+  const { dialog, rerender } = await picker(t, {
+    goTo: true,
+    pages: TITLED,
+    search: {
+      call: async () => ({ principal: "p", results: [hit(OTHER, "Kelp canopy map")] }),
+      principal: "p",
+      memory: new Map(),
+      load: () => chunk,
+      scheduler,
+    },
+  });
+  const input = dialog.querySelector("input");
+  input.focus();
+  // A Page's row is active, and the list arrives again without that Page.
+  await key(dialog, "ArrowDown");
+  await key(dialog, "ArrowDown");
+  assert.equal(activeRow(dialog), "Rollout a");
+  await rerender({ pages: TITLED.filter((page) => page.title !== "Rollout a") });
+  assert.equal(activeRow(dialog), null);
+  assert.equal(input.hasAttribute("aria-activedescendant"), false);
+  // Text results arrive after the keys chose New Page: it stays active.
+  await type(dialog, "kelp");
+  await key(dialog, "PageDown");
+  await act(async () => {
+    scheduler.flush();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const textRow = dialog.querySelector('[data-go-to-group="text"] [role="option"]');
+  assert.ok(textRow, "the text result is on screen");
+  await key(dialog, "ArrowUp");
+  assert.match(activeRow(dialog), /^Kelp canopy map/);
+  // The result is replaced: that Page is the open one now, so its row goes.
+  await rerender({ pages: TITLED, currentId: OTHER });
+  assert.equal(dialog.querySelector('[data-go-to-group="text"] [role="option"]'), null);
+  assert.equal(activeRow(dialog), null);
+  assert.equal(input.hasAttribute("aria-activedescendant"), false);
 });

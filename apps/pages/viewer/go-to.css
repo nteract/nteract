@@ -407,7 +407,12 @@
 .go-to-rows {
   display: contents;
 }
-/* The row the field's arrow keys are on. */
+/* The row the field's arrow keys are on. The pointer makes the row under
+   it the active one, so a row is tinted for being active and not for the
+   pointer resting on it: one row at most looks chosen. */
+.page-picker [role="option"]:not([aria-selected="true"]):hover {
+  background: transparent;
+}
 .page-picker [role="option"][aria-selected="true"] {
   background: var(--accent);
   color: var(--accent-foreground);
