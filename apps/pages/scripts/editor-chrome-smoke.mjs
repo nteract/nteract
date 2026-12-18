@@ -722,10 +722,23 @@ try {
   await a.evaluate(() => scrollTo(0, 0));
   await field.click();
   const search = goTo.getByRole("textbox", { name: "Search this Page and your Pages" });
-  const found = goTo.getByRole("navigation", { name: "In this Page" });
+  const found = goTo.getByRole("navigation", { name: "On this Page" });
+  // With text in the field the groups replace the resting lists and the
+  // footer. A group shows three rows until Show all.
   await search.fill("filler");
+  await expect(found.getByRole("heading")).toHaveText("On this Page 8");
+  await expect(found.getByRole("link")).toHaveCount(3);
+  await found.getByRole("button", { name: "Show all 8 matches" }).click();
   await expect(found.getByRole("link")).toHaveCount(8);
   await expect(goTo.getByRole("group", { name: "This Page" })).toHaveCount(0);
+  await expect(goTo.getByRole("navigation", { name: "Pages", exact: true })).toHaveCount(0);
+  await expect(goTo.locator(".picker-footer")).toHaveCount(0);
+  await expect(goTo.getByRole("button", { name: "New Page “filler”" })).toBeVisible();
+  // A title that holds the text is in Titles, first.
+  await search.fill("go to fix");
+  await expect(
+    goTo.getByRole("navigation", { name: "Titles" }).getByRole("link").first(),
+  ).toContainText("Go to fixture");
   await search.fill("zebra");
   await expect(goTo.getByText("Nothing in this Page matches.")).toBeVisible();
   await search.fill("end.");

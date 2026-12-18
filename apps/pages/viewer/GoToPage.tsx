@@ -9,6 +9,9 @@ import "./go-to.css";
 export type GoToPageProps = {
   /** What Go to's search field holds. */
   query?: string;
+  /** How many matches in this Page show before "Show all"; none for all. */
+  matchLimit?: number | null;
+  onShowAllMatches?: () => void;
   session: { doc?: PageOutlineDoc | null };
   project?: { title?: string; open: () => void } | null;
   openComments: number;
@@ -43,11 +46,14 @@ function snippetRuns({ text, marks }: { text: string; marks: readonly [number, n
  * the Page.
  *
  * With something to search for, it lists where this Page's text holds it
- * instead (model/page-text-search.ts). A match goes to the heading it sits
- * under, or to the top of the Page before the first heading.
+ * instead (model/page-text-search.ts): the first `matchLimit`, then "Show
+ * all". A match goes to the heading it sits under, or to the top of the Page
+ * before the first heading.
  */
 export function GoToPage({
   query = "",
+  matchLimit = null,
+  onShowAllMatches,
   session,
   project,
   openComments,
@@ -81,13 +87,14 @@ export function GoToPage({
           Nothing in this Page matches.
         </p>
       );
+    const shown = matchLimit == null ? matches : matches.slice(0, matchLimit);
     return (
-      <nav className="go-to-page" aria-labelledby="go-to-matches">
-        <h3 className="picker-section" id="go-to-matches">
-          In this Page
+      <nav className="go-to-page" aria-label="On this Page">
+        <h3 className="picker-section">
+          On this Page <span className="go-to-count">{matches.length}</span>
         </h3>
         <ul className="go-to-headings">
-          {matches.map((match) => (
+          {shown.map((match) => (
             <li key={match.id}>
               <a
                 className="picker-page go-to-match"
@@ -108,6 +115,11 @@ export function GoToPage({
             </li>
           ))}
         </ul>
+        {shown.length < matches.length && (
+          <button type="button" className="go-to-show-all" onClick={onShowAllMatches}>
+            Show all {matches.length} matches
+          </button>
+        )}
       </nav>
     );
   }

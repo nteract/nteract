@@ -32,6 +32,8 @@ after(() => {
     else delete globalThis[key];
 });
 const { PagePicker } = await import("./PagePicker.tsx");
+const chunk = await import("./body-search-chunk.ts");
+const { VirtualTimeScheduler } = await import("rxjs");
 const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 
@@ -179,4 +181,129 @@ test("a wide window has no More view", async (t) => {
   await act(() => dialog.querySelector(".go-to-more-button").click());
   assert.equal(dialog.querySelector(".x"), null);
   assert.ok(dialog.querySelector(".picker-search"));
+});
+
+async function type(dialog, text) {
+  const input = dialog.querySelector("input");
+  const { set } = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value");
+  await act(() => {
+    set.call(input, text);
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+}
+const OTHER = "6f1c6c2e-4d59-4f0b-9a55-0c1d4c7c2a11";
+const TITLED = [
+  { page_id: PAGE, title: "Design Doc" },
+  ...["a", "b", "c", "d"].map((letter, index) => ({
+    page_id: `6f1c6c2e-4d59-4f0b-9a55-0c1d4c7c2a2${index}`,
+    title: `Rollout ${letter}`,
+  })),
+];
+const sections = (root) =>
+  [...root.querySelectorAll(".picker-content h3")].map((heading) => heading.textContent);
+
+test("typing in Go to lists titles in a group of three with Show all, then New Page", async (t) => {
+  const { dialog, calls } = await picker(t, {
+    goTo: true,
+    pages: TITLED,
+    projects: [{ project_id: "prj_f4f2c02f-31bc-46f3-876c-1f67991e9f51", title: "Rollout" }],
+    onOpenProject: (id) => calls.push(id),
+    onCreateNamed: (title) => calls.push(`create ${title}`),
+    children: (query, _more, matches) =>
+      createElement("p", { className: "this-page" }, `${query} ${matches.limit}`),
+  });
+  assert.ok(dialog.querySelector(".picker-footer"), "the footer shows while the field is empty");
+  await type(dialog, " rollout ");
+  // The resting lists and the footer give way to the groups.
+  assert.equal(dialog.querySelector(".picker-footer"), null);
+  assert.equal(dialog.querySelector('nav[aria-label="Pages"]'), null);
+  assert.equal(dialog.querySelector('nav[aria-label="Projects"]'), null);
+  assert.deepEqual(sections(dialog), ["Titles 5"]);
+  const titles = dialog.querySelector('nav[aria-label="Titles"]');
+  assert.deepEqual(names(titles), ["Rollout a", "Rollout b", "Rollout c", "Show all 5 titles"]);
+  assert.equal(dialog.querySelector(".this-page").textContent, " rollout  3");
+  await act(() => titles.querySelector(".go-to-show-all").click());
+  assert.deepEqual(names(titles), [
+    "Rollout a",
+    "Rollout b",
+    "Rollout c",
+    "Rollout d",
+    "RolloutProject",
+  ]);
+  // Other text collapses the group again.
+  await type(dialog, "rollout");
+  assert.equal(names(titles).at(-1), "Show all 5 titles");
+  // New Page takes the text as its title, and is the last row.
+  const create = dialog.querySelector(".go-to-create button");
+  assert.equal(create.textContent, "New Page “rollout”");
+  assert.equal(dialog.querySelector(".picker-content").lastElementChild, create.parentElement);
+  await act(() => create.click());
+  assert.deepEqual(calls, ["create rollout"]);
+  // Clearing the field brings the resting lists and the footer back.
+  await type(dialog, "");
+  assert.ok(dialog.querySelector(".picker-footer"));
+  assert.ok(dialog.querySelector('nav[aria-label="Pages"]'));
+});
+
+test("the open Page's matches expand through Show all", async (t) => {
+  const { dialog } = await picker(t, {
+    goTo: true,
+    children: (_query, _more, matches) =>
+      createElement("button", { className: "this-page", onClick: matches.expand }, matches.limit),
+  });
+  await type(dialog, "plan");
+  const page = () => dialog.querySelector(".this-page");
+  assert.equal(page().textContent, "3");
+  await act(() => page().click());
+  assert.equal(page().textContent, "", "no limit once expanded");
+});
+
+test("text in other Pages lists what search_pages finds, without the open Page", async (t) => {
+  const scheduler = new VirtualTimeScheduler();
+  const asked = [];
+  const hit = (page_id, title) => ({
+    page_id,
+    title,
+    source: "owned",
+    sections: [
+      { anchor: "plan", heading: "Plan", snippet: { text: "the rollout plan", marks: [[4, 11]] } },
+    ],
+  });
+  const { dialog, calls } = await picker(t, {
+    goTo: true,
+    onOpen: (id, options) => calls.push([id, options]),
+    search: {
+      call: async (operation, args) => {
+        asked.push([operation, args.query]);
+        return { principal: "p", results: [hit(PAGE, "Design Doc"), hit(OTHER, "Launch notes")] };
+      },
+      principal: "p",
+      memory: new Map(),
+      load: () => chunk,
+      scheduler,
+    },
+  });
+  await type(dialog, "rollout");
+  assert.deepEqual(asked, [], "nothing is asked until the field rests");
+  await act(async () => {
+    scheduler.flush();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  assert.deepEqual(asked, [["search_pages", "rollout"]]);
+  const text = dialog.querySelector('nav[aria-label="Text in other Pages"]');
+  assert.equal(text.querySelector("h3").textContent, "Text in other Pages 1");
+  const [row] = text.querySelectorAll("a");
+  assert.equal(row.querySelector(".go-to-match-heading").textContent, "Launch notes");
+  assert.equal(row.querySelector("mark").textContent, "rollout");
+  assert.equal(row.getAttribute("href"), `/p/${OTHER}/Launch-notes#plan`);
+  await act(() => row.click());
+  assert.deepEqual(calls, ["close", [OTHER, { slug: "Launch-notes", anchor: "plan" }]]);
+});
+
+test("the Pages switcher filters its list as before", async (t) => {
+  const { dialog } = await picker(t, { pages: TITLED, onCreateNamed: () => {} });
+  await type(dialog, "rollout");
+  assert.deepEqual(sections(dialog), []);
+  assert.equal(dialog.querySelectorAll('nav[aria-label="Pages"] a').length, 4);
+  assert.equal(dialog.querySelector(".go-to-create"), null);
 });
