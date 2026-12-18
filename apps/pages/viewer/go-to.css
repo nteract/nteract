@@ -229,13 +229,29 @@
   }
   /* Where you are: the Project, then the Page. */
   .has-document .document-switcher > .go-to-field-label {
-    display: block;
+    display: flex;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  /* A long Project name gives way first, down to a few letters. The Page's
+     title is cut only when it does not fit on its own. */
+  .go-to-field-project,
+  .go-to-field-label b {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  .go-to-field-project {
+    flex: 0 1000 auto;
+    min-width: 4ch;
+    max-width: 50%;
+  }
+  .go-to-field-separator {
+    flex: none;
+    white-space: pre;
   }
   .go-to-field-label b {
+    flex: 0 1 auto;
     color: var(--foreground);
     font-weight: 500;
   }
@@ -292,13 +308,8 @@
     gap: 0.5rem;
     margin: 0;
     padding: 0 0.75rem;
-    border-color: var(--ring);
     border-radius: var(--radius-md);
     background: var(--popover);
-  }
-  /* The border is the focus ring here. */
-  .page-picker-go-to .picker-search:focus-within {
-    outline: 0;
   }
   .page-picker-go-to .picker-search svg {
     width: 15px;
