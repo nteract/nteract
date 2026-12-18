@@ -6389,6 +6389,8 @@ passage. For a `cells` selection the offsets enclose the two corner markers,
 and `row_count` and `column_count` give the rectangle. A multi-row selection
 includes `rows` with each row's index, ID and cells. The preview sets
 `truncated` beyond eight rows, twelve columns or 128 UTF-16 units per cell.
+Header names stay exact for use as a row edit's `column`. A name longer than
+the 1,024-unit selector limit reads as null and sets `truncated`.
 Read the table by its ID for omitted context. The inbox quote is a compact
 snapshot from the last comment push. Page-scoped reads resolve current values.
 

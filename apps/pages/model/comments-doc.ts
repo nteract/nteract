@@ -107,10 +107,12 @@ export const THREAD_STATUSES = Object.freeze(["open", "resolved"]);
  * without it would write comments into the Page document, so it opens the
  * Page read-only and the host refuses its writes. */
 export const COMMENTS_FEATURE = "comments-doc";
-/** The selection endpoints name the top-left and bottom-right cell markers. */
+/** The endpoints name opposite cell markers, or the same marker for one cell. */
 export const COMMENT_CELLS_FEATURE = "comment-cells";
+/** A selection carries a saved excerpt for display after detachment. */
 export const COMMENT_QUOTE_FEATURE = "comment-quote";
 export const COMMENT_QUOTE_LENGTH = 320;
+/** The comments document carries this stamp once a message author holds `agent`. */
 export const COMMENT_AGENT_FEATURE = "comment-agent";
 
 /**

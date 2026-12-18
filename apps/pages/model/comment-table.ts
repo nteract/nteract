@@ -1,5 +1,6 @@
+import { markerType } from "./node-registry.ts";
 import { blockReads, type BlockReads } from "./block-reads.ts";
-import { tableRowsInBlock, type TableRowInfo } from "./table-rows.ts";
+import { MAX_COLUMN_LENGTH, tableRowsInBlock, type TableRowInfo } from "./table-rows.ts";
 import type { PageDoc } from "../types/pages.d.ts";
 
 // Bound the additional context independently of the size of the table. Keep
@@ -14,7 +15,7 @@ export type TableContext = Row & {
   column: number;
   header: string | null;
   cell: string;
-  headers: string[];
+  headers: (string | null)[];
   row_count: number;
   column_count: number;
   column_start: number;
@@ -31,22 +32,33 @@ function preview(
   cells: boolean,
 ) {
   const start = Math.min(left, Math.max(0, right - MAX_COLUMNS + 1));
-  const stop = start + MAX_COLUMNS;
-  let truncated = start > 0 || last - first + 1 > MAX_ROWS;
+  const visible = rows.slice(first, Math.min(last + 1, first + MAX_ROWS));
+  // A concurrent edit can leave a short row. Match read_page's padding
+  // so every value still lines up with the header at the same index.
+  const width = Math.max(right + 1, rows[0].cells.length, ...visible.map((r) => r.cells.length));
+  const columns = Array.from({ length: Math.min(width - start, MAX_COLUMNS) }, (_, i) => start + i);
+  let truncated = width > MAX_COLUMNS || last - first + 1 > MAX_ROWS;
   const clip = (text: string) => {
     if (text.length <= MAX_TEXT) return text;
     truncated = true;
     return text.slice(0, MAX_TEXT - 1).replace(/[\uD800-\uDBFF]$/u, "") + "…";
   };
-  const values = (row: TableRowInfo) => {
-    if (row.cells.length > stop) truncated = true;
-    return row.cells.slice(start, stop).map((cell) => clip(cell.text));
-  };
-  const headers = values(rows[0]);
-  const selected = rows.slice(first, Math.min(last + 1, first + MAX_ROWS)).map((row) => ({
+  // An agent can pass a header back as an edit selector. An ellipsis
+  // could name a different column, so return exact names or null.
+  const headers = columns.map((i) => {
+    const text = rows[0].cells[i]?.text;
+    if (text === undefined) return null;
+    if (text.length <= MAX_COLUMN_LENGTH) return text;
+    truncated = true;
+    return null;
+  });
+  const selected = visible.map((row) => ({
     row: row.rowIndex,
     row_id: row.id,
-    cells: values(row),
+    cells: columns.map((i) => {
+      const cell = row.cells[i];
+      return clip(cell?.displayText ?? cell?.text ?? "");
+    }),
   }));
   const table: TableContext = {
     ...selected[0],
@@ -73,7 +85,13 @@ export function commentTables(page: PageDoc, reads: BlockReads = blockReads(page
     let index = cache.get(key);
     if (!index) {
       try {
-        index = tableRowsInBlock(page, key, reads.addresses(key));
+        // The inbox also visits prose-only blocks. Avoid decoding those.
+        const hasTable = reads
+          .spans(key)
+          .some((span) => span.type === "block" && markerType(span.value)?.startsWith("table"));
+        index = hasTable
+          ? tableRowsInBlock(page, key, reads.addresses(key))
+          : { rows: [], byTable: new Map() };
       } catch {
         // An unplaced or newer block can still have a readable passage.
         index = { rows: [], byTable: new Map() };
@@ -125,8 +143,10 @@ export function tableCommentPreview(table: TableContext, text: string) {
       ? "Header"
       : (table.column_start === 0 && table.column > 0 && table.cells[0]) || `Row ${table.row}`;
   const start = table.column - table.column_start;
-  const headers = table.headers.slice(start, start + table.column_count).join(" | ");
-  const column = headers || `Column ${table.column + 1}`;
+  const column = table.headers
+    .slice(start, start + table.column_count)
+    .map((name, i) => name || `Column ${table.column + i + 1}`)
+    .join(" | ");
   const size =
     table.row_count * table.column_count > 1 ? ` (${table.row_count}×${table.column_count})` : "";
   const value = !size && table.cell && table.cell !== text ? `${text} (${table.cell})` : text;

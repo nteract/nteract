@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as A from "@automerge/automerge";
+import { JSDOM } from "jsdom";
+import {
+  registerMobilePassages,
+  selectedMobilePassage,
+  selectedMobileRange,
+} from "./mobile-passage.ts";
+import { GardSelection } from "wordgard/state";
 import { CellSelection, TableMap } from "wordgard/table";
 import { currentForm } from "../model/richtext-test-support.mjs";
 import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
@@ -49,7 +56,7 @@ function fixture(source = markdown) {
     assert.ok(result.ok, JSON.stringify(result.reason));
     return result.next;
   }
-  return { page, map, cell, draft, send };
+  return { page, doc, map, cell, draft, send };
 }
 
 test("legacy word comments get the right repeated cell and an addressable row without altering the quote", () => {
@@ -82,6 +89,96 @@ test("legacy word comments get the right repeated cell and an addressable row wi
     projectReadComments(changed, {}, comments)[0].selectionContext.table.header,
     "Stage",
   );
+});
+
+test("a header returned as an edit selector never aliases a shorter column", () => {
+  const prefix = "A".repeat(127);
+  const header = prefix + " extended status";
+  const { page } = fixture(
+    `| Task | ${prefix}… | ${header} | ${"B".repeat(1025)} |
+| --- | --- | --- | --- |
+| Search | Needs review | Needs review | Extra |`,
+  );
+  const { comments } = comment(page, newCommentsDoc(), {
+    block_id: "first",
+    selected_text: "review",
+    occurrence: 2,
+    body: "Fix",
+  });
+  const { table } = projectReadComments(page, {}, comments)[0].selectionContext;
+  assert.equal(table.header, header);
+  assert.deepEqual(table.headers, ["Task", prefix + "…", header, null]);
+  assert.equal(table.truncated, true);
+  const changed = A.change(page, (d) => {
+    applyPageOperation(d, {
+      operation: "edit_page",
+      arguments: {
+        operations: [
+          {
+            op: "replace_match",
+            node_id: table.row_id,
+            column: table.header,
+            match_text: "review",
+            replacement: "QA",
+          },
+        ],
+      },
+    });
+  });
+  const [row] = projectReadContent(changed, { node_ids: [table.row_id] }).nodes;
+  assert.deepEqual(row.cells, ["Search", "Needs review", "Needs QA", "Extra"]);
+});
+
+test("a whole-cell quote preserves line breaks and identifies an image-only cell", () => {
+  const { page, cell, draft, send } = fixture(
+    "| Task | Status |\n| --- | --- |\n| ![Icon](https://example.com/i.png) | Needs<br>review |",
+  );
+  const comments = send(draft(cell(1, 0), cell(1, 1)));
+  const { table, text } = projectReadComments(page, {}, comments)[0].selectionContext;
+  assert.deepEqual(table.cells, ["[Image]", "Needs\nreview"]);
+  assert.equal(text, "[Image] | Needs\nreview");
+});
+
+test("a range across two tables cannot be mistaken for a cell rectangle", () => {
+  const { doc, cell } = fixture(markdown + "\n\nBetween tables\n\n" + markdown);
+  const second = doc.content[2];
+  const start = doc.content[0].length + doc.content[1].length + 1;
+  const other = TableMap.get(second, start).cellAt(1, 1);
+  assert.equal(CellSelection.create(doc, cell(1, 1), other), null);
+  const native = GardSelection.range(cell(1, 1) + 1, other + 1);
+  assert.ok(!(CellSelection.normalize(native, doc) instanceof CellSelection));
+});
+
+test("a native phone range across two empty cells offers and captures the same rectangle", () => {
+  const { page, doc, map, cell, draft } = fixture("| A | B |\n| --- | --- |\n| | |");
+  const dom = new JSDOM("<article><wg-content><span></span><span></span></wg-content></article>");
+  const article = dom.window.document.querySelector("article");
+  const contentDOM = article.firstElementChild;
+  const [first, last] = contentDOM.children;
+  const editor = {
+    contentDOM,
+    state: { doc },
+    posAtDOM: (node) => cell(1, node === first ? 0 : 1) + 1,
+  };
+  const forget = registerMobilePassages(editor, { doc: page }, "first", () => map);
+  try {
+    dom.window.getSelection().setBaseAndExtent(first, 0, last, 0);
+    assert.ok(selectedMobileRange(article));
+    assert.deepEqual(selectedMobilePassage(article).draft, draft(cell(1, 0), cell(1, 1)));
+  } finally {
+    forget();
+    dom.window.close();
+  }
+});
+
+test("a short middle row keeps the selected columns aligned after a cell deletion", () => {
+  const { page, cell, draft, send } = fixture();
+  const comments = send(draft(cell(1, 1), cell(3, 2)));
+  const start = page.blocks.first.richText.indexOf("Mo") + 2;
+  const short = A.change(page, (d) => A.splice(d, path, start, 1 + "Needs review".length, ""));
+  const { text, table } = projectReadComments(short, {}, comments)[0].selectionContext;
+  assert.deepEqual(table.rows[1].cells, ["Search", "Mo", ""]);
+  assert.equal(text, "Jo | Needs review\nMo | (empty)\nLee | (empty)");
 });
 
 test("a cell rectangle covers exactly the selected columns in either direction, including empty cells", () => {

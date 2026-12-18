@@ -185,6 +185,8 @@ export function threadsOf(
   return commentsDoc ? commentThreads(commentsDoc) : {};
 }
 
+// The viewer needs the table projection only to render cell ranges. Agent
+// reads also request surrounding rows for ordinary text passages.
 export function projectComments(page: CommentPageDoc, commentsDoc: unknown) {
   const tables = commentTables(page as PageDoc);
   return Object.entries(threadsOf(page, commentsDoc)).map(([id, t]) => ({

@@ -149,7 +149,13 @@ try {
   );
   await b.reload();
   await expect(table(b).locator(".comment-passage")).toHaveCount(4);
+  await b.getByRole("button", { name: "Comments", exact: true }).click();
+  await b.locator(".thread-row").first().click();
+  await expect(b.locator(".thread-passage-text")).toHaveText("Jo | Ready Mo | (empty)");
+  await b.locator(".thread-passage-jump").click();
+  await expect(table(b).locator(".comment-passage-active")).toHaveCount(4);
   await b.screenshot({ path: output + "/cell-comment.png" });
+  await b.getByRole("button", { name: "Close comments", exact: true }).click();
   checkpoint();
 
   stage = "Markdown imports as editable native cells in both peers";

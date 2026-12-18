@@ -55,6 +55,12 @@ export function registerMobilePassages(
   id: string,
   getMap: () => ProjectionPositionMap | null | undefined,
 ): () => boolean {
+  const cellRange = (range: MobileSelectionPositions) => {
+    const normalized =
+      editor.state?.doc &&
+      CellSelection.normalize(GardSelection.range(range.anchor, range.head), editor.state.doc);
+    return normalized instanceof CellSelection ? normalized : null;
+  };
   const commentable = (selection: MobileSelectionPositions | null | undefined): boolean => {
     const source = replica.doc?.blocks?.[id]?.richText;
     if (typeof source !== "string" || !selection) return false;
@@ -66,6 +72,8 @@ export function registerMobilePassages(
     const from = Math.min(anchor, head);
     const to = Math.max(anchor, head);
     if (from === to) return false;
+    // A range across empty cells still has two addressable cell markers.
+    if (cellRange(selection)) return true;
     const text = source.slice(from, to);
     if (
       !text.replaceAll("\ufffc", "").trim() &&
@@ -81,15 +89,12 @@ export function registerMobilePassages(
   };
 
   const capture = (range: MobileSelectionPositions): CapturedMobilePassage | null => {
-    const normalized =
-      editor.state?.doc &&
-      CellSelection.normalize(GardSelection.range(range.anchor, range.head), editor.state.doc);
     const selected = wordgardCommentSelection(
       replica,
       id,
       editor,
       getMap(),
-      normalized instanceof CellSelection ? normalized : range,
+      cellRange(range) ?? range,
     );
     if (!selected || !replica.doc) return null;
     return {
