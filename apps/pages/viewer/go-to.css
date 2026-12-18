@@ -127,3 +127,31 @@
     min-height: 44px;
   }
 }
+/* A place in this Page that holds the search text: the heading it sits under,
+   then the text around the match. */
+.picker-page.go-to-match {
+  display: grid;
+  gap: 0.15rem;
+  padding-block: 0.55rem;
+}
+.go-to-match-heading {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+.picker-page.go-to-match > .go-to-match-snippet {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: 0.9rem;
+}
+.go-to-match mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--sev-warn) 28%, transparent);
+  color: inherit;
+}
+.go-to-none {
+  margin: 0;
+  padding: 0.25rem 1.5rem 0.75rem;
+  font-size: 0.85rem;
+}

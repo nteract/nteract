@@ -2316,25 +2316,31 @@ function App() {
               error: pickerError,
               goTo: !!page && hasDocument(session),
               phone: phoneHeader && !!page && hasDocument(session),
-              children: pickerOpen && page && hasDocument(session) && editorModule && (
-                <editorModule.GoToPage
-                  session={session}
-                  project={
-                    placement?.project_id && placement.kind !== "project"
-                      ? {
-                          title: placementProject?.title,
-                          open: () => openProject(placement.project_id!),
-                        }
-                      : null
-                  }
-                  openComments={openComments}
-                  onClose={() => picker.close()}
-                  onNavigate={() => dispatchFollow({ type: "userScrolled" })}
-                  onComments={() => commentsOpen || toggleComments()}
-                  onShare={() => pageCommands.current?.share()}
-                  onMore={phoneHeader ? () => pageCommands.current?.menu() : undefined}
-                />
-              ),
+              children:
+                pickerOpen &&
+                page &&
+                hasDocument(session) &&
+                editorModule &&
+                ((query: string) => (
+                  <editorModule.GoToPage
+                    query={query}
+                    session={session}
+                    project={
+                      placement?.project_id && placement.kind !== "project"
+                        ? {
+                            title: placementProject?.title,
+                            open: () => openProject(placement.project_id!),
+                          }
+                        : null
+                    }
+                    openComments={openComments}
+                    onClose={() => picker.close()}
+                    onNavigate={() => dispatchFollow({ type: "userScrolled" })}
+                    onComments={() => commentsOpen || toggleComments()}
+                    onShare={() => pageCommands.current?.share()}
+                    onMore={phoneHeader ? () => pageCommands.current?.menu() : undefined}
+                  />
+                )),
             }}
             dialog={containerDialog}
             returnFocus={pageMenuButton}

@@ -669,7 +669,9 @@ try {
   const goTo = a.getByRole("dialog", { name: "Go to", exact: true });
   // The panel opens under the header.
   assert.ok((await goTo.boundingBox()).y >= 64, "Go to opens under the header");
-  await expect(goTo.getByRole("textbox", { name: "Search Pages" })).toBeFocused();
+  await expect(
+    goTo.getByRole("textbox", { name: "Search this Page and your Pages" }),
+  ).toBeFocused();
   // This Page's part: Comments and Share, then its headings. ⋯ stays in the header.
   assert.deepEqual(
     await goTo
@@ -693,6 +695,26 @@ try {
   await expect(goTo).toHaveCount(0);
   await expect(a.getByRole("dialog", { name: /Share/ })).toBeVisible();
   await a.keyboard.press("Escape");
+  // Searching lists where this Page's text holds the words, under the heading
+  // each sits in, in place of the Page's actions and outline.
+  await a.evaluate(() => scrollTo(0, 0));
+  await field.click();
+  const search = goTo.getByRole("textbox", { name: "Search this Page and your Pages" });
+  const found = goTo.getByRole("navigation", { name: "In this Page" });
+  await search.fill("filler");
+  await expect(found.getByRole("link")).toHaveCount(8);
+  await expect(goTo.getByRole("group", { name: "This Page" })).toHaveCount(0);
+  await search.fill("zebra");
+  await expect(goTo.getByText("Nothing in this Page matches.")).toBeVisible();
+  await search.fill("end.");
+  await expect(found.getByRole("link")).toHaveCount(1);
+  await expect(found.getByRole("link")).toContainText("Last part");
+  await expect(found.locator("mark")).toHaveText("End.");
+  await a.screenshot({ path: `${output}/go-to-search.png` });
+  report.screenshots.push(`${output}/go-to-search.png`);
+  await found.getByRole("link").click();
+  await expect(goTo).toHaveCount(0);
+  await expect(content(a).first().locator("h2", { hasText: "Last part" })).toBeInViewport();
   // A narrow window keeps the chevron beside the brand.
   await a.setViewportSize({ width: 390, height: 900 });
   await expect(field.locator(".go-to-field-label")).toBeHidden();
