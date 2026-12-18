@@ -235,23 +235,6 @@
   .app-header {
     transform: translateY(var(--vv-top, 0px));
   }
-  /* While a keyboard is up under the editor, the header gives its row to the
-     text; the bar's Go to and Comment stand in for it. It keeps its place in
-     the layout, so the Page doesn't move. Notices take its spot: with the save
-     status hidden, they are how a problem shows. */
-  :root[data-keyboard]:has(.mobile-bar) .app-header {
-    transform: translateY(calc(var(--vv-top, 0px) - 100%));
-    visibility: hidden;
-  }
-  :root[data-keyboard]:has(.mobile-bar)
-    .app:not(:has(.pages-table-block[data-table-expanded]))
-    .status-stack {
-    top: 0;
-    transform: translateY(var(--vv-top, 0px));
-  }
-  :root[data-keyboard] .mobile-bar-menu {
-    max-height: calc(var(--vv-height, 100dvh) - 64px);
-  }
   /* Room to scroll the last line above the bar. */
   .page-blocks,
   main {
