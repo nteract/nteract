@@ -150,8 +150,11 @@ try {
   await b.reload();
   await expect(table(b).locator(".comment-passage")).toHaveCount(4);
   await b.getByRole("button", { name: "Comments", exact: true }).click();
+  await expect(b.locator(".thread-row-chip")).toHaveText("Jo | Ready / Mo | (empty)");
   await b.locator(".thread-row").first().click();
-  await expect(b.locator(".thread-passage-text")).toHaveText("Jo | Ready Mo | (empty)");
+  await expect
+    .poll(() => b.locator(".thread-passage-text").innerText())
+    .toBe("Jo | Ready\nMo | (empty)");
   await b.locator(".thread-passage-jump").click();
   await expect(table(b).locator(".comment-passage-active")).toHaveCount(4);
   await b.screenshot({ path: output + "/cell-comment.png" });

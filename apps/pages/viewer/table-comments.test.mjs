@@ -208,7 +208,10 @@ test("a cell rectangle covers exactly the selected columns in either direction, 
     ranges.map((r) => r.from),
     [cell(2, 1), cell(2, 2), cell(3, 1), cell(3, 2)],
   );
-  assert.match(inboxThreads(comments, page)[0].quote, /Search · Owner \| Status \(2×2\)/);
+  assert.equal(
+    inboxThreads(comments, page)[0].quote,
+    "Search · Owner | Status (2×2) — Mo | Needs review / Lee | (empty)",
+  );
   assert.deepEqual(comments.schema.features, ["comment-cells", "comment-quote"]);
 });
 

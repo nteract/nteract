@@ -134,6 +134,9 @@ export function selectedCellText(table: TableContext): string {
   return lines.join("\n");
 }
 
+/** Keep rows distinct where the UI or inbox collapses whitespace. */
+export const inlineCellQuote = (text: string) => text.replaceAll("\n", " / ");
+
 /** A bounded label for the inbox snapshot. The Page read has the live cells. */
 export function tableCommentPreview(table: TableContext, text: string) {
   const clip = (s: string) =>
@@ -150,5 +153,6 @@ export function tableCommentPreview(table: TableContext, text: string) {
   const size =
     table.row_count * table.column_count > 1 ? ` (${table.row_count}×${table.column_count})` : "";
   const value = !size && table.cell && table.cell !== text ? `${text} (${table.cell})` : text;
-  return `${clip(label)} · ${clip(column)}${size} — ${value}`;
+  const quote = table.selection === "cells" ? inlineCellQuote(value) : value;
+  return `${clip(label)} · ${clip(column)}${size} — ${quote}`;
 }
