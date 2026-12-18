@@ -324,6 +324,9 @@ ${list(ui)}
 See ${link(origin, "/llms/views.txt", "Rendering and views")} for saving, placing and theming views, and ${link(origin, CHECK_VIEW_PATH, "check-view.mjs")} to dry-run a view locally.`;
 }
 
+const comparisonAdvice =
+  "Show the values readers need to compare side by side. Label units and denominators. Use a common scale for like quantities and separate columns for different units. Keep both visible on a phone. Use a Slider to explore a numeric threshold or time. For one of a few named views, use FigureControls from `@/components/ui/figure` with its default underline. Keep the comparison visible as the selection changes.";
+
 // Keep the standalone example and the data-bound entry on the same recipe.
 function comparisonEntry(loadRows: string) {
   return `import { createElement as h, useState } from "react";
@@ -335,8 +338,12 @@ export function Compare({rows, highlight = rows.at(-1)?.run}) {
   const [metric, select] = useState("Tasks");
   const label = d => d.run + " " + d[metric];
   return h(Figure, null,
-    h(FigureHeader, {title:"Run comparison", meta:metric}),
-    h(FigureControls, {label:"Metric", options:["Tasks","Minutes"], value:metric, onValueChange:select}),
+    h(FigureHeader, {title:"Run comparison"}),
+    h("table", {"aria-label":"Run comparison", style:{maxWidth:"28rem", textAlign:"right"}},
+      h("thead", null, h("tr", null, ["Run","Tasks","Minutes"].map(k => h("th", {key:k, scope:"col"}, k)))),
+      h("tbody", null, rows.map(d => h("tr", {key:d.run},
+        h("th", {scope:"row"}, d.run), h("td", null, d.Tasks), h("td", null, d.Minutes))))),
+    h(FigureControls, {label:"Plot metric", options:["Tasks","Minutes"], value:metric, onValueChange:select}),
     h(FigurePlot, {draw:width => Plot.plot({
       width, height:132, marginLeft:80, x:{grid:true, label:null, ticks:4}, y:{domain:rows.map(d => d.run), label:null},
       color:{type:"identity"}, marks:[
@@ -357,7 +364,7 @@ export async function render({ model, el }) {
 }`;
 }
 
-const reuseComparison = `If the Project already has this renderer, reuse it without writing JavaScript. Here the Project module is \`team-figures\` and the Page has \`scores\`. Substitute your IDs and pin \`source_from.revision\` to the module’s \`source_revision\` ("1" here). Send each line as the sole operation in a separate edit_page on the new Page, with the current revision and a fresh nonce.
+const reuseComparison = `Copy the Project renderer \`team-figures\` and bind the Page’s \`scores\`. Substitute your IDs and the module’s \`source_revision\` for "1". Send each line alone in edit_page with the current revision and a fresh nonce.
 
 \`\`\`jsonl
 {"op":"set_source","source_id":"runs","source_from":{"project_id":"<project_id>","source_id":"team-figures","revision":"1"}}
@@ -365,40 +372,42 @@ const reuseComparison = `If the Project already has this renderer, reuse it with
 {"op":"insert_node","type":"view","attrs":{"view_id":"comparison"}}
 \`\`\`
 
-The Page keeps its own copy when the Project changes. Update scores to refresh the figure.`;
+Project edits leave the copy intact. Update scores to refresh.`;
 
 function figuresGuide(origin: string) {
-  return `For a few values, try a sentence or table. Put the claim in prose, title and controls in Figure, and a numbered source caption below. Each example is a standalone module. ${link(origin, "/llms/views.txt", "Save and place a view")}.
+  return `For a few values, use prose or a table. Put the claim above Figure and a numbered source caption below. Each module stands alone. ${link(origin, "/llms/views.txt", "Save and place a view")}.
 
 ## Compare two metrics with Plot
 
-FigureControls underlines the selection. Pass nonempty strings or {value, label} pairs. Use \`variant:"filled"\` for a solid selected button. FigurePlot mounts the DOM node from draw(width) and redraws when width or draw changes. The readout works without hover.
+${comparisonAdvice}
+
+Tuned finishes more tasks but takes longer. FigureControls takes nonempty strings or {value, label} pairs. FigurePlot redraws on width or draw changes.
 
 \`\`\`js
-${comparisonEntry('const rows = [{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned", Tasks:63, Minutes:25}];')}
+${comparisonEntry('const rows = [{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned", Tasks:63, Minutes:75}];')}
 \`\`\`
 
 ## Reuse a Project figure
 
-Save the data-bound version in \`/llms/views.txt\` once on the Project. It reads a CSV or JSON array with run, Tasks and Minutes and highlights the last run.
+Save the \`/llms/views.txt\` version on the Project. Supply run, Tasks and Minutes as CSV or JSON, highlighted run last.
 
 ${reuseComparison}
 
-For a custom layout, add \`"imports":{"team-figures":{"source_id":"runs"}}\` to your own entry’s set_view and write \`import { Compare } from "team-figures"\` in that entry. Use \`h(Compare, {rows, highlight:"Tuned"})\` to choose a run by name. The alias is local to the view. ${link(origin, "/llms/assets-and-sources.txt", "Update a Project copy")}.
+For custom layouts, add \`"imports":{"team-figures":{"source_id":"runs"}}\` to set_view, then \`import { Compare } from "team-figures"\` and call \`h(Compare, {rows, highlight:"Tuned"})\`. ${link(origin, "/llms/assets-and-sources.txt", "Update a Project copy")}.
 
 ## Use color consistently
 
-Use space, fine rules and direct labels so the comparison holds up in grayscale. A hatched segment can distinguish an outcome even on a narrow stacked bar.
+Keep direct labels and patterns legible in grayscale.
 
-- For peers, pair \`var(--figure-1)\` through \`var(--figure-4)\` with names, shapes or line styles. Keep the mapping stable across panels and filters.
-- For emphasis, use \`var(--figure-accent)\` for the focus, \`var(--figure-muted)\` for context and \`var(--figure-ink)\` for text or rules. A hollow reference bar can use \`fill:"none", stroke:"var(--figure-muted)", inset:1\`.
-- For signed changes, pair --figure-positive and --figure-negative with visible +/− signs.
+- Peers: pair \`var(--figure-1)\` through \`var(--figure-4)\` with names, shapes or line styles. Keep colors stable across panels and filters.
+- Emphasis: \`var(--figure-accent)\` for focus, \`var(--figure-muted)\` for context and \`var(--figure-ink)\` for text or rules. For a hollow bar use \`fill:"none", stroke:"var(--figure-muted)", inset:1\`.
+- Pair --figure-positive and --figure-negative with +/− signs.
 
-A Project can override these properties on Figure. Use Plot color:{type:"identity"} for a fill or stroke accessor returning CSS colors.
+Override on Figure. Set Plot color:{type:"identity"} for CSS color accessors.
 
 ## Compare two lines with Plot and D3
 
-Plot draws and labels the lines. D3 uses Plot’s scale for a shared cursor. Keep draw stable on hover. Reserve space for the month, color the series names and put values in bold ink. The slider supports touch and keyboard use.
+D3 uses Plot’s scale for a shared cursor. Keep draw stable on hover. Label the lines directly. The slider supports touch and keyboard use.
 
 \`\`\`js
 import { createElement as h, useCallback, useLayoutEffect, useState } from "react";
@@ -698,14 +707,9 @@ Start with the reader’s task. Use a library for common chart scales and axes. 
 
 ## Interactive controls
 
-Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<button>\` or \`<Badge>\` elements as clickable pill bubbles (\`border-radius: 999px\`). Shipped controls follow the Page's \`rounded-md\` radius, focus ring, keyboard navigation, and light/dark theme:
+${comparisonAdvice}
 
-- Mode or panel switching: \`Tabs\` (\`TabsList\`, \`TabsTrigger\`, \`TabsContent\`) from \`@/components/ui/tabs\`
-- Segmented single- or multi-choice filter: \`ToggleGroup\` (\`ToggleGroupItem\`, \`variant="outline"\`) from \`@/components/ui/toggle-group\`
-- Binary on/off setting: \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\`
-- Single choice: \`RadioGroup\` or \`Select\`; multi-select: \`Checkbox\`; numeric cutoff: \`Slider\`
-
-FigureControls underlines the active metric by default. For a solid selected button, pass \`variant:"filled"\`. Bind a CSV or JSON array to data.results. Give each row a distinct run label and numeric Tasks and Minutes. Include the baseline in the data and put the highlighted run last. The React root keeps the selection across updates. FigurePlot handles resizing.
+The table answers the comparison at a glance. The selector changes the plot and readout. Bind a CSV or JSON array to data.results. Give each row a distinct run label and numeric Tasks and Minutes. Include the baseline and put the highlighted run last. The React root keeps the selection across updates. FigurePlot handles resizing.
 
 \`\`\`js
 ${comparisonEntry(`const file = model.get("results");
@@ -715,6 +719,17 @@ ${comparisonEntry(`const file = model.get("results");
 ## Reuse a Project figure
 
 ${reuseComparison}
+
+## Other controls
+
+Use hosted controls from \`@/components/ui/*\` instead of hand-styling raw \`<button>\` or \`<Badge>\` elements as clickable pill bubbles (\`border-radius: 999px\`). Shipped controls follow the Page's \`rounded-md\` radius, focus ring, keyboard navigation, and light/dark theme:
+
+- Mode or panel switching: \`Tabs\` (\`TabsList\`, \`TabsTrigger\`, \`TabsContent\`) from \`@/components/ui/tabs\`
+- Segmented single- or multi-choice filter: \`ToggleGroup\` (\`ToggleGroupItem\`, \`variant="outline"\`) from \`@/components/ui/toggle-group\`
+- Binary on/off setting: \`Switch\` + \`Label\` from \`@/components/ui/switch\` and \`@/components/ui/label\`
+- Single choice: \`RadioGroup\` or \`Select\`; multi-select: \`Checkbox\`; numeric cutoff: \`Slider\`
+
+For a solid selected FigureControls button, pass \`variant:"filled"\`.
 
 See ${link(origin, "/llms/components.txt", "View components and icons")} for the full export table, \`Tabs\`, \`Slider\`, \`Checkbox\`, and Lucide icons.
 
