@@ -817,7 +817,10 @@ export function createWordgardCollaboration({
     const range = commentRanges().find((range) => range.id === threadId);
     if (!range) return false;
     if (scroll) {
-      const { node } = editor.domAtPos(range.from);
+      // A cell range starts before the cell. domAtPos there can return
+      // the whole row, which leaves a far-right column out of view.
+      const cell = range.cell && editor.nodeDOM(range.from);
+      const node = cell || editor.domAtPos(range.from).node;
       const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
       element?.scrollIntoView?.({ block: "center", inline: "nearest" });
     }

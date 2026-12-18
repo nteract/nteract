@@ -7,6 +7,10 @@ export type ExcerptThread = {
     start?: { blockId: string; offsetUtf16?: number };
     end?: { blockId: string; offsetUtf16?: number };
     text?: string;
+    table?: Pick<
+      import("../model/comment-table.ts").TableContext,
+      "row" | "column" | "row_count" | "column_count"
+    >;
   } | null;
   target?: {
     kind?: string;
@@ -87,7 +91,10 @@ function blockOf(thread: ExcerptThread | null | undefined): string | null {
  * A copy of `block` that can't take focus or edits, lighting `threadId`.
  */
 export function readOnlyCopy(block: Element, threadId: string): Element {
-  const copy = block.cloneNode(true) as Element;
+  return prepareCopy(block.cloneNode(true) as Element, threadId);
+}
+
+function prepareCopy(copy: Element, threadId: string): Element {
   for (const element of [copy, ...copy.querySelectorAll("*")]) {
     element.removeAttribute("id");
     element.removeAttribute("contenteditable");
@@ -120,10 +127,57 @@ export function readOnlyCopy(block: Element, threadId: string): Element {
   return copy;
 }
 
+// Keep the first column for row labels and the selected columns in view.
+// Build only the visible rows and cells. Cloning an entire large table on
+// each keystroke would make a short excerpt as expensive as the full Page.
+function tableSnippet(cell: HTMLTableCellElement, thread: ExcerptThread) {
+  const source = cell.closest("table");
+  const row = cell.closest("tr");
+  if (!source || !row) return null;
+  const rect = thread.selectionContext?.table;
+  const first = rect?.row ?? row.rowIndex;
+  const left = rect?.column ?? cell.cellIndex;
+  const count = rect?.row_count ?? 1;
+  const width = Math.max(
+    source.rows[0].cells.length,
+    row.cells.length,
+    left + (rect?.column_count ?? 1),
+  );
+  const start = Math.max(1, Math.min(left, width - 2));
+  const columns = [0, start, start + 1].filter((index) => index < width);
+  const table = document.createElement("table");
+  table.className = "passage-table";
+  const indices = new Set([0]);
+  for (let i = first; i < first + Math.min(4, count); i++) indices.add(i);
+  for (const index of indices) {
+    const original = source.rows[index];
+    if (!original) return null;
+    const tr = table.insertRow();
+    for (const column of columns) {
+      const sourceCell = original.cells[column];
+      const td = sourceCell?.cloneNode(true) as HTMLTableCellElement | undefined;
+      if (!td) {
+        tr.insertCell();
+        continue;
+      }
+      const content = document.createElement("div");
+      content.className = "passage-cell";
+      while (td.firstChild) content.append(td.firstChild);
+      td.append(content);
+      tr.append(td);
+    }
+  }
+  const details = [];
+  if (count > 4) details.push(`4 of ${count} selected rows`);
+  if (width > columns.length) details.push(`${columns.length} of ${width} columns`);
+  if (details.length) table.createCaption().textContent = details.join(" · ");
+  return prepareCopy(table, thread.id);
+}
+
 const PARAGRAPH = "p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote, pre, figcaption";
 
 /**
- * The paragraph around a thread's passage as the Page renders it, so marks,
+ * The paragraph or table rows around a thread's passage as the Page renders it, so marks,
  * links and code keep their formatting. Read-only, clipped to a few lines
  * around the passage. Falls back to `children` (a plain-text excerpt) when
  * the passage isn't rendered, such as a block comment or a detached thread.
@@ -137,6 +191,8 @@ export function PassageSnippet({
 }) {
   const host: import("react").RefObject<HTMLDivElement | null> = useRef(null);
   const [rendered, setRendered] = useState(false);
+  const rect = thread.selectionContext?.table;
+  const blockId = blockOf(thread);
   // A layout effect, so a rendered passage shows as the copy from the first
   // paint; the plain-text fallback never flashes in front of it.
   useLayoutEffect(() => {
@@ -146,8 +202,23 @@ export function PassageSnippet({
     const find = () =>
       document.querySelector(`.document [data-comment-thread="${CSS.escape(thread.id)}"]`);
     const paint = () => {
-      const passage = thread.target?.cells ? null : find();
-      const paragraph = passage?.closest(PARAGRAPH);
+      const passage = find();
+      const cell = passage?.closest<HTMLTableCellElement>("td, th");
+      if (cell) {
+        const table = tableSnippet(cell, thread);
+        if (table) {
+          target.replaceChildren(table);
+          setRendered(true);
+          target.scrollTop = 0;
+          // A word deep in a long cell should still be in the preview.
+          const lit = table.querySelector<HTMLElement>(".passage-cell .copy-passage-active");
+          const content = lit?.closest<HTMLElement>(".passage-cell");
+          if (lit && content)
+            content.scrollTop = Math.max(0, lit.offsetTop - content.clientHeight / 3);
+          return;
+        }
+      }
+      const paragraph = thread.target?.cells ? null : passage?.closest(PARAGRAPH);
       if (!paragraph || !paragraph.closest(".document")) {
         target.replaceChildren();
         setRendered(false);
@@ -171,23 +242,42 @@ export function PassageSnippet({
       frame = requestAnimationFrame(paint);
     };
     paint();
-    const source = find()?.closest(".page-block");
+    const source =
+      find()?.closest(".page-block") ??
+      (blockId && document.querySelector(`.document [data-block-id="${CSS.escape(blockId)}"]`));
     const observer = new MutationObserver(render);
-    if (source) observer.observe(source, { subtree: true, childList: true, characterData: true });
+    if (source)
+      observer.observe(source, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["data-comment-thread", "data-table-header", "data-auto-align", "style"],
+      });
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [thread.id]);
+  }, [
+    blockId,
+    thread.id,
+    thread.target?.cells,
+    rect?.row,
+    rect?.column,
+    rect?.row_count,
+    rect?.column_count,
+  ]);
   return (
     <>
       <div
         ref={host}
         className="passage-snippet document-copy"
-        hidden={!rendered}
         inert
         aria-hidden={!rendered || undefined}
       />
+      {rendered && thread.selectionContext?.text && (
+        <span className="sr-only">{thread.selectionContext.text}</span>
+      )}
       {!rendered && children}
     </>
   );

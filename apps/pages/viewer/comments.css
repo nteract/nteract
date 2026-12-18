@@ -2037,6 +2037,65 @@ button.anchor-chip:hover {
   -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent);
   mask-image: linear-gradient(to bottom, #000 72%, transparent);
 }
+/* Let the layout effect measure the selected word as soon as it inserts
+   the copy, before React removes the fallback. */
+.passage-snippet:empty {
+  display: none;
+}
+.passage-snippet:has(> .passage-table) {
+  max-height: none;
+  mask-image: none;
+  margin: 0 -4px 6px;
+}
+.passage-table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+.passage-table :is(td, th) {
+  padding: 5px 6px;
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+}
+.passage-table [data-table-header="true"] {
+  background: var(--muted);
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.passage-table [data-auto-align="right"] {
+  text-align: right;
+}
+.passage-table :is(td, th).copy-passage-active {
+  background: color-mix(in oklab, var(--comment-anchor) var(--comment-anchor-fill), transparent);
+  outline: 1px solid var(--comment-anchor-line);
+  outline-offset: -1px;
+}
+.passage-cell {
+  position: relative;
+  min-height: 1lh;
+  max-height: 3lh;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.passage-cell img {
+  max-width: 100%;
+  max-height: 3lh;
+  object-fit: contain;
+}
+.passage-table caption {
+  caption-side: bottom;
+  text-align: left;
+  padding: 5px 6px 0;
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+}
 .passage-snippet .passage-snippet-paragraph {
   margin: 0;
   padding: 0;
