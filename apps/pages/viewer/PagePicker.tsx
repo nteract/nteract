@@ -30,8 +30,10 @@ export type PagePickerProps = {
   onCreateInProject?: (projectId: string) => void;
   creating?: boolean;
   error?: string | null;
-  /** On a phone this is the Go to sheet: it opens without the keyboard, and
-   * `children` holds what belongs to the open Page (GoToPage.tsx). */
+  /** Over an open Page this is Go to: `children` holds what belongs to that
+   * Page (GoToPage.tsx). */
+  goTo?: boolean;
+  /** On a phone Go to is a bottom sheet, and it opens without the keyboard. */
   phone?: boolean;
   children?: import("react").ReactNode;
 };
@@ -61,10 +63,11 @@ export function PagePicker({
   onCreateInProject,
   creating,
   error,
+  goTo = false,
   phone = false,
   children,
 }: PagePickerProps) {
-  const title = phone ? "Go to" : "Pages";
+  const title = goTo ? "Go to" : "Pages";
   const dialog: import("react").RefObject<HTMLDialogElement | null> = useRef(null);
   const [query, setQuery] = useState("");
   // Before paint: closing returns focus to the opener, and whatever the
@@ -95,7 +98,13 @@ export function PagePicker({
   return (
     <dialog
       ref={dialog}
-      className={phone ? "page-picker page-picker-sheet" : "page-picker"}
+      className={
+        phone
+          ? "page-picker page-picker-sheet"
+          : goTo
+            ? "page-picker page-picker-go-to"
+            : "page-picker"
+      }
       aria-labelledby="page-picker-title"
       onClose={() => {
         if (!dialog.current?.open) onClose();

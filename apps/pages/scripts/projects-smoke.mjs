@@ -379,8 +379,8 @@ try {
   await crumbs.getByRole("link", { name: title }).click();
   await expect(owner.getByLabel("Page title")).toHaveValue(title);
   await expect(owner.locator("wg-content").first()).toContainText("Where the launch lives.");
-  await owner.getByRole("button", { name: /, switch page$/ }).click();
-  const switcher = owner.getByRole("dialog", { name: "Pages" });
+  await owner.getByRole("button", { name: /^Go to, / }).click();
+  const switcher = owner.getByRole("dialog", { name: "Go to" });
   await expect(switcher.getByRole("navigation", { name: "Projects" })).toContainText(title);
   const browse = switcher.getByRole("navigation", { name: "Browse" });
   await expect(browse.getByRole("link", { name: "All Pages" })).toHaveAttribute("href", "/");
@@ -388,7 +388,7 @@ try {
     "href",
     "/projects",
   );
-  await switcher.getByRole("button", { name: "Close Pages" }).click();
+  await switcher.getByRole("button", { name: "Close Go to" }).click();
   complete("Breadcrumbs led back to the Project, and the switcher lists it");
 
   await owner
@@ -503,8 +503,8 @@ try {
 
   // From a Page in the Project, the picker's New Page offers the Project and
   // Your items. "In <Project>" lands at the Project's top level and opens it.
-  await owner.getByRole("button", { name: /, switch page$/ }).click();
-  const picker = owner.getByRole("dialog", { name: "Pages" });
+  await owner.getByRole("button", { name: /^Go to, / }).click();
+  const picker = owner.getByRole("dialog", { name: "Go to" });
   const pickerCreate = picker.getByRole("group", { name: "New Page" });
   await expect(pickerCreate.getByRole("button", { name: `New Page In ${title}` })).toBeVisible();
   await expect(pickerCreate.getByRole("button", { name: "New Page In Your items" })).toBeVisible();
@@ -893,9 +893,9 @@ try {
   await expect(phone).toHaveURL(pageAddress(origin, sub.page_id), { timeout: 30000 });
   await expect(phone.getByLabel("Page title")).toBeVisible({ timeout: 30000 });
   await expect(phone.getByRole("navigation", { name: "Sub-pages", exact: true })).toHaveCount(0);
-  await phone.getByRole("button", { name: /, switch page$/ }).tap();
-  await expect(phone.getByRole("dialog", { name: "Pages" })).not.toContainText("Sub-pages");
-  await phone.getByRole("button", { name: "Close Pages" }).tap();
+  await phone.getByRole("button", { name: /^Go to, / }).tap();
+  await expect(phone.getByRole("dialog", { name: "Go to" })).not.toContainText("Sub-pages");
+  await phone.getByRole("button", { name: "Close Go to" }).tap();
   await fitsScreen("a new sub-page at 640px");
   complete(
     "At 640px the Project shows its chip, Pages and New Page; Document actions adds a sub-page",
@@ -980,12 +980,12 @@ try {
   await expect(documentActions(alice).filter({ hasText: "Copy link" })).toBeVisible();
   await expect(documentActions(alice).filter({ hasText: "New sub-page" })).toHaveCount(0);
   await alice.locator('summary[aria-label="Document actions"]').click();
-  await alice.getByRole("button", { name: /, switch page$/ }).click();
-  const alicePicker = alice.getByRole("dialog", { name: "Pages" });
+  await alice.getByRole("button", { name: /^Go to, / }).click();
+  const alicePicker = alice.getByRole("dialog", { name: "Go to" });
   await expect(alicePicker.getByRole("button", { name: "New Page", exact: true })).toBeVisible();
   await expect(alicePicker.getByRole("group", { name: "New Page" })).toHaveCount(0);
   await alice.screenshot({ path: `${output}/shared-editor-no-create.png` });
-  await alicePicker.getByRole("button", { name: "Close Pages" }).click();
+  await alicePicker.getByRole("button", { name: "Close Go to" }).click();
   // The Pages library as alice, who owns Pages in and out of a Project and has
   // two of the owner's Pages shared with her: tabs, the Project filter, sort,
   // groups, the address through reload and Back, and the list on a phone.
