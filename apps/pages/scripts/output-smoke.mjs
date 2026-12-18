@@ -750,10 +750,12 @@ try {
     await bars.first().hover();
     await expect(plot.locator('g[aria-label="tip"]')).toContainText("Base 50");
     await metric.press("Enter");
-    await expect(comparisonFrame.getByRole("option", { name: "Minutes" })).toBeInViewport({
-      ratio: 1,
-    });
+    const minutesOption = comparisonFrame.getByRole("option", { name: "Minutes" });
+    await expect(comparisonFrame.getByRole("option", { name: "Tasks" })).toBeFocused();
+    await expect(minutesOption).toBeInViewport({ ratio: 1 });
     await mousePage.keyboard.press("End");
+    // Radix defers focus after End. Enter selects whichever option still has focus.
+    await expect(minutesOption).toBeFocused();
     await mousePage.keyboard.press("Enter");
     await expect(metric).toHaveText("Minutes");
     await expect(readout).toHaveText(initial);
