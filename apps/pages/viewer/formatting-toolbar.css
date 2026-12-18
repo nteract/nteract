@@ -230,14 +230,55 @@
   background: var(--accent);
 }
 @media (max-width: 600px) and (pointer: coarse) {
-  /* iOS scrolls the visual viewport under a sticky header while the keyboard
-     is up; follow its top edge so the header stays visible. */
-  .app-header {
-    transform: translateY(var(--vv-top, 0px));
-  }
-  /* Room to scroll the last line above the bar. */
+  /* Room to scroll the last line above the bar. The Page's scroll box ends
+     at the keyboard (formatting-toolbar.css, "The phone shell"), so the bar is all that
+     covers its end. */
   .page-blocks,
   main {
-    padding-bottom: calc(64px + var(--vv-bottom, 0px));
+    padding-bottom: 64px;
+  }
+}
+
+/* The phone shell. On a phone an open Page fills exactly the visible area
+   (visual-viewport.ts publishes it) and scrolls in its own box, between a
+   header and a formatting bar that don't move. The window itself never
+   scrolls: while a keyboard is up iOS pans a scrolling window under its fixed
+   elements, and they can only chase it a frame late. page-scroller.ts is how
+   code reads and sets this box's position. The preview shown while a Page
+   opens scrolls with the window: this sheet loads with the editor. */
+@media (max-width: 600px) and (pointer: coarse) {
+  html:has(main.workspace.document:not(.page-preview)),
+  html:has(main.workspace.document:not(.page-preview)) body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  .app.has-document:has(> main.workspace.document:not(.page-preview)) {
+    position: fixed;
+    top: var(--page-shell-top, 0px);
+    right: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    height: var(--page-shell-height, 100dvh);
+  }
+  .app.has-document:has(> main.workspace.document:not(.page-preview)) > .app-header {
+    position: relative;
+    flex: none;
+  }
+  .app.has-document > main.workspace.document:not(.page-preview) {
+    flex: 1 1 0;
+    width: 100%;
+    min-height: 0;
+    margin-top: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  /* The header is outside the box, so a heading scrolled to by its link only
+     needs breathing room. */
+  .app.has-document .page-block :is(h1, h2, h3, h4, h5, h6) {
+    scroll-margin-top: 1rem;
   }
 }

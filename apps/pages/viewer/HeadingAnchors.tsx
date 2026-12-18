@@ -40,6 +40,7 @@ import {
   inAppLink,
 } from "./heading-links.ts";
 import { routeIdOf } from "./heading-scroll.ts";
+import { pageScrollRange, pageScrollTop, scrollPageTo } from "./page-scroller.ts";
 import { useStore } from "./store.ts";
 
 export type HeadingScroll = import("./heading-scroll.ts").HeadingScroll;
@@ -87,8 +88,7 @@ const resizes = (element: Element): Observable<void> =>
 /**
  * Whether the document can scroll down to `y`.
  */
-const reachable = (y: number): boolean =>
-  y <= 0 || document.documentElement.scrollHeight - window.innerHeight >= y;
+const reachable = (y: number): boolean => y <= 0 || pageScrollRange() >= y;
 
 /**
  * `session` is the open Page's session; `projectId` the Project whose route
@@ -133,7 +133,7 @@ export function HeadingAnchors({
       if (effect !== "scroll" || !("target" in state) || !state.target) continue;
       if (state.target.kind === "anchor")
         targetElement(state.target.anchor)?.scrollIntoView({ block: "start" });
-      else window.scrollTo({ top: state.target.y, left: 0, behavior: "instant" });
+      else scrollPageTo(state.target.y);
     }
   }
   const located = () =>
@@ -154,7 +154,7 @@ export function HeadingAnchors({
   const shownRouteId = () => (addressShowsPage() ? routeIdOf(location.href) : null);
   const remember = () => {
     if (!headingScrollActive(scroller.store.snapshot()) && addressShowsPage())
-      rememberScroll(window.scrollY);
+      rememberScroll(pageScrollTop());
   };
 
   // Pending: look again whenever the Page draws or grows, until the target
@@ -191,7 +191,8 @@ export function HeadingAnchors({
     if (scroll.name === "done") remember();
   }, [scroll]);
   useEffect(() => {
-    const subscription = fromEvent(window, "scroll", { passive: true })
+    // Capturing, so the phone's own scroll box (page-scroller.ts) is heard too.
+    const subscription = fromEvent(window, "scroll", { passive: true, capture: true })
       .pipe(auditTime(SCROLL_RECORD_MS))
       .subscribe(remember);
     return () => subscription.unsubscribe();
@@ -344,7 +345,7 @@ export function HeadingAnchors({
       merge(fromEvent(element, "pointerover"), fromEvent(element, "pointermove")).pipe(
         map(fromPointer),
       ),
-      fromEvent(window, "scroll", { passive: true }).pipe(
+      fromEvent(window, "scroll", { passive: true, capture: true }).pipe(
         filter(() => pointer !== null),
         map(() => {
           const current = pointer as { x: number; y: number };

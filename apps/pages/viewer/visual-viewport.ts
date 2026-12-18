@@ -125,6 +125,34 @@ export function viewportInsets({
   };
 }
 
+/**
+ * Where the phone's Page shell goes (formatting-toolbar.css, "The phone
+ * shell"): the part of the screen a reader can see, so the Page's scroll box
+ * ends at the keyboard and the browser has nothing to pan. It follows the
+ * visual viewport's top only while a keyboard covers the screen; a stale
+ * offset from a collapsing toolbar isn't worth a move. Pinch zoom is the
+ * exception. A zoomed reader moves around the whole Page, so the shell keeps
+ * the full layout height and stays at the top.
+ */
+export function pageShell({
+  visualViewport,
+  layoutHeight,
+}: {
+  visualViewport?: VisualViewportMetrics | null;
+  layoutHeight: number;
+}): { top: number; height: number } {
+  const full = { top: 0, height: finite(layoutHeight) && layoutHeight > 0 ? layoutHeight : 0 };
+  const offsetTop = visualViewport?.offsetTop;
+  const height = visualViewport?.height;
+  const scale = visualViewport?.scale ?? 1;
+  if (typeof offsetTop !== "number" || typeof height !== "number") return full;
+  if (!finite(offsetTop, height, scale) || height <= 0) return full;
+  if (Math.abs(scale - 1) > ZOOM_EPSILON) return full;
+  const visible = full.height ? Math.min(height, full.height) : height;
+  const covered = full.height - visible >= KEYBOARD_MIN_HEIGHT;
+  return { top: covered ? Math.max(0, Math.round(offsetTop)) : 0, height: Math.round(visible) };
+}
+
 const rulers = new WeakMap<object, { getBoundingClientRect(): { height: number } }>();
 
 /**
@@ -184,11 +212,17 @@ export function trackVisualViewport(
     root.style.setProperty(name, value);
   };
   const apply = () => {
+    const layoutHeight = fixedLayoutHeight(doc, root.clientHeight);
     const { top, bottom, keyboard, height } = viewportInsets({
       visualViewport: viewport,
-      layoutHeight: fixedLayoutHeight(doc, root.clientHeight),
+      layoutHeight,
       editing: isEditable(doc?.activeElement),
     });
+    if (viewport) {
+      const shell = pageShell({ visualViewport: viewport, layoutHeight });
+      set("--page-shell-top", `${shell.top}px`);
+      if (shell.height) set("--page-shell-height", `${shell.height}px`);
+    }
     set("--vv-top", `${top}px`);
     set("--vv-bottom", `${bottom}px`);
     set("--vv-keyboard", `${keyboard}px`);
@@ -208,7 +242,14 @@ export function trackVisualViewport(
     .subscribe(apply);
   return () => {
     subscription.unsubscribe();
-    for (const name of ["--vv-top", "--vv-bottom", "--vv-keyboard", "--vv-height"])
+    for (const name of [
+      "--vv-top",
+      "--vv-bottom",
+      "--vv-keyboard",
+      "--vv-height",
+      "--page-shell-top",
+      "--page-shell-height",
+    ])
       root.style.removeProperty(name);
   };
 }

@@ -65,6 +65,7 @@ import { validAlignment, ALIGNMENTS } from "../model/node-registry.ts";
 import { MobileBar } from "./MobileBar.tsx";
 import { paragraphTargets, registerMobilePassages } from "./mobile-passage.ts";
 import { mobileCommentScope } from "./mobile-comment.ts";
+import { pageScroller, scrollPageBy } from "./page-scroller.ts";
 import { caretCovered, MOBILE_EDITOR_QUERY } from "./visual-viewport.ts";
 import {
   resolveUploadPreview,
@@ -889,6 +890,14 @@ export function WordgardEditor(props: WordgardEditorProps) {
           const header = document.querySelector(".app-header")?.getBoundingClientRect();
           const stack = document.querySelector(".status-stack")?.getBoundingClientRect();
           const covered = Math.max(header?.bottom ?? 0, stack?.bottom ?? 0);
+          // The phone's scroll box starts under the header and ends at the
+          // keyboard, so only what overlaps the box covers it.
+          const box = pageScroller()?.getBoundingClientRect();
+          if (box)
+            return {
+              top: Math.max(0, covered - box.top),
+              bottom: bar ? Math.max(0, box.bottom - bar.top) : 0,
+            };
           const viewport = window.visualViewport;
           const bottomEdge = viewport ? viewport.offsetTop + viewport.height : innerHeight;
           return {
@@ -920,14 +929,16 @@ export function WordgardEditor(props: WordgardEditorProps) {
           if (!start || !end) return false;
           const margins = scrollView.getScrollMargins();
           const viewport = window.visualViewport;
-          const visibleTop = (viewport?.offsetTop ?? 0) + margins.top;
+          const box = pageScroller()?.getBoundingClientRect();
+          const visibleTop = (box ? box.top : (viewport?.offsetTop ?? 0)) + margins.top;
           const visibleBottom =
-            (viewport ? viewport.offsetTop + viewport.height : innerHeight) - margins.bottom;
+            (box ? box.bottom : viewport ? viewport.offsetTop + viewport.height : innerHeight) -
+            margins.bottom;
           const top = Math.min(start.top, end.top),
             bottom = Math.max(start.bottom, end.bottom),
             margin = scrollTarget.spec.yMargin ?? 5;
-          if (top < visibleTop) window.scrollBy(0, top - visibleTop - margin);
-          else if (bottom > visibleBottom) window.scrollBy(0, bottom - visibleBottom + margin);
+          if (top < visibleTop) scrollPageBy(top - visibleTop - margin);
+          else if (bottom > visibleBottom) scrollPageBy(bottom - visibleBottom + margin);
           return false;
         }),
         Wordgard.exceptionSink.of(report),

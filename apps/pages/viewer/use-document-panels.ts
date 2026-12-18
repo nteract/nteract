@@ -1,3 +1,4 @@
+import { holdKeyboard } from "./keyboard-handoff.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { timer } from "rxjs";
@@ -136,12 +137,17 @@ export function useDocumentPanels({
         if (!hasDocument(currentSession) || !current) throw Error("Page closed");
         return editorModule.sendCommentDraft(currentSession, current.draft, body);
       },
-      focusComposer: () =>
-        requestAnimationFrame(() =>
+      // The composer mounts after this call. On a phone the keyboard stays
+      // up across that frame (keyboard-handoff.ts).
+      focusComposer: () => {
+        const release = holdKeyboard();
+        requestAnimationFrame(() => {
           document
             .querySelector<HTMLElement>('#comment-popover [role="textbox"]')
-            ?.focus({ preventScroll: true }),
-        ),
+            ?.focus({ preventScroll: true });
+          release();
+        });
+      },
       // Keyboard closes only; pointer dismissals leave focus where the
       // pointer put it. The draft's block may be gone by now.
       returnFocus: (current) =>

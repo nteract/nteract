@@ -2041,7 +2041,25 @@ function App() {
     >
       <header className={dashboardScreen ? "app-header dashboard-header" : "app-header"}>
         <div className="header-navigation">
-          <a href="/" className="brand" onClick={account ? home : undefined}>
+          <a
+            href="/"
+            className="brand"
+            // On a phone the mark and the switcher beside it are one corner
+            // too small to aim between, so with a Page open both open Go to,
+            // which lists the way home.
+            aria-haspopup={account && page && phoneHeader ? "dialog" : undefined}
+            onClick={
+              !account
+                ? undefined
+                : page && phoneHeader
+                  ? (event) => {
+                      if (!isPlainNavigation(event)) return;
+                      event.preventDefault();
+                      openPicker();
+                    }
+                  : home
+            }
+          >
             <img className="brand-mark" src={brand.mark} alt="" width={24} height={24} />
             <img
               className="brand-mark brand-mark-dark"

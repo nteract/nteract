@@ -5,6 +5,7 @@
 // belongs to or runs off the screen.
 import { useEffect, useState } from "react";
 import { Observable, animationFrameScheduler, auditTime, fromEvent, merge } from "rxjs";
+import { scrollPageBy } from "./page-scroller.ts";
 import { MOBILE_EDITOR_QUERY } from "./visual-viewport.ts";
 
 /** Space kept between the sheet and the text it belongs to. */
@@ -83,7 +84,9 @@ export function keepAboveSheet(
         );
     const top = Math.max(window.visualViewport?.offsetTop ?? 0, ...covers);
     const by = sheetScroll({ anchor, sheetTop: sheet.getBoundingClientRect().top, top });
-    if (by) (scroller ?? window).scrollBy(0, by);
+    if (!by) return;
+    if (scroller) scroller.scrollBy(0, by);
+    else scrollPageBy(by);
   });
   return () => subscription.unsubscribe();
 }

@@ -9,6 +9,7 @@ import {
   isEditable,
   trackVisualViewport,
   fixedLayoutHeight,
+  pageShell,
   viewportInsets,
 } from "./visual-viewport.ts";
 
@@ -213,7 +214,9 @@ test("without a keyboard, scrolling the visual viewport writes nothing", async (
     viewport.dispatchEvent(new Event("scroll"));
     await frame();
   }
-  assert.equal(writes.length, initial);
+  // The phone shell's height is the visible height, so it alone is rewritten.
+  assert.deepEqual(new Set(writes.slice(initial)), new Set(["--page-shell-height"]));
+  assert.equal(props.get("--page-shell-top"), "0px");
   assert.equal(props.get("--vv-top"), "0px");
   assert.equal(props.get("--vv-bottom"), "0px");
   stop();
@@ -232,7 +235,7 @@ test("while iOS pans with the keyboard up, only the edges change", async () => {
     viewport.dispatchEvent(new Event("scroll"));
     await frame();
   }
-  assert.deepEqual(new Set(writes), new Set(["--vv-top", "--vv-bottom"]));
+  assert.deepEqual(new Set(writes), new Set(["--vv-top", "--vv-bottom", "--page-shell-top"]));
   stop();
 });
 
@@ -410,4 +413,32 @@ test("a bar placed from the fixed layout height sits on the keyboard in Chrome o
     editing: true,
   });
   assert.equal(862 - insets.bottom, 444, "bottom: 0 lifted by the inset ends at the visible edge");
+});
+
+test("the phone shell is the visible area, and the whole layout when zoomed", () => {
+  // Keyboard up: the shell ends at the keyboard.
+  assert.deepEqual(
+    pageShell({ visualViewport: { offsetTop: 0, height: 422, scale: 1 }, layoutHeight: 772 }),
+    { top: 0, height: 422 },
+  );
+  // Chrome on iOS with its toolbars showing: fixed elements get 862, 772 shows.
+  assert.deepEqual(
+    pageShell({ visualViewport: { offsetTop: 0, height: 772, scale: 1 }, layoutHeight: 862 }),
+    { top: 0, height: 772 },
+  );
+  // iOS panned the window anyway: the shell follows.
+  assert.deepEqual(
+    pageShell({ visualViewport: { offsetTop: 31.4, height: 422, scale: 1 }, layoutHeight: 772 }),
+    { top: 31, height: 422 },
+  );
+  // A bounce past the top doesn't pull the shell off screen.
+  assert.equal(
+    pageShell({ visualViewport: { offsetTop: -28, height: 422, scale: 1 }, layoutHeight: 772 }).top,
+    0,
+  );
+  assert.deepEqual(
+    pageShell({ visualViewport: { offsetTop: 200, height: 386, scale: 2 }, layoutHeight: 772 }),
+    { top: 0, height: 772 },
+  );
+  assert.deepEqual(pageShell({ visualViewport: null, layoutHeight: 772 }), { top: 0, height: 772 });
 });

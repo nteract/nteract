@@ -601,7 +601,9 @@ try {
     await expect(phone.locator(".mobile-bar")).toHaveCount(0, { timeout: 100 });
   }).toPass({ timeout: 15000 });
   const lowLine = await low.evaluate((paragraph) => {
-    scrollBy(0, paragraph.getBoundingClientRect().top - innerHeight + 34);
+    document
+      .querySelector("main.workspace.document")
+      .scrollBy(0, paragraph.getBoundingClientRect().top - innerHeight + 34);
     const rect = paragraph.getBoundingClientRect();
     return { x: rect.left + 24, y: rect.top + 12, height: innerHeight };
   });
@@ -627,7 +629,11 @@ try {
   // Let the last settle pass, then put the caret's line behind the bar.
   await phone.waitForTimeout(300);
   const above = await caretAndBar();
-  await phone.evaluate(({ caret, bar }) => scrollBy(0, caret - bar - 10), above);
+  await phone.evaluate(
+    ({ caret, bar }) =>
+      document.querySelector("main.workspace.document").scrollBy(0, caret - bar - 10),
+    above,
+  );
   const behind = await caretAndBar();
   assert.ok(behind.caret > behind.bar, `the bar covers the caret: ${JSON.stringify(behind)}`);
   await phone.keyboard.insertText("!");
@@ -660,14 +666,14 @@ try {
       .locator("wg-content")
       .getByRole("heading", { name: "Closing notes" })
       .evaluate((element) => Math.round(element.getBoundingClientRect().top));
-  await phone.evaluate(() => scrollTo(0, 0));
+  await phone.evaluate(() => document.querySelector("main.workspace.document").scrollTo(0, 0));
   assert.ok((await closing()) > 844, "the heading starts below the screen");
   await goTo.getByRole("link", { name: "Closing notes" }).tap();
   await expect(goTo).toHaveCount(0);
   await expect.poll(closing).toBeLessThan(800);
   await phone.waitForTimeout(600);
   const landed = await closing();
-  await phone.evaluate(() => scrollTo(0, 0));
+  await phone.evaluate(() => document.querySelector("main.workspace.document").scrollTo(0, 0));
   await openGoTo();
   await goTo.getByRole("link", { name: "Closing notes" }).tap();
   await expect.poll(closing).toBe(landed);
@@ -699,7 +705,7 @@ try {
       return {
         caret: Math.round(rect.top),
         header: Math.round(document.querySelector(".app-header").getBoundingClientRect().bottom),
-        scrollY: Math.round(scrollY),
+        scrollY: Math.round(document.querySelector("main.workspace.document").scrollTop),
       };
     });
   await phone.locator("wg-content p", { hasText: "Context paragraph 3." }).tap();
@@ -709,7 +715,11 @@ try {
   // now under that point.
   await phone.waitForTimeout(150);
   const placed = await caretTop();
-  await phone.evaluate(({ caret, header }) => scrollBy(0, caret - header + 30), placed);
+  await phone.evaluate(
+    ({ caret, header }) =>
+      document.querySelector("main.workspace.document").scrollBy(0, caret - header + 30),
+    placed,
+  );
   const covered = await caretTop();
   assert.ok(
     covered.caret < covered.header,
