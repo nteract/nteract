@@ -180,6 +180,13 @@
 .picker-footer .picker-create-choices {
   flex: 1 0 100%;
 }
+.picker-create-choices {
+  align-items: center;
+}
+.picker-create-choices > .picker-create-label {
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+}
 .picker-footer .picker-index a {
   white-space: nowrap;
 }
@@ -306,6 +313,9 @@
     border-radius: var(--radius-lg);
     background: var(--popover);
     box-shadow: var(--shadow-modal);
+    /* A thin bar in the panel's own tones, where the system draws one. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
   }
   .page-picker-go-to .picker-search {
     position: fixed;
