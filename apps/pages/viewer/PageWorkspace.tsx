@@ -141,6 +141,14 @@ export function PageWorkspace({
     revealComment,
   } = panels;
 
+  const sourcesLine = editor.SourcesLine && session && (
+    <editor.SourcesLine
+      key={`sources-line-${session.pageId}`}
+      session={session}
+      onOpen={openSources}
+      open={sourcesOpen}
+    />
+  );
   return (
     <>
       {editor.PageFollowController && (
@@ -210,36 +218,37 @@ export function PageWorkspace({
               creating={creating}
             />
           )}
-          {editor.SubPages &&
-            placement?.kind === "page" &&
-            session &&
-            !session.authRequired &&
-            !session.accessProblem &&
-            !session.accessDenied &&
-            !session.accessReloadRequired &&
-            !session.trash &&
-            session.identity?.principal &&
-            session.identity?.principal === accountPrincipal && (
-              <editor.SubPages
-                key={JSON.stringify([session.pageId, session.identity?.principal])}
-                pageId={session.pageId}
-                principal={session.identity?.principal}
-                call={callTool}
-                onOtherAccount={onOtherAccount}
-                onOpen={onOpenPage}
-                onCreateSubPage={
-                  addsToProject ? () => onCreateIn({ parent_id: session.pageId }) : undefined
-                }
-                creating={creating}
-              />
-            )}
-          {editor.SourcesLine && (
-            <editor.SourcesLine
-              key={`sources-line-${session.pageId}`}
-              session={session}
-              onOpen={openSources}
-              open={sourcesOpen}
-            />
+          {/* A Page's facts share one line under its title: its sources, then
+              the Pages it holds. A Project's content keeps its own rows. */}
+          {placement?.kind === "page" ? (
+            <div className="page-facts">
+              {sourcesLine}
+              {editor.SubPages &&
+                session &&
+                !session.authRequired &&
+                !session.accessProblem &&
+                !session.accessDenied &&
+                !session.accessReloadRequired &&
+                !session.trash &&
+                session.identity?.principal &&
+                session.identity?.principal === accountPrincipal && (
+                  <editor.SubPages
+                    key={JSON.stringify([session.pageId, session.identity?.principal])}
+                    pageId={session.pageId}
+                    title={page.title}
+                    principal={session.identity?.principal}
+                    call={callTool}
+                    onOtherAccount={onOtherAccount}
+                    onOpen={onOpenPage}
+                    onCreateSubPage={
+                      addsToProject ? () => onCreateIn({ parent_id: session.pageId }) : undefined
+                    }
+                    creating={creating}
+                  />
+                )}
+            </div>
+          ) : (
+            sourcesLine
           )}
           <PageBlocks
             blocks={page.blocks}
