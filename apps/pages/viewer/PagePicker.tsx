@@ -40,8 +40,9 @@ export type PagePickerProps = {
 
 /**
  * `createProject` (`{ project_id, title }`), when the current Page is in a
- * Project this account owns or edits, splits New Page into "In <Project>", which
- * calls `onCreateInProject(project_id)`, and "In Your items" (`onCreate`).
+ * Project this account owns or edits, makes New Page ask for the place: the
+ * Project, which calls `onCreateInProject(project_id)`, or "Without a
+ * project" (`onCreate`). Without it New Page calls `onCreate` at once.
  * `loading` says the Pages are still on their way: rather than none, or,
  * while rows this tab remembered show, rather than all of them.
  */
@@ -69,7 +70,16 @@ export function PagePicker({
 }: PagePickerProps) {
   const title = goTo ? "Go to" : "Pages";
   const dialog: import("react").RefObject<HTMLDialogElement | null> = useRef(null);
+  // Where the press under way began, so a click that ends on the dialog can
+  // tell a press outside the panel from a drag out of it.
+  const pressedOn = useRef<EventTarget | null>(null);
   const [query, setQuery] = useState("");
+  // Whether New Page shows its places (below). Focus follows them in.
+  const [placing, setPlacing] = useState(false);
+  useLayoutEffect(() => {
+    if (placing)
+      dialog.current?.querySelector<HTMLElement>(".picker-create-choices button")?.focus();
+  }, [placing]);
   // Before paint: closing returns focus to the opener, and whatever the
   // closing action opens next (GoToPage.tsx) takes focus after that.
   useLayoutEffect(() => {
@@ -77,6 +87,7 @@ export function PagePicker({
     if (!element) return;
     if (open && !element.open) {
       setQuery("");
+      setPlacing(false);
       element.showModal();
       if (!phone) element.querySelector("input")?.focus();
     } else if (!open && element.open) element.close();
@@ -95,6 +106,128 @@ export function PagePicker({
     { kind: "pages", href: "/", label: "All Pages", Icon: Files },
     { kind: "projects", href: PROJECTS_PATH, label: "All Projects", Icon: Boxes },
   ];
+  // On a wide window Go to's field covers the header's (go-to.css), so the
+  // header's field looks like the one being typed in. The dialog tells the
+  // stylesheet where that field is.
+  const overField = goTo && !phone;
+  useLayoutEffect(() => {
+    if (!open || !overField) return;
+    const place = () => {
+      const field = document.querySelector(".app-header .document-switcher");
+      const rect = field?.getBoundingClientRect();
+      const style = dialog.current?.style;
+      if (!rect?.width || !style) return;
+      style.setProperty("--go-to-field-left", `${rect.left}px`);
+      style.setProperty("--go-to-field-top", `${rect.top}px`);
+      style.setProperty("--go-to-field-width", `${rect.width}px`);
+      style.setProperty("--go-to-field-height", `${rect.height}px`);
+    };
+    place();
+    window.addEventListener("resize", place);
+    // The header's field also moves when the header's own content changes
+    // size, with the window as it was.
+    const header = document.querySelector(".app-header");
+    const observer =
+      header && typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
+    if (header) {
+      observer?.observe(header);
+      for (const part of header.querySelectorAll(".document-switcher, .brand, .header-actions"))
+        observer?.observe(part);
+    }
+    return () => {
+      window.removeEventListener("resize", place);
+      observer?.disconnect();
+    };
+  }, [open, overField]);
+  // Over an open Page off a phone, the ways out of this Page sit in a footer
+  // under the lists: New Page, the indexes and Trash.
+  const footer = overField;
+  const index = onOpenIndex && (
+    <nav className="picker-index" aria-label="Browse">
+      {indexLinks.map(({ kind, href, label, Icon }) => (
+        <a
+          key={kind}
+          href={href}
+          onClick={(event) => {
+            if (!isPlainNavigation(event)) return;
+            event.preventDefault();
+            onClose();
+            onOpenIndex(kind);
+          }}
+        >
+          <Icon size={16} aria-hidden="true" />
+          {label}
+        </a>
+      ))}
+    </nav>
+  );
+  const quiet = footer ? ("ghost" as const) : undefined;
+  // One New Page. When the open Page is in a Project there is a choice of
+  // where it lands, and the button gives way to the two places.
+  const create =
+    createProject && onCreateInProject ? (
+      placing ? (
+        <div className="picker-create-choices" role="group" aria-label="New Page in">
+          <span className="picker-create-label">New Page in</span>
+          <Button
+            type="button"
+            variant={quiet ?? "outline"}
+            className="picker-create"
+            disabled={creating}
+            aria-label={`New Page in ${createProject.title || "Project"}`}
+            onClick={() => onCreateInProject(createProject.project_id)}
+          >
+            <span className="picker-create-where">{createProject.title || "Project"}</span>
+          </Button>
+          <Button
+            type="button"
+            variant={quiet ?? "outline"}
+            className="picker-create"
+            disabled={creating}
+            aria-label="New Page without a project"
+            onClick={onCreate}
+          >
+            <span className="picker-create-where">Without a project</span>
+          </Button>
+        </div>
+      ) : (
+        <Button
+          type="button"
+          variant={quiet}
+          className="picker-create"
+          disabled={creating}
+          aria-expanded={false}
+          onClick={() => setPlacing(true)}
+        >
+          <Plus size={18} aria-hidden="true" /> New Page
+        </Button>
+      )
+    ) : (
+      <Button
+        type="button"
+        variant={quiet}
+        className="picker-create"
+        disabled={creating}
+        onClick={onCreate}
+      >
+        <Plus size={18} aria-hidden="true" /> New Page
+      </Button>
+    );
+  const trash = onTrash && (
+    <Button
+      type="button"
+      variant="ghost"
+      className="picker-trash"
+      aria-label="Trash"
+      title={footer ? "Trash" : undefined}
+      onClick={() => {
+        onClose();
+        onTrash();
+      }}
+    >
+      <Trash2 size={16} aria-hidden="true" /> <span>Trash</span>
+    </Button>
+  );
   return (
     <dialog
       ref={dialog}
@@ -119,8 +252,16 @@ export function PagePicker({
             .querySelector<HTMLElement>(".app-header .document-switcher")
             ?.focus({ preventScroll: true });
       }}
+      // A press outside the panel closes Go to. A press that began inside,
+      // such as a selection dragged out of the field, does not: its click
+      // lands on the dialog too.
+      onPointerDown={(event) => {
+        pressedOn.current = event.target;
+      }}
       onClick={(event) => {
-        if (event.target === dialog.current) onClose();
+        const began = pressedOn.current;
+        pressedOn.current = null;
+        if (event.target === dialog.current && (!began || began === dialog.current)) onClose();
       }}
     >
       <div className="picker-content">
@@ -137,68 +278,25 @@ export function PagePicker({
             <X size={20} aria-hidden="true" />
           </Button>
         </div>
-        {onOpenIndex && (
-          <nav className="picker-index" aria-label="Browse">
-            {indexLinks.map(({ kind, href, label, Icon }) => (
-              <a
-                key={kind}
-                href={href}
-                onClick={(event) => {
-                  if (!isPlainNavigation(event)) return;
-                  event.preventDefault();
-                  onClose();
-                  onOpenIndex(kind);
-                }}
-              >
-                <Icon size={16} aria-hidden="true" />
-                {label}
-              </a>
-            ))}
-          </nav>
-        )}
+        {!footer && index}
         <label className="picker-search">
           <Search size={18} aria-hidden="true" />
           <input
             aria-label={goTo ? "Search this Page and your Pages" : "Search Pages"}
-            placeholder={goTo ? "Search this Page and your Pages" : "Search pages"}
+            placeholder={
+              overField
+                ? "Go to or search"
+                : goTo
+                  ? "Search this Page and your Pages"
+                  : "Search pages"
+            }
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             autoFocus={!phone}
           />
         </label>
         {children && children(query)}
-        {createProject && onCreateInProject ? (
-          // The current Page is in a Project: New Page can land there or in
-          // Your items.
-          <div className="picker-create-choices" role="group" aria-label="New Page">
-            <Button
-              type="button"
-              className="picker-create"
-              disabled={creating}
-              title={`New Page in ${createProject.title || "Project"}`}
-              onClick={() => onCreateInProject(createProject.project_id)}
-            >
-              <Plus size={18} aria-hidden="true" />
-              <span className="picker-create-label">New Page</span>{" "}
-              <span className="picker-create-where">{`In ${createProject.title || "Project"}`}</span>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="picker-create"
-              disabled={creating}
-              onClick={onCreate}
-            >
-              <Plus size={18} aria-hidden="true" />
-              <span className="picker-create-label">New Page</span>{" "}
-              <span className="picker-create-where">In Your items</span>
-            </Button>
-          </div>
-        ) : (
-          <Button type="button" className="picker-create" disabled={creating} onClick={onCreate}>
-            <Plus size={18} aria-hidden="true" /> New Page
-          </Button>
-        )}
+        {!footer && create}
         {error && (
           <p className="error picker-error" role="alert">
             {error}
@@ -273,18 +371,13 @@ export function PagePicker({
             ))}
           </nav>
         )}
-        {onTrash && (
-          <Button
-            type="button"
-            variant="ghost"
-            className="picker-trash"
-            onClick={() => {
-              onClose();
-              onTrash();
-            }}
-          >
-            <Trash2 size={16} aria-hidden="true" /> Trash
-          </Button>
+        {!footer && trash}
+        {footer && (
+          <div className="picker-footer">
+            {create}
+            {index}
+            {trash}
+          </div>
         )}
       </div>
     </dialog>

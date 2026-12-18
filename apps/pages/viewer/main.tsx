@@ -2057,6 +2057,9 @@ function App() {
         })(),
       ].filter((action): action is PageMenuAction => !!action)
     : [];
+  // The header's Go to field names the Project a Page is in. A Project's own
+  // content is titled with the Project's name already.
+  const fieldProject = (placement?.kind !== "project" && placementProject?.title) || "";
   const brand = readDeploymentBrand();
   const recoveryState = session?.recoveryCapture?.state;
   const openPicker = () => {
@@ -2107,8 +2110,8 @@ function App() {
           {account && page && (
             <button
               className="subtle-button pages-trigger document-switcher"
-              // The name starts with the words a wide window shows on it.
-              aria-label={`Go to, ${page.title || "Untitled"}`}
+              // The name ends with the words a wide window shows on it.
+              aria-label={`Go to, ${fieldProject ? `${fieldProject}, ` : ""}${page.title || "Untitled"}`}
               title="Go to"
               onClick={openPicker}
               aria-haspopup="dialog"
@@ -2118,7 +2121,13 @@ function App() {
                 <>
                   <Search className="go-to-field-icon" size={15} aria-hidden="true" />
                   <span className="go-to-field-label" aria-hidden="true">
-                    Go to
+                    {fieldProject && (
+                      <>
+                        <span className="go-to-field-project">{fieldProject}</span>
+                        <span className="go-to-field-separator"> / </span>
+                      </>
+                    )}
+                    <b>{page.title || "Untitled"}</b>
                   </span>
                 </>
               )}
@@ -2344,8 +2353,9 @@ function App() {
                     openComments={openComments}
                     onClose={() => picker.close()}
                     onNavigate={() => dispatchFollow({ type: "userScrolled" })}
-                    onComments={() => commentsOpen || toggleComments()}
-                    onShare={() => pageCommands.current?.share()}
+                    // A wide window has Comments and Share in its header.
+                    onComments={phoneHeader ? () => commentsOpen || toggleComments() : undefined}
+                    onShare={phoneHeader ? () => pageCommands.current?.share() : undefined}
                     onMore={phoneHeader ? () => pageCommands.current?.menu() : undefined}
                   />
                 )),

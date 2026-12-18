@@ -388,7 +388,8 @@ try {
     "href",
     "/projects",
   );
-  await switcher.getByRole("button", { name: "Close Go to" }).click();
+  await owner.keyboard.press("Escape");
+  await expect(switcher).toBeHidden();
   complete("Breadcrumbs led back to the Project, and the switcher lists it");
 
   await owner
@@ -505,10 +506,14 @@ try {
   // Your items. "In <Project>" lands at the Project's top level and opens it.
   await owner.getByRole("button", { name: /^Go to, / }).click();
   const picker = owner.getByRole("dialog", { name: "Go to" });
-  const pickerCreate = picker.getByRole("group", { name: "New Page" });
-  await expect(pickerCreate.getByRole("button", { name: `New Page In ${title}` })).toBeVisible();
-  await expect(pickerCreate.getByRole("button", { name: "New Page In Your items" })).toBeVisible();
-  // A long Project name truncates; "New Page" itself never wraps.
+  // One New Page; chosen, it asks where the Page lands.
+  await picker.getByRole("button", { name: "New Page", exact: true }).click();
+  const pickerCreate = picker.getByRole("group", { name: "New Page in" });
+  await expect(pickerCreate.getByRole("button", { name: `New Page in ${title}` })).toBeFocused();
+  await expect(
+    pickerCreate.getByRole("button", { name: "New Page without a project" }),
+  ).toBeVisible();
+  // A long Project name truncates; "New Page in" itself never wraps.
   for (const lines of await pickerCreate.locator(".picker-create-label").evaluateAll((labels) =>
     labels.map((label) => {
       const range = document.createRange();
@@ -519,7 +524,7 @@ try {
     assert.equal(lines, 1, "the picker's New Page label wraps");
   await owner.screenshot({ path: `${output}/picker-in-project.png` });
   const beforePicker = await ok("owner", "list_pages", { project_id: project.project_id });
-  await pickerCreate.getByRole("button", { name: `New Page In ${title}` }).click();
+  await pickerCreate.getByRole("button", { name: `New Page in ${title}` }).click();
   await expect(picker).toBeHidden({ timeout: 30000 });
   await expect(owner).not.toHaveURL(pageAddress(origin, topPage.page_id), { timeout: 30000 });
   await expect(owner.getByLabel("Page title")).toBeVisible({ timeout: 30000 });
@@ -895,7 +900,9 @@ try {
   await expect(phone.getByRole("navigation", { name: "Sub-pages", exact: true })).toHaveCount(0);
   await phone.getByRole("button", { name: /^Go to, / }).tap();
   await expect(phone.getByRole("dialog", { name: "Go to" })).not.toContainText("Sub-pages");
-  await phone.getByRole("button", { name: "Close Go to" }).tap();
+  // Wider than the phone sheet, so Go to opens in place and has no close button.
+  await phone.keyboard.press("Escape");
+  await expect(phone.getByRole("dialog", { name: "Go to" })).toBeHidden();
   await fitsScreen("a new sub-page at 640px");
   complete(
     "At 640px the Project shows its chip, Pages and New Page; Document actions adds a sub-page",
@@ -985,7 +992,8 @@ try {
   await expect(alicePicker.getByRole("button", { name: "New Page", exact: true })).toBeVisible();
   await expect(alicePicker.getByRole("group", { name: "New Page" })).toHaveCount(0);
   await alice.screenshot({ path: `${output}/shared-editor-no-create.png` });
-  await alicePicker.getByRole("button", { name: "Close Go to" }).click();
+  await alice.keyboard.press("Escape");
+  await expect(alicePicker).toBeHidden();
   // The Pages library as alice, who owns Pages in and out of a Project and has
   // two of the owner's Pages shared with her: tabs, the Project filter, sort,
   // groups, the address through reload and Back, and the list on a phone.

@@ -55,8 +55,9 @@
 .go-to-headings :is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) {
   padding-left: 2.4rem;
 }
-/* Go to over an open Page on a wide window: a panel under the header's
-   field, anchored at the top so it doesn't jump as results change its height. */
+/* Go to over an open Page off a phone: a panel anchored under the header, so
+   it doesn't jump as results change its height. Its footer holds the ways
+   out of this Page and stays in view while the lists scroll. */
 .page-picker-go-to {
   width: min(640px, calc(100vw - 2rem));
   max-height: min(80dvh, 720px);
@@ -72,6 +73,69 @@
 }
 @media (pointer: coarse) {
   .page-picker-go-to .go-to-actions button {
+    min-height: 44px;
+  }
+}
+.page-picker-go-to .picker-list {
+  max-height: none;
+  overflow: visible;
+}
+.picker-footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem 0.7rem;
+  border-top: 1px solid var(--border);
+  background: var(--popover);
+  font-size: 0.85rem;
+}
+.picker-footer :is(.picker-create-choices, .picker-index) {
+  flex-wrap: nowrap;
+  gap: 0.25rem;
+  min-width: 0;
+  margin: 0;
+}
+.picker-footer :is(.picker-create, .picker-trash, .picker-index a) {
+  flex: 0 1 auto;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 0.6rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  font-size: inherit;
+}
+.picker-footer :is(.picker-trash, .picker-index a) {
+  color: var(--muted-foreground);
+}
+.picker-footer .picker-create {
+  min-width: 0;
+}
+/* New Page's two places take a row of their own, over the indexes. */
+.picker-footer .picker-create-choices {
+  flex: 1 0 100%;
+}
+.picker-create-choices {
+  align-items: center;
+}
+.picker-create-choices > .picker-create-label {
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+}
+.picker-footer .picker-index a {
+  white-space: nowrap;
+}
+.picker-footer button.picker-trash {
+  margin-left: auto;
+}
+/* The footer's Trash is its icon; the button carries the name. */
+.picker-footer .picker-trash span {
+  display: none;
+}
+@media (pointer: coarse) {
+  .picker-footer :is(.picker-create, .picker-trash, .picker-index a) {
     min-height: 44px;
   }
 }
@@ -115,11 +179,96 @@
     display: block;
     flex-shrink: 0;
   }
+  /* Where you are: the Project, then the Page. */
   .has-document .document-switcher > .go-to-field-label {
-    display: block;
+    display: flex;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  /* A long Project name gives way first, down to a few letters. The Page's
+     title is cut only when it does not fit on its own. */
+  .go-to-field-project,
+  .go-to-field-label b {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .go-to-field-project {
+    flex: 0 1000 auto;
+    min-width: 4ch;
+    max-width: 50%;
+  }
+  .go-to-field-separator {
+    flex: none;
+    white-space: pre;
+  }
+  .go-to-field-label b {
+    flex: 0 1 auto;
+    color: var(--foreground);
+    font-weight: 500;
   }
   .has-document .document-switcher-chevron {
     display: none;
+  }
+}
+/* A wide window has the field in its header, and Go to opens from it in
+   place: the dialog's field covers the header's (PagePicker.tsx measures it)
+   and the panel hangs under it, with no title row, no close button and
+   nothing dimmed. Escape or a press outside closes it. */
+@media (min-width: 600.01px) {
+  .page-picker-go-to {
+    inset: 0;
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .page-picker-go-to::backdrop {
+    background: transparent;
+    backdrop-filter: none;
+  }
+  .page-picker-go-to .picker-heading {
+    display: none;
+  }
+  .page-picker-go-to .picker-content {
+    position: absolute;
+    top: calc(var(--page-header-height) + 4px);
+    right: 0;
+    left: 0;
+    width: min(640px, calc(100vw - 2rem));
+    max-height: min(80dvh, 720px, calc(100dvh - var(--page-header-height) - 1rem));
+    margin-inline: auto;
+    padding-top: 0.5rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--popover);
+    box-shadow: var(--shadow-modal);
+    /* A thin bar in the panel's own tones, where the system draws one. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .page-picker-go-to .picker-search {
+    position: fixed;
+    top: var(--go-to-field-top);
+    left: var(--go-to-field-left);
+    width: var(--go-to-field-width);
+    height: var(--go-to-field-height);
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0 0.75rem;
+    border-radius: var(--radius-md);
+    background: var(--popover);
+  }
+  .page-picker-go-to .picker-search svg {
+    width: 15px;
+    height: 15px;
   }
 }
 @media (min-width: 600.01px) and (pointer: coarse) {
