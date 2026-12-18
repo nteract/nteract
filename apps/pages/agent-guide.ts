@@ -754,9 +754,8 @@ see ${origin}/llms/connect.txt.
   const pluginSection = codexPluginEnabled(env)
     ? `### Local Codex plugin (alternative to the standalone server)
 
-Download the Agent Plugins ${AGENT_PLUGINS_VERSION} ZIP from ${origin}${CODEX_PLUGIN_PATH}.
-
 ${codexPluginInstallMarkdown(origin)}
+For the manual steps, get the Agent Plugins ${AGENT_PLUGINS_VERSION} ZIP from ${origin}${CODEX_PLUGIN_PATH}.
 `
     : "";
   return `# ${PRODUCT_NAME}: Connect Codex Desktop / CLI
