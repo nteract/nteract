@@ -21,7 +21,7 @@ export type ToolbarMenuProps = {
    * arrows (ColorPalette.tsx).
    */
   arrows?: boolean;
-  children: (close: () => void) => import("react").ReactNode;
+  children: (close: (focusTrigger?: boolean) => void) => import("react").ReactNode;
 };
 
 /**
@@ -174,7 +174,7 @@ export function ToolbarMenu({
                 close();
             }}
           >
-            {children(() => close())}
+            {children(close)}
           </div>,
           button.current?.closest("dialog") ?? document.body,
         )}

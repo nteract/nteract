@@ -1955,7 +1955,8 @@ export function WordgardEditor(props: WordgardEditorProps) {
             }
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
-              close();
+              // Give the picker a focus target to return to if no file is chosen.
+              close(name === "image");
               if (name === "image") chooseImage();
               else run(name);
             }}

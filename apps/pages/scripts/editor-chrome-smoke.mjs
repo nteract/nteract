@@ -432,6 +432,15 @@ try {
   await a.keyboard.press("Escape");
   await expect(formatMenu).toHaveCount(0);
   await expect(style).toBeFocused();
+  // Closing the picker without choosing a file keeps keyboard focus on Insert.
+  const insert = a.locator("#page-formatting").getByRole("button", { name: "Insert", exact: true });
+  await insert.focus();
+  await a.keyboard.press("Enter");
+  await expect(a.getByRole("menuitem", { name: "Insert image or dataset" })).toBeFocused();
+  const chooser = a.waitForEvent("filechooser");
+  await a.keyboard.press("Enter");
+  await (await chooser).setFiles([]);
+  await expect(insert).toBeFocused();
   // History, the Format menu, the marks used most, Insert, and Comment last.
   const order = await a
     .locator("#page-formatting .rich-toolbar.is-pinned")
