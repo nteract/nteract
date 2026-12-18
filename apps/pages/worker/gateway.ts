@@ -1510,7 +1510,13 @@ const gateway = {
       const agentAvatarRoute = url.pathname.match(/^\/api\/agent-avatars\/([^/]+)$/);
       if (agentAvatarRoute) return await handleAgentAvatarRead(request, env, agentAvatarRoute[1]!);
       if (url.pathname === SOCIAL_CARD_PATH) return await socialCardResponse(request, env);
-      if (url.pathname === "/api/slack/events") return await handleSlackPreview(request, env);
+      if (url.pathname === "/api/slack/events")
+        return await handleSlackPreview(request, env, {
+          background:
+            typeof ctx?.waitUntil === "function"
+              ? (work: Promise<unknown>) => ctx.waitUntil?.(work)
+              : undefined,
+        });
       if (url.pathname === "/llms.txt" || url.pathname.startsWith("/llms/"))
         return agentGuideResponse(request, env);
       if (url.pathname === "/health")

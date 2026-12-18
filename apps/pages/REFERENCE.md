@@ -75,8 +75,9 @@ uses `no-store`.
 `/p/<id>/preview.png?v=<revision>` serves the current published image with
 `public, max-age=300`. `?v=` only names a cache entry: an older or missing
 value gets the current image. The route reads R2 alone when the Page's
-preview record is there (`public-previews/p/<pageId>`: asset, type, revision,
-time checked). The Page host is the only writer of that record. It writes it
+preview record is there (`public-previews/p/<pageId>`: the public envelope
+that `preview.json` serves, and the time checked). Slack unfurls read the same
+record and pointer, so the title and description follow the windows below. The Page host is the only writer of that record. It writes it
 on publish, deletes it before it stores any publication change, and deletes
 it when the Page is trashed or deleted. With no record, the route asks the
 host once, and the host writes it. A record older than 60 seconds is still

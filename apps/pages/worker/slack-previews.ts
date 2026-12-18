@@ -6,8 +6,8 @@ import { isPageSlug, isProjectId, readPageRoute } from "../shared/routes.ts";
 import { HttpError } from "./auth.ts";
 import { BodyTooLargeError, readBoundedText } from "./http-safety.ts";
 import {
-  readPublishedPreview,
-  readPublishedProjectPreview,
+  storedPublishedPreview,
+  storedPublishedProjectPreview,
   previewImageUrl,
   projectPreviewImageUrl,
   previewDescription,
@@ -17,6 +17,12 @@ import { PRODUCT_NAME } from "../shared/product.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PublishedPreviewPublic = import("./published-preview.ts").PublishedPreviewPublic;
+export type Background = import("./published-preview.ts").Background;
+/**
+ * The time one link's lookup may take. Slack expects the event acknowledged
+ * within three seconds, and the reply to Slack takes up to one of them.
+ */
+const LOOKUP_MS = 750;
 export type SlackTarget = { kind: "page"; pageId: string } | { kind: "project"; projectId: string };
 
 function buildSlackEntity({
@@ -178,7 +184,7 @@ async function bodyText(request: Request): Promise<string> {
 export async function handleSlackPreview(
   request: Request,
   env: PagesEnv,
-  { send = fetch }: { send?: typeof fetch } = {},
+  { send = fetch, background }: { send?: typeof fetch; background?: Background } = {},
 ): Promise<Response> {
   const signingSecret =
     typeof env.PAGES_SLACK_SIGNING_SECRET === "string" ? env.PAGES_SLACK_SIGNING_SECRET : "";
@@ -238,13 +244,17 @@ export async function handleSlackPreview(
           const target = slackTarget(url, origin);
           if (!target || typeof url !== "string") return null;
           if (target.kind === "project") {
-            const resolved = await readPublishedProjectPreview(env, target.projectId, 750);
-            return slackProjectPreviewEntity(origin, target.projectId, resolved?.preview, url);
+            return slackProjectPreviewEntity(
+              origin,
+              target.projectId,
+              await storedPublishedProjectPreview(env, target.projectId, background, LOOKUP_MS),
+              url,
+            );
           }
           return slackPreviewEntity(
             origin,
             target.pageId,
-            await readPublishedPreview(env, target.pageId, 750),
+            await storedPublishedPreview(env, target.pageId, background, LOOKUP_MS),
             url,
           );
         }),
@@ -266,12 +276,12 @@ export async function handleSlackPreview(
           ? slackProjectPreviewEntity(
               origin,
               target.projectId,
-              (await readPublishedProjectPreview(env, target.projectId, 750))?.preview,
+              await storedPublishedProjectPreview(env, target.projectId, background, LOOKUP_MS),
             )
           : slackPreviewEntity(
               origin,
               target.pageId,
-              await readPublishedPreview(env, target.pageId, 750),
+              await storedPublishedPreview(env, target.pageId, background, LOOKUP_MS),
             );
       const { app_unfurl_url: _url, ...metadata } = entity;
       await present("entity.presentDetails", { trigger_id: event.trigger_id, metadata });
