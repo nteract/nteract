@@ -1991,8 +1991,6 @@ function App() {
             key: "move",
             group: "page",
             label: "Move to…",
-            detail: placementProject?.title || undefined,
-            detailLabel: placementProject?.title ? `in ${placementProject.title}` : undefined,
             icon: FolderInput,
             run: startMove,
           },

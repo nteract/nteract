@@ -122,6 +122,25 @@ export function moveDestinations(
 }
 
 /**
+ * Where a Page is now, for the Move dialog: the Project or Your items, and
+ * the Page it sits under when it has a parent. `parents` are the parent
+ * choices loaded for `origin.target`; until they load, or when the parent is
+ * not among them, the parent has no title to show.
+ */
+export function moveOriginPlace(
+  origin: { target: string | null; parent_id: string | null } | null | undefined,
+  destinations: readonly MoveDestination[],
+  parents: readonly { page_id: string; title: string }[] = [],
+): { place: string; parent: string | null } {
+  const place =
+    destinations.find((destination) => destination.target === (origin?.target ?? null))?.title ??
+    "This Project";
+  if (!origin?.parent_id) return { place, parent: null };
+  const parent = parents.find((row) => row.page_id === origin.parent_id);
+  return { place, parent: parent ? parent.title || "Untitled" : "another Page" };
+}
+
+/**
  * Pages a moved Page could go under at a destination: owned, not the moved Page or one of
  * its sub-pages. Rows are `{ page_id, title, depth }` in tree order.
  */
