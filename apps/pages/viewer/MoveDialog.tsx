@@ -105,7 +105,7 @@ export function MoveDialog({
           dispatch({ type: "submit" });
         }}
       >
-        <p className="muted container-note move-now">
+        <p className="muted container-note">
           Now in <b>{now.place}</b>
           {now.parent && (
             <>
