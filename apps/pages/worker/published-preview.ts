@@ -621,11 +621,20 @@ const imageHeaders = {
 const imageUnavailable = () =>
   new Response(null, { status: 503, headers: { ...headers, "retry-after": "1" } });
 
-/** Runs work behind the response, or before it when nothing can hold it. */
-const behind = async (background: Background | undefined, work: Promise<unknown>) => {
-  const settled = work.catch(() => {});
-  if (background) background(settled);
-  else await settled;
+/**
+ * Checks a stale value again. With something to hold the work, the stored
+ * value answers now and the check runs behind the response. Otherwise the
+ * check runs first and its answer is used; the stored value answers only
+ * when the check fails.
+ */
+const recheck = <T>(
+  background: Background | undefined,
+  stored: T,
+  check: () => Promise<T>,
+): T | Promise<T> => {
+  if (!background) return check().catch(() => stored);
+  background(check().catch(() => {}));
+  return stored;
 };
 
 /**
@@ -643,12 +652,20 @@ async function projectPreviewPage(
   const key = projectPreviewPointerKey(projectId);
   const resolve = async () => {
     const pageId = await projectContentPage(env, projectId, 2000);
-    if (pageId)
-      await bucket.put(
-        key,
-        JSON.stringify({ page_id: pageId, checked_at: Date.now() } satisfies ProjectPreviewPointer),
-      );
-    else await bucket.delete(key);
+    try {
+      if (pageId)
+        await bucket.put(
+          key,
+          JSON.stringify({
+            page_id: pageId,
+            checked_at: Date.now(),
+          } satisfies ProjectPreviewPointer),
+        );
+      else await bucket.delete(key);
+    } catch {
+      // The answer stands without the pointer. A pointer left behind is
+      // resolved again when it is next read stale, and not used once expired.
+    }
     return pageId;
   };
   const stored = await storedJson(bucket, key);
@@ -661,7 +678,7 @@ async function projectPreviewPage(
     return resolve();
   const age = previewRecordAge(stored.checked_at, Date.now());
   if (age === "expired") return resolve();
-  if (age === "stale") await behind(background, resolve());
+  if (age === "stale") return recheck<string | null>(background, stored.page_id, resolve);
   return stored.page_id;
 }
 
@@ -684,8 +701,9 @@ async function previewImageResponse(
   try {
     const stored = await readPreviewRecord(bucket, pageId);
     const age = stored ? previewRecordAge(stored.checked_at, Date.now()) : "expired";
-    if (stored && age === "stale") await behind(background, ask());
-    record = stored && age !== "expired" ? stored : await ask();
+    if (!stored || age === "expired") record = await ask();
+    else if (age === "stale") record = await recheck<typeof record>(background, stored, ask);
+    else record = stored;
     if (record) object = await bucket.get(imageAssetKey(pageId, record.asset_id));
   } catch {
     // The host or the bucket did not answer. Neither says the image is gone.
