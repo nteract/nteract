@@ -2353,8 +2353,9 @@ function App() {
                     openComments={openComments}
                     onClose={() => picker.close()}
                     onNavigate={() => dispatchFollow({ type: "userScrolled" })}
-                    onComments={() => commentsOpen || toggleComments()}
-                    onShare={() => pageCommands.current?.share()}
+                    // A wide window has Comments and Share in its header.
+                    onComments={phoneHeader ? () => commentsOpen || toggleComments() : undefined}
+                    onShare={phoneHeader ? () => pageCommands.current?.share() : undefined}
                     onMore={phoneHeader ? () => pageCommands.current?.menu() : undefined}
                   />
                 )),

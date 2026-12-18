@@ -14,8 +14,9 @@ export type GoToPageProps = {
   openComments: number;
   onClose: () => void;
   onNavigate: () => void;
-  onComments: () => void;
-  onShare: () => void;
+  /** Comments and Share, where the header does not show them: on a phone. */
+  onComments?: () => void;
+  onShare?: () => void;
   /** Opens the ⋯ menu. A phone passes it; a wide window has ⋯ in its header. */
   onMore?: () => void;
 };
@@ -36,8 +37,9 @@ function snippetRuns({ text, marks }: { text: string; marks: readonly [number, n
 }
 
 /**
- * The open Page's part of Go to: its Project, its headings, and the header's
- * Comments and Share, plus ⋯ on a phone, within a thumb's reach there. The
+ * The open Page's part of Go to: its Project and its headings. On a phone
+ * it starts with the header's Comments, Share and ⋯, within a thumb's reach
+ * there; a wide window has those in its header and gets none here. The
  * headings are read once, as Go to opens over the Page.
  *
  * With something to search for, it lists where this Page's text holds it
@@ -111,22 +113,30 @@ export function GoToPage({
   }
   return (
     <div className="go-to-page">
-      <div className="go-to-actions" role="group" aria-label="This Page">
-        <button type="button" onClick={leaveFor(onComments)}>
-          <MessageSquare size={18} aria-hidden="true" />
-          <span>Comments{openComments > 0 && <span className="muted"> {openComments}</span>}</span>
-        </button>
-        <button type="button" onClick={leaveFor(onShare)}>
-          <Share2 size={18} aria-hidden="true" />
-          <span>Share</span>
-        </button>
-        {onMore && (
-          <button type="button" aria-label="More page actions" onClick={leaveFor(onMore)}>
-            <MoreHorizontal size={18} aria-hidden="true" />
-            <span>More</span>
-          </button>
-        )}
-      </div>
+      {(onComments || onShare || onMore) && (
+        <div className="go-to-actions" role="group" aria-label="This Page">
+          {onComments && (
+            <button type="button" onClick={leaveFor(onComments)}>
+              <MessageSquare size={18} aria-hidden="true" />
+              <span>
+                Comments{openComments > 0 && <span className="muted"> {openComments}</span>}
+              </span>
+            </button>
+          )}
+          {onShare && (
+            <button type="button" onClick={leaveFor(onShare)}>
+              <Share2 size={18} aria-hidden="true" />
+              <span>Share</span>
+            </button>
+          )}
+          {onMore && (
+            <button type="button" aria-label="More page actions" onClick={leaveFor(onMore)}>
+              <MoreHorizontal size={18} aria-hidden="true" />
+              <span>More</span>
+            </button>
+          )}
+        </div>
+      )}
       {project && (
         <button type="button" className="picker-page" onClick={leaveFor(project.open)}>
           <Boxes size={18} aria-hidden="true" />
