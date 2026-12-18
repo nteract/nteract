@@ -598,10 +598,20 @@ test("the published image is served from stored records; the Page host is asked 
 
   // Publishing writes the record, so the first reader needs no host.
   assert.equal((await manage(command())).status, 200);
-  assert.deepEqual(
-    { ...record(), checked_at: 0 },
-    { asset_id: asset, mime_type: "image/png", revision: 1, checked_at: 0 },
-  );
+  // It holds the public envelope and the time it was checked, nothing else.
+  const { checked_at: checkedAt, published_at: publishedAt, ...stored } = record();
+  assert.equal(previewRecordAge(checkedAt, Date.now()), "fresh");
+  assert.ok(Date.parse(publishedAt));
+  assert.deepEqual(stored, {
+    revision: 1,
+    title: "Approved title",
+    description: "Approved description",
+    author: "",
+    asset_id: asset,
+    mime_type: "image/png",
+    width: 3,
+    height: 2,
+  });
   const pages = w.env.PAGES;
   let asked = 0;
   const counted = {
@@ -636,6 +646,21 @@ test("the published image is served from stored records; the Page host is asked 
   assert.equal(record().revision, 1);
   assert.equal((await png()).status, 200);
   assert.equal(asked, 1, "a fresh record asks no host");
+
+  // A record without the envelope's text reads as missing, and the host writes it whole.
+  await bucket.put(
+    key,
+    JSON.stringify({
+      asset_id: asset,
+      mime_type: "image/png",
+      revision: 1,
+      checked_at: Date.now(),
+    }),
+  );
+  assert.equal((await png()).status, 200);
+  assert.equal(asked, 2);
+  assert.equal(record().title, "Approved title");
+  asked = 1;
 
   // An old record is served at once and rechecked behind the response.
   await bucket.put(

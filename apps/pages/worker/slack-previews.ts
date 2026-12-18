@@ -4,10 +4,11 @@ import { isPageSlug, isProjectId, readPageRoute } from "../shared/routes.ts";
 // account-linking flow exists, the flexpane shows that same public snapshot;
 // opening the Page uses Pages' normal access checks.
 import { HttpError } from "./auth.ts";
+import { withTimeout } from "./catalog-index.ts";
 import { BodyTooLargeError, readBoundedText } from "./http-safety.ts";
 import {
-  readPublishedPreview,
-  readPublishedProjectPreview,
+  storedPublishedPreview,
+  storedPublishedProjectPreview,
   previewImageUrl,
   projectPreviewImageUrl,
   previewDescription,
@@ -17,6 +18,14 @@ import { PRODUCT_NAME } from "../shared/product.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PublishedPreviewPublic = import("./published-preview.ts").PublishedPreviewPublic;
+export type Background = import("./published-preview.ts").Background;
+/**
+ * The time one link's lookup may take. Slack expects the event acknowledged
+ * within three seconds, and the reply to Slack takes up to one of them.
+ */
+const LOOKUP_MS = 750;
+/** The time one host call may take when its work can outlive the reply. */
+const HOST_MS = 2000;
 export type SlackTarget = { kind: "page"; pageId: string } | { kind: "project"; projectId: string };
 
 function buildSlackEntity({
@@ -178,7 +187,7 @@ async function bodyText(request: Request): Promise<string> {
 export async function handleSlackPreview(
   request: Request,
   env: PagesEnv,
-  { send = fetch }: { send?: typeof fetch } = {},
+  { send = fetch, background }: { send?: typeof fetch; background?: Background } = {},
 ): Promise<Response> {
   const signingSecret =
     typeof env.PAGES_SLACK_SIGNING_SECRET === "string" ? env.PAGES_SLACK_SIGNING_SECRET : "";
@@ -229,27 +238,37 @@ export async function handleSlackPreview(
     const payload = (await response.json()) as { ok?: unknown };
     if (!response.ok || !payload.ok) throw new HttpError(503, "Slack preview delivery failed");
   };
+  // One link's preview. With something to hold the work, a lookup that
+  // outlasts its budget keeps running behind the error, so its records are
+  // written and Slack's retry reads them. Otherwise the budget bounds each
+  // host call.
+  const lookup = (target: SlackTarget): Promise<PublishedPreviewPublic | null> => {
+    const hostMs = background ? HOST_MS : LOOKUP_MS;
+    const work =
+      target.kind === "project"
+        ? storedPublishedProjectPreview(env, target.projectId, background, hostMs)
+        : storedPublishedPreview(env, target.pageId, background, hostMs);
+    if (!background) return work;
+    background(work.catch(() => {}));
+    return withTimeout(work, LOOKUP_MS, "Preview check timed out");
+  };
+  const entityFor = async (target: SlackTarget, sharedUrl?: string) =>
+    target.kind === "project"
+      ? slackProjectPreviewEntity(origin, target.projectId, await lookup(target), sharedUrl)
+      : slackPreviewEntity(origin, target.pageId, await lookup(target), sharedUrl);
   if (event?.type === "link_shared") {
     const links = Array.isArray(event.links) ? event.links : [];
-    const entities = (
-      await Promise.all(
-        links.slice(0, 5).map(async (link) => {
-          const url = link && typeof link === "object" ? (link as { url?: unknown }).url : null;
-          const target = slackTarget(url, origin);
-          if (!target || typeof url !== "string") return null;
-          if (target.kind === "project") {
-            const resolved = await readPublishedProjectPreview(env, target.projectId, 750);
-            return slackProjectPreviewEntity(origin, target.projectId, resolved?.preview, url);
-          }
-          return slackPreviewEntity(
-            origin,
-            target.pageId,
-            await readPublishedPreview(env, target.pageId, 750),
-            url,
-          );
-        }),
-      )
-    ).filter(Boolean);
+    const settled = await Promise.allSettled(
+      links.slice(0, 5).map(async (link) => {
+        const url = link && typeof link === "object" ? (link as { url?: unknown }).url : null;
+        const target = slackTarget(url, origin);
+        return target && typeof url === "string" ? entityFor(target, url) : null;
+      }),
+    );
+    const entities = settled.flatMap((link) =>
+      link.status === "fulfilled" && link.value ? [link.value] : [],
+    );
+    const failed = settled.find((link) => link.status === "rejected");
     if (entities.length) {
       const source = typeof event.source === "string" ? event.source : "";
       const target =
@@ -258,21 +277,13 @@ export async function handleSlackPreview(
           : { channel: event.channel, ts: event.message_ts };
       await present("chat.unfurl", { ...target, metadata: { entities } });
     }
+    // The links that answered are unfurled. The error makes Slack send the
+    // event again, and that delivery replaces them with the full set.
+    if (failed) throw failed.reason;
   } else if (event?.type === "entity_details_requested") {
     const target = slackTarget(event.entity_url, origin);
     if (target && typeof event.trigger_id === "string") {
-      const entity =
-        target.kind === "project"
-          ? slackProjectPreviewEntity(
-              origin,
-              target.projectId,
-              (await readPublishedProjectPreview(env, target.projectId, 750))?.preview,
-            )
-          : slackPreviewEntity(
-              origin,
-              target.pageId,
-              await readPublishedPreview(env, target.pageId, 750),
-            );
+      const entity = await entityFor(target);
       const { app_unfurl_url: _url, ...metadata } = entity;
       await present("entity.presentDetails", { trigger_id: event.trigger_id, metadata });
     }

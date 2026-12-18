@@ -287,7 +287,12 @@ is by hand, in this order:
 The endpoint verifies Slack's HMAC signature, rejects timestamps older than
 five minutes and events from other workspaces, and sends only the published
 envelope. Up to five matching links are resolved concurrently with a bounded
-host lookup and Slack API call. Failed delivery is not acknowledged as success,
+lookup and Slack API call. The lookup reads the stored preview record, and a
+Project's pointer, from R2, and asks a host only when one is missing or past
+its limit ([REFERENCE.md](REFERENCE.md)). A lookup that fails or takes longer
+than 750 ms is an error, so a published link is never unfurled without its
+image. The links that did answer are still unfurled, and the lookup's work
+finishes behind the error, so the retry reads what it stored. Failed delivery is not acknowledged as success,
 allowing Slack to retry; operations replace unfurls instead of posting new
 messages. Cold-host latency and real Slack rendering still require the live
 qualification above. The flexpane currently shows the public snapshot, not

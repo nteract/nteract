@@ -101,12 +101,7 @@ const reply = (body: unknown) => Response.json(body, { headers });
  * change is stored. The record is a projection of the host's publication
  * state. Deleting it loses nothing; the next image request fills it again.
  */
-export type PreviewRecord = {
-  asset_id: string;
-  mime_type: string;
-  revision: number;
-  checked_at: number;
-};
+export type PreviewRecord = PublishedPreviewPublic & { checked_at: number };
 export { previewRecordKey };
 /** A Project's content Page, as the public image route last resolved it. */
 export type ProjectPreviewPointer = { page_id: string; checked_at: number };
@@ -149,6 +144,22 @@ async function storedJson(
   }
 }
 
+/** The public envelope of a snapshot. It carries no owner or source cover. */
+const publicPreview = (
+  revision: number,
+  snapshot: PublishedPreviewSnapshot,
+): PublishedPreviewPublic => ({
+  revision,
+  title: snapshot.title,
+  description: snapshot.description,
+  author: snapshot.author ?? "",
+  asset_id: snapshot.asset_id,
+  mime_type: snapshot.mime_type,
+  width: snapshot.width,
+  height: snapshot.height,
+  published_at: snapshot.published_at,
+});
+
 async function readPreviewRecord(
   bucket: PagesR2Bucket,
   pageId: string,
@@ -159,6 +170,9 @@ async function readPreviewRecord(
     validAssetId(value.asset_id) &&
     typeof value.mime_type === "string" &&
     typeof value.revision === "number" &&
+    typeof value.title === "string" &&
+    typeof value.description === "string" &&
+    typeof value.published_at === "string" &&
     typeof value.checked_at === "number"
     ? (value as PreviewRecord)
     : null;
@@ -173,9 +187,7 @@ const writePreviewRecord = (
   bucket.put(
     previewRecordKey(pageId),
     JSON.stringify({
-      asset_id: snapshot.asset_id,
-      mime_type: snapshot.mime_type,
-      revision,
+      ...publicPreview(revision, snapshot),
       checked_at: Date.now(),
     } satisfies PreviewRecord),
   );
@@ -330,17 +342,7 @@ export async function publicationHost(host: PublicationHost, request: Request): 
       else await assets?.delete(previewRecordKey(record.pageId));
     }
     if (!snapshot) throw unavailable();
-    return reply({
-      revision: state.revision,
-      title: snapshot.title,
-      description: snapshot.description,
-      author: snapshot.author ?? "",
-      asset_id: snapshot.asset_id,
-      mime_type: snapshot.mime_type,
-      width: snapshot.width,
-      height: snapshot.height,
-      published_at: snapshot.published_at,
-    });
+    return reply(publicPreview(state.revision, snapshot));
   }
   const identity = await authenticate(request, host.env);
   if (identity.principal !== record.owner)
@@ -646,12 +648,13 @@ async function projectPreviewPage(
   env: PagesEnv,
   projectId: string,
   background: Background | undefined,
+  timeoutMs: number = 2000,
 ): Promise<string | null> {
   const bucket = env.PAGES_ASSETS as PagesR2Bucket | undefined;
-  if (!bucket) return projectContentPage(env, projectId, 2000);
+  if (!bucket) return projectContentPage(env, projectId, timeoutMs);
   const key = projectPreviewPointerKey(projectId);
   const resolve = async () => {
-    const pageId = await projectContentPage(env, projectId, 2000);
+    const pageId = await projectContentPage(env, projectId, timeoutMs);
     try {
       if (pageId)
         await bucket.put(
@@ -683,9 +686,46 @@ async function projectPreviewPage(
 }
 
 /**
- * A Page's published image, read from R2 alone when its preview record is
- * there. `?v=` only names a cache entry: any value gets the current image.
- * Without a record the Page host is asked once and writes it.
+ * A Page's published preview, read from R2 alone when its preview record is
+ * there. Without a record the Page host is asked once and writes it. Null
+ * means nothing is published. Throws when neither the record nor the host
+ * answers, so a caller never reports a published preview as missing.
+ * `timeoutMs` bounds each host call, not the R2 reads around it.
+ */
+export async function storedPublishedPreview(
+  env: PagesEnv,
+  pageId: string,
+  background?: Background,
+  timeoutMs: number = 2000,
+): Promise<PublishedPreviewPublic | null> {
+  if (!validPageId(pageId)) return null;
+  const bucket = env.PAGES_ASSETS as PagesR2Bucket | undefined;
+  if (!bucket) return readPublishedPreview(env, pageId, timeoutMs);
+  const ask = () => readPublishedPreview(env, pageId, timeoutMs, { fill: true });
+  const stored = await readPreviewRecord(bucket, pageId);
+  const age = stored ? previewRecordAge(stored.checked_at, Date.now()) : "expired";
+  if (!stored || age === "expired") return ask();
+  if (age === "stale") return recheck<PublishedPreviewPublic | null>(background, stored, ask);
+  return stored;
+}
+
+/**
+ * A Project's published preview: its stored pointer, then the content Page's
+ * record. Null and throwing mean what they do for a Page.
+ */
+export async function storedPublishedProjectPreview(
+  env: PagesEnv,
+  projectId: string,
+  background?: Background,
+  timeoutMs: number = 2000,
+): Promise<PublishedPreviewPublic | null> {
+  const pageId = await projectPreviewPage(env, projectId, background, timeoutMs);
+  return pageId ? storedPublishedPreview(env, pageId, background, timeoutMs) : null;
+}
+
+/**
+ * A Page's published image. `?v=` only names a cache entry: any value gets
+ * the current image.
  */
 async function previewImageResponse(
   request: Request,
@@ -695,15 +735,10 @@ async function previewImageResponse(
 ): Promise<Response> {
   const bucket = env.PAGES_ASSETS as PagesR2Bucket | undefined;
   if (!bucket) return new Response(null, { status: 404, headers });
-  const ask = () => readPublishedPreview(env, pageId, 2000, { fill: true });
-  let record: Pick<PreviewRecord, "asset_id" | "mime_type"> | null;
+  let record: PublishedPreviewPublic | null;
   let object: Awaited<ReturnType<PagesR2Bucket["get"]>> = null;
   try {
-    const stored = await readPreviewRecord(bucket, pageId);
-    const age = stored ? previewRecordAge(stored.checked_at, Date.now()) : "expired";
-    if (!stored || age === "expired") record = await ask();
-    else if (age === "stale") record = await recheck<typeof record>(background, stored, ask);
-    else record = stored;
+    record = await storedPublishedPreview(env, pageId, background);
     if (record) object = await bucket.get(imageAssetKey(pageId, record.asset_id));
   } catch {
     // The host or the bucket did not answer. Neither says the image is gone.
