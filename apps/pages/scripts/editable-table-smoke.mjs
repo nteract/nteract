@@ -68,6 +68,27 @@ async function selectCell(page, row, column, collapse = false) {
   // Browser selectionchange is asynchronous; Wordgard must see it before input.
   await page.waitForTimeout(50);
 }
+async function dragCells(from, to, count) {
+  const start = await from.boundingBox();
+  const end = await to.boundingBox();
+  assert.ok(start && end);
+  await a.mouse.move(start.x + 8, start.y + start.height / 2);
+  await a.mouse.down();
+  await a.mouse.move(end.x + 8, end.y + end.height / 2, { steps: 12 });
+  await a.mouse.up();
+  await expect(table(a).locator(".wg-selected-cell")).toHaveCount(count);
+}
+async function commentOnCells(body, count) {
+  await expect(table(a).locator(".wg-selected-cell")).toHaveCount(count);
+  await a.getByRole("button", { name: "Comment on selection", exact: true }).click();
+  await expect(table(a).locator(".comment-draft-passage")).toHaveCount(count);
+  const dialog = a.getByRole("dialog", { name: "Comment on selection", exact: true });
+  await dialog
+    .getByRole("textbox", { name: "Comment on selection", exact: true })
+    .pressSequentially(body);
+  await dialog.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
 async function action(page, name) {
   await showFormatting(page);
   await page.getByRole("button", { name: "Table options", exact: true }).click();
@@ -120,22 +141,8 @@ try {
     "| Task | Owner | Status |\n| --- | --- | --- |\n| Billing | Jo | Ready |\n| Search | Mo | |",
     "Cell discussion",
   );
-  const start = await cell(a, 2, 2).boundingBox();
-  const end = await cell(a, 1, 1).boundingBox();
-  assert.ok(start && end);
-  await a.mouse.move(start.x + 8, start.y + start.height / 2);
-  await a.mouse.down();
-  await a.mouse.move(end.x + 8, end.y + end.height / 2, { steps: 12 });
-  await a.mouse.up();
-  await expect(table(a).locator(".wg-selected-cell")).toHaveCount(4);
-  await a.getByRole("button", { name: "Comment on selection", exact: true }).click();
-  await expect(table(a).locator(".comment-draft-passage")).toHaveCount(4);
-  const dialog = a.getByRole("dialog", { name: "Comment on selection", exact: true });
-  await dialog
-    .getByRole("textbox", { name: "Comment on selection", exact: true })
-    .pressSequentially("Check owners and status");
-  await dialog.getByRole("button", { name: "Comment", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  await dragCells(cell(a, 2, 2), cell(a, 1, 1), 4);
+  await commentOnCells("Check owners and status", 4);
   await expect(table(b).locator(".comment-passage")).toHaveCount(4);
   await expect(cell(b, 2, 2)).toHaveClass(/comment-passage/);
   await expect(cell(b, 2, 0)).not.toHaveClass(/comment-passage/);
@@ -152,12 +159,89 @@ try {
   await b.getByRole("button", { name: "Comments", exact: true }).click();
   await expect(b.locator(".thread-row-chip")).toHaveText("Jo | Ready / Mo | (empty)");
   await b.locator(".thread-row").first().click();
-  await expect
-    .poll(() => b.locator(".thread-passage-text").innerText())
-    .toBe("Jo | Ready\nMo | (empty)");
+  const excerpt = b.locator(".thread-passage .passage-table");
+  await expect(excerpt.locator("tr")).toHaveCount(3);
+  await expect(excerpt.locator('[data-table-header="true"]')).toHaveText([
+    "Task",
+    "Owner",
+    "Status",
+  ]);
+  await expect(excerpt.locator("tr > :first-child")).toHaveText(["Task", "Billing", "Search"]);
+  await expect(excerpt.locator(".copy-passage-active")).toHaveText(["Jo", "Ready", "Mo", ""]);
+  await expect(excerpt.locator("[data-comment-thread], [contenteditable]")).toHaveCount(0);
+  await expect(b.locator(".thread-passage-text")).toHaveCount(0);
   await b.locator(".thread-passage-jump").click();
   await expect(table(b).locator(".comment-passage-active")).toHaveCount(4);
   await b.screenshot({ path: output + "/cell-comment.png" });
+  await b.getByRole("button", { name: "Close comments", exact: true }).click();
+  checkpoint();
+
+  stage = "one far-right cell previews its own row and Jump reveals the column";
+  const middle = Array.from({ length: 17 }, (_, i) => `Q${i + 1}`);
+  const header = ["Task", ...middle, "Owner", "Status"];
+  const line = (values) => "| " + values.join(" | ") + " |";
+  await create(
+    [
+      line(header),
+      line(header.map(() => "---")),
+      ...Array.from({ length: 12 }, (_, i) =>
+        line([`Task ${i + 1}`, ...middle.map(() => "10"), "Mo", "Review"]),
+      ),
+    ].join("\n"),
+    "Launch tracker",
+  );
+  const lastCell = cell(a, 12, 19);
+  await lastCell.scrollIntoViewIfNeeded();
+  // Drag across two cells and shift back to a single whole-cell selection.
+  await dragCells(lastCell, cell(a, 12, 18), 2);
+  await a.keyboard.press("Shift+ArrowRight");
+  await expect(lastCell).toHaveClass(/wg-selected-cell/);
+  await commentOnCells("Is this ready to ship?", 1);
+  const destination = cell(b, 12, 19);
+  await expect(destination).toHaveClass(/comment-passage/);
+  await b.getByRole("button", { name: "Comments", exact: true }).click();
+  await b.locator(".thread-row").first().click();
+  await expect(excerpt.locator("th, td")).toHaveText([
+    "Task",
+    "Owner",
+    "Status",
+    "Task 12",
+    "Mo",
+    "Review",
+  ]);
+  await expect(excerpt.locator(".copy-passage-active")).toHaveText("Review");
+  await expect(excerpt.locator("caption")).toHaveText("3 of 20 columns");
+  await destination.evaluate((td) => {
+    td.closest(".pages-table-scroll").scrollLeft = 0;
+  });
+  await expect(destination).not.toBeInViewport();
+  await b.locator(".thread-passage-jump").click();
+  await expect(destination).toBeInViewport();
+  await b.getByRole("button", { name: "Close comments", exact: true }).click();
+  checkpoint();
+
+  stage = "the highlighted word in a long cell stays visible in a cropped table excerpt";
+  const wide = await create(
+    "| Task | Area | Priority | Owner | Notes |\n| --- | --- | --- | --- | --- |\n" +
+      "| Search | Web | High | Mo | After we finish the index rollout and check the logs, request a **review** of search quality. |",
+    "Search rollout",
+  );
+  const snapshot = await call(a, "read_page", { page_id: wide.page_id });
+  await call(a, "manage_page_comment", {
+    page_id: wide.page_id,
+    revision: snapshot.revision,
+    nonce: crypto.randomUUID(),
+    action: "add",
+    node_id: snapshot.outline.entries[0].node_id,
+    selected_text: "review",
+    body: "Who should do this?",
+  });
+  await expect(table(b).locator(".comment-passage")).toHaveText("review");
+  await b.getByRole("button", { name: "Comments", exact: true }).click();
+  await b.locator(".thread-row").first().click();
+  await expect(excerpt.locator("strong .copy-passage-active")).toBeInViewport({ ratio: 0.9 });
+  await expect(excerpt.locator("caption")).toHaveText("3 of 5 columns");
+  await b.screenshot({ path: output + "/word-comment.png" });
   await b.getByRole("button", { name: "Close comments", exact: true }).click();
   checkpoint();
 
@@ -316,7 +400,13 @@ try {
   await expect(b.locator(".thread-row-chip")).toHaveText("Pages A");
   await b.locator(".thread-row").first().click();
   await expect(b.locator(".thread-view .message")).toContainText("Discuss this cell together.");
-  // The card copies the rendered cell, bold and all, with this passage lit.
+  // A text passage keeps its marks and only the containing row, with headers.
+  await expect(excerpt.locator("tr")).toHaveCount(2);
+  await expect(excerpt.locator('[data-table-header="true"]')).toHaveText([
+    "Name",
+    "Status",
+    "Notes",
+  ]);
   await expect(
     b.locator(".thread-passage .passage-snippet strong .copy-passage-active"),
   ).toHaveText("Pages A");
