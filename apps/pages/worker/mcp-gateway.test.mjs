@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import worker from "./index.ts";
+import { world } from "./projects-fixture.mjs";
+import { Bucket } from "./source-bucket-fixture.mjs";
 import { catalogIndexTimeouts } from "./catalog-index.ts";
 import { TOOL_REQUEST_TIMEOUT_MS } from "./tool-deadline.ts";
 
@@ -10,6 +12,55 @@ const publicOrigin = "https://page10.runtimed.run";
 const pageUrl = `${publicOrigin}/p/${pageId}`;
 // A tool result's url carries the title's slug; a resource uri is the bare link.
 const resultUrl = `${pageUrl}/Public-link`;
+
+test("the tools/list set_source example saves CSV unchanged on the first edit", async (t) => {
+  const w = await world(t);
+  w.env.PAGES_ASSETS = new Bucket();
+  w.env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN = "https://pages.invalid";
+  const response = await worker.fetch(
+    new Request("https://pages.invalid/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${w.token("owner")}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    }),
+    w.env,
+  );
+  assert.equal(response.status, 200);
+  const { result } = await response.json();
+  const edit = result.tools.find((tool) => tool.name === "edit_page");
+  const example = edit.description.match(/^set_source: (\{[^\n]*?\})/m);
+  assert.ok(example);
+  t.diagnostic(example[1]);
+  const op = JSON.parse(example[1]);
+  assert.equal(op.op, "set_source");
+  assert.equal(op.media_type, "text/csv");
+
+  const created = await w.mcp("owner", "create_page", { title: "CSV", nonce: w.key() });
+  assert.equal(created.isError, false);
+  const { page_id, revision } = created.body;
+  const write = (operation) =>
+    w.mcp("owner", "edit_page", { page_id, revision, nonce: w.key(), operations: [operation] });
+  const saved = await write(op);
+  assert.equal(saved.isError, false, JSON.stringify(saved.body));
+  const read = await w.mcp("owner", "read_page", { page_id, source_id: op.source_id });
+  assert.equal(read.isError, false);
+  assert.equal(read.body.source.source_id, op.source_id);
+  assert.equal(read.body.source.text, op.text);
+  assert.equal(read.body.source.media_type, op.media_type);
+
+  for (const bad of [
+    { op: op.op, source_id: "missing", text: op.text },
+    { ...op, source_id: "extra", type: "paragraph", view_type: "module" },
+  ]) {
+    const refused = await write(bad);
+    assert.equal(refused.isError, true);
+    assert.equal(refused.structured.code, "invalid_source");
+  }
+});
 
 test("MCP gateway returns its normal error response when public origin is missing", async (t) => {
   const auth = await createAuthFixture();

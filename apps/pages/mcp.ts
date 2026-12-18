@@ -535,7 +535,7 @@ export const tools: McpToolDescriptor[] = [
     "Atomic Page/Project edits. Pass page_id or project_id, never both. /llms/editing.txt, /llms/views.txt.\n" +
       "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (whole block, never splits; no markdown — use replace_match/replace_nodes).\n" +
       "set_footnote: {op, note_id, markdown} (new notes: [^label] + [^label]: line).\n" +
-      "set_source: {op, source_id, name?, text, media_type} | {..., asset_id} | {..., source_from:{project_id,source_id,revision:source_revision}} from read_page project_sources (keep Page revision r…; no type/attrs/view_type)\n" +
+      'set_source: {"op":"set_source","source_id":"xy","text":"x,y\\n1,2","media_type":"text/csv"}|asset_id|source_from:{project_id,source_id,revision:source_revision} (project_sources, no type/attrs/view_type)\n' +
       "set_view: {op, view_id, title?, view_type, spec|module, data?, imports?, view_revision?} (solo; vega-lite allows data.values) See /llms/figures.txt for Figure + FigureControls.\n" +
       "insert_node: {op, type: 'view'|'dataframe', attrs: {view_id} | {binding: {source_id}}, after_node_id?}",
     {
