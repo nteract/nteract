@@ -24,6 +24,7 @@ export const LAZY_STYLES = Object.freeze({
   "wordgard.css": "before",
   "formatting-toolbar.css": "after",
   "go-to.css": "after",
+  "page-menu.css": "after",
   "page-outline.css": "after",
   "phone-sheet.css": "after",
   "starter-cards.css": "after",

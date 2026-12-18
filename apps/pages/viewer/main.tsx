@@ -6,6 +6,7 @@ import { Notice } from "@/components/ui/notice";
 import { createRoot } from "react-dom/client";
 import {
   ChevronDown,
+  Download,
   FilePlus,
   FolderInput,
   Link,
@@ -1925,11 +1926,14 @@ function App() {
   const shownAccountName = displayAccountName(menuAccount);
   const usage = quotaNotice(quota);
   const openComments = threads.filter((thread) => thread.state === "open").length;
-  // The page menu: Document actions on desktop, the ⋯ menu on phones.
+  const recoveryDownload = recoveryDownloadAction(localRecoveries, downloadDraft);
+  // The page menu: Document actions on desktop, the ⋯ menu on phones. A run
+  // of entries with one `group` is one section of it.
   const pageActions = session
     ? [
         session.canWrite && {
           key: "formatting",
+          group: "view",
           label: toolbarOpen ? "Hide formatting" : "Show formatting",
           icon: Type,
           kbd: "Alt F10",
@@ -1944,17 +1948,7 @@ function App() {
               documentDisclosure.current?.querySelector<HTMLElement>("summary")?.focus();
           },
         },
-        {
-          key: "sources",
-          label: "Sources",
-          icon: Database,
-          run: () => {
-            const trigger = pageActionsTrigger();
-            if (documentDisclosure.current) documentDisclosure.current.open = false;
-            openSources(null, trigger);
-          },
-        },
-        { key: "copy-link", label: "Copy link", icon: Link, run: () => copyLink() },
+        { key: "copy-link", group: "copy", label: "Copy link", icon: Link, run: () => copyLink() },
         !projectOpen &&
           placement?.kind !== "project" &&
           editorModule?.copyMarkdownAction(session, (message) => {
@@ -1963,18 +1957,27 @@ function App() {
             setNotice(message);
           }),
         {
-          key: "save-recovery",
-          label: "Save recovery copy",
-          run: saveRecoveryCopy,
+          key: "sources",
+          group: "page",
+          label: "Sources",
+          icon: Database,
+          run: () => {
+            const trigger = pageActionsTrigger();
+            if (documentDisclosure.current) documentDisclosure.current.open = false;
+            openSources(null, trigger);
+          },
         },
         projectDetails.name === "failed" && {
           key: "retry-project-access",
+          group: "page",
           label: "Retry Project access",
+          icon: RotateCcw,
           run: () => loadProjectDetails(session, projectDetails.projectId),
         },
-        recoveryDownloadAction(localRecoveries, downloadDraft),
+        recoveryDownload && { ...recoveryDownload, group: "page", icon: Download },
         session.canRestore && {
           key: "restore",
+          group: "page",
           label: "Restore from Trash",
           icon: RotateCcw,
           run: restoreCurrent,
@@ -1985,13 +1988,16 @@ function App() {
           !projectOpen &&
           placement?.kind !== "project" && {
             key: "move",
+            group: "page",
             label: "Move to…",
+            detail: placementProject?.title || undefined,
             icon: FolderInput,
             run: startMove,
           },
         addsToProject &&
           placement.kind !== "project" && {
             key: "new-sub-page",
+            group: "page",
             label: "New sub-page",
             icon: FilePlus,
             run: () => createIn({ parent_id: session.pageId }),
@@ -2007,6 +2013,7 @@ function App() {
               !session.authRequired &&
               session.identity?.principal === authentication.current?.identity?.principal) && {
             key: "trash",
+            group: "danger",
             label: "Move to Trash",
             icon: Trash2,
             danger: true,
@@ -2027,6 +2034,7 @@ function App() {
             !!session.identity?.principal &&
             session.identity?.principal === authentication.current?.identity?.principal && {
               key: "delete-project",
+              group: "danger",
               label: "Delete Project…",
               icon: Trash2,
               danger: true,

@@ -13,6 +13,7 @@ import { SharingControls } from "./SharingControls.tsx";
 import { ProjectSharing } from "./ProjectSharing.tsx";
 import { ActivityList, PageActivity, activitySessions, usePageActivity } from "./PageActivity.tsx";
 import { initialPageMenu, pageMenuEffects, transition } from "./page-menu-machine.ts";
+import "./page-menu.css";
 
 export type ActivitySession = import("./PageActivity.tsx").ActivitySession;
 export type ActivityPassage = import("./PageActivity.tsx").ActivityPassage;
@@ -26,7 +27,12 @@ export type SharingControlsSession = import("./SharingControls.tsx").SharingCont
 export type PageControlsSession = ActivitySession & SharingControlsSession;
 export type PageMenuAction = {
   key: string;
+  /** The menu section the entry belongs to. A rule separates two entries in
+   * a row whose groups differ. */
+  group?: string;
   label: string;
+  /** A short fact beside the label, such as where Move to… starts from. */
+  detail?: string;
   icon?: import("react").ComponentType<{
     size?: number;
     "aria-hidden"?: boolean | "true" | "false";
@@ -44,6 +50,7 @@ export function copyMarkdownAction(
   if (!session.access?.canRead || session.accessDenied) return null;
   return {
     key: "copy-markdown",
+    group: "copy",
     label: "Copy as Markdown",
     icon: Copy,
     async run() {
@@ -58,6 +65,21 @@ export function copyMarkdownAction(
       }
     },
   };
+}
+
+/** The menu's entries with a separator wherever the group changes. */
+function menuRows(
+  actions: readonly PageMenuAction[],
+  row: (action: PageMenuAction) => import("react").ReactNode,
+) {
+  return actions.map((action, index) => (
+    <Fragment key={action.key}>
+      {index > 0 && action.group !== actions[index - 1].group && (
+        <div className="menu-separator" role="separator" />
+      )}
+      {row(action)}
+    </Fragment>
+  ));
 }
 
 /** Opens the phone header's surfaces from elsewhere, such as the Go to sheet. */
@@ -237,10 +259,11 @@ function Controls({
         <MoreHorizontal size={20} aria-hidden="true" />
       </summary>
       <div className="menu-popover">
-        {actions.map(({ key, label, icon: Icon, kbd, danger, attributes, run }) => (
-          <button key={key} className={danger ? "danger" : undefined} {...attributes} onClick={run}>
+        {menuRows(actions, ({ label, detail, icon: Icon, kbd, danger, attributes, run }) => (
+          <button className={danger ? "danger" : undefined} {...attributes} onClick={run}>
             {Icon && <Icon size={16} aria-hidden="true" />}
             {label}
+            {detail && <span className="menu-detail">{detail}</span>}
             {kbd && <kbd>{kbd}</kbd>}
           </button>
         ))}
@@ -411,11 +434,11 @@ function PageMenu({
               </span>
             </button>
           )}
-          {actions.map((action) => {
+          {actions.length > 0 && <div className="menu-separator" role="separator" />}
+          {menuRows(actions, (action) => {
             const Icon = action.icon;
             return (
               <button
-                key={action.key}
                 type="button"
                 role="menuitem"
                 tabIndex={-1}
@@ -424,6 +447,7 @@ function PageMenu({
               >
                 {Icon && <Icon size={18} aria-hidden="true" />}
                 <span>{action.label}</span>
+                {action.detail && <span className="menu-detail">{action.detail}</span>}
               </button>
             );
           })}

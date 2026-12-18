@@ -1,0 +1,18 @@
+/* The page menu's sections (PageControls.tsx): Document actions on a wide
+   window and the ⋯ menu on a phone. A rule separates two sections, and a
+   row's detail sits at its end. */
+.menu-separator {
+  height: 1px;
+  margin: 0.3rem 0.25rem;
+  background: var(--border);
+}
+.menu-detail {
+  margin-left: auto;
+  padding-left: 1rem;
+  overflow: hidden;
+  max-width: 12rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
