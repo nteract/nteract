@@ -822,6 +822,41 @@ test("the table excerpt keeps row labels, highlighted empty cells and live heade
   assert.deepEqual(values("th, td"), ["Project", "Owner", "Status", "Search", "Lee", ""]);
 });
 
+for (const [column, width, height, caption, visible] of [
+  [16, 4, 1, "2 of 4 selected columns", 2],
+  [16, 4, 6, "4 of 6 selected rows · 2 of 4 selected columns", 8],
+  [0, 4, 1, "3 of 4 selected columns", 3],
+  [0, 3, 1, "3 of 20 columns", 3],
+  [19, 1, 1, "3 of 20 columns", 1],
+]) {
+  test(`table excerpt counts visible selected columns for a ${height}×${width} selection at column ${column + 1}`, async (t) => {
+    const page = document.body.appendChild(document.createElement("div"));
+    t.after(() => page.remove());
+    page.className = "document";
+    page.innerHTML = '<section class="page-block"><table></table></section>';
+    const source = page.querySelector("table");
+    for (let r = 0; r <= height; r++) {
+      const row = source.insertRow();
+      for (let c = 0; c < 20; c++) {
+        const cell = row.insertCell();
+        cell.textContent = String(c + 1);
+        if (r > 0 && c >= column && c < column + width) {
+          cell.className = "comment-passage";
+          cell.dataset.commentThread = "first";
+        }
+      }
+    }
+    const item = thread("first");
+    item.target = { kind: "selection", cells: true, anchor: { blockId: "block" } };
+    item.selectionContext.table = { row: 1, column, row_count: height, column_count: width };
+    const f = await fixture(t, { threads: [item] });
+    await f.open("first");
+    const table = f.view().querySelector(".passage-table");
+    assert.equal(table.querySelectorAll(".copy-passage-active").length, visible);
+    assert.equal(table.caption.textContent, caption);
+  });
+}
+
 test("a wide table excerpt keeps the selected word and its header in view", async (t) => {
   const page = document.body.appendChild(document.createElement("div"));
   page.className = "document";

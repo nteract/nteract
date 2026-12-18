@@ -146,11 +146,9 @@ function tableSnippet(cell: HTMLTableCellElement, thread: ExcerptThread) {
   const first = rect?.row ?? row.rowIndex;
   const left = rect?.column ?? cell.cellIndex;
   const count = rect?.row_count ?? 1;
-  const width = Math.max(
-    source.rows[0].cells.length,
-    row.cells.length,
-    left + (rect?.column_count ?? 1),
-  );
+  const selectedColumns = rect?.column_count ?? 1;
+  const end = left + selectedColumns;
+  const width = Math.max(source.rows[0].cells.length, row.cells.length, end);
   const start = Math.max(1, Math.min(left, width - 2));
   const columns = [0, start, start + 1].filter((index) => index < width);
   const table = document.createElement("table");
@@ -177,7 +175,11 @@ function tableSnippet(cell: HTMLTableCellElement, thread: ExcerptThread) {
   }
   const details = [];
   if (count > 4) details.push(`4 of ${count} selected rows`);
-  if (width > columns.length) details.push(`${columns.length} of ${width} columns`);
+  // The first column only counts when the selection includes the row label.
+  const visibleSelected = columns.filter((index) => left <= index && index < end).length;
+  if (visibleSelected < selectedColumns)
+    details.push(`${visibleSelected} of ${selectedColumns} selected columns`);
+  else if (width > columns.length) details.push(`${columns.length} of ${width} columns`);
   if (details.length) table.createCaption().textContent = details.join(" · ");
   return prepareCopy(table, thread.id);
 }
