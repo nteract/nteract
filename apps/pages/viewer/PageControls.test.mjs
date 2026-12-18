@@ -114,8 +114,6 @@ async function fixture(t, { phone, agents = 1, icon = null, avatar = null } = {}
       key: "move",
       group: "page",
       label: "Move to…",
-      detail: "Search beta",
-      detailLabel: "in Search beta",
       run: () => ran.push("move"),
     },
     {
@@ -263,7 +261,7 @@ test("⋯ lists Share, Activity and the page actions, and focus moves into the m
       "Activity, 1 active session",
       "Copy link",
       "Copy as Markdown",
-      "Move to…, in Search beta",
+      "Move to…",
       "Move to Trash",
     ],
   );
@@ -292,7 +290,7 @@ test("a rule separates the page menu's sections in both layouts", async (t) => {
     "Copy link",
     "Copy as Markdown",
     "—",
-    "Move to…Search beta",
+    "Move to…",
     "—",
     "Move to Trash",
   ]);
@@ -301,22 +299,10 @@ test("a rule separates the page menu's sections in both layouts", async (t) => {
     "Copy link",
     "Copy as Markdown",
     "—",
-    "Move to…Search beta",
+    "Move to…",
     "—",
     "Move to Trash",
   ]);
-  assert.equal(
-    desktop.container.querySelector(".menu-popover .menu-detail").textContent,
-    "Search beta",
-  );
-  // The name keeps the label and the detail apart, in both layouts.
-  for (const row of [
-    desktop.container.querySelector(".menu-popover .menu-detail").parentElement,
-    phone.menu().querySelector(".menu-detail").parentElement,
-  ])
-    assert.equal(row.getAttribute("aria-label"), "Move to…, in Search beta");
-  // A row without a detail is named by its text.
-  assert.equal(desktop.byName("Copy link").hasAttribute("aria-label"), false);
 });
 
 test("choosing Share opens the sharing panel; Escape closes it and returns to ⋯", async (t) => {
@@ -404,7 +390,7 @@ test("without activity, ⋯ has no dot and the menu has no Activity entry", asyn
   await f.open();
   assert.deepEqual(
     [...f.menu().querySelectorAll('[role="menuitem"]')].map((element) => element.textContent),
-    ["Share", "Copy link", "Copy as Markdown", "Move to…Search beta", "Move to Trash"],
+    ["Share", "Copy link", "Copy as Markdown", "Move to…", "Move to Trash"],
   );
 });
 
