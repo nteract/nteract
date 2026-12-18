@@ -46,27 +46,30 @@ async function picker(t, props) {
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   const calls = [];
-  await act(() =>
-    root.render(
-      createElement(PagePicker, {
-        open: true,
-        pages: [{ page_id: PAGE, title: "Design Doc" }],
-        currentId: PAGE,
-        onClose: () => calls.push("close"),
-        onOpen: () => {},
-        onCreate: () => calls.push("create"),
-        onTrash: () => calls.push("trash"),
-        onOpenIndex: (kind) => calls.push(kind),
-        ...props,
-      }),
-    ),
-  );
+  const rerender = (changes = {}) =>
+    act(() =>
+      root.render(
+        createElement(PagePicker, {
+          open: true,
+          pages: [{ page_id: PAGE, title: "Design Doc" }],
+          currentId: PAGE,
+          onClose: () => calls.push("close"),
+          onOpen: () => {},
+          onCreate: () => calls.push("create"),
+          onTrash: () => calls.push("trash"),
+          onOpenIndex: (kind) => calls.push(kind),
+          ...props,
+          ...changes,
+        }),
+      ),
+    );
+  await rerender();
   t.after(async () => {
     await act(() => root.unmount());
     container.remove();
     header.remove();
   });
-  return { dialog: container.querySelector("dialog"), calls };
+  return { dialog: container.querySelector("dialog"), calls, rerender };
 }
 const names = (root) =>
   [...root.querySelectorAll("a, button")].map(
@@ -102,13 +105,78 @@ test("Go to's footer offers New Page in the Project and in Your items", async (t
   );
 });
 
-test("the Pages switcher and the phone's sheet keep New Page over the list, with no footer", async (t) => {
-  for (const props of [{}, { goTo: true, phone: true }]) {
-    const { dialog } = await picker(t, props);
-    assert.equal(dialog.querySelector(".picker-footer"), null);
-    assert.equal(dialog.style.getPropertyValue("--go-to-field-left"), "");
-    const create = dialog.querySelector(".picker-create");
-    const list = dialog.querySelector(".picker-list");
-    assert.ok(create.compareDocumentPosition(list) & 4, "New Page precedes the list");
-  }
+test("the Pages switcher keeps New Page over the list, with no footer", async (t) => {
+  const { dialog } = await picker(t, {});
+  assert.equal(dialog.querySelector(".picker-footer"), null);
+  assert.equal(dialog.style.getPropertyValue("--go-to-field-left"), "");
+  assert.equal(dialog.querySelector(".picker-heading h2").textContent, "Pages");
+  const create = dialog.querySelector(".picker-create");
+  const list = dialog.querySelector(".picker-list");
+  assert.ok(create.compareDocumentPosition(list) & 4, "New Page precedes the list");
+});
+
+test("the phone's sheet starts with its field and ends in the footer", async (t) => {
+  const { dialog, calls } = await picker(t, { goTo: true, phone: true });
+  assert.equal(dialog.className, "page-picker page-picker-sheet");
+  assert.equal(dialog.style.getPropertyValue("--go-to-field-left"), "");
+  // The title names the dialog and takes no row.
+  const title = dialog.querySelector("#page-picker-title");
+  assert.equal(title.textContent, "Go to");
+  assert.equal(title.className, "sr-only");
+  assert.equal(dialog.querySelector(".picker-heading"), null);
+  const row = dialog.querySelector(".picker-field-row");
+  assert.equal(title.nextElementSibling, row);
+  assert.deepEqual(
+    [...row.children].map((element) => element.getAttribute("aria-label") ?? element.className),
+    ["Close Go to", "picker-search"],
+  );
+  const footer = dialog.querySelector(".picker-footer");
+  assert.deepEqual(names(footer), ["New Page", "All Pages", "All Projects", "Trash"]);
+  assert.equal(dialog.querySelector(".picker-content").lastElementChild, footer);
+  await act(() => row.querySelector("button").click());
+  assert.deepEqual(calls, ["close"]);
+});
+
+test("More swaps the sheet for the page actions, and Back returns", async (t) => {
+  const more = {
+    title: "Design Doc",
+    render: () => createElement("div", { className: "go-to-more" }, "actions"),
+  };
+  const children = (_query, showMore) =>
+    createElement("button", { className: "go-to-more-button", onClick: showMore }, "More");
+  const { dialog, rerender } = await picker(t, { goTo: true, phone: true, more, children });
+  assert.equal(dialog.querySelector(".go-to-more"), null);
+  await act(() => dialog.querySelector(".go-to-more-button").click());
+  // The page actions replace the field, the lists and the footer.
+  assert.equal(dialog.querySelector(".go-to-more").textContent, "actions");
+  for (const gone of [".picker-field-row", ".picker-list", ".picker-footer"])
+    assert.equal(dialog.querySelector(gone), null, gone);
+  const heading = dialog.querySelector(".picker-more-heading");
+  assert.deepEqual(names(heading), ["Back to Go to", "Close Go to"]);
+  assert.equal(heading.querySelector("h3").textContent, "Design Doc");
+  const back = heading.querySelector(".picker-more-back");
+  assert.equal(document.activeElement, back, "focus moves to Back");
+  await act(() => back.click());
+  assert.equal(dialog.querySelector(".go-to-more"), null);
+  assert.equal(
+    document.activeElement,
+    dialog.querySelector(".go-to-more-button"),
+    "focus returns to More",
+  );
+  // Closed on the page actions, the sheet opens on its list again.
+  await act(() => dialog.querySelector(".go-to-more-button").click());
+  await rerender({ open: false });
+  await rerender({ open: true });
+  assert.equal(dialog.querySelector(".go-to-more"), null);
+  assert.ok(dialog.querySelector(".picker-field-row"));
+});
+
+test("a wide window has no More view", async (t) => {
+  const more = { title: "Design Doc", render: () => createElement("div", { className: "x" }) };
+  const children = (_query, showMore) =>
+    createElement("button", { className: "go-to-more-button", onClick: showMore }, "More");
+  const { dialog } = await picker(t, { goTo: true, more, children });
+  await act(() => dialog.querySelector(".go-to-more-button").click());
+  assert.equal(dialog.querySelector(".x"), null);
+  assert.ok(dialog.querySelector(".picker-search"));
 });

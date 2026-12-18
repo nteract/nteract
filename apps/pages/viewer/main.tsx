@@ -2333,7 +2333,7 @@ function App() {
                 page &&
                 hasDocument(session) &&
                 editorModule &&
-                ((query: string) => (
+                ((query: string, showMore: () => void) => (
                   <editorModule.GoToPage
                     query={query}
                     session={session}
@@ -2350,9 +2350,23 @@ function App() {
                     onNavigate={() => dispatchFollow({ type: "userScrolled" })}
                     onComments={() => commentsOpen || toggleComments()}
                     onShare={() => pageCommands.current?.share()}
-                    onMore={phoneHeader ? () => pageCommands.current?.menu() : undefined}
+                    onMore={phoneHeader ? showMore : undefined}
                   />
                 )),
+              more:
+                pickerOpen && phoneHeader && page && hasDocument(session) && editorModule
+                  ? {
+                      title: page.title || "Untitled",
+                      render: () => (
+                        <editorModule.PageActionsList
+                          session={session}
+                          actions={pageActions}
+                          onClose={() => picker.close()}
+                          onActivity={(count) => pageCommands.current?.activity(count)}
+                        />
+                      ),
+                    }
+                  : null,
             }}
             dialog={containerDialog}
             returnFocus={pageMenuButton}

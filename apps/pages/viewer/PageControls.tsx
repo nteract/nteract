@@ -83,7 +83,76 @@ function menuRows(
 }
 
 /** Opens the phone header's surfaces from elsewhere, such as the Go to sheet. */
-export type PageCommands = { share: () => void; menu: () => void };
+export type PageCommands = {
+  share: () => void;
+  menu: () => void;
+  /** Opens the activity panel, given how many sessions are here. */
+  activity: (count: number) => void;
+};
+
+const SECTION_LABELS: Record<string, string> = { copy: "Copy and export", page: "Page" };
+
+/**
+ * The page actions as a list in the phone Go to sheet, in place of its
+ * search: who is here, then `actions` in their sections. Choosing a row
+ * closes the sheet first, so what the action opens takes focus after the
+ * sheet has returned it.
+ */
+export function PageActionsList({
+  session,
+  actions,
+  onClose,
+  onActivity,
+}: {
+  session: ActivitySession;
+  actions: readonly PageMenuAction[];
+  onClose: () => void;
+  onActivity: (count: number) => void;
+}) {
+  const { count } = usePageActivity(session, false);
+  const left = useRef(false);
+  const leaveFor = (run: () => void) => () => {
+    if (left.current) return;
+    left.current = true;
+    onClose();
+    requestAnimationFrame(run);
+  };
+  return (
+    <div className="go-to-more">
+      {count > 0 && (
+        <button type="button" className="picker-page" onClick={leaveFor(() => onActivity(count))}>
+          <UsersRound size={18} aria-hidden="true" />
+          <span>Here now</span>
+          <span className="menu-detail">{`${count} ${count === 1 ? "session" : "sessions"}`}</span>
+        </button>
+      )}
+      {actions.map((action, index) => {
+        const Icon = action.icon;
+        const starts = index === 0 || action.group !== actions[index - 1].group;
+        const heading = starts && action.group ? SECTION_LABELS[action.group] : undefined;
+        return (
+          <Fragment key={action.key}>
+            {starts &&
+              (heading ? (
+                <h3 className="picker-section">{heading}</h3>
+              ) : (
+                (index > 0 || count > 0) && <div className="menu-separator" role="separator" />
+              ))}
+            <button
+              type="button"
+              className={action.danger ? "picker-page danger" : "picker-page"}
+              onClick={leaveFor(action.run)}
+            >
+              {Icon && <Icon size={18} aria-hidden="true" />}
+              <span>{action.label}</span>
+              {action.detail && <span className="menu-detail">{action.detail}</span>}
+            </button>
+          </Fragment>
+        );
+      })}
+    </div>
+  );
+}
 
 export type PageControlsProps = {
   phone: boolean;
@@ -196,6 +265,12 @@ function Controls({
     share: () => dispatch({ type: "share", open: true }),
     menu: () => {
       if (current.current.view !== "menu") dispatch({ type: "toggle" });
+    },
+    // The activity panel opens from the ⋯ menu's Activity entry.
+    activity: (count) => {
+      if (count <= 0) return;
+      if (current.current.view !== "menu") dispatch({ type: "toggle" });
+      dispatch({ type: "choose", item: "activity", activity: count });
     },
   }));
   const projectTool = tool as ProjectSharingTool;
