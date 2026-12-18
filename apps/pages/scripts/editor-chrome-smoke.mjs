@@ -642,7 +642,8 @@ try {
   );
   await openPage(a, goToId, "Opening text.");
   const field = a.getByRole("button", { name: /^Go to, Go to fixture/ });
-  await expect(field).toHaveText("Go to");
+  // At rest the field names the Page.
+  await expect(field).toHaveText(/^Go to fixture \d+$/);
   // The field sits in the middle of the header, clear of the brand and the
   // Page's controls.
   const placed = await a.evaluate(() => {
@@ -676,11 +677,23 @@ try {
   await a.setViewportSize({ width: 1280, height: 900 });
   await field.click();
   const goTo = a.getByRole("dialog", { name: "Go to", exact: true });
-  // The panel opens under the header.
-  assert.ok((await goTo.boundingBox()).y >= 64, "Go to opens under the header");
-  await expect(
-    goTo.getByRole("textbox", { name: "Search this Page and your Pages" }),
-  ).toBeFocused();
+  // Go to opens in place: its field covers the header's, the panel hangs
+  // under the header, and it has no title row or close button.
+  const typed = goTo.getByRole("textbox", { name: "Search this Page and your Pages" });
+  await expect(typed).toBeFocused();
+  const inPlace = await a.evaluate(() => {
+    const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const header = box(".app-header .document-switcher");
+    const over = box("dialog.page-picker[open] .picker-search");
+    return {
+      field: ["left", "top", "width", "height"].every((side) => header[side] === over[side]),
+      panel: box("dialog.page-picker[open] .picker-content").top,
+      footer: box("dialog.page-picker[open] .picker-footer").bottom <= innerHeight,
+    };
+  });
+  assert.ok(inPlace.field && inPlace.panel >= 64 && inPlace.footer, JSON.stringify(inPlace));
+  await expect(goTo.getByRole("heading", { name: "Go to" })).toBeHidden();
+  await expect(goTo.getByRole("button", { name: "Close Go to" })).toBeHidden();
   // This Page's part: Comments and Share, then its headings. ⋯ stays in the header.
   assert.deepEqual(
     await goTo

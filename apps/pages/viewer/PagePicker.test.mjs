@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { JSDOM } from "jsdom";
+
+const dom = new JSDOM("<!doctype html><body></body>", {
+  url: "http://localhost/p/page-a",
+  pretendToBeVisual: true,
+});
+const proto = dom.window.HTMLDialogElement.prototype;
+proto.showModal ??= function () {
+  this.setAttribute("open", "");
+};
+proto.close ??= function () {
+  this.removeAttribute("open");
+};
+const saved = new Map();
+for (const [key, value] of Object.entries({
+  window: dom.window,
+  document: dom.window.document,
+  navigator: dom.window.navigator,
+  HTMLElement: dom.window.HTMLElement,
+  location: dom.window.location,
+  IS_REACT_ACT_ENVIRONMENT: true,
+})) {
+  saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+}
+after(() => {
+  dom.window.close();
+  for (const [key, descriptor] of saved)
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else delete globalThis[key];
+});
+const { PagePicker } = await import("./PagePicker.tsx");
+const { createElement, act } = await import("react");
+const { createRoot } = await import("react-dom/client");
+
+const PAGE = "32a5706d-9a23-40b3-846e-c63798eac825";
+
+async function picker(t, props) {
+  const header = document.body.appendChild(document.createElement("header"));
+  header.className = "app-header";
+  const field = header.appendChild(document.createElement("button"));
+  field.className = "document-switcher";
+  field.getBoundingClientRect = () => ({ left: 440, top: 14, width: 400, height: 36 });
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const calls = [];
+  await act(() =>
+    root.render(
+      createElement(PagePicker, {
+        open: true,
+        pages: [{ page_id: PAGE, title: "Design Doc" }],
+        currentId: PAGE,
+        onClose: () => calls.push("close"),
+        onOpen: () => {},
+        onCreate: () => calls.push("create"),
+        onTrash: () => calls.push("trash"),
+        onOpenIndex: (kind) => calls.push(kind),
+        ...props,
+      }),
+    ),
+  );
+  t.after(async () => {
+    await act(() => root.unmount());
+    container.remove();
+    header.remove();
+  });
+  return { dialog: container.querySelector("dialog"), calls };
+}
+const names = (root) =>
+  [...root.querySelectorAll("a, button")].map(
+    (element) => element.getAttribute("aria-label") ?? element.textContent.trim(),
+  );
+
+test("Go to on a wide window covers the header's field and ends in a footer", async (t) => {
+  const { dialog, calls } = await picker(t, { goTo: true });
+  assert.equal(dialog.className, "page-picker page-picker-go-to");
+  assert.deepEqual(
+    ["left", "top", "width", "height"].map((side) =>
+      dialog.style.getPropertyValue(`--go-to-field-${side}`),
+    ),
+    ["440px", "14px", "400px", "36px"],
+  );
+  assert.equal(dialog.querySelector("input").placeholder, "Go to or search");
+  const footer = dialog.querySelector(".picker-footer");
+  assert.deepEqual(names(footer), ["New Page", "All Pages", "All Projects", "Trash"]);
+  assert.equal(dialog.querySelector(".picker-content").lastElementChild, footer);
+  await act(() => footer.querySelector(".picker-trash").click());
+  assert.deepEqual(calls, ["close", "trash"]);
+});
+
+test("Go to's footer offers New Page in the Project and in Your items", async (t) => {
+  const { dialog } = await picker(t, {
+    goTo: true,
+    createProject: { project_id: "prj_a", title: "Search beta" },
+    onCreateInProject: () => {},
+  });
+  assert.deepEqual(
+    names(dialog.querySelector('.picker-footer [role="group"][aria-label="New Page"]')),
+    ["New Page In Search beta", "New Page In Your items"],
+  );
+});
+
+test("the Pages switcher and the phone's sheet keep New Page over the list, with no footer", async (t) => {
+  for (const props of [{}, { goTo: true, phone: true }]) {
+    const { dialog } = await picker(t, props);
+    assert.equal(dialog.querySelector(".picker-footer"), null);
+    assert.equal(dialog.style.getPropertyValue("--go-to-field-left"), "");
+    const create = dialog.querySelector(".picker-create");
+    const list = dialog.querySelector(".picker-list");
+    assert.ok(create.compareDocumentPosition(list) & 4, "New Page precedes the list");
+  }
+});

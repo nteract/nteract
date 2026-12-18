@@ -388,7 +388,8 @@ try {
     "href",
     "/projects",
   );
-  await switcher.getByRole("button", { name: "Close Go to" }).click();
+  await owner.keyboard.press("Escape");
+  await expect(switcher).toBeHidden();
   complete("Breadcrumbs led back to the Project, and the switcher lists it");
 
   await owner
@@ -895,7 +896,9 @@ try {
   await expect(phone.getByRole("navigation", { name: "Sub-pages", exact: true })).toHaveCount(0);
   await phone.getByRole("button", { name: /^Go to, / }).tap();
   await expect(phone.getByRole("dialog", { name: "Go to" })).not.toContainText("Sub-pages");
-  await phone.getByRole("button", { name: "Close Go to" }).tap();
+  // Wider than the phone sheet, so Go to opens in place and has no close button.
+  await phone.keyboard.press("Escape");
+  await expect(phone.getByRole("dialog", { name: "Go to" })).toBeHidden();
   await fitsScreen("a new sub-page at 640px");
   complete(
     "At 640px the Project shows its chip, Pages and New Page; Document actions adds a sub-page",
@@ -985,7 +988,8 @@ try {
   await expect(alicePicker.getByRole("button", { name: "New Page", exact: true })).toBeVisible();
   await expect(alicePicker.getByRole("group", { name: "New Page" })).toHaveCount(0);
   await alice.screenshot({ path: `${output}/shared-editor-no-create.png` });
-  await alicePicker.getByRole("button", { name: "Close Go to" }).click();
+  await alice.keyboard.press("Escape");
+  await expect(alicePicker).toBeHidden();
   // The Pages library as alice, who owns Pages in and out of a Project and has
   // two of the owner's Pages shared with her: tabs, the Project filter, sort,
   // groups, the address through reload and Back, and the list on a phone.
