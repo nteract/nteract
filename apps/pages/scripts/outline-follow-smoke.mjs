@@ -328,6 +328,33 @@ try {
     "clickable header avatars and TOC presence pips appear for peer and Claude/Kilo/Gemini agents",
   );
 
+  // Go to beside the outline does not repeat it. Where the outline has no
+  // room, Go to shows it: the reader's section and who is under each heading.
+  const goToField = owner.page.getByRole("button", { name: /^Go to, / });
+  const goTo = owner.page.getByRole("dialog", { name: "Go to" });
+  const goToOutline = goTo.getByRole("group", { name: "Outline" });
+  await goToField.click();
+  await expect(goTo.getByRole("combobox")).toBeFocused();
+  await expect(goToOutline).toHaveCount(0);
+  await owner.page.keyboard.press("Escape");
+  await expect(goTo).toHaveCount(0);
+  const wide = owner.page.viewportSize();
+  await owner.page.setViewportSize({ width: 1200, height: wide.height });
+  await expect(outline).toBeHidden();
+  await goToField.click();
+  await expect(goToOutline.getByRole("option")).toHaveCount(4);
+  await expect(goToOutline.locator('[aria-current="location"]')).toHaveCount(1);
+  await expect(goToOutline.locator(".page-outline-pip").first()).toBeVisible({ timeout: 15000 });
+  await expect(goToOutline.getByRole("button")).toHaveCount(0);
+  await shot(owner.page, "go-to-outline-1200");
+  await owner.page.keyboard.press("Escape");
+  await expect(goTo).toHaveCount(0);
+  await owner.page.setViewportSize(wide);
+  await expect(outline).toBeVisible();
+  checkpoint(
+    "Go to shows the outline, the reader's section and presence only where the Page does not",
+  );
+
   // 4. Click peer's avatar to activate Follow Mode (highlighted avatar ring,
   // no floating banner), then move peer to a distant heading inside the SAME
   // block and verify Follow Mode scrolls to follow them.

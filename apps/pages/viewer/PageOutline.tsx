@@ -46,14 +46,21 @@ export function outlineItemElement(
   return headingElement(root, { blockId: item.blockId, index: item.ordinal }) as HTMLElement | null;
 }
 
-function OutlinePresencePips({
+/**
+ * Who is under a heading. Each pip is a follow button, or with `still` a
+ * picture only: inside a row that is itself the control (Go to's outline),
+ * where the row's name says who is there.
+ */
+export function OutlinePresencePips({
   peers,
   followingKey,
   onToggleFollow,
+  still = false,
 }: {
   peers: readonly PresenceParticipant[];
   followingKey?: string | null;
   onToggleFollow?: (participant: PresenceParticipant) => void;
+  still?: boolean;
 }) {
   const [failedAvatars, setFailedAvatars] = useState<ReadonlySet<string>>(() => new Set());
   if (peers.length === 0) return null;
@@ -78,31 +85,24 @@ function OutlinePresencePips({
         ) : (
           p.initials.slice(0, 2)
         );
-        return (
-          <button
-            key={p.key}
-            type="button"
-            className={[
-              "page-outline-pip",
-              isAgent ? "is-agent" : "",
-              avatar ? "is-agent-avatar" : "",
-              mark ? "has-mark" : "",
-              mark && markHasTile(mark) ? "has-own-tile" : "",
-              isFollowing ? "is-following" : "",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            style={
-              {
-                "--peer-color": p.color.background,
-                "--peer-fg": p.color.foreground,
-              } as import("react").CSSProperties
-            }
-            title={`${p.name} (${p.status}) — ${isFollowing ? "click to stop following" : "click to follow"}`}
-            aria-label={`${isFollowing ? "Stop following" : "Follow"} ${p.name}`}
-            aria-pressed={isFollowing}
-            onClick={() => onToggleFollow?.(p)}
-          >
+        const pip = {
+          className: [
+            "page-outline-pip",
+            isAgent ? "is-agent" : "",
+            avatar ? "is-agent-avatar" : "",
+            mark ? "has-mark" : "",
+            mark && markHasTile(mark) ? "has-own-tile" : "",
+            isFollowing ? "is-following" : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+          style: {
+            "--peer-color": p.color.background,
+            "--peer-fg": p.color.foreground,
+          } as import("react").CSSProperties,
+        };
+        const picture = (
+          <>
             {avatar ? (
               <ProfilePicture
                 imageUrl={avatar}
@@ -124,12 +124,98 @@ function OutlinePresencePips({
             ) : (
               p.initials.slice(0, 2)
             )}
+          </>
+        );
+        return still ? (
+          <span key={p.key} {...pip} title={`${p.name} (${p.status})`} aria-hidden="true">
+            {picture}
+          </span>
+        ) : (
+          <button
+            key={p.key}
+            type="button"
+            {...pip}
+            title={`${p.name} (${p.status}) — ${isFollowing ? "click to stop following" : "click to follow"}`}
+            aria-label={`${isFollowing ? "Stop following" : "Follow"} ${p.name}`}
+            aria-pressed={isFollowing}
+            onClick={() => onToggleFollow?.(p)}
+          >
+            {picture}
           </button>
         );
       })}
     </span>
   );
 }
+
+export type OutlineTarget = { id: string; anchor: string; el: HTMLElement };
+
+/** The headings as they are drawn in the article, in order. */
+export function outlineTargets(
+  root: ParentNode | null | undefined,
+  items: readonly PageOutlineItem[],
+): OutlineTarget[] {
+  const targets: OutlineTarget[] = [];
+  if (!root) return targets;
+  for (const item of items) {
+    const el = outlineItemElement(root, item);
+    if (el) targets.push({ id: item.id, anchor: item.anchor, el });
+  }
+  return targets;
+}
+
+/** The heading the editor's caret is under, or null with no caret in the article. */
+export function outlineCaretItem(
+  root: Node | null | undefined,
+  targets: readonly OutlineTarget[],
+): string | null {
+  const anchor = window.getSelection()?.anchorNode;
+  if (!root || !anchor || !root.contains(anchor)) return null;
+  let current: string | null = null;
+  for (const entry of targets) {
+    if (entry.el === anchor || entry.el.contains(anchor)) return entry.id;
+    if (entry.el.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING)
+      current = entry.id;
+    else break;
+  }
+  return current;
+}
+
+/** The heading the reader has scrolled to: the last one at or above the fold line. */
+export function outlineScrollItem(targets: readonly OutlineTarget[]): string | null {
+  let current: string | null = targets[0]?.id ?? null;
+  for (const entry of targets) if (entry.el.getBoundingClientRect().top <= 136) current = entry.id;
+  return current;
+}
+
+/** Each heading's participants: who has a caret or passage under it. */
+export function outlinePresence(
+  items: readonly PageOutlineItem[],
+  blockOrder: readonly string[],
+  participants: readonly PresenceParticipant[],
+): Map<string, PresenceParticipant[]> {
+  const map = new Map<string, PresenceParticipant[]>();
+  for (const participant of participants) {
+    const targetId = outlineItemForBlock(items, blockOrder, participant.blockId, {
+      caretOffset: participant.caretOffset,
+    });
+    if (!targetId) continue;
+    let list = map.get(targetId);
+    if (!list) {
+      list = [];
+      map.set(targetId, list);
+    }
+    list.push(participant);
+  }
+  return map;
+}
+
+/**
+ * Whether the Page's own outline is on screen. It is mounted at every size
+ * and drawn only where there is room beside the Page (page-outline.css).
+ */
+export const pageOutlineShown = () =>
+  !!document.querySelector(".page-outline-panel")?.getClientRects().length;
 
 // ResizeObserver fires on attachment and when the list changes size,
 // including when a hidden outline reopens. Manual scrolling doesn't trigger it.
@@ -183,40 +269,19 @@ export function PageOutline({
   }, [session.doc, docTick]);
 
   // Project live participants onto headings using blockId + caretOffset.
-  const presenceByItem = useMemo(() => {
-    const map = new Map<string, PresenceParticipant[]>();
-    for (const participant of participants) {
-      const targetId = outlineItemForBlock(items, blockOrder, participant.blockId, {
-        caretOffset: participant.caretOffset,
-      });
-      if (!targetId) continue;
-      let list = map.get(targetId);
-      if (!list) {
-        list = [];
-        map.set(targetId, list);
-      }
-      list.push(participant);
-    }
-    return map;
-  }, [participants, items, blockOrder]);
+  const presenceByItem = useMemo(
+    () => outlinePresence(items, blockOrder, participants),
+    [participants, items, blockOrder],
+  );
 
   // Scroll spy + local caret tracking (RxJS): resolve heading elements once per
   // doc tick, track the active heading from the local editor caret when editing
   // inside the article, and fall back to scroll position while reading.
   useEffect(() => {
     if (items.length === 0) return;
-    let targets: Array<{ id: string; anchor: string; el: HTMLElement }> = [];
+    let targets: OutlineTarget[] = [];
     const resolveTargets = () => {
-      const root = article.current;
-      if (!root) {
-        targets = [];
-        return;
-      }
-      targets = [];
-      for (const item of items) {
-        const el = outlineItemElement(root, item);
-        if (el) targets.push({ id: item.id, anchor: item.anchor, el });
-      }
+      targets = outlineTargets(article.current, items);
     };
     const ensureTargets = () => {
       if (targets.length === 0 || targets.some((entry) => !entry.el.isConnected)) {
@@ -226,34 +291,14 @@ export function PageOutline({
     };
     const headingForCaret = (): string | null => {
       const root = article.current;
-      const sel = window.getSelection();
-      const anchor = sel?.anchorNode;
+      const anchor = window.getSelection()?.anchorNode;
       if (!root || !anchor || !root.contains(anchor)) return null;
       if (!ensureTargets()) return null;
-      let current: string | null = null;
-      for (const entry of targets) {
-        if (entry.el === anchor || entry.el.contains(anchor)) {
-          current = entry.id;
-          break;
-        }
-        const rel = entry.el.compareDocumentPosition(anchor);
-        if (rel & Node.DOCUMENT_POSITION_FOLLOWING) {
-          current = entry.id;
-        } else {
-          break;
-        }
-      }
-      return current;
+      return outlineCaretItem(root, targets);
     };
     const measureScroll = () => {
       if (!ensureTargets()) return;
-      const threshold = 136;
-      let current: string | null = targets[0]?.id ?? null;
-      for (const entry of targets) {
-        if (entry.el.getBoundingClientRect().top <= threshold) {
-          current = entry.id;
-        }
-      }
+      const current = outlineScrollItem(targets);
       const atBottom =
         window.scrollY > 0 &&
         window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
