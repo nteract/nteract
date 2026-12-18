@@ -20,7 +20,10 @@ export function holdKeyboard(doc: Document = document, { open = false } = {}): (
   )
     return () => {};
   const field = doc.createElement("input");
-  field.setAttribute("aria-hidden", "true");
+  // It holds focus, so it can't be hidden from assistive technology; it says
+  // what it is for the moment it lives.
+  field.setAttribute("aria-label", "Opening the keyboard");
+  field.setAttribute("autocomplete", "off");
   field.tabIndex = -1;
   // In the visible area, so iOS has nothing to scroll to; 16px, so it doesn't
   // zoom in.

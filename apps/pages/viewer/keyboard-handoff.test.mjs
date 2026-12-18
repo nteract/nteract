@@ -37,7 +37,8 @@ test("on a phone with a keyboard up, a stand-in field holds it until released", 
   const release = holdKeyboard(doc);
   assert.equal(made.length, 1);
   assert.equal(made[0].focused, true);
-  assert.equal(made[0].attributes["aria-hidden"], "true", "hidden from assistive technology");
+  assert.equal(made[0].attributes["aria-hidden"], undefined, "a focused field isn't hidden");
+  assert.ok(made[0].attributes["aria-label"], "it has a name");
   assert.match(made[0].style.cssText, /font-size:16px/, "no zoom on focus");
   assert.equal(made[0].removed, false);
   release();

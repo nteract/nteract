@@ -117,6 +117,8 @@ import { useFollowMode } from "./use-follow-mode.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
+import { readScrollFrom } from "../shared/routes.ts";
+import { pageScrollTop } from "./page-scroller.ts";
 import type { LibraryProps } from "./Library.tsx";
 import type { CommentThread } from "./CommentsPanel.tsx";
 import type { NoAccessState } from "./no-access.ts";
@@ -170,6 +172,10 @@ type OpenOptions = {
   slug?: string | null;
   thread?: string | null;
 };
+
+// A push records where the Page is scrolled, which on a phone is its own
+// scroll box, not the window.
+readScrollFrom(() => pageScrollTop());
 
 function routedDocument() {
   const route = readPageRoute(location.href);
@@ -2063,6 +2069,7 @@ function App() {
             // too small to aim between, so with a Page open both open Go to,
             // which lists the way home.
             aria-haspopup={account && page && phoneHeader ? "dialog" : undefined}
+            aria-expanded={account && page && phoneHeader ? pickerOpen : undefined}
             onClick={
               !account
                 ? undefined

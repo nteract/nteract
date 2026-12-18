@@ -743,6 +743,14 @@ export function savedScroll({
  * entry's position while the address (without fragment) stays the same, by
  * sameScrollAddress.
  */
+// Where the Page's scroll position is read from. The window by default; the
+// viewer names the Page's own scroll box where it has one.
+let scrollSource = (): number => globalThis.scrollY;
+/** Read the position a push records for Back from `source`. */
+export function readScrollFrom(source: () => number) {
+  scrollSource = source;
+}
+
 export function writeRoute(
   path: string,
   {
@@ -750,7 +758,7 @@ export function writeRoute(
     state = null,
     history = globalThis.history,
     location = globalThis.location,
-    scrollY = globalThis.scrollY,
+    scrollY = scrollSource(),
   }: WriteRouteOptions = {},
 ) {
   if (`${location.pathname}${location.search}${location.hash ?? ""}` === path) return;
