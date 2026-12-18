@@ -32,6 +32,10 @@
       "blocks": ["dataframe"]
     },
     {
+      "id": "comment-cells",
+      "description": "The two cursors of a cell selection name the corner markers of a table rectangle."
+    },
+    {
       "id": "comment-quote",
       "description": "A selection anchor can keep a short excerpt to show when the passage is removed."
     },

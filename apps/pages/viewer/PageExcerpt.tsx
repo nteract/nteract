@@ -12,6 +12,7 @@ export type ExcerptThread = {
     kind?: string;
     blockId?: string;
     anchor?: { blockId?: string } | null;
+    cells?: true;
   } | null;
 };
 
@@ -145,7 +146,7 @@ export function PassageSnippet({
     const find = () =>
       document.querySelector(`.document [data-comment-thread="${CSS.escape(thread.id)}"]`);
     const paint = () => {
-      const passage = find();
+      const passage = thread.target?.cells ? null : find();
       const paragraph = passage?.closest(PARAGRAPH);
       if (!paragraph || !paragraph.closest(".document")) {
         target.replaceChildren();

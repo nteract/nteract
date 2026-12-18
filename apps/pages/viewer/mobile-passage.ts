@@ -1,3 +1,5 @@
+import { CellSelection } from "wordgard/table";
+import { GardSelection } from "wordgard/state";
 import { Decoration } from "wordgard/editor";
 import { selectedEmbedLabel } from "../model/comments.ts";
 import { captureCommentDraft } from "./comment-draft.ts";
@@ -79,7 +81,16 @@ export function registerMobilePassages(
   };
 
   const capture = (range: MobileSelectionPositions): CapturedMobilePassage | null => {
-    const selected = wordgardCommentSelection(replica, id, editor, getMap(), range);
+    const normalized =
+      editor.state?.doc &&
+      CellSelection.normalize(GardSelection.range(range.anchor, range.head), editor.state.doc);
+    const selected = wordgardCommentSelection(
+      replica,
+      id,
+      editor,
+      getMap(),
+      normalized instanceof CellSelection ? normalized : range,
+    );
     if (!selected || !replica.doc) return null;
     return {
       draft: captureCommentDraft(replica.doc, id, selected),

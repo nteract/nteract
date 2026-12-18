@@ -1204,7 +1204,7 @@ export class Page {
         this.commentInboxTitle = catalogTitle(this.handle.doc().title);
         return {
           title: this.commentInboxTitle,
-          threads: inboxThreads(comments),
+          threads: inboxThreads(comments, this.handle.doc() as unknown as PageDoc),
           heads: A.getHeads(comments),
         };
       },

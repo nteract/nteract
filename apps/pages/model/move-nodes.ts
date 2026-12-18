@@ -286,6 +286,7 @@ export function moveNodes(
     for (const { id, from, to } of moving) {
       const next = selection(doc, dst, placed.start + from, placed.start + to);
       const prev = comments.threads[id];
+      if (prev.kind === "selection" && prev.cells) next.cells = true;
       if (prev.kind === "selection" && prev.quote) next.quote = prev.quote;
       comments.threads[id] = next;
       comments.rewrites.set(id, next);

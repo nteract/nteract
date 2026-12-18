@@ -115,6 +115,43 @@ try {
     );
   }
 
+  stage = "cell rectangle uses both corners, including an empty cell, across peers and agent reads";
+  const grid = await create(
+    "| Task | Owner | Status |\n| --- | --- | --- |\n| Billing | Jo | Ready |\n| Search | Mo | |",
+    "Cell discussion",
+  );
+  const start = await cell(a, 2, 2).boundingBox();
+  const end = await cell(a, 1, 1).boundingBox();
+  assert.ok(start && end);
+  await a.mouse.move(start.x + 8, start.y + start.height / 2);
+  await a.mouse.down();
+  await a.mouse.move(end.x + 8, end.y + end.height / 2, { steps: 12 });
+  await a.mouse.up();
+  await expect(table(a).locator(".wg-selected-cell")).toHaveCount(4);
+  await a.getByRole("button", { name: "Comment on selection", exact: true }).click();
+  await expect(table(a).locator(".comment-draft-passage")).toHaveCount(4);
+  const dialog = a.getByRole("dialog", { name: "Comment on selection", exact: true });
+  await dialog
+    .getByRole("textbox", { name: "Comment on selection", exact: true })
+    .pressSequentially("Check owners and status");
+  await dialog.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(table(b).locator(".comment-passage")).toHaveCount(4);
+  await expect(cell(b, 2, 2)).toHaveClass(/comment-passage/);
+  await expect(cell(b, 2, 0)).not.toHaveClass(/comment-passage/);
+  const listed = await call(b, "list_page_comments", { page_id: grid.page_id });
+  const pick = listed.comments[0].selectionContext;
+  assert.equal(pick.text, "Jo | Ready\nMo | (empty)");
+  assert.deepEqual(pick.table.headers, ["Task", "Owner", "Status"]);
+  assert.deepEqual(
+    pick.table.rows.map((row) => row.cells[0]),
+    ["Billing", "Search"],
+  );
+  await b.reload();
+  await expect(table(b).locator(".comment-passage")).toHaveCount(4);
+  await b.screenshot({ path: output + "/cell-comment.png" });
+  checkpoint();
+
   stage = "Markdown imports as editable native cells in both peers";
   const fixture = await create(source, "Pages, together");
   for (const page of [a, b]) {

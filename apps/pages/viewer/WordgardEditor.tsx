@@ -975,6 +975,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
         }),
         Wordgard.updateListener.of(() => refresh.current()),
         Decoration.Range.source.of(() => collab.ranges()),
+        Decoration.Point.source.of(() => collab.cellComments()),
       ],
     });
     view.current = editor;
