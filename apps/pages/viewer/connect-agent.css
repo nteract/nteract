@@ -178,6 +178,7 @@
   padding-left: 1.35rem;
 }
 .setup-steps li {
+  overflow-wrap: anywhere;
   margin: 0.7rem 0;
   line-height: 1.55;
 }

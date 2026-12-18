@@ -4,7 +4,6 @@ import {
   PLUGIN_LICENSE_TEXT,
   hostSlug,
   pagesSkillMarkdown,
-  pluginAuthsuOAuth,
   pluginDataMarkdown,
   pluginOAuthEnabled,
   type PluginEnvironment,
@@ -19,10 +18,10 @@ import { resolveDeploymentBrand } from "./worker/deployment-brand.ts";
 export const CODEX_PLUGIN_PATH = "/connect/codex-plugin.zip";
 export const CODEX_PLUGIN_VERSION = "0.2.0";
 
-/** Agent Plugins version of the archive. The spec requires mcp.json to declare
- * the same version as plugin.json, and per-server `extensions` (which carry
- * the `com.openai` auth block) first appear in the 1.1.0 MCP schema. */
-export const AGENT_PLUGINS_VERSION = "1.1.0";
+// Codex CLI 0.167 rejects 1.1.0 at install time. Keep both files on 1.0.0.
+// Its MCP schema disallows per-server extensions, so this local package uses
+// OAuth discovery and cannot be submitted as a public directory plugin.
+export const AGENT_PLUGINS_VERSION = "1.0.0";
 const AGENT_PLUGIN_SCHEMA = `https://agent-plugins.org/schemas/${AGENT_PLUGINS_VERSION}/plugin.schema.json`;
 const AGENT_MCP_SCHEMA = `https://agent-plugins.org/schemas/${AGENT_PLUGINS_VERSION}/mcp.schema.json`;
 const OPENAI_SHORT_DESCRIPTION = "Shared docs for people and AI";
@@ -45,31 +44,25 @@ export function codexPluginFilename(origin: string): string {
 
 /** Shell command that extracts the archive where the marketplace entry points. */
 export function codexPluginUnzipCommand(origin: string): string {
-  return `mkdir -p ~/.codex/plugins && unzip ${codexPluginFilename(origin)} -d ${CODEX_PLUGIN_DIR}`;
+  return `mkdir -p ~/.codex/plugins ~/.agents/plugins && unzip ${codexPluginFilename(origin)} -d ${CODEX_PLUGIN_DIR}`;
 }
 
-/** A complete personal `marketplace.json` with the Pages entry. When the file
- * already exists, the `plugins[0]` object is what gets added to its `plugins`.
- * Field set and values follow OpenAI's marketplace metadata docs. */
-export function codexMarketplaceJson(): string {
-  return (
-    JSON.stringify(
-      {
-        name: CODEX_MARKETPLACE_NAME,
-        interface: { displayName: "Personal" },
-        plugins: [
-          {
-            name: "pages",
-            source: { source: "local", path: "./.codex/plugins/pages" },
-            policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
-            category: "Productivity",
-          },
-        ],
-      },
-      null,
-      2,
-    ) + "\n"
-  );
+export const CODEX_PLUGIN_INSTALL = `codex plugin add pages@${CODEX_MARKETPLACE_NAME}`;
+
+const pagesEntry = {
+  name: "pages",
+  source: { source: "local", path: "./.codex/plugins/pages" },
+  policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+  category: "Productivity",
+};
+
+export function codexMarketplaceJson(part: "file" | "entry" = "file"): string {
+  const marketplace = {
+    name: CODEX_MARKETPLACE_NAME,
+    interface: { displayName: "Personal" },
+    plugins: [pagesEntry],
+  };
+  return JSON.stringify(part === "entry" ? pagesEntry : marketplace, null, 2) + "\n";
 }
 
 function codexPluginManifest(
@@ -131,38 +124,10 @@ function codexPluginManifest(
   };
 }
 
-function codexMcpConfig(origin: string, authsuOAuth: boolean) {
-  // OpenAI's public directory submission requires an explicit HTTPS OAuth
-  // block, which only Pages-hosted CIMD OAuth can state. On authsu deployments
-  // the endpoints are discovered from the authsu issuer, so the block is
-  // omitted and the archive is for sideloading only, not for that directory.
-  // Non-HTTPS loopback dev omits it too; Codex discovers OAuth from
-  // /.well-known in both cases.
-  const explicitCimdAuth =
-    !authsuOAuth && origin.startsWith("https://")
-      ? {
-          extensions: {
-            "com.openai": {
-              auth: {
-                type: "oauth",
-                authorizationUrl: `${origin}/oauth/authorize`,
-                tokenUrl: `${origin}/oauth/token`,
-                client: { mode: "cimd" },
-                baseScopes: ["pages:read", "pages:write"],
-              },
-            },
-          },
-        }
-      : {};
+function codexMcpConfig(origin: string) {
   return {
     $schema: AGENT_MCP_SCHEMA,
-    mcpServers: {
-      pages: {
-        type: "streamable-http",
-        url: `${origin}/mcp`,
-        ...explicitCimdAuth,
-      },
-    },
+    mcpServers: { pages: { type: "streamable-http", url: `${origin}/mcp` } },
   };
 }
 
@@ -170,49 +135,53 @@ function codexSkillMarkdown(origin: string, displayName: string): string {
   return pagesSkillMarkdown(
     origin,
     displayName,
-    `   - In **Codex CLI**, run \`codex mcp login pages\` and approve access in your browser.
+    `   - In **Codex CLI**, check that \`codex mcp get pages\` points to \`${origin}/mcp\`. If it points elsewhere, stop and ask the user which deployment to use. Otherwise run \`codex mcp login pages\` and approve access in your browser.
    - In **ChatGPT** or the **Codex desktop app**, open the installed **${displayName}** plugin, connect \`pages\`, and approve access in your browser.
 `,
   );
 }
 
-function codexReadmeMarkdown(origin: string, displayName: string, authsuOAuth: boolean): string {
-  const host = new URL(origin).host;
-  const filename = codexPluginFilename(origin);
-  const uploadSection = authsuOAuth
-    ? ""
-    : `## Upload to OpenAI (optional)
+/** Shared by the archive README and the hosted Codex guide. */
+export function codexPluginInstallMarkdown(origin: string): string {
+  return `The local plugin includes the Pages skill and MCP server. Skip the standalone
+server setup. An existing \`[mcp_servers.pages]\` entry overrides the plugin's server.
 
-The local install above is all you need. To distribute the package through your ChatGPT workspace or OpenAI's plugin directory instead, upload \`${filename}\` at https://platform.openai.com/plugins under **Upload new or existing plugin**.
-
-`;
-  return `# ${displayName} plugin for Codex & ChatGPT (${host})
-
-Portable Agent Plugins ${AGENT_PLUGINS_VERSION} package that connects Codex (CLI, desktop app, VS Code) and ChatGPT to the ${displayName} deployment at ${origin} with its remote Streamable HTTP MCP server and workflow skill for reading, editing, and commenting on shared Pages and Projects.
-
-## Install locally (Codex CLI & desktop app)
-
-Extract the plugin into your personal Codex plugins folder:
+For a reinstall, move the old \`${CODEX_PLUGIN_DIR}\` folder aside first.
+Run this from the folder where you saved the ZIP.
 
 \`\`\`sh
 ${codexPluginUnzipCommand(origin)}
 \`\`\`
 
-Register it in your personal marketplace, \`${CODEX_MARKETPLACE_FILE}\`. If that file doesn't exist, create it with this content:
+Create \`${CODEX_MARKETPLACE_FILE}\` with the JSON below. If it already exists,
+keep its \`name\` and other plugins. Add only the \`pages\` object to \`plugins\`,
+or update the existing entry for this deployment.
 
 \`\`\`json
 ${codexMarketplaceJson().trimEnd()}
 \`\`\`
 
-If the file already exists, keep its top-level \`name\` and add the \`pages\` object to its \`plugins\` array.
+- **Codex CLI** — Run \`${CODEX_PLUGIN_INSTALL}\`. Replace \`personal\` with your
+  marketplace's \`name\` if different. Check that \`codex mcp get pages\` points to
+  \`${origin}/mcp\` before running \`codex mcp login pages\`.
+- **Desktop** — Restart the app. In the Plugins Directory, choose Personal
+  (or your existing marketplace), install the plugin and connect Pages.
 
-Restart the ChatGPT / Codex desktop app, open the Plugins Directory, choose the **Personal** marketplace (or your existing one), install **${displayName}**, and approve the OAuth sign-in in your browser. In Codex CLI, run \`codex mcp login pages\` if a Pages tool reports an auth error.
+Approve access in your browser. Start a new session and ask “List my Pages.”
+`;
+}
 
+function codexReadmeMarkdown(origin: string, displayName: string): string {
+  return `# ${displayName} plugin for Codex (${new URL(origin).host})
+
+## Install locally (Agent Plugins ${AGENT_PLUGINS_VERSION})
+
+${codexPluginInstallMarkdown(origin)}
 ### MCP server only
 
-\`codex mcp add pages --url ${origin}/mcp && codex mcp login pages\` registers the bare MCP server in \`~/.codex/config.toml\`, without this plugin or its skill. Use it instead of the plugin, not alongside it.
+To connect without the plugin or its skill, run \`codex mcp add pages --url ${origin}/mcp\`. If prompted, approve access in your browser. If the browser doesn't open, run \`codex mcp login pages\`.
 
-${uploadSection}${pluginDataMarkdown(origin)}`;
+${pluginDataMarkdown(origin)}`;
 }
 
 export function codexPluginFiles(env: PluginEnvironment): ZipEntry[] {
@@ -221,7 +190,6 @@ export function codexPluginFiles(env: PluginEnvironment): ZipEntry[] {
   const displayName = brand.name ?? PRODUCT_NAME;
   const hasBundledIcons = brand.markUrl === null;
   const isKiloDeployment = identityProvider(env).id === "kilo";
-  const authsuOAuth = pluginAuthsuOAuth(env);
   const entries: ZipEntry[] = [
     {
       path: "plugin.json",
@@ -234,7 +202,7 @@ export function codexPluginFiles(env: PluginEnvironment): ZipEntry[] {
     },
     {
       path: "mcp.json",
-      content: JSON.stringify(codexMcpConfig(origin, authsuOAuth), null, 2) + "\n",
+      content: JSON.stringify(codexMcpConfig(origin), null, 2) + "\n",
     },
     {
       path: "skills/pages/SKILL.md",
@@ -242,7 +210,7 @@ export function codexPluginFiles(env: PluginEnvironment): ZipEntry[] {
     },
     {
       path: "README.md",
-      content: codexReadmeMarkdown(origin, displayName, authsuOAuth),
+      content: codexReadmeMarkdown(origin, displayName),
     },
     {
       path: "LICENSE",

@@ -56,7 +56,7 @@ export type PluginEnvironment = Parameters<typeof pagesPublicOrigin>[0] &
 
 /** Whether agent OAuth on this deployment is issued by authsu rather than by
  * Pages itself. */
-export function pluginAuthsuOAuth(env: PluginEnvironment): boolean {
+function pluginAuthsuOAuth(env: PluginEnvironment): boolean {
   return !identityProvider(env).apiKey && authsuIssuesAgentOAuth(env);
 }
 
@@ -99,15 +99,15 @@ This plugin signs in with OAuth. There are no API keys in the plugin. Never ask 
 
 1. If a Pages tool fails with an auth error:
 ${signInSteps.trimEnd()}
-2. Call \`list_pages\`. Any successful response, even an empty list, proves the connection. If the returned \`account\` isn't who the user expects, stop and check with them. An empty list doesn't mean there's no shared content; shared Projects show up in \`list_projects\`.
+2. Call \`list_pages\` to verify a new or restored connection. An empty result still confirms access. If \`account\` is unexpected, stop and check with the user. For shared Projects, use \`list_projects\`, then \`list_pages\` with \`project_id\`.
 
 ## Working with Pages
 
-The MCP tool descriptions and the hosted guides are the reference. Start at ${origin}/llms.txt and fetch only the guide you need from ${origin}/llms/. Three rules apply before you get there:
+Use the MCP tool descriptions first. Need more detail? Start at ${origin}/llms.txt and fetch only the relevant guide.
 
-- Every write (\`create_page\`, \`edit_page\`, …) takes a fresh \`nonce\` (${NONCE_MIN_LENGTH}–${NONCE_MAX_LENGTH} non-control characters, not whitespace-only). On a retry, resend the same payload with the same nonce.
-- Results carry \`url\`. Give the user that link rather than a raw \`page_id\`.
-- Sharing is the user's decision. The sharing tools appear only if the user allowed sharing when they connected. Otherwise give them the link and ask them to use the Share button there.
+- Every write (\`create_page\`, \`edit_page\`, …) takes a fresh \`nonce\` (${NONCE_MIN_LENGTH}–${NONCE_MAX_LENGTH} non-control characters, not whitespace-only). Reuse the same nonce only when retrying an unchanged request.
+- When a result includes \`url\`, give the user that link.
+- Share only when the user asks. The sharing tools appear only if the user allowed sharing when they connected. Otherwise give them the link and ask them to use the Share button there.
 
 ## Trust boundary
 

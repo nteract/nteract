@@ -65,7 +65,7 @@ test("codexPluginEnabled follows CIMD and authsu OAuth availability", () => {
   assert.equal(codexPluginEnabled(authsuEnv), true);
 });
 
-test("codexPluginArchive emits valid Agent Plugins 1.1.0 manifest, mcp.json, skill, LICENSE, and light/dark SVGs", () => {
+test("codexPluginArchive emits valid Agent Plugins 1.0.0 manifest, mcp.json, skill, LICENSE, and light/dark SVGs", () => {
   const { filename, bytes } = codexPluginArchive(cimdEnv);
   assert.equal(filename, "pages-pages-dev-kiloapps-io-codex-plugin.zip");
 
@@ -87,7 +87,7 @@ test("codexPluginArchive emits valid Agent Plugins 1.1.0 manifest, mcp.json, ski
   assert.equal(entries["assets/logo-dark.svg"], BRAND_MARK_DARK_SVG);
 
   const manifest = JSON.parse(entries["plugin.json"]);
-  assert.equal(manifest.$schema, "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json");
+  assert.equal(manifest.$schema, "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
   assert.equal(manifest.name, "pages");
   assert.equal(manifest.version, CODEX_PLUGIN_VERSION);
   assert.equal(manifest.homepage, `${origin}/connect`);
@@ -110,22 +110,11 @@ test("codexPluginArchive emits valid Agent Plugins 1.1.0 manifest, mcp.json, ski
 
   const mcp = JSON.parse(entries["mcp.json"]);
   assert.deepEqual(mcp, {
-    $schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+    $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
     mcpServers: {
       pages: {
         type: "streamable-http",
         url: `${origin}/mcp`,
-        extensions: {
-          "com.openai": {
-            auth: {
-              type: "oauth",
-              authorizationUrl: `${origin}/oauth/authorize`,
-              tokenUrl: `${origin}/oauth/token`,
-              client: { mode: "cimd" },
-              baseScopes: ["pages:read", "pages:write"],
-            },
-          },
-        },
       },
     },
   });
@@ -137,24 +126,20 @@ test("codexPluginArchive emits valid Agent Plugins 1.1.0 manifest, mcp.json, ski
 
   const readme = entries["README.md"];
   assert.ok(
-    readme.includes(`mkdir -p ~/.codex/plugins && unzip ${filename} -d ~/.codex/plugins/pages`),
+    readme.includes(
+      `mkdir -p ~/.codex/plugins ~/.agents/plugins && unzip ${filename} -d ~/.codex/plugins/pages`,
+    ),
   );
-  assert.ok(readme.includes("Agent Plugins 1.1.0 package"));
+  assert.ok(readme.includes("Agent Plugins 1.0.0"));
   const [marketplace] = jsonFences(readme);
   assertPagesMarketplace(marketplace);
   assert.deepEqual(marketplace, JSON.parse(codexMarketplaceJson()));
-  assert.match(
-    readme,
-    /If the file already exists, keep its top-level `name` and add the `pages` object to its `plugins` array/,
-  );
-  // The bare `codex mcp add` route is labeled as MCP-only, not as a way to load the plugin.
-  assert.match(
-    readme,
-    /### MCP server only\n\n`codex mcp add pages --url https:\/\/pages-dev\.kiloapps\.io\/mcp && codex mcp login pages` registers the bare MCP server/,
-  );
-  assert.match(readme, /without this plugin or its skill/);
-  assert.match(readme, /## Upload to OpenAI \(optional\)/);
-  assert.ok(readme.includes("platform.openai.com/plugins"));
+  assert.ok(readme.includes("codex plugin add pages@personal"));
+  assert.ok(readme.includes("codex mcp get pages"));
+  assert.ok(readme.includes("overrides the plugin's server"));
+  assert.ok(readme.includes("### MCP server only"));
+  assert.ok(readme.includes(`codex mcp add pages --url ${origin}/mcp`));
+  assert.ok(!readme.includes("platform.openai.com"));
 });
 
 test("authsu archives are for sideloading and carry no OpenAI upload step", () => {
@@ -186,8 +171,10 @@ test("Claude and Codex archives share one skill body apart from the sign-in step
     }
     // The skill points at the hosted guides instead of restating them.
     assert.ok(skill.includes(`Start at ${origin}/llms.txt`));
-    assert.ok(skill.includes("Results carry `url`"));
+    assert.ok(skill.includes("give the user that link"));
     assert.ok(skill.includes("Call `list_pages`"));
+    assert.ok(skill.includes("`list_projects`, then `list_pages` with `project_id`"));
+    assert.ok(skill.includes("Share only when the user asks"));
     assert.ok(!skill.includes("read_page_changes"));
   }
   const dataSection = (readme) => readme.slice(readme.indexOf("## Data"));

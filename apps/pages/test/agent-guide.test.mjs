@@ -806,10 +806,10 @@ test("guides stay free of drift, broken links, and duplicate boilerplate", () =>
       assert.match(claude, /\/connect\/claude-plugin\.zip/);
       assert.match(claude, /Upload plugin/);
       assert.match(codex, /\/connect\/codex-plugin\.zip/);
-      assert.match(codex, /Agent Plugins 1\.1\.0/);
+      assert.match(codex, /Agent Plugins 1\.0\.0/);
       assert.match(
         codex,
-        /mkdir -p ~\/\.codex\/plugins && unzip pages-pages-example-codex-plugin\.zip -d ~\/\.codex\/plugins\/pages/,
+        /mkdir -p ~\/\.codex\/plugins ~\/\.agents\/plugins && unzip pages-pages-example-codex-plugin\.zip -d ~\/\.codex\/plugins\/pages/,
       );
       const fence = codex.match(/```json\n([\s\S]*?)\n```/);
       assert.ok(fence, "codex.txt carries a marketplace.json example");
@@ -823,10 +823,9 @@ test("guides stay free of drift, broken links, and duplicate boilerplate", () =>
           category: "Productivity",
         },
       ]);
-      assert.match(codex, /add the `pages` object to its `plugins` array/);
-      // authsu archives are sideloaded; only CIMD deployments mention the OpenAI upload.
-      if (env.PAGES_AUTHSU_URL) assert.doesNotMatch(codex, /platform\.openai\.com/);
-      else assert.match(codex, /Optional: to distribute it through OpenAI/);
+      assert.match(codex, /codex plugin add pages@personal/);
+      assert.match(codex, /codex mcp get pages/);
+      assert.doesNotMatch(codex, /platform\.openai\.com/);
     } else {
       assert.doesNotMatch(claude, /\/connect\/claude-plugin\.zip/);
       assert.doesNotMatch(codex, /\/connect\/codex-plugin\.zip/);
