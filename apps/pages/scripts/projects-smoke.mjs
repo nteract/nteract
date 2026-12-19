@@ -381,7 +381,10 @@ try {
   await expect(owner.locator("wg-content").first()).toContainText("Where the launch lives.");
   await owner.getByRole("button", { name: /^Go to, / }).click();
   const switcher = owner.getByRole("dialog", { name: "Go to" });
-  await expect(switcher.getByRole("group", { name: "Projects" })).toContainText(title);
+  // Over the Project's own content, Go to lists the Project's Pages, not
+  // every Project.
+  await expect(switcher.getByRole("group", { name: `Pages in ${title}` })).toContainText("Roadmap");
+  await expect(switcher.getByRole("group", { name: "Projects", exact: true })).toHaveCount(0);
   const browse = switcher.getByRole("navigation", { name: "Browse" });
   await expect(browse.getByRole("link", { name: "All Pages" })).toHaveAttribute("href", "/");
   await expect(browse.getByRole("link", { name: "All Projects" })).toHaveAttribute(
@@ -390,7 +393,7 @@ try {
   );
   await owner.keyboard.press("Escape");
   await expect(switcher).toBeHidden();
-  complete("Breadcrumbs led back to the Project, and the switcher lists it");
+  complete("Breadcrumbs led back to the Project, and Go to lists its Pages");
 
   await owner
     .getByRole("navigation", { name: `Pages in ${title}` })

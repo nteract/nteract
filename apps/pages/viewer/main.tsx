@@ -1,7 +1,7 @@
 import { onListingReturn } from "./listing-return.ts";
 import { browserSessionResponse, sharingAccessResponse } from "./response-values.ts";
 import "./tailwind.css";
-import React, { Suspense, lazy, useEffect, useReducer, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Notice } from "@/components/ui/notice";
 import { createRoot } from "react-dom/client";
 import {
@@ -86,6 +86,7 @@ import { PageRefs } from "./page-refs.ts";
 import { provideChitRefs } from "./chit-refs.ts";
 import { CurrentPage, CurrentProject } from "./current-page.ts";
 import { PickerWalk } from "./picker-walk.ts";
+import { goToFacts } from "./go-to-facts.ts";
 import { SignedOutRecovery } from "./signed-out-recovery.ts";
 import { ProjectList } from "./project-list.ts";
 import { quotaNotice } from "./quota.ts";
@@ -278,10 +279,20 @@ const pickerHooks: { report: (message: string) => void } = { report: () => {} };
 // first page when this tab showed it within the cache's age limit (read
 // only: the walk is not a library view). Closing it aborts the request in
 // flight, so a cancelled walk's 401 never starts a recovery.
+// Each list_pages response shows as it lands, so Go to's Recent fills from
+// the first one.
 const picker = new PickerWalk({
-  walk: ({ signal }) => listAllPages(tool, { signal }),
+  walk: ({ signal, progress }) => listAllPages(tool, { signal, progress }),
   seed: (principal) => listingCache.read(principal, LIBRARY_DEFAULTS),
   report: (message) => pickerHooks.report(message),
+  onOtherAccount: () => accountHooks.otherAccount(),
+  generation: () => accountHooks.generation(),
+});
+// Go to's Project group: the open Page's Project's Pages, walked under that
+// Project while Go to is open over it (`scope`). It fails quietly in its
+// group; the picker's error line is the walk above's.
+const projectWalk = new PickerWalk({
+  walk: ({ signal, scope, progress }) => listAllPages(tool, { signal, projectId: scope, progress }),
   onOtherAccount: () => accountHooks.otherAccount(),
   generation: () => accountHooks.generation(),
 });
@@ -317,6 +328,7 @@ function forgetAccountData({ device = true } = {}) {
   const cleared = device ? listingCache.clearDevice() : (listingCache.clear(), Promise.resolve());
   projectList.reset();
   picker.forget();
+  projectWalk.forget();
   pageRefs.clear(null);
   inboxCount.reset();
   inboxMarks.reset();
@@ -333,6 +345,7 @@ function forgetRefusedAccountData() {
   listingCache.clear();
   projectList.reset();
   picker.refused();
+  projectWalk.refused();
   pageRefs.refused();
 }
 type LocalListing = {
@@ -450,6 +463,7 @@ function App() {
     pickerSnapshot.state.name === "loading" || pickerSnapshot.state.name === "refreshing";
   const pickerFailed =
     pickerSnapshot.state.name === "failed" || pickerSnapshot.state.name === "checking";
+  const projectWalkSnapshot = useStore(projectWalk.store);
   // Rendered only beside a session; handlers read editor.module when they run.
   const editorModule = editor.module;
   const auth = useRef<ReturnType<typeof maintainBrowserSession> | null>(null),
@@ -1296,12 +1310,10 @@ function App() {
           await projectList.request(now, { fresh: true }).catch(() => {});
       },
       done: ({ generation, outcome }) => {
-        if (alive)
-          picker.settled({
-            principal: authentication.current?.identity?.principal ?? null,
-            outcome,
-            generation,
-          });
+        if (!alive) return;
+        const principal = authentication.current?.identity?.principal ?? null;
+        picker.settled({ principal, outcome, generation });
+        projectWalk.settled({ principal, outcome, generation });
       },
     });
     const stopSignedOut = observeSignedOut(() => {
@@ -1368,6 +1380,17 @@ function App() {
       stop();
     };
   }, [session, treeProject, treePrincipal]);
+  // Go to over a Page in a Project walks that Project's Pages while it is
+  // open. Another Project, account or a closed Go to closes that walk.
+  const goToScope =
+    pickerOpen && page && hasDocument(session) && placement?.kind !== "project"
+      ? placement?.project_id
+      : null;
+  useEffect(() => {
+    if (!goToScope || !treePrincipal) return;
+    projectWalk.open(treePrincipal, goToScope);
+    return () => void projectWalk.close();
+  }, [goToScope, treePrincipal]);
   const dashboardScreen =
     !!account && !page && !opening && !projectOpen && !unopened && noAccess.name === "none";
   const isLibraryScreen =
@@ -1904,6 +1927,8 @@ function App() {
   const listedPages = mergePageListings(pickerFailed ? null : pickerSnapshot.items, localPages).map(
     ownTitle,
   );
+  const projectWalkState = projectWalkSnapshot.state;
+  const facts = useMemo(() => goToFacts(projects), [projects]);
   // The open Page's Project role, from get_project or list_projects.
   const placementRole = placement?.project_id
     ? (projectDetails.value?.project_id === placement.project_id && projectDetails.value.role) ||
@@ -2321,6 +2346,28 @@ function App() {
               open: pickerOpen,
               pages: listedPages,
               loading: pickerLoading,
+              waiting: pickerSnapshot.state.name === "loading",
+              facts,
+              // Over a Project's own content the group is the tree's list,
+              // and shows once the tree does.
+              projectGroup:
+                placement?.project_id && (placement.kind !== "project" || projectPagesShown)
+                  ? {
+                      project_id: placement.project_id,
+                      title: placementProject?.title,
+                      ...(placement.kind === "project"
+                        ? { own: true, pages: projectPagesList }
+                        : {
+                            pages:
+                              (projectWalkState.name === "ready" ||
+                                projectWalkState.name === "refreshing") &&
+                              projectWalkState.principal === account?.principal
+                                ? projectWalkSnapshot.items.map(ownTitle)
+                                : null,
+                            failed: projectWalkState.name === "failed",
+                          }),
+                    }
+                  : null,
               currentId: page?.page_id,
               onClose: () => picker.close(),
               onOpen: (id, options) => {
@@ -2359,14 +2406,6 @@ function App() {
                     onShowAllMatches={matches.expand}
                     status={matches.status}
                     session={session}
-                    project={
-                      placement?.project_id && placement.kind !== "project"
-                        ? {
-                            title: placementProject?.title,
-                            open: () => openProject(placement.project_id!),
-                          }
-                        : null
-                    }
                     openComments={openComments}
                     onClose={() => picker.close()}
                     onNavigate={() => dispatchFollow({ type: "userScrolled" })}

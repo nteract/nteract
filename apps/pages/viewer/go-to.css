@@ -118,10 +118,11 @@
 .go-to-headings :is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) {
   padding-left: 2.4rem;
 }
-/* A rule between the open Page's own rows (its Project, its outline) and
-   the list of every Page, as the Projects group has. */
-.go-to-page:not(:empty) + .go-to-pages {
+/* A rule between the open Page's own rows (its actions, its outline) and
+   the groups under them. */
+.go-to-page:not(:empty) + .go-to-resting {
   margin-top: 0.25rem;
+  padding-top: 0.25rem;
   border-top: 1px solid var(--border);
 }
 /* The reader's section and who is under each heading, as the Page's own
@@ -441,4 +442,63 @@
 .page-picker [role="option"][aria-selected="true"] {
   background: var(--accent);
   color: var(--accent-foreground);
+}
+/* With the field empty (go-to-results.ts goToResting): the open Page's
+   Project, then Recent, a few rows each. A row ends in a short fact: how long
+   ago, and in Recent where the Page lives. The open Page's row ends in its
+   check. */
+.go-to-resting .picker-section-heading .picker-section {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.go-to-open-project {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  margin-right: 0.3rem;
+  padding: 0 0.5rem;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  text-decoration: none;
+}
+.go-to-open-project:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.go-to-resting .go-to-check {
+  margin-left: auto;
+}
+.go-to-resting .picker-page .menu-detail {
+  font-variant-numeric: tabular-nums;
+}
+/* A row on its way holds a row's height (.picker-page: its padding around
+   one line), so the rows that land move nothing. */
+.go-to-skeleton-row {
+  display: flex;
+  align-items: center;
+  box-sizing: content-box;
+  height: max(18px, 1lh);
+  padding: 0.8rem 0.8rem 0.8rem 2.55rem;
+}
+.go-to-skeleton {
+  width: 48%;
+  height: 0.7rem;
+}
+.go-to-skeleton-row:nth-child(odd) .go-to-skeleton {
+  width: 62%;
+}
+@media (max-width: 600px) {
+  .go-to-skeleton-row {
+    min-height: calc(48px - 1.6rem);
+  }
+}
+@media (pointer: coarse) {
+  .go-to-open-project {
+    min-height: 44px;
+  }
 }

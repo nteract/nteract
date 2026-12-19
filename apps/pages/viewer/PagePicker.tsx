@@ -13,6 +13,8 @@ import { Button } from "@/components/ui/button";
 import {
   goToExpandedTransition,
   goToGroupRows,
+  goToResting,
+  type GoToFacts,
   goToTitles,
   initialGoToExpanded,
   GO_TO_GROUP_ROWS,
@@ -44,6 +46,22 @@ export type PagePickerProps = {
   open: boolean;
   pages: PickerPage[];
   loading?: boolean;
+  /** No Page from the server is in `pages` yet: Go to's Recent waits. */
+  waiting?: boolean;
+  /** Over a Page in a Project, or a Project's own content: the Project's
+   * Pages for Go to's empty field, from a listing of that Project. `pages`
+   * is null while it loads; `own` says the open document is the Project's
+   * content. */
+  projectGroup?: {
+    project_id: string;
+    title?: string;
+    own?: boolean;
+    pages: readonly PickerPage[] | null;
+    failed?: boolean;
+  } | null;
+  /** What Go to's empty field says about a Page row: when it was active and
+   * where it lives (go-to-facts.ts). Without it rows end in nothing. */
+  facts?: (page: PickerPage, now: number) => GoToFacts;
   currentId?: string | null;
   onClose: () => void;
   onOpen: (pageId: string, options?: { slug?: string | null; anchor?: string | null }) => unknown;
@@ -106,7 +124,31 @@ function Rows({ listbox, children }: { listbox: boolean; children: import("react
   );
 }
 
+/** Rows a loading group holds the place of. */
+const SKELETON_ROWS = 3;
+
+/** No facts: rows end in nothing. */
+const NO_FACTS = (): GoToFacts => ({ at: null, age: "", where: "" });
+
+/** Places for rows on their way, the height of a row, so nothing below moves
+ * when they come. The shimmer is Skeleton's (`@/components/ui/skeleton`),
+ * drawn here with its classes so the picker's chunk stays as it is. */
+function SkeletonRows() {
+  return Array.from({ length: SKELETON_ROWS }, (_, at) => (
+    <div className="go-to-skeleton-row" aria-hidden="true" key={at}>
+      <div className="go-to-skeleton nb-skeleton animate-skeleton-shimmer rounded-md" />
+    </div>
+  ));
+}
+
 /**
+ * With Go to's field empty, the open Page's own rows come first, then its
+ * Project's Pages (`projectGroup`, five until "Show all") with Open Project,
+ * then Recent: the account's latest Pages outside that Project
+ * (go-to-results.ts goToResting). Each shows from the first rows it has,
+ * with placeholders until then. The full lists are the footer's All Pages
+ * and All Projects.
+ *
  * With text in Go to's field, the lists become three groups (go-to-results.ts):
  * Titles, the open Page's matches (`children`) and Text in other Pages
  * (go-to-text-search.ts), each three rows until "Show all", then New Page
@@ -123,6 +165,9 @@ export function PagePicker({
   open,
   pages,
   loading = false,
+  waiting = false,
+  projectGroup = null,
+  facts = NO_FACTS,
   currentId,
   onClose,
   onOpen,
@@ -175,11 +220,14 @@ export function PagePicker({
   }, [placing]);
   // Before paint: closing returns focus to the opener, and whatever the
   // closing action opens next (GoToPage.tsx) takes focus after that.
+  // The clock the empty field's ages are read against: the moment Go to opened.
+  const [now, setNow] = useState(() => Date.now());
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {
       setQuery("");
+      setNow(Date.now());
       setActiveRow((state) => goToActiveTransition(state, { type: "reset" }));
       setExpanded((state) => goToExpandedTransition(state, { type: "opened" }));
       setSheetState((state) => goToSheetTransition(state, { type: "opened" }));
@@ -251,7 +299,7 @@ export function PagePicker({
   useLayoutEffect(() => {
     for (const effect of expandedEffects.current.splice(0)) {
       const revealed = dialog.current?.querySelectorAll<HTMLElement>(
-        `[data-go-to-group="${effect.group}"] a`,
+        `[data-go-to-group="${effect.group}"] a.picker-page`,
       )[effect.index];
       if (!revealed) continue;
       // From the field, Show all was the active row: the row it revealed is
@@ -432,7 +480,9 @@ export function PagePicker({
       <X size={20} aria-hidden="true" />
     </Button>
   );
-  const pageLink = (page: PickerPage) => (
+  /** `detail` is the short fact at the row's end; the open Page's row has
+   * its check there instead. */
+  const pageLink = (page: PickerPage, detail?: string) => (
     <a
       className="picker-page"
       href={pageLinkPath(page)}
@@ -448,7 +498,11 @@ export function PagePicker({
     >
       <FileText size={18} aria-hidden="true" />
       <span>{page.title || "Untitled"}</span>
-      {page.page_id === currentId && <Check size={16} aria-hidden="true" />}
+      {page.page_id === currentId ? (
+        <Check className="go-to-check" size={16} aria-hidden="true" />
+      ) : (
+        detail && <span className="menu-detail">{detail}</span>
+      )}
     </a>
   );
   /** `detail` says what the row is where Pages and Projects share a list. */
@@ -574,6 +628,11 @@ export function PagePicker({
         )}
       </Rows>
       <div ref={setStatus} />
+      {loading && (
+        <p className="muted picker-loading" role="status">
+          Loading titles…
+        </p>
+      )}
       {error && (
         <p className="error picker-error" role="alert">
           {error}
@@ -628,8 +687,7 @@ export function PagePicker({
       />
     </label>
   );
-  // No Pages, or more on their way. Go to's rows are a listbox, which holds
-  // rows only, so there this follows the list.
+  // The Pages switcher's list: no Pages, or more on their way.
   const pagesStatus = !matches.length ? (
     <p className="muted" role={loading ? "status" : undefined}>
       {loading ? "Loading…" : query ? "No matching pages." : "No pages yet."}
@@ -641,7 +699,80 @@ export function PagePicker({
       </p>
     )
   );
-  // Hundreds of rows: built only when they show.
+  // The empty field's groups in Go to: a few rows each, whatever the account
+  // holds.
+  const projectExpanded = shows("project");
+  const restingRows = useMemo(
+    () =>
+      goTo && !typing
+        ? goToResting({
+            pages,
+            project: projectGroup,
+            currentId,
+            expanded: projectExpanded,
+            facts,
+            now,
+          })
+        : null,
+    [goTo, typing, pages, projectGroup, currentId, projectExpanded, facts, now],
+  );
+  const projectName = projectGroup?.title || "Project";
+  const projectHeading = projectGroup?.own ? `Pages in ${projectName}` : `In ${projectName}`;
+  const inProject = restingRows?.project;
+  const projectRows = projectGroup && inProject && (
+    <nav
+      className="picker-list go-to-group go-to-resting"
+      role="group"
+      aria-label={projectHeading}
+      aria-busy={projectGroup.pages === null && !projectGroup.failed}
+      data-go-to-group="project"
+    >
+      <div className="picker-section-heading" role="presentation">
+        <h3 className="picker-section" role="presentation">
+          {projectHeading}
+          {projectGroup.own && projectGroup.pages && (
+            <span className="go-to-count">{inProject.total}</span>
+          )}
+        </h3>
+        {!projectGroup.own && onOpenProject && (
+          <a
+            className="go-to-open-project"
+            href={projectPath(projectGroup.project_id)}
+            {...row("open-project")}
+            aria-label={`Open Project ${projectName}`}
+            onClick={(event) => {
+              if (!isPlainNavigation(event)) return;
+              event.preventDefault();
+              onClose();
+              onOpenProject(projectGroup.project_id);
+            }}
+          >
+            Open Project
+          </a>
+        )}
+      </div>
+      {inProject.rows.map(({ page, detail }) => pageLink(page, detail))}
+      {projectGroup.pages === null && !projectGroup.failed && <SkeletonRows />}
+      {inProject.hidden > 0 && showAll("project", `Show all ${inProject.total} Pages`)}
+    </nav>
+  );
+  const recent = restingRows?.recent ?? [];
+  const recentRows = goTo && (recent.length > 0 || waiting) && (
+    <nav
+      className="picker-list go-to-group go-to-resting"
+      role="group"
+      aria-label="Recent"
+      aria-busy={waiting}
+      data-go-to-group="recent"
+    >
+      <h3 className="picker-section" role="presentation">
+        Recent
+      </h3>
+      {recent.map(({ page, detail }) => pageLink(page, detail))}
+      {!recent.length && <SkeletonRows />}
+    </nav>
+  );
+  // Hundreds of rows in the Pages switcher: built only when they show.
   const resting = typing ? null : (
     <>
       {goTo && error && (
@@ -657,40 +788,24 @@ export function PagePicker({
             {error}
           </p>
         )}
-        {(!goTo || matches.length > 0) && (
-          <nav
-            className={goTo ? "picker-list go-to-pages" : "picker-list"}
-            role={goTo ? "group" : undefined}
-            aria-label="Pages"
-            aria-busy={loading}
-          >
-            {/* Says where the open Page's own rows end and every Page begins. */}
-            {goTo && (
-              <h3 className="picker-section" role="presentation">
-                Pages
-              </h3>
-            )}
-            {matches.map(pageLink)}
-            {!goTo && pagesStatus}
+        {projectRows}
+        {recentRows}
+        {!goTo && (
+          <nav className="picker-list" aria-label="Pages" aria-busy={loading}>
+            {matches.map((page) => pageLink(page))}
+            {pagesStatus}
           </nav>
         )}
-        {onOpenProject && (projects.length > 0 || onCreateProject) && (
-          <nav
-            className="picker-list picker-projects"
-            role={goTo ? "group" : undefined}
-            aria-label="Projects"
-          >
+        {!goTo && onOpenProject && (projects.length > 0 || onCreateProject) && (
+          <nav className="picker-list picker-projects" aria-label="Projects">
             <div className="picker-section-heading">
-              <h3 className="picker-section" role={goTo ? "presentation" : undefined}>
-                Projects
-              </h3>
+              <h3 className="picker-section">Projects</h3>
               {onCreateProject && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   className="picker-new-project h-8 px-2"
-                  {...row("new-project")}
                   onClick={() => {
                     onClose();
                     onCreateProject();
@@ -704,7 +819,11 @@ export function PagePicker({
           </nav>
         )}
       </Rows>
-      {goTo && pagesStatus && <div className="picker-list">{pagesStatus}</div>}
+      {projectGroup?.failed && goTo && (
+        <p className="muted go-to-none" role="status">
+          Couldn’t list the Pages in {projectName}.
+        </p>
+      )}
       {!footer && trash}
       {footer && (
         <div className="picker-footer">

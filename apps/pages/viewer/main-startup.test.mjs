@@ -3041,12 +3041,15 @@ test("the switcher picker never repaints a walk past the age limit or after a 40
   });
   await settle();
   const switcher = () => document.querySelector("button.pages-trigger.document-switcher");
+  // Go to's Recent: the walk's Pages but the open one, by title.
   const picked = () =>
-    [...document.querySelectorAll("dialog.page-picker .picker-page span")].map(
+    [...document.querySelectorAll("dialog.page-picker .picker-page > span:first-of-type")].map(
       (span) => span.textContent,
     );
-  const pickerStatus = () =>
-    document.querySelector('dialog.page-picker [role="status"]')?.textContent ?? null;
+  // Recent holds the place of its rows until the walk's first answer.
+  const waiting = () =>
+    document.querySelectorAll('dialog.page-picker [data-go-to-group="recent"] .go-to-skeleton-row')
+      .length > 0;
   const reopen = async () => {
     await click(document.querySelector('button[aria-label="Close Go to"]'));
     await settle();
@@ -3056,17 +3059,17 @@ test("the switcher picker never repaints a walk past the age limit or after a 40
   };
   await click(switcher());
   await settle();
-  assert.deepEqual(picked(), ["Roadmap", "Their plan"]);
+  assert.deepEqual(picked(), ["Their plan"]);
 
   // Six minutes on: nothing remembered is young enough to paint.
   const realNow = performance.now.bind(performance);
   t.mock.method(performance, "now", () => realNow() + 6 * 60_000);
   await reopen();
   assert.deepEqual(picked(), [], "no rows from the last walk");
-  assert.equal(pickerStatus(), "Loading…");
+  assert.equal(waiting(), true);
   gate.release();
   await settle();
-  assert.deepEqual(picked(), ["Roadmap", "Their plan"]);
+  assert.deepEqual(picked(), ["Their plan"]);
   t.mock.restoreAll();
 
   // A tool call refused as signed out, while the picker is closed.
@@ -3091,7 +3094,7 @@ test("the switcher picker never repaints a walk past the age limit or after a 40
   await click(switcher());
   await settle();
   assert.deepEqual(picked(), [], "no rows from before the 401");
-  assert.equal(pickerStatus(), "Loading…");
+  assert.equal(waiting(), true);
   gate.release();
   await settle();
 });

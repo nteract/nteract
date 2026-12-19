@@ -886,6 +886,53 @@ try {
   await expect(content(a).first().locator("h2", { hasText: "Deep part" })).toBeInViewport();
   complete("A text match in another Page opens that Page at the match's heading");
 
+  stage = "Go to's empty field: the Project's Pages, then Recent";
+  const projectTitle = `Go to project ${Date.now()}`;
+  const { project_id: groupProject } = await tool(a, "create_project", {
+    title: projectTitle,
+    nonce: crypto.randomUUID(),
+  });
+  const projectPages = [];
+  for (let at = 1; at <= 7; at++) {
+    const made = await tool(a, "create_page", {
+      title: `Project note ${at}`,
+      markdown: `Project note ${at}.`,
+      project_id: groupProject,
+      nonce: crypto.randomUUID(),
+    });
+    fixtures.push(made.page_id);
+    projectPages.push(made.page_id);
+  }
+  await openPage(a, projectPages[0], "Project note 1.");
+  await a.getByRole("button", { name: /^Go to, / }).click();
+  const inGroup = goTo.getByRole("group", { name: `In ${projectTitle}` });
+  // Five of the Project's Pages, newest first, then Show all.
+  await expect(inGroup.locator("a.picker-page")).toHaveCount(5);
+  await expect(inGroup.locator("a.picker-page").first()).toContainText("Project note 7");
+  await expect(inGroup.getByRole("option", { name: "Show all 7 Pages" })).toBeVisible();
+  await expect(inGroup.getByRole("option", { name: `Open Project ${projectTitle}` })).toBeVisible();
+  // Recent holds the account's other Pages, none of the Project's, and the
+  // panel never lists every Page or Project.
+  const recentGroup = goTo.getByRole("group", { name: "Recent" });
+  await expect(recentGroup.locator("a.picker-page").first()).toBeVisible();
+  assert.ok((await recentGroup.locator("a.picker-page").count()) <= 5, "Recent shows five at most");
+  await expect(recentGroup).not.toContainText("Project note");
+  await expect(recentGroup.locator(".menu-detail").first()).toHaveText(/^Your items · /);
+  await expect(goTo.getByRole("group", { name: "Pages", exact: true })).toHaveCount(0);
+  await expect(goTo.getByRole("group", { name: "Projects", exact: true })).toHaveCount(0);
+  await expect(goTo.getByText("Loading every Page…")).toHaveCount(0);
+  assert.ok((await goTo.getByRole("option").count()) <= 13, "the resting list stays small");
+  await a.screenshot({ path: `${output}/go-to-resting.png` });
+  report.screenshots.push(`${output}/go-to-resting.png`);
+  await inGroup.getByRole("option", { name: "Show all 7 Pages" }).click();
+  await expect(inGroup.locator("a.picker-page")).toHaveCount(7);
+  await expect(inGroup.locator("a.picker-page").nth(5)).toBeFocused();
+  await expect(inGroup.locator('a[aria-current="page"]')).toContainText("Project note 1");
+  await inGroup.getByRole("option", { name: `Open Project ${projectTitle}` }).click();
+  await expect(goTo).toHaveCount(0);
+  await expect(a).toHaveURL(new RegExp(`/project/${groupProject}`));
+  complete("Go to's empty field lists the Project's Pages and Recent, a few rows each");
+
   assert.deepEqual(report.errors, []);
 } catch (error) {
   report.failure = { stage, message: String(error?.message ?? error).slice(0, 2000) };
