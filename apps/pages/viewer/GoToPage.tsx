@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Boxes, MessageSquare, MoreHorizontal, Share2 } from "lucide-react";
+import { MessageSquare, MoreHorizontal, Share2 } from "lucide-react";
 import { orderedBlockIds } from "../model/order.ts";
 import { pageOutline, type PageOutlineItem } from "../model/page-outline.ts";
 import { PAGE_TEXT_QUERY_MIN, pageTextMatches } from "../model/page-text-search.ts";
@@ -28,7 +28,6 @@ export type GoToPageProps = {
    * holds rows only, so the picker gives a place after them. */
   status?: HTMLElement | null;
   session: PageOutlineSession;
-  project?: { title?: string; open: () => void } | null;
   openComments: number;
   onClose: () => void;
   onNavigate: () => void;
@@ -128,7 +127,7 @@ function GoToOutline({
 }
 
 /**
- * The open Page's part of Go to: its Project and its headings. On a phone
+ * The open Page's part of Go to: its headings. On a phone
  * it starts with the header's Comments and Share, plus More, within a
  * thumb's reach there; a wide window has those in its header and gets none
  * here. More stays in the sheet. The headings are read once, as Go to opens
@@ -145,7 +144,6 @@ export function GoToPage({
   onShowAllMatches,
   status,
   session,
-  project,
   openComments,
   onClose,
   onNavigate,
@@ -256,17 +254,6 @@ export function GoToPage({
             </button>
           )}
         </div>
-      )}
-      {project && (
-        <button
-          type="button"
-          className="picker-page"
-          {...row("project")}
-          onClick={leaveFor(project.open)}
-        >
-          <Boxes size={18} aria-hidden="true" />
-          <span>{project.title || "Project"}</span>
-        </button>
       )}
       {headings.length > 0 && !outlineShown && (
         <GoToOutline

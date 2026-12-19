@@ -32,6 +32,7 @@ after(() => {
     else delete globalThis[key];
 });
 const { PagePicker } = await import("./PagePicker.tsx");
+const { goToFacts } = await import("./go-to-facts.ts");
 const chunk = await import("./body-search-chunk.ts");
 const { VirtualTimeScheduler } = await import("rxjs");
 const { createElement, act } = await import("react");
@@ -60,6 +61,7 @@ async function picker(t, props) {
           onCreate: () => calls.push("create"),
           onTrash: () => calls.push("trash"),
           onOpenIndex: (kind) => calls.push(kind),
+          facts: goToFacts(changes.projects ?? props.projects),
           ...props,
           ...changes,
         }),
@@ -137,6 +139,12 @@ test("the Pages switcher keeps New Page over the list, with no footer", async (t
   const create = dialog.querySelector(".picker-create");
   const list = dialog.querySelector(".picker-list");
   assert.ok(create.compareDocumentPosition(list) & 4, "New Page precedes the list");
+});
+
+test("the Pages switcher has no Recent group while its Pages load", async (t) => {
+  const { dialog } = await picker(t, { pages: [], loading: true, waiting: true });
+  assert.equal(dialog.querySelector('[data-go-to-group="recent"]'), null);
+  assert.equal(dialog.querySelector(".go-to-resting"), null);
 });
 
 test("the phone's sheet starts with its field and ends in the footer", async (t) => {
@@ -297,7 +305,7 @@ test("typing in Go to lists titles in a group of three with Show all, then New P
   // Clearing the field brings the resting lists and the footer back.
   await type(dialog, "");
   assert.ok(dialog.querySelector(".picker-footer"));
-  assert.ok(dialog.querySelector('nav[aria-label="Pages"]'));
+  assert.ok(dialog.querySelector('nav[aria-label="Recent"]'));
 });
 
 test("groups expanded before Go to closed start collapsed when it opens again", async (t) => {
@@ -460,14 +468,28 @@ const activeRow = (dialog) => {
   const selected = [...dialog.querySelectorAll('[role="option"][aria-selected="true"]')];
   assert.ok(selected.length <= 1, "one row at most is the active one");
   assert.equal(selected[0]?.id ?? null, id, "the field names the row that is marked");
-  return selected[0]?.textContent ?? null;
+  return selected[0] ? rowName(selected[0]) : null;
 };
+/** A row's name, without the short fact at its end. */
+const rowName = (row) => {
+  const name = row.cloneNode(true);
+  name.querySelector(".menu-detail")?.remove();
+  return name.textContent;
+};
+/** Go to's Project group over `pages`, all of them in the Project. */
+const PROJECT = "prj_f4f2c02f-31bc-46f3-876c-1f67991e9f51";
+const inProject = (pages, extra = {}) => ({
+  project_id: PROJECT,
+  title: "Search beta",
+  pages: pages && pages.map((page) => ({ ...page, project_id: PROJECT })),
+  ...extra,
+});
 
 test("Go to's field is a combobox over one list of rows", async (t) => {
   const { dialog } = await picker(t, {
     goTo: true,
     pages: TITLED,
-    projects: [{ project_id: "prj_f4f2c02f-31bc-46f3-876c-1f67991e9f51", title: "Rollout" }],
+    projectGroup: inProject(TITLED.slice(0, 2)),
     onOpenProject: () => {},
   });
   const input = dialog.querySelector("input");
@@ -476,11 +498,11 @@ test("Go to's field is a combobox over one list of rows", async (t) => {
   assert.equal(input.getAttribute("aria-autocomplete"), "list");
   const list = dialog.querySelector('[role="listbox"]');
   assert.equal(input.getAttribute("aria-controls"), list.id);
-  // Every Page and Project is a row, in a labelled group; the footer's
+  // Every row is in a labelled group, Open Project included; the footer's
   // controls are not rows.
   assert.deepEqual(
     [...list.querySelectorAll('[role="group"]')].map((group) => group.getAttribute("aria-label")),
-    ["Pages", "Projects"],
+    ["In Search beta", "Recent"],
   );
   assert.equal(list.querySelectorAll('[role="option"]').length, 6);
   assert.equal(dialog.querySelector('.picker-footer [role="option"]'), null);
@@ -501,7 +523,7 @@ test("the arrow keys move through every group, and Enter opens the active row", 
   const { dialog, calls } = await picker(t, {
     goTo: true,
     pages: TITLED,
-    projects: [{ project_id: "prj_f4f2c02f-31bc-46f3-876c-1f67991e9f51", title: "Rollout" }],
+    projectGroup: inProject(TITLED.slice(0, 2)),
     onOpen: (id) => calls.push(`open ${id}`),
     onOpenProject: (id) => calls.push(`project ${id}`),
   });
@@ -511,21 +533,24 @@ test("the arrow keys move through every group, and Enter opens the active row", 
   await key(dialog, "Enter");
   assert.deepEqual(calls, []);
   await key(dialog, "ArrowDown");
-  assert.equal(activeRow(dialog), "Design Doc");
+  assert.equal(activeRow(dialog), "Open Project");
   await key(dialog, "ArrowDown");
-  assert.equal(activeRow(dialog), "Rollout a");
-  await key(dialog, "ArrowUp");
   assert.equal(activeRow(dialog), "Design Doc");
   await key(dialog, "ArrowUp");
-  assert.equal(activeRow(dialog), "Design Doc", "the first row holds");
-  // Across the groups, to the Project.
+  assert.equal(activeRow(dialog), "Open Project");
+  await key(dialog, "ArrowUp");
+  assert.equal(activeRow(dialog), "Open Project", "the first row holds");
+  await key(dialog, "Enter");
+  assert.deepEqual(calls, ["close", `project ${PROJECT}`]);
+  calls.length = 0;
+  // Across the groups, to the last Recent Page.
   await key(dialog, "PageDown");
-  assert.equal(activeRow(dialog), "Rollout");
+  assert.equal(activeRow(dialog), "Rollout d");
   await key(dialog, "ArrowDown");
-  assert.equal(activeRow(dialog), "Rollout", "the last row holds");
+  assert.equal(activeRow(dialog), "Rollout d", "the last row holds");
   assert.ok(document.activeElement === input, "focus stays in the field");
   await key(dialog, "Enter");
-  assert.deepEqual(calls, ["close", "project prj_f4f2c02f-31bc-46f3-876c-1f67991e9f51"]);
+  assert.deepEqual(calls, ["close", `open ${TITLED[4].page_id}`]);
   // Typing starts over: no row is active.
   await type(dialog, "d");
   assert.equal(activeRow(dialog), null);
@@ -553,7 +578,7 @@ test("with text in the field, Enter opens the first result, and Show all keeps t
   assert.ok(document.activeElement === input);
   // New Page is the last row.
   await key(dialog, "ArrowDown");
-  assert.equal(activeRow(dialog), "New Page “rollout”Without a project");
+  assert.equal(activeRow(dialog), "New Page “rollout”");
   await key(dialog, "Enter");
   assert.deepEqual(calls.at(-1), "create rollout");
 });
@@ -671,16 +696,16 @@ test("the active row follows the pointer and focus, so one row at most is marked
   input.focus();
   const rows = [...dialog.querySelectorAll('[role="option"]')];
   await key(dialog, "ArrowDown");
-  assert.equal(activeRow(dialog), "Design Doc");
+  assert.equal(activeRow(dialog), "Rollout a");
   // The pointer moves onto another row.
   await act(() => rows[2].dispatchEvent(new window.MouseEvent("pointermove", { bubbles: true })));
-  assert.equal(activeRow(dialog), rows[2].textContent);
+  assert.equal(activeRow(dialog), rowName(rows[2]));
   // The keys go on from there.
   await key(dialog, "ArrowDown");
-  assert.equal(activeRow(dialog), rows[3].textContent);
+  assert.equal(activeRow(dialog), rowName(rows[3]));
   // Tab moves focus onto a row.
   await act(() => rows[1].focus());
-  assert.equal(activeRow(dialog), rows[1].textContent);
+  assert.equal(activeRow(dialog), rowName(rows[1]));
   assert.equal(dialog.querySelectorAll('[aria-selected="true"]').length, 1);
 });
 
@@ -696,9 +721,9 @@ test("the active row is scrolled into view", async (t) => {
   await key(dialog, "ArrowDown");
   await key(dialog, "ArrowDown");
   assert.deepEqual(seen, [
-    ["Design Doc", { block: "nearest" }],
-    ["Rollout a", { block: "nearest" }],
-    ["Rollout b", { block: "nearest" }],
+    ["Rollout aYour items", { block: "nearest" }],
+    ["Rollout bYour items", { block: "nearest" }],
+    ["Rollout cYour items", { block: "nearest" }],
   ]);
   // The last row holds: nothing new to scroll to.
   await key(dialog, "PageDown");
@@ -712,6 +737,8 @@ test("Go to's list holds rows and groups of rows only", async (t) => {
     pages: [],
     projects: [],
     loading: true,
+    waiting: true,
+    projectGroup: inProject(null),
     onOpenProject: () => {},
     onCreateProject: () => {},
   });
@@ -722,15 +749,137 @@ test("Go to's list holds rows and groups of rows only", async (t) => {
       (element) => !["option", "presentation"].includes(element.getAttribute("role")),
     );
   assert.deepEqual(stray(list), []);
-  assert.equal(list.querySelector('[role="group"][aria-label="Pages"]'), null, "no empty group");
-  // New Project is a row the keys reach.
+  // While both groups wait, each holds the place of its rows, with no line
+  // that says so and no list of every Page or Project.
+  assert.deepEqual(
+    [...list.querySelectorAll('[role="group"]')].map((group) => [
+      group.getAttribute("aria-label"),
+      group.getAttribute("aria-busy"),
+      group.querySelectorAll(".go-to-skeleton-row[aria-hidden='true']").length,
+    ]),
+    [
+      ["In Search beta", "true", 3],
+      ["Recent", "true", 3],
+    ],
+  );
+  assert.equal(dialog.querySelector('[role="status"]'), null);
+  assert.equal(dialog.textContent.includes("Loading every Page"), false);
+  assert.equal(list.querySelector('[aria-label="Projects"]'), null);
+  // Open Project is a row the keys reach.
   dialog.querySelector("input").focus();
   await key(dialog, "ArrowDown");
-  assert.equal(activeRow(dialog).trim(), "New Project");
-  // The status follows the list.
+  assert.equal(activeRow(dialog), "Open Project");
+});
+
+test("the Project group shows five rows with ages, then Show all opens it in place", async (t) => {
+  const now = Date.now();
+  const inSearch = Array.from({ length: 12 }, (_, at) => ({
+    page_id: `6f1c6c2e-4d59-4f0b-9a55-0c1d4c7c2b${String(at).padStart(2, "0")}`,
+    title: `Note ${at}`,
+    updated_at: new Date(now - (at + 1) * 60_000).toISOString(),
+  }));
+  const { dialog, calls } = await picker(t, {
+    goTo: true,
+    currentId: inSearch[0].page_id,
+    pages: [
+      ...TITLED.map((page, at) => ({
+        ...page,
+        updated_at: new Date(now - (at + 1) * 3_600_000).toISOString(),
+      })),
+      // A Page of the Project from the walk does not show in Recent.
+      { ...inSearch[7], project_id: PROJECT },
+    ],
+    projects: [{ project_id: PROJECT, title: "Search beta" }],
+    projectGroup: inProject(inSearch),
+    onOpenProject: (id) => calls.push(`project ${id}`),
+  });
+  const group = dialog.querySelector('[data-go-to-group="project"]');
+  const rows = () => [...group.querySelectorAll("a.picker-page")];
+  assert.deepEqual(
+    rows().map((row) => [rowName(row), row.querySelector(".menu-detail")?.textContent ?? null]),
+    [
+      ["Note 0", null],
+      ["Note 1", "2m"],
+      ["Note 2", "3m"],
+      ["Note 3", "4m"],
+      ["Note 4", "5m"],
+    ],
+  );
+  assert.equal(rows()[0].getAttribute("aria-current"), "page", "the open Page is marked");
+  const recent = dialog.querySelector('[data-go-to-group="recent"]');
+  assert.deepEqual(
+    [...recent.querySelectorAll("a")].map((row) => row.textContent),
+    [
+      "Design DocYour items · 1h",
+      "Rollout aYour items · 2h",
+      "Rollout bYour items · 3h",
+      "Rollout cYour items · 4h",
+      "Rollout dYour items · 5h",
+    ],
+  );
+  // Show all, from the keys: the row it revealed is active next.
+  const input = dialog.querySelector("input");
+  input.focus();
+  for (let step = 0; step < 7; step++) await key(dialog, "ArrowDown");
+  assert.equal(activeRow(dialog), "Show all 12 Pages");
+  await key(dialog, "Enter");
+  assert.equal(rows().length, 12);
+  assert.equal(group.querySelector(".go-to-show-all"), null);
+  assert.equal(activeRow(dialog), "Note 5");
+  assert.ok(document.activeElement === input);
+  // Twelve Project rows, five Recent, Open Project: the list stays small.
+  assert.equal(dialog.querySelectorAll('[role="option"]').length, 18);
+});
+
+test("a Project's own content lists its Pages under its name, with no Open Project", async (t) => {
+  const { dialog } = await picker(t, {
+    goTo: true,
+    currentId: "prj-content",
+    pages: TITLED,
+    projectGroup: inProject(TITLED.slice(1, 3), { own: true }),
+    onOpenProject: () => {},
+  });
+  const group = dialog.querySelector('[data-go-to-group="project"]');
+  assert.equal(group.querySelector("h3").textContent, "Pages in Search beta2");
+  assert.equal(group.querySelector(".go-to-open-project"), null);
+  // Without the Project group's Pages, Recent is the rest.
+  assert.deepEqual([...dialog.querySelectorAll('[data-go-to-group="recent"] a')].map(rowName), [
+    "Design Doc",
+    "Rollout c",
+    "Rollout d",
+  ]);
+});
+
+test("Recent shows up to eight Pages when the open Page is in no Project", async (t) => {
+  const many = Array.from({ length: 900 }, (_, at) => ({
+    page_id: `6f1c6c2e-4d59-4f0b-9a55-${String(at).padStart(12, "0")}`,
+    title: `Page ${at}`,
+  }));
+  const { dialog } = await picker(t, { goTo: true, pages: many, currentId: many[0].page_id });
+  assert.equal(dialog.querySelectorAll('[role="option"]').length, 8);
+  assert.equal(dialog.querySelector('[data-go-to-group="project"]'), null);
+});
+
+test("a Project listing that failed says so after the list", async (t) => {
+  const { dialog } = await picker(t, {
+    goTo: true,
+    pages: TITLED,
+    projectGroup: inProject(null, { failed: true }),
+  });
+  const group = dialog.querySelector('[data-go-to-group="project"]');
+  assert.equal(group.querySelector(".go-to-skeleton-row"), null);
+  assert.equal(group.getAttribute("aria-busy"), "false");
   const status = dialog.querySelector('p[role="status"]');
-  assert.equal(status.textContent, "Loading…");
-  assert.equal(list.contains(status), false);
+  assert.equal(status.textContent, "Couldn’t list the Pages in Search beta.");
+  assert.equal(dialog.querySelector('[role="listbox"]').contains(status), false);
+});
+
+test("while titles are still arriving, typing says so quietly", async (t) => {
+  const { dialog, rerender } = await picker(t, { goTo: true, pages: TITLED, loading: true });
+  await type(dialog, "rollout");
+  assert.equal(dialog.querySelector(".picker-loading").textContent, "Loading titles…");
+  await rerender({ loading: false });
+  assert.equal(dialog.querySelector(".picker-loading"), null);
 });
 
 test("a row that leaves the list while it is active is active no longer", async (t) => {
@@ -757,7 +906,6 @@ test("a row that leaves the list while it is active is active no longer", async 
   const input = dialog.querySelector("input");
   input.focus();
   // A Page's row is active, and the list arrives again without that Page.
-  await key(dialog, "ArrowDown");
   await key(dialog, "ArrowDown");
   assert.equal(activeRow(dialog), "Rollout a");
   await rerender({ pages: TITLED.filter((page) => page.title !== "Rollout a") });

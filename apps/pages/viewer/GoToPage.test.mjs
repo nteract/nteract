@@ -254,11 +254,8 @@ test("the caret's section wins over the scroll position", async (t) => {
 test("beside the Page's own outline, Go to does not repeat it; matches still show", async (t) => {
   article(t);
   pageOutlinePanel(t, true);
-  const resting = await goTo(t, { project: { title: "Search beta", open() {} } });
-  assert.deepEqual(
-    [...resting.container.querySelectorAll('[role="option"]')].map((row) => row.textContent),
-    ["Search beta"],
-  );
+  const resting = await goTo(t);
+  assert.equal(resting.container.querySelector('[role="option"]'), null);
   assert.equal(resting.container.querySelector('[role="group"]'), null);
   const typing = await goTo(t, { query: "rollout" });
   const found = typing.container.querySelector('[role="group"][aria-label="On this Page"]');

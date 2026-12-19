@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   GO_TO_GROUP_ROWS,
+  GO_TO_RECENT_ALONE,
+  GO_TO_RESTING_ROWS,
   goToExpandedEffects,
+  goToResting,
   goToExpandedTransition,
   goToGroupRows,
   goToTitles,
   initialGoToExpanded,
 } from "./go-to-results.ts";
+import { goToFacts } from "./go-to-facts.ts";
 
 test("nothing is expanded at first", () => {
   assert.deepEqual(initialGoToExpanded(), { query: "", groups: [] });
@@ -131,4 +135,151 @@ test("titles list Pages and Projects, best match first", () => {
   assert.deepEqual(names("untitled"), [null]);
   assert.deepEqual(names("nothing here"), []);
   assert.deepEqual(names("  "), []);
+});
+
+const NOW = Date.parse("2026-12-18T12:00:00Z");
+const ago = (minutes) => new Date(NOW - minutes * 60_000).toISOString();
+const page = (id, minutes, extra = {}) => ({
+  page_id: id,
+  title: id,
+  ...(minutes === null ? {} : { updated_at: ago(minutes) }),
+  ...extra,
+});
+const ids = (rows) => rows.map((row) => row.page.page_id);
+const facts = goToFacts([{ project_id: "prj_a", title: "Search beta" }]);
+
+test("Show all in the empty field's Project group reveals from its sixth row", () => {
+  const next = goToExpandedTransition(initialGoToExpanded(), {
+    type: "expand",
+    query: "",
+    group: "project",
+  });
+  assert.deepEqual(next, { query: "", groups: ["project"] });
+  assert.deepEqual(
+    goToExpandedEffects(initialGoToExpanded(), next, {
+      type: "expand",
+      query: "",
+      group: "project",
+    }),
+    [{ type: "focusRow", group: "project", index: GO_TO_RESTING_ROWS }],
+  );
+  assert.equal(GO_TO_RESTING_ROWS, 5);
+  assert.equal(GO_TO_RECENT_ALONE, 8);
+});
+
+test("the Project group lists its Pages newest first, five until expanded", () => {
+  const inProject = Array.from({ length: 12 }, (_, at) =>
+    page(`p${at}`, at === 3 ? 0 : 10 + at, { project_id: "prj_a" }),
+  );
+  const resting = goToResting({
+    pages: [],
+    project: { project_id: "prj_a", pages: inProject },
+    currentId: "p3",
+    expanded: false,
+    facts,
+    now: NOW,
+  });
+  assert.deepEqual(ids(resting.project.rows), ["p3", "p0", "p1", "p2", "p4"]);
+  assert.equal(resting.project.total, 12);
+  assert.equal(resting.project.hidden, 7);
+  assert.deepEqual(
+    resting.project.rows.map((row) => row.detail),
+    ["now", "10m", "11m", "12m", "14m"],
+  );
+  const open = goToResting({
+    pages: [],
+    project: { project_id: "prj_a", pages: inProject },
+    currentId: "p3",
+    expanded: true,
+    facts,
+    now: NOW,
+  });
+  assert.equal(open.project.rows.length, 12);
+  assert.equal(open.project.hidden, 0);
+});
+
+test("a Project listing's rows from another Project never show in its group", () => {
+  const resting = goToResting({
+    pages: [],
+    project: {
+      project_id: "prj_a",
+      pages: [page("a", 1, { project_id: "prj_a" }), page("b", 1, { project_id: "prj_b" })],
+    },
+    currentId: null,
+    expanded: false,
+    facts,
+    now: NOW,
+  });
+  assert.deepEqual(ids(resting.project.rows), ["a"]);
+});
+
+test("Recent leaves out the open Page and every Page of its Project", () => {
+  const pages = [
+    page("current", 0, { project_id: "prj_a" }),
+    page("sibling", 1, { project_id: "prj_a" }),
+    page("mine", 2),
+    page("shared", 3, { shared: true }),
+    page("elsewhere", 4, { project_id: "prj_b" }),
+    page("undated", null),
+    ...Array.from({ length: 10 }, (_, at) => page(`old${at}`, 600 + at)),
+  ];
+  const beside = goToResting({
+    pages,
+    // Still loading: the Project's own Pages are left out of Recent already.
+    project: { project_id: "prj_a", pages: null },
+    currentId: "current",
+    expanded: false,
+    facts,
+    now: NOW,
+  });
+  assert.deepEqual(beside.project, { rows: [], total: 0, hidden: 0 });
+  assert.deepEqual(ids(beside.recent), ["mine", "shared", "elsewhere", "old0", "old1"]);
+  assert.deepEqual(
+    beside.recent.map((row) => row.detail),
+    [
+      "Your items · 2m",
+      "Shared with you · 3m",
+      "Project · 4m",
+      "Your items · 10h",
+      "Your items · 10h",
+    ],
+  );
+  const alone = goToResting({
+    pages,
+    project: null,
+    currentId: "current",
+    expanded: false,
+    facts,
+    now: NOW,
+  });
+  assert.equal(alone.project, null);
+  assert.equal(alone.recent.length, GO_TO_RECENT_ALONE);
+  assert.equal(alone.recent[0].page.page_id, "sibling");
+  assert.equal(alone.recent[0].detail, "Search beta · 1m");
+});
+
+test("Pages with no readable time come last in the order given, with no age", () => {
+  const resting = goToResting({
+    pages: [page("x", null), page("y", null), page("z", 5)],
+    project: null,
+    currentId: null,
+    expanded: false,
+    facts,
+    now: NOW,
+  });
+  assert.deepEqual(ids(resting.recent), ["z", "x", "y"]);
+  assert.deepEqual(
+    resting.recent.map((row) => row.detail),
+    ["Your items · 5m", "Your items", "Your items"],
+  );
+  // content_updated_at wins over updated_at, as the library sorts.
+  const edited = goToResting({
+    pages: [page("renamed", 1, { content_updated_at: ago(90) }), page("written", 30)],
+    project: null,
+    currentId: null,
+    expanded: false,
+    facts,
+    now: NOW,
+  });
+  assert.deepEqual(ids(edited.recent), ["written", "renamed"]);
 });
