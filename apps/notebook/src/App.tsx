@@ -1901,9 +1901,14 @@ function AppContent() {
   }, [openNotebook]);
 
   const condaHandoverKeyRef = useRef<string | null>(null);
+  // The host-managed handover suppresses nteract's own conda error surfaces.
+  // If the host declines or the request fails, bring them back instead of
+  // leaving a dead notebook with no explanation.
+  const [condaHandoverDeclined, setCondaHandoverDeclined] = useState(false);
   useEffect(() => {
     if (lifecycle.lifecycle !== "Error") {
       condaHandoverKeyRef.current = null;
+      setCondaHandoverDeclined((declined) => (declined ? false : declined));
       return;
     }
     if (!embeddedInKiloDesktop || !hostManaged) return;
@@ -1927,9 +1932,15 @@ function AppContent() {
     if (condaHandoverKeyRef.current === dedupKey) return;
     condaHandoverKeyRef.current = dedupKey;
 
-    host.conda?.requestEnvironmentSetup(request).catch((error: unknown) => {
-      logger.warn("[App] Failed to hand conda environment setup over to host:", error);
-    });
+    host.conda
+      ?.requestEnvironmentSetup(request)
+      .then((result) => {
+        if (!result?.accepted) setCondaHandoverDeclined(true);
+      })
+      .catch((error: unknown) => {
+        logger.warn("[App] Failed to hand conda environment setup over to host:", error);
+        setCondaHandoverDeclined(true);
+      });
   }, [
     embeddedInKiloDesktop,
     envSource,
@@ -2254,7 +2265,8 @@ function AppContent() {
           errorDetails,
           errorReason,
           runtime,
-          suppressHostManagedCondaHandover: hostManaged && embeddedInKiloDesktop,
+          suppressHostManagedCondaHandover:
+            hostManaged && embeddedInKiloDesktop && !condaHandoverDeclined,
         }) &&
           dismissedLaunchError !== errorDetails && (
             <KernelLaunchErrorBanner

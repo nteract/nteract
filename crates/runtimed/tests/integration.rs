@@ -7579,7 +7579,7 @@ async fn test_host_managed_conda_handover_states_and_refusals() {
             "kernelspec": { "display_name": "Python 3", "language": "python", "name": "python3" },
             "runt": {
                 "schema_version": "1",
-                "conda": { "dependencies": ["numpy"], "channels": ["conda-forge"] }
+                "conda": { "dependencies": ["numpy"], "channels": ["conda-forge"], "python": "3.11" }
             }
         },
         "cells": []
@@ -7629,6 +7629,7 @@ async fn test_host_managed_conda_handover_states_and_refusals() {
         inline_payload.channels,
         Some(vec!["conda-forge".to_string()])
     );
+    assert_eq!(inline_payload.python.as_deref(), Some("3.11"));
     drop(inline_handle);
 
     // 3. environment.yml with missing prefix -> CondaEnvYmlMissing with structured payload.
@@ -7755,6 +7756,75 @@ async fn test_host_managed_conda_handover_states_and_refusals() {
             Some(std::fs::canonicalize(&fake_prefix).unwrap())
         );
         drop(ipy_handle);
+    }
+
+    // 5. environment.yml env exists but its Python violates the pin -> the
+    //    host must rebuild, so hand over with CondaEnvYmlMissing instead of a
+    //    dead-end prepare failure the notebook cannot fix.
+    #[cfg(unix)]
+    {
+        let mismatch_dir = temp_dir.path().join("yml-python-mismatch");
+        let mismatch_prefix = mismatch_dir.join("conda-prefix");
+        std::fs::create_dir_all(mismatch_prefix.join("bin")).unwrap();
+        std::fs::create_dir_all(mismatch_prefix.join("conda-meta")).unwrap();
+        std::fs::write(mismatch_prefix.join("bin").join("python"), "#!/bin/sh\n").unwrap();
+        std::fs::write(
+            mismatch_prefix
+                .join("conda-meta")
+                .join("python-3.12.1-h0_0.json"),
+            "{}",
+        )
+        .unwrap();
+        std::fs::write(
+            mismatch_dir.join("environment.yml"),
+            format!(
+                "name: mismatch\nprefix: {}\nchannels:\n  - conda-forge\ndependencies:\n  - python=3.11\n",
+                mismatch_prefix.display()
+            ),
+        )
+        .unwrap();
+        let mismatch_nb = mismatch_dir.join("mismatch.ipynb");
+        write_test_ipynb(&mismatch_nb, &[("c1", "code", "1 + 1", vec![])]);
+
+        let opened_mismatch = connect::connect_open(socket_path.clone(), mismatch_nb, "tester")
+            .await
+            .unwrap();
+        let mismatch_handle = opened_mismatch.handle;
+        assert!(wait_for_session_ready(&mismatch_handle, SESSION_READY_TIMEOUT).await);
+        let _ = mismatch_handle
+            .send_request(NotebookRequest::ApproveProjectTrust {
+                directory: mismatch_dir.display().to_string(),
+            })
+            .await
+            .unwrap();
+        let _ = mismatch_handle
+            .send_request(NotebookRequest::LaunchKernel {
+                kernel_type: "python".to_string(),
+                env_source: LaunchSpec::Auto,
+                notebook_path: None,
+            })
+            .await
+            .unwrap();
+
+        let mismatch_state = wait_for_runtime_state(&mismatch_handle, |s| {
+            s.kernel.lifecycle == RuntimeLifecycle::Error
+                && s.kernel.error_reason.as_deref()
+                    == Some(KernelErrorReason::CondaEnvYmlMissing.as_str())
+        })
+        .await;
+        let mismatch_payload = mismatch_state
+            .kernel
+            .error_payload
+            .expect("python mismatch must carry structured payload");
+        assert_eq!(
+            mismatch_payload
+                .prefix
+                .as_deref()
+                .map(|p| std::fs::canonicalize(p).unwrap()),
+            Some(std::fs::canonicalize(&mismatch_prefix).unwrap())
+        );
+        assert_eq!(mismatch_payload.python.as_deref(), Some("3.11.*"));
+        drop(mismatch_handle);
     }
 
     lease.close().await.unwrap();

@@ -313,6 +313,11 @@ pub struct KernelErrorPayload {
     pub channels: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<Vec<String>>,
+    /// Python version constraint declared by the notebook or environment.yml
+    /// (for example `"3.11"`). Hosts need it to reproduce inline conda deps,
+    /// which have no file on disk to read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub python: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env_source: Option<String>,
 }

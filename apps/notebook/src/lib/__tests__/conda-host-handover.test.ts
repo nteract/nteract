@@ -73,6 +73,7 @@ describe("buildCondaSetupHandoverRequest", () => {
           env_name: "demo",
           channels: ["conda-forge"],
           dependencies: ["pandas"],
+          python: "3.11",
         },
       }),
     ).toEqual({
@@ -82,6 +83,7 @@ describe("buildCondaSetupHandoverRequest", () => {
       envName: "demo",
       channels: ["conda-forge"],
       dependencies: ["pandas"],
+      python: "3.11",
     });
 
     expect(

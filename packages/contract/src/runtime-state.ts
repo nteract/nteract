@@ -77,6 +77,8 @@ export interface KernelErrorPayload {
   prefix?: string;
   channels?: string[];
   dependencies?: string[];
+  /** Python version constraint declared by the notebook or environment.yml. */
+  python?: string;
   env_source?: string;
 }
 

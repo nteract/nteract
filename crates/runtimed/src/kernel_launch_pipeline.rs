@@ -799,6 +799,7 @@ async fn prepare_conda_inline_env_for_launch(
             working_directory,
             channels,
             dependencies: deps,
+            python: metadata_snapshot.and_then(get_inline_conda_python),
             env_source: Some(env_source.as_str().to_string()),
             ..Default::default()
         };
@@ -987,6 +988,7 @@ async fn prepare_conda_env_yml_for_launch(
                 prefix: declared_prefix.map(|p| p.to_string_lossy().into_owned()),
                 channels: (!env_config.channels.is_empty()).then(|| env_config.channels.clone()),
                 dependencies: (!payload_deps.is_empty()).then(|| payload_deps.clone()),
+                python: env_config.python.clone(),
                 env_source: Some(env_source.as_str().to_string()),
             };
             return Err(fail_environment_launch_with_payload(
@@ -1008,12 +1010,24 @@ async fn prepare_conda_env_yml_for_launch(
                     "Conda env {:?} has Python {} but environment.yml requests python={}.",
                     conda_prefix, installed, requested
                 );
-                return Err(fail_environment_launch(
+                let payload = KernelErrorPayload {
+                    working_directory,
+                    yml_path,
+                    env_name: env_config.name.clone(),
+                    prefix: Some(conda_prefix.to_string_lossy().into_owned()),
+                    channels: (!env_config.channels.is_empty())
+                        .then(|| env_config.channels.clone()),
+                    dependencies: (!payload_deps.is_empty()).then(|| payload_deps.clone()),
+                    python: env_config.python.clone(),
+                    env_source: Some(env_source.as_str().to_string()),
+                };
+                return Err(fail_environment_launch_with_payload(
                     trigger,
                     room,
                     env_source,
-                    Some(KernelErrorReason::EnvironmentPrepareFailed),
+                    Some(KernelErrorReason::CondaEnvYmlMissing),
                     &details,
+                    Some(&payload),
                 )
                 .await);
             }
@@ -1036,6 +1050,7 @@ async fn prepare_conda_env_yml_for_launch(
                         channels: (!env_config.channels.is_empty())
                             .then(|| env_config.channels.clone()),
                         dependencies: (!payload_deps.is_empty()).then(|| payload_deps.clone()),
+                        python: env_config.python.clone(),
                         env_source: Some(env_source.as_str().to_string()),
                     };
                     return Err(fail_environment_launch_with_payload(
@@ -1053,12 +1068,24 @@ async fn prepare_conda_env_yml_for_launch(
                         "Failed to probe Python interpreter at {:?}: {}",
                         python_path, message
                     );
-                    return Err(fail_environment_launch(
+                    let payload = KernelErrorPayload {
+                        working_directory,
+                        yml_path,
+                        env_name: env_config.name.clone(),
+                        prefix: Some(conda_prefix.to_string_lossy().into_owned()),
+                        channels: (!env_config.channels.is_empty())
+                            .then(|| env_config.channels.clone()),
+                        dependencies: (!payload_deps.is_empty()).then(|| payload_deps.clone()),
+                        python: env_config.python.clone(),
+                        env_source: Some(env_source.as_str().to_string()),
+                    };
+                    return Err(fail_environment_launch_with_payload(
                         trigger,
                         room,
                         env_source,
-                        Some(KernelErrorReason::EnvironmentPrepareFailed),
+                        Some(KernelErrorReason::CondaEnvYmlMissing),
                         &details,
+                        Some(&payload),
                     )
                     .await);
                 }

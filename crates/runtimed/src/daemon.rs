@@ -1215,6 +1215,14 @@ impl Pool {
         self.warming += count;
     }
 
+    /// Give back warming slots reserved by [`Pool::mark_warming`] when the
+    /// warm attempt decides not to run. Without this, a policy change between
+    /// reservation and start (for example a host-managed conda lease arriving
+    /// mid-pass) leaves phantom warming that suppresses every later refill.
+    fn cancel_warming(&mut self, count: usize) {
+        self.warming = self.warming.saturating_sub(count);
+    }
+
     /// Claim one missing slot before starting a replacement in a detached task.
     /// Maintenance or another take may already have claimed the deficit while
     /// the caller was vendoring the acquired environment's launcher.
@@ -7946,6 +7954,13 @@ impl Daemon {
     /// Create a single Conda environment via subprocess and add it to the pool.
     async fn create_conda_env(self: &Arc<Self>) {
         if self.is_conda_host_managed() {
+            // Every caller reserved one warming slot before calling us.
+            // Release it so a later standalone pass can refill the pool.
+            {
+                let mut pool = self.conda_pool.lock().await;
+                pool.cancel_warming(1);
+            }
+            self.update_pool_doc().await;
             return;
         }
         let temp_id = format!("{}{}", crate::POOL_PREFIX_CONDA, uuid::Uuid::new_v4());
@@ -13166,6 +13181,29 @@ mod tests {
             })
         ));
         assert!(daemon.uv_pool.lock().await.tracked_paths().is_empty());
+    }
+
+    #[tokio::test]
+    async fn host_managed_conda_warm_releases_reserved_slot() {
+        let temp_dir = TempDir::new().unwrap();
+        let daemon = Arc::new(Daemon::new_for_test(lease_test_config(&temp_dir)).unwrap());
+        let _lease = daemon.host_environment.register(
+            notebook_protocol::connection::EnvironmentHostCondaMode::HostManaged,
+            notebook_protocol::connection::EnvironmentHostProjectFileOrder::Default,
+        );
+        {
+            let mut pool = daemon.conda_pool.lock().await;
+            pool.mark_warming(1);
+            assert_eq!(pool.stats(), (0, 1));
+        }
+
+        // The warm pass reserved a slot, then the lease arrived before the
+        // build started. The early return must give the slot back so a later
+        // standalone pass can still refill the pool.
+        daemon.create_conda_env().await;
+
+        let (available, warming) = daemon.conda_pool.lock().await.stats();
+        assert_eq!((available, warming), (0, 0));
     }
 
     #[test]

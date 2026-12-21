@@ -75,6 +75,7 @@ export function buildCondaSetupHandoverRequest(params: {
   const dependencies =
     errorPayload?.dependencies ??
     (detectedYml?.parsed.dependencies.length ? detectedYml.parsed.dependencies : undefined);
+  const python = errorPayload?.python;
 
   return {
     reason,
@@ -84,5 +85,6 @@ export function buildCondaSetupHandoverRequest(params: {
     ...(prefix ? { prefix } : {}),
     ...(channels ? { channels } : {}),
     ...(dependencies ? { dependencies } : {}),
+    ...(python ? { python } : {}),
   };
 }
