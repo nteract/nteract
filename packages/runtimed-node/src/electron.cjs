@@ -32,6 +32,7 @@ exports.ELECTRON_HOST_METHODS = Object.freeze([
     "settings.getSynced",
     "settings.setSynced",
     "settings.rotateInstallId",
+    "conda.requestEnvironmentSetup",
 ]);
 const HOST_METHODS = new Set(exports.ELECTRON_HOST_METHODS);
 function isRecord(value) {

@@ -2,6 +2,8 @@ import type { ConnectionStatus } from "runtimed";
 import type { CommandId, CommandPayloads } from "../commands";
 import { isNotebookPresentationConfig } from "../presentation";
 import type {
+  CondaEnvironmentSetupRequest,
+  CondaEnvironmentSetupResult,
   DaemonInfo,
   DaemonProgressPayload,
   DaemonReadyPayload,
@@ -55,6 +57,10 @@ export interface ElectronHostMethodMap {
   "settings.getSynced": { params: undefined; result: HostSyncedSettings };
   "settings.setSynced": { params: { key: string; value: unknown }; result: void };
   "settings.rotateInstallId": { params: undefined; result: string };
+  "conda.requestEnvironmentSetup": {
+    params: CondaEnvironmentSetupRequest;
+    result: CondaEnvironmentSetupResult;
+  };
 }
 
 export type ElectronHostMethod = keyof ElectronHostMethodMap;
@@ -189,6 +195,7 @@ export const ELECTRON_HOST_METHODS = [
   "settings.getSynced",
   "settings.setSynced",
   "settings.rotateInstallId",
+  "conda.requestEnvironmentSetup",
 ] as const satisfies readonly ElectronHostMethod[];
 
 const ELECTRON_HOST_METHOD_SET = new Set<ElectronHostMethod>(ELECTRON_HOST_METHODS);

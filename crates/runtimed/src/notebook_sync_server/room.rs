@@ -179,7 +179,10 @@ impl NotebookFileBinding {
                 .await
                 .and_then(|metadata| metadata.detect_runtime());
             let manifest = if allows_project_files && runtime.as_deref() != Some("deno") {
-                crate::project_file::detect_project_file(canonical)
+                crate::project_file::detect_project_file_with_order(
+                    canonical,
+                    room.project_file_order(),
+                )
             } else {
                 None
             };
@@ -1972,9 +1975,28 @@ pub struct NotebookRoom {
     /// Single-flight authority shared by reconnect-driven and explicit kernel
     /// launches, plus shutdown cancellation.
     pub(crate) kernel_launch_gate: KernelLaunchGate,
+    /// Shared daemon registry of active `Handshake::EnvironmentHost` leases.
+    pub(crate) host_environment: Arc<crate::host_environment::HostEnvironmentRegistry>,
 }
 
 impl NotebookRoom {
+    pub(crate) fn with_host_environment(
+        mut self,
+        host_environment: Arc<crate::host_environment::HostEnvironmentRegistry>,
+    ) -> Self {
+        let managed = host_environment.is_conda_host_managed();
+        let _ = self.state.with_doc(|sd| sd.set_host_managed(managed));
+        self.host_environment = host_environment;
+        self
+    }
+
+    pub(crate) fn is_conda_host_managed(&self) -> bool {
+        self.host_environment.is_conda_host_managed()
+    }
+
+    pub(crate) fn project_file_order(&self) -> crate::project_file::ProjectFileOrder {
+        self.host_environment.project_file_order()
+    }
     /// Serialize room-context changes with project prompt admission/publication.
     pub(crate) async fn set_working_dir(&self, path: Option<PathBuf>) {
         let mut working_dir = self.identity.working_dir.write().await;
@@ -2701,6 +2723,7 @@ impl NotebookRoom {
             next_queue_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             current_runtime_agent_id: Arc::new(RwLock::new(None)),
             kernel_launch_gate: KernelLaunchGate::default(),
+            host_environment: Arc::new(crate::host_environment::HostEnvironmentRegistry::new()),
         })
     }
 

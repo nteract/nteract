@@ -187,6 +187,11 @@ pub enum ProjectContext {
     Detected {
         project_file: ProjectFile,
         parsed: ProjectFileParsed,
+        /// Coexisting environment marker files in the same directory when
+        /// `environment.yml` wins (e.g. `pyproject.toml`, `pixi.toml`,
+        /// `uv.lock`, `.venv`, `requirements.txt`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        alternative_files: Vec<String>,
         observed_at: String,
     },
 
@@ -282,6 +287,34 @@ pub enum KernelErrorReason {
     /// channel unreachable, dependency solve error). `error_details`
     /// carries the rattler/conda error message.
     CondaEnvBuildFailed,
+    /// Conda is managed by the hosting desktop application (e.g. Kilo Desktop)
+    /// and no project file or non-conda inline metadata exists; the host
+    /// should configure/create the default conda environment.
+    HostCondaSetupRequired,
+    /// Inline conda dependency operations were requested while conda is
+    /// managed by the hosting desktop application.
+    CondaHostManaged,
+}
+
+/// Structured handover metadata accompanying [`KernelErrorReason`] values
+/// when conda setup or package operations are handed over to a host
+/// desktop application.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KernelErrorPayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_directory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yml_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_source: Option<String>,
 }
 
 impl KernelErrorReason {
@@ -293,6 +326,8 @@ impl KernelErrorReason {
             Self::IpykernelSitePackagesMismatch => "ipykernel_site_packages_mismatch",
             Self::CondaEnvYmlMissing => "conda_env_yml_missing",
             Self::CondaEnvBuildFailed => "conda_env_build_failed",
+            Self::HostCondaSetupRequired => "host_conda_setup_required",
+            Self::CondaHostManaged => "conda_host_managed",
         }
     }
 
@@ -304,6 +339,8 @@ impl KernelErrorReason {
             "ipykernel_site_packages_mismatch" => Some(Self::IpykernelSitePackagesMismatch),
             "conda_env_yml_missing" => Some(Self::CondaEnvYmlMissing),
             "conda_env_build_failed" => Some(Self::CondaEnvBuildFailed),
+            "host_conda_setup_required" => Some(Self::HostCondaSetupRequired),
+            "conda_host_managed" => Some(Self::CondaHostManaged),
             _ => None,
         }
     }
@@ -875,6 +912,7 @@ mod tests {
                     relative_to_notebook: "../pyproject.toml".into(),
                 },
                 parsed: ProjectFileParsed::default(),
+                alternative_files: Vec::new(),
                 observed_at: "t".into(),
             }
             .variant_str(),
@@ -908,6 +946,7 @@ mod tests {
                 prerelease: None,
                 extras: ProjectFileExtras::None,
             },
+            alternative_files: Vec::new(),
             observed_at: "2026-04-25T12:00:00Z".into(),
         };
         let json = serde_json::to_string(&detected)?;

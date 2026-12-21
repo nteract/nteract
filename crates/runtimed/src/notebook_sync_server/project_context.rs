@@ -263,11 +263,19 @@ async fn run_project_file_watcher(
         Ok(watcher) => watcher,
         Err(error) => {
             error!("[project-watch] Failed to create watcher: {error}");
-            publish_context(room, anchor, generation, &build_context(anchor)).await;
+            let order = room.project_file_order();
+            publish_context(
+                room,
+                anchor,
+                generation,
+                &build_context_with_order(anchor, order),
+            )
+            .await;
             return;
         }
     };
 
+    let mut host_env_rx = room.host_environment.subscribe();
     let mut watched: Vec<PathBuf> = Vec::new();
     let mut ready = Some(ready_tx);
     loop {
@@ -298,7 +306,7 @@ async fn run_project_file_watcher(
             std::mem::take(&mut *invalidated)
         };
         update_watch_dirs(&mut watcher, &mut watched, &desired, removed);
-        let ctx = build_context(anchor);
+        let ctx = build_context_with_order(anchor, room.project_file_order());
         // The manifest boundary can itself change during subscription setup.
         // Expand/shrink coverage and rescan before advertising readiness.
         if daemon_project_file::project_watch_dirs(anchor) != desired {
@@ -319,6 +327,12 @@ async fn run_project_file_watcher(
             biased;
             _ = &mut shutdown_rx => return,
             event = changed_rx.recv() => if event.is_none() { return; },
+            changed = host_env_rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                continue;
+            }
             // No subscription can report recreation when every desired path
             // is absent. Retry coverage without restarting healthy watches.
             _ = tokio::time::sleep(std::time::Duration::from_millis(500)),
@@ -364,15 +378,28 @@ fn relevant_project_event(event: &notify::Event) -> bool {
 
 /// Detect + parse, translating the daemon's internal `DetectedProjectFile`
 /// into the `ProjectContext` shape consumers read.
+#[cfg_attr(not(test), allow(dead_code))]
 fn build_context(notebook_path: &Path) -> ProjectContext {
+    build_context_with_order(
+        notebook_path,
+        daemon_project_file::ProjectFileOrder::Default,
+    )
+}
+
+fn build_context_with_order(
+    notebook_path: &Path,
+    order: daemon_project_file::ProjectFileOrder,
+) -> ProjectContext {
     let observed_at = current_iso_timestamp();
 
-    let Some(detected) = daemon_project_file::detect_project_file(notebook_path) else {
+    let Some(detected) = daemon_project_file::detect_project_file_with_order(notebook_path, order)
+    else {
         return ProjectContext::NotFound { observed_at };
     };
 
     let kind = translate_kind(&detected.kind);
     let relative_to_notebook = relative_to_notebook(notebook_path, &detected.path);
+    let alternative_files = daemon_project_file::detect_alternative_files(&detected);
 
     let content = match std::fs::read_to_string(&detected.path) {
         Ok(s) => s,
@@ -393,6 +420,7 @@ fn build_context(notebook_path: &Path) -> ProjectContext {
                 relative_to_notebook,
             },
             parsed,
+            alternative_files,
             observed_at,
         },
         Err(reason) => ProjectContext::Unreadable {

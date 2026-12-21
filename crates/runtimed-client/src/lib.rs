@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 pub mod client;
 pub mod daemon_connection;
 pub mod daemon_paths;
+pub mod environment_host;
 pub mod execution_store;
 pub mod output_equivalence;
 pub mod protocol;

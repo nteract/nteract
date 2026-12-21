@@ -16,18 +16,18 @@ use notebook_doc::metadata::NotebookMetadataSnapshot;
 use notebook_doc::presence;
 use notebook_protocol::connection::{EnvSource, PackageManager};
 use notebook_protocol::protocol::{FeatureFlags, LaunchedEnvConfig, LocalCondaEnvironment};
-use runtime_doc::{KernelActivity, KernelErrorReason, RuntimeLifecycle};
+use runtime_doc::{KernelActivity, KernelErrorPayload, KernelErrorReason, RuntimeLifecycle};
 
 use crate::daemon::Daemon;
 use crate::notebook_sync_server::{
     acquire_prewarmed_env_with_capture, check_and_broadcast_sync_state, get_inline_conda_channels,
     get_inline_conda_deps, get_inline_conda_python, get_inline_uv_deps, get_inline_uv_prerelease,
     get_inline_uv_requires_python, missing_conda_env_yml_decision, prewarmed_acquire_error_details,
-    publish_environment_launch_error, reset_and_publish_environment_launch_error,
-    reset_starting_state, reset_starting_state_with_outcome,
-    trust_allows_auto_launch_error_publish, try_conda_pool_for_inline_deps,
-    try_uv_pool_for_inline_deps, update_kernel_presence_locked, KernelLaunchAttempt,
-    KernelLaunchCommitRejection, NotebookRoom, ResetOutcome,
+    publish_environment_launch_error_with_payload,
+    reset_and_publish_environment_launch_error_with_payload, reset_starting_state,
+    reset_starting_state_with_outcome, trust_allows_auto_launch_error_publish,
+    try_conda_pool_for_inline_deps, try_uv_pool_for_inline_deps, update_kernel_presence_locked,
+    KernelLaunchAttempt, KernelLaunchCommitRejection, NotebookRoom, ResetOutcome,
 };
 use crate::project_file::ProjectFileKind;
 use crate::project_trust::TrustedProjectManifest;
@@ -144,6 +144,26 @@ pub(crate) async fn resolve_prewarmed_packages(
     }
 }
 
+async fn resolve_working_directory_for_room(
+    room: &NotebookRoom,
+    notebook_path: Option<&Path>,
+) -> Option<String> {
+    if let Some(dir) = notebook_path.and_then(|p| p.parent()) {
+        return Some(dir.to_string_lossy().into_owned());
+    }
+    if let Some(path) = room.file_binding.path().await {
+        if let Some(dir) = path.parent() {
+            return Some(dir.to_string_lossy().into_owned());
+        }
+    }
+    room.identity
+        .working_dir
+        .read()
+        .await
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
 /// Publish an environment preparation failure with trigger-appropriate trust
 /// handling: manual launches reset and publish `Error`; auto-launches reset
 /// starting state to `NotStarted` and suppress publishing `Error` when
@@ -155,14 +175,37 @@ async fn fail_environment_launch(
     reason: Option<KernelErrorReason>,
     details: &str,
 ) -> PrepareEnvFailure {
+    fail_environment_launch_with_payload(trigger, room, env_source, reason, details, None).await
+}
+
+async fn fail_environment_launch_with_payload(
+    trigger: LaunchTrigger,
+    room: &NotebookRoom,
+    env_source: &EnvSource,
+    reason: Option<KernelErrorReason>,
+    details: &str,
+    payload: Option<&KernelErrorPayload>,
+) -> PrepareEnvFailure {
     match trigger {
         LaunchTrigger::Manual => {
             reset_starting_state(room, None).await;
-            publish_environment_launch_error(room, env_source.as_str(), reason, details);
+            publish_environment_launch_error_with_payload(
+                room,
+                env_source.as_str(),
+                reason,
+                details,
+                payload,
+            );
         }
         LaunchTrigger::Auto => {
-            reset_and_publish_environment_launch_error(room, env_source.as_str(), reason, details)
-                .await;
+            reset_and_publish_environment_launch_error_with_payload(
+                room,
+                env_source.as_str(),
+                reason,
+                details,
+                payload,
+            )
+            .await;
         }
     }
     PrepareEnvFailure::Error {
@@ -293,6 +336,29 @@ pub(crate) async fn prepare_environment(
         warn!("[runtime-state] {}", e);
     }
 
+    if room.is_conda_host_managed()
+        && matches!(
+            env_source,
+            EnvSource::Prewarmed(PackageManager::Conda) | EnvSource::Pep723(PackageManager::Conda)
+        )
+    {
+        let working_directory = resolve_working_directory_for_room(room, notebook_path).await;
+        let payload = KernelErrorPayload {
+            working_directory,
+            env_source: Some(env_source.as_str().to_string()),
+            ..Default::default()
+        };
+        return Err(fail_environment_launch_with_payload(
+            trigger,
+            room,
+            env_source,
+            Some(KernelErrorReason::HostCondaSetupRequired),
+            "Conda environment setup is managed by Kilo Desktop.",
+            Some(&payload),
+        )
+        .await);
+    }
+
     // Acquire prewarmed pool environment when this source uses daemon pools.
     // All prewarmed sources (UV, Conda, and Pixi) route through
     // `acquire_prewarmed_env_with_capture` so reopen cache-hits reuse claimed
@@ -397,6 +463,7 @@ pub(crate) async fn prepare_environment(
                 room,
                 env_source,
                 metadata_snapshot,
+                notebook_path,
                 progress_handler.clone(),
                 pooled_env,
             )
@@ -713,15 +780,39 @@ async fn prepare_uv_inline_env_for_launch(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn prepare_conda_inline_env_for_launch(
     trigger: LaunchTrigger,
     daemon: &Arc<Daemon>,
     room: &NotebookRoom,
     env_source: &EnvSource,
     metadata_snapshot: Option<&NotebookMetadataSnapshot>,
+    notebook_path: Option<&Path>,
     progress_handler: Arc<dyn kernel_env::ProgressHandler>,
     pooled_env: Option<crate::PooledEnv>,
 ) -> Result<(Option<crate::PooledEnv>, Option<Vec<String>>), PrepareEnvFailure> {
+    if room.is_conda_host_managed() {
+        let working_directory = resolve_working_directory_for_room(room, notebook_path).await;
+        let deps = metadata_snapshot.and_then(get_inline_conda_deps);
+        let channels = metadata_snapshot.map(get_inline_conda_channels);
+        let payload = KernelErrorPayload {
+            working_directory,
+            channels,
+            dependencies: deps,
+            env_source: Some(env_source.as_str().to_string()),
+            ..Default::default()
+        };
+        return Err(fail_environment_launch_with_payload(
+            trigger,
+            room,
+            env_source,
+            Some(KernelErrorReason::CondaHostManaged),
+            "Conda environments and dependencies are managed by Kilo Desktop.",
+            Some(&payload),
+        )
+        .await);
+    }
+
     let Some(deps) = metadata_snapshot.and_then(get_inline_conda_deps) else {
         return Ok((pooled_env, None));
     };
@@ -834,6 +925,160 @@ async fn prepare_conda_env_yml_for_launch(
     // The directory is trusted, so a missing env is built here like uv and
     // pixi build theirs. Trust is the consent for the build.
     let detected_yml = trusted_yml.detected();
+    if room.is_conda_host_managed() {
+        let mut payload_deps = Vec::new();
+        if let Some(ref py) = env_config.python {
+            if py.starts_with(['=', '<', '>', '!']) {
+                payload_deps.push(format!("python{py}"));
+            } else {
+                payload_deps.push(format!("python={py}"));
+            }
+        }
+        payload_deps.extend(env_config.dependencies.iter().cloned());
+
+        let declared_prefix = env_config.prefix.as_ref().map(|p| {
+            if p.is_absolute() {
+                p.clone()
+            } else {
+                detected_yml
+                    .path
+                    .parent()
+                    .map(|dir| dir.join(p))
+                    .unwrap_or_else(|| p.clone())
+            }
+        });
+        let existing_prefix = if let Some(ref prefix) = declared_prefix {
+            Some(prefix.clone())
+        } else if let Some(ref name) = env_config.name {
+            crate::project_file::find_named_conda_env(name)
+        } else {
+            None
+        };
+        let working_directory = detected_yml
+            .path
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned());
+        let yml_path = Some(detected_yml.path.to_string_lossy().into_owned());
+        let python_path = existing_prefix
+            .as_ref()
+            .map(|p| crate::project_file::conda_python_path(p))
+            .filter(|p| p.exists());
+
+        let (Some(conda_prefix), Some(python_path)) = (existing_prefix, python_path) else {
+            let env_label = env_config
+                .name
+                .as_deref()
+                .or_else(|| {
+                    declared_prefix
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                })
+                .unwrap_or("environment");
+            let details = format!(
+                "Conda environment '{}' for {} is not built yet.",
+                env_label,
+                detected_yml.path.display()
+            );
+            let payload = KernelErrorPayload {
+                working_directory,
+                yml_path,
+                env_name: env_config.name.clone(),
+                prefix: declared_prefix.map(|p| p.to_string_lossy().into_owned()),
+                channels: (!env_config.channels.is_empty()).then(|| env_config.channels.clone()),
+                dependencies: (!payload_deps.is_empty()).then(|| payload_deps.clone()),
+                env_source: Some(env_source.as_str().to_string()),
+            };
+            return Err(fail_environment_launch_with_payload(
+                trigger,
+                room,
+                env_source,
+                Some(KernelErrorReason::CondaEnvYmlMissing),
+                &details,
+                Some(&payload),
+            )
+            .await);
+        };
+
+        if let Some(ref requested) = env_config.python {
+            if !kernel_env::conda::installed_python_matches_constraint(&conda_prefix, requested) {
+                let installed = kernel_env::conda::detect_installed_python_version(&conda_prefix)
+                    .unwrap_or_else(|| "unknown".to_string());
+                let details = format!(
+                    "Conda env {:?} has Python {} but environment.yml requests python={}.",
+                    conda_prefix, installed, requested
+                );
+                return Err(fail_environment_launch(
+                    trigger,
+                    room,
+                    env_source,
+                    Some(KernelErrorReason::EnvironmentPrepareFailed),
+                    &details,
+                )
+                .await);
+            }
+        }
+
+        let diagnostic = kernel_env::diagnose_ipykernel_async(&python_path).await;
+        if !diagnostic.is_present() {
+            match diagnostic {
+                kernel_env::IpykernelDiagnostic::Missing { .. }
+                | kernel_env::IpykernelDiagnostic::SitePackagesMismatch { .. } => {
+                    let details = format!(
+                        "ipykernel is not installed or importable in Conda environment {:?}",
+                        conda_prefix
+                    );
+                    let payload = KernelErrorPayload {
+                        working_directory,
+                        yml_path,
+                        env_name: env_config.name.clone(),
+                        prefix: Some(conda_prefix.to_string_lossy().into_owned()),
+                        channels: (!env_config.channels.is_empty())
+                            .then(|| env_config.channels.clone()),
+                        dependencies: (!payload_deps.is_empty()).then(|| payload_deps.clone()),
+                        env_source: Some(env_source.as_str().to_string()),
+                    };
+                    return Err(fail_environment_launch_with_payload(
+                        trigger,
+                        room,
+                        env_source,
+                        Some(KernelErrorReason::MissingIpykernel),
+                        &details,
+                        Some(&payload),
+                    )
+                    .await);
+                }
+                kernel_env::IpykernelDiagnostic::InterpreterProbeFailed { message, .. } => {
+                    let details = format!(
+                        "Failed to probe Python interpreter at {:?}: {}",
+                        python_path, message
+                    );
+                    return Err(fail_environment_launch(
+                        trigger,
+                        room,
+                        env_source,
+                        Some(KernelErrorReason::EnvironmentPrepareFailed),
+                        &details,
+                    )
+                    .await);
+                }
+                kernel_env::IpykernelDiagnostic::Present { .. } => {}
+            }
+        }
+
+        info!(
+            "[notebook-sync] HostManaged conda:env_yml launching directly from existing prefix {:?}",
+            conda_prefix
+        );
+        let env = Some(crate::PooledEnv {
+            env_type: crate::EnvType::Conda,
+            venv_path: conda_prefix,
+            python_path,
+            prewarmed_packages: vec![],
+        });
+        return Ok((env, metadata_snapshot.and_then(get_inline_conda_deps)));
+    }
+
     if let Some(decision) = missing_conda_env_yml_decision(&detected_yml) {
         info!(
             "[notebook-sync] Building conda env '{}' from trusted {:?}",

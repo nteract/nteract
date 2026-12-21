@@ -248,6 +248,7 @@ export {
   type FileSourceIssue,
   KERNEL_ERROR_REASON,
   type KernelActivity,
+  type KernelErrorPayload,
   type KernelErrorReasonKey,
   type KernelState,
   type ProjectContext,

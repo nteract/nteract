@@ -2714,6 +2714,7 @@ fn test_room_with_path_and_store(
         next_queue_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         current_runtime_agent_id: Arc::new(RwLock::new(None)),
         kernel_launch_gate: KernelLaunchGate::default(),
+        host_environment: Arc::new(crate::host_environment::HostEnvironmentRegistry::new()),
     };
 
     (room, notebook_path)

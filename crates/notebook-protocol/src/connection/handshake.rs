@@ -9,6 +9,36 @@ use super::env::{
 };
 use super::framing::{self, NotebookFrameType};
 
+/// Conda execution mode for a hosting desktop application (e.g. Kilo Desktop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentHostCondaMode {
+    /// Standalone `runtimed`: rattler conda pool and built-in conda builds enabled.
+    #[default]
+    Standalone,
+    /// Host-managed conda: `runtimed` disables rattler conda pool/builds and
+    /// launches only pre-built prefixes, handing missing/unbuilt conda setup to the host.
+    HostManaged,
+}
+
+/// Project file precedence order for a notebook directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentHostProjectFileOrder {
+    /// Default order: `pyproject.toml`, `pixi.toml`, `environment.yml`/`environment.yaml`.
+    #[default]
+    Default,
+    /// Conda-first order: `environment.yml`/`environment.yaml` before `pyproject.toml` and `pixi.toml`.
+    CondaFirst,
+}
+
+/// Acknowledgement frame returned by `runtimed` after registering a
+/// `Handshake::EnvironmentHost` lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvironmentHostAck {
+    pub ok: bool,
+}
+
 /// Channel handshake — the first frame on every connection.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "channel", rename_all = "snake_case")]
@@ -104,6 +134,18 @@ pub enum Handshake {
     /// The newtype body serializes flattened next to the `channel` tag, so
     /// the wire shape is identical to inline variant fields.
     CreateNotebook(CreateNotebookRequest),
+
+    /// Persistent in-memory lease from a hosting desktop application (e.g. Kilo Desktop).
+    ///
+    /// While the stream remains open, `runtimed` applies the advertised conda
+    /// mode and project file precedence order. Closing or dropping the stream
+    /// ends the lease so standalone `runtimed` falls back to `"standalone"` / `"default"`.
+    EnvironmentHost {
+        #[serde(default)]
+        conda_mode: EnvironmentHostCondaMode,
+        #[serde(default)]
+        project_file_order: EnvironmentHostProjectFileOrder,
+    },
 }
 
 /// Request body of the `CreateNotebook` handshake.

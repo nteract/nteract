@@ -929,21 +929,25 @@ async fn handle_attempt(
         };
 
         let environment_mode = *room.identity.environment_mode.read().await;
+        let project_file_order = room.project_file_order();
         let detected_project = if environment_mode.allows_project_files() {
             notebook_path.as_ref().and_then(|path| match auto_scope {
-                Some("uv") => crate::project_file::find_nearest_project_file(
+                Some("uv") => crate::project_file::find_nearest_project_file_with_order(
                     path,
                     &[crate::project_file::ProjectFileKind::PyprojectToml],
+                    project_file_order,
                 ),
-                Some("conda") => crate::project_file::find_nearest_project_file(
+                Some("conda") => crate::project_file::find_nearest_project_file_with_order(
                     path,
                     &[crate::project_file::ProjectFileKind::EnvironmentYml],
+                    project_file_order,
                 ),
-                Some("pixi") => crate::project_file::find_nearest_project_file(
+                Some("pixi") => crate::project_file::find_nearest_project_file_with_order(
                     path,
                     &[crate::project_file::ProjectFileKind::PixiToml],
+                    project_file_order,
                 ),
-                _ => crate::project_file::detect_project_file(path),
+                _ => crate::project_file::detect_project_file_with_order(path, project_file_order),
             })
         } else {
             None
@@ -988,11 +992,18 @@ async fn handle_attempt(
         // override, reopening a captured notebook would route through the
         // inline-deps path and miss the already-claimed env.
         else if let Some(captured_src) = captured_env_source_override(metadata_snapshot.as_ref())
-            .filter(|src| match auto_scope {
-                Some("uv") => matches!(src, EnvSource::Prewarmed(PackageManager::Uv)),
-                Some("conda") => matches!(src, EnvSource::Prewarmed(PackageManager::Conda)),
-                Some("pixi") => false,
-                _ => true,
+            .filter(|src| {
+                if room.is_conda_host_managed()
+                    && matches!(src, EnvSource::Prewarmed(PackageManager::Conda))
+                {
+                    return false;
+                }
+                match auto_scope {
+                    Some("uv") => matches!(src, EnvSource::Prewarmed(PackageManager::Uv)),
+                    Some("conda") => matches!(src, EnvSource::Prewarmed(PackageManager::Conda)),
+                    Some("pixi") => false,
+                    _ => true,
+                }
             })
         {
             info!(
@@ -1079,6 +1090,9 @@ async fn handle_attempt(
                 let fallback = match auto_scope {
                     Some("conda") => EnvSource::Prewarmed(PackageManager::Conda),
                     Some("pixi") => EnvSource::Prewarmed(PackageManager::Pixi),
+                    _ if room.is_conda_host_managed() => {
+                        EnvSource::Prewarmed(PackageManager::Conda)
+                    }
                     _ => {
                         let default_env = daemon.default_python_env().await;
                         match default_env {
@@ -1244,7 +1258,8 @@ async fn handle_attempt(
     if matches!(
         parsed_resolved,
         EnvSource::PixiToml | EnvSource::Pyproject | EnvSource::EnvYml
-    ) {
+    ) && !(room.is_conda_host_managed() && matches!(parsed_resolved, EnvSource::EnvYml))
+    {
         if let Some(ref snap) = metadata_snapshot {
             let has_inline = match parsed_resolved {
                 EnvSource::PixiToml => snap

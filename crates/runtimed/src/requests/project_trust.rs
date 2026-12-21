@@ -136,7 +136,9 @@ async fn room_manifest(room: &NotebookRoom) -> Result<ProjectTrustApprovalContex
         notebook_path
             .as_ref()
             .or(working_dir.as_ref())
-            .and_then(|path| crate::project_file::detect_project_file(path))
+            .and_then(|path| {
+                crate::project_file::detect_project_file_with_order(path, room.project_file_order())
+            })
     }
     .ok_or_else(|| "No project file found for this notebook".to_string())?;
     Ok(ProjectTrustApprovalContext {

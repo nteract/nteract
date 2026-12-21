@@ -8,6 +8,19 @@ export interface ElectronHostUpdaterState {
     version: string | null;
     error: string | null;
 }
+export type CondaEnvironmentSetupReason = "CondaEnvYmlMissing" | "HostCondaSetupRequired" | "MissingIpykernel" | "CondaHostManaged";
+export interface CondaEnvironmentSetupRequest {
+    reason: CondaEnvironmentSetupReason;
+    workingDirectory?: string;
+    ymlPath?: string;
+    envName?: string;
+    prefix?: string;
+    channels?: string[];
+    dependencies?: string[];
+}
+export interface CondaEnvironmentSetupResult {
+    accepted: boolean;
+}
 export interface ElectronHostMethodMap {
     "daemon.isConnected": {
         params: undefined;
@@ -143,6 +156,10 @@ export interface ElectronHostMethodMap {
     "settings.rotateInstallId": {
         params: undefined;
         result: string;
+    };
+    "conda.requestEnvironmentSetup": {
+        params: CondaEnvironmentSetupRequest;
+        result: CondaEnvironmentSetupResult;
     };
 }
 export type ElectronHostMethod = keyof ElectronHostMethodMap;

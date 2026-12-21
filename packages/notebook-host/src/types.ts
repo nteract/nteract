@@ -446,6 +446,33 @@ export interface HostSettings {
   onChanged(cb: (settings: HostSyncedSettings) => void): Unlisten;
 }
 
+export type CondaEnvironmentSetupReason =
+  | "CondaEnvYmlMissing"
+  | "HostCondaSetupRequired"
+  | "MissingIpykernel"
+  | "CondaHostManaged";
+
+export interface CondaEnvironmentSetupRequest {
+  reason: CondaEnvironmentSetupReason;
+  workingDirectory?: string;
+  ymlPath?: string;
+  envName?: string;
+  prefix?: string;
+  channels?: string[];
+  dependencies?: string[];
+}
+
+export interface CondaEnvironmentSetupResult {
+  accepted: boolean;
+}
+
+/** Optional host-managed conda environment setup handover (e.g. Kilo Desktop). */
+export interface HostConda {
+  requestEnvironmentSetup(
+    request: CondaEnvironmentSetupRequest,
+  ): Promise<CondaEnvironmentSetupResult>;
+}
+
 // ── Host ──────────────────────────────────────────────────────────────────
 
 /** Initial presentation for embedded hosts, not notebook state or authorization. */
@@ -489,6 +516,7 @@ export interface NotebookHost {
   readonly externalLinks: HostExternalLinks;
   readonly updater: HostUpdater;
   readonly settings: HostSettings;
+  readonly conda?: HostConda;
   /**
    * Typed action bus shared between host UI surfaces (menus, keyboard,
    * future palette) and the app. Host-side wiring calls `run(id, payload)`;

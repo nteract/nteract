@@ -25,7 +25,8 @@ pub use framing::{
 
 pub use handshake::{
     recv_typed_bootstrap_frame, send_typed_bootstrap_frame, ConnectionBootstrap,
-    CreateNotebookRequest, Handshake, NotebookConnectionInfo, ProtocolCapabilities,
+    CreateNotebookRequest, EnvironmentHostAck, EnvironmentHostCondaMode,
+    EnvironmentHostProjectFileOrder, Handshake, NotebookConnectionInfo, ProtocolCapabilities,
     PutBlobCapability, PROTOCOL_V4, PROTOCOL_VERSION,
 };
 

@@ -845,4 +845,58 @@ describe("connection/identity slot wiring", () => {
     expect(appSource).not.toMatch(/\[activeRailPanel, setActiveRailPanel\] = useState/);
     expect(appSource).not.toMatch(/\[railCollapsed, setRailCollapsed\] = useState/);
   });
+
+  it("suppresses duplicate conda handover notices when embedded in Kilo Desktop", () => {
+    render(
+      <NotebookToolbar
+        {...baseProps}
+        {...propsForStatus(KERNEL_STATUS.ERROR)}
+        lifecycle={{ lifecycle: "Error" }}
+        runtime="python"
+        errorReason={KERNEL_ERROR_REASON.CONDA_ENV_YML_MISSING}
+        kernelErrorMessage="Conda environment missing. Run: conda env create -f /tmp/environment.yml"
+        hostManaged
+        embeddedInKiloDesktop
+      />,
+    );
+
+    expect(screen.queryByTestId("conda-env-yml-missing-banner")).not.toBeInTheDocument();
+  });
+
+  it("shows factual alternative_files notice outside embedded KD host", () => {
+    render(
+      <NotebookToolbar
+        {...baseProps}
+        projectContext={{
+          state: "Detected",
+          project_file: {
+            kind: "EnvironmentYml",
+            absolute_path: "/tmp/project/environment.yml",
+            relative_to_notebook: "environment.yml",
+          },
+          parsed: {
+            dependencies: ["python=3.11"],
+            dev_dependencies: [],
+            requires_python: null,
+            prerelease: null,
+            extras: {
+              kind: "EnvironmentYml",
+              channels: ["conda-forge"],
+              pip: [],
+              name: "demo",
+              prefix: null,
+            },
+          },
+          alternative_files: ["pyproject.toml", "uv.lock"],
+          observed_at: "2026-12-14T00:00:00Z",
+        }}
+      />,
+    );
+
+    const notice = screen.getByTestId("conda-alternative-files-notice");
+    expect(notice).toHaveTextContent(
+      "Using Conda (environment.yml). Also found: pyproject.toml, uv.lock",
+    );
+    expect(notice.textContent).not.toMatch(/taking precedence/i);
+  });
 });

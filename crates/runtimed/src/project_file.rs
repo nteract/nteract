@@ -9,6 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub use notebook_protocol::connection::EnvironmentHostProjectFileOrder as ProjectFileOrder;
+
 /// The type of project file detected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectFileKind {
@@ -36,13 +38,52 @@ impl DetectedProjectFile {
     }
 }
 
-/// Mapping from filename to project file kind, in tiebreaker priority order.
+/// Mapping from filename to project file kind, in default tiebreaker priority order.
 const ALL_CANDIDATES: &[(&str, ProjectFileKind)] = &[
     ("pyproject.toml", ProjectFileKind::PyprojectToml),
     ("pixi.toml", ProjectFileKind::PixiToml),
     ("environment.yml", ProjectFileKind::EnvironmentYml),
     ("environment.yaml", ProjectFileKind::EnvironmentYml),
 ];
+
+/// Mapping from filename to project file kind, in Conda-first tiebreaker priority order.
+const CONDA_FIRST_CANDIDATES: &[(&str, ProjectFileKind)] = &[
+    ("environment.yml", ProjectFileKind::EnvironmentYml),
+    ("environment.yaml", ProjectFileKind::EnvironmentYml),
+    ("pyproject.toml", ProjectFileKind::PyprojectToml),
+    ("pixi.toml", ProjectFileKind::PixiToml),
+];
+
+const ALTERNATIVE_CONDA_SIBLINGS: &[&str] = &[
+    "pyproject.toml",
+    "pixi.toml",
+    "uv.lock",
+    ".venv",
+    "requirements.txt",
+];
+
+fn candidates_for_order(order: ProjectFileOrder) -> &'static [(&'static str, ProjectFileKind)] {
+    match order {
+        ProjectFileOrder::Default => ALL_CANDIDATES,
+        ProjectFileOrder::CondaFirst => CONDA_FIRST_CANDIDATES,
+    }
+}
+
+/// List coexisting environment marker files in the same directory when
+/// `environment.yml` / `environment.yaml` wins project file detection.
+pub fn detect_alternative_files(detected: &DetectedProjectFile) -> Vec<String> {
+    if detected.kind != ProjectFileKind::EnvironmentYml {
+        return Vec::new();
+    }
+    let Some(dir) = detected.path.parent() else {
+        return Vec::new();
+    };
+    ALTERNATIVE_CONDA_SIBLINGS
+        .iter()
+        .filter(|name| dir.join(name).exists())
+        .map(|name| (*name).to_string())
+        .collect()
+}
 
 /// Walk up from `start_path` checking each directory for project files.
 ///
@@ -58,13 +99,22 @@ pub fn find_nearest_project_file(
     start_path: &Path,
     kinds: &[ProjectFileKind],
 ) -> Option<DetectedProjectFile> {
-    find_nearest_project_file_with_home(start_path, kinds, dirs::home_dir())
+    find_nearest_project_file_with_order(start_path, kinds, ProjectFileOrder::Default)
+}
+
+pub fn find_nearest_project_file_with_order(
+    start_path: &Path,
+    kinds: &[ProjectFileKind],
+    order: ProjectFileOrder,
+) -> Option<DetectedProjectFile> {
+    find_nearest_project_file_with_home(start_path, kinds, dirs::home_dir(), order)
 }
 
 fn find_nearest_project_file_with_home(
     start_path: &Path,
     kinds: &[ProjectFileKind],
     home_dir: Option<PathBuf>,
+    order: ProjectFileOrder,
 ) -> Option<DetectedProjectFile> {
     let start_dir = if start_path.is_file() {
         start_path.parent()?
@@ -72,6 +122,7 @@ fn find_nearest_project_file_with_home(
         start_path
     };
 
+    let candidates = candidates_for_order(order);
     let mut current = start_dir.to_path_buf();
     loop {
         // Treat the home directory as a boundary, not a project root. A
@@ -85,7 +136,7 @@ fn find_nearest_project_file_with_home(
         }
 
         // Check all requested project file types at this level, in tiebreaker order
-        for (filename, kind) in ALL_CANDIDATES {
+        for (filename, kind) in candidates {
             if !kinds.contains(kind) {
                 continue;
             }
@@ -179,12 +230,20 @@ fn project_watch_dirs_with_home(start_path: &Path, home_dir: Option<PathBuf>) ->
 
 /// Convenience function: detect project file with all kinds enabled.
 pub fn detect_project_file(notebook_path: &Path) -> Option<DetectedProjectFile> {
+    detect_project_file_with_order(notebook_path, ProjectFileOrder::Default)
+}
+
+/// Detect project file with all kinds enabled using the specified precedence order.
+pub fn detect_project_file_with_order(
+    notebook_path: &Path,
+    order: ProjectFileOrder,
+) -> Option<DetectedProjectFile> {
     let all_kinds = vec![
         ProjectFileKind::PyprojectToml,
         ProjectFileKind::PixiToml,
         ProjectFileKind::EnvironmentYml,
     ];
-    find_nearest_project_file(notebook_path, &all_kinds)
+    find_nearest_project_file_with_order(notebook_path, &all_kinds, order)
 }
 
 /// Check if a pyproject.toml contains a `[tool.pixi]` section.
@@ -557,6 +616,7 @@ mod tests {
                 ProjectFileKind::EnvironmentYml,
             ],
             Some(home),
+            ProjectFileOrder::Default,
         );
 
         assert!(
@@ -795,5 +855,53 @@ mod tests {
         assert_eq!(python, PathBuf::from("/opt/conda/envs/test/bin/python"));
         #[cfg(target_os = "windows")]
         assert_eq!(python, PathBuf::from("/opt/conda/envs/test/python.exe"));
+    }
+
+    #[test]
+    fn test_conda_first_precedence_and_alternative_files() {
+        let temp = TempDir::new().unwrap();
+        write_file(temp.path(), "pyproject.toml", "[project]\nname = \"test\"");
+        write_file(temp.path(), "pixi.toml", "[project]\nname = \"test\"");
+        write_file(temp.path(), "uv.lock", "version = 1\n");
+        write_file(temp.path(), "requirements.txt", "numpy\n");
+        std::fs::create_dir_all(temp.path().join(".venv")).unwrap();
+        write_file(
+            temp.path(),
+            "environment.yml",
+            "name: test\ndependencies:\n  - python=3.11\n",
+        );
+
+        let default_found = detect_project_file_with_order(temp.path(), ProjectFileOrder::Default)
+            .expect("default finds pyproject.toml");
+        assert_eq!(default_found.kind, ProjectFileKind::PyprojectToml);
+        assert!(detect_alternative_files(&default_found).is_empty());
+
+        let conda_found = detect_project_file_with_order(temp.path(), ProjectFileOrder::CondaFirst)
+            .expect("conda_first finds environment.yml");
+        assert_eq!(conda_found.kind, ProjectFileKind::EnvironmentYml);
+        assert_eq!(
+            detect_alternative_files(&conda_found),
+            vec![
+                "pyproject.toml".to_string(),
+                "pixi.toml".to_string(),
+                "uv.lock".to_string(),
+                ".venv".to_string(),
+                "requirements.txt".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_conda_first_respects_closest_directory_level() {
+        let temp = TempDir::new().unwrap();
+        let sub = temp.path().join("notebooks");
+        std::fs::create_dir_all(&sub).unwrap();
+        write_file(temp.path(), "environment.yml", "name: root-env\n");
+        write_file(&sub, "pyproject.toml", "[project]\nname = \"sub\"");
+
+        // Closer directory still wins over parent directory's environment.yml
+        let found = detect_project_file_with_order(&sub, ProjectFileOrder::CondaFirst)
+            .expect("closer pyproject wins");
+        assert_eq!(found.kind, ProjectFileKind::PyprojectToml);
     }
 }

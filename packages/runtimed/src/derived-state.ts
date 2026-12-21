@@ -116,6 +116,8 @@ export interface EnvironmentYmlDeps {
   name: string | null;
   /** environment.yml `prefix:`, an explicit env path used instead of `name:`. */
   prefix?: string | null;
+  /** Coexisting env marker files in the same directory. */
+  alternative_files?: string[];
   dependencies: string[];
   pip_dependencies: string[];
   python: string | null;
@@ -233,6 +235,8 @@ export function deriveEnvManager(
     }
   }
 
+  if (state.host_managed) return "conda";
+
   return metadata.defaultPythonEnv ?? null;
 }
 
@@ -332,6 +336,7 @@ export function deriveEnvironmentYml(ctx: ProjectContext): {
     relative_path: ctx.project_file.relative_to_notebook,
     name,
     prefix,
+    ...(ctx.alternative_files?.length ? { alternative_files: ctx.alternative_files } : {}),
     python: ctx.parsed.requires_python,
     channels,
   };

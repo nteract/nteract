@@ -127,9 +127,9 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    BokehSessionState, BokehSessionStatus, KernelActivity, KernelErrorReason, ProjectContext,
-    ProjectFile, ProjectFileExtras, ProjectFileKind, ProjectFileParsed, RuntimeLifecycle,
-    StreamOutputState,
+    BokehSessionState, BokehSessionStatus, KernelActivity, KernelErrorPayload, KernelErrorReason,
+    ProjectContext, ProjectFile, ProjectFileExtras, ProjectFileKind, ProjectFileParsed,
+    RuntimeLifecycle, StreamOutputState,
 };
 
 #[cfg(test)]
@@ -188,6 +188,10 @@ pub struct KernelState {
     /// "scaffolded but unset" (same convention as `error_reason`).
     #[serde(default)]
     pub error_details: Option<String>,
+    /// Structured metadata for error handovers (e.g. missing environment.yml,
+    /// missing ipykernel prefix, or host-managed conda setup).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_payload: Option<KernelErrorPayload>,
     /// Liveness heartbeat: ISO-8601 timestamp the runtime peer was last
     /// known present on the sync link, refreshed by the room as it observes
     /// the peer. `None` when absent (no peer has reported in, a pre-field doc,
@@ -220,6 +224,7 @@ impl Default for KernelState {
             lifecycle: RuntimeLifecycle::NotStarted,
             error_reason: None,
             error_details: None,
+            error_payload: None,
             last_seen: None,
         }
     }
@@ -655,6 +660,10 @@ pub struct RuntimeState {
     /// Room-host-owned active workstation attachment projection.
     #[serde(default)]
     pub workstation: Option<WorkstationAttachmentState>,
+    /// True while a hosting desktop application (e.g. Kilo Desktop) holds a
+    /// `HostManaged` conda environment lease on the daemon.
+    #[serde(default)]
+    pub host_managed: bool,
 }
 
 use crate::RuntimeStateError;
@@ -1515,12 +1524,45 @@ impl RuntimeStateDoc {
         reason: Option<KernelErrorReason>,
         details: Option<&str>,
     ) -> Result<(), RuntimeStateError> {
+        self.set_lifecycle_with_error_payload(lifecycle, reason, details, None)
+    }
+
+    /// Like [`set_lifecycle_with_error_details`] but also writes structured
+    /// handover metadata (`kernel/error_payload` JSON) for host-managed setup.
+    pub fn set_lifecycle_with_error_payload(
+        &mut self,
+        lifecycle: &RuntimeLifecycle,
+        reason: Option<KernelErrorReason>,
+        details: Option<&str>,
+        payload: Option<&KernelErrorPayload>,
+    ) -> Result<(), RuntimeStateError> {
         self.set_lifecycle(lifecycle)?;
         let kernel = self.scaffold_map("kernel")?;
         let reason_str = reason.map(|r| r.as_str()).unwrap_or("");
         self.doc.put(&kernel, "error_reason", reason_str)?;
         let details_str = details.unwrap_or("");
         self.doc.put(&kernel, "error_details", details_str)?;
+        match payload {
+            Some(payload) => {
+                let json = serde_json::to_string(payload).unwrap_or_default();
+                self.doc.put(&kernel, "error_payload", json.as_str())?;
+            }
+            None => {
+                if let Ok(Some((_, _))) = self.doc.get(&kernel, "error_payload") {
+                    self.doc.delete(&kernel, "error_payload")?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Set whether conda environments are managed by a hosting desktop app.
+    pub fn set_host_managed(&mut self, host_managed: bool) -> Result<(), RuntimeStateError> {
+        let env = self.scaffold_map("env")?;
+        if self.read_bool(&env, "host_managed") == host_managed {
+            return Ok(());
+        }
+        self.doc.put(&env, "host_managed", host_managed)?;
         Ok(())
     }
 
@@ -3209,6 +3251,7 @@ impl RuntimeStateDoc {
                         relative_to_notebook: self.read_str(&pc, "relative_to_notebook"),
                     },
                     parsed: self.read_project_file_parsed(&pc),
+                    alternative_files: self.read_str_list(&pc, "alternative_files"),
                     observed_at: self.read_str(&pc, "observed_at"),
                 }
             }
@@ -3240,6 +3283,9 @@ impl RuntimeStateDoc {
         self.doc.put(&pc, "relative_to_notebook", "")?;
         self.doc.put(&pc, "unreadable_path", "")?;
         self.doc.put(&pc, "unreadable_reason", "")?;
+        if let Ok(Some((_, _))) = self.doc.get(&pc, "alternative_files") {
+            self.doc.delete(&pc, "alternative_files")?;
+        }
         self.clear_project_file_parsed(&pc)?;
 
         match ctx {
@@ -3250,6 +3296,7 @@ impl RuntimeStateDoc {
             ProjectContext::Detected {
                 project_file,
                 parsed,
+                alternative_files,
                 observed_at,
             } => {
                 self.doc.put(&pc, "observed_at", observed_at.as_str())?;
@@ -3261,6 +3308,14 @@ impl RuntimeStateDoc {
                     "relative_to_notebook",
                     project_file.relative_to_notebook.as_str(),
                 )?;
+                if !alternative_files.is_empty() {
+                    let alt_list = self
+                        .doc
+                        .put_object(&pc, "alternative_files", ObjType::List)?;
+                    for (i, alt) in alternative_files.iter().enumerate() {
+                        self.doc.insert(&alt_list, i, alt.as_str())?;
+                    }
+                }
                 self.write_project_file_parsed(&pc, parsed)?;
             }
             ProjectContext::Unreadable {
@@ -3790,6 +3845,9 @@ impl RuntimeStateDoc {
                         }
                     });
                 let error_details = automunge::read_str_if_present(&self.doc, k, "error_details");
+                let error_payload = automunge::read_str_if_present(&self.doc, k, "error_payload")
+                    .filter(|s| !s.is_empty())
+                    .and_then(|s| serde_json::from_str::<KernelErrorPayload>(&s).ok());
                 let last_seen = automunge::read_str_if_present(&self.doc, k, "last_seen");
                 KernelState {
                     status: status.to_string(),
@@ -3804,6 +3862,7 @@ impl RuntimeStateDoc {
                     lifecycle,
                     error_reason,
                     error_details,
+                    error_payload,
                     last_seen,
                 }
             })
@@ -3874,6 +3933,11 @@ impl RuntimeStateDoc {
         let comms = self.get_comms();
         let bokeh_sessions = self.get_bokeh_sessions();
 
+        let host_managed = env
+            .as_ref()
+            .map(|e| self.read_bool(e, "host_managed"))
+            .unwrap_or(false);
+
         RuntimeState {
             runtime_state_doc_id,
             kernel: kernel_state,
@@ -3889,6 +3953,7 @@ impl RuntimeStateDoc {
             bokeh_sessions,
             project_context: self.project_context(),
             workstation,
+            host_managed,
         }
     }
 
@@ -8978,6 +9043,7 @@ mod tests {
                 prerelease: None,
                 extras: ProjectFileExtras::None,
             },
+            alternative_files: Vec::new(),
             observed_at: "2026-04-25T12:00:00Z".into(),
         };
         doc.set_project_context(&ctx)?;
@@ -9004,6 +9070,7 @@ mod tests {
                     pypi_dependencies: vec!["requests".into()],
                 },
             },
+            alternative_files: Vec::new(),
             observed_at: "2026-04-25T12:00:00Z".into(),
         };
         doc.set_project_context(&ctx)?;
@@ -9033,6 +9100,7 @@ mod tests {
                     prefix: None,
                 },
             },
+            alternative_files: vec!["pyproject.toml".into(), "uv.lock".into()],
             observed_at: "2026-04-25T12:00:00Z".into(),
         };
         doc.set_project_context(&ctx)?;
@@ -9093,6 +9161,7 @@ mod tests {
                 prerelease: None,
                 extras: ProjectFileExtras::None,
             },
+            alternative_files: Vec::new(),
             observed_at: "t0".into(),
         })?;
         doc.set_project_context(&ProjectContext::NotFound {
@@ -9120,6 +9189,7 @@ mod tests {
                 relative_to_notebook: "../pyproject.toml".into(),
             },
             parsed: ProjectFileParsed::default(),
+            alternative_files: Vec::new(),
             observed_at: "t0".into(),
         };
         doc.set_project_context(&ctx)?;

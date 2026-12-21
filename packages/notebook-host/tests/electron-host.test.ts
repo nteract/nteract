@@ -542,4 +542,50 @@ describe("Electron notebook host", () => {
 
     expect(nativeRelay.close).toHaveBeenCalledOnce();
   });
+
+  it("forwards conda.requestEnvironmentSetup requests and delivers kernel.start commands", async () => {
+    const ports = linkedPorts();
+    const nativeRelay = fakeRelay();
+    const invoke = vi.fn(async () => ({ accepted: true }));
+    const server = serveElectronNotebookHost({
+      port: ports.main,
+      relay: nativeRelay.relay,
+      handler: { invoke } as unknown as ElectronNotebookHostHandler,
+    });
+    const host = createElectronHost({
+      port: ports.renderer,
+      bootstrap: {
+        protocolVersion: ELECTRON_HOST_PROTOCOL_VERSION,
+        outputDocumentUrl: "app://nteract/output-frame.html",
+      },
+    });
+    const kernelStart = vi.fn();
+    host.commands.register("kernel.start", kernelStart);
+
+    try {
+      const response = await host.conda?.requestEnvironmentSetup({
+        reason: "CondaEnvYmlMissing",
+        workingDirectory: "/tmp/project",
+        ymlPath: "/tmp/project/environment.yml",
+        envName: "analysis",
+        channels: ["conda-forge"],
+        dependencies: ["pandas"],
+      });
+      expect(response).toEqual({ accepted: true });
+      expect(invoke).toHaveBeenCalledWith("conda.requestEnvironmentSetup", {
+        reason: "CondaEnvYmlMissing",
+        workingDirectory: "/tmp/project",
+        ymlPath: "/tmp/project/environment.yml",
+        envName: "analysis",
+        channels: ["conda-forge"],
+        dependencies: ["pandas"],
+      });
+
+      server.emit("command", { id: "kernel.start", payload: undefined });
+      await flushMessages();
+      expect(kernelStart).toHaveBeenCalledTimes(1);
+    } finally {
+      await server.close();
+    }
+  });
 });

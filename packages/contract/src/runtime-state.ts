@@ -29,7 +29,9 @@ export type KernelErrorReasonKey =
   | "dependency_cache_missing_ipykernel"
   | "ipykernel_site_packages_mismatch"
   | "conda_env_yml_missing"
-  | "conda_env_build_failed";
+  | "conda_env_build_failed"
+  | "host_conda_setup_required"
+  | "conda_host_managed";
 
 /**
  * Typed error-reason strings. Mirrors `KernelErrorReason::as_str()` on
@@ -55,7 +57,28 @@ export const KERNEL_ERROR_REASON = {
    * carries the rattler/conda error message.
    */
   CONDA_ENV_BUILD_FAILED: "conda_env_build_failed",
+  /**
+   * Conda is managed by the hosting desktop application and no project file
+   * or non-conda inline metadata exists.
+   */
+  HOST_CONDA_SETUP_REQUIRED: "host_conda_setup_required",
+  /**
+   * Inline conda dependency operations were requested while conda is
+   * managed by the hosting desktop application.
+   */
+  CONDA_HOST_MANAGED: "conda_host_managed",
 } as const satisfies Record<string, KernelErrorReasonKey>;
+
+/** Structured metadata accompanying host-managed conda error handovers. */
+export interface KernelErrorPayload {
+  working_directory?: string;
+  yml_path?: string;
+  env_name?: string;
+  prefix?: string;
+  channels?: string[];
+  dependencies?: string[];
+  env_source?: string;
+}
 
 /**
  * Lifecycle of a runtime, from not-started through running to shutdown.
@@ -98,6 +121,8 @@ export interface KernelState {
    * remediation command. `null`/empty when absent or unset.
    */
   error_details: string | null;
+  /** Structured handover metadata accompanying host-managed conda error states. */
+  error_payload?: KernelErrorPayload | null;
   name: string;
   language: string;
   env_source: string;
@@ -332,6 +357,8 @@ export type ProjectContext =
       state: "Detected";
       project_file: ProjectFile;
       parsed: ProjectFileParsed;
+      /** Coexisting env marker files when `environment.yml` wins. */
+      alternative_files?: string[];
       observed_at: string;
     }
   | {
@@ -521,6 +548,11 @@ export interface RuntimeState {
    * Room-host-owned active workstation attachment projection.
    */
   workstation: WorkstationAttachmentState | null;
+  /**
+   * True when conda environments are managed by a hosting desktop app (e.g.
+   * Kilo Desktop) via an active `Handshake::EnvironmentHost` lease.
+   */
+  host_managed?: boolean;
 }
 
 // ── Defaults ─────────────────────────────────────────────────────────
@@ -550,6 +582,7 @@ export const DEFAULT_RUNTIME_STATE: RuntimeState = {
     lifecycle: { lifecycle: "NotStarted" },
     error_reason: "",
     error_details: "",
+    error_payload: null,
     name: "",
     language: "",
     env_source: "",
@@ -593,6 +626,7 @@ export const DEFAULT_RUNTIME_STATE: RuntimeState = {
   bokeh_sessions: {},
   project_context: { state: "Pending" },
   workstation: null,
+  host_managed: false,
 };
 
 // ── Utilities ────────────────────────────────────────────────────────

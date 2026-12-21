@@ -50,6 +50,7 @@ export function shouldShowKernelLaunchErrorBanner(params: {
   errorDetails: string | null;
   errorReason: string | null;
   runtime: string | null;
+  suppressHostManagedCondaHandover?: boolean;
 }): boolean {
   if (params.lifecycle.lifecycle !== "Error") return false;
   if (!params.errorDetails || params.errorDetails.length === 0) return false;
@@ -57,6 +58,13 @@ export function shouldShowKernelLaunchErrorBanner(params: {
   if (params.errorReason === KERNEL_ERROR_REASON.DEPENDENCY_CACHE_MISSING_IPYKERNEL) return false;
   if (params.errorReason === KERNEL_ERROR_REASON.IPYKERNEL_SITE_PACKAGES_MISMATCH) return false;
   if (params.errorReason === KERNEL_ERROR_REASON.CONDA_ENV_YML_MISSING) return false;
+  if (
+    params.suppressHostManagedCondaHandover &&
+    (params.errorReason === KERNEL_ERROR_REASON.HOST_CONDA_SETUP_REQUIRED ||
+      params.errorReason === KERNEL_ERROR_REASON.CONDA_HOST_MANAGED)
+  ) {
+    return false;
+  }
   if (isRuntimePeerDisconnectedErrorDetails(params.errorDetails)) return false;
   if (params.runtime === "deno") return false;
   return true;

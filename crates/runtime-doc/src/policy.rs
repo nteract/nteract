@@ -236,6 +236,13 @@ fn validate_runtime_peer_room_host_owned_delta(
             "room-host/daemon-owned",
         ));
     }
+    if before.state.host_managed != after.state.host_managed {
+        return Err(runtime_state_policy_error(
+            scope,
+            "host_managed",
+            "room-host/daemon-owned",
+        ));
+    }
     if before.state.env != after.state.env {
         return Err(runtime_state_policy_error(
             scope,

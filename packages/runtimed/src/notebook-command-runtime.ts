@@ -83,6 +83,8 @@ const ERROR_REASON_LABELS: Record<string, string> = {
   [KERNEL_ERROR_REASON.IPYKERNEL_SITE_PACKAGES_MISMATCH]: "Python environment mismatch",
   [KERNEL_ERROR_REASON.CONDA_ENV_YML_MISSING]: "Conda environment missing",
   [KERNEL_ERROR_REASON.CONDA_ENV_BUILD_FAILED]: "Conda environment build failed",
+  [KERNEL_ERROR_REASON.HOST_CONDA_SETUP_REQUIRED]: "Conda environment setup required",
+  [KERNEL_ERROR_REASON.CONDA_HOST_MANAGED]: "Managed by Kilo Desktop",
 };
 
 /**

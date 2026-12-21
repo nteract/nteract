@@ -158,6 +158,10 @@ import {
   navigateToNotebookStageFromRail,
 } from "@/components/notebook/rail-stage-navigation";
 import { desktopNotebookShellCapabilities } from "./lib/desktop-shell-capabilities";
+import {
+  buildCondaSetupHandoverRequest,
+  resolveCondaHandoverReason,
+} from "./lib/conda-host-handover";
 import { getTrustApprovalHandoffDisplayStatus, KERNEL_STATUS } from "./lib/kernel-status";
 import { useNotebookActionPolicy } from "./lib/notebook-action-policy";
 import { useObservable } from "./lib/use-observable";
@@ -1200,8 +1204,11 @@ function AppContent() {
     installExecutionPerformanceApi();
   }, []);
 
+  const hostManaged = runtimeState.host_managed ?? false;
+  const embeddedInKiloDesktop = Boolean(host.conda?.requestEnvironmentSetup);
+
   useEffect(() => {
-    if (lifecycle.lifecycle !== "AwaitingEnvBuild") {
+    if (hostManaged || lifecycle.lifecycle !== "AwaitingEnvBuild") {
       setEnvBuildDialogOpen(false);
       setDismissedEnvBuildDetails(null);
       return;
@@ -1209,7 +1216,7 @@ function AppContent() {
     if (errorDetails !== dismissedEnvBuildDetails) {
       setEnvBuildDialogOpen(true);
     }
-  }, [dismissedEnvBuildDetails, errorDetails, lifecycle.lifecycle]);
+  }, [dismissedEnvBuildDetails, errorDetails, hostManaged, lifecycle.lifecycle]);
 
   // Older daemons predate the additive field and omit it entirely.
   const projectTrust = runtimeState.project_trust ?? DEFAULT_PROJECT_TRUST_STATE;
@@ -1893,6 +1900,58 @@ function AppContent() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [openNotebook]);
 
+  const condaHandoverKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (lifecycle.lifecycle !== "Error") {
+      condaHandoverKeyRef.current = null;
+      return;
+    }
+    if (!embeddedInKiloDesktop || !hostManaged) return;
+
+    const reason = resolveCondaHandoverReason({
+      hostManaged,
+      lifecycle,
+      errorReason,
+      envSource,
+      errorPayload: runtimeState.kernel.error_payload,
+    });
+    if (!reason) return;
+
+    const request = buildCondaSetupHandoverRequest({
+      reason,
+      errorPayload: runtimeState.kernel.error_payload,
+      projectContext: runtimeState.project_context,
+      notebookPath: runtimeState.path,
+    });
+    const dedupKey = JSON.stringify([request, errorDetails ?? ""]);
+    if (condaHandoverKeyRef.current === dedupKey) return;
+    condaHandoverKeyRef.current = dedupKey;
+
+    host.conda?.requestEnvironmentSetup(request).catch((error: unknown) => {
+      logger.warn("[App] Failed to hand conda environment setup over to host:", error);
+    });
+  }, [
+    embeddedInKiloDesktop,
+    envSource,
+    errorDetails,
+    errorReason,
+    host,
+    hostManaged,
+    lifecycle,
+    runtimeState.kernel.error_payload,
+    runtimeState.path,
+    runtimeState.project_context,
+  ]);
+
+  const handleHostKernelStart = useCallback(() => {
+    setDismissedLaunchError(null);
+    condaHandoverKeyRef.current = null;
+    if (lifecycle.lifecycle !== "Running") {
+      return tryStartKernel();
+    }
+    return Promise.resolve(true);
+  }, [lifecycle.lifecycle, tryStartKernel]);
+
   // Route all notebook-level commands to their latest implementations via
   // a single ref. The ref is updated every render; the host-level registration
   // below runs only once per host, so a native menu event that lands during
@@ -1909,6 +1968,7 @@ function AppContent() {
     handleRunAllCells,
     handleRestartAndRunAll,
     checkForUpdate,
+    handleHostKernelStart,
   });
   commandHandlersRef.current = {
     save,
@@ -1920,6 +1980,7 @@ function AppContent() {
     handleRunAllCells,
     handleRestartAndRunAll,
     checkForUpdate,
+    handleHostKernelStart,
   };
 
   useEffect(() => {
@@ -1964,6 +2025,9 @@ function AppContent() {
       }),
       host.commands.register("updater.check", () => {
         commandHandlersRef.current.checkForUpdate();
+      }),
+      host.commands.register("kernel.start", () => {
+        void commandHandlersRef.current.handleHostKernelStart();
       }),
     ];
     return () => disposables.forEach((d) => d());
@@ -2190,6 +2254,7 @@ function AppContent() {
           errorDetails,
           errorReason,
           runtime,
+          suppressHostManagedCondaHandover: hostManaged && embeddedInKiloDesktop,
         }) &&
           dismissedLaunchError !== errorDetails && (
             <KernelLaunchErrorBanner
@@ -2238,6 +2303,7 @@ function AppContent() {
           errorDetails={errorDetails}
           onCreate={handleEnvBuildCreate}
           creating={envBuildCreating}
+          hostManaged={hostManaged}
         />
         <ProjectTrustDialog
           open={projectTrustDialogOpen}
@@ -2313,6 +2379,8 @@ function AppContent() {
               updateStatus={updateStatus}
               updateVersion={updateVersion}
               onRestartToUpdate={restartToUpdate}
+              hostManaged={hostManaged}
+              embeddedInKiloDesktop={embeddedInKiloDesktop}
             />
           }
           stageClassName="min-w-0 flex-1"
@@ -2479,6 +2547,7 @@ function AppContent() {
                           loading={condaDepsLoading}
                           envSource={envSource}
                           readOnly={!shellCapabilities.canManagePackages}
+                          hostManaged={hostManaged}
                           syncState={condaDerivedSyncState}
                           onAdd={addCondaDependency}
                           onRemove={removeCondaDependency}

@@ -24,6 +24,7 @@
 use napi_derive::napi;
 
 mod arrow_ipc;
+mod environment_host;
 mod error;
 mod kernel_restart;
 mod parquet;
@@ -56,6 +57,10 @@ pub use session::{
     ShutdownNotebookOptions, SnapshotPair, UvDependencyStatus, WaitExecutionOptions,
 };
 
+pub use environment_host::{
+    open_environment_host_registration, EnvironmentHostRegistration,
+    OpenEnvironmentHostRegistrationOptions,
+};
 pub use telemetry::{
     open_telemetry_registration, OpenTelemetryRegistrationOptions, TelemetryRegistration,
 };

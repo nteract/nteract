@@ -1,4 +1,7 @@
 export type {
+  CondaEnvironmentSetupReason,
+  CondaEnvironmentSetupRequest,
+  CondaEnvironmentSetupResult,
   DaemonInfo,
   DaemonProgressPayload,
   DaemonReadyPayload,
@@ -8,6 +11,7 @@ export type {
   HostBlobRef,
   HostBlobResolver,
   HostBlobs,
+  HostConda,
   HostDaemon,
   HostDaemonEvents,
   HostDeps,

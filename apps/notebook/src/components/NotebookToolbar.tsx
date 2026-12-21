@@ -65,6 +65,8 @@ interface NotebookToolbarProps {
   updateVersion?: string | null;
   onRestartToUpdate?: () => void;
   trailingControls?: ReactNode;
+  hostManaged?: boolean;
+  embeddedInKiloDesktop?: boolean;
 }
 
 export function NotebookToolbar({
@@ -98,6 +100,8 @@ export function NotebookToolbar({
   updateVersion,
   onRestartToUpdate,
   trailingControls,
+  hostManaged = false,
+  embeddedInKiloDesktop = false,
 }: NotebookToolbarProps) {
   const [kernelspecs, setKernelspecs] = useState<KernelspecInfo[]>([]);
   const [condaCommandCopied, setCondaCommandCopied] = useState(false);
@@ -154,8 +158,10 @@ export function NotebookToolbar({
     : kernelStatus === KERNEL_STATUS.ERROR && kernelErrorMessage
       ? `Error \u2014 ${kernelErrorMessage}`
       : kernelStatusText;
+  const suppressEmbeddedCondaHandover = hostManaged && embeddedInKiloDesktop;
   const condaEnvCreateCommand = extractCondaEnvCreateCommand(kernelErrorMessage ?? null);
   const showCondaEnvYmlMissingBanner =
+    !suppressEmbeddedCondaHandover &&
     runtime === "python" &&
     lifecycle.lifecycle === "Error" &&
     errorReason === KERNEL_ERROR_REASON.CONDA_ENV_YML_MISSING &&
@@ -168,12 +174,29 @@ export function NotebookToolbar({
   const showDenoInstallNotice =
     runtime === "deno" && kernelStatus === KERNEL_STATUS.ERROR && Boolean(kernelErrorMessage);
   const showIpykernelErrorNotice =
+    !(suppressEmbeddedCondaHandover && envSource?.startsWith("conda")) &&
     runtime === "python" &&
     lifecycle.lifecycle === "Error" &&
     Boolean(envSource) &&
     hasToolbarHandledIpykernelError;
+  const alternativeFilesNotice = (() => {
+    if (embeddedInKiloDesktop) return null;
+    if (
+      projectContext?.state !== "Detected" ||
+      projectContext.project_file.kind !== "EnvironmentYml" ||
+      !projectContext.alternative_files?.length
+    ) {
+      return null;
+    }
+    const name =
+      projectContext.project_file.relative_to_notebook.split(/[\\/]/).pop() || "environment.yml";
+    return `Using Conda (${name}). Also found: ${projectContext.alternative_files.join(", ")}`;
+  })();
   const hasNotebookToolbarNotices =
-    showDenoInstallNotice || showIpykernelErrorNotice || showCondaEnvYmlMissingBanner;
+    showDenoInstallNotice ||
+    showIpykernelErrorNotice ||
+    showCondaEnvYmlMissingBanner ||
+    Boolean(alternativeFilesNotice);
 
   // The picker can stage a replacement before the daemon has switched.
   // Only name an installed kernel once the daemon reports it running.
@@ -244,6 +267,15 @@ export function NotebookToolbar({
           command={condaEnvCreateCommand}
           copied={condaCommandCopied}
           onCopyCommand={copyCondaEnvCommand}
+        />
+      )}
+      {alternativeFilesNotice && (
+        <NotebookNotice
+          tone="info"
+          icon={<Info />}
+          title={alternativeFilesNotice}
+          className="border-t border-b-0"
+          data-testid="conda-alternative-files-notice"
         />
       )}
     </>
