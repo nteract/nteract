@@ -164,6 +164,7 @@ export const standardImports = Object.freeze([
   "react-dom",
   "react-dom/client",
   "react/jsx-runtime",
+  "@nteract/view",
   "d3",
   "topojson-client",
   "maplibre-gl",

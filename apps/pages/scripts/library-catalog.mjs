@@ -53,6 +53,7 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
   const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
   const verifiedWasm = path.join(scriptsDir, "../shared/verified-wasm.ts");
   const vegaFrame = path.join(scriptsDir, "../viewer/vega-frame.ts");
+  const viewRuntime = path.join(scriptsDir, "../shared/view-runtime.ts");
   // Preserve the established shared graph. New packages build on their own;
   // subpaths from Semiotic share code with one another.
   const core = new Set([
@@ -75,10 +76,20 @@ export async function buildLibraryCatalog(app, { entries = defaultEntries } = {}
           ? "semiotic"
           : id,
   );
-  if (groups.has("semiotic") || groups.has("view-ui") || groups.has("lucide-react")) {
+  if (
+    groups.has("semiotic") ||
+    groups.has("view-ui") ||
+    groups.has("lucide-react") ||
+    groups.has("@nteract/view")
+  ) {
     // A focused catalog still needs one copy of the React peer entries. Only
     // the caller's requested names are exposed in the public import map.
-    const peers = ["react", "react-dom", "react/jsx-runtime"];
+    const peers = [
+      "react",
+      "react-dom",
+      ...(groups.has("@nteract/view") ? ["react-dom/client"] : []),
+      "react/jsx-runtime",
+    ];
     groups.set("core", [...new Set([...(groups.get("core") ?? []), ...peers])]);
   }
   const files = new Map();
@@ -224,6 +235,8 @@ link.href = local.origin === ${JSON.stringify(managedLibraryOrigin)} ? ${JSON.st
 document.head.append(link);`;
               } else if (id === VEGA_CHART_LIBRARY) {
                 contents = `export * from ${JSON.stringify(vegaFrame)};`;
+              } else if (id === "@nteract/view") {
+                contents = `export * from ${JSON.stringify(viewRuntime)};`;
               } else if (id === "wavesurfer.js" || id.startsWith("wavesurfer.js/")) {
                 const license = await readFile(
                   path.join(app, "node_modules/wavesurfer.js/LICENSE"),
