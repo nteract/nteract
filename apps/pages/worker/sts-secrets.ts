@@ -9,7 +9,12 @@
 // unchanged, byte for byte.
 
 import { assertSessionKeyring } from "@nteract/session";
-import { brokerCallerProof, brokerProofKey } from "./sts-broker-auth.ts";
+import {
+  BROKER_CALLER,
+  brokerCaller,
+  brokerCallerProof,
+  brokerProofKey,
+} from "./sts-broker-auth.ts";
 
 /** The exact names the Pages STS grant covers. Only the session keyring is
  * required: a deployment retires the shared Kilo exchange secret from its
@@ -199,13 +204,17 @@ function parseResult(result: unknown): Attempt {
 function parseAttempt(
   binding: BundleBinding,
   proofKey: string | undefined,
+  caller: string,
   ifNoneMatch?: string,
 ): Promise<Attempt> {
   return Promise.resolve()
     .then(async () => {
       const request = ifNoneMatch === undefined ? {} : { ifNoneMatch };
       if (proofKey === undefined) return binding.getBundle(request);
-      return binding.getBundle(request, await brokerCallerProof(proofKey, "getBundle"));
+      return binding.getBundle(
+        request,
+        await brokerCallerProof(proofKey, "getBundle", undefined, caller),
+      );
     })
     .then(
       (result) => {
@@ -309,10 +318,14 @@ function isUnavailableFailure(error: unknown): error is UnavailableFailure {
 
 async function readBundle(binding: BundleBinding, env: object): Promise<Admission> {
   let proofKey: string | undefined;
+  let caller: string = BROKER_CALLER;
   try {
     proofKey = brokerProofKey(env);
-  } catch {
-    throw new PagesSecretsError("STS_BROKER_CALLER_HMAC_KEY is malformed");
+    if (proofKey !== undefined) caller = brokerCaller(env);
+  } catch (error) {
+    throw new PagesSecretsError(
+      error instanceof Error ? error.message : "STS_BROKER_CALLER_HMAC_KEY is malformed",
+    );
   }
   let state = loaded.get(binding);
   if (!state) {
@@ -324,7 +337,7 @@ async function readBundle(binding: BundleBinding, env: object): Promise<Admissio
     return { bundle: cached, useUntil: cached.expiresAt };
   const sequence = ++state.issued;
   try {
-    let attempt = await withTimeout(parseAttempt(binding, proofKey, cached?.etag));
+    let attempt = await withTimeout(parseAttempt(binding, proofKey, caller, cached?.etag));
     // Without a cached bundle to fall back on, absorb a single transient RPC
     // error or short cold-fill hint (`retryAfterSeconds <= 1`) before failing.
     if (attempt.kind === "unavailable" && cached === undefined && shouldColdRetry(attempt)) {
@@ -333,7 +346,7 @@ async function readBundle(binding: BundleBinding, env: object): Promise<Admissio
       if (concurrent && Date.now() < concurrent.expiresAt) {
         return { bundle: concurrent, useUntil: concurrent.expiresAt };
       }
-      attempt = await withTimeout(parseAttempt(binding, proofKey, undefined));
+      attempt = await withTimeout(parseAttempt(binding, proofKey, caller, undefined));
     }
     if (attempt.kind === "unavailable") {
       throw {
