@@ -93,7 +93,7 @@ test("createRender mounts, exposes model/host, syncs useModelState, and unsubscr
 
   assert.equal(capturedModel, model);
   assert.equal(capturedHost, host);
-  assert.equal(model.listening("threshold"), true);
+  await waitFor(() => model.listening("threshold"), "listener registered");
 
   // External model update re-renders in place.
   model.set("threshold", 0.75);
@@ -108,7 +108,7 @@ test("createRender mounts, exposes model/host, syncs useModelState, and unsubscr
   cleanup();
   cleanup(); // idempotent
   await waitFor(() => el.textContent === "", "unmount");
-  assert.equal(model.listening("threshold"), false);
+  await waitFor(() => !model.listening("threshold"), "listener removed");
 });
 
 test("createRender skips mounting when signal is already aborted", async (t) => {
