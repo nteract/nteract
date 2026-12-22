@@ -2548,8 +2548,8 @@ list host-provided library names):
 
 The spec passes `checkViewSpec` ([shared/view-spec.ts](shared/view-spec.ts)):
 a JSON object of at most 64 KiB accepted by the media-specific checker.
-Anywidget uses `compileAnywidgetSpec`, which validates direct references and
-reuses the runtime's model/path checks. Vega-Lite uses `checkChartSpec` and must
+JavaScript views use `compileModuleView`, which validates direct references and
+reuses the runtime's model/key checks. Vega-Lite uses `checkChartSpec` and must
 bind exactly the dataset names it reads in `data`; its nesting is limited to
 32 levels. The checker refusal reaches the caller as written. `checkChartSpec` takes from allowlists:
 
