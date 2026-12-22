@@ -55,7 +55,7 @@ import {
   KiloUnavailable,
 } from "./kilo-exchange.ts";
 import { html } from "./oauth.ts";
-import { safeReturnTo } from "./http-safety.ts";
+import { BodyTooLargeError, readBoundedText, safeReturnTo } from "./http-safety.ts";
 import { recordProfilePicture } from "./profile-pictures.ts";
 import { brokerMintBinding } from "./sts-broker-auth.ts";
 import { canMintServiceTokens } from "./sts-tokens.ts";
@@ -76,6 +76,7 @@ const INLINE_CLEANUP_LIMIT = 100;
 // How long a session lasts before the browser signs in again.
 const SESSION_SECONDS = 8 * 60 * 60;
 const MAX_CODE_LENGTH = 2048;
+const MAX_CALLBACK_BODY_BYTES = 16 * 1024;
 // The shape `randomSecret` gives a state and a binding.
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const SCOPED_STATE_PREFIX = "s1_";
@@ -204,7 +205,7 @@ async function beginHandoff(
       status: 302,
       headers: {
         Location: kiloEnterUrl(config.appUrl, { audience: config.audience, state, challenge }),
-        "Set-Cookie": `${BINDING_COOKIE}=${binding}; Path=/; Max-Age=${HANDOFF_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
+        "Set-Cookie": `${BINDING_COOKIE}=${binding}; Path=/; Max-Age=${HANDOFF_SECONDS}; HttpOnly; Secure; SameSite=None`,
       },
     }),
   );
@@ -259,14 +260,51 @@ function completionFor(
 }
 
 /**
- * `GET` on the callback: finishes the sign-in Kilo sent back.
+ * Reads callback parameters from the query string on `GET`, or from a bounded
+ * `application/x-www-form-urlencoded` body on `POST` after checking `Origin`.
+ */
+async function readCallbackParams(
+  request: Request,
+  config: KiloSignInConfig,
+): Promise<{ ok: true; params: URLSearchParams } | { ok: false; response: Response }> {
+  if (request.method === "GET") {
+    return { ok: true, params: new URL(request.url).searchParams };
+  }
+  const suppliedOrigin = request.headers.get("origin");
+  const appOrigin = new URL(config.appUrl).origin;
+  if (suppliedOrigin !== null && suppliedOrigin !== appOrigin && suppliedOrigin !== config.origin) {
+    return { ok: false, response: signInFailed(403, "callback_origin_mismatch") };
+  }
+  const mediaType = (request.headers.get("content-type") ?? "")
+    .split(";", 1)[0]!
+    .trim()
+    .toLowerCase();
+  if (mediaType !== "application/x-www-form-urlencoded") {
+    return { ok: false, response: signInFailed(400, "callback_malformed") };
+  }
+  let bodyText: string;
+  try {
+    bodyText = await readBoundedText(request.body, MAX_CALLBACK_BODY_BYTES, { fatal: true });
+  } catch (error) {
+    if (error instanceof BodyTooLargeError || error instanceof TypeError) {
+      return { ok: false, response: signInFailed(400, "callback_malformed") };
+    }
+    throw error;
+  }
+  return { ok: true, params: new URLSearchParams(bodyText) };
+}
+
+/**
+ * `GET` or `POST` on the callback: finishes the sign-in Kilo sent back.
  */
 async function completeHandoff(
   request: Request,
   env: PagesEnv,
   config: KiloSignInConfig,
 ): Promise<Response> {
-  const params = new URL(request.url).searchParams;
+  const parsed = await readCallbackParams(request, config);
+  if (!parsed.ok) return parsed.response;
+  const params = parsed.params;
   const state = params.get("state");
   const code = params.get("code");
   const prefixed = state !== null && SCOPED_STATE.test(state);
@@ -305,7 +343,13 @@ async function completeHandoff(
         now,
       );
     } catch {}
-    if (session) return noStore(new Response(null, { status: 303, headers: { Location: "/" } }));
+    if (session)
+      return noStore(
+        new Response(null, {
+          status: 303,
+          headers: { Location: "/", "Referrer-Policy": "no-referrer" },
+        }),
+      );
     return signInFailed(400, "handoff_missing");
   }
   if (row.expires_at <= now) return signInFailed(400, "handoff_expired");
@@ -377,7 +421,11 @@ async function completeHandoff(
   return noStore(
     new Response(null, {
       status: 303,
-      headers: { Location: returnTo, "Set-Cookie": sessionCookie },
+      headers: {
+        Location: returnTo,
+        "Set-Cookie": sessionCookie,
+        "Referrer-Policy": "no-referrer",
+      },
     }),
   );
 }
@@ -391,9 +439,13 @@ export async function handleKiloSignIn(request: Request, env: PagesEnv): Promise
   if (pathname !== LOGIN_PATH && pathname !== KILO_CALLBACK_PATH) return null;
   const config = kiloSignIn(env, request);
   if (!config) return null;
-  if (request.method !== "GET") return noStore(new Response(null, { status: 405 }));
+  if (pathname === LOGIN_PATH) {
+    if (request.method !== "GET") return noStore(new Response(null, { status: 405 }));
+    await ready(env.DB as PagesD1Database);
+    return beginHandoff(request, env, config);
+  }
+  if (request.method !== "GET" && request.method !== "POST")
+    return noStore(new Response(null, { status: 405 }));
   await ready(env.DB as PagesD1Database);
-  return pathname === LOGIN_PATH
-    ? beginHandoff(request, env, config)
-    : completeHandoff(request, env, config);
+  return completeHandoff(request, env, config);
 }
