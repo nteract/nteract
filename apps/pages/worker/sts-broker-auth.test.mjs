@@ -6,9 +6,9 @@ import { KiloUnavailable, mintServiceToken } from "./sts-tokens.ts";
 
 const KEY = `${"k".repeat(32)}-pages-dev-test-key`;
 const NOW = 1_700_000_000_000; // bucket 56666666
-// HMAC-SHA256(KEY, "v1\nSecretsBroker\n<method>\nproduction\npages-dev\n56666666"), base64url.
-const GET_BUNDLE_PROOF = "k3Mobf9BrrKij3ByX-soh3cnVawlIMdYT4f8uJQMRD4";
-const MINT_TOKENS_PROOF = "qVO5m3sPjvxBTSFE8TjlDgTQVI2rtRgUMBrx2MHxnzA";
+// `v2.` + base64url(HMAC-SHA384(KEY, "v2\nSecretsBroker\n<method>\nproduction\npages-dev\n56666666")).
+const GET_BUNDLE_PROOF = "v2.2k4lw9U5_jj5ZCl93AFQi87SYlAY31pUzTL67I8yUmAxki2ZpdkGywMeDWznOGsz";
+const MINT_TOKENS_PROOF = "v2.bQK_F-7CCmeHFC2vr7nPTLCyh4HZOaArAbwcYJ3BEz5aSMTYEKQkVtV48zO81gSH";
 const KEYRING = JSON.stringify({ active: "k1", keys: { k1: "a".repeat(32) } });
 const TARGET = { audience: "web", scope: "web:pages-auth.exchange" };
 
@@ -49,13 +49,13 @@ function mintBinding(calls) {
   };
 }
 
-test("the proof is the exact HMAC-SHA256 vector for each method and bucket", async () => {
+test("the proof is the exact v2 HMAC-SHA384 vector for each method and bucket", async () => {
   assert.equal(await brokerCallerProof(KEY, "getBundle", NOW), GET_BUNDLE_PROOF);
   assert.equal(await brokerCallerProof(KEY, "mintTokens", NOW), MINT_TOKENS_PROOF);
   const lastInBucket = NOW + 29_999 - (NOW % 30_000);
   assert.equal(await brokerCallerProof(KEY, "getBundle", lastInBucket), GET_BUNDLE_PROOF);
   assert.notEqual(await brokerCallerProof(KEY, "getBundle", NOW + 30_000), GET_BUNDLE_PROOF);
-  assert.match(GET_BUNDLE_PROOF, /^[A-Za-z0-9_-]{43}$/);
+  assert.match(GET_BUNDLE_PROOF, /^v2\.[A-Za-z0-9_-]{64}$/);
 });
 
 test("an absent or empty key sends no proof; a malformed key fails closed", () => {
