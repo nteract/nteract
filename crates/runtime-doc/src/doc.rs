@@ -657,6 +657,11 @@ pub struct RuntimeState {
     /// consumers read it alongside the rest of runtime state.
     #[serde(default)]
     pub project_context: ProjectContext,
+    /// Coexisting environment marker files in the same directory when
+    /// `environment.yml` wins (e.g. `pyproject.toml`, `pixi.toml`,
+    /// `uv.lock`, `.venv`, `requirements.txt`).
+    #[serde(default)]
+    pub project_alternative_files: Vec<String>,
     /// Room-host-owned active workstation attachment projection.
     #[serde(default)]
     pub workstation: Option<WorkstationAttachmentState>,
@@ -3251,7 +3256,6 @@ impl RuntimeStateDoc {
                         relative_to_notebook: self.read_str(&pc, "relative_to_notebook"),
                     },
                     parsed: self.read_project_file_parsed(&pc),
-                    alternative_files: self.read_str_list(&pc, "alternative_files"),
                     observed_at: self.read_str(&pc, "observed_at"),
                 }
             }
@@ -3264,6 +3268,20 @@ impl RuntimeStateDoc {
         }
     }
 
+    /// Read coexisting environment marker files recorded alongside a detected
+    /// `environment.yml` project file.
+    pub fn project_alternative_files(&self) -> Vec<String> {
+        let Some((Value::Object(ObjType::Map), pc)) =
+            self.doc.get(&ROOT, "project_context").ok().flatten()
+        else {
+            return Vec::new();
+        };
+        if self.read_str(&pc, "state") != "detected" {
+            return Vec::new();
+        }
+        self.read_str_list(&pc, "alternative_files")
+    }
+
     /// Write the daemon-observed project context.
     ///
     /// The daemon is the sole writer; no concurrent writers target this
@@ -3271,6 +3289,16 @@ impl RuntimeStateDoc {
     /// as an atomic replace — the daemon writes the whole snapshot each
     /// time it refreshes.
     pub fn set_project_context(&mut self, ctx: &ProjectContext) -> Result<(), RuntimeStateError> {
+        self.set_project_context_with_alternatives(ctx, &[])
+    }
+
+    /// Write the daemon-observed project context together with coexisting
+    /// sibling marker files (`alternative_files`) when `ctx` is `Detected`.
+    pub fn set_project_context_with_alternatives(
+        &mut self,
+        ctx: &ProjectContext,
+        alternative_files: &[String],
+    ) -> Result<(), RuntimeStateError> {
         let pc = self.scaffold_map("project_context")?;
 
         self.doc.put(&pc, "state", ctx.variant_str())?;
@@ -3296,7 +3324,6 @@ impl RuntimeStateDoc {
             ProjectContext::Detected {
                 project_file,
                 parsed,
-                alternative_files,
                 observed_at,
             } => {
                 self.doc.put(&pc, "observed_at", observed_at.as_str())?;
@@ -3952,6 +3979,7 @@ impl RuntimeStateDoc {
             comms,
             bokeh_sessions,
             project_context: self.project_context(),
+            project_alternative_files: self.project_alternative_files(),
             workstation,
             host_managed,
         }
@@ -9043,7 +9071,6 @@ mod tests {
                 prerelease: None,
                 extras: ProjectFileExtras::None,
             },
-            alternative_files: Vec::new(),
             observed_at: "2026-04-25T12:00:00Z".into(),
         };
         doc.set_project_context(&ctx)?;
@@ -9070,7 +9097,6 @@ mod tests {
                     pypi_dependencies: vec!["requests".into()],
                 },
             },
-            alternative_files: Vec::new(),
             observed_at: "2026-04-25T12:00:00Z".into(),
         };
         doc.set_project_context(&ctx)?;
@@ -9100,11 +9126,13 @@ mod tests {
                     prefix: None,
                 },
             },
-            alternative_files: vec!["pyproject.toml".into(), "uv.lock".into()],
             observed_at: "2026-04-25T12:00:00Z".into(),
         };
-        doc.set_project_context(&ctx)?;
+        let alts = vec!["pyproject.toml".to_string(), "uv.lock".to_string()];
+        doc.set_project_context_with_alternatives(&ctx, &alts)?;
         assert_eq!(doc.project_context(), ctx);
+        assert_eq!(doc.project_alternative_files(), alts);
+        assert_eq!(doc.read_state().project_alternative_files, alts);
         Ok(())
     }
 
@@ -9161,7 +9189,6 @@ mod tests {
                 prerelease: None,
                 extras: ProjectFileExtras::None,
             },
-            alternative_files: Vec::new(),
             observed_at: "t0".into(),
         })?;
         doc.set_project_context(&ProjectContext::NotFound {
@@ -9189,7 +9216,6 @@ mod tests {
                 relative_to_notebook: "../pyproject.toml".into(),
             },
             parsed: ProjectFileParsed::default(),
-            alternative_files: Vec::new(),
             observed_at: "t0".into(),
         };
         doc.set_project_context(&ctx)?;

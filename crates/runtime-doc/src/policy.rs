@@ -243,6 +243,13 @@ fn validate_runtime_peer_room_host_owned_delta(
             "room-host/daemon-owned",
         ));
     }
+    if before.state.project_alternative_files != after.state.project_alternative_files {
+        return Err(runtime_state_policy_error(
+            scope,
+            "project_alternative_files",
+            "room-host/daemon-owned",
+        ));
+    }
     if before.state.env != after.state.env {
         return Err(runtime_state_policy_error(
             scope,

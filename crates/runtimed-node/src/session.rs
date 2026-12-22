@@ -3646,7 +3646,6 @@ mod tests {
                     relative_to_notebook: "pyproject.toml".to_string(),
                 },
                 parsed: runtime_doc::ProjectFileParsed::default(),
-                alternative_files: Vec::new(),
                 observed_at: "2026-05-03T00:00:00Z".to_string(),
             },
             ..Default::default()
@@ -3669,7 +3668,6 @@ mod tests {
                     relative_to_notebook: "environment.yml".to_string(),
                 },
                 parsed: runtime_doc::ProjectFileParsed::default(),
-                alternative_files: Vec::new(),
                 observed_at: "2026-05-03T00:00:00Z".to_string(),
             },
             ..Default::default()

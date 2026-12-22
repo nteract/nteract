@@ -2391,6 +2391,7 @@ function AppContent() {
               updateStatus={updateStatus}
               updateVersion={updateVersion}
               onRestartToUpdate={restartToUpdate}
+              projectAlternativeFiles={runtimeState.project_alternative_files}
               hostManaged={hostManaged}
               embeddedInKiloDesktop={embeddedInKiloDesktop}
             />

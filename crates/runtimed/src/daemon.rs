@@ -2133,7 +2133,7 @@ impl Daemon {
         {
             drop(guard);
             self.sync_host_managed_on_rooms().await;
-            return Err(error.into());
+            return Err(error);
         }
 
         let mut buf = [0u8; 64];

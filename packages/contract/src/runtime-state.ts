@@ -359,8 +359,6 @@ export type ProjectContext =
       state: "Detected";
       project_file: ProjectFile;
       parsed: ProjectFileParsed;
-      /** Coexisting env marker files when `environment.yml` wins. */
-      alternative_files?: string[];
       observed_at: string;
     }
   | {
@@ -547,6 +545,10 @@ export interface RuntimeState {
    */
   project_context: ProjectContext;
   /**
+   * Coexisting env marker files in the same directory when `environment.yml` wins.
+   */
+  project_alternative_files?: string[];
+  /**
    * Room-host-owned active workstation attachment projection.
    */
   workstation: WorkstationAttachmentState | null;
@@ -627,6 +629,7 @@ export const DEFAULT_RUNTIME_STATE: RuntimeState = {
   comms: {},
   bokeh_sessions: {},
   project_context: { state: "Pending" },
+  project_alternative_files: [],
   workstation: null,
   host_managed: false,
 };

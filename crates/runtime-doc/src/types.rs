@@ -187,11 +187,6 @@ pub enum ProjectContext {
     Detected {
         project_file: ProjectFile,
         parsed: ProjectFileParsed,
-        /// Coexisting environment marker files in the same directory when
-        /// `environment.yml` wins (e.g. `pyproject.toml`, `pixi.toml`,
-        /// `uv.lock`, `.venv`, `requirements.txt`).
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        alternative_files: Vec<String>,
         observed_at: String,
     },
 
@@ -917,7 +912,6 @@ mod tests {
                     relative_to_notebook: "../pyproject.toml".into(),
                 },
                 parsed: ProjectFileParsed::default(),
-                alternative_files: Vec::new(),
                 observed_at: "t".into(),
             }
             .variant_str(),
@@ -951,7 +945,6 @@ mod tests {
                 prerelease: None,
                 extras: ProjectFileExtras::None,
             },
-            alternative_files: Vec::new(),
             observed_at: "2026-04-25T12:00:00Z".into(),
         };
         let json = serde_json::to_string(&detected)?;

@@ -867,6 +867,7 @@ describe("connection/identity slot wiring", () => {
     render(
       <NotebookToolbar
         {...baseProps}
+        projectAlternativeFiles={["pyproject.toml", "uv.lock"]}
         projectContext={{
           state: "Detected",
           project_file: {
@@ -887,7 +888,6 @@ describe("connection/identity slot wiring", () => {
               prefix: null,
             },
           },
-          alternative_files: ["pyproject.toml", "uv.lock"],
           observed_at: "2026-12-14T00:00:00Z",
         }}
       />,

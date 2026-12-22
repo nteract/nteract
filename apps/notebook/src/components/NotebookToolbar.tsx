@@ -65,6 +65,7 @@ interface NotebookToolbarProps {
   updateVersion?: string | null;
   onRestartToUpdate?: () => void;
   trailingControls?: ReactNode;
+  projectAlternativeFiles?: string[];
   hostManaged?: boolean;
   embeddedInKiloDesktop?: boolean;
 }
@@ -100,6 +101,7 @@ export function NotebookToolbar({
   updateVersion,
   onRestartToUpdate,
   trailingControls,
+  projectAlternativeFiles,
   hostManaged = false,
   embeddedInKiloDesktop = false,
 }: NotebookToolbarProps) {
@@ -184,13 +186,13 @@ export function NotebookToolbar({
     if (
       projectContext?.state !== "Detected" ||
       projectContext.project_file.kind !== "EnvironmentYml" ||
-      !projectContext.alternative_files?.length
+      !projectAlternativeFiles?.length
     ) {
       return null;
     }
     const name =
       projectContext.project_file.relative_to_notebook.split(/[\\/]/).pop() || "environment.yml";
-    return `Using Conda (${name}). Also found: ${projectContext.alternative_files.join(", ")}`;
+    return `Using Conda (${name}). Also found: ${projectAlternativeFiles.join(", ")}`;
   })();
   const hasNotebookToolbarNotices =
     showDenoInstallNotice ||

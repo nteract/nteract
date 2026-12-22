@@ -7423,16 +7423,12 @@ async fn test_environment_host_lease_and_conda_first_precedence() {
     .await;
     assert!(!initial.host_managed);
     match &initial.project_context {
-        ProjectContext::Detected {
-            project_file,
-            alternative_files,
-            ..
-        } => {
+        ProjectContext::Detected { project_file, .. } => {
             assert_eq!(project_file.kind, ProjectFileKind::PyprojectToml);
-            assert!(alternative_files.is_empty());
         }
         other => panic!("expected Detected, got {other:?}"),
     }
+    assert!(initial.project_alternative_files.is_empty());
 
     // Open HostManaged + CondaFirst lease: host_managed flips true and environment.yml wins.
     let lease = EnvironmentHostRegistration::open(
@@ -7459,19 +7455,15 @@ async fn test_environment_host_lease_and_conda_first_precedence() {
     .await;
     assert!(managed.host_managed);
     match &managed.project_context {
-        ProjectContext::Detected {
-            project_file,
-            alternative_files,
-            ..
-        } => {
+        ProjectContext::Detected { project_file, .. } => {
             assert_eq!(project_file.kind, ProjectFileKind::EnvironmentYml);
-            assert_eq!(
-                alternative_files,
-                &vec!["pyproject.toml".to_string(), "uv.lock".to_string()]
-            );
         }
         other => panic!("expected Detected EnvironmentYml, got {other:?}"),
     }
+    assert_eq!(
+        managed.project_alternative_files,
+        vec!["pyproject.toml".to_string(), "uv.lock".to_string()]
+    );
 
     // Closing the lease restores Standalone / Default.
     lease.close().await.unwrap();
@@ -7487,6 +7479,7 @@ async fn test_environment_host_lease_and_conda_first_precedence() {
     })
     .await;
     assert!(!restored.host_managed);
+    assert!(restored.project_alternative_files.is_empty());
 
     drop(handle);
     pool_client.shutdown().await.ok();

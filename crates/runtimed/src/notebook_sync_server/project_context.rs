@@ -146,13 +146,16 @@ async fn publish_context(
     anchor: &Path,
     generation: &Arc<()>,
     ctx: &ProjectContext,
+    alternative_files: &[String],
 ) -> bool {
     room.file_binding
         .with_project_file_anchor(anchor, || {
             room.file_binding
                 .project_file_watcher
                 .if_current(generation, || {
-                    if let Err(error) = room.state.with_doc(|sd| sd.set_project_context(ctx)) {
+                    if let Err(error) = room.state.with_doc(|sd| {
+                        sd.set_project_context_with_alternatives(ctx, alternative_files)
+                    }) {
                         warn!("[project-watch] Failed to write project_context: {error}");
                     }
                 })
@@ -264,13 +267,8 @@ async fn run_project_file_watcher(
         Err(error) => {
             error!("[project-watch] Failed to create watcher: {error}");
             let order = room.project_file_order();
-            publish_context(
-                room,
-                anchor,
-                generation,
-                &build_context_with_order(anchor, order),
-            )
-            .await;
+            let (ctx, alternative_files) = build_context_with_order(anchor, order);
+            publish_context(room, anchor, generation, &ctx, &alternative_files).await;
             return;
         }
     };
@@ -306,14 +304,14 @@ async fn run_project_file_watcher(
             std::mem::take(&mut *invalidated)
         };
         update_watch_dirs(&mut watcher, &mut watched, &desired, removed);
-        let ctx = build_context_with_order(anchor, room.project_file_order());
+        let (ctx, alternative_files) = build_context_with_order(anchor, room.project_file_order());
         // The manifest boundary can itself change during subscription setup.
         // Expand/shrink coverage and rescan before advertising readiness.
         if daemon_project_file::project_watch_dirs(anchor) != desired {
             tokio::task::yield_now().await;
             continue;
         }
-        if !publish_context(room, anchor, generation, &ctx).await {
+        if !publish_context(room, anchor, generation, &ctx, &alternative_files).await {
             return;
         }
         if let Some(ready_tx) = ready.take() {
@@ -384,17 +382,18 @@ fn build_context(notebook_path: &Path) -> ProjectContext {
         notebook_path,
         daemon_project_file::ProjectFileOrder::Default,
     )
+    .0
 }
 
 fn build_context_with_order(
     notebook_path: &Path,
     order: daemon_project_file::ProjectFileOrder,
-) -> ProjectContext {
+) -> (ProjectContext, Vec<String>) {
     let observed_at = current_iso_timestamp();
 
     let Some(detected) = daemon_project_file::detect_project_file_with_order(notebook_path, order)
     else {
-        return ProjectContext::NotFound { observed_at };
+        return (ProjectContext::NotFound { observed_at }, Vec::new());
     };
 
     let kind = translate_kind(&detected.kind);
@@ -404,30 +403,38 @@ fn build_context_with_order(
     let content = match std::fs::read_to_string(&detected.path) {
         Ok(s) => s,
         Err(e) => {
-            return ProjectContext::Unreadable {
-                path: detected.path.to_string_lossy().into_owned(),
-                reason: format!("read failed: {e}"),
-                observed_at,
-            };
+            return (
+                ProjectContext::Unreadable {
+                    path: detected.path.to_string_lossy().into_owned(),
+                    reason: format!("read failed: {e}"),
+                    observed_at,
+                },
+                Vec::new(),
+            );
         }
     };
 
     match parse_detected(&detected, &content) {
-        Ok(parsed) => ProjectContext::Detected {
-            project_file: ProjectFile {
-                kind,
-                absolute_path: detected.path.to_string_lossy().into_owned(),
-                relative_to_notebook,
+        Ok(parsed) => (
+            ProjectContext::Detected {
+                project_file: ProjectFile {
+                    kind,
+                    absolute_path: detected.path.to_string_lossy().into_owned(),
+                    relative_to_notebook,
+                },
+                parsed,
+                observed_at,
             },
-            parsed,
             alternative_files,
-            observed_at,
-        },
-        Err(reason) => ProjectContext::Unreadable {
-            path: detected.path.to_string_lossy().into_owned(),
-            reason,
-            observed_at,
-        },
+        ),
+        Err(reason) => (
+            ProjectContext::Unreadable {
+                path: detected.path.to_string_lossy().into_owned(),
+                reason,
+                observed_at,
+            },
+            Vec::new(),
+        ),
     }
 }
 
