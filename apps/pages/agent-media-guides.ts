@@ -328,9 +328,10 @@ const comparisonAdvice =
   "Choose the composition that best answers the reader’s question. Show the values needed to check the claim without hovering. Label units and denominators. Use a common scale for like quantities and distinguish different units. Keep the evidence legible on a phone. A Slider can explore a numeric threshold or time. For named choices, FigureControls from `@/components/ui/figure` uses an underline by default. Keep the comparison visible as the selection changes.";
 
 // Keep the standalone example and the data-bound entry on the same recipe.
-function comparisonEntry(loadRows: string) {
+function comparisonEntry(rowsExpr: string) {
+  const needsData = rowsExpr.includes("useData");
   return `import { createElement as h, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRender${needsData ? ", useData" : ""} } from "@nteract/view";
 import * as Plot from "@observablehq/plot";
 import { Figure, FigureHeader, FigurePlot, FigureReadout } from "@/components/ui/figure";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
@@ -352,16 +353,7 @@ export function Compare({rows, highlight = rows.at(-1)?.run}) {
     h(FigureReadout, {"aria-live":"polite"}, rows.map(d =>
       d.run + ": " + d.Tasks + " tasks in " + d.Minutes + " minutes").join(" · ")));
 }
-export async function render({ model, el }) {
-  const root = createRoot(el);
-  const draw = async () => {
-    ${loadRows}
-    root.render(h(Compare, {rows}));
-  };
-  model.on("change:results", draw);
-  await draw();
-  return () => { model.off("change:results", draw); root.unmount(); };
-}`;
+export default { render: createRender(() => h(Compare, { rows: ${rowsExpr} })) };`;
 }
 
 const reuseComparison = `Copy the Project renderer \`team-figures\` and bind the Page’s \`scores\`. Substitute your IDs and the module’s \`source_revision\` for "1". Send each line alone in edit_page with the current revision and a fresh nonce.
@@ -384,7 +376,7 @@ ${comparisonAdvice}
 Tuned finishes more tasks but takes longer. The reader can explore either metric. FigurePlot redraws on width or draw changes.
 
 \`\`\`js
-${comparisonEntry('const rows = [{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned", Tasks:63, Minutes:75}];')}
+${comparisonEntry('[{run:"Base", Tasks:50, Minutes:60}, {run:"Tuned", Tasks:63, Minutes:75}]')}
 \`\`\`
 
 ## Reuse a Project figure
@@ -411,7 +403,7 @@ D3 uses Plot’s scale for a shared cursor. Keep draw stable on hover. Label the
 
 \`\`\`js
 import { createElement as h, useCallback, useLayoutEffect, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRender } from "@nteract/view";
 import * as Plot from "@observablehq/plot";
 import { pointer, select } from "d3";
 import { Figure, FigureHeader, FigurePlot, FigureReadout } from "@/components/ui/figure";
@@ -462,11 +454,7 @@ function Trend() {
       h("input",{type:"range",min:0,max:last,value:i,"aria-valuetext":label,
         onChange:e=>choose(e.target.valueAsNumber)})));
 }
-export function render({el}) {
-  const root = createRoot(el);
-  root.render(h(Trend));
-  return () => root.unmount();
-}
+export default { render: createRender(Trend) };
 \`\`\`
 
 ## Trace a series with Semiotic
@@ -475,7 +463,7 @@ Prefer native axes. For custom ticks, reserve label width and use whiteSpace:"no
 
 \`\`\`js
 import { createElement as h, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRender } from "@nteract/view";
 import { LineChart } from "semiotic/xy";
 import { Figure, FigureHeader, FigureReadout } from "@/components/ui/figure";
 
@@ -490,11 +478,7 @@ function Trace() {
       onChange:e => select(e.target.valueAsNumber)}),
     h(FigureReadout, null, "Step " + i + " · " + data[i].score + "%"));
 }
-export function render({ el }) {
-  const root = createRoot(el);
-  root.render(h(Trace));
-  return () => root.unmount();
-}
+export default { render: createRender(Trace) };
 \`\`\`
 
 ## Show a distribution
@@ -503,7 +487,7 @@ FigureKey takes a CSS color and a mark (square, hatched, dot, line or dashed).
 
 \`\`\`js
 import { createElement as h } from "react";
-import { createRoot } from "react-dom/client";
+import { createRender } from "@nteract/view";
 import * as Plot from "@observablehq/plot";
 import { Figure, FigureHeader, FigureLegend, FigureKey, FigurePlot } from "@/components/ui/figure";
 
@@ -522,11 +506,7 @@ function Distribution() {
         Plot.text(data, {x:"wins", y:"count", text:"count", dy:-9})]
     })}));
 }
-export function render({ el }) {
-  const root = createRoot(el);
-  root.render(h(Distribution));
-  return () => root.unmount();
-}
+export default { render: createRender(Distribution) };
 \`\`\``;
 }
 
@@ -701,8 +681,7 @@ ${comparisonAdvice}
 The reader can explore either metric while the readout keeps both values visible. Bind a CSV or JSON array to data.results. Give each row a distinct run label and numeric Tasks and Minutes. Include the baseline and put the highlighted run last. The React root keeps the selection across updates. FigurePlot handles resizing.
 
 \`\`\`js
-${comparisonEntry(`const file = model.get("results");
-    const rows = file.mimeType.startsWith("text/csv") ? await file.csv() : await file.json();`)}
+${comparisonEntry('useData("results")')}
 \`\`\`
 
 ## Reuse a Project figure
@@ -724,7 +703,11 @@ See ${link(origin, "/llms/components.txt", "View components and icons")} for the
 
 ## Create a JavaScript view
 
-Write the entry as a browser-ready text/javascript source: send its code in set_source as text, as below, or upload a file over ${INLINE_SOURCE_MAX_BYTES / 1024} KiB (${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}). Give the entry a named render export, or a default AFM export. render receives { model, el, signal, host }: the model, the element to draw in, an AbortSignal that aborts when the view is removed or mounted again, and host, described in Match the Page appearance below. Return a cleanup function if needed. React state and DOM events work inside the frame. Choose view_type anywidget for an existing widget with its own model state, or vega-lite for a declarative chart.
+Write the entry as a browser-ready text/javascript source: send its code in set_source as text, as below, or upload a file over ${INLINE_SOURCE_MAX_BYTES / 1024} KiB (${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}). Send \`module\` (with optional \`data\`, \`state\`, \`stylesheet\`, \`imports\`, and child \`models\`) for a JavaScript view, or \`spec\` for a declarative Vega-Lite chart.
+
+For React views, import \`createRender\`, \`useData\`, and \`useModelState\` from \`@nteract/view\`: \`createRender(Component)\` mounts the component with a Suspense boundary and cleans up on abort; \`useData(name)\` subscribes to \`change:<name>\` and decodes Parquet or CSV rows, JSON, text, or value bindings (\`as: "json"\` / \`as: "bytes"\`) automatically; \`useModelState(key)\` returns \`[value, setValue]\` backed by \`state\`.
+
+For plain JavaScript or D3/Plot/Plotly views, export \`default { render({ model, el, signal, host }) }\` (or a named \`render\` function). render receives { model, el, signal, host }: the model, the element to draw in, an AbortSignal that aborts when the view is removed or mounted again, and host, described in Match the Page appearance below. Return a cleanup function if needed. See ${link(origin, "/llms/anywidget.txt", "Bringing an existing anywidget")} for \`state\`, \`stylesheet\`, \`as: "bytes"\` / \`as: "json"\`, and child \`models\`.
 
 Send JSON objects or lists as application/json text and a small table as text/csv text; upload larger tables, and Parquet, as files. ${DATA_FORMAT_ADVICE} Each name in data is a key on the model, and model.get(name) is a file: ask it with await for .parquet(), .csv(), .json(), .text() or .arrayBuffer(). .csv() gives an array of row objects with a columns list of the names, as Observable's FileAttachment.csv does, typed as a table's values are. A table has numRows, schema.fields, getChild(name).toArray() and toArray(), and Plot takes it directly. Listen for change:<name> to redraw in place; otherwise the view starts again with the new data. Forgetting await passes a promise to Plot, which then draws nothing.
 
@@ -778,32 +761,15 @@ Import the family you use: \`semiotic/network\` for flows and hierarchies, \`sem
 For a Sankey diagram, bind a JSON source under the data alias \`flows\` with content such as \`{"nodes":[{"id":"Draft"},{"id":"Published"}],"edges":[{"source":"Draft","target":"Published","value":8}]}\`. Use this module entry:
 
 \`\`\`js
-import { createElement } from "react";
-import { createRoot } from "react-dom/client";
+import { createElement as h } from "react";
+import { createRender, useData } from "@nteract/view";
 import { SankeyDiagram } from "semiotic/network";
 
-export function render({ el, model, signal }) {
-  const root = createRoot(el);
-  let latest;
-  async function draw() {
-    const reading = model.get("flows").json();
-    latest = reading;
-    try {
-      const { nodes, edges } = await reading;
-      if (signal.aborted || reading !== latest) return;
-      root.render(createElement(SankeyDiagram, { nodes, edges, responsiveWidth: true, height: 260 }));
-    } catch (error) {
-      if (!signal.aborted && reading === latest) root.render(String(error));
-    }
-  }
-  model.on("change:flows", draw);
-  draw();
-  return () => {
-    latest = null;
-    model.off("change:flows", draw);
-    root.unmount();
-  };
+function Flows() {
+  const { nodes, edges } = useData("flows");
+  return h(SankeyDiagram, { nodes, edges, responsiveWidth: true, height: 260 });
 }
+export default { render: createRender(Flows) };
 \`\`\`
 
 For an interactive Plotly chart, import the catalog's default export from \`plotly.js\`. The complete module below uses the Page theme for axes, labels and hover text.
@@ -907,7 +873,7 @@ curl -sS ${origin}${CHECK_VIEW_PATH} -o check-view.mjs
 node check-view.mjs entry.js --data activity=activity.parquet --import activity-controls=controls.js
 \`\`\`
 
-The runner enforces the frame's import-map and CSP rules, mounts \`render({ model, el, signal, host })\` against local \`--data\` files (supporting \`.arrayBuffer()\`, \`.text()\`, \`.json()\`, \`.csv()\`, \`.parquet()\`, and \`.slice()\`), steps \`requestAnimationFrame\`, fires a light/dark theme switch through \`host.onContextChange\`, and aborts \`signal\` to verify cleanup and flag leaked timers or listeners. Pass \`--anywidget\` and \`--state '{...}'\` to check an anywidget AFM export, or \`--json\` for machine-readable output. Upload the exact file you tested via \`create_page_asset_upload\` (rather than re-transcribing it inline) so stored bytes match what passed.
+The runner enforces the frame's import-map and CSP rules, mounts \`render({ model, el, signal, host })\` (including \`@nteract/view\` \`createRender\`) against local \`--data\` files (supporting \`.arrayBuffer()\`, \`.text()\`, \`.json()\`, \`.csv()\`, \`.parquet()\`, and \`.slice()\`), steps \`requestAnimationFrame\`, fires a light/dark theme switch through \`host.onContextChange\`, and aborts \`signal\` to verify cleanup and flag leaked timers or listeners. Pass \`--state '{...}'\` to seed initial model state, or \`--json\` for machine-readable output. Upload the exact file you tested via \`create_page_asset_upload\` (rather than re-transcribing it inline) so stored bytes match what passed.
 
 The runner is not a sandbox. The view runs in your Node process with your user's file and network access; the import and \`fetch\` rules only mimic the frame. Dry-run views you wrote, not a module copied from someone else's Page.
 ${renderLinks ? renderSection() : ""}
@@ -925,7 +891,7 @@ If view.snapshot is present, call read_asset with the same page_id and view.snap
 
 ## Updates and recovery
 
-Advancing a followed source updates dependent views without editing their blocks. A data source or anywidget buffer moving to a new version reaches the mounted view as a change event and keeps its local state when the view listens for that change; a view that does not listen is mounted again. A code change remounts the frame and resets temporary model state: the module, an import, a stylesheet, anywidget state or models, or the spec itself. A title change relabels the view in place. Pin individual input revisions when appropriate, subject to retained source history.
+Advancing a followed source updates dependent views without editing their blocks. A data source moving to a new version reaches the mounted view as a change event and keeps its local state when the view listens for that change; a view that does not listen is mounted again. A code change remounts the frame and resets temporary model state: the module, an import, a stylesheet, state, models, or a Vega-Lite spec. A title change relabels the view in place. Pin individual input revisions when appropriate, subject to retained source history.
 
 Retries of the same edit must preserve both nonce and payload. If creating the view succeeded but placement was interrupted, retry the placement with its original nonce; do not create another view. For an unknown outcome, use the receipt/retry contract rather than guessing success. If a revision is stale, reread and reconcile before issuing a new request.
 
@@ -951,11 +917,11 @@ function anywidgetGuide(origin: string, { renderLinks }: MediaGuideSettings) {
     data: { audio: { source_id: "recording", as: "bytes" } },
     view_revision: null,
   };
-  return `For new JavaScript views and shared components, start with ${link(origin, "/llms/views.txt", "module views")}. For an existing widget that needs a model, use an [Anywidget Front-End Module](https://anywidget.dev/en/afm/). Pages supplies local model state in an isolated iframe.
+  return `Every JavaScript view on Pages runs an [Anywidget Front-End Module](https://anywidget.dev/en/afm/) inside an isolated iframe. For new views, start with ${link(origin, "/llms/views.txt", "Rendering and views")} and \`@nteract/view\`. Use this page when bringing an existing AFM widget or using \`state\`, \`stylesheet\`, \`as: "bytes"\` / \`as: "json"\`, or child \`models\`.
 
-## A complete counter
+## State and local model
 
-Send this as the text of a text/javascript source. Its frontend needs no Pages-specific API:
+Pass initial JSON values in \`state\` beside \`module\`:
 
 \`\`\`js
 export default {
@@ -974,17 +940,15 @@ export default {
 };
 \`\`\`
 
-Create or read your Page and write the module as source counter-module, with set_source text and media_type text/javascript (${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}). Then create the view:
+Write the module as source \`counter-module\` (\`text/javascript\`), save the view, and place it:
 ${edit("create-counter-001", [counter])}
-Place it in a new request, using the latest Page revision:
 ${edit("place-counter-001", [place("counter")])}
 Read back the view and Page outline. In a browser, check that the counter appears and increments. That browser check establishes rendering; successful storage alone does not.${renderLinks ? ` To open the saved view or the whole Page in a browser with no sign-in, follow ${link(origin, "/llms/views.txt", "See what a view draws")}.` : ""}
 
-## CSS and binary input
+## CSS, binary bytes, and JSON values
 
-Write audio.mjs as text/javascript and audio.css as text/css text sources, upload a recording as audio/wav, and register audio-module, audio-style and recording (three set_source operations in one batch, the recording by its asset_id). This view wires them together:
+Attach a \`text/css\` source with \`stylesheet\`. By default, a \`data\` entry delivers a file object (\`.parquet()\`, \`.csv()\`, \`.json()\`, \`.text()\`, \`.arrayBuffer()\`). Add \`as: "bytes"\` to receive a \`DataView\` directly on \`model.get(key)\` (up to 5 MiB), or \`as: "json"\` to receive the parsed JSON value synchronously:
 ${edit("create-audio-001", [binary])}
-Then place view_id:audio with a separate insert_node, as above. For this example, audio.mjs can be:
 
 \`\`\`js
 export default {
@@ -1006,19 +970,14 @@ export default {
 };
 \`\`\`
 
-An audio.css file containing \`audio { display: block; width: 100%; }\` is sufficient. module and stylesheet directly reference JavaScript/CSS sources. The host checks source existence, retained revisions and the required media types when saving the view; the renderer checks again when a followed source changes. Each buffers entry pairs a source reference with its destination path, avoiding aliases and parallel arrays. The runtime restores a DataView at that path; intermediate objects and array slots must already exist. Object leaves may be absent. Paths cannot overlap. The outer data field is not accepted for anywidget views.
+## Composition and lifecycle
 
-For a JSON input, write it as an application/json source, and add {source:{source_id:"dataset"},path:["dataset"]} to buffers. An anywidget reads the buffer with JSON.parse(new TextDecoder().decode(model.get("dataset"))). A module view reads a JSON source with await model.get("dataset").json(). Add revision:"1" to any source reference to select a retained version; omit it to follow updates. Child definitions use the same references and may share modules/styles/data. Identical references share one byte transfer; different pins remain independent.
+- **Exports**: default ESM export is an AFM object (\`{ initialize?, render }\`) or async factory, or a named \`render\` function. \`initialize\` runs once before \`render\`; returned cleanup functions run on disposal.
+- **Model events**: \`model.get/set/on/off\` operate locally. \`model.on("change:<key>", fn)\` fires synchronously on set; bare \`model.on("change", fn)\` fires once per microtask batch. \`save_changes()\` and \`send()\` are no-ops (\`send()\` logs a warning—Pages has no Python kernel).
+- **Child widgets**: optional \`models\` maps child IDs to \`{ module, stylesheet?, state?, data? }\`. Reference them from \`state\` as \`"anywidget:<id>"\` and resolve them via \`host.getWidget(id)\` or \`host.getModel(id)\`.
+- **Imports and updates**: static imports follow the same catalog and \`imports\` rules as every view. A followed \`data\` source updating delivers a new value and fires \`change:<key>\` (and \`change\`) when the view listens; otherwise the view remounts.
 
-## State, composition and lifecycle
-
-The default ESM export is an AFM object or async factory. initialize runs before render; returned cleanup functions run on disposal. Both hooks receive lifetime signals. Optional models maps child IDs to the same definition shape; state may reference them as "anywidget:<id>", resolved through host.getWidget or host.getModel. There is no cross-frame model registry.
-
-model.get/set/on/off operate locally. save_changes() is a no-op. send() throws a no-backend error. There are no Python callbacks, kernel comms, shared live widget state, or Page writeback. Code changes and remounts reset to the stored initial state. A followed buffer source moving to a new version sets the model key that holds its path, and change:<key> fires. Listen with model.on("change:<key>", …) to update in place and keep local state; a widget that does not listen for any key the buffer fills is mounted again. The host supplies the resolved light/dark theme, base controls and height reporting. Use the paired CSS colors and hover check in ${link(origin, "/llms/views.txt", "Match the Page appearance")}.
-
-Bundle relative imports, or use absolute HTTPS imports; Blob modules cannot resolve relative file imports. set_view saves a widget whose import can't load, with a warning in the receipt. The iframe receives supplied bytes, not account credentials. Modules can access the network and transmit those bytes; isolation protects the surrounding application, not confidentiality from the module itself. Microphone capture is not currently exposed.
-
-For pinning, updating and retrying, see ${link(origin, "/llms/views.txt", "Rendering and views")}.
+For pinning, updating, theme tokens, and retrying, see ${link(origin, "/llms/views.txt", "Rendering and views")}.
 `;
 }
 

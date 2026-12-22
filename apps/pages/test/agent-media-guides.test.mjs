@@ -571,9 +571,15 @@ test("views and components guides steer toward charting libraries and shipped co
   );
   assert.match(
     views.slice(controlsStart, createStart),
-    /export async function render\(\{ model, el \}\)/,
+    /export default \{ render: createRender\(/,
     "Interactive controls example is a complete mountable view entry",
   );
+  assert.ok(views.includes('from "@nteract/view"'), "views.txt teaches @nteract/view");
+  assert.doesNotMatch(views, /view_type anywidget|anywidget buffer/);
+  const anywidget = mediaGuide("/llms/anywidget.txt", origin);
+  assert.doesNotMatch(anywidget, /buffer_paths|outer data field is not accepted|send\(\) throws/);
+  assert.match(anywidget, /as: "bytes"/);
+  assert.match(anywidget, /as: "json"/);
   for (const lib of [
     "@observablehq/plot",
     "semiotic/network",
@@ -646,7 +652,10 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
   assert.match(guide, /source_from/);
   assert.match(guide, /import { Compare } from "team-figures"/);
   const firstRead = mediaGuide("/llms/views.txt", origin).slice(0, 10000);
-  const [component] = examples[0][1].split("export async function render");
+  const component = examples[0][1].slice(
+    examples[0][1].indexOf("export function Compare"),
+    examples[0][1].indexOf("export default { render:"),
+  );
   assert.ok(firstRead.includes(component));
   for (const text of [guide, firstRead]) {
     const intro = text.slice(0, text.indexOf(component));
@@ -659,7 +668,7 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
   assert.doesNotMatch(component, /h\("table"|h\(FigureControls/);
   for (const [, code] of examples) {
     assert.ok(code.includes('from "@/components/ui/figure"'));
-    assert.match(code, /export (?:async )?function render/);
+    assert.match(code, /export default \{ render: createRender\(/);
     for (const [, spec] of code.matchAll(/from "([^"]+)"/g))
       assert.ok(standardImports.includes(spec), spec);
   }
