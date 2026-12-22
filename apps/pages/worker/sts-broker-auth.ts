@@ -4,16 +4,31 @@
 // alone cannot read the bundle or mint tokens. Without the key (or with an
 // empty one) every RPC keeps its single argument, exactly as before.
 
-/** The workload name the Pages binding declares as `props.caller`. */
+/** The default workload name the Pages binding declares as `props.caller`. */
 export const BROKER_CALLER = "pages-dev";
 /** The STS environment the Pages binding reaches. */
 export const BROKER_ENVIRONMENT = "production";
 
 const BUCKET_MS = 30_000;
 const KEY_RE = /^\S+$/;
+const CALLER_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const encoder = new TextEncoder();
 
 export type BrokerMethod = "getBundle" | "mintTokens";
+
+/** The workload name bound into the STS caller proof: `STS_BROKER_CALLER` when
+ * configured, else `PAGES_KILO_AUDIENCE`, else `pages-dev`. A malformed value
+ * throws so the deployment fails closed instead of signing for the wrong caller. */
+export function brokerCaller(env: object): string {
+  const explicit: unknown = Reflect.get(env, "STS_BROKER_CALLER");
+  const raw =
+    explicit !== undefined && explicit !== "" ? explicit : Reflect.get(env, "PAGES_KILO_AUDIENCE");
+  if (raw === undefined || raw === "") return BROKER_CALLER;
+  if (typeof raw !== "string" || !CALLER_RE.test(raw)) {
+    throw new Error("STS_BROKER_CALLER is malformed");
+  }
+  return raw;
+}
 
 /** The provisioned caller key, or undefined while the deployment has none. */
 export function brokerProofKey(env: object): string | undefined {
@@ -39,9 +54,13 @@ export async function brokerCallerProof(
   key: string,
   method: BrokerMethod,
   nowMs: number = Date.now(),
+  caller: string = BROKER_CALLER,
 ): Promise<string> {
+  if (!CALLER_RE.test(caller)) {
+    throw new Error("STS_BROKER_CALLER is malformed");
+  }
   const bucket = Math.floor(nowMs / BUCKET_MS);
-  const message = `v2\nSecretsBroker\n${method}\n${BROKER_ENVIRONMENT}\n${BROKER_CALLER}\n${bucket}`;
+  const message = `v2\nSecretsBroker\n${method}\n${BROKER_ENVIRONMENT}\n${caller}\n${bucket}`;
   const cryptoKey = await crypto.subtle.importKey(
     "raw",
     encoder.encode(key),
@@ -72,7 +91,8 @@ export function brokerMintBinding(env: object): unknown {
     mintTokens: async (request: MintRequest) => {
       const key = brokerProofKey(env);
       if (key === undefined) return Reflect.apply(mintTokens, binding, [request]);
-      const proof = await brokerCallerProof(key, "mintTokens");
+      const caller = brokerCaller(env);
+      const proof = await brokerCallerProof(key, "mintTokens", undefined, caller);
       return Reflect.apply(mintTokens, binding, [request, proof]);
     },
   };
