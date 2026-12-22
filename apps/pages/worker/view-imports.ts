@@ -2,7 +2,6 @@ import { checkModuleImports, lexModuleImports } from "../shared/module-imports.t
 import { standardImports } from "../shared/widget-imports.ts";
 import {
   ESM_MEDIA_TYPE,
-  MODULE_MEDIA_TYPE,
   OUTPUT_MAX_BYTES,
   OUTPUT_MAX_TOTAL_BYTES,
   isExecutableView,
@@ -155,29 +154,27 @@ function assetOf(
 /**
  * How a message names the module an import is in.
  */
-function where(view: { media_type: string }, label: string): string {
-  if (view.media_type !== MODULE_MEDIA_TYPE) return label;
-  return label === "entry" ? "the module" : `import ${quoted(label)}`;
+function where(label: string): string {
+  if (label === "entry") return "the module";
+  return label.startsWith("models.") ? label : `import ${quoted(label)}`;
 }
 
 /**
- * What this view's modules can import: the host's libraries, a module
- * view's bound imports and data/ files, and https: URLs.
+ * What this view's modules can import: the host's libraries, its bound
+ * imports and data/ files, and https: URLs.
  */
-function importable(
-  view: { media_type: string },
-  { libraries, imports, files }: { libraries: string[]; imports: string[]; files: string[] },
-): string {
-  const options = [`one of the host's libraries (${libraries.join(", ")})`];
-  if (view.media_type === MODULE_MEDIA_TYPE) {
-    options.push(`a name bound under imports${imports.length ? ` (${imports.join(", ")})` : ""}`);
-    options.push(
-      `data/<alias> for a file bound under data${files.length ? ` (${files.map((alias) => `data/${alias}`).join(", ")})` : ""}`,
-    );
-  }
-  options.push("an https: URL");
-  const list = `${options.slice(0, -1).join(", ")}${options.length > 2 ? "," : ""} or ${options.at(-1)}`;
-  return `A view can import ${list}. Relative paths and subpaths the view doesn't name don't load.`;
+function importable({
+  libraries,
+  imports,
+  files,
+}: {
+  libraries: string[];
+  imports: string[];
+  files: string[];
+}): string {
+  const bound = `a name bound under imports${imports.length ? ` (${imports.join(", ")})` : ""}`;
+  const file = `data/<alias> for a file bound under data${files.length ? ` (${files.map((alias) => `data/${alias}`).join(", ")})` : ""}`;
+  return `A view can import one of the host's libraries (${libraries.join(", ")}), ${bound}, ${file}, or an https: URL. Relative paths and subpaths the view doesn't name don't load.`;
 }
 
 const UNCHECKED: Record<UncheckedModuleReason, string> = {
@@ -193,9 +190,9 @@ const UNCHECKED: Record<UncheckedModuleReason, string> = {
  * catalog on it (model/view-doc.ts setView). `readImports` is a
  * createModuleReader reader.
  *
- * A module view with a static import that can't resolve is refused with
- * `invalid_view`, its details listing every one. Otherwise, and for every
- * finding of an anywidget view, returns the warnings the edit carries, each
+ * A view with a static import that can't resolve is refused with
+ * `invalid_view`, its details listing every one. Otherwise returns the
+ * warnings the edit carries, each
  * `{ code, view_id, specifier?, in, suggested_action }`. A module the reader
  * didn't lex, or whose binding names no stored version, is a
  * `module_unchecked` warning. The first import warning says what the view
@@ -224,9 +221,11 @@ export async function viewImportCheck(
 ): Promise<ViewImportWarning[]> {
   if (!isExecutableView(op.media_type)) return [];
   const libraries = [...standardImports];
-  const moduleView = op.media_type === MODULE_MEDIA_TYPE;
-  const imports = moduleView ? Object.keys(op.spec.imports ?? {}) : [];
-  const files = moduleView ? Object.keys(op.spec.files ?? {}) : [];
+  const imports = Object.keys(op.spec.imports ?? {});
+  // A key held as bytes or JSON is a value on the model, with no import.
+  const files = Object.entries(op.spec.files ?? {})
+    .filter(([, input]) => !(input as { as?: unknown }).as)
+    .map(([alias]) => alias);
 
   const modules: Record<string, LexedModuleImports> = {};
 
@@ -236,11 +235,12 @@ export async function viewImportCheck(
   // One at a time, so the reader holds one module's text at once.
   for (const { source, role, location } of viewDependencies(op)) {
     if (role !== "module" && role !== "import") continue;
-    const label = !moduleView
-      ? location
-      : role === "module"
-        ? "entry"
-        : location.slice("imports.".length);
+    const label =
+      role === "import"
+        ? location.slice("imports.".length)
+        : location === "module"
+          ? "entry"
+          : location;
     if (labelled.has(label)) continue;
     labelled.add(label);
     const assetId = assetFor(source) ?? assetOf(sourcesDoc, source);
@@ -252,12 +252,12 @@ export async function viewImportCheck(
     else modules[label] = lexed as LexedModuleImports;
   }
   const found = checkModuleImports({ modules, libraries, imports, files });
-  const allowed = importable(op, { libraries, imports, files });
+  const allowed = importable({ libraries, imports, files });
   const statics = found.unresolved.filter(({ kind }) => kind === "static");
-  if (refuse && moduleView && statics.length) {
+  if (refuse && statics.length) {
     const named = statics
       .slice(0, NAMED)
-      .map((item) => `${quoted(item.specifier)} in ${where(op, item.in)}`);
+      .map((item) => `${quoted(item.specifier)} in ${where(item.in)}`);
     if (statics.length > NAMED) named.push(`${statics.length - NAMED} more`);
     fail(
       "invalid_view",
@@ -283,7 +283,7 @@ export async function viewImportCheck(
       view_id: op.view_id,
       specifier,
       in: item.in,
-      suggested_action: `${statement} in ${where(op, item.in)} can't load in this view's frame, so the view fails when it ${item.kind === "static" ? "loads" : "runs that import"}.${told ? "" : ` ${allowed}`} ${saved}`,
+      suggested_action: `${statement} in ${where(item.in)} can't load in this view's frame, so the view fails when it ${item.kind === "static" ? "loads" : "runs that import"}.${told ? "" : ` ${allowed}`} ${saved}`,
     });
     told = true;
   }
@@ -292,14 +292,14 @@ export async function viewImportCheck(
       code: "module_unparsed",
       view_id: op.view_id,
       in: item.in,
-      suggested_action: `Pages couldn't read ${where(op, item.in)} as a JavaScript module (${String(item.message).slice(0, 80)}), so its imports weren't checked. ${saved} Check that the module parses.`,
+      suggested_action: `Pages couldn't read ${where(item.in)} as a JavaScript module (${String(item.message).slice(0, 80)}), so its imports weren't checked. ${saved} Check that the module parses.`,
     });
   for (const item of unchecked)
     warnings.push({
       code: "module_unchecked",
       view_id: op.view_id,
       in: item.in,
-      suggested_action: `Pages didn't check the imports of ${where(op, item.in)}: ${UNCHECKED[item.reason]}. ${saved}`,
+      suggested_action: `Pages didn't check the imports of ${where(item.in)}: ${UNCHECKED[item.reason]}. ${saved}`,
     });
   return capped(warnings);
 }

@@ -2396,7 +2396,7 @@ There are at most 32 models, 32 buffers per model and 32 distinct source-version
 references. Equal references share one byte transfer; following and pinned
 references stay distinct. The complete spec is bounded by 64 KiB.
 
-The Pages adapter (`shared/anywidget-spec.ts`) compiles these references to the
+The Pages adapter (`shared/module-view.ts`) compiles these references to the
 output-frame library's existing named-byte envelope. `viewDependencies` provides
 the inventory used by admission, view summaries and renderer subscriptions.
 The host checks each source, retained pin and module/CSS media type before

@@ -1,4 +1,4 @@
-// What a module view gets for each bound file, from `model.get(alias)` and
+// What a view gets for each bound file, from `model.get(alias)` and
 // from `import f from "data/<alias>"`. Its members are Observable
 // FileAttachment's where they overlap, and Blob's for slice:
 // - name (the data alias), mimeType, size: known at mount, nothing fetched;
@@ -46,6 +46,12 @@ export function isFileDescriptor(descriptor: unknown): descriptor is FileDescrip
     typeof descriptor.port.postMessage === "function"
   );
 }
+
+// Every file object this frame made: a JSON value of the same shape is not one.
+const fileObjects = new WeakSet<object>();
+/** Whether `value` is a file object fileObject returned. */
+export const isFileObject = (value: unknown): value is FileObject =>
+  typeof value === "object" && value !== null && fileObjects.has(value);
 
 // Blob.slice's clamping: an integer offset, counted from the end when
 // negative, kept within [0, size].
@@ -129,7 +135,7 @@ export function fileObject(name: string, descriptor: unknown, lifetime: AbortSig
       text: rangeText,
     });
   };
-  return Object.freeze({
+  const file = Object.freeze({
     name,
     mimeType,
     size,
@@ -151,4 +157,6 @@ export function fileObject(name: string, descriptor: unknown, lifetime: AbortSig
     },
     slice: range,
   });
+  fileObjects.add(file);
+  return file;
 }

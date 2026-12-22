@@ -6,18 +6,17 @@ This package owns the frame lifecycle and byte transport.
 The embedding product owns authorization, source selection, revisions, and the decision to execute code.
 
 ```js
-import { mountAnywidgetOutput } from '@nteract/output-frame';
-const output = mountAnywidgetOutput(element, {
-  spec: {
-    _esm: 'code', _css: 'style', state: { time: 0 },
-    buffers: ['recording'], buffer_paths: [['recording']],
-  },
+import { mountModuleOutput } from '@nteract/output-frame';
+const output = mountModuleOutput(element, {
+  kind: 'module',
+  stylesheet: 'style',
+  state: { time: 0 },
   assets: {
-    code: { bytes: moduleBytes, mediaType: 'text/javascript' },
+    entry: { bytes: moduleBytes, mediaType: 'text/javascript' },
     style: { bytes: cssBytes, mediaType: 'text/css' },
-    recording: { bytes: wavBytes, mediaType: 'audio/wav' },
   },
 }, {
+  files: { 'data/recording': { value: wavBytes } },
   frameUrl: 'https://outputs.example/frame/v2/',
   runtime: frameRuntimeText, // the runtime from your own build, see below
   hostContext: { theme: 'light' },

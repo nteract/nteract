@@ -203,6 +203,8 @@ export interface PagesViewDependency {
   location: string;
   source: PagesSourceBinding;
   mediaType?: string;
+  /** What a data key holds instead of a file object (shared/module-view.ts). */
+  as?: "bytes" | "json";
 }
 
 export interface PagesSessionCheckEntry {

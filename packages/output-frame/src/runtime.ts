@@ -1,10 +1,12 @@
-import { createFrameData, dataAlias, receiveDataChange, type FrameData } from "./data.ts";
+import { createFrameData, dataTarget, receiveDataChange, type FrameData } from "./data.ts";
+import { ROOT_MODEL_ID } from "./schema.ts";
 import { PROTOCOL_VERSION, RUNTIME_ENTRY, connectVersion, outputTransition } from "./lifecycle.ts";
 import { applyHostContext, type NormalizedHostContext } from "./context.ts";
 import { frameImportMap } from "./import-map.ts";
 import { createWidgetSession, type WidgetSession } from "./anywidget.ts";
 import type { PreparedPayload } from "./payload.ts";
 import { snapshotAnswer } from "./snapshot.ts";
+import { isFileObject } from "./file-object.ts";
 import type { FileObject, OutputHostContext, OutputRuntimeHost, OutputState } from "./types.ts";
 
 // The frame runtime. The embedding page sends it as text in the boot message
@@ -15,7 +17,7 @@ import type { FileObject, OutputHostContext, OutputRuntimeHost, OutputState } fr
 let state: OutputState = "connecting";
 const lifetime = new AbortController();
 let context: NormalizedHostContext;
-// The rendered session, and a module view's data inputs by declared name.
+// The rendered session, and its data inputs by declared name.
 let session: WidgetSession | undefined;
 let frameData: FrameData | undefined;
 const contextListeners = new Set<Parameters<OutputRuntimeHost["onContextChange"]>[0]>();
@@ -155,7 +157,7 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
       // The parent sends data only after "rendered", and only for names the
       // mount declared. Anything else is ignored. A change no listener would
       // show is not applied: the parent mounts the view again instead.
-      if (state !== "ready" || !session) return;
+      if (state !== "ready" || !session || !frameData) return;
       try {
         receiveDataChange(data, { session, frameData, send });
       } catch (error) {
@@ -189,9 +191,13 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
     state = outputTransition(state, "mount");
     try {
       context = applyHostContext(document, data.context ?? { theme: "light" });
-      const module = "kind" in data.payload;
-      frameData = module ? createFrameData(data.files ?? {}, lifetime.signal) : undefined;
-      const files = Object.entries(frameData?.initial ?? {});
+      frameData = createFrameData(data.files ?? {}, lifetime.signal);
+      // The root model's files are importable. A value has no import: it is
+      // only on the model.
+      const files = Object.entries(frameData.initial).filter(
+        (entry): entry is [string, FileObject] =>
+          dataTarget(entry[0])?.model === ROOT_MODEL_ID && isFileObject(entry[1]),
+      );
       const libraries = data.payload.libraries;
       if (libraries || data.payload.imports || files.length) {
         // The libraries are absolute URLs the host checked (payload.ts);
@@ -231,7 +237,7 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
         document.head.append(script);
         // Preload inside this frame's module map. Integrity applies to the
         // hint itself as well as to the later import of the same module.
-        if (data.payload.kind === "module" && data.payload.libraryIntegrity) {
+        if (data.payload.libraryIntegrity) {
           for (const url of data.payload.libraryPreloads ?? []) {
             const link = document.createElement("link");
             link.rel = "modulepreload";
@@ -244,15 +250,9 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
         for (const [url, source] of bindings)
           ((await import(url)) as { bind: (value: FileObject) => void }).bind(source);
       }
-      // A module view's model holds one key per data alias. Its entry is
-      // imported here, after the import map above.
+      // The entry is imported here, after the import map above.
       const created = createWidgetSession(
-        data.payload.kind === "module"
-          ? {
-              ...data.payload,
-              state: Object.fromEntries(files.map(([name, file]) => [dataAlias(name), file])),
-            }
-          : data.payload,
+        { ...data.payload, data: frameData.initial },
         {
           document,
           signal: lifetime.signal,

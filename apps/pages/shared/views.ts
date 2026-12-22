@@ -1,5 +1,5 @@
-import { ANYWIDGET_MEDIA_TYPE, MODULE_MEDIA_TYPE } from "./anywidget-view.ts";
-// A Page's views: charts and anywidgets stored each in its own `pages.view` document
+import { MODULE_MEDIA_TYPE } from "./anywidget-view.ts";
+// A Page's views: charts and JavaScript views stored each in its own `pages.view` document
 // (model/view-doc.ts), placed in the Page body by a `view` node. These are
 // the limits and names the host, the model, the tool schemas (mcp.ts) and
 // the viewer share.
@@ -12,16 +12,11 @@ export const VIEW_ID_PATTERN = "^[a-z][a-z0-9_-]{0,63}$";
 export const MAX_VIEW_TITLE = 200;
 /** The media types a view's spec may be. */
 const VEGA_LITE_MEDIA_TYPE = "application/vnd.vegalite.v6+json";
-export const VIEW_MEDIA_TYPES = Object.freeze([
-  VEGA_LITE_MEDIA_TYPE,
-  ANYWIDGET_MEDIA_TYPE,
-  MODULE_MEDIA_TYPE,
-]);
+export const VIEW_MEDIA_TYPES = Object.freeze([VEGA_LITE_MEDIA_TYPE, MODULE_MEDIA_TYPE]);
 // Authoring names are needed by the host and MCP. The grid only reads stored media types.
 
 export const VIEW_FORMATS: Record<string, string> = {
   "vega-lite": VEGA_LITE_MEDIA_TYPE,
-  anywidget: ANYWIDGET_MEDIA_TYPE,
   module: MODULE_MEDIA_TYPE,
 };
 

@@ -1119,19 +1119,17 @@ test("ESM and WAV sources bind to an executable view through the real Page host"
         op: "set_view",
         view_id: "audio",
         title: "Listen",
-        media_type: "application/vnd.nteract.anywidget.v2+json",
-        spec: {
-          module: { source_id: "code" },
-          buffers: [{ source: { source_id: "recording" }, path: ["recording"] }],
-        },
+        module: { source_id: "code" },
+        data: { recording: { source_id: "recording", as: "bytes" } },
         view_revision: null,
       },
     ],
   });
   assert.equal(view.status, 200, JSON.stringify(view.body));
   const saved = await h.tool(h.host, "read_page", { view_id: "audio" });
-  assert.deepEqual(saved.body.view.spec.module, { source_id: "code" });
-  assert.equal(Object.hasOwn(saved.body.view, "data"), false);
+  assert.deepEqual(saved.body.view.module, { source_id: "code" });
+  assert.deepEqual(saved.body.view.data, { recording: { source_id: "recording", as: "bytes" } });
+  assert.equal(Object.hasOwn(saved.body.view, "spec"), false);
   const listed = await h.tool(h.host, "read_page", { views: true });
   assert.deepEqual(
     listed.body.views[0].dependencies.map((d) => d.source.source_id),
@@ -1146,17 +1144,16 @@ test("ESM and WAV sources bind to an executable view through the real Page host"
       op: "set_view",
       view_id: "bad-widget",
       title: "Wrong type",
-      media_type: "application/vnd.nteract.anywidget.v2+json",
-      spec: { module: { source_id: "recording" } },
+      module: { source_id: "recording" },
       view_revision: null,
     },
   ]);
   assert.equal(bad.status, 400);
-  assert.match(bad.body.error, /spec.module.*text\/javascript/);
+  assert.match(bad.body.error, /module.*text\/javascript/);
   assert.equal((await h.tool(h.host, "read_page", { views: true })).body.views.length, 1);
   const restarted = h.page();
   const again = await h.tool(restarted, "read_page", { view_id: "audio" });
-  assert.deepEqual(again.body.view.spec, saved.body.view.spec);
+  assert.deepEqual(again.body.view, saved.body.view);
 });
 
 // set_source with inline text (inline-sources.mjs) ----------------------------

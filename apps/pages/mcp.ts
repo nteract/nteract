@@ -16,7 +16,6 @@ import { MARK_NAMES, formatAddSchema } from "./model/marks.ts";
 import { ALIGNMENTS, SETTABLE_ATTRS, retypeTargets } from "./model/node-registry.ts";
 import { richContentInstructions } from "./model/rich-content-guide.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "./shared/sources.ts";
-import { VIEW_FORMATS } from "./shared/views.ts";
 import { DATAFRAME_MEDIA_TYPES } from "./shared/dataset-assets.ts";
 import { RENAMED_TOOLS, refusalCode, withBrowserLinks } from "./worker/project-api.ts";
 import { mcpSessionId, usageDropped } from "./worker/usage.ts";
@@ -240,14 +239,16 @@ const editOperation = {
     name: string,
     source_revision: { ...nullableString, description: "Revision, or null/omit to create." },
     view_id: string,
-    view_type: choice(...Object.keys(VIEW_FORMATS)),
-    module: { ...sourceBinding, description: "JS entry: render({model, el, signal})." },
-    imports: { type: "object", description: "Alias -> {source_id, revision?}." },
-    spec: { type: "object", description: "Vega-Lite/anywidget spec." },
-    data: {
-      type: "object",
-      description: "Alias/dataset -> {source_id, revision?} (.parquet/.csv/.json/.text).",
+    module: {
+      ...sourceBinding,
+      description: "JS: render({model, el, signal, host}).",
     },
+    data: { type: "object", description: "Key -> source (.parquet/.csv/.json)." },
+    state: { type: "object" },
+    imports: { type: "object" },
+    stylesheet: sourceBinding,
+    models: { type: "object" },
+    spec: { type: "object" },
     view_revision: { ...nullableString, description: "Revision, or null/omit to create." },
     align: choice("inline", ...ALIGNMENTS),
     dark_asset_id: {
@@ -535,8 +536,8 @@ export const tools: McpToolDescriptor[] = [
     "Atomic Page/Project edits. Pass page_id or project_id, never both. /llms/editing.txt, /llms/views.txt.\n" +
       "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (whole block, never splits; no markdown — use replace_match/replace_nodes).\n" +
       "set_footnote: {op, note_id, markdown} (new notes: [^label] + [^label]: line).\n" +
-      "set_source: {op, source_id, name?, text, media_type} | {..., asset_id} | {..., source_from:{project_id,source_id,revision:source_revision}} from read_page project_sources (keep Page revision r…; no type/attrs/view_type)\n" +
-      "set_view: {op, view_id, title?, view_type, spec|module, data?, imports?, view_revision?} (solo; vega-lite allows data.values) See /llms/figures.txt for Figure + FigureControls.\n" +
+      "set_source: {op, source_id, name?, text, media_type} | {..., asset_id} | {..., source_from:{project_id,source_id,revision:source_revision}} from read_page project_sources (keep Page revision r…; no type/attrs)\n" +
+      "set_view: {op, view_id, title?, module|spec, data?, state?, imports?, view_revision?} (solo; /llms/figures.txt for Figure + FigureControls).\n" +
       "insert_node: {op, type: 'view'|'dataframe', attrs: {view_id} | {binding: {source_id}}, after_node_id?}",
     {
       ...guard,

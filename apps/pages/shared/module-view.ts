@@ -1,82 +1,205 @@
-import { bindingOf, validSourceId } from "./sources.ts";
+import type { ModelDefinition } from "@nteract/output-frame";
+import {
+  ENTRY_ASSET,
+  MAX_ASSETS,
+  MAX_MODELS,
+  validModelId,
+  validModelKey,
+} from "@nteract/output-frame/schema";
+import { bindingOf } from "./sources.ts";
 import { standardImports } from "./widget-imports.ts";
-import { ESM_MEDIA_TYPE } from "./anywidget-view.ts";
+import { CSS_MEDIA_TYPE, ESM_MEDIA_TYPE, JSON_MEDIA_TYPE } from "./anywidget-view.ts";
+import { MAX_VIEW_DATA, validDataName } from "./views.ts";
 
-// A file binding names a Page source, whatever its format. The viewer
-// decides how its bytes reach the view (viewer/anywidget-view.ts dataShape).
-// Each alias is local to a single view's iframe.
+export type PagesSourceBinding = import("../types/pages.d.ts").PagesSourceBinding;
+export type PagesViewDependency = import("../types/pages.d.ts").PagesViewDependency;
 
-export function compileModuleView(spec: {
-  module?: unknown;
-  files?: unknown;
-  imports?: unknown;
-}):
-  | { ok: true; dependencies: import("../types/pages.d.ts").PagesViewDependency[] }
-  | { ok: false; error: string } {
-  const entrySource = bindingOf(spec.module);
-  if (
-    Object.keys(spec).some((key) => !["module", "files", "imports"].includes(key)) ||
-    !entrySource
-  )
+// A JavaScript view: an anywidget module and the model it starts with. Its
+// stored spec, as JSON:
+//
+//   { module, stylesheet?, state?, files?, imports?, models? }
+//
+// `module`, `stylesheet` and each entry of `imports` bind a source. `state`
+// holds initial JSON values and `files` binds sources to model keys, so one
+// key is in at most one of them. `models` holds child models by id, each
+// { module, stylesheet?, state?, files? }. An agent writes and reads `files`
+// as `data` (storedModule, authoredModule).
+
+/** What a data key holds: a file object without `as`, a DataView for "bytes"
+ * and a parsed value for "json". */
+export const DATA_FORMS = Object.freeze(["bytes", "json"]);
+/** The fields of a set_view operation that define a JavaScript view. */
+export const MODULE_FIELDS = Object.freeze([
+  "module",
+  "data",
+  "state",
+  "imports",
+  "stylesheet",
+  "models",
+]);
+const MODEL_FIELDS = ["module", "stylesheet", "state", "files"];
+const MAX_IMPORTS = 16;
+
+export type ModuleViewDefinition = Omit<ModelDefinition, "module"> & {
+  models?: Record<string, ModelDefinition>;
+};
+export type ModuleCheck =
+  | { ok: true; dependencies: PagesViewDependency[]; definition: ModuleViewDefinition }
+  | { ok: false; error: string };
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+const mapModels = (models: unknown, each: (model: Record<string, unknown>) => unknown): unknown =>
+  isObject(models)
+    ? Object.fromEntries(
+        Object.entries(models).map(([id, model]) => [id, isObject(model) ? each(model) : model]),
+      )
+    : models;
+
+const renamed = (from: string, to: string) => (fields: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(fields).map(([key, value]) => [key === from ? to : key, value]),
+  );
+
+/** The stored spec for the fields an agent wrote. */
+export function storedModule(fields: Record<string, unknown>): Record<string, unknown> {
+  const rename = renamed("data", "files");
+  const spec = rename(fields);
+  return spec.models === undefined ? spec : { ...spec, models: mapModels(spec.models, rename) };
+}
+
+/** The fields an agent reads for a stored spec: the ones set_view takes. */
+export function authoredModule(spec: Record<string, unknown>): Record<string, unknown> {
+  const rename = renamed("files", "data");
+  const fields = rename(spec);
+  return fields.models === undefined
+    ? fields
+    : { ...fields, models: mapModels(fields.models, rename) };
+}
+
+/**
+ * Check a stored spec and list every source it binds. A dependency's `name`
+ * is what the frame calls it: `entry` or `asset_<n>` for code and styles, one
+ * per distinct source, `import/<name>`, and a data name (output-frame
+ * data.ts). `definition` names the same assets.
+ */
+export function compileModuleView(spec: unknown): ModuleCheck {
+  const dependencies: PagesViewDependency[] = [];
+  const assets = new Map<string, string>();
+  let data = 0;
+
+  function check(condition: unknown, message: string): asserts condition {
+    if (!condition) throw Error(message);
+  }
+  const bind = (
+    value: unknown,
+    role: "module" | "stylesheet",
+    location: string,
+    mediaType: string,
+  ): string => {
+    const source = bindingOf(value);
+    check(source, `${location} must be {source_id} or {source_id, revision}.`);
+    const key = JSON.stringify([role, source]);
+    const name = assets.get(key) ?? (location === "module" ? ENTRY_ASSET : `asset_${assets.size}`);
+    assets.set(key, name);
+    dependencies.push({ name, role, location, source, mediaType });
+    return name;
+  };
+  const model = (value: Record<string, unknown>, id?: string): ModelDefinition => {
+    const at = id === undefined ? "" : `models.${id}.`;
+    const module = bind(value.module, "module", `${at}module`, ESM_MEDIA_TYPE);
+    const stylesheet =
+      value.stylesheet === undefined
+        ? undefined
+        : bind(value.stylesheet, "stylesheet", `${at}stylesheet`, CSS_MEDIA_TYPE);
+    const { state, files = {} } = value;
+    check(
+      state === undefined || (isObject(state) && Object.keys(state).every(validModelKey)),
+      `${at}state must be a JSON object with one entry per model key.`,
+    );
+    check(isObject(files), `${at}data must map model keys to sources.`);
+    for (const [key, input] of Object.entries(files)) {
+      const location = `${at}data.${key.slice(0, 64)}`;
+      check(validDataName(key), `${location} isn't a data name: use letters, digits, _ and -.`);
+      check(
+        !isObject(state) || !Object.hasOwn(state, key),
+        `${location} and ${at}state.${key} set the same model key; keep one.`,
+      );
+      const { as, ...binding } = isObject(input) ? input : {};
+      const source = bindingOf(binding);
+      check(
+        source && (as === undefined || DATA_FORMS.includes(as as string)),
+        `${location} must be {source_id, revision?, as?}, with as "bytes" or "json".`,
+      );
+      check(++data <= MAX_VIEW_DATA, `A view can bind at most ${MAX_VIEW_DATA} data names.`);
+      dependencies.push({
+        name: `${id === undefined ? "" : `models/${id}/`}data/${key}`,
+        role: "file",
+        location,
+        source,
+        ...(as === "json" && { mediaType: JSON_MEDIA_TYPE }),
+        ...(as !== undefined && { as: as as "bytes" | "json" }),
+      });
+    }
     return {
-      ok: false,
-      error: "A module view needs a module source binding and optional data and imports.",
+      module,
+      ...(stylesheet !== undefined && { stylesheet }),
+      ...(isObject(state) && { state }),
     };
-  const files = spec.files === undefined ? {} : spec.files;
-  if (!files || typeof files !== "object" || Array.isArray(files) || Object.keys(files).length > 16)
-    return { ok: false, error: "data must map at most 16 import names to Page sources." };
+  };
 
-  const dependencies: import("../types/pages.d.ts").PagesViewDependency[] = [
-    {
-      name: "entry",
-      role: "module",
-      location: "module",
-      source: entrySource,
-      mediaType: ESM_MEDIA_TYPE,
-    },
-  ];
-  for (const [alias, binding] of Object.entries(files)) {
-    const source = bindingOf(binding);
-    if (!validSourceId(alias) || !source)
-      return {
-        ok: false,
-        error: "Each file needs a safe alias and a source_id with optional revision.",
-      };
-    dependencies.push({
-      name: "data/" + alias,
-      role: "file",
-      location: "data." + alias,
-      source,
+  try {
+    check(isObject(spec), "A view needs a module.");
+    const { imports = {}, models, ...root } = spec;
+    const only = (value: Record<string, unknown>, where: string) => {
+      const extra = Object.keys(value).find((key) => !MODEL_FIELDS.includes(key));
+      check(extra === undefined, `${where} does not take ${String(extra).slice(0, 64)}.`);
+    };
+    only(root, "A view");
+    const { module: _entry, ...definition } = model(root);
+    check(
+      isObject(imports) && Object.keys(imports).length <= MAX_IMPORTS,
+      `imports must map at most ${MAX_IMPORTS} names to JavaScript sources.`,
+    );
+    for (const [name, binding] of Object.entries(imports)) {
+      const source = bindingOf(binding);
+      check(
+        /^[a-z][a-z0-9-]{0,63}$/.test(name) &&
+          !(name in Object.prototype) &&
+          !standardImports.includes(name) &&
+          source,
+        "Each import needs a unique bare name outside the standard libraries and a source binding.",
+      );
+      dependencies.push({
+        name: "import/" + name,
+        role: "import",
+        location: "imports." + name,
+        source,
+        mediaType: ESM_MEDIA_TYPE,
+      });
+    }
+    if (models === undefined) return { ok: true, dependencies, definition };
+    check(
+      isObject(models) && Object.keys(models).length < MAX_MODELS,
+      `models must map at most ${MAX_MODELS - 1} ids to {module, data, state, stylesheet}.`,
+    );
+    const children = Object.entries(models).map(([id, value]) => {
+      check(validModelId(id), "A child model's id is letters, digits, _ and -, and not root.");
+      check(isObject(value), `models.${id} must be {module, data, state, stylesheet}.`);
+      only(value, `models.${id}`);
+      return [id, model(value, id)] as const;
     });
+    check(
+      assets.size <= MAX_ASSETS,
+      `A view can bind at most ${MAX_ASSETS} modules and stylesheets.`,
+    );
+    return {
+      ok: true,
+      dependencies,
+      definition: { ...definition, models: Object.fromEntries(children) },
+    };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
-  const imports = spec.imports === undefined ? {} : spec.imports;
-  if (
-    !imports ||
-    typeof imports !== "object" ||
-    Array.isArray(imports) ||
-    Object.keys(imports).length > 16
-  )
-    return { ok: false, error: "imports must map at most 16 names to JavaScript sources." };
-  for (const [name, binding] of Object.entries(imports)) {
-    const source = bindingOf(binding);
-    if (
-      !/^[a-z][a-z0-9-]{0,63}$/.test(name) ||
-      name in Object.prototype ||
-      standardImports.includes(name) ||
-      !source
-    )
-      return {
-        ok: false,
-        error:
-          "Each import needs a unique bare name outside the standard libraries and a source binding.",
-      };
-    dependencies.push({
-      name: "import/" + name,
-      role: "import",
-      location: "imports." + name,
-      source,
-      mediaType: ESM_MEDIA_TYPE,
-    });
-  }
-  return { ok: true, dependencies };
 }

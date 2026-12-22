@@ -1,21 +1,14 @@
 import { compileModuleView } from "./module-view.ts";
-import { ANYWIDGET_MEDIA_TYPE, MODULE_MEDIA_TYPE } from "./anywidget-view.ts";
-import { compileAnywidgetSpec } from "./anywidget-spec.ts";
+import { isExecutableView } from "./anywidget-view.ts";
 // Shared admission and rendering checks: charts bind dataset names through
-// data; widgets compile direct source references from spec.
+// data; a JavaScript view's spec holds its own source bindings.
 import { checkChartSpec } from "./chart-spec.ts";
 
 export type PagesViewDependency = import("../types/pages.d.ts").PagesViewDependency;
-export type AnywidgetSpec = import("@nteract/output-frame").AnywidgetSpec;
 export type ChartCheckOk = { ok: true; names: string[] };
-export type ModuleCheckOk = { ok: true; dependencies: PagesViewDependency[] };
-export type AnywidgetCheckOk = {
-  ok: true;
-  spec: AnywidgetSpec;
-  dependencies: PagesViewDependency[];
-};
+export type ModuleCheckOk = Extract<ReturnType<typeof compileModuleView>, { ok: true }>;
 export type ViewCheckError = { ok: false; error: string };
-export type ViewCheckResult = ChartCheckOk | ModuleCheckOk | AnywidgetCheckOk | ViewCheckError;
+export type ViewCheckResult = ChartCheckOk | ModuleCheckOk | ViewCheckError;
 
 /** UTF-8 bytes of a view's spec as JSON. */
 export const VIEW_SPEC_MAX_BYTES = 64 * 1024;
@@ -60,8 +53,8 @@ export function viewDataProblem(
 
 /**
  * Check `spec`. Charts return `{ ok: true, names }` and, when data is given,
- * require exactly those bindings. Widgets reject data and return their
- * compiled spec and dependencies. Refusals return `{ ok: false, error }`.
+ * require exactly those bindings. JavaScript views reject data and return their
+ * definition and dependencies. Refusals return `{ ok: false, error }`.
  */
 export function checkViewSpec(spec: unknown, data?: unknown, mediaType?: string): ViewCheckResult {
   if (!isObject(spec)) return { ok: false, error: "spec must be a JSON object." };
@@ -75,18 +68,10 @@ export function checkViewSpec(spec: unknown, data?: unknown, mediaType?: string)
   if (new TextEncoder().encode(json).byteLength > VIEW_SPEC_MAX_BYTES)
     return { ok: false, error: `spec must be ${VIEW_SPEC_MAX_BYTES / 1024} KiB or smaller.` };
   // Surface the media-specific refusal directly to the caller.
-  if (mediaType === MODULE_MEDIA_TYPE)
+  if (isExecutableView(mediaType))
     return data === undefined
       ? compileModuleView(spec)
-      : { ok: false, error: "Declare module files in spec.files and omit data." };
-  if (mediaType === ANYWIDGET_MEDIA_TYPE) {
-    if (data !== undefined)
-      return {
-        ok: false,
-        error: "Anywidget views use direct source references in spec; omit data.",
-      };
-    return compileAnywidgetSpec(spec);
-  }
+      : { ok: false, error: "A JavaScript view's stored spec holds its data bindings; omit data." };
   const checked = checkChartSpec(spec);
   if (!checked.ok || data === undefined) return checked;
   if (!isObject(data)) return { ok: false, error: "data must map each data name to a source." };

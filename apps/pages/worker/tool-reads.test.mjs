@@ -16,7 +16,7 @@ import { PageActivity } from "./page-activity.ts";
 import { readTool } from "./tool-reads.ts";
 import { revisionTable } from "./revisions-fixture.mjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { MODULE_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { authorOf } from "../model/author.ts";
 function fixture(t, markdown = "# First\n\nKeep this passage.\n\n# Second\n\nOther content.") {
   let doc = A.from(createPageData({ pageId: "read-fixture", title: "Read fixture" }));
@@ -636,7 +636,7 @@ test("a views read over its budget names views and suggests view_id", async (t) 
       `v${i}`,
       {
         title: "v".repeat(200),
-        media_type: ANYWIDGET_MEDIA_TYPE,
+        media_type: MODULE_MEDIA_TYPE,
         revision: "1",
         data: {},
         spec: "{}",
@@ -811,7 +811,7 @@ test("a malformed widget keeps Page reads and its repair revision available", as
   );
   const stored = {
     title: "Repairable widget",
-    media_type: ANYWIDGET_MEDIA_TYPE,
+    media_type: MODULE_MEDIA_TYPE,
     revision: "7",
     data: {},
     spec: "{}",
@@ -828,7 +828,7 @@ test("a malformed widget keeps Page reads and its repair revision available", as
     {
       view_id: "widget",
       title: "Repairable widget",
-      view_type: "anywidget",
+      view_type: "module",
       revision: "7",
       dependencies_unavailable: true,
     },
@@ -840,7 +840,7 @@ test("a malformed widget keeps Page reads and its repair revision available", as
   );
   const full = await readTool(placed, "read_page", { view_id: "widget" }, context);
   assert.equal(full.status, 200);
-  assert.deepEqual(full.body.view.spec, {});
+  assert.equal(full.body.view.module, undefined);
   assert.equal(full.body.view.revision, "7");
 });
 
@@ -858,7 +858,7 @@ test("reads capture view versions before awaits and refresh joins at unchanged c
   const contentProjection = new RoomReadProjection();
   let current = {
     title: "Before",
-    media_type: ANYWIDGET_MEDIA_TYPE,
+    media_type: MODULE_MEDIA_TYPE,
     revision: "1",
     data: {},
     spec: "{}",

@@ -1,6 +1,5 @@
 import { compileModuleView } from "./module-view.ts";
-import { ANYWIDGET_MEDIA_TYPE, MODULE_MEDIA_TYPE } from "./anywidget-view.ts";
-import { compileAnywidgetSpec } from "./anywidget-spec.ts";
+import { isExecutableView } from "./anywidget-view.ts";
 
 export type PagesSourceBinding = import("../types/pages.d.ts").PagesSourceBinding;
 export type ViewDependencyRef = {
@@ -20,11 +19,8 @@ export type ViewRecordLike = {
  * Byte-transfer aliases belong to compilation, not the public reference API.
  */
 export function viewDependencies(view: ViewRecordLike): ViewDependencyRef[] {
-  if ([ANYWIDGET_MEDIA_TYPE, MODULE_MEDIA_TYPE].includes(view.media_type)) {
-    const compiled =
-      view.media_type === MODULE_MEDIA_TYPE
-        ? compileModuleView(view.spec as { module?: unknown; files?: unknown; imports?: unknown })
-        : compileAnywidgetSpec(view.spec);
+  if (isExecutableView(view.media_type)) {
+    const compiled = compileModuleView(view.spec);
     if (!compiled.ok) throw Error(compiled.error);
     return compiled.dependencies.map(({ source, role, location, mediaType }) => ({
       source,

@@ -3,7 +3,7 @@ import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { MODULE_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { parquetPairs } from "../test/parquet-fixture.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
@@ -247,7 +247,7 @@ try {
   await expect(panel).toHaveCount(0);
   await expect(line).toBeFocused();
 
-  // Asset types introduced with anywidget. No execution is needed to inspect.
+  // The assets a JavaScript view reads. No execution is needed to inspect.
   if (keys) {
     const js = await upload(
       Buffer.from('export default { render({el}) { el.textContent = "Local widget"; } };'),
@@ -304,12 +304,12 @@ try {
         op: "set_view",
         view_id: "widget",
         title: "Custom widget",
-        media_type: ANYWIDGET_MEDIA_TYPE,
+        media_type: MODULE_MEDIA_TYPE,
         view_revision: null,
         spec: {
           module: { source_id: "renderer" },
           stylesheet: { source_id: "styles" },
-          buffers: [{ source: { source_id: "bytes" }, path: ["buffer"] }],
+          files: { buffer: { source_id: "bytes", as: "bytes" } },
           models: { child: { module: { source_id: "renderer", revision: "1" } } },
         },
       },
@@ -406,7 +406,7 @@ try {
     await expect(panel.getByRole("button", { name: /Widget styles CSS/ })).toBeFocused();
     await panel.getByRole("button", { name: /Binary sample Binary/ }).click();
     await expect(panel.getByLabel("Hex bytes")).toHaveText("01 02 03 04");
-    await expect(panel).toContainText("Anywidget · buffers[0].source");
+    await expect(panel).toContainText("Interactive view · buffer");
     await panel.getByRole("button", { name: "All sources" }).click();
     await panel.getByRole("button", { name: /Audio sample WAV audio/ }).click();
     const audioPreview = panel.getByLabel("Source audio preview");
@@ -484,12 +484,12 @@ try {
           op: "set_view",
           view_id: "widget",
           title: "Custom widget",
-          media_type: ANYWIDGET_MEDIA_TYPE,
+          media_type: MODULE_MEDIA_TYPE,
           view_revision: "1",
           spec: {
             module: { source_id: "renderer" },
             stylesheet: { source_id: "theme" },
-            buffers: [{ source: { source_id: "bytes" }, path: ["buffer"] }],
+            files: { buffer: { source_id: "bytes", as: "bytes" } },
             models: { child: { module: { source_id: "renderer", revision: "1" } } },
           },
         },

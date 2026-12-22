@@ -319,7 +319,7 @@ Pass \`page_id\` (or \`project_id\`), \`revision\` (r… from a read), \`nonce\`
 \`\`\`
 
 \`\`\`json
-{"op":"set_view","view_id":"sales-chart","title":"Daily visits","view_type":"vega-lite","data":{"table":{"source_id":"sales-csv"}},"spec":{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","width":"container","data":{"name":"table"},"mark":"bar","encoding":{"x":{"field":"day","type":"nominal"},"y":{"field":"people","type":"quantitative"}}}}
+{"op":"set_view","view_id":"sales-chart","title":"Daily visits","data":{"table":{"source_id":"sales-csv"}},"spec":{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","width":"container","data":{"name":"table"},"mark":"bar","encoding":{"x":{"field":"day","type":"nominal"},"y":{"field":"people","type":"quantitative"}}}}
 \`\`\`
 
 \`\`\`json

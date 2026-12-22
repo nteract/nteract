@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { VirtualTimeScheduler } from "rxjs";
-import { checkAnywidgetSpec, widgetState } from "@nteract/output-frame/schema";
+import { definitionAssets } from "@nteract/output-frame/schema";
 import { preparePayload } from "@nteract/output-frame/payload";
 // Resolve the installed package, whose dependencies belong to the Pages install.
 // A direct checkout import accidentally relies on root-level node_modules.
@@ -21,7 +21,7 @@ const asset = (text, mediaType = "text/javascript") => ({
 });
 function fixture(
   t,
-  { spec = { _esm: "code" }, assets = { code: asset("root") }, loadModule, ...options } = {},
+  { view = {}, assets = { entry: asset("root") }, data, loadModule, ...options } = {},
 ) {
   const dom = new JSDOM("<main></main>");
   const lifetime = new AbortController();
@@ -29,12 +29,12 @@ function fixture(
     lifetime.abort();
     dom.window.close();
   });
-  const payload = preparePayload({ spec, assets });
+  const payload = { ...preparePayload({ kind: "module", ...view, assets }), data };
   const errors = [];
   const session = createWidgetSession(payload, {
     document: dom.window.document,
     signal: lifetime.signal,
-    loadModule,
+    loadModule: (bytes) => loadModule(new TextDecoder().decode(bytes)),
     diagnostic: (error) => errors.push(error),
     ...options,
   });
@@ -50,7 +50,8 @@ const settle = async () => {
   for (let i = 0; i < 6; i++) await Promise.resolve();
 };
 
-test("AFM local changes and listener removal never require a backend", () => {
+test("AFM local changes and listener removal never require a backend", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
   const model = localModel({ count: 0 });
   let calls = 0;
   const changed = (...args) => {
@@ -67,70 +68,134 @@ test("AFM local changes and listener removal never require a backend", () => {
   model.off(null, changed);
   model.set("other", 2);
   assert.equal(calls, 1);
-  assert.throws(() => model.send({ action: "calculate" }), /no backend/);
   model.on("msg:custom", () => assert.fail("No backend messages should be invented"));
-  model.save_changes();
+  model.send({ action: "calculate" });
+  model.send({ action: "calculate" }, undefined, [new ArrayBuffer(1)]);
+  assert.equal(warn.mock.callCount(), 1, "one warning per model, and no throw");
 });
 
-test("schema binds CSS, shared modules, nested binary state and child models", () => {
-  const spec = {
-    _esm: "code",
-    _css: "style",
-    state: { nested: { values: [null] } },
-    buffers: ["data"],
-    buffer_paths: [["nested", "values", 0]],
-    models: { child: { _esm: "code" } },
+test("change fires once after keys change together, and counts as listening to every key", async () => {
+  const model = localModel({ a: 0, b: 0 });
+  assert.equal(model.listening("a"), false);
+  const seen = [];
+  model.on("change", () => seen.push(["change", model.get("a"), model.get("b")]));
+  model.on("change:a", () => seen.push(["change:a", model.get("a"), model.get("b")]));
+  assert.equal(model.listening("b"), true);
+  model.set("a", 1);
+  model.set("b", 2);
+  assert.deepEqual(seen, [["change:a", 1, 0]]);
+  await settle();
+  assert.deepEqual(seen.at(-1), ["change", 1, 2]);
+  model.set("b", 2);
+  await settle();
+  assert.equal(seen.length, 2, "an equal value changes nothing");
+  model.set("b", 3);
+  model.off();
+  await settle();
+  assert.equal(seen.length, 2, "a listener removed before the event does not run");
+});
+
+test("a view's definitions name exactly its assets, and unsafe definitions are refused", () => {
+  const view = {
+    kind: "module",
+    stylesheet: "style",
+    state: { count: 0 },
+    models: { child: { module: "entry", stylesheet: "style" }, other: { module: "other" } },
   };
-  assert.deepEqual(checkAnywidgetSpec(spec), { ok: true, names: ["code", "style", "data"] });
-  const payload = preparePayload({
-    spec,
-    assets: {
-      code: asset("export default {}"),
-      style: asset("button { color:red }", "text/css"),
-      data: {
-        bytes: new Uint8Array([99, 42, 99]).subarray(1, 2),
-        mediaType: "application/octet-stream",
-      },
+  assert.deepEqual(definitionAssets(view), { modules: ["entry", "other"], stylesheets: ["style"] });
+  const assets = {
+    entry: asset("export default {}"),
+    other: asset("export default {}"),
+    style: asset("button { color:red }", "text/css"),
+  };
+  const payload = preparePayload({ ...view, assets });
+  assert.deepEqual(payload.models, view.models);
+  assert.notEqual(payload.state, view.state);
+  for (const bad of [
+    { models: { root: { module: "entry" } } },
+    { models: { ["__proto__"]: { module: "entry" } } },
+    { models: { child: { module: "../entry" } } },
+    { models: { child: "entry" } },
+    { state: [] },
+    { state: { constructor: 1 } },
+    {
+      models: Object.fromEntries(
+        Array.from({ length: 32 }, (_, i) => [`m${i}`, { module: "entry" }]),
+      ),
     },
-  });
-  const state = widgetState(spec, payload.assets);
-  assert.ok(state.nested.values[0] instanceof DataView);
-  assert.equal(state.nested.values[0].getUint8(0), 42);
-  assert.equal(state.nested.values[0].buffer.byteLength, 1);
-  assert.equal(spec.state.nested.values[0], null);
-  assert.equal(state._css, "button { color:red }");
-  for (const path of [
-    ["__proto__", "polluted"],
-    ["constructor", "prototype"],
-    ["nested", "values", 2],
-    ["nested", "missing", "data"],
-    ["nested", "values", "0"],
-    ["_esm"],
-    [],
   ])
-    assert.equal(
-      checkAnywidgetSpec({ ...spec, buffer_paths: [path] }).ok,
-      false,
-      JSON.stringify(path),
-    );
-  assert.equal(
-    checkAnywidgetSpec({ _esm: "code", buffers: ["data", "data"], buffer_paths: [["a"], ["a"]] })
-      .ok,
-    false,
-  );
-  assert.equal(checkAnywidgetSpec({ _esm: "code", models: { root: { _esm: "code" } } }).ok, false);
+    assert.throws(() => definitionAssets(bad), undefined, JSON.stringify(bad));
   assert.throws(
-    () => preparePayload({ spec: { _esm: "code", _css: "code" }, assets: { code: asset("x") } }),
-    /text\/css/,
+    () =>
+      preparePayload({
+        kind: "module",
+        stylesheet: "style",
+        assets: { ...assets, style: asset("x"), other: undefined },
+      }),
+    /exactly/,
   );
   assert.throws(
     () =>
       preparePayload({
-        spec: { _esm: "code" },
-        assets: { code: asset("x"), extra: asset("secret") },
+        kind: "module",
+        stylesheet: "style",
+        assets: { entry: assets.entry, style: asset("x") },
       }),
+    /text\/css/,
+  );
+  assert.throws(
+    () =>
+      preparePayload({ kind: "module", assets: { entry: assets.entry, extra: asset("secret") } }),
     /exactly/,
   );
+});
+
+test("each model starts with its state and data, and a data change reaches its own model", async (t) => {
+  const models = {};
+  const f = fixture(t, {
+    view: { state: { count: 1 }, models: { child: { module: "entry", state: { count: 2 } } } },
+    data: { "data/rows": [1], "models/child/data/rows": [2] },
+    loadModule: async () => ({
+      default: {
+        async render({ model, host }) {
+          models.root = model;
+          models.child = await host.getModel("anywidget:child");
+          models.child.on("change:rows", () => {});
+        },
+      },
+    }),
+  });
+  await f.session.render(f.el);
+  assert.deepEqual([models.root.get("count"), models.root.get("rows")], [1, [1]]);
+  assert.deepEqual([models.child.get("count"), models.child.get("rows")], [2, [2]]);
+  assert.equal(f.session.dataDecision("data/rows"), "unhandled");
+  assert.equal(f.session.dataDecision("models/child/data/rows"), "apply");
+  assert.equal(f.session.dataDecision("data/count"), "unknown", "state is not data");
+  assert.equal(f.session.setData("models/child/data/rows", [3]), true);
+  assert.deepEqual([models.root.get("rows"), models.child.get("rows")], [[1], [3]]);
+  assert.equal(f.session.setData("data/missing", 1), false);
+});
+
+test("a named render keeps the named initialize beside it, and default takes precedence", async (t) => {
+  const calls = [];
+  const f = fixture(t, {
+    loadModule: async () => ({
+      initialize: () => void calls.push("initialize"),
+      render: () => void calls.push("render"),
+    }),
+  });
+  await f.session.render(f.el);
+  assert.deepEqual(calls, ["initialize", "render"]);
+
+  const both = [];
+  const g = fixture(t, {
+    loadModule: async () => ({
+      default: { render: () => void both.push("default") },
+      render: () => void both.push("named"),
+    }),
+  });
+  await g.session.render(g.el);
+  assert.deepEqual(both, ["default"]);
 });
 
 test("factory and initialization run once; composition shares models and exports across views", async (t) => {
@@ -141,13 +206,12 @@ test("factory and initialization run once; composition shares models and exports
     host;
   const signals = [];
   const f = fixture(t, {
-    spec: {
-      _esm: "code",
+    view: {
       state: { child: "anywidget:child" },
-      models: { child: { _esm: "child", _css: "style", state: { count: 0 } } },
+      models: { child: { module: "child", stylesheet: "style", state: { count: 0 } } },
     },
     assets: {
-      code: asset("root"),
+      entry: asset("root"),
       child: asset("child"),
       style: asset("button { color: red }", "text/css"),
     },
@@ -255,8 +319,8 @@ test("theme subscriptions follow each view lifetime and unsubscribe independentl
     for (const listener of listeners) listener({ theme: "dark" });
   };
   const f = fixture(t, {
-    spec: { _esm: "root", models: { child: { _esm: "child" } } },
-    assets: { root: asset("root"), child: asset("child") },
+    view: { models: { child: { module: "child" } } },
+    assets: { entry: asset("root"), child: asset("child") },
     contextHost: {
       onContextChange(listener) {
         listeners.add(listener);
@@ -338,27 +402,40 @@ test("failed initialization is not retried and no view renders", async (t) => {
   assert.equal(f.errors.length, 1);
 });
 
-test("initialization timeout aborts and cleans late completion using virtual time", async (t) => {
+test("a child's initialization times out and cleans late completion; the entry's does not", async (t) => {
   const clock = new VirtualTimeScheduler();
   let finish,
     initSignal,
+    host,
     cleaned = 0;
   const f = fixture(t, {
     scheduler: clock,
     timeoutMs: 50,
-    loadModule: async () => ({
-      default: {
-        initialize({ signal }) {
-          initSignal = signal;
-          return new Promise((resolve) => {
-            finish = resolve;
-          });
-        },
-      },
+    view: { models: { child: { module: "child" } } },
+    assets: { entry: asset("root"), child: asset("child") },
+    loadModule: async (code) => ({
+      default:
+        code === "root"
+          ? {
+              render(props) {
+                host = props.host;
+              },
+            }
+          : {
+              initialize({ signal }) {
+                initSignal = signal;
+                return new Promise((resolve) => {
+                  finish = resolve;
+                });
+              },
+            },
     }),
   });
-  const pending = f.session.initialize();
-  const rejected = assert.rejects(pending, /timed out/);
+  const rendering = f.session.render(f.el);
+  await settle();
+  clock.flush();
+  await rendering;
+  const rejected = assert.rejects(host.getWidget("anywidget:child"), /Model child.*timed out/);
   await settle();
   clock.flush();
   await rejected;
@@ -417,8 +494,8 @@ test("removing one view cleans only its listeners, including subscriptions via g
   const calls = [0, 0],
     offCalls = [0, 0];
   const f = fixture(t, {
-    spec: { _esm: "root", models: { child: { _esm: "child", state: { count: 0 } } } },
-    assets: { root: asset("root"), child: asset("child") },
+    view: { models: { child: { module: "child", state: { count: 0 } } } },
+    assets: { entry: asset("root"), child: asset("child") },
     loadModule: async (code) => ({
       default:
         code === "root"
@@ -473,8 +550,8 @@ test("a child with its own signal and external DOM still follows its parent view
   const own = new AbortController(),
     parent = new AbortController();
   const f = fixture(t, {
-    spec: { _esm: "root", models: { parent: { _esm: "parent" }, child: { _esm: "child" } } },
-    assets: { root: asset("root"), parent: asset("parent"), child: asset("child") },
+    view: { models: { parent: { module: "parent" }, child: { module: "child" } } },
+    assets: { entry: asset("root"), parent: asset("parent"), child: asset("child") },
     loadModule: async (code) => ({
       default: {
         async render(props) {
@@ -541,8 +618,8 @@ test("removal immediately after render of an initialized child prevents a detach
   let host,
     rendered = 0;
   const f = fixture(t, {
-    spec: { _esm: "root", models: { child: { _esm: "child" } } },
-    assets: { root: asset("root"), child: asset("child") },
+    view: { models: { child: { module: "child" } } },
+    assets: { entry: asset("root"), child: asset("child") },
     loadModule: async (code) => ({
       default: {
         render(props) {
@@ -563,7 +640,7 @@ test("removal immediately after render of an initialized child prevents a detach
 });
 
 test("Page imports have independent buffers and share the widget byte budget", () => {
-  const widget = { spec: { _esm: "code" }, assets: { code: asset("export default {}") } };
+  const widget = { kind: "module", assets: { entry: asset("export default {}") } };
   const input = asset("export const value = 1");
   const payload = preparePayload({ ...widget, imports: { controls: input } });
   assert.deepEqual(payload.imports.controls.bytes, input.bytes);
@@ -575,5 +652,5 @@ test("Page imports have independent buffers and share the widget byte budget", (
   assert.throws(() => preparePayload({ ...widget, imports: { "./controls": input } }), /bare name/);
   const large = { bytes: new Uint8Array(5 * 1024 * 1024), mediaType: "text/javascript" };
   const imports = Object.fromEntries(Array.from({ length: 6 }, (_, i) => ["module-" + i, large]));
-  assert.throws(() => preparePayload({ ...widget, assets: { code: large }, imports }), /32 MiB/);
+  assert.throws(() => preparePayload({ ...widget, assets: { entry: large }, imports }), /32 MiB/);
 });

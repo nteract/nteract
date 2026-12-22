@@ -1,6 +1,6 @@
 import { standardImports, viewComponents } from "./shared/widget-imports.ts";
 import { CHECK_VIEW_PATH } from "./agent-check-view.ts";
-import { ANYWIDGET_MEDIA_TYPE, OUTPUT_ASSET_TYPES } from "./shared/anywidget-view.ts";
+import { OUTPUT_ASSET_TYPES } from "./shared/anywidget-view.ts";
 import { CHART_MAX_ROWS } from "./shared/chart-spec.ts";
 import { VIEW_SPEC_MAX_BYTES } from "./shared/view-spec.ts";
 import { SOURCE_HISTORY_LIMIT } from "./model/sources-doc.ts";
@@ -368,7 +368,7 @@ const reuseComparison = `Copy the Project renderer \`team-figures\` and bind the
 
 \`\`\`jsonl
 {"op":"set_source","source_id":"runs","source_from":{"project_id":"<project_id>","source_id":"team-figures","revision":"1"}}
-{"op":"set_view","view_id":"comparison","view_type":"module","module":{"source_id":"runs"},"data":{"results":{"source_id":"scores"}}}
+{"op":"set_view","view_id":"comparison","module":{"source_id":"runs"},"data":{"results":{"source_id":"scores"}}}
 {"op":"insert_node","type":"view","attrs":{"view_id":"comparison"}}
 \`\`\`
 
@@ -669,7 +669,6 @@ function viewsGuide(origin: string, { renderLinks }: MediaGuideSettings) {
     op: "set_view",
     view_id: "activity",
     title: "Activity",
-    view_type: "module",
     module: { source_id: "activity-module" },
     view_revision: null,
   };
@@ -687,7 +686,7 @@ Start with the reader’s task. Use a library for common chart scales and axes. 
 
 | Visual | Use |
 | --- | --- |
-| Statistical charts (bar, line, area, scatter, dot, heatmap, facets, choropleth) | \`@observablehq/plot\` (or a declarative \`vega-lite\` view with \`view_type: "vega-lite"\` when no custom controls are needed) |
+| Statistical charts (bar, line, area, scatter, dot, heatmap, facets, choropleth) | \`@observablehq/plot\` (or a declarative Vega-Lite \`spec\` when no custom controls are needed) |
 | Slopegraphs, labeled maps and custom overlays | SVG with \`d3\` for precise placement. Mix D3 with \`@observablehq/plot\` for a shared cursor (see the two-line example in \`/llms/figures.txt\`). Use Figure colors for fill and stroke. |
 | Flows, Sankey diagrams, chord/force/hierarchical networks, rich ordinal or XY frames | \`semiotic/network\` (\`SankeyDiagram\`, \`ForceDirectedGraph\`, \`ChordDiagram\`), \`semiotic/ordinal\`, \`semiotic/xy\` |
 | Interactive zoom/pan, 3D, box/violin, scientific charts | \`plotly.js\` |
@@ -939,24 +938,20 @@ function anywidgetGuide(origin: string, { renderLinks }: MediaGuideSettings) {
     op: "set_view",
     view_id: "counter",
     title: "Local counter",
-    view_type: "anywidget",
-    spec: { module: { source_id: "counter-module" }, state: { count: 0 } },
+    module: { source_id: "counter-module" },
+    state: { count: 0 },
     view_revision: null,
   };
   const binary = {
     op: "set_view",
     view_id: "audio",
     title: "Recording",
-    view_type: "anywidget",
-    spec: {
-      module: { source_id: "audio-module" },
-      stylesheet: { source_id: "audio-style" },
-      state: { audio: {} },
-      buffers: [{ source: { source_id: "recording" }, path: ["audio", "bytes"] }],
-    },
+    module: { source_id: "audio-module" },
+    stylesheet: { source_id: "audio-style" },
+    data: { audio: { source_id: "recording", as: "bytes" } },
     view_revision: null,
   };
-  return `For new JavaScript views and shared components, start with ${link(origin, "/llms/views.txt", "module views")}. For an existing widget that needs a model, use an [Anywidget Front-End Module](https://anywidget.dev/en/afm/). Pages supplies local model state in an isolated iframe. The Pages envelope is \`${ANYWIDGET_MEDIA_TYPE}\`; it is not a Jupyter widget-view model_id reference.
+  return `For new JavaScript views and shared components, start with ${link(origin, "/llms/views.txt", "module views")}. For an existing widget that needs a model, use an [Anywidget Front-End Module](https://anywidget.dev/en/afm/). Pages supplies local model state in an isolated iframe.
 
 ## A complete counter
 
@@ -994,7 +989,7 @@ Then place view_id:audio with a separate insert_node, as above. For this example
 \`\`\`js
 export default {
   render({ model, el }) {
-    const bytes = model.get("audio").bytes; // DataView
+    const bytes = model.get("audio"); // DataView
     const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
     const player = document.createElement("audio");
     player.controls = true;
@@ -1032,7 +1027,6 @@ function vegaGuide(origin: string, { renderLinks }: MediaGuideSettings) {
     op: "set_view",
     view_id: "daily-chart",
     title: "Daily usage",
-    view_type: "vega-lite",
     spec: {
       width: "container",
       data: { name: "usage" },

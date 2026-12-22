@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
 import { mount } from "./view-output.ts";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { MODULE_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { JSDOM } from "jsdom";
 import { createPageData, initializePage } from "../model/page.ts";
 import {
@@ -115,7 +115,7 @@ test("a chart on the first screen holds the capture until Vega finishes or a sen
 
 test("a card renders an interactive view as a live title without fetching its widget inputs", () => {
   const section = embed();
-  const ready = (title) => ({ status: "ready", view: { title, media_type: ANYWIDGET_MEDIA_TYPE } });
+  const ready = (title) => ({ status: "ready", view: { title, media_type: MODULE_MEDIA_TYPE } });
   const view$ = new BehaviorSubject(ready("Daily activity"));
   const handle = mount(section, { view$, card: true });
   try {
