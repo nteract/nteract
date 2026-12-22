@@ -44,6 +44,7 @@ import { sessionKeysFailure } from "./session-keys.ts";
 import { PagesSecretsError, withPagesSecrets } from "./sts-secrets.ts";
 import type { BundleBinding } from "./sts-secrets.ts";
 import { authsuConfigFailure } from "./authsu-config.ts";
+import { earlyFailureResponse } from "./error-page.ts";
 import { httpsRedirect, withTransportSecurity } from "./transport-security.ts";
 import {
   browserAccountMenu,
@@ -1426,30 +1427,16 @@ export default {
         return withTransportSecurity(
           request,
           error.transient
-            ? Response.json(
-                {
-                  error: "Pages is temporarily unavailable",
-                  code: "secrets_unavailable",
-                  retryable: true,
-                  retry_after_ms: retryAfterSeconds * 1000,
-                },
-                {
-                  status: 503,
-                  headers: {
-                    "cache-control": "no-store",
-                    "retry-after": String(retryAfterSeconds),
-                  },
-                },
-              )
-            : Response.json(
-                { error: "Pages is misconfigured", code: "server_misconfigured" },
-                { status: 500, headers: { "cache-control": "no-store" } },
-              ),
+            ? earlyFailureResponse(request, {
+                code: "secrets_unavailable",
+                retryAfterSeconds,
+              })
+            : earlyFailureResponse(request, { code: "server_misconfigured" }),
         );
       }
-      const misconfigured = sessionKeysFailure(secured);
+      const misconfigured = sessionKeysFailure(secured, request);
       if (misconfigured) return withTransportSecurity(request, misconfigured);
-      const authsuMisconfigured = authsuConfigFailure(secured);
+      const authsuMisconfigured = authsuConfigFailure(secured, request);
       if (authsuMisconfigured) return withTransportSecurity(request, authsuMisconfigured);
       return withTransportSecurity(
         request,

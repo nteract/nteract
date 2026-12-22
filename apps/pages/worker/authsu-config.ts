@@ -11,6 +11,7 @@
 
 import { issuerProfilePicture, parseOidcSigningAlgorithms } from "@nteract/session";
 import { identityProvider } from "../identity-provider.ts";
+import { serverMisconfiguredResponse } from "./error-page.ts";
 import { isLoopbackHost } from "./http-safety.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
@@ -187,7 +188,7 @@ export function authsuSignIn(
  * `AuthsuConfigError` (two sign-in providers, an unparseable public origin) is
  * left to the request that meets it.
  */
-export function authsuConfigFailure(env: PagesEnv): Response | null {
+export function authsuConfigFailure(env: PagesEnv, request?: Request): Response | null {
   try {
     if (!authsuIssuer(env)) return null;
     authsuOAuthMode(env);
@@ -204,10 +205,7 @@ export function authsuConfigFailure(env: PagesEnv): Response | null {
       reason: error.message,
       timestamp: new Date().toISOString(),
     });
-    return Response.json(
-      { error: "Pages is misconfigured", code: "server_misconfigured" },
-      { status: 500, headers: { "cache-control": "no-store" } },
-    );
+    return serverMisconfiguredResponse(request);
   }
 }
 
