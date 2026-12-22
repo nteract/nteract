@@ -33,24 +33,24 @@ function base64url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** HMAC-SHA256 over `v1\nSecretsBroker\n<method>\n<environment>\n<caller>\n<bucket>`,
- * as unpadded base64url. */
+/** `v2.` + unpadded base64url HMAC-SHA384 over
+ * `v2\nSecretsBroker\n<method>\n<environment>\n<caller>\n<bucket>`. */
 export async function brokerCallerProof(
   key: string,
   method: BrokerMethod,
   nowMs: number = Date.now(),
 ): Promise<string> {
   const bucket = Math.floor(nowMs / BUCKET_MS);
-  const message = `v1\nSecretsBroker\n${method}\n${BROKER_ENVIRONMENT}\n${BROKER_CALLER}\n${bucket}`;
+  const message = `v2\nSecretsBroker\n${method}\n${BROKER_ENVIRONMENT}\n${BROKER_CALLER}\n${bucket}`;
   const cryptoKey = await crypto.subtle.importKey(
     "raw",
     encoder.encode(key),
-    { name: "HMAC", hash: "SHA-256" },
+    { name: "HMAC", hash: "SHA-384" },
     false,
     ["sign"],
   );
   const mac = await crypto.subtle.sign("HMAC", cryptoKey, encoder.encode(message));
-  return base64url(new Uint8Array(mac));
+  return `v2.${base64url(new Uint8Array(mac))}`;
 }
 
 type MintRequest = { tokens: Array<{ audience: string; scope: string }> };
