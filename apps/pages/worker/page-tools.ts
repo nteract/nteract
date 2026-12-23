@@ -706,6 +706,13 @@ export async function writeView(
       loadedPageValue(host.views?.get(viewId)?.handle, "view handle").update(fn, options),
   };
   try {
+    // Ensure the Page's `pages.state` doc exists (and its format is supported)
+    // BEFORE committing the view document, so an unsupported format fails
+    // cleanly without leaving a committed view behind.
+    const rawPersistence = (op as Record<string, unknown>).persistence;
+    if (isMap(rawPersistence) && Object.keys(rawPersistence).length > 0) {
+      await host.ensureStateDocument();
+    }
     const receipt = await documentMutation({
       storage: host.ctx.storage,
       hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
@@ -771,11 +778,6 @@ export async function writeView(
     // outside the persisted receipt: each retry gets a fresh unspent URL,
     // flag changes take effect immediately, Project content and ineligible
     // credentials get none, and a minting failure never fails the save.
-    // Ensure the Page's `pages.state` doc exists whenever a view declares persistence.
-    const rawPersistence = (op as Record<string, unknown>).persistence;
-    if (isMap(rawPersistence) && Object.keys(rawPersistence).length > 0) {
-      await host.ensureStateDocument();
-    }
     const preview =
       receipt &&
       !body.project_content &&
@@ -816,7 +818,7 @@ export async function writeViewState(
   const viewRecord =
     typeof req.view_id === "string" ? readView(host.viewDoc(req.view_id), req.view_id) : undefined;
   const viewMeta = viewRecord ? viewStateMetaFromRecord(viewRecord) : undefined;
-  const channelRules = req.channel !== undefined ? host.channelTypeRules(req.channel) : undefined;
+  const channelRules = (name: string) => host.channelTypeRules(name);
   const agent = agentFromProvenance(
     "clientProvenance" in identity ? identity.clientProvenance : undefined,
   );

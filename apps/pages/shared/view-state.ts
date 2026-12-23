@@ -431,11 +431,13 @@ export function prepareStateMutation(
   stateDoc: ViewStateDocShape | null | undefined,
   request: StatePatchRequest,
   viewMeta?: ViewStateMeta,
-  channelRules: readonly ChannelTypeRule[] = [],
+  channelRules?: readonly ChannelTypeRule[] | ((channelName: string) => readonly ChannelTypeRule[]),
 ): PreparedStateMutation {
   const values = stateDoc?.values ?? {};
   const sets: Record<string, string> = {};
   const deletes: string[] = [];
+  const rulesForChannel = (name: string): readonly ChannelTypeRule[] =>
+    typeof channelRules === "function" ? channelRules(name) : (channelRules ?? []);
   if (request.channel !== undefined) {
     if (request.view_id !== undefined)
       fail("invalid_state", "Send either view_id or channel, not both.");
@@ -485,7 +487,7 @@ export function prepareStateMutation(
         ? request.value
         : (request.patch as Record<string, unknown>).value;
       const encoded = checkStateValue(nextVal, `channel.${request.channel}`);
-      for (const { view_id, key, type, allowNull } of channelRules)
+      for (const { view_id, key, type, allowNull } of rulesForChannel(request.channel))
         checkStateValue(
           nextVal,
           `channel.${request.channel} (linked by view "${view_id}" key "${key}")`,
@@ -567,6 +569,7 @@ export function prepareStateMutation(
     }
 
     let patchBytes = 0;
+    const patchedFlatKeys = new Set<string>();
     for (const [key, value] of patchEntries) {
       const rule = Object.hasOwn(viewMeta.persistence, key) ? viewMeta.persistence[key] : undefined;
       if (!rule)
@@ -584,6 +587,9 @@ export function prepareStateMutation(
         rule.scope === "channel"
           ? channelStateKey(rule.name, 1)
           : viewStateKey(viewMeta.view_id, modelId, key, viewMeta.state_since[key] ?? 1);
+      if (patchedFlatKeys.has(flatKey))
+        fail("invalid_state", `Multiple patch keys target the same state slot ("${key}").`);
+      patchedFlatKeys.add(flatKey);
       const currentRaw = values[flatKey];
       checkExpected(key, currentRaw);
       const encoded = checkStateValue(
@@ -592,6 +598,11 @@ export function prepareStateMutation(
         rule.type,
         keyAllowsNull(viewMeta, key, rule),
       );
+      if (rule.scope === "channel") {
+        for (const linked of rulesForChannel(rule.name)) {
+          checkStateValue(value, `patch.${key}`, linked.type, linked.allowNull);
+        }
+      }
       const bytes = encoder.encode(encoded).byteLength;
       patchBytes += bytes;
       if (patchBytes > STATE_LIMITS.MAX_PATCH_BYTES)
@@ -622,6 +633,8 @@ export function prepareStateMutation(
         rule.scope === "channel"
           ? channelStateKey(rule.name, 1)
           : viewStateKey(viewMeta.view_id, modelId, key, viewMeta.state_since[key] ?? 1);
+      if (patchedFlatKeys.has(flatKey))
+        fail("invalid_state", `Key "${key}" targets a channel already present in patch.`);
       checkExpected(key, values[flatKey]);
       if (
         values[flatKey] !== undefined &&

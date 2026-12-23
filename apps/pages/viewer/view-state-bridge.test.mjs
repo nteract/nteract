@@ -354,7 +354,7 @@ test("bridge.reset sends only writable keys, after the save in flight, and passe
   bridge.close();
 });
 
-test("a teardown flush waits for the save in flight; an unloading document can't", async () => {
+test("a flush waits for the save in flight even on pagehide so Reset never races an earlier save", async () => {
   for (const unloading of [false, true]) {
     const { bridge, scheduler, requests, tick, writes } = heldBridge();
     bridge.propose({ threshold: 0.8 });
@@ -365,12 +365,26 @@ test("a teardown flush waits for the save in flight; an unloading document can't
     bridge.close();
     await tick();
     const last = { patch: { selectedRun: "r1" }, reset: ["threshold"] };
-    if (!unloading) {
-      assert.deepEqual(writes(), [{ patch: { threshold: 0.8 } }]);
-      requests[0].answer("ok");
-      await tick();
-    }
+    assert.deepEqual(writes(), [{ patch: { threshold: 0.8 } }]);
+    requests[0].answer("ok");
+    await tick();
     assert.deepEqual(writes(), [{ patch: { threshold: 0.8 } }, last]);
     assert.equal(requests[1].keepalive, true);
   }
+});
+
+test("a queued Reset survives a third failed save into suspended cooldown and runs on resume", () => {
+  let s = {
+    ...INITIAL_BRIDGE_STATE,
+    status: "in_flight",
+    inFlight: { threshold: 0.8 },
+    pendingReset: ["selectedRun"],
+    failures: 2,
+  };
+  const suspended = stateBridgeTransition(s, { type: "refused" }).state;
+  assert.equal(suspended.status, "suspended");
+  assert.deepEqual(suspended.pendingReset, ["selectedRun"]);
+  const resumed = stateBridgeTransition(suspended, { type: "resume" });
+  assert.equal(resumed.state.status, "in_flight");
+  assert.deepEqual(resumed.effects, [{ type: "send", reset: ["selectedRun"] }]);
 });

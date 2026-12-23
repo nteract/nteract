@@ -131,8 +131,8 @@ function sendNext(state: BridgeState): Transition {
   };
 }
 
-const suspend = (failures: number): Transition => ({
-  state: { ...INITIAL_BRIDGE_STATE, status: "suspended", failures },
+const suspend = (failures: number, pendingReset: readonly string[] | null): Transition => ({
+  state: { ...INITIAL_BRIDGE_STATE, status: "suspended", pendingReset, failures },
   effects: [{ type: "schedule_cooldown" }],
 });
 
@@ -213,7 +213,7 @@ export function stateBridgeTransition(state: BridgeState, event: BridgeEvent): T
     case "retryable": {
       if (state.status !== "in_flight") return { state, effects: [] };
       const failures = state.failures + 1;
-      if (failures >= MAX_CONSECUTIVE_REFUSALS) return suspend(failures);
+      if (failures >= MAX_CONSECUTIVE_REFUSALS) return suspend(failures, state.pendingReset);
       // What was queued during the request is newer than what the request held.
       const unsent = mergePatch(omitKeys(state.inFlight, state.pendingReset), state.pending);
       return {
@@ -234,7 +234,7 @@ export function stateBridgeTransition(state: BridgeState, event: BridgeEvent): T
     case "refused": {
       if (state.status !== "in_flight") return { state, effects: [] };
       const failures = state.failures + 1;
-      if (failures >= MAX_CONSECUTIVE_REFUSALS) return suspend(failures);
+      if (failures >= MAX_CONSECUTIVE_REFUSALS) return suspend(failures, state.pendingReset);
       if (state.pending && !state.pendingReset) {
         return {
           state: { ...state, status: "buffering", inFlight: null, inFlightReset: null, failures },
@@ -357,10 +357,9 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
         const { patch, reset, keepalive } = effect;
         const start = () =>
           send({ ...(patch && { patch }), ...(reset && { reset }) }, { keepalive });
-        // A flush can find a request still unanswered. Two open requests can
-        // reach the host in either order, so this one waits its turn, except
-        // in a document that is unloading and won't be there to send it.
-        const answer = unanswered && !unloading ? unanswered.then(start) : start();
+        // Never send two overlapping HTTP requests in parallel (even on
+        // `pagehide`), or a delayed earlier save could land after a Reset.
+        const answer = unanswered ? unanswered.then(start) : start();
         const settled = answer.then(
           (result): SavePatchOutcome => (typeof result === "string" ? { status: result } : result),
           (): SavePatchOutcome => ({ status: "retryable" }),

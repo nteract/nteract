@@ -381,7 +381,7 @@ test("pages.state is served only once its marker is durable, and a failed create
   assert.deepEqual(await h.storage.get("host/state"), { format: 1 });
 });
 
-test("a stored pages.state in another format lets the Page open and refuses to overwrite it", async (t) => {
+test("a stored pages.state in another format lets the Page open and refuses set_view with persistence before committing", async (t) => {
   const h = await stateHost(t);
   await h.storage.put("host/state", { format: 2 });
   const restarted = h.page();
@@ -389,5 +389,50 @@ test("a stored pages.state in another format lets the Page open and refuses to o
   assert.equal(read.status, 200);
   assert.equal(restarted.stateHandle, undefined);
   await assert.rejects(restarted.ensureStateDocument(), /Unsupported pages\.state format 2/);
+  const refused = await saveView({ ...h, host: restarted }, "blocked", THRESHOLD);
+  assert.equal(refused.status, 409);
+  assert.equal(
+    restarted.viewDoc("blocked"),
+    undefined,
+    "view must not commit when state format is unsupported",
+  );
   assert.deepEqual(await h.storage.get("host/state"), { format: 2 });
+});
+
+test("channel alias overlap and view-scoped cross-view channel types are rejected", async (t) => {
+  const h = await stateHost(t);
+  assert.equal(
+    (
+      await saveView(h, "typed", {
+        state: { score: 0.5 },
+        persistence: {
+          score: { scope: "channel", name: "eval.score", mode: "read", type: "number" },
+        },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await saveView(h, "writer", {
+        state: { a: null, b: null },
+        persistence: {
+          a: { scope: "channel", name: "eval.score", mode: "read-write" },
+          b: { scope: "channel", name: "eval.score", mode: "read-write" },
+        },
+      })
+    ).status,
+    200,
+  );
+  const badType = await h.call(h.host, "/internal/view-state", {
+    view_id: "writer",
+    patch: { a: "93%" },
+  });
+  assert.equal(badType.status, 400);
+  const aliasOverlap = await h.call(h.host, "/internal/view-state", {
+    view_id: "writer",
+    patch: { a: 0.9 },
+    reset: ["b"],
+  });
+  assert.equal(aliasOverlap.status, 400);
 });

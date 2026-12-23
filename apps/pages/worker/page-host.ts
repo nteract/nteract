@@ -1771,8 +1771,7 @@ export class Page {
     )
       throw new HttpError(409, "View changed before this state update.", "state_stale_view");
     const viewMeta = viewRecord ? viewStateMetaFromRecord(viewRecord) : undefined;
-    const channelRules =
-      request.channel !== undefined ? this.channelTypeRules(request.channel) : undefined;
+    const channelRules = (name: string) => this.channelTypeRules(name);
     let prepared;
     try {
       prepared = prepareStateMutation(this.stateDoc(), request, viewMeta, channelRules);
