@@ -179,6 +179,12 @@ try {
     { id: "meeting", markdown: "## My deployment focus" },
     { id: "trip" },
   ]);
+  // Without a session the list names the starters and keeps the text back.
+  assert.deepEqual(await (await fetch(origin + "/api/starters")).json(), [
+    { id: "decision" },
+    { id: "meeting" },
+    { id: "trip" },
+  ]);
   assert.equal(
     (await tool(owner, "create_page", { starter: "weekly", nonce: crypto.randomUUID() })).status,
     400,

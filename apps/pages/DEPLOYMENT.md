@@ -2092,7 +2092,8 @@ To supply your own content for a starter, set
 Your Markdown replaces the starter’s text and pictures; its charts and tables
 follow your Markdown. The preview shows your Markdown too, and hides the
 example request, which describes the bundled content. Changes apply to future
-copies.
+copies. `/api/starters` lists the offered ids to anyone and adds your
+Markdown only for a signed-in account.
 
 The ids of the three starters this set replaced still work. Each one selects
 the starter that took its place, in `PAGES_STARTERS`, in its Markdown variable

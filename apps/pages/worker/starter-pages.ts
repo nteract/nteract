@@ -101,8 +101,11 @@ export function starterStages(
 /**
  * Apply a copy's stages to its new Page and answer the final revision, or
  * the Page host's refusal. Catalog publishes the Page only after every
- * stage finishes. Each stage's nonce is fixed by the Page and the stage, so
- * a retry replays the stage's journal receipt instead of writing it twice.
+ * stage finishes. Each stage's nonce is fixed by the Page, the starter and
+ * the stage, so a retry replays the stage's journal receipt instead of
+ * writing it twice. The starter is part of it because the Page's journal
+ * refuses a nonce whose operations differ: a reservation made for a starter
+ * this one replaced finishes with this starter's stages under new nonces.
  */
 export async function populateStarter(
   request: Request,
@@ -130,7 +133,7 @@ export async function populateStarter(
         arguments: {
           page_id: pageId,
           revision,
-          nonce: `starter_${pageId}_${index}`,
+          nonce: `starter_${pageId}_${id}_${index}`,
           operations,
         },
       }),

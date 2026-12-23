@@ -110,6 +110,7 @@ export default function GetStarted({
   onCopy,
   onBlank,
   fallback,
+  disabled,
   account,
 }: {
   /** The library's ordinary empty state, shown when no starter is offered. */
@@ -119,6 +120,8 @@ export default function GetStarted({
   onCopy: (id: StarterId) => Promise<void>;
   /** Start an empty Page. */
   onBlank: () => void;
+  /** Another creation is running, so one started here would be refused. */
+  disabled?: boolean;
   /** The signed-in account, for the preview's agent caret. */
   account?: { principal?: string; displayName?: string } | null;
 }) {
@@ -129,9 +132,8 @@ export default function GetStarted({
   const tabs = useRef<HTMLDivElement>(null);
   const base = useId();
 
-  // Run the transition's effects. `drawPreview` has none here: the preview
-  // mounts for the selected starter and answers with previewDrawn or
-  // previewFailed.
+  // Run the transition's effects. The preview is not one: it mounts for the
+  // selected starter and answers with previewDrawn or previewFailed.
   useEffect(() => {
     const controller = new AbortController();
     for (const effect of effects) {
@@ -207,7 +209,7 @@ export default function GetStarted({
                 Connect your agent
               </a>
             </Button>
-            <Button variant="outline" onClick={onBlank} disabled={copying}>
+            <Button variant="outline" onClick={onBlank} disabled={disabled || copying}>
               <Plus aria-hidden="true" />
               Blank Page
             </Button>
@@ -269,7 +271,11 @@ export default function GetStarted({
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => send({ type: "retryPreview" })}
+                    onClick={(event) => {
+                      // This button leaves with the failure; keep focus in the preview.
+                      event.currentTarget.closest<HTMLElement>(".get-started-preview")?.focus();
+                      send({ type: "retryPreview" });
+                    }}
                   >
                     Try again
                   </Button>
@@ -301,6 +307,7 @@ export default function GetStarted({
             <Button
               variant="outline"
               size="sm"
+              disabled={disabled && !copying}
               aria-busy={copying}
               aria-disabled={copying}
               onClick={() => send({ type: "copy" })}

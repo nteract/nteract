@@ -997,6 +997,7 @@ export function Library({
               fallback={emptyState}
               onCopy={onStarter}
               onBlank={onCreate}
+              disabled={creating}
               account={viewerProfile}
             />
           </Suspense>

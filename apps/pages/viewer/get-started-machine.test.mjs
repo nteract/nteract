@@ -48,13 +48,13 @@ for (const [name, [state, moving]] of Object.entries(STATES)) {
   }
 }
 
-test("the screen starts by loading the offers, then draws the first starter", () => {
+test("the screen starts by loading the offers, then selects the first starter", () => {
   assert.deepEqual(start().effects, [{ type: "loadOffers" }]);
   const next = ready();
   assert.equal(next.state.offers, "ready");
   assert.equal(next.state.selected, "weekly");
   assert.equal(next.state.preview, "loading");
-  assert.deepEqual(next.effects, [{ type: "drawPreview", id: "weekly" }]);
+  assert.deepEqual(next.effects, []);
 });
 
 test("an empty or failed offer list ends the screen", () => {
@@ -69,7 +69,6 @@ test("a tab change redraws the preview and ignores the old tab's answer", () => 
   const moved = ready(event("previewDrawn"), { type: "select", id: "trip" });
   assert.equal(moved.state.selected, "trip");
   assert.equal(moved.state.preview, "loading");
-  assert.deepEqual(moved.effects, [{ type: "drawPreview", id: "trip" }]);
   const late = transition(moved.state, { type: "previewFailed", id: "weekly" });
   assert.equal(late.state, moved.state);
   assert.equal(
@@ -85,7 +84,6 @@ test("a failed preview draws again on retry", () => {
   assert.equal(failed.state.preview, "failed");
   const retry = transition(failed.state, { type: "retryPreview" });
   assert.equal(retry.state.preview, "loading");
-  assert.deepEqual(retry.effects, [{ type: "drawPreview", id: "weekly" }]);
 });
 
 test("a second copy while one is in flight creates nothing", () => {

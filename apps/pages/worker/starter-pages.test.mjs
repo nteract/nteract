@@ -4,7 +4,13 @@ import { starterParts } from "../shared/starter-content.ts";
 import { starterIds } from "../shared/starter-pages.ts";
 import { STARTER_ASSETS, STARTER_ASSET_PATH } from "../shared/starter-parts.ts";
 import { starterAssetBytes, starterAssetResponse } from "./starter-assets.ts";
-import { creationParts, starterLead, starterStaged, starterStages } from "./starter-pages.ts";
+import {
+  creationParts,
+  populateStarter,
+  starterLead,
+  starterStaged,
+  starterStages,
+} from "./starter-pages.ts";
 
 const assets = {
   "signups.csv": "asset_csv",
@@ -115,4 +121,45 @@ test("the starter asset route serves only the bundled files, to GET and HEAD", a
   // The pictures are WebP files.
   for (const name of ["coast.webp", "route.webp"])
     assert.equal(new TextDecoder().decode(starterAssetBytes(name).slice(8, 12)), "WEBP");
+});
+
+test("a retry sends each stage again under the same nonce and stops at a refusal", async () => {
+  const sent = [];
+  let refuse = 1;
+  const host = {
+    async fetch(request) {
+      const { arguments: edit } = await request.json();
+      const index = sent.push(edit) - 1;
+      if (index === refuse) return Response.json({ error: "fixture" }, { status: 422 });
+      return Response.json({ revision: `r${index + 2}` });
+    },
+  };
+  const copy = {
+    id: "weekly",
+    parts: starterParts("weekly"),
+    assets,
+    pageId: "page1",
+    revision: "r1",
+  };
+  const request = new Request("https://pages.test/api/tools", { method: "POST" });
+  const refused = await populateStarter(request, host, copy);
+  assert.equal(refused.status, 422);
+  assert.equal(sent.length, 2, "no stage runs after a refusal");
+  refuse = -1;
+  const revision = await populateStarter(request, host, copy);
+  assert.equal(typeof revision, "string");
+  assert.deepEqual(
+    sent.map((edit) => edit.nonce),
+    [
+      "starter_page1_weekly_0",
+      "starter_page1_weekly_1",
+      "starter_page1_weekly_0",
+      "starter_page1_weekly_1",
+      "starter_page1_weekly_2",
+    ],
+  );
+  // A replayed stage carries the same operations, which the Page's journal requires.
+  assert.deepEqual(sent[2], sent[0]);
+  assert.deepEqual(sent[3], sent[1]);
+  assert.ok(sent.every((edit) => edit.page_id === "page1" && edit.revision === "r1"));
 });

@@ -1481,19 +1481,26 @@ const gateway = {
         const local = await handleLocalOidcRequest(request, env, { store: localOidcStore(env.DB) });
         if (local) return local;
       }
-      // The starters this deployment offers, each with the deployment's own
-      // Markdown when it set one. A starter that stores assets is offered
-      // only where the asset bucket is bound.
-      if (url.pathname === "/api/starters" && request.method === "GET")
+      // The starters this deployment offers. A signed-in account also gets
+      // the deployment's own Markdown for each, to preview it; without a
+      // session the answer names the starters only. A starter that stores
+      // assets is offered only where the asset bucket is bound.
+      if (url.pathname === "/api/starters" && request.method === "GET") {
+        const signedIn = await authenticate(request, env).then(
+          () => true,
+          () => false,
+        );
         return Response.json(
           configuredStarters(env.PAGES_STARTERS).flatMap((id) => {
             const markdown = configuredStarterMarkdown(env as Record<string, unknown>, id);
             const needsAssets =
               partsAssets(starterContent[id], starterParts(id, markdown)).length > 0;
             if (needsAssets && !env.PAGES_ASSETS) return [];
-            return [markdown === undefined ? { id } : { id, markdown }];
+            return [markdown === undefined || !signedIn ? { id } : { id, markdown }];
           }),
+          { headers: { "cache-control": "private, no-store" } },
         );
+      }
       const starterAsset = starterAssetResponse(request, url.pathname);
       if (starterAsset) return starterAsset;
       if (url.pathname === "/connect")

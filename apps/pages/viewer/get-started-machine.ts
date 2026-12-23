@@ -23,7 +23,6 @@
 //
 // Effects, run by the screen after the transition:
 //   { type: "loadOffers" }             GET /api/starters
-//   { type: "drawPreview", id }        mount the selected starter's preview
 //   { type: "createCopy", id }         create the Page and open it
 import type { StarterId, StarterOffer } from "../shared/starter-pages.ts";
 
@@ -46,10 +45,7 @@ export type GetStartedEvent =
   | { type: "copy" }
   | { type: "copied" }
   | { type: "copyFailed" };
-export type GetStartedEffect =
-  | { type: "loadOffers" }
-  | { type: "drawPreview"; id: StarterId }
-  | { type: "createCopy"; id: StarterId };
+export type GetStartedEffect = { type: "loadOffers" } | { type: "createCopy"; id: StarterId };
 type Result = { state: GetStartedState; effects: GetStartedEffect[] };
 
 export const EVENTS = Object.freeze([
@@ -93,7 +89,7 @@ export function transition(state: GetStartedState, event: GetStartedEvent): Resu
       if (!first) return { state: { ...state, offers: "none" }, effects: [] };
       return {
         state: { ...state, offers: "ready", starters: event.starters, selected: first.id },
-        effects: [{ type: "drawPreview", id: first.id }],
+        effects: [],
       };
     }
     case "offersFailed":
@@ -114,7 +110,7 @@ export function transition(state: GetStartedState, event: GetStartedEvent): Resu
           // A failure belongs to the tab it happened on.
           ...(state.copy === "failed" && { copy: "idle" as const, copyOf: null }),
         },
-        effects: [{ type: "drawPreview", id: event.id }],
+        effects: [],
       };
     case "previewDrawn":
     case "previewFailed":
@@ -127,7 +123,7 @@ export function transition(state: GetStartedState, event: GetStartedEvent): Resu
       if (state.preview !== "failed" || !state.selected) return stay(state);
       return {
         state: { ...state, preview: "loading" },
-        effects: [{ type: "drawPreview", id: state.selected }],
+        effects: [],
       };
     case "copy":
       if (state.offers !== "ready" || state.copy === "copying" || !state.selected)
