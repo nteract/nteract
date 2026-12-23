@@ -8,9 +8,33 @@ import {
   creationParts,
   populateStarter,
   starterLead,
+  starterOffers,
   starterStaged,
   starterStages,
 } from "./starter-pages.ts";
+
+test("the offers keep a deployment's text from callers without a session", () => {
+  const env = {
+    PAGES_ASSETS: {},
+    PAGES_STARTERS: "meeting,decision",
+    PAGES_STARTER_FOCUS_MARKDOWN: "## Ours",
+  };
+  assert.deepEqual(starterOffers(env, true), [
+    { id: "meeting", markdown: "## Ours" },
+    { id: "decision" },
+  ]);
+  assert.deepEqual(starterOffers(env, false), [{ id: "meeting" }, { id: "decision" }]);
+});
+
+test("a starter that stores assets is offered only with the asset bucket", () => {
+  const ids = (env) => starterOffers(env, true).map((offer) => offer.id);
+  assert.deepEqual(ids({ PAGES_ASSETS: {} }), starterIds);
+  assert.deepEqual(ids({}), ["decision", "research", "meeting", "explainer"]);
+  // A deployment's Markdown replaces the pictures, so that copy stores nothing.
+  assert.deepEqual(ids({ PAGES_STARTERS: "trip,weekly", PAGES_STARTER_TRIP_MARKDOWN: "Ours" }), [
+    "trip",
+  ]);
+});
 
 const assets = {
   "signups.csv": "asset_csv",

@@ -374,7 +374,8 @@ export function pageCreations({
             const [nonce, kept] = localStorage.getItem(storedKey)?.split(" ") ?? [];
             const stored = nonce && now() - Number(kept) < STORED_ATTEMPT_MS ? nonce : null;
             attempt ??= { nonce: stored ?? crypto.randomUUID() };
-            if (attempt.nonce !== stored)
+            // A retry in this tab keeps the time its nonce was first kept.
+            if (attempt.nonce !== nonce)
               localStorage.setItem(storedKey, `${attempt.nonce} ${now()}`);
           } catch {
             /* The in-memory attempt still supports same-tab retries. */

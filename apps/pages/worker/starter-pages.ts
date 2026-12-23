@@ -2,13 +2,37 @@
 // starter's first Markdown part; the edits here add what Markdown can't
 // carry (named sources, views, tables, pictures) and the text around them, in
 // the order shared/starter-content.ts lists the parts.
-import type { StarterId } from "../shared/starter-pages.ts";
+import { configuredStarterMarkdown, configuredStarters } from "../shared/starter-pages.ts";
+import type { StarterId, StarterOffer } from "../shared/starter-pages.ts";
 import { starterContent, starterParts } from "../shared/starter-content.ts";
-import { VEGA_LITE_MEDIA_TYPE, partsSources, partsViews } from "../shared/starter-parts.ts";
+import {
+  VEGA_LITE_MEDIA_TYPE,
+  partsAssets,
+  partsSources,
+  partsViews,
+} from "../shared/starter-parts.ts";
 import type { StarterPart } from "../shared/starter-parts.ts";
 import { forwarded } from "./gateway-forward.ts";
 
 type Operation = Record<string, unknown>;
+
+/**
+ * What `/api/starters` answers: the starters this deployment offers, in its
+ * order. A starter whose copy stores assets is left out where the asset
+ * bucket is not bound. The deployment's own Markdown is included only for a
+ * signed-in caller.
+ */
+export function starterOffers(
+  env: Readonly<Record<string, unknown>>,
+  signedIn: boolean,
+): StarterOffer[] {
+  return configuredStarters(env.PAGES_STARTERS).flatMap((id) => {
+    const markdown = configuredStarterMarkdown(env, id);
+    const needsAssets = partsAssets(starterContent[id], starterParts(id, markdown)).length > 0;
+    if (needsAssets && !env.PAGES_ASSETS) return [];
+    return [markdown === undefined || !signedIn ? { id } : { id, markdown }];
+  });
+}
 
 /** The Markdown create_page makes the Page from: the first Markdown part. */
 export function starterLead(parts: readonly StarterPart[]): string {

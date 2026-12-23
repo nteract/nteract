@@ -999,7 +999,11 @@ export class Catalog {
           // assets and body until every document is ready. Only a published
           // copy gets a page/ key, which is what consumes the account's Page
           // quota.
-          await this.storage.put({ [key]: intent, [STARTER_STAGE]: null });
+          // Only a copy that stores assets took the reserved Page ID.
+          await this.storage.put({
+            [key]: intent,
+            ...(starterAssets && { [STARTER_STAGE]: null }),
+          });
         } else {
           const { location, rekeyed } = placement;
           await this.storage.put({

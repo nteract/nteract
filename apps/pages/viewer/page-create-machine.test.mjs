@@ -470,4 +470,18 @@ test("a stored starter nonce is not replayed once it is old", async (t) => {
   assert.equal(late.name, "done");
   assert.notEqual(world.sent[2][1], world.sent[0][1], "an old one is not");
   assert.equal(storage.size, 0);
+
+  // A late retry in the same tab replays its attempt without renewing the
+  // stored time, so the next reload still starts a new creation.
+  const tab = pageCreations({ now });
+  world.lose();
+  await tab.create({ principal: "alice", placement, ...world.deps });
+  const [first] = [...storage.values()];
+  world.lose();
+  clock += STORED_ATTEMPT_MS;
+  await tab.create({ principal: "alice", placement, ...world.deps });
+  assert.equal(world.sent[4][1], world.sent[3][1]);
+  assert.equal([...storage.values()][0], first);
+  await pageCreations({ now }).create({ principal: "alice", placement, ...world.deps });
+  assert.notEqual(world.sent[5][1], world.sent[3][1]);
 });

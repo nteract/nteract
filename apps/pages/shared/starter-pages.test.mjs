@@ -93,9 +93,11 @@ for (const id of starterIds) {
     const sources = partsSources(content, parts);
     assert.equal(views.length, parts.filter((part) => part.kind === "view").length);
     for (const view of views)
-      assert.ok(
-        view.data || !view.source_id || sources.some((s) => s.source_id === view.source_id),
-      );
+      for (const { source_id } of Object.values(view.data ?? {}))
+        assert.ok(
+          sources.some((source) => source.source_id === source_id),
+          `${view.view_id} reads ${source_id}`,
+        );
     for (const asset of partsAssets(content, parts))
       assert.ok(Object.hasOwn(STARTER_ASSETS, asset));
   });

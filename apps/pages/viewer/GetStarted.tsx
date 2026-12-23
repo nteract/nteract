@@ -314,6 +314,10 @@ export default function GetStarted({
           </div>
           <div className="get-started-copy">
             {state.copy === "failed" && <p role="alert">That copy didn’t open. Try again.</p>}
+            {/* A label change on the focused button is often not read out. */}
+            <span role="status" className="sr-only">
+              {copying ? "Opening a copy…" : ""}
+            </span>
             <Button
               variant="outline"
               size="sm"

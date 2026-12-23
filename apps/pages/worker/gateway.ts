@@ -1,9 +1,7 @@
 import { readAsset } from "./asset-reads.ts";
 import { DOWNLOAD_AUTHORIZE_PATH, downloadRefusal } from "./asset-downloads.ts";
-import { configuredStarterMarkdown, configuredStarters } from "../shared/starter-pages.ts";
-import { starterContent, starterParts } from "../shared/starter-content.ts";
-import { partsAssets } from "../shared/starter-parts.ts";
 import { starterAssetResponse } from "./starter-assets.ts";
+import { starterOffers } from "./starter-pages.ts";
 import { emptyStateArt } from "./empty-state-art.ts";
 import {
   DEPLOYMENT_THEME_PATH,
@@ -1486,20 +1484,20 @@ const gateway = {
       // session the answer names the starters only. A starter that stores
       // assets is offered only where the asset bucket is bound.
       if (url.pathname === "/api/starters" && request.method === "GET") {
+        // Only a refused credential means no session. Any other failure is
+        // an error, so a signed-in account is never shown the bundled text
+        // in place of the deployment's.
         const signedIn = await authenticate(request, env).then(
           () => true,
-          () => false,
+          (error) => {
+            if (error instanceof HttpError && (error.status === 401 || error.status === 403))
+              return false;
+            throw error;
+          },
         );
-        return Response.json(
-          configuredStarters(env.PAGES_STARTERS).flatMap((id) => {
-            const markdown = configuredStarterMarkdown(env as Record<string, unknown>, id);
-            const needsAssets =
-              partsAssets(starterContent[id], starterParts(id, markdown)).length > 0;
-            if (needsAssets && !env.PAGES_ASSETS) return [];
-            return [markdown === undefined || !signedIn ? { id } : { id, markdown }];
-          }),
-          { headers: { "cache-control": "private, no-store" } },
-        );
+        return Response.json(starterOffers(env as Record<string, unknown>, signedIn), {
+          headers: { "cache-control": "private, no-store" },
+        });
       }
       const starterAsset = starterAssetResponse(request, url.pathname);
       if (starterAsset) return starterAsset;
