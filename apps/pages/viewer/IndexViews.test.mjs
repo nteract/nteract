@@ -53,7 +53,7 @@ document.addEventListener("click", (event) => event.preventDefault());
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts"; export { ChoiceMenu } from "./ChoiceMenu.tsx";',
+      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts"; export { ChoiceMenu } from "./ChoiceMenu.tsx"; export { SortSwitch } from "./LibraryList.tsx";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -121,6 +121,7 @@ const {
   unlistedMessage,
   bodySearchChunk,
   ChoiceMenu,
+  SortSwitch,
 } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
@@ -1096,6 +1097,38 @@ test("Sort is two segments: the chosen one is pressed, and a choice goes to the 
   assert.deepEqual(pressed(), ["true", "false"]);
   assert.equal(chosen(), "0");
   assert.equal(views.at(-1)[0].sort, "activity");
+  await app.unmount();
+});
+
+test("Sort is the menu when there are not exactly two orders", async () => {
+  const two = [
+    { value: "activity", label: "Last activity", dated: true },
+    { value: "title", label: "Title", dated: false },
+  ];
+  for (const sorts of [[...two, { value: "created", label: "Created", dated: true }], [two[0]]]) {
+    const chose = [];
+    const app = await mount(
+      createElement(SortSwitch, { value: "activity", sorts, onChoose: (sort) => chose.push(sort) }),
+    );
+    const { host } = app;
+    assert.equal(host.querySelector(".library-sort-switch"), null, "no segments");
+    const button = menuButton(host, "Sort");
+    assert.equal(button.getAttribute("aria-label"), "Sort: Last activity");
+    await click(button);
+    assert.deepEqual(
+      menuItems(host).map((item) => item.querySelector(".library-menu-label").textContent),
+      sorts.map((entry) => entry.label),
+    );
+    await click(menuItem(host, sorts.at(-1).label));
+    assert.deepEqual(chose, sorts.length > 1 ? [sorts.at(-1).value] : []);
+    await app.unmount();
+  }
+  // Two orders: the segments, and no menu.
+  const app = await mount(
+    createElement(SortSwitch, { value: "title", sorts: two, onChoose: () => {} }),
+  );
+  assert.equal(menuButton(app.host, "Sort"), null);
+  assert.equal(app.host.querySelector(".library-sort-switch").dataset.chosen, "1");
   await app.unmount();
 });
 

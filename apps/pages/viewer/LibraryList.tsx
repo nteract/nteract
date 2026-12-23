@@ -248,34 +248,30 @@ export function LibraryRows({ display, ...props }: LibraryRowsProps & { display:
 /**
  * The list's order. Two orders are two segments with a thumb under the
  * chosen one, which slides when the choice changes. The thumb's two places
- * are all the styles know, so any other number of LIBRARY_SORTS entries
+ * are all the styles know, so any other number of `sorts` (LIBRARY_SORTS)
  * gets the menu.
  */
-function SortSwitch({
+export function SortSwitch({
   value,
   onChoose,
+  sorts = LIBRARY_SORTS,
 }: {
   value: LibraryView["sort"];
   onChoose: (sort: LibraryView["sort"]) => void;
+  sorts?: readonly import("../shared/routes.ts").LibrarySortEntry[];
 }) {
-  if (LIBRARY_SORTS.length !== 2)
+  if (sorts.length !== 2)
     return (
-      <ChoiceMenu
-        label="Sort"
-        icon={ArrowDownUp}
-        choices={LIBRARY_SORTS}
-        value={value}
-        onChoose={onChoose}
-      />
+      <ChoiceMenu label="Sort" icon={ArrowDownUp} choices={sorts} value={value} onChoose={onChoose} />
     );
   return (
     <div
       className="library-group-switch library-sort-switch"
       role="group"
       aria-label="Sort"
-      data-chosen={LIBRARY_SORTS.findIndex((entry) => entry.value === value)}
+      data-chosen={sorts.findIndex((entry) => entry.value === value)}
     >
-      {LIBRARY_SORTS.map((entry) => (
+      {sorts.map((entry) => (
         <button
           key={entry.value}
           type="button"
