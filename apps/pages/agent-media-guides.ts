@@ -745,7 +745,7 @@ Write the entry as a \`text/javascript\` source: send its code in \`set_source\`
 
 Two paths work cleanly from bound data to D3 visuals (always import from \`"d3"\`, never subpaths like \`"d3/array"\` or \`"d3-scale"\`):
 
-1. **D3 math + React/JSX SVG** (best when you want React state, \`@/components/ui/*\` controls, and \`Figure\`): call \`useData("alias")\` inside \`createRender(App)\`, compute scales/paths/layouts with \`d3\`, and render \`<svg viewBox={...}>\` directly in JSX:
+1. **D3 math + React/JSX SVG** (best when you want React state, \`@/components/ui/*\` controls, and \`Figure\`): call \`useData("alias")\` inside \`createRender(App)\`, filter/sort rows with unique labels, compute scales/paths/layouts with \`d3\`, and render \`<svg viewBox={...}>\` directly in JSX:
 
 \`\`\`js
 import { createRender, useData, useHost } from "@nteract/view";
@@ -753,19 +753,27 @@ import { max, scaleBand, scaleLinear } from "d3";
 import { Figure, FigureHeader } from "@/components/ui/figure";
 
 function RankedBars() {
-  const rows = useData("metrics") ?? [], host = useHost();
+  const raw = useData("metrics") ?? [], host = useHost();
+  const rows = raw
+    .map((d) => ({ label: String(d.label ?? ""), value: Number(d.value) }))
+    .filter((d) => d.label && Number.isFinite(d.value) && d.value >= 0)
+    .sort((a, b) => b.value - a.value);
   const w = 540, left = 110, h = Math.max(72, rows.length * 26 + 12);
-  const x = scaleLinear([0, max(rows, (d) => +d.value) || 1], [left, w - 42]);
+  const x = scaleLinear([0, max(rows, (d) => d.value) || 1], [left, w - 42]);
   const y = scaleBand(rows.map((d) => d.label), [6, h - 6]).padding(0.24);
   return (
     <Figure>
-      <FigureHeader title="Custom D3 layout" meta="D3 scales + JSX SVG" />
+      <FigureHeader title="Custom D3 layout" meta="D3 scales + JSX SVG (unique labels)" />
       <svg viewBox={\`0 0 \${w} \${h}\`} style={{ width: "100%", height: "auto" }} onPointerLeave={() => host.setTooltip?.(null)}>
         {rows.map((d, i) => (
-          <g key={d.label} onPointerMove={(e) => host.setTooltip?.({ x: e.clientX, y: e.clientY, title: d.label, rows: [{ key: "Value", value: String(d.value) }] })}>
+          <g
+            key={d.label}
+            onPointerMove={(e) => host.setTooltip?.({ x: e.clientX, y: e.clientY, title: d.label, rows: [{ key: "Value", value: String(d.value) }] })}
+            onPointerLeave={() => host.setTooltip?.(null)}
+          >
             <text x={left - 8} y={(y(d.label) ?? 0) + y.bandwidth() / 2} dy="0.35em" textAnchor="end" fill="currentColor" fontSize="12">{d.label}</text>
-            <rect x={left} y={y(d.label)} width={Math.max(1, x(+d.value) - left)} height={y.bandwidth()} rx="3" fill={i === 0 ? "var(--figure-accent)" : "var(--figure-muted)"} />
-            <text x={x(+d.value) + 6} y={(y(d.label) ?? 0) + y.bandwidth() / 2} dy="0.35em" fill="currentColor" fontSize="11">{d.value}</text>
+            <rect x={left} y={y(d.label)} width={Math.max(1, x(d.value) - left)} height={y.bandwidth()} rx="3" fill={i === 0 ? "var(--figure-accent)" : "var(--figure-muted)"} />
+            <text x={x(d.value) + 6} y={(y(d.label) ?? 0) + y.bandwidth() / 2} dy="0.35em" fill="currentColor" fontSize="11">{d.value}</text>
           </g>
         ))}
       </svg>
@@ -775,38 +783,55 @@ function RankedBars() {
 export default { render: createRender(RankedBars) };
 \`\`\`
 
-2. **Imperative \`d3.select(el)\`** (best for transitions, force simulations, brushes, or zero-React views): load rows from \`model.get("alias")\` (\`.csv()\`, \`.json()\`, or \`(await model.get("alias").parquet()).toArray()\`), observe \`el\` width with \`ResizeObserver\`, draw with \`select(el)\`, and clean up on return:
+2. **Imperative \`d3.select(el)\`** (best for transitions, force simulations, brushes, or zero-React views): decode bound data from \`model.get("alias")\` (\`.csv()\`, \`.json()\`, or \`(await file.parquet()).toArray()\`), observe \`el\` width with \`ResizeObserver\`, draw with \`select(el)\`, guard overlapping refreshes, and clean up on return:
 
 \`\`\`js
 import { max, scaleBand, scaleLinear, select } from "d3";
 
+const clean = (raw) =>
+  (raw ?? [])
+    .map((d) => ({ label: String(d.label ?? ""), value: Number(d.value) }))
+    .filter((d) => d.label && Number.isFinite(d.value) && d.value >= 0)
+    .sort((a, b) => b.value - a.value);
+
 export async function render({ model, el, signal, host }) {
-  let rows = await model.get("metrics").csv(); // or (await model.get("metrics").parquet()).toArray()
+  const decode = async (file) => (file ? clean(await file.csv()) : []); // or clean((await file.parquet()).toArray())
+  let rows = await decode(model.get("metrics"));
+  if (signal.aborted) return;
   const draw = () => {
+    host.setTooltip?.(null);
     const width = Math.max(300, Math.round(el.getBoundingClientRect().width) || 560);
     const left = Math.min(120, Math.round(width * 0.28)), right = 44, rowH = 28;
     const height = Math.max(80, rows.length * rowH + 16);
-    const x = scaleLinear([0, max(rows, (d) => +d.value) || 1], [left, width - right]);
+    const x = scaleLinear([0, max(rows, (d) => d.value) || 1], [left, width - right]);
     const y = scaleBand(rows.map((d) => d.label), [8, height - 8]).padding(0.24);
     el.replaceChildren();
     const svg = select(el).append("svg")
       .attr("viewBox", \`0 0 \${width} \${height}\`)
       .style("width", "100%").style("display", "block")
       .on("pointerleave", () => host.setTooltip?.(null));
-    const g = svg.selectAll("g").data(rows).join("g")
+    const g = svg.selectAll("g").data(rows, (d) => d.label).join("g")
       .on("pointermove", (e, d) =>
-        host.setTooltip?.({ x: e.clientX, y: e.clientY, title: d.label, rows: [{ key: "Value", value: String(d.value) }] }));
+        host.setTooltip?.({ x: e.clientX, y: e.clientY, title: d.label, rows: [{ key: "Value", value: String(d.value) }] }))
+      .on("pointerleave", () => host.setTooltip?.(null));
     g.append("text").attr("x", left - 8).attr("y", (d) => (y(d.label) ?? 0) + y.bandwidth() / 2)
       .attr("dy", "0.35em").attr("text-anchor", "end").attr("fill", "currentColor").attr("font-size", 12).text((d) => d.label);
     g.append("rect").attr("x", left).attr("y", (d) => y(d.label))
-      .attr("width", (d) => Math.max(1, x(+d.value) - left)).attr("height", y.bandwidth()).attr("rx", 3)
+      .attr("width", (d) => Math.max(1, x(d.value) - left)).attr("height", y.bandwidth()).attr("rx", 3)
       .attr("fill", (_, i) => (i === 0 ? "var(--primary)" : "var(--muted-foreground)"));
-    g.append("text").attr("x", (d) => x(+d.value) + 6).attr("y", (d) => (y(d.label) ?? 0) + y.bandwidth() / 2)
+    g.append("text").attr("x", (d) => x(d.value) + 6).attr("y", (d) => (y(d.label) ?? 0) + y.bandwidth() / 2)
       .attr("dy", "0.35em").attr("fill", "currentColor").attr("font-size", 11).text((d) => d.value);
   };
   const reload = async () => {
-    rows = await model.get("metrics").csv();
-    if (!signal.aborted) draw();
+    const file = model.get("metrics");
+    try {
+      const next = await decode(file);
+      if (signal.aborted || file !== model.get("metrics")) return;
+      rows = next;
+      draw();
+    } catch (error) {
+      if (!signal.aborted && file === model.get("metrics")) console.error(error);
+    }
   };
   const ro = new ResizeObserver(draw);
   ro.observe(el);

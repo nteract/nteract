@@ -708,6 +708,22 @@ test("check-view.mjs runs an @nteract/view component with createRender, useData,
     JSON.parse(noAliasRes.stdout).errors.join("\n"),
     /useData\(alias\) requires a binding name string/,
   );
+
+  // Both D3 recipes published in /llms/views.txt run cleanly through check-view.mjs with CSV data.
+  const { mediaGuide } = await import("../agent-media-guides.ts");
+  const viewsDoc = mediaGuide("/llms/views.txt", "https://example.test");
+  const d3Section = viewsDoc.slice(viewsDoc.indexOf("## Custom visuals with D3"));
+  const d3Blocks = [...d3Section.matchAll(/```js\n([\s\S]*?)\n```/g)].slice(0, 2);
+  assert.equal(d3Blocks.length, 2, "expected both JSX+D3 and imperative D3 recipes");
+  const metricsCsv = path.join(dir, "metrics.csv");
+  writeFileSync(metricsCsv, "label,value\nAlpha,42\nBeta,18\nBad,notanumber\n");
+  for (const [i, [, code]] of d3Blocks.entries()) {
+    const p = path.join(dir, `guide-d3-${i}.js`);
+    writeFileSync(p, code);
+    const res = await runChecker(checker, [p, "--data", `metrics=${metricsCsv}`, "--json"]);
+    assert.equal(res.code, 0, `guide-d3-${i}.js failed: ${res.stderr}${res.stdout}`);
+    assert.equal(JSON.parse(res.stdout).ok, true, `guide-d3-${i}.js ok`);
+  }
 });
 
 test("check-view.mjs transpiles JSX view modules and surfaces export/Parquet hints", async (t) => {

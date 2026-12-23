@@ -534,10 +534,10 @@ export const tools: McpToolDescriptor[] = [
   tool(
     "edit_page",
     "Atomic Page/Project edits (no H1 repeating title). Pass page_id or project_id, never both. /llms/editing.txt, /llms/views.txt.\n" +
-      "replace_match: plain text; replace_nodes: {op, node_id, through_node_id?, markdown}.\n" +
+      "replace_match: match_text + replacement|replacement_markdown; replace_nodes: {op, node_id, through_node_id?, markdown}.\n" +
       "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (no markdown).\n" +
       "set_footnote: {op, note_id, markdown}.\n" +
-      "set_source: {op, source_id, source_revision?, name?, text, media_type} | {..., asset_id} | {..., source_from:{project_id,source_id,revision:source_revision}} (r…).\n" +
+      "set_source: {op, source_id, source_revision?, text, media_type} | {..., asset_id} | {..., source_from:{project_id,source_id,revision:source_revision}}.\n" +
       "set_view: {op, view_id, title?, module|spec, data?, state?, imports?, view_revision?} (solo; /llms/figures.txt for Figure + FigureControls).\n" +
       "insert_node: {op, type: 'view'|'dataframe', attrs: {view_id} | {binding: {source_id}}, after_node_id?}",
     {
