@@ -294,10 +294,21 @@ function storedByteSize(raw: { toString(): string } | string | undefined): numbe
   return encoder.encode(typeof raw === "string" ? raw : String(raw)).byteLength;
 }
 
+function matchesDeclaredType(
+  value: unknown,
+  expectedType: StateValueType | undefined,
+  allowNull: boolean,
+): boolean {
+  if (!expectedType || expectedType === "any") return true;
+  const actual = valueJsonType(value);
+  if (actual === "null") return allowNull;
+  return actual === expectedType;
+}
+
 /**
  * Read a view's current live state (`shared` overrides + subscribed `channels`)
- * from `pages.state`, filtering by `viewMeta.state_since` generations so stale
- * keys from older view revisions are never surfaced.
+ * from `pages.state`, filtering by `viewMeta.state_since` generations and
+ * declared types so stale or mismatched values are never surfaced.
  */
 export function readViewLiveState(
   stateDoc: ViewStateDocShape | null | undefined,
@@ -308,18 +319,22 @@ export function readViewLiveState(
   const values = stateDoc?.values;
   if (!values) return { shared, channels };
   for (const [key, rule] of Object.entries(viewMeta.persistence)) {
+    const allowNull =
+      viewMeta.state[key] === null || rule.type === undefined || rule.type === "any";
     if (rule.scope === "shared") {
       const gen = viewMeta.state_since[key] ?? 1;
       const stored = values[viewStateKey(viewMeta.view_id, ROOT_MODEL_ID, key, gen)];
       if (stored !== undefined) {
         const decoded = decodeStoredValue(stored);
-        if (decoded !== undefined) shared[key] = decoded;
+        if (decoded !== undefined && matchesDeclaredType(decoded, rule.type, allowNull))
+          shared[key] = decoded;
       }
     } else if (rule.scope === "channel") {
       const stored = values[channelStateKey(rule.name, 1)];
       if (stored !== undefined) {
         const decoded = decodeStoredValue(stored);
-        if (decoded !== undefined) channels[rule.name] = decoded;
+        if (decoded !== undefined && matchesDeclaredType(decoded, rule.type, allowNull))
+          channels[rule.name] = decoded;
       }
     }
   }
@@ -328,14 +343,23 @@ export function readViewLiveState(
 
 /**
  * Merge a view's stored `state` defaults with its live `shared` and `channels`
- * values into the effective model key->value map for rendering or comparison.
+ * values. Returns:
+ * - `values`: full initial model state (defaults + live overrides) for mount
+ * - `persisted`: ONLY declared persisted keys (for `setState()` so remote
+ *   updates never overwrite local-only keys or data bindings)
+ * - `dirtyKeys`: writable persisted keys whose live value differs from default
  */
 export function effectiveViewModelState(
   stateDoc: ViewStateDocShape | null | undefined,
   viewMeta: ViewStateMeta,
-): { values: Record<string, unknown>; dirtyKeys: string[] } {
+): {
+  values: Record<string, unknown>;
+  persisted: Record<string, unknown>;
+  dirtyKeys: string[];
+} {
   const live = readViewLiveState(stateDoc, viewMeta);
   const values: Record<string, unknown> = { ...viewMeta.state };
+  const persisted: Record<string, unknown> = {};
   const dirtyKeys: string[] = [];
   for (const [key, rule] of Object.entries(viewMeta.persistence)) {
     const override =
@@ -346,12 +370,19 @@ export function effectiveViewModelState(
         : Object.hasOwn(live.shared, key)
           ? live.shared[key]
           : undefined;
-    if (override !== undefined) {
-      values[key] = override;
-      if (JSON.stringify(override) !== JSON.stringify(viewMeta.state[key])) dirtyKeys.push(key);
+    const effective = override !== undefined ? override : viewMeta.state[key];
+    values[key] = effective;
+    persisted[key] = effective;
+    const writable = rule.scope === "shared" || rule.mode !== "read";
+    if (
+      writable &&
+      override !== undefined &&
+      JSON.stringify(override) !== JSON.stringify(viewMeta.state[key])
+    ) {
+      dirtyKeys.push(key);
     }
   }
-  return { values, dirtyKeys };
+  return { values, persisted, dirtyKeys };
 }
 
 /**
@@ -368,7 +399,6 @@ export function prepareStateMutation(
   const values = stateDoc?.values ?? {};
   const sets: Record<string, string> = {};
   const deletes: string[] = [];
-
   if (request.channel !== undefined) {
     if (request.view_id !== undefined)
       fail("invalid_state", "Send either view_id or channel, not both.");
@@ -377,20 +407,45 @@ export function prepareStateMutation(
     const flatKey = channelStateKey(request.channel, 1);
     const currentRaw = values[flatKey];
     const currentJson = currentRaw === undefined ? undefined : String(currentRaw);
-    if (Object.hasOwn(request, "expected") && request.expected !== undefined) {
-      const expectedJson = checkStateValue(request.expected, "expected");
+    const hasExpected = Object.hasOwn(request, "expected") && request.expected !== undefined;
+    if (hasExpected) {
+      const exp =
+        request.expected &&
+        typeof request.expected === "object" &&
+        !Array.isArray(request.expected) &&
+        Object.hasOwn(request.expected, "value")
+          ? (request.expected as Record<string, unknown>).value
+          : request.expected;
+      const expectedJson = checkStateValue(exp, "expected");
       if (currentJson !== expectedJson) {
         fail("state_conflict", `Channel "${request.channel}" changed before this write.`, 409, {
           current: decodeStoredValue(currentRaw),
         });
       }
     }
-    if (request.reset === true) {
+    const wantsReset =
+      request.reset === true ||
+      (Array.isArray(request.reset) &&
+        (request.reset.includes("value") || request.reset.includes("*")));
+    if (wantsReset) {
       if (currentRaw !== undefined) deletes.push(flatKey);
     } else {
-      if (!Object.hasOwn(request, "value"))
-        fail("invalid_state", "A channel update needs value (or reset: true).");
-      const encoded = checkStateValue(request.value, `channel.${request.channel}`);
+      const hasDirectValue = Object.hasOwn(request, "value");
+      const hasPatchValue =
+        request.patch !== undefined &&
+        typeof request.patch === "object" &&
+        request.patch !== null &&
+        !Array.isArray(request.patch) &&
+        Object.hasOwn(request.patch, "value");
+      if (!hasDirectValue && !hasPatchValue)
+        fail(
+          "invalid_state",
+          'A channel update needs patch: { value: ... } (or reset: ["value"]).',
+        );
+      const nextVal = hasDirectValue
+        ? request.value
+        : (request.patch as Record<string, unknown>).value;
+      const encoded = checkStateValue(nextVal, `channel.${request.channel}`);
       const bytes = encoder.encode(encoded).byteLength;
       if (bytes > STATE_LIMITS.MAX_PATCH_BYTES)
         fail(
@@ -431,9 +486,25 @@ export function prepareStateMutation(
         ? (request.expected as Record<string, unknown>)
         : undefined;
 
+    // Prune unreachable old-generation keys for this view so resets / type
+    // changes / removed keys never permanently consume the 32 KiB / 256 KiB caps.
+    const liveViewKeys = new Set<string>();
+    for (const [key, rule] of Object.entries(viewMeta.persistence)) {
+      if (rule.scope === "shared")
+        liveViewKeys.add(
+          viewStateKey(viewMeta.view_id, modelId, key, viewMeta.state_since[key] ?? 1),
+        );
+    }
+    const viewPrefix = `view/${viewMeta.view_id}/`;
+    for (const existingKey of Object.keys(values)) {
+      if (existingKey.startsWith(viewPrefix) && !liveViewKeys.has(existingKey)) {
+        deletes.push(existingKey);
+      }
+    }
+
     let patchBytes = 0;
     for (const [key, value] of patchEntries) {
-      const rule = viewMeta.persistence[key];
+      const rule = Object.hasOwn(viewMeta.persistence, key) ? viewMeta.persistence[key] : undefined;
       if (!rule)
         fail(
           "invalid_state",
@@ -479,7 +550,7 @@ export function prepareStateMutation(
 
     for (const key of resetKeys) {
       if (typeof key !== "string") fail("invalid_state", "reset entries must be key names.");
-      const rule = viewMeta.persistence[key];
+      const rule = Object.hasOwn(viewMeta.persistence, key) ? viewMeta.persistence[key] : undefined;
       if (!rule)
         fail(
           "invalid_state",
@@ -495,7 +566,12 @@ export function prepareStateMutation(
         rule.scope === "channel"
           ? channelStateKey(rule.name, 1)
           : viewStateKey(viewMeta.view_id, modelId, key, viewMeta.state_since[key] ?? 1);
-      if (values[flatKey] !== undefined && !Object.hasOwn(sets, flatKey)) deletes.push(flatKey);
+      if (
+        values[flatKey] !== undefined &&
+        !Object.hasOwn(sets, flatKey) &&
+        !deletes.includes(flatKey)
+      )
+        deletes.push(flatKey);
     }
   }
 

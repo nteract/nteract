@@ -204,6 +204,7 @@ export function mountModuleOutput(
   const subscriptions = new Subscription();
   const lifetime = new AbortController();
   let state: OutputState = "connecting";
+  let queuedStatePatch: Record<string, unknown> | null = null;
   // One read budget for the view, shared by all of its files, including
   // those a data change exposes. Created at mount.
   let budget: ReadBudget;
@@ -393,6 +394,11 @@ export function mountModuleOutput(
         (data.event === "loaded" || data.event === "initialized" || data.event === "rendered")
       ) {
         step(data.event);
+        if (state === "ready" && queuedStatePatch) {
+          const patch = queuedStatePatch;
+          queuedStatePatch = null;
+          channel.port1.postMessage({ type: "state", patch });
+        }
       } else if (data.type === "error") {
         step(
           "fail",
@@ -467,7 +473,11 @@ export function mountModuleOutput(
       deliver([name, value]);
     },
     setState(patch) {
-      if (state !== "ready" || !record(patch)) return;
+      if (lifetime.signal.aborted || !record(patch)) return;
+      if (state !== "ready") {
+        queuedStatePatch = { ...queuedStatePatch, ...patch };
+        return;
+      }
       channel.port1.postMessage({ type: "state", patch });
     },
     // `rasterizer` is the source text of an ES module the frame imports to

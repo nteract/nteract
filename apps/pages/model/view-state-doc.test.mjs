@@ -129,8 +129,33 @@ test("prepareStateMutation + applyPreparedStateMutation enforce persistence, exp
   });
   assert.deepEqual(effectiveViewModelState(doc, vm), {
     values: { threshold: 0.8, selectedRun: "run-14", note: "hi", hoveredId: null },
+    persisted: { threshold: 0.8, selectedRun: "run-14", note: "hi" },
     dirtyKeys: ["threshold", "selectedRun"],
   });
+
+  // Inherited Object.prototype names like toString are refused as undeclared.
+  assert.throws(
+    () => prepareStateMutation(doc, { view_id: "explorer", patch: { toString: "x" } }, vm),
+    /not declared in persistence/,
+  );
+
+  // Direct channel writes work via MCP-compatible patch: { value } and reset: ["value"].
+  const chWrite = prepareStateMutation(doc, {
+    channel: "selection.run",
+    patch: { value: "run-22" },
+    expected: { value: "run-14" },
+  });
+  doc = A.change(doc, (d) => applyPreparedStateMutation(d, chWrite));
+  assert.equal(readViewLiveState(doc, vm).channels["selection.run"], "run-22");
+  const chReset = prepareStateMutation(doc, { channel: "selection.run", reset: ["value"] });
+  doc = A.change(doc, (d) => applyPreparedStateMutation(d, chReset));
+  assert.equal(readViewLiveState(doc, vm).channels["selection.run"], undefined);
+  // Restore selection.run for the remaining assertions.
+  const chRestore = prepareStateMutation(doc, {
+    channel: "selection.run",
+    patch: { value: "run-14" },
+  });
+  doc = A.change(doc, (d) => applyPreparedStateMutation(d, chRestore));
 
   // Stale expected fence conflicts with 409.
   assert.throws(
@@ -151,11 +176,21 @@ test("prepareStateMutation + applyPreparedStateMutation enforce persistence, exp
     channels: { "selection.run": "run-14" },
   });
 
-  // Advancing generation in `state_since` isolates stale live keys.
+  // Advancing generation in `state_since` isolates stale live keys and prunes
+  // them on the next write so old generations never consume quota permanently.
   const v2 = meta({ state_since: { threshold: 2, selectedRun: 1, note: 1 } });
   const writeV1 = prepareStateMutation(doc, { view_id: "explorer", patch: { threshold: 0.7 } }, vm);
   doc = A.change(doc, (d) => applyPreparedStateMutation(d, writeV1));
   assert.deepEqual(readViewLiveState(doc, v2).shared, {});
+  const writeV2 = prepareStateMutation(
+    doc,
+    { view_id: "explorer", patch: { threshold: 0.85 } },
+    v2,
+  );
+  assert.ok(writeV2.deletes.includes(viewStateKey("explorer", "root", "threshold", 1)));
+  doc = A.change(doc, (d) => applyPreparedStateMutation(d, writeV2));
+  assert.equal(doc.values[viewStateKey("explorer", "root", "threshold", 1)], undefined);
+  assert.equal(readViewLiveState(doc, v2).shared.threshold, 0.85);
 });
 
 test("computeStateSince preserves generation on style edits and advances on type change or reset", () => {

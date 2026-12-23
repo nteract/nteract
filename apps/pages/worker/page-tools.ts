@@ -86,6 +86,7 @@ export interface PageToolsHost {
   sourcesView(): ReturnType<HostHandle["doc"]> | undefined;
   stateDoc(): ViewStateDoc | undefined;
   ensureStateDocument(): Promise<HostHandle>;
+  chargeStateRate(principal: string, target: string): void;
   pageEditable(): boolean;
   identify(request: Request): Promise<PageIdentity>;
   sourceBytesCache(): SourceBytesCache | null;
@@ -818,6 +819,12 @@ export async function writeViewState(
   );
   let stateHandle = host.stateHandle;
   if (!stateHandle) stateHandle = await host.ensureStateDocument();
+  await recoverDocumentMutations(
+    host.ctx.storage,
+    stateHandle,
+    () => host.flush(),
+    STATE_MODULE.kind,
+  );
   const handle: DocumentHandle = {
     doc: () => stateHandle!.doc(),
     update: (fn, options) => stateHandle!.update(fn, options),
@@ -835,6 +842,7 @@ export async function writeViewState(
     agent,
     guard: (input) => {
       requireSupportedSchema(loadedPageValue(host.handle, "document handle").doc());
+      host.chargeStateRate(identity.principal, req.view_id ?? req.channel ?? "page");
       try {
         prepareStateMutation(host.stateDoc(), req, viewMeta);
       } catch (error) {

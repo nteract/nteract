@@ -34,6 +34,7 @@ export type ProjectedView = Readonly<{
   media_type: string;
   spec: unknown;
   catalog_revision?: string;
+  state_since?: Readonly<Record<string, number>>;
   data?: Readonly<Record<string, Readonly<import("../types/pages.d.ts").PagesSourceBinding>>>;
   revision: string;
   specText: string;

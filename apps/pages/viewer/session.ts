@@ -1004,16 +1004,18 @@ export class PageSession {
   ): Promise<import("./view-state-bridge.ts").SavePatchResult> {
     if (!this.canWrite) return "refused";
     try {
-      const response = (await request(`/api/pages/${encodeURIComponent(this.pageId)}/view-state`, {
+      // `request()` resolves with parsed JSON on 2xx and throws with `.status`
+      // on non-2xx responses.
+      await request(`/api/pages/${encodeURIComponent(this.pageId)}/view-state`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(patchRequest),
         ...(options?.keepalive ? { keepalive: true } : {}),
-      })) as Response;
-      if (response.ok) return "ok";
-      if (response.status === 429) return "rate_limited";
-      return "refused";
-    } catch {
+      });
+      return "ok";
+    } catch (error) {
+      const status = (error as { status?: number } | null)?.status;
+      if (status === 429) return "rate_limited";
       return "refused";
     }
   }

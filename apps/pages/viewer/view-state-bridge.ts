@@ -186,6 +186,7 @@ export function filterWritablePatch(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(patch)) {
+    if (!Object.hasOwn(persistence, key)) continue;
     const rule = persistence[key];
     if (!rule) continue;
     if (rule.scope === "channel" && rule.mode === "read") continue;
@@ -213,6 +214,7 @@ export interface ViewStateBridgeOptions {
     options?: { keepalive?: boolean },
   ) => Promise<SavePatchResult>;
   onStatus?: (status: BridgeStatus) => void;
+  onRefused?: () => void;
 }
 
 /** Edge controller driving `stateBridgeTransition` with RxJS timers. */
@@ -225,6 +227,7 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
     scheduler = asyncScheduler,
     send,
     onStatus,
+    onRefused,
   } = options;
   let state: BridgeState = INITIAL_BRIDGE_STATE;
   let timerSub: Subscription | null = null;
@@ -264,7 +267,10 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
             (): BridgeEvent => ({ type: "refused" }),
           )
           .then((outcome) => {
-            if (mySeq === seq && state.status !== "closed") dispatch(outcome);
+            if (mySeq === seq && state.status !== "closed") {
+              dispatch(outcome);
+              if (outcome.type === "refused") onRefused?.();
+            }
           });
       }
     }
@@ -273,6 +279,12 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
   return {
     get status(): BridgeStatus {
       return state.status;
+    },
+    hasLocalKey(key: string): boolean {
+      return Boolean(
+        (state.pending && Object.hasOwn(state.pending, key)) ||
+        (state.inFlight && Object.hasOwn(state.inFlight, key)),
+      );
     },
     propose(patch: Record<string, unknown>) {
       if (!canWrite) return;

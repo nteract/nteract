@@ -1674,7 +1674,8 @@ export class Page {
     return this.stateHandle?.doc() as ViewStateDoc | undefined;
   }
 
-  /** Load `pages.state` on boot if its marker key is stored. */
+  /** Load `pages.state` on boot if its marker key is stored, recovering any
+   * pending journaled `set_view_state` mutations. */
   async loadStateIfStored() {
     const marker = await this.ctx.storage.get<{ format?: number }>("host/state");
     if (!marker || marker.format !== WRITTEN_FORMATS[STATE_MODULE.type]) return;
@@ -1684,6 +1685,15 @@ export class Page {
       loadedPageValue(this.stateUuid, "state ID"),
     );
     this.assertNotAbandoned();
+    if (this.pageEditable()) {
+      await recoverDocumentMutations(
+        this.ctx.storage,
+        this.stateHandle,
+        () => this.flush(),
+        STATE_MODULE.kind,
+      );
+      this.assertNotAbandoned();
+    }
   }
 
   /** Create and persist `pages.state` on demand (e.g. first persisted view or write). */
@@ -1707,8 +1717,7 @@ export class Page {
   }
 
   /**
-   * Shared server-side state mutation path used by authenticated browser
-   * commands (`POST /api/pages/<id>/view-state`) and agent `set_view_state`.
+   * Browser state mutation path (`POST /api/pages/<id>/view-state`).
    * Enforces edit authority, rate limits, persistence rules, per-key expected
    * fences, and byte caps before mutating Automerge via `admitTrusted`.
    */
@@ -1717,15 +1726,7 @@ export class Page {
     loadedPageValue(this.policy, "access policy").account(identity, true);
     if (pageState(this.metadata) !== "active" || this.recoveryBlocked)
       throw new HttpError(403, "Cannot update view state on this Page");
-    this.stateRate ??= new StateRateLimiter();
-    const target = request.view_id ?? request.channel ?? "page";
-    const tripped = this.stateRate.charge(identity.principal, String(target));
-    if (tripped)
-      throw new HttpError(
-        429,
-        `Too many view state updates (${tripped} rate limit).`,
-        "state_rate_limited",
-      );
+    this.chargeStateRate(identity.principal, request.view_id ?? request.channel ?? "page");
     const viewRecord =
       request.view_id !== undefined
         ? readView(this.viewDoc(request.view_id), request.view_id)
@@ -1744,7 +1745,7 @@ export class Page {
     }
     if (prepared.changed) {
       const handle = await this.ensureStateDocument();
-      handle.update((doc) =>
+      await handle.update((doc) =>
         A.change(doc, (draft) =>
           applyPreparedStateMutation(draft as unknown as ViewStateDoc, prepared),
         ),
@@ -1757,6 +1758,18 @@ export class Page {
       changed: prepared.changed,
       ...(live_state ? { live_state } : {}),
     };
+  }
+
+  /** Charge the per-view/principal/Page state rate limiter, throwing 429 if exceeded. */
+  chargeStateRate(principal: string, target: string) {
+    this.stateRate ??= new StateRateLimiter();
+    const tripped = this.stateRate.charge(principal, String(target));
+    if (tripped)
+      throw new HttpError(
+        429,
+        `Too many view state updates (${tripped} rate limit).`,
+        "state_rate_limited",
+      );
   }
 
   /** The views the host lists (VIEW_KEY_PREFIX), `[view_id, format]` by

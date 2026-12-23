@@ -242,7 +242,13 @@ export function anywidgetPlan(
     (role === "file" ? data : code)[name] = asset(version);
     if (as) forms[name] = as;
   }
-  const key = JSON.stringify([view.media_type, view.spec, view.catalog_revision ?? null, code]);
+  const key = JSON.stringify([
+    view.media_type,
+    view.spec,
+    view.state_since ?? null,
+    view.catalog_revision ?? null,
+    code,
+  ]);
   return {
     view,
     definition,
@@ -848,6 +854,22 @@ export function mount(
                           let releaseStateDemand: (() => void) | null = null;
                           let stateBridge: ReturnType<typeof createViewStateBridge> | null = null;
                           let onPageHide: (() => void) | null = null;
+                          // Register teardown before acquiring state demand, bridge, or listeners
+                          // so early returns (card) or mount throws cannot leak resources.
+                          controller.signal.addEventListener(
+                            "abort",
+                            () => {
+                              stateSub?.unsubscribe();
+                              stateBridge?.flush();
+                              stateBridge?.close();
+                              if (onPageHide)
+                                doc.defaultView?.removeEventListener("pagehide", onPageHide);
+                              releaseStateDemand?.();
+                              resetStateButton.hidden = true;
+                              resetStateButton.onclick = null;
+                            },
+                            { once: true },
+                          );
                           const viewMeta = viewStateMetaFromRecord(plan.view);
                           const hasPersistence = Object.keys(viewMeta.persistence).length > 0;
                           const persistedKeys =
@@ -883,12 +905,39 @@ export function mount(
                                 libraryIntegrity: readyIntegrity,
                               }),
                           };
+                          const pushRemoteState = (
+                            nextDoc: ViewStateDocShape | undefined,
+                            forceAll = false,
+                          ) => {
+                            const next = effectiveViewModelState(nextDoc, viewMeta);
+                            currentDirtyKeys = next.dirtyKeys;
+                            updateResetButton();
+                            const patch: Record<string, unknown> = {};
+                            let count = 0;
+                            for (const [k, v] of Object.entries(next.persisted)) {
+                              if (!forceAll && stateBridge?.hasLocalKey(k)) continue;
+                              patch[k] = v;
+                              count++;
+                            }
+                            if (count > 0) outputHandle?.setState(patch);
+                          };
                           if (persistedKeys.length > 0 && saveViewState && !card) {
                             stateBridge = createViewStateBridge({
                               persistence: viewMeta.persistence,
                               canWrite: true,
-                              send: (patch, opts) =>
-                                saveViewState({ view_id: plan.view.view_id, patch }, opts),
+                              send: async (patch, opts) => {
+                                const entries = Object.entries(patch);
+                                for (let i = 0; i < entries.length; i += 16) {
+                                  const chunk = Object.fromEntries(entries.slice(i, i + 16));
+                                  const res = await saveViewState(
+                                    { view_id: plan.view.view_id, patch: chunk },
+                                    opts,
+                                  );
+                                  if (res !== "ok") return res;
+                                }
+                                return "ok";
+                              },
+                              onRefused: () => pushRemoteState(latestStateDoc, true),
                             });
                             onPageHide = () => stateBridge?.flush();
                             doc.defaultView?.addEventListener("pagehide", onPageHide);
@@ -901,12 +950,16 @@ export function mount(
                           updateResetButton();
                           resetStateButton.onclick =
                             saveViewState && !card
-                              ? () => {
-                                  if (currentDirtyKeys.length === 0) return;
-                                  void saveViewState({
-                                    view_id: plan.view.view_id,
-                                    reset: [...currentDirtyKeys],
-                                  });
+                              ? async () => {
+                                  const keys = [...currentDirtyKeys];
+                                  if (keys.length === 0) return;
+                                  for (let i = 0; i < keys.length; i += 16) {
+                                    const res = await saveViewState({
+                                      view_id: plan.view.view_id,
+                                      reset: keys.slice(i, i + 16),
+                                    });
+                                    if (res !== "ok") break;
+                                  }
                                 }
                               : null;
                           // A card's frame mounts in the caller's own
@@ -980,25 +1033,9 @@ export function mount(
                           if (hasPersistence && stateDoc$) {
                             stateSub = stateDoc$.subscribe((nextDoc) => {
                               latestStateDoc = nextDoc;
-                              const next = effectiveViewModelState(nextDoc, viewMeta);
-                              currentDirtyKeys = next.dirtyKeys;
-                              updateResetButton();
-                              outputHandle?.setState(next.values);
+                              pushRemoteState(nextDoc);
                             });
                           }
-                          controller.signal.addEventListener(
-                            "abort",
-                            () => {
-                              stateSub?.unsubscribe();
-                              stateBridge?.close();
-                              if (onPageHide)
-                                doc.defaultView?.removeEventListener("pagehide", onPageHide);
-                              releaseStateDemand?.();
-                              resetStateButton.hidden = true;
-                              resetStateButton.onclick = null;
-                            },
-                            { once: true },
-                          );
                           changes = latest$
                             .pipe(
                               scan(
