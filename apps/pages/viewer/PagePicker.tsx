@@ -32,6 +32,7 @@ import {
   initialGoToActive,
 } from "./go-to-active.ts";
 import { GoToTextSearch, type GoToTextSearchOptions } from "./go-to-text-search.ts";
+import type { RailEvent, RailState } from "./rail-machine.ts";
 import { Store, useStore } from "./store.ts";
 import {
   goToSheetEffects,
@@ -98,9 +99,22 @@ export type PagePickerProps = {
            * holds rows only. */
           status: HTMLElement | null;
         },
+        /** The phone sheet's back line, drawn above the Page's outline. */
+        lead: import("react").ReactNode,
       ) => import("react").ReactNode)
     | null
     | false;
+  /** The rail's machine (rail-machine.ts) and the Project tree's order
+   * (projects.ts), for the phone sheet's levels. They come with the editor,
+   * which every open Page has loaded, so the picker's chunk and the editor's
+   * share no chunk of their own. */
+  rail?:
+    | (Pick<
+        typeof import("./rail-machine.ts"),
+        "initialRail" | "railTransition" | "railHomeLevel"
+      > &
+        Pick<typeof import("./projects.ts"), "projectTree">)
+    | null;
   /** The page actions, which the phone sheet shows in place of its search
    * when `children` calls `showMore`. `title` names the Page they act on. */
   more?: { title: string; render: () => import("react").ReactNode } | null;
@@ -188,6 +202,7 @@ export function PagePicker({
   goTo = false,
   phone = false,
   children,
+  rail = null,
   more,
 }: PagePickerProps) {
   const title = goTo ? "Go to" : "Pages";
@@ -213,6 +228,29 @@ export function PagePicker({
         )
         ?.focus({ preventScroll: true });
   }, [sheetState]);
+  // The phone sheet's level, over a document in a Project: the rail's levels
+  // (rail-machine.ts), one at a time, where a phone has no rail. The sheet
+  // always shows, so the machine's room and choice stay as they start.
+  const [levelState, setLevelState] = useState<RailState | null>(null);
+  const levels = rail ? (levelState ?? rail.initialRail({ room: "beside" })) : null;
+  const sendLevel = (event: RailEvent) => {
+    if (rail)
+      setLevelState(
+        (state) => rail.railTransition(state ?? rail.initialRail({ room: "beside" }), event).state,
+      );
+  };
+  const levelContext = !projectGroup ? "none" : projectGroup.own ? "project" : "page";
+  const levelKey = projectGroup ? (currentId ?? projectGroup.project_id) : null;
+  useLayoutEffect(() => {
+    sendLevel({ type: "located", context: levelContext, key: levelKey });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rail, levelContext, levelKey]);
+  const projectName = projectGroup?.title || "Project";
+  // The level the sheet shows, or null where it has none: a wide window, or
+  // a Page in no Project.
+  const level =
+    goTo && phone && projectGroup && levels && levels.context !== "none" ? levels.level : null;
+  const atHome = !level || !rail || !levels || level === rail.railHomeLevel(levels.context);
   // Whether New Page shows its places (below). Focus follows them in.
   const [placing, setPlacing] = useState(false);
   useLayoutEffect(() => {
@@ -232,6 +270,8 @@ export function PagePicker({
       setActiveRow((state) => goToActiveTransition(state, { type: "reset" }));
       setExpanded((state) => goToExpandedTransition(state, { type: "opened" }));
       setSheetState((state) => goToSheetTransition(state, { type: "opened" }));
+      // The sheet opens on the open document's own level.
+      sendLevel({ type: "current" });
       // Opening a dialog focuses its first control, or the one marked
       // autofocus. On the sheet that is the close button, which raises no
       // keyboard; the field comes before it in the tab order.
@@ -482,17 +522,25 @@ export function PagePicker({
     </Button>
   );
   /** `detail` is the short fact at the row's end; the open Page's row has
-   * its check there instead. */
-  const pageLink = (page: PickerPage, detail?: string) => (
+   * its check there instead. `depth` indents a sub-page in the sheet's tree,
+   * where the open Page's row returns the sheet to its outline. */
+  const pageLink = (page: PickerPage, detail?: string, depth?: number) => (
     <a
       className="picker-page"
       href={pageLinkPath(page)}
       key={page.page_id}
       {...row(`page-${page.page_id}`)}
       aria-current={page.page_id === currentId ? "page" : undefined}
+      style={
+        depth
+          ? ({ "--go-to-depth": Math.min(depth, 6) } as import("react").CSSProperties)
+          : undefined
+      }
       onClick={(event) => {
         if (!isPlainNavigation(event)) return;
         event.preventDefault();
+        if (depth !== undefined && page.page_id === currentId)
+          return sendLevel({ type: "current" });
         onClose();
         void onOpen(page.page_id, { slug: pageTitleSlug(page.title) });
       }}
@@ -513,10 +561,18 @@ export function PagePicker({
       href={projectPath(project.project_id)}
       key={project.project_id}
       {...row(`project-${project.project_id}`)}
-      aria-current={project.project_id === currentProjectId ? "page" : undefined}
+      aria-current={
+        project.project_id === (currentProjectId ?? (level && projectGroup?.project_id))
+          ? "page"
+          : undefined
+      }
       onClick={(event) => {
         if (!isPlainNavigation(event)) return;
         event.preventDefault();
+        // Over the Project's own content its row has nowhere to go: the
+        // sheet returns to that Project's Pages.
+        if (level && projectGroup?.own && project.project_id === projectGroup.project_id)
+          return sendLevel({ type: "current" });
         onClose();
         onOpenProject?.(project.project_id);
       }}
@@ -536,9 +592,9 @@ export function PagePicker({
       {label}
     </button>
   );
-  const thisPage = (limit: number | null) =>
+  const thisPage = (limit: number | null, lead: import("react").ReactNode = null) =>
     children &&
-    children(query, () => send({ type: "more" }), { limit, expand: expand("page"), status });
+    children(query, () => send({ type: "more" }), { limit, expand: expand("page"), status }, lead);
   const name = query.trim();
   const titles = goToGroupRows(
     typing ? goToTitles(pages, onOpenProject ? projects : [], query) : [],
@@ -717,7 +773,6 @@ export function PagePicker({
         : null,
     [goTo, typing, pages, projectGroup, currentId, projectExpanded, facts, now],
   );
-  const projectName = projectGroup?.title || "Project";
   const projectHeading = projectGroup?.own ? `Pages in ${projectName}` : `In ${projectName}`;
   const inProject = restingRows?.project;
   const projectRows = projectGroup && inProject && (
@@ -773,6 +828,54 @@ export function PagePicker({
       {!recent.length && <SkeletonRows />}
     </nav>
   );
+  const backLine = level && level !== "projects" && (
+    <button
+      type="button"
+      className="picker-page go-to-level-back"
+      {...row("level-back")}
+      onClick={() => sendLevel({ type: "back" })}
+    >
+      <ChevronLeft size={18} aria-hidden="true" />
+      <span>{level === "outline" ? projectName : "All Projects"}</span>
+    </button>
+  );
+  // The Project's Pages and sub-pages in the Project's order, the open Page
+  // checked. Its row returns to the outline; another opens that Page.
+  const treeRows = level === "tree" && projectGroup && (
+    <nav
+      className="picker-list go-to-group go-to-resting go-to-tree"
+      role="group"
+      aria-label={`Pages in ${projectName}`}
+      aria-busy={projectGroup.pages === null && !projectGroup.failed}
+      data-go-to-group="tree"
+    >
+      {!projectGroup.own && onOpenProject && projectLink(projectGroup)}
+      <h3 className="picker-section" role="presentation">
+        Pages
+        {projectGroup.pages && <span className="go-to-count">{projectGroup.pages.length}</span>}
+      </h3>
+      {rail
+        ?.projectTree(projectGroup.pages ?? [])
+        .map(({ page, depth }) => pageLink(page, undefined, depth))}
+      {projectGroup.pages === null && !projectGroup.failed && <SkeletonRows />}
+    </nav>
+  );
+  const projectsLevel = level === "projects" && projectGroup && (
+    <nav
+      className="picker-list go-to-group go-to-resting"
+      role="group"
+      aria-label="Projects"
+      data-go-to-group="projects"
+    >
+      <h3 className="picker-section" role="presentation">
+        Projects
+      </h3>
+      {(projects.some((project) => project.project_id === projectGroup.project_id)
+        ? projects
+        : [projectGroup, ...projects]
+      ).map((project) => projectLink(project))}
+    </nav>
+  );
   // Hundreds of rows in the Pages switcher: built only when they show.
   const resting = typing ? null : (
     <>
@@ -782,15 +885,16 @@ export function PagePicker({
         </p>
       )}
       <Rows listbox={goTo}>
-        {thisPage(null)}
+        {atHome ? thisPage(null, backLine) : backLine}
         {!footer && create}
         {!goTo && error && (
           <p className="error picker-error" role="alert">
             {error}
           </p>
         )}
-        {projectRows}
-        {recentRows}
+        {level ? treeRows : projectRows}
+        {projectsLevel}
+        {atHome && recentRows}
         {!goTo && (
           <nav className="picker-list" aria-label="Pages" aria-busy={loading}>
             {matches.map((page) => pageLink(page))}

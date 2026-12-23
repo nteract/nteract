@@ -37,6 +37,9 @@ export { PageFootnotes } from "./PageFootnotes.tsx";
 export { HeadingAnchors } from "./HeadingAnchors.tsx";
 export { GoToPage } from "./GoToPage.tsx";
 export { PageOutline } from "./PageOutline.tsx";
+export { PageRail } from "./PageRail.tsx";
+export { initialRail, railHomeLevel, railTransition } from "./rail-machine.ts";
+export { projectTree } from "./projects.ts";
 export {
   PageFollowController,
   resolveFollowOutlineItem,

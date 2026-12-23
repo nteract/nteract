@@ -502,3 +502,11 @@
     min-height: 44px;
   }
 }
+/* The phone sheet's levels (PagePicker.tsx): the back line, one level out,
+   and the Project's Pages by depth. */
+.go-to-level-back {
+  color: var(--muted-foreground);
+}
+.go-to-tree .picker-page {
+  padding-left: calc(0.8rem + var(--go-to-depth, 0) * 1rem);
+}

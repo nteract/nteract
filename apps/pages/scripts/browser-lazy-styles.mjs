@@ -29,6 +29,7 @@ export const LAZY_STYLES = Object.freeze({
   "library-list.css": "after",
   "page-menu.css": "after",
   "page-outline.css": "after",
+  "page-rail.css": "after",
   "phone-sheet.css": "after",
   "project-filter-bar.css": "after",
   "sub-pages.css": "after",

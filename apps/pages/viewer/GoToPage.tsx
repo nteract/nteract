@@ -37,6 +37,8 @@ export type GoToPageProps = {
   /** Shows the page actions in the sheet. A phone passes it; a wide window
    * has ⋯ in its header. */
   onMore?: () => void;
+  /** The phone sheet's back line (PagePicker.tsx), above the outline. */
+  lead?: import("react").ReactNode;
 };
 
 /** A snippet with each match in a <mark>. pageTextMatches gives the marks in
@@ -150,6 +152,7 @@ export function GoToPage({
   onComments,
   onShare,
   onMore,
+  lead,
 }: GoToPageProps) {
   const [doc] = useState(() => session.doc);
   const [headings] = useState(() => pageOutline(doc).filter((item) => item.text.trim()));
@@ -255,6 +258,7 @@ export function GoToPage({
           )}
         </div>
       )}
+      {lead}
       {headings.length > 0 && !outlineShown && (
         <GoToOutline
           session={session}

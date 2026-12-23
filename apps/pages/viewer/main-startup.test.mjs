@@ -145,6 +145,8 @@ const bundle = await build({
           resolveDir: path.dirname(fileURLToPath(import.meta.url)),
           contents:
             'export {watchDashboard} from "./dashboard-preview.ts";export {openPageWithRetry} from "./page-open.ts";\n' +
+            // The rail's machine and tree order are real: Go to's levels run them.
+            'export {initialRail, railHomeLevel, railTransition} from "./rail-machine.ts";export {projectTree} from "./projects.ts";\n' +
             'import { ProjectPages as RealProjectPages } from "./ProjectPages.tsx";\n' +
             'import { PageTitleInput as RealPageTitleInput } from "./PageTitleInput.tsx";\n' +
             'import { PageWorkspace as RealPageWorkspace } from "./PageWorkspace.tsx";\n' +
@@ -165,6 +167,7 @@ const bundle = await build({
             "export const MarginThreads = pick('MarginThreads', () => null);\n" +
             "export const SourcesLine = pick('SourcesLine', () => null);\n" +
             "export const SubPages = pick('SubPages', () => null);\n" +
+            "export const PageRail = pick('PageRail', () => null);\n" +
             "export const PageFootnotes = pick('PageFootnotes', () => null);\n" +
             "export const ProjectPages = pick('ProjectPages', RealProjectPages);\n" +
             "export const PageTitleInput = pick('PageTitleInput', RealPageTitleInput);\n" +
