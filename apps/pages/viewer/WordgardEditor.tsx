@@ -137,6 +137,7 @@ import {
   stepAcrossBlock,
 } from "./wordgard-leave-block.ts";
 import { codeIndentation, selectedCodeBlock } from "./wordgard-code-indent.ts";
+import { keySelection } from "./wordgard-key-selection.ts";
 import { codeBrackets } from "./wordgard-code-brackets.ts";
 import { codeComments } from "./wordgard-code-comments.ts";
 import { codeWords } from "./wordgard-code-words.ts";
@@ -796,6 +797,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
             });
           return acceptImages(files, position());
         }),
+        keySelection,
         KeyBinding.of({
           key: "Mod-k",
           run: () => {
