@@ -278,9 +278,10 @@ export function PageOutline({
     [participants, items, blockOrder],
   );
 
-  // Scroll spy + local caret tracking (RxJS): resolve heading elements once per
-  // doc tick, track the active heading from the local editor caret when editing
-  // inside the article, and fall back to scroll position while reading.
+  // Scroll spy + local caret tracking (RxJS): resolve heading elements at most
+  // once per doc tick, track the active heading from the local editor caret
+  // when editing inside the article, and fall back to scroll position while
+  // reading.
   useEffect(() => {
     if (items.length === 0) return;
     let targets: OutlineTarget[] = [];
@@ -333,13 +334,15 @@ export function PageOutline({
         setActiveId((prev) => (prev === caretId ? prev : caretId));
       }
     };
-    resolveTargets();
-    const initialCaret = headingForCaret();
-    if (initialCaret) {
-      setActiveId(initialCaret);
-    } else {
-      measureScroll();
-    }
+    // `items` is new after every keystroke's commit, so this effect sets no
+    // state itself. An update left pending by each commit's effects counts as
+    // a nested update until a scheduler task renders it, and fast typing
+    // reaches React's limit of 50 before that task runs (error #185).
+    const contentSub = animationFrameScheduler.schedule(() => {
+      const caretId = headingForCaret();
+      if (caretId) setActiveId(caretId);
+      else measureScroll();
+    });
     const scrollSub = merge(
       fromEvent(window, "scroll", { passive: true }),
       fromEvent(window, "resize", { passive: true }),
@@ -350,6 +353,7 @@ export function PageOutline({
       .pipe(auditTime(0, animationFrameScheduler))
       .subscribe(measureCaret);
     return () => {
+      contentSub.unsubscribe();
       scrollSub.unsubscribe();
       caretSub.unsubscribe();
     };
