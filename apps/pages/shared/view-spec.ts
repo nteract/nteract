@@ -1,5 +1,5 @@
 import { compileModuleView } from "./module-view.ts";
-import { isExecutableView } from "./anywidget-view.ts";
+import { isExecutableView } from "./output-view.ts";
 // Shared admission and rendering checks: charts bind dataset names through
 // data; a JavaScript view's spec holds its own source bindings.
 import { checkChartSpec } from "./chart-spec.ts";

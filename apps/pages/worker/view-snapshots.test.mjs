@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readView } from "../model/view-record.ts";
 import { setSources } from "../model/sources-doc.ts";
-import { MODULE_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { MODULE_MEDIA_TYPE } from "../shared/output-view.ts";
 import { viewFingerprint } from "../shared/view-snapshot.ts";
 import { currentSnapshots, VIEW_SNAPSHOT_PREFIX } from "./view-snapshots.ts";
 

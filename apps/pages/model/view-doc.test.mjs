@@ -388,7 +388,7 @@ test("module authoring binds an entry, ranged files and JavaScript aliases in on
   const normalized = validateViewOperation(operation);
   assert.deepEqual(normalized.spec, {
     module: operation.module,
-    files: operation.data,
+    data: operation.data,
     imports: operation.imports,
   });
   for (const invalid of [

@@ -559,10 +559,9 @@ capability covers DocStore v2 and host actor namespace admission. A receipt
 without it is unsafe even with `automerge` in `record_storage`: older builds
 can discard incremental history or admit forged host actors.
 
-DocStore writes manifests only at `sync/<doc>/m2`. New readers prefer `m2`
-over legacy `m`; the legacy key is removed only after `m2` is durable. Old
-viewer bundles sharing IndexedDB see no manifest for upgraded documents and
-must resync, rather than interpreting a v2 manifest as a v1 document.
+DocStore stores manifests only at `sync/<doc>/m2`. Old viewer bundles sharing
+IndexedDB see no manifest for v2 documents and must resync, rather than
+interpreting a v2 manifest as a v1 document.
 
 Check a release's `record_storage` and `plain_storage_formats` before
 installing it or rolling back to it. A deployment that holds `automerge` Pages
@@ -2388,7 +2387,7 @@ The default viewer policy and the output frame do not include this permission.
 
 Set `PAGES_OUTPUT_FRAME_URL` in the deployment's Worker environment to use your
 own output host, for example `https://widgets.example.net/frame/v2/`. Without
-it, Pages uses `OUTPUT_FRAME_URL` in `shared/anywidget-view.ts`. The URL must use
+it, Pages uses `OUTPUT_FRAME_URL` in `shared/output-view.ts`. The URL must use
 HTTPS on a separate origin from `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`, without
 credentials, query parameters or fragments. Use a separate registrable domain
 for untrusted widget code, and never put application cookies on that domain.

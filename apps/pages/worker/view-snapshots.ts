@@ -1,4 +1,4 @@
-import { isExecutableView } from "../shared/anywidget-view.ts";
+import { isExecutableView } from "../shared/output-view.ts";
 import { readSource } from "../model/sources-doc.ts";
 import { readView } from "../model/view-record.ts";
 import { validViewId } from "../shared/views.ts";

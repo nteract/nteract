@@ -160,13 +160,13 @@ const PROJECT_ROWS = [
   [`https://page12.runtimed.run/project/${project}`, projectAt(project)],
   [`HTTPS://PAGE12.RUNTIMED.RUN:443/project/${project}`, projectAt(project)],
   [`//page12.runtimed.run/project/${project}`, projectAt(project)],
-  // Projects minted before the Project name keep their sp_ IDs.
+  // Projects minted before the Project name keep their sp_ IDs on /project/.
   [`/project/${legacy}`, projectAt(legacy)],
-  // The older /s/ route reads as the same Project.
-  [`/s/${project}`, projectAt(project)],
-  [`/s/${project}/My-Project`, projectAt(project)],
-  [`/s/${legacy}`, projectAt(legacy)],
-  [`https://page12.runtimed.run/s/${legacy}#plan`, projectAt(legacy, "plan")],
+  // /s/ paths are not Project routes.
+  [`/s/${project}`, null],
+  [`/s/${project}/My-Project`, null],
+  [`/s/${legacy}`, null],
+  [`https://page12.runtimed.run/s/${legacy}#plan`, null],
   // Invalid or reserved slugs on Project routes are not Project links.
   [`/project/${project}/view`, null],
   [`/project/${project}/My.Project`, null],
@@ -238,7 +238,7 @@ test("links to what's open now are dropped: the open Page, and the open Project'
     projectAt(project),
   );
   // On the Project's route its content is open: its own links are dropped,
-  // by the address or by name, in either route form, with or without a slug.
+  // by the address or by name, with or without a slug.
   assert.equal(linkedTarget(`/project/${project}`, projectBase), null);
   assert.equal(linkedTarget(`/project/${project}/My-Project`, projectBase), null);
   assert.equal(linkedTarget(`/project/${project}`, `${projectBase}/My-Project`), null);

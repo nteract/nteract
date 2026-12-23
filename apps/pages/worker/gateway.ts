@@ -2135,8 +2135,8 @@ const gateway = {
       }
       // What a link to a Page or a Project shows its reader
       // (link-previews.ts). Only /p/<id>/{meta,card}.json and
-      // /project/<id>/{meta,card}.json; everything else under /p/, /project/
-      // and /s/ is the app's.
+      // /project/<id>/{meta,card}.json; everything else under /p/ and /project/
+      // is the app's.
       const pictureOrigin = localPictureOrigin(env);
       const cloudflareWebAnalytics = env.PAGES_CLOUDFLARE_WEB_ANALYTICS === "1";
       if (
@@ -2188,8 +2188,9 @@ const gateway = {
           env,
           url,
         );
-      const projectPreview =
-        /^\/(?:project|s)\/([^/]+)(?:\/(preview\.json|preview\.png))?\/?$/.exec(url.pathname);
+      const projectPreview = /^\/project\/([^/]+)(?:\/(preview\.json|preview\.png))?\/?$/.exec(
+        url.pathname,
+      );
       if (projectPreview && isProjectId(projectPreview[1]))
         return await decorateHtmlResponse(
           agentShellResponse(

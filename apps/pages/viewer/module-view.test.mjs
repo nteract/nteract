@@ -10,7 +10,7 @@ import { BehaviorSubject, of } from "rxjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { readView, setView, viewGenesis } from "../model/view-doc.ts";
 import { imageAssetUrl } from "../shared/image-assets.ts";
-import { anywidgetPlan, mount, planChange } from "./anywidget-view.ts";
+import { anywidgetPlan, mount, planChange } from "./module-view.ts";
 import { mount as mountViewOutput } from "./view-output.ts";
 import { forgetLibraryMaps, libraryMap$, sha256Integrity } from "./library-catalog.ts";
 import { PageSourceStore } from "./page-source-store.ts";

@@ -1158,7 +1158,7 @@ function App() {
         historyMode: "replace",
         thread: shownThread(route.pageId, location.href),
       });
-    // Replace keeps the address canonical when an older /s/ link opened it.
+    // Replace keeps the address canonical.
     else if (route.kind === "project")
       openProject(route.projectId, {
         historyMode: "replace",

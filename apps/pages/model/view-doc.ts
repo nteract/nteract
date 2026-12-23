@@ -1,5 +1,5 @@
-import { isExecutableView } from "../shared/anywidget-view.ts";
-import { MODULE_FIELDS, storedModule } from "../shared/module-view.ts";
+import { isExecutableView } from "../shared/output-view.ts";
+import { MODULE_FIELDS } from "../shared/module-view.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import * as A from "@automerge/automerge/slim";
 import { boundedWriter } from "./author.ts";
@@ -234,7 +234,7 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
           entries.filter(([key, value]) => !MODULE_FIELDS.includes(key) && value !== undefined),
         ),
         media_type: VIEW_FORMATS.module,
-        spec: storedModule(Object.fromEntries(entries.filter(defines))),
+        spec: Object.fromEntries(entries.filter(defines)),
       };
     } else {
       op = {

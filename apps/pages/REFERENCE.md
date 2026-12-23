@@ -361,7 +361,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     `HTTPS://Host:443/p/<id>` and relative `/p/<id>`, rejecting look-alike
     hosts, userinfo, trailing dots, and other deployments), then
     `readPageRoute` for a Page (`/p/<uuid>`, optional slug) or Project
-    (`/project/<prj_id>`, or legacy `/s/<id>` with a `prj_` or `sp_` ID).
+    (`/project/<id>`, with a `prj_` or `sp_` ID, optional slug).
     `linkTarget` names either kind; `linkedTarget` excludes self-links (the open
     Page, whose links are section links, and on a Project's route, that Project
     itself; a Project link inside an ordinary Page of that Project still
@@ -2425,7 +2425,7 @@ bytes and sets that key, so the listener fires and local state is kept. A
 widget with no such listener is mounted again with the new bytes. A title change
 relabels the view in place, and a rewrite that changes only the view's
 revision or writer does nothing visible
-([viewer/anywidget-view.ts](viewer/anywidget-view.ts) `planChange`). A data
+([viewer/module-view.ts](viewer/module-view.ts) `planChange`). A data
 change that fails to load leaves the frame and its earlier data in place and
 says so beside the view. Local
 interactions are neither shared nor persisted; agents cannot observe them.
@@ -3385,12 +3385,10 @@ manifest per document ([sync/doc-store.ts](sync/doc-store.ts)): IndexedDB in
 the browser ([sync/idb-byte-store.ts](sync/idb-byte-store.ts)) and the Page's
 Durable Object storage under `plain/` on the host. Every write is one
 `saveMany` that puts the manifest last, so a manifest never names a missing
-object. Manifests are written only at `sync/<doc>/m2`, preferred over legacy
-`m` on read. The legacy key is removed after the new manifest is durable, so
-an old viewer cannot misread v2. Version 2 manifests hold seq, snapshot and heads; chunk descriptors
-have separate keys, read from snapshot.seq + 1 through manifest.seq. An append
-writes constant metadata in chunk count. Legacy inline chunk lists remain
-readable and upgrade on the next compaction. A document compacts into one
+object. Manifests are stored only at `sync/<doc>/m2`. Version 2 manifests hold
+seq, snapshot and heads; chunk descriptors have separate keys, read from
+snapshot.seq + 1 through manifest.seq. An append writes constant metadata in
+chunk count. A document compacts into one
 snapshot once it has more than 256 chunks, or its chunks are over both half
 the snapshot and 64 KiB. The byte
 rule means a rewrite of a large Page follows at least half its size in new
@@ -4388,8 +4386,7 @@ this origin's viewer; they're not tools and aren't in `/llms.txt`.
 
 Only these four paths, with a lowercase version 4 UUID for a Page and a
 `prj_` or older `sp_` ID for a Project, and only GET and HEAD (other methods
-get 405). The older `/s/<id>` Project route has no JSON routes; those paths
-stay the app's. The caller authenticates as on other gateway routes: the
+get 405). The caller authenticates as on other gateway routes: the
 session cookie, or an Anaconda API key as a bearer; an MCP OAuth token and an
 upload capability are refused. No credential is the same 401 for every ID. A
 request whose `Sec-Fetch-Site` is present and neither `same-origin` nor
@@ -5099,8 +5096,8 @@ intents and receipts, and the D1 `pages_catalog_spaces` table and `space_id` col
 storage's: it maps `project_id` and the Project tools in, and `space_id` out.
 `create_space`, `list_spaces`, `get_space` and `update_space` answer
 `tool_renamed`, and a `space_id` argument answers `argument_renamed`, before
-anything runs. Projects created before the rename keep their `sp_<uuid>` IDs,
-and `/s/<id>` links open `/project/<id>`. See
+anything runs. Projects created before the rename keep their `sp_<uuid>` IDs on
+`/project/<id>`. See
 [DEPLOYMENT.md](DEPLOYMENT.md#projects-and-their-storage-identity).
 
 The owner shares a Project in the browser, or through an agent they granted `pages:share` with `manage_access` (`project_id`; internal host operation `manage_project_access`). Members inherit access

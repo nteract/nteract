@@ -149,7 +149,7 @@ test("a slugged Project link's shell falls back to the slug's words when no publ
   const project = `prj_${known}`;
   const otherProject = `prj_${unknown}`;
   const legacy = `sp_${known}`;
-  for (const path of [`/project/${project}/My-Project`, `/s/${legacy}/My-Project`]) {
+  for (const path of [`/project/${project}/My-Project`, `/project/${legacy}/My-Project`]) {
     const answer = await send(path);
     assert.equal(answer.status, 200, path);
     assert.ok(answer.body.includes("<title>My Project · Pages</title>"), path);
@@ -172,10 +172,12 @@ test("a slugged Project link's shell falls back to the slug's words when no publ
   assert.equal(head.status, 200);
   assert.equal(head.headers["cache-control"], "no-store");
   assert.equal((await send(`/project/${project}/Plan`, { method: "POST" })).body, SHELL);
-  // Invalid or reserved slugs fall through to the plain site shell.
+  // Invalid or reserved slugs and /s/ paths fall through to the plain site shell.
   for (const path of [
     `/project/${project}/view`,
     `/project/${project}/My.Project`,
+    `/s/${project}/My-Project`,
+    `/s/${legacy}/My-Project`,
     `/s/${legacy}/%3Cscript%3E`,
   ]) {
     const plain = await send(path);

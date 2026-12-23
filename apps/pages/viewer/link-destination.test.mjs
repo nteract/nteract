@@ -85,9 +85,10 @@ test("only a link to another of this deployment's Pages draws with the Page glyp
     // are ordinary links.
     [`/p/${here}#plan`, plain(`https://pages.example/p/${here}#plan`)],
     ["#plan", plain(`https://pages.example/p/${here}#plan`)],
-    // A Project link gets the Project glyph's hooks; its JSON route doesn't.
+    // A Project link gets the Project glyph's hooks; its JSON route and /s/ don't.
     [`/project/prj_${other}`, folder(`https://pages.example/project/prj_${other}`, `prj_${other}`)],
-    [`/s/sp_${other}`, folder(`https://pages.example/s/sp_${other}`, `sp_${other}`)],
+    [`/project/sp_${other}`, folder(`https://pages.example/project/sp_${other}`, `sp_${other}`)],
+    [`/s/sp_${other}`, plain(`https://pages.example/s/sp_${other}`)],
     [
       `/project/prj_${other}/meta.json`,
       plain(`https://pages.example/project/prj_${other}/meta.json`),

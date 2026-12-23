@@ -7,7 +7,7 @@ import {
   JSON_MEDIA_TYPE,
   CSV_MEDIA_TYPE,
   OUTPUT_ASSET_TYPES,
-} from "../shared/anywidget-view.ts";
+} from "../shared/output-view.ts";
 import { inspectOutputAsset } from "../shared/output-assets.ts";
 import { authenticate, HttpError, errorResponse } from "./auth.ts";
 import { BodyTooLargeError, readBoundedBytes } from "./http-safety.ts";

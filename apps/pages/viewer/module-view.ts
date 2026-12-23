@@ -33,7 +33,7 @@ import {
   OUTPUT_MAX_TOTAL_BYTES,
   OUTPUT_FRAME_URL,
   isExecutableView,
-} from "../shared/anywidget-view.ts";
+} from "../shared/output-view.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import { fetchOutputAsset } from "./output-assets.ts";

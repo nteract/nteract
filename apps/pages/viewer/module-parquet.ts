@@ -1,4 +1,4 @@
-// The table decoder a module view (anywidget-view.ts) loads when it first
+// The table decoder a module view (module-view.ts) loads when it first
 // calls parquet() or csv(), and only then. It decodes Parquet with Sift's
 // WASM from the URL a chart uses, so a Page that shows both loads Sift once;
 // a CSV reaches it as Arrow IPC and needs no Sift WASM.

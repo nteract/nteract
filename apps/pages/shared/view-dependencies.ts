@@ -1,5 +1,5 @@
 import { compileModuleView } from "./module-view.ts";
-import { isExecutableView } from "./anywidget-view.ts";
+import { isExecutableView } from "./output-view.ts";
 
 export type PagesSourceBinding = import("../types/pages.d.ts").PagesSourceBinding;
 export type ViewDependencyRef = {
