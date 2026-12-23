@@ -91,7 +91,7 @@ test("command keys read the selection; typing, modifiers and composition don't",
   for (const key of ["Enter", "Backspace", "Tab", "ArrowLeft"])
     assert.equal(mayRunCommand(event(key)), true, key);
   assert.equal(mayRunCommand(event("b", { metaKey: true })), true);
-  for (const key of ["a", " ", "\u{1f600}", "Shift", "Meta"])
+  for (const key of ["a", " ", "\u{1f600}", "Shift", "Meta", "Unidentified", "Process", "Dead"])
     assert.equal(mayRunCommand(event(key)), false, key);
   assert.equal(mayRunCommand(event("Enter", { isComposing: true })), false);
 });
