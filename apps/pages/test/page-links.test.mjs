@@ -162,7 +162,7 @@ const PROJECT_ROWS = [
   [`//page12.runtimed.run/project/${project}`, projectAt(project)],
   // Projects minted before the Project name keep their sp_ IDs on /project/.
   [`/project/${legacy}`, projectAt(legacy)],
-  // Legacy /s/ paths are no longer Project routes.
+  // /s/ paths are not Project routes.
   [`/s/${project}`, null],
   [`/s/${project}/My-Project`, null],
   [`/s/${legacy}`, null],

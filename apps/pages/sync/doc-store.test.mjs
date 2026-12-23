@@ -27,10 +27,20 @@ test("append writes constant metadata and cold reads descriptors in numeric orde
   assert.deepEqual(await bytes.list("sync/d/"), []);
 });
 
-test("unsupported manifest versions fail closed", async () => {
+test("unsupported manifest versions and legacy sync/<doc>/m keys fail closed without writing", async () => {
   const bytes = new MemoryByteStore();
   await bytes.saveMany([["sync/d/m2", cbor.encode({ seq: 1, heads: [] })]]);
   await assert.rejects(new DocStore(bytes).open("d"), /Unsupported manifest version/);
+
+  const legacy = new MemoryByteStore();
+  await legacy.saveMany([["sync/d/m", cbor.encode({ seq: 1, chunks: [], heads: [] })]]);
+  const savesBefore = legacy.stats.saves;
+  await assert.rejects(new DocStore(legacy).open("d"), /Legacy manifest sync\/d\/m is unsupported/);
+  await assert.rejects(
+    new DocStore(legacy).append("d", Uint8Array.of(1), []),
+    /Legacy manifest sync\/d\/m is unsupported/,
+  );
+  assert.equal(legacy.stats.saves, savesBefore);
 });
 
 test("compaction and removal sweep obsolete descriptors but preserve future orphans", async () => {

@@ -371,8 +371,8 @@ test("a Page's JSON routes are the Worker's, never a Page the app opens", () => 
       assert.equal(readPageRoute(path).kind, "missing", path);
 });
 test("a Project's JSON and preview routes are the Worker's, never a Project the app opens", () => {
-  // The gateway answers /project/<id>/meta.json and /card.json; /s/ is no
-  // longer a Project route and reads as missing too.
+  // The gateway answers /project/<id>/meta.json and /card.json; /s/ is not
+  // a Project route and reads as missing too.
   for (const projectId of [`prj_${id}`, `sp_${id}`])
     for (const file of ["meta.json", "card.json", "preview.json", "preview.png"])
       for (const path of [

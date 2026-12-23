@@ -172,7 +172,7 @@ test("a slugged Project link's shell falls back to the slug's words when no publ
   assert.equal(head.status, 200);
   assert.equal(head.headers["cache-control"], "no-store");
   assert.equal((await send(`/project/${project}/Plan`, { method: "POST" })).body, SHELL);
-  // Invalid or reserved slugs and removed /s/ paths fall through to the plain site shell.
+  // Invalid or reserved slugs and /s/ paths fall through to the plain site shell.
   for (const path of [
     `/project/${project}/view`,
     `/project/${project}/My.Project`,

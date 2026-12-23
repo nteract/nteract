@@ -122,21 +122,25 @@ export class DocStore {
   async open(id: string): Promise<DocManifest | null> {
     if (this.#manifests.has(id)) return this.#manifests.get(id) ?? null;
     const bytes = await this.#bytes.load(manifestKey(id));
-    const manifest = bytes ? normalize(cbor.decode(bytes) as Record<string, unknown>) : null;
-    if (manifest) {
-      // Every committed seq after the snapshot is an append. Read that exact
-      // range, not a prefix listing that could include an interrupted append.
-      manifest.chunks = await Promise.all(
-        Array.from({ length: manifest.seq - (manifest.snapshot?.seq ?? 0) }, async (_, i) => {
-          const seq = (manifest.snapshot?.seq ?? 0) + i + 1;
-          const chunkBytes = await this.#bytes.load(chunkKey(id, seq));
-          if (!chunkBytes) throw new Error(`Missing stored chunk descriptor ${id}/${seq}`);
-          const chunk = cbor.decode(chunkBytes) as ObjectDescriptor;
-          if (chunk.seq !== seq) throw new Error(`Invalid stored chunk descriptor ${id}/${seq}`);
-          return chunk;
-        }),
-      );
+    if (!bytes) {
+      if (await this.#bytes.load(`sync/${id}/m`))
+        throw new Error(`Legacy manifest sync/${id}/m is unsupported`);
+      if (!this.#manifests.has(id)) this.#manifests.set(id, null);
+      return null;
     }
+    const manifest = normalize(cbor.decode(bytes) as Record<string, unknown>);
+    // Every committed seq after the snapshot is an append. Read that exact
+    // range, not a prefix listing that could include an interrupted append.
+    manifest.chunks = await Promise.all(
+      Array.from({ length: manifest.seq - (manifest.snapshot?.seq ?? 0) }, async (_, i) => {
+        const seq = (manifest.snapshot?.seq ?? 0) + i + 1;
+        const chunkBytes = await this.#bytes.load(chunkKey(id, seq));
+        if (!chunkBytes) throw new Error(`Missing stored chunk descriptor ${id}/${seq}`);
+        const chunk = cbor.decode(chunkBytes) as ObjectDescriptor;
+        if (chunk.seq !== seq) throw new Error(`Invalid stored chunk descriptor ${id}/${seq}`);
+        return chunk;
+      }),
+    );
     if (!this.#manifests.has(id)) this.#manifests.set(id, manifest);
     return this.#manifests.get(id) ?? null;
   }
