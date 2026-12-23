@@ -4353,3 +4353,49 @@ test("All Pages omits group, sort and display controls while Get started is show
   assert.equal(app.host.querySelector(".library-options"), null, "controls vanish again");
   await app.unmount();
 });
+
+test("a local copy holds back Get started only when the list shows it", async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    asked.push(String(url));
+    return Response.json([{ id: "weekly" }]);
+  });
+  const synced = {
+    page_id: id(90),
+    title: "Trashed plan",
+    pending: false,
+    registered: true,
+    owned: true,
+  };
+  const revoked = { ...synced, title: "Their plan", pending: true, owned: false };
+  const draft = { ...synced, title: "Draft", pending: true, registered: false };
+  for (const [props, screen] of [
+    [homeProps, "Home"],
+    [libraryProps, "All Pages"],
+  ])
+    for (const [copy, shown] of [
+      [synced, false],
+      [revoked, false],
+      [draft, true],
+    ]) {
+      asked.length = 0;
+      const app = await mount(
+        createElement(
+          Library,
+          props({
+            tool: catalogTool([], []),
+            projects: [],
+            drafts: [copy],
+            onStarter: async () => {},
+          }),
+        ),
+      );
+      await settle();
+      const at = `${copy.title} on ${screen}`;
+      assert.equal(app.host.textContent.includes(copy.title), shown, at);
+      assert.equal(!!app.host.querySelector(".get-started"), !shown, at);
+      assert.equal(asked.includes("/api/starters"), !shown, at);
+      assert.equal(app.host.querySelector(".library-empty"), null, at);
+      await app.unmount();
+    }
+});

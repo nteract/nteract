@@ -773,7 +773,9 @@ export function Library({
     !homeRowsStale &&
     (rows.length > 0 || (!view.loading && !view.failed && !!projects?.length));
   // An account with nothing in the default unfiltered view sees Get started,
-  // with no list options (group, sort, display) above it.
+  // with no list options (group, sort, display) above it. `empty` counts the
+  // copies on this device that the list shows (deviceRows). A copy it hides,
+  // such as a synced one of a Page in Trash, leaves the view empty.
   const getStarted =
     empty &&
     !params.query &&
@@ -782,8 +784,7 @@ export function Library({
     !normalizedQuery &&
     !chosen.access &&
     !chosen.projectId &&
-    !view.canLoadMore &&
-    !drafts?.length
+    !view.canLoadMore
       ? onStarter
       : undefined;
   // A request for another view: the bar runs and the rows it replaces dim.
