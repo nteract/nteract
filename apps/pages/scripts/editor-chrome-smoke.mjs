@@ -91,13 +91,23 @@ async function caretAt(page, pick) {
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
 }
-/** Put the caret at the last text position of the last node. */
+/**
+ * Put the caret at the end of the last textblock, inside it: the last cell's
+ * for a table. A position between blocks reads back from the DOM as one inside
+ * a neighbour, so typing there would depend on whether a frame had passed.
+ */
 async function caretAtFinalEnd(page) {
   const root = content(page).first();
   await root.focus();
   await root.evaluate((element) => {
     const editor = element.closest(".wordgard-document").wg;
-    editor.dispatch({ selection: { anchor: editor.state.doc.length - 2 } });
+    let node = editor.state.doc,
+      end = node.length;
+    while (!node.isTextblock) {
+      node = node.content.at(-1);
+      end--;
+    }
+    editor.dispatch({ selection: { anchor: end } });
   });
 }
 const blockTypes = (page) =>
@@ -433,11 +443,14 @@ try {
   await expect(formatMenu).toHaveCount(0);
   await expect(style).toBeFocused();
   // Closing the picker without choosing a file keeps keyboard focus on Insert.
+  // Playwright intercepts the picker only after its listener reaches the
+  // renderer, and a key press can get there first. Listening before the menu
+  // opens puts awaited page round trips between the two.
   const insert = a.locator("#page-formatting").getByRole("button", { name: "Insert", exact: true });
+  const chooser = a.waitForEvent("filechooser");
   await insert.focus();
   await a.keyboard.press("Enter");
   await expect(a.getByRole("menuitem", { name: "Insert image or dataset" })).toBeFocused();
-  const chooser = a.waitForEvent("filechooser");
   await a.keyboard.press("Enter");
   await (await chooser).setFiles([]);
   await expect(insert).toBeFocused();

@@ -85,14 +85,14 @@ export function ToolbarMenu({
     };
   }, [open]);
   const visible = open && position !== null;
-  useEffect(() => {
+  // Focus moves in the commit that shows the menu. A frame later, a key
+  // pressed in between would reach the editor, and the menu would then take
+  // focus back from wherever the person had moved it.
+  useLayoutEffect(() => {
     if (!visible) return;
-    const frame = requestAnimationFrame(() => {
-      const target = (menu.current?.querySelector('[aria-checked="true"]:not(:disabled)') ??
-        menu.current?.querySelector("button:not(:disabled)")) as HTMLElement | null | undefined;
-      target?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
+    const target = (menu.current?.querySelector('[aria-checked="true"]:not(:disabled)') ??
+      menu.current?.querySelector("button:not(:disabled)")) as HTMLElement | null | undefined;
+    target?.focus();
   }, [visible]);
 
   function keys(event: import("react").KeyboardEvent<HTMLDivElement>) {

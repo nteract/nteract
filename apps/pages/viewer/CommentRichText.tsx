@@ -42,6 +42,7 @@ import {
   PagesImage,
   pastedCommentHTML,
 } from "./wordgard-model.ts";
+import { keySelection } from "./wordgard-key-selection.ts";
 import { taskLists } from "./wordgard-task-lists.ts";
 import { markdownShortcuts } from "./wordgard-shortcuts.ts";
 import { pasteWholeTables, tablePresentation, tableKeys } from "./wordgard-tables.ts";
@@ -150,6 +151,7 @@ function nativeConfig({
     wordgardListStarts,
     wordgardListJoins,
     codeHighlighting,
+    keySelection,
     KeyBinding.of({ key: "Shift-Enter", run: insertPlainLineBreak }),
     // The same shape as Page blocks: a link to another Page gets its glyph
     // and the hover card's hooks; the open Page's own links don't.

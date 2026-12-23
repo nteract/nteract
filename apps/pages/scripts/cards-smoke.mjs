@@ -560,9 +560,10 @@ try {
   await localCatalog(alice, "delete", draftKey);
   complete("A revoked shared Page's pending copy never lists; a device draft still does");
 
-  // Her library lists nothing now: the listing's own check drops the row.
+  // Her library lists nothing now: the listing's own check drops the row, and
+  // an account with no Pages and no Projects sees Get started.
   await alice.reload();
-  await expect(alice.locator(".library-empty")).toBeVisible({ timeout: 30000 });
+  await expect(alice.locator(".get-started")).toBeVisible({ timeout: 30000 });
   await expect(card(alice, "Launch plan")).toHaveCount(0);
   complete("After removal, page_cards answers null on the next call and the card is gone");
 } catch (error) {

@@ -128,7 +128,8 @@ async function create(source, title) {
   report.fixtures.push(result.page_id);
   for (const page of [a, b]) {
     await page.goto(origin + "/p/" + result.page_id);
-    await expect(content(page).first()).toBeVisible();
+    // The first open in each browser loads the editor cold.
+    await expect(content(page).first()).toBeVisible({ timeout: 20000 });
     await saved(page);
   }
   return result;
