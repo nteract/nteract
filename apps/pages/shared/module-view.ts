@@ -9,6 +9,7 @@ import {
 import { bindingOf } from "./sources.ts";
 import { standardImports } from "./widget-imports.ts";
 import { CSS_MEDIA_TYPE, ESM_MEDIA_TYPE, JSON_MEDIA_TYPE } from "./output-view.ts";
+import { validatePersistence } from "./view-state.ts";
 import { MAX_VIEW_DATA, validDataName } from "./views.ts";
 
 export type PagesSourceBinding = import("../types/pages.d.ts").PagesSourceBinding;
@@ -32,6 +33,7 @@ export const MODULE_FIELDS = Object.freeze([
   "module",
   "data",
   "state",
+  "persistence",
   "imports",
   "stylesheet",
   "models",
@@ -123,13 +125,16 @@ export function compileModuleView(spec: unknown): ModuleCheck {
 
   try {
     check(isObject(spec), "A view needs a module.");
-    const { imports = {}, models, ...root } = spec;
+    const { imports = {}, models, persistence, ...root } = spec;
     const only = (value: Record<string, unknown>, where: string) => {
       const extra = Object.keys(value).find((key) => !MODEL_FIELDS.includes(key));
       check(extra === undefined, `${where} does not take ${String(extra).slice(0, 64)}.`);
     };
     only(root, "A view");
     const { module: _entry, ...definition } = model(root);
+    if (persistence !== undefined) {
+      validatePersistence(persistence, isObject(root.state) ? root.state : undefined, "");
+    }
     check(
       isObject(imports) && Object.keys(imports).length <= MAX_IMPORTS,
       `imports must map at most ${MAX_IMPORTS} names to JavaScript sources.`,

@@ -22,6 +22,7 @@ export type ViewRecordDoc = {
   media_type?: unknown;
   data?: unknown;
   spec?: unknown;
+  state_since?: unknown;
   producer?: unknown;
 };
 export type ViewRecord = {
@@ -32,6 +33,7 @@ export type ViewRecord = {
   catalog_revision?: string;
   data?: Record<string, PagesSourceBinding>;
   spec: Record<string, unknown>;
+  state_since?: Record<string, number>;
   producer: { kind: string; at: string; by: Record<string, unknown> };
 };
 
@@ -135,6 +137,12 @@ export function readView(
     !isMap(producer.by)
   )
     fail("invalid_view", "Malformed view record");
+  const rawSince = doc.state_since;
+  const state_since =
+    isMap(rawSince) &&
+    Object.values(rawSince).every((v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 1)
+      ? (Object.fromEntries(Object.entries(rawSince)) as Record<string, number>)
+      : undefined;
   return {
     view_id: viewId,
     title,
@@ -143,6 +151,7 @@ export function readView(
     ...(doc.catalog_revision ? { catalog_revision: doc.catalog_revision } : {}),
     ...(isExecutableView(doc.media_type) ? {} : { data }),
     spec,
+    ...(state_since && Object.keys(state_since).length ? { state_since } : {}),
     producer: {
       kind: producer.kind,
       at: producer.at,
