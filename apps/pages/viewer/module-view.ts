@@ -905,17 +905,14 @@ export function mount(
                                 libraryIntegrity: readyIntegrity,
                               }),
                           };
-                          const pushRemoteState = (
-                            nextDoc: ViewStateDocShape | undefined,
-                            forceAll = false,
-                          ) => {
+                          const pushRemoteState = (nextDoc: ViewStateDocShape | undefined) => {
                             const next = effectiveViewModelState(nextDoc, viewMeta);
                             currentDirtyKeys = next.dirtyKeys;
                             updateResetButton();
                             const patch: Record<string, unknown> = {};
                             let count = 0;
                             for (const [k, v] of Object.entries(next.persisted)) {
-                              if (!forceAll && stateBridge?.hasLocalKey(k)) continue;
+                              if (stateBridge?.hasLocalKey(k)) continue;
                               patch[k] = v;
                               count++;
                             }
@@ -937,7 +934,7 @@ export function mount(
                                 }
                                 return "ok";
                               },
-                              onRefused: () => pushRemoteState(latestStateDoc, true),
+                              onSettled: () => pushRemoteState(latestStateDoc),
                             });
                             onPageHide = () => stateBridge?.flush();
                             doc.defaultView?.addEventListener("pagehide", onPageHide);

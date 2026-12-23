@@ -55,8 +55,8 @@ test("stateBridgeTransition coalesces drags, backs off on 429, and suspends afte
   assert.equal(s.status, "in_flight");
   assert.deepEqual(r.effects, [{ type: "send", patch: { threshold: 0.8 } }]);
 
-  // Rate-limited transitions to throttled and retries after timer.
-  r = stateBridgeTransition(s, { type: "rate_limited" });
+  // Retryable failure (429 / 5xx / network) transitions to throttled and retries after timer.
+  r = stateBridgeTransition(s, { type: "retryable" });
   s = r.state;
   assert.equal(s.status, "throttled");
   assert.deepEqual(r.effects, [{ type: "schedule_retry" }]);
@@ -65,7 +65,7 @@ test("stateBridgeTransition coalesces drags, backs off on 429, and suspends afte
   s = r.state;
   assert.equal(s.status, "in_flight");
 
-  // Two more refusals (total 3 consecutive) suspend the bridge.
+  // Two more refusals (total 3 consecutive) suspend the bridge and schedule cooldown recovery.
   s = stateBridgeTransition(s, { type: "refused" }).state;
   assert.equal(s.status, "idle");
   s = stateBridgeTransition(s, { type: "patch", patch: { threshold: 0.9 } }).state;
@@ -73,6 +73,7 @@ test("stateBridgeTransition coalesces drags, backs off on 429, and suspends afte
   r = stateBridgeTransition(s, { type: "refused" });
   s = r.state;
   assert.equal(s.status, "suspended");
+  assert.deepEqual(r.effects, [{ type: "schedule_cooldown" }]);
 
   // Suspended ignores further patches until resume().
   assert.equal(
@@ -80,6 +81,65 @@ test("stateBridgeTransition coalesces drags, backs off on 429, and suspends afte
     "suspended",
   );
   assert.equal(stateBridgeTransition(s, { type: "resume" }).state.status, "idle");
+});
+
+test("bridge preserves pending newer edit on refusal, settles skipped remote updates, and recovers after cooldown", async () => {
+  const scheduler = new TestScheduler((a, b) => assert.deepEqual(a, b));
+  let resolveFirst;
+  let call = 0;
+  let settled = 0;
+  const localChecks = [];
+  const bridge = createViewStateBridge({
+    persistence: PERSISTENCE,
+    canWrite: true,
+    debounceMs: 10,
+    retryMs: 20,
+    cooldownMs: 50,
+    scheduler,
+    send: async () => {
+      call++;
+      if (call === 1) return new Promise((resolve) => (resolveFirst = resolve));
+      if (call === 2) return "ok";
+      return "retryable";
+    },
+    onSettled: () => {
+      settled++;
+      localChecks.push(bridge.hasLocalKey("threshold"));
+    },
+  });
+
+  const microtasks = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+
+  // Patch A starts in flight; newer Patch B arrives while A is in flight.
+  bridge.propose({ threshold: 0.6 });
+  scheduler.flush();
+  assert.equal(bridge.status, "in_flight");
+  bridge.propose({ threshold: 0.8 });
+  assert.equal(bridge.hasLocalKey("threshold"), true);
+
+  // Patch A is refused while Patch B is pending: onSettled sees hasLocalKey === true so B is NOT clobbered.
+  resolveFirst("refused");
+  await microtasks();
+  assert.equal(settled, 1);
+  assert.equal(localChecks[0], true);
+
+  // Patch B flushes and acks: onSettled now sees hasLocalKey === false so any skipped remote update converges.
+  scheduler.flush();
+  await microtasks();
+  assert.equal(settled, 2);
+  assert.equal(localChecks[1], false);
+
+  // Three consecutive retryable (429/5xx/network) failures suspend, call onSettled to revert, and recover after cooldown.
+  bridge.propose({ threshold: 0.9 });
+  for (let i = 0; i < 6; i++) {
+    scheduler.flush();
+    await microtasks();
+  }
+  assert.equal(bridge.status, "idle", "bridge auto-recovers after cooldown");
+  assert.ok(settled >= 3, "onSettled fired on suspension so dropped patch reverts");
+  bridge.close();
 });
 
 test("createViewStateBridge debounces with RxJS virtual time and skips writes when read-only", async () => {

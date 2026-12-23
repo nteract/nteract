@@ -32,7 +32,7 @@ export type BridgeEvent =
   | { type: "debounce_fired" }
   | { type: "flush_now" }
   | { type: "ack" }
-  | { type: "rate_limited" }
+  | { type: "retryable" }
   | { type: "refused" }
   | { type: "retry_timer" }
   | { type: "resume" }
@@ -42,7 +42,8 @@ export type BridgeEffect =
   | { type: "schedule_debounce" }
   | { type: "cancel_timers" }
   | { type: "send"; patch: Record<string, unknown>; keepalive?: boolean }
-  | { type: "schedule_retry" };
+  | { type: "schedule_retry" }
+  | { type: "schedule_cooldown" };
 
 export const INITIAL_BRIDGE_STATE: BridgeState = Object.freeze({
   status: "idle",
@@ -123,13 +124,13 @@ export function stateBridgeTransition(
         effects: [],
       };
     }
-    case "rate_limited": {
+    case "retryable": {
       if (state.status !== "in_flight") return { state, effects: [] };
       const failures = state.failures + 1;
       if (failures >= MAX_CONSECUTIVE_REFUSALS) {
         return {
           state: { status: "suspended", pending: null, inFlight: null, failures },
-          effects: [{ type: "cancel_timers" }],
+          effects: [{ type: "schedule_cooldown" }],
         };
       }
       const pending = state.inFlight
@@ -146,7 +147,7 @@ export function stateBridgeTransition(
       if (failures >= MAX_CONSECUTIVE_REFUSALS) {
         return {
           state: { status: "suspended", pending: null, inFlight: null, failures },
-          effects: [{ type: "cancel_timers" }],
+          effects: [{ type: "schedule_cooldown" }],
         };
       }
       if (state.pending) {
@@ -201,20 +202,23 @@ export function writablePersistedKeys(persistence: PersistenceMap): string[] {
     .map(([key]) => key);
 }
 
-export type SavePatchResult = "ok" | "rate_limited" | "refused";
+export type SavePatchResult = "ok" | "retryable" | "refused";
 
 export interface ViewStateBridgeOptions {
   persistence: PersistenceMap;
   canWrite: boolean;
   debounceMs?: number;
   retryMs?: number;
+  cooldownMs?: number;
   scheduler?: SchedulerLike;
   send: (
     patch: Record<string, unknown>,
     options?: { keepalive?: boolean },
   ) => Promise<SavePatchResult>;
   onStatus?: (status: BridgeStatus) => void;
-  onRefused?: () => void;
+  /** Called whenever a write settles (`ack`, `refused`, or `suspended`) so the
+   * caller can reconcile any skipped remote updates or revert dropped edits. */
+  onSettled?: () => void;
 }
 
 /** Edge controller driving `stateBridgeTransition` with RxJS timers. */
@@ -224,10 +228,11 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
     canWrite,
     debounceMs = 80,
     retryMs = 1000,
+    cooldownMs = 5000,
     scheduler = asyncScheduler,
     send,
     onStatus,
-    onRefused,
+    onSettled,
   } = options;
   let state: BridgeState = INITIAL_BRIDGE_STATE;
   let timerSub: Subscription | null = null;
@@ -254,6 +259,9 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
       } else if (effect.type === "schedule_retry") {
         cancelTimers();
         timerSub = timer(retryMs, scheduler).subscribe(() => dispatch({ type: "retry_timer" }));
+      } else if (effect.type === "schedule_cooldown") {
+        cancelTimers();
+        timerSub = timer(cooldownMs, scheduler).subscribe(() => dispatch({ type: "resume" }));
       } else if (effect.type === "send") {
         const mySeq = ++seq;
         void send(effect.patch, { keepalive: effect.keepalive })
@@ -261,15 +269,21 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
             (result): BridgeEvent =>
               result === "ok"
                 ? { type: "ack" }
-                : result === "rate_limited"
-                  ? { type: "rate_limited" }
+                : result === "retryable"
+                  ? { type: "retryable" }
                   : { type: "refused" },
-            (): BridgeEvent => ({ type: "refused" }),
+            (): BridgeEvent => ({ type: "retryable" }),
           )
           .then((outcome) => {
             if (mySeq === seq && state.status !== "closed") {
               dispatch(outcome);
-              if (outcome.type === "refused") onRefused?.();
+              if (
+                outcome.type === "ack" ||
+                outcome.type === "refused" ||
+                state.status === "suspended"
+              ) {
+                onSettled?.();
+              }
             }
           });
       }

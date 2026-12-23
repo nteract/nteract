@@ -1015,7 +1015,9 @@ export class PageSession {
       return "ok";
     } catch (error) {
       const status = (error as { status?: number } | null)?.status;
-      if (status === 429) return "rate_limited";
+      // Network errors (no HTTP status), 429, and 5xx are transient/retryable;
+      // 4xx validation/permission errors are permanent refusals.
+      if (status === undefined || status === 429 || status >= 500) return "retryable";
       return "refused";
     }
   }
