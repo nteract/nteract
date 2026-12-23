@@ -30,11 +30,19 @@ export type LexedModuleImports =
  * import whose argument isn't a string literal names nothing and is left out.
  */
 export function lexModuleImports(text: unknown): LexedModuleImports {
+  const source = String(text);
   let found;
   try {
-    [found] = parse(transpileJsx(String(text)));
-  } catch (error) {
-    return { unparsed: String(error instanceof Error ? error.message : error) };
+    [found] = parse(source);
+  } catch (plainError) {
+    if (!source.includes("<")) {
+      return { unparsed: String(plainError instanceof Error ? plainError.message : plainError) };
+    }
+    try {
+      [found] = parse(transpileJsx(source));
+    } catch (jsxError) {
+      return { unparsed: String(jsxError instanceof Error ? jsxError.message : jsxError) };
+    }
   }
 
   const imports: LexedImport[] = [];

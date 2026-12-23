@@ -291,6 +291,12 @@ test("a JSX module parses cleanly and still checks its imports", async (t) => {
   assert.equal(refused.status, 400, JSON.stringify(refused.body));
   assert.equal(refused.body.code, "invalid_view");
   assert.match(JSON.stringify(refused.body), /nonexistent-pkg/);
+
+  // Newer JS syntax with `<` parses via es-module-lexer without hitting Sucrase.
+  h.code.set(ENTRY, 'import defer * as d3 from "d3"; export const ok = (a, b) => a < b;');
+  const deferred = await h.edit([moduleView({ view_id: "chart3" })]);
+  assert.equal(deferred.status, 200, JSON.stringify(deferred.body));
+  assert.equal(deferred.body.warnings, undefined);
 });
 
 test("a module whose bytes can't be read is written with a warning that it wasn't checked", async (t) => {

@@ -30,4 +30,11 @@ test("transpileJsxBytes skips decode without '<' and enforces the 5 MiB cap", ()
   assert.throws(() => transpileJsx("a".repeat(5 * 1024 * 1024 + 1)), /at most 5 MiB/);
   assert.throws(() => transpileJsx("<" + "a".repeat(5 * 1024 * 1024)), /at most 5 MiB/);
   assert.throws(() => transpileJsxBytes(new Uint8Array(5 * 1024 * 1024 + 1)), /at most 5 MiB/);
+
+  // Newer JS syntax that Sucrase cannot parse falls back to original bytes so
+  // the browser's native ESM parser decides.
+  const deferBytes = enc.encode(
+    'import defer * as lib from "d3"; export const ok = (a, b) => a < b;',
+  );
+  assert.equal(transpileJsxBytes(deferBytes), deferBytes);
 });

@@ -590,7 +590,11 @@ export async function load(url, context, nextLoad) {
       typeof loaded.source === "string"
         ? loaded.source
         : Buffer.from(loaded.source).toString("utf8");
-    return { ...loaded, format: "module", source: __pagesJsx.transpileJsx(text) };
+    try {
+      return { ...loaded, format: "module", source: __pagesJsx.transpileJsx(text) };
+    } catch {
+      return { ...loaded, format: "module" };
+    }
   }
   return nextLoad(url, context);
 }
@@ -1872,15 +1876,10 @@ async function main() {
   if (!opts.anywidget && typeof exported.render === "function") {
     widget = { render: exported.render };
   } else if (typeof exported.default === "function") {
-    try {
-      widget = await withTimeout(exported.default(), opts.timeout, "Default factory");
-    } catch (error) {
-      if (exported.default.length >= 1) {
-        widget = { render: exported.default };
-      } else {
-        throw error;
-      }
-    }
+    widget =
+      exported.default.length >= 1
+        ? { render: exported.default }
+        : await withTimeout(exported.default(), opts.timeout, "Default factory");
   } else {
     widget = exported.default;
   }

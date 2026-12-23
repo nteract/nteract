@@ -20,13 +20,20 @@ export function transpileJsx(code: string): string {
   }).code;
 }
 
-/** Decode a UTF-8 module asset and transpile any JSX to plain ESM bytes. */
+/** Decode a UTF-8 module asset and transpile any JSX to plain ESM bytes.
+ * If Sucrase rejects valid newer JS syntax that happens to contain `<`,
+ * fall back to the original bytes so the browser's own module parser decides. */
 export function transpileJsxBytes(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
   if (bytes.byteLength > MAX_MODULE_BYTES) {
     throw Error("A module is at most 5 MiB.");
   }
   if (!bytes.includes(0x3c)) return bytes;
   const source = new TextDecoder().decode(bytes);
-  const compiled = transpileJsx(source);
-  return compiled === source ? bytes : new TextEncoder().encode(compiled);
+  try {
+    const compiled = transpileJsx(source);
+    return compiled === source ? bytes : new TextEncoder().encode(compiled);
+  } catch (error) {
+    console.warn("JSX transform skipped; loading module as plain JavaScript:", error);
+    return bytes;
+  }
 }
