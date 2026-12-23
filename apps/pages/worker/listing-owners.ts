@@ -27,30 +27,38 @@ const encoder = new TextEncoder();
 
 // A principal's shape (access.ts validateAccessPrincipal).
 const PRINCIPAL_SHAPED = /^[^\s:]+:\S+$/u;
-// An address, or characters that can disguise one or reorder the text.
-const UNSAFE_NAME = /[@＠\p{Cc}\p{Cf}]/u;
-// One ASCII token that is not a capitalized word: a login, a handle or the
-// local part of an address, which with a known domain is the address.
-const HANDLE = /^[a-z0-9._-]+$/i;
-const CAPITALIZED_WORD = /^[A-Z][A-Za-z]*$/;
+// An address, plain or percent-encoded, or characters that can reorder or
+// hide text. The joiners U+200C and U+200D spell words in several scripts.
+const UNSAFE_NAME = /@|%40|\p{Cc}|(?![\u200C\u200D])\p{Cf}/iu;
+// What marks a lone token as a login, a handle or the local part of an
+// address, which with a known domain is the address: a digit or local-part
+// punctuation, or a start that is not a letter or is a lowercase one.
+const HANDLE = /[\p{N}._+~!#$%&*/=?^{|}]|^\P{L}|^\p{Ll}/u;
+// Initials are the one dotted token that is a name.
+const INITIALS = /^(?:\p{Lu}\.)+$/u;
 
 /**
  * The owner's display name as a shared row shows it, or null. A host record
  * stores the account's display name at creation. That is the principal when
  * the identity provider sent no name, and can be a login or an address's
  * local part when the provider had nothing better. Those are withheld, with
- * anything shaped like a principal or holding an at sign, a control or a
- * format character. The whole name is judged before it is cut to length.
+ * any name that holds a principal, an at sign, a control or a hidden
+ * character. The name is judged whole and in its compatibility form (NFKC),
+ * which folds the at sign's variants; it is shown as stored, cut to length.
  */
 export function listedOwnerName(name: unknown, principal: string): string | null {
   if (typeof name !== "string") return null;
   const full = name.trim();
+  const judged = full.normalize("NFKC");
+  const tokens = judged.split(/\s+/u);
   if (
     !full ||
     full === principal ||
-    PRINCIPAL_SHAPED.test(full) ||
+    judged === principal ||
     UNSAFE_NAME.test(full) ||
-    (HANDLE.test(full) && !CAPITALIZED_WORD.test(full))
+    UNSAFE_NAME.test(judged) ||
+    tokens.some((token) => PRINCIPAL_SHAPED.test(token)) ||
+    (tokens.length === 1 && HANDLE.test(judged) && !INITIALS.test(judged))
   )
     return null;
   return Array.from(full).slice(0, OWNER_NAME_MAX).join("");
@@ -115,9 +123,11 @@ export async function ownerKey(env: CatalogHostEnv, caller: string, owner: strin
 
 /**
  * A listing runs in its Catalog's serial queue, so a picture read gets a
- * short deadline. A read that misses it stops further reads in this isolate
- * for `cooldown`, so a stalled store costs one listing the deadline and the
- * next ones nothing.
+ * short deadline. A read that fails or misses it stops further reads in this
+ * isolate for `cooldown`: a stalled store costs each listing already waiting
+ * the deadline, and later ones nothing. A late read that then succeeds ends
+ * the cooldown it started, so a cold isolate's slow first read, which sets
+ * the store's schema up, does not hide pictures the store can serve.
  */
 export const ownerPictureBounds = { timeout: 400, cooldown: 60_000 };
 let picturesCoolUntil = 0;
@@ -132,16 +142,20 @@ async function ownerPictures(env: CatalogHostEnv, principals: string[]) {
   const none = new Map<string, string>();
   const kilo = (env as { PAGES_KILO_APP_URL?: string }).PAGES_KILO_APP_URL;
   if (!env.DB || (!env.PAGES_AUTHSU_URL && !kilo) || Date.now() < picturesCoolUntil) return none;
+  const read = env.PAGES_AUTHSU_URL
+    ? authsuProfilePictures(env, principals)
+    : lookupProfilePictures(env.DB, principals);
   try {
-    return await withTimeout(
-      env.PAGES_AUTHSU_URL
-        ? authsuProfilePictures(env, principals)
-        : lookupProfilePictures(env.DB, principals),
-      ownerPictureBounds.timeout,
-      "Owner picture read timed out",
-    );
+    return await withTimeout(read, ownerPictureBounds.timeout, "Owner picture read timed out");
   } catch (error) {
-    picturesCoolUntil = Date.now() + ownerPictureBounds.cooldown;
+    const until = Date.now() + ownerPictureBounds.cooldown;
+    picturesCoolUntil = until;
+    read.then(
+      () => {
+        if (picturesCoolUntil === until) picturesCoolUntil = 0;
+      },
+      () => {},
+    );
     logFailure(error, "listing-owners");
     return none;
   }

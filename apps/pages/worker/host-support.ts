@@ -426,7 +426,9 @@ export const formatsReported = (
  * true` marks a record whose documents this build does not open
  * (formatRefusal): its body is served to no one, so search shows none of
  * its text (search-catalog.ts) and the comment inbox none of its rows
- * (comment-inbox-read.ts). Listings ignore it. */
+ * (comment-inbox-read.ts). Listings ignore it. `role_partial: true` marks a
+ * role decided without all of the caller's inherited policy
+ * (inheritedPartial): a floor, which a listing does not show. */
 export function catalogAnswer(
   metadata: import("./access.ts").AccessMetadata & import("./catalog-index.ts").PageHostMetadata,
   identity: Parameters<typeof pageAccess>[1],
@@ -436,12 +438,14 @@ export function catalogAnswer(
     observed,
     contentUpdatedAt,
     formats = false,
+    rolePartial = false,
   }: {
     title: unknown;
     listing?: import("./project-access.ts").ListingProject;
     observed?: { at?: string; keep?: boolean };
     contentUpdatedAt?: string | null;
     formats?: boolean;
+    rolePartial?: boolean;
   },
 ) {
   const access = pageAccess(metadata, identity);
@@ -456,6 +460,7 @@ export function catalogAnswer(
     // (listing-owners.ts).
     ...(typeof metadata.ownerName === "string" && { owner_name: metadata.ownerName }),
     role: access.role,
+    ...(rolePartial && { role_partial: true }),
     source: audience ? "domain_opened" : "member",
     ...(audience && { domain: audience }),
     revision: metadata.acl?.revision ?? 0,

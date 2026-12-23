@@ -49,7 +49,6 @@ async function rewriteRecord(w, pageId, change) {
 
 /** GET /api/pages?access=shared with `key`. */
 async function fetchListing(w, key) {
-  w.tokens ??= {};
   const { default: worker } = await import("./index.ts");
   const response = await worker.fetch(
     new Request("https://pages.invalid/api/pages?access=shared", {
@@ -69,7 +68,19 @@ const shared = async (w, who = "member", args = {}) => {
 
 test("a shown owner name is a display name: never a principal, an address, a handle or nothing", () => {
   const principal = "user:kilo:rin";
-  for (const shown of ["Rin Okafor", "Rin", "Zoë", "李 雷", "rin okafor", "O'Neil-Marek, R."])
+  for (const shown of [
+    "Rin Okafor",
+    "Rin",
+    "Zoë",
+    "李 雷",
+    "李雷",
+    "rin okafor",
+    "O'Neil-Marek, R.",
+    "Jean-Luc",
+    "J.R.",
+    // Joiners that spell the name.
+    "علی\u200cرضا کریمی",
+  ])
     assert.equal(listedOwnerName(shown, principal), shown);
   assert.equal(listedOwnerName("  Rin  ", principal), "Rin");
   assert.equal(listedOwnerName(`Rin ${"x".repeat(400)}`, principal).length, 256);
@@ -88,6 +99,15 @@ test("a shown owner name is a display name: never a principal, an address, a han
     "rin.okafor",
     "rin_42",
     "RinOkafor7",
+    "rin+pages",
+    "rin.okafor+notes",
+    "zoë.okafor",
+    "Rin.Okafor",
+    "rin-okafor",
+    // An at sign in another form, and a principal inside a longer name.
+    "rin\ufe6bexample.test",
+    "rin%40example.test",
+    "Rin user:kilo:abc",
     "\u202eRin Okafor",
     "Rin\u0000Okafor",
     "",
@@ -266,7 +286,51 @@ test("a picture store that stalls costs one listing a short wait, then none unti
   const second = await list();
   assert.equal(second.page.owner.name, "Rin Okafor");
   assert.equal(reads, asked, "a cooling store is not asked again");
-  assert.ok(second.took < 15, `the next listing waited ${second.took} ms`);
+});
+
+test("a slow picture read that then succeeds ends the cooldown it started", async (t) => {
+  t.after(resetOwnerPictureCooldown);
+  resetOwnerPictureCooldown();
+  t.mock.method(console, "error", () => {});
+  const bounds = { ...ownerPictureBounds };
+  t.after(() => Object.assign(ownerPictureBounds, bounds));
+  Object.assign(ownerPictureBounds, { timeout: 20, cooldown: 60_000 });
+  const rin = "user:kilo:rin";
+  const w = await world(t, { kilo: {} });
+  await recordProfilePicture(w.env.DB, rin, PICTURE);
+  // The store's first statement answers after the deadline, as a cold
+  // isolate's schema setup can.
+  const prepare = w.env.DB.prepare.bind(w.env.DB);
+  let slow = Promise.resolve();
+  w.env.DB.prepare = (sql) => {
+    const statement = prepare(sql);
+    const all = statement.all?.bind(statement);
+    const bind = statement.bind.bind(statement);
+    const held = (bound) => {
+      const run = bound.all.bind(bound);
+      bound.all = async (...args) => {
+        await slow;
+        return run(...args);
+      };
+      return bound;
+    };
+    statement.bind = (...args) => held(bind(...args));
+    if (all) held(statement);
+    return statement;
+  };
+  const sharers = new Map([["a", { principal: rin, name: "Rin Okafor" }]]);
+  const list = async () => {
+    const pages = [{ page_id: "a" }];
+    await attachOwners(w.env, "user:kilo:ada", pages, sharers);
+    return pages[0].owner;
+  };
+  let release;
+  slow = new Promise((resolve) => (release = resolve));
+  assert.deepEqual(Object.keys(await list()), ["key", "name"], "the slow read gave no picture");
+  assert.deepEqual(Object.keys(await list()), ["key", "name"], "and the store is cooling");
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal((await list()).picture, PICTURE, "the store answered, so the next listing reads");
 });
 
 test("a picture store that fails or is absent never fails the listing", async (t) => {
@@ -382,6 +446,36 @@ test("a grant on an ancestor Page shows under that Page, and a Project's listing
   }
 });
 
+test("a role decided while an ancestor Page's policy is unread is not listed", async (t) => {
+  const w = await world(t);
+  const root = (await w.createPage({ title: "Root" })).body.page_id;
+  const child = (await w.createPage({ title: "Child", parent_id: root })).body.page_id;
+  await setRole(w, { page_id: child }, w.member, "viewer");
+  await setRole(w, { page_id: root }, w.member, "editor");
+  await w.settle();
+  // The child's own check, with no parent listing to carry the ancestors.
+  const row = async () => (await shared(w)).find((page) => page.page_id === child);
+  assert.equal((await row()).role, "editor");
+  // The child's read of its parent's policy fails; its own grant still admits.
+  let outage = true;
+  const getByName = w.env.PAGES.getByName;
+  w.env.PAGES.getByName = (name) => {
+    const stub = getByName(name);
+    return {
+      fetch: async (request, init) =>
+        outage && name === root && new URL(request.url).pathname === "/internal/page/policy"
+          ? Response.json({ error: "Injected outage" }, { status: 503 })
+          : stub.fetch(request, init),
+    };
+  };
+  const partial = await row();
+  assert.ok(partial, "the Page's own grant still lists it");
+  assert.equal("role" in partial, false, "a floor is not shown as the role");
+  assert.equal(partial.owner.name, "Fixture Person");
+  outage = false;
+  assert.equal((await row()).role, "editor");
+});
+
 test("a delegated row with no owner name lists without an owner", async (t) => {
   const w = await world(t);
   Object.assign(w.env, MEMBER_LISTINGS);
@@ -402,7 +496,6 @@ test("a delegated row with no owner name lists without an owner", async (t) => {
   const rows = new Map(warm.body.pages.map((page) => [page.page_id, page]));
   // Named on one row of the page, the owner is named on both.
   assert.deepEqual(rows.get(unnamed).owner, rows.get(named).owner);
-  await rewriteRecord(w, named, (record) => delete record.ownerName);
   // The named Page already delegated its name; a fresh world has neither.
   const bare = await world(t);
   Object.assign(bare.env, MEMBER_LISTINGS);

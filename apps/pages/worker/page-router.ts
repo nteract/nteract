@@ -277,6 +277,7 @@ export interface PageRouterHost {
   cacheTitle(identity?: Partial<CompactIdentity> | null): void;
   projectAccessForCaller(identity?: object | null): ProjectAccessSnapshot | null;
   parentAccessForCaller(identity?: object | null): readonly ParentAccessSnapshot[];
+  inheritedPartial(identity?: object | null): boolean;
   refreshProjectAccessFor(identity: object, metadata: PageHostRecord): Promise<void>;
   pageTitle(): unknown;
   catalogContentTime(): string | null;
@@ -965,6 +966,7 @@ export async function run(
             },
             contentUpdatedAt: host.catalogContentTime(),
             formats: formatsReported(host.env),
+            rolePartial: host.inheritedPartial(identity),
           },
         ),
       );

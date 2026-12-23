@@ -310,6 +310,7 @@ export type VerifiedSharedPage = {
   documents_unopened?: boolean;
   owner?: string;
   owner_name?: unknown;
+  role_partial?: unknown;
   title?: unknown;
   state?: string;
   role?: string;

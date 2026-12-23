@@ -1201,6 +1201,14 @@ export function projectUnavailable(host: PageHibernationHost, identity?: object 
   ).canRead;
 }
 
+/** Whether this request could not read all of the inherited policy `identity`
+ * is decided against. The caller's role is then a floor: a grant the unread
+ * Project or ancestor Page holds may exceed it. */
+export function inheritedPartial(host: PageHibernationHost, identity?: object | null): boolean {
+  const resolved = identity && resolvedProjectAccess(host).get(identity);
+  return Boolean(resolved && (resolved.unavailable || resolved.parentsUnavailable));
+}
+
 /** The record the policy enforces for `identity`: the host record with the
  * Project and ancestor snapshots that caller is decided against. */
 export function enforcedMetadata(

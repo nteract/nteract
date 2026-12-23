@@ -268,7 +268,10 @@ export async function listPages(
         sharedChildren = children;
         // A delegated child has no grants of its own, so the caller holds on
         // it exactly what the parent's check just reported.
-        memberRows = delegated && { ...delegated, role: shared.page.role };
+        memberRows = delegated && {
+          ...delegated,
+          role: shared.page.role_partial ? undefined : shared.page.role,
+        };
         const uncached = sharedChildren.some((id) => !memberRows?.rows.has(id));
         // The same immutable owner scan placed the parent on both sides
         // of the policy read and names these direct children. A move (even
@@ -773,9 +776,10 @@ export async function scanCandidates(
         principal: owner,
         name: listedOwnerName(result.page.owner_name, owner),
       });
-    const role = scope.partialAccess
-      ? null
-      : listedRole(delegated ? scope.memberRows?.role : result.page.role);
+    const role =
+      scope.partialAccess || (!delegated && result.page.role_partial)
+        ? null
+        : listedRole(delegated ? scope.memberRows?.role : result.page.role);
     return {
       page_id: row.page_id,
       title,

@@ -954,17 +954,20 @@ isolate, as a listing cursor does.
 
 A record holds the account's display name from the Page's creation.
 `listedOwnerName` withholds what is not a name: the principal (an identity
-provider that sent no name), anything shaped like a principal, anything holding
-an at sign, a control or a format character, and a single ASCII token that is
-not a capitalized word, which is a login or an address's local part. An owner
+provider that sent no name), any name holding a principal, an at sign in any
+form, a control or a hidden character, and a name of one token that reads as a
+login or an address's local part: one with a digit, a period, an underscore, a
+plus sign or other local-part punctuation, or one that does not start with a
+capital letter in a script that has them. `Rin`, `Jean-Luc`, `J.R.` and `李雷`
+are shown; `rin`, `rin.okafor`, `Rin.Okafor` and `rin+notes` are not. An owner
 named on one row of a listing page is named on all of their rows on that page;
 a row whose owner no row names has no `owner`.
 
 `picture` is read once for the distinct named owners of a listing page, with a
 400 ms deadline, since the listing holds its Catalog's serial queue. A read that
-misses it leaves the names without pictures and stops picture reads in that
-isolate for a minute. Neither a missing name nor a missing picture fails a
-listing. The URL is the one the identity provider supplied, as comment authors'
+fails or misses it leaves the names without pictures and stops picture reads in
+that isolate for a minute, or until the late read succeeds, as a cold isolate's
+first read does. Neither a missing name nor a missing picture fails a listing. The URL is the one the identity provider supplied, as comment authors'
 pictures are.
 
 A listing of a Project another account owns (`project_id`) carries `owner` and
@@ -974,6 +977,11 @@ listing of a shared parent's children (`parent_id`) carries both. A row
 delegated by a Project owner's Catalog (`PAGES_MEMBER_LISTINGS`) carries the
 owner name its Page offered, and under a parent the role that parent's check
 reported: a delegated Page has no grants of its own.
+
+A row also carries no `role` when its Page's check could not read all of the
+policy the caller inherits, such as an ancestor Page's during an outage. The
+role it could decide is a floor, and the Page's own answer marks it
+`role_partial`.
 
 In the library, Shared with you groups its rows by `owner.key`, most recently
 changed owner first, under every sort; rows with no `owner` follow under "Other
@@ -5256,10 +5264,8 @@ Project opened at `/project/<id>`. Nothing in the viewer links to it. Its Clear
 Project filter button returns to All Pages. `show=owned` alone lists the
 account's own Pages, headed Your Pages; nothing links to it either.
 
-`list_pages` says nothing about who shared a Page: a shared row carries its
-ID, title, times and `shared: true`. The host's access check knows the Page's
-owner and the caller's role, and the listing leaves both out, so Shared with
-you names no sharer.
+Shared with you names each Page's sharer from the `owner` its row carries, and
+the account's access from its `role`.
 
 Trash lists the account's own trashed Pages, each with Restore and Delete
 permanently. It is an index route with one address, so Back, a reload and a
