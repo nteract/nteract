@@ -304,6 +304,10 @@
   body:has(.get-started) .library-options {
     display: none;
   }
+  body:has(.get-started) .library-list-heading,
+  body:has(.get-started) .library-controls-plain {
+    margin-bottom: 0;
+  }
   .get-started {
     gap: 20px;
     margin-top: 12px;
