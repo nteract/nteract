@@ -42,6 +42,7 @@ const ready = (id = S1) => ({ name: "ready", id });
 const named = (id = S1) => ({ type: "discovered", answer: "named", id });
 const derived = (id = S1) => ({ type: "discovered", answer: "derived", id });
 const answer = (kind) => ({ type: "discovered", answer: kind });
+const announced = (id = S1) => ({ type: "announced", id });
 const wanted = (id = S1) => ({ type: "wanted", id });
 const stored = (id = S1) => ({ type: "stored", id });
 const settled = (type, attempt = 2) => ({ type, attempt });
@@ -672,9 +673,42 @@ const ROWS = [
   row("retrying: a halt clears the retry", retrying(2), halt, go(closed, [clearTimer])),
 ];
 
+// The host announced on this connection that it created the document.
+const lookNow = (state, stop = []) => go(opening(1, S1, "derived"), [...stop, lookup(1)]);
+ROWS.push(
+  ...[closed, closedMissed, checked].map((state) =>
+    row(
+      "closed: no connection carries an announcement",
+      state,
+      announced(),
+      no(state, REJECT.closed),
+    ),
+  ),
+  ...[absent, missed, unserved, unreadable, failed].map((state) =>
+    row(`${state.name}: an announcement starts a fresh lookup`, state, announced(), lookNow(state)),
+  ),
+  ...[cooling, asked].map((state) =>
+    row("cooling: an announcement ends the rest", state, announced(), lookNow(state, [clearTimer])),
+  ),
+  row(
+    "opening: an announcement restarts the lookup without its misses",
+    opening(1, S1, "derived", 2),
+    announced(),
+    lookNow(undefined, [cancel(1)]),
+  ),
+  row(
+    "retrying: an announcement ends the wait",
+    retrying(2),
+    announced(),
+    lookNow(undefined, [clearTimer]),
+  ),
+  row("ready: already open", ready(), announced(), no(ready(), REJECT.ready)),
+  row("retired: nothing opens again", retired, announced(), no(retired, REJECT.retired)),
+);
+
 test("the host-doc-open table covers every state and event", async () => {
   const result = await runTable(hostDocOpenMachine, ROWS);
-  assert.equal(result.pairs, 99);
+  assert.equal(result.pairs, 108);
   assert.equal(result.unreachable, 0);
 });
 
@@ -762,6 +796,18 @@ test("with steady demand, a missing document gets one lookup per window, widenin
   // A new connection keeps the misses: one lookup, no new burst.
   ({ state } = hostDocOpenMachine.step(state, derived()));
   assert.deepEqual(state, opening(1, S1, "derived", 5));
+});
+
+test("an announcement ends a long rest, and an answer that was already on its way costs one retry", () => {
+  // Three rests in: the next lookup is up to a minute away.
+  const resting = { name: "absent", id: S1, misses: 3, cooling: true };
+  let { state, effects } = hostDocOpenMachine.step(resting, announced());
+  assert.deepEqual(state, opening(1, S1, "derived"));
+  assert.deepEqual(effects, [clearTimer, lookup(1)]);
+  // The host's earlier "none" arrives after its announcement.
+  ({ state, effects } = hostDocOpenMachine.step(state, settled("unknown", 1)));
+  assert.deepEqual(state, retrying(1, S1, "derived"));
+  assert.deepEqual(effects, [forget(), { type: "schedule", attempt: 1, delay: retryDelay(1) }]);
 });
 
 test("a discovery answer becomes one event", () => {

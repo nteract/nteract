@@ -3663,6 +3663,12 @@ export class PageSession {
         );
         return;
       }
+      if (message.kind === "documents") {
+        // The host created the Page's sources document on this connection.
+        if (this.lookupsOpen && plainObject(message.documents))
+          this.sources.announced({ documents: message.documents });
+        return;
+      }
       if (message.kind === "tool-edit" && Array.isArray(message.heads)) {
         if (!message.heads.every((head: unknown) => typeof head === "string")) return;
         this.toolHints.push({

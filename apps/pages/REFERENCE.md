@@ -2012,11 +2012,13 @@ The Page title has a read-only sources line outside the content document
 ([viewer/SourcesLine.tsx](viewer/SourcesLine.tsx)). It reads the session's
 source store, including unused sources, and uses the existing host-document
 lookup machine to discover the first source while a Page is already open.
-On a visible, connected Page without sources, this holds lookup demand:
-three initial attempts, then one lookup after 10 seconds, 30 seconds, and
-every 60 seconds until the document exists. This also applies to Pages with
-no data consumers. The first source can therefore take about a minute to
-appear; once the document is open, source changes arrive through live sync.
+The host announces a Page's first source to its open sockets, so the line
+appears about as fast as an edit does; once the document is open, source
+changes arrive through live sync. A viewer that misses the announcement
+finds the document by polling. A visible, connected Page without sources
+holds lookup demand: three initial attempts, then one lookup after 10
+seconds, 30 seconds, and every 60 seconds until the document exists. This
+also applies to Pages with no data consumers.
 No sources, or a sources document that hasn't arrived, renders no line and
 keeps the title's normal spacing. A stored sources document supplies the
 same metadata offline; this does not cache Parquet bytes.
@@ -2142,10 +2144,12 @@ Page opens nothing either. It does this on every path, a failed recovery
 capture included. The document's synced bytes stay in the tab's replica
 database, the same as the Page's and comments' synced bytes.
 
-The host tells no open socket that the record gained the type, so a document
-it creates while a tab is open isn't named until the next admitted
-connection. The viewer derives the document's id from the Page id instead
-([shared/document-ids.ts](shared/document-ids.ts)) and looks it up
+Once the record names the type, the host sends open sockets a `documents`
+message with the descriptor discovery would give. The machine takes it as
+`announced`: it drops its misses and starts a new burst of lookups, from
+whatever it was doing. The message isn't stored or acknowledged, so the
+viewer doesn't depend on it. It also derives the document's id from the Page
+id ([shared/document-ids.ts](shared/document-ids.ts)) and looks it up
 on the live connection when a reader asks for a source the Page doesn't hold
 and the machine is `absent`. A miss there is the host saying the document
 doesn't exist yet. The lookup retries twice on the backoff, then the machine
