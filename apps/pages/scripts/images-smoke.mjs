@@ -82,7 +82,7 @@ const retry = () => ({
 });
 async function access(action) {
   const current = await api(owner, `/api/access?page=${pageId}`);
-  assert.equal(current.status, 200);
+  assert.equal(current.status, 200, JSON.stringify(current.body));
   const result = await api(owner, `/api/access?page=${pageId}`, {
     ...action,
     expected_revision: current.body.access.revision,
@@ -164,7 +164,8 @@ try {
   await access({ action: "invite", email: "bob@localhost", role: "viewer" });
   for (const page of [owner, editor, viewer]) {
     await page.goto(`${origin}/p/${pageId}`);
-    await expect(content(page)).toContainText("A shared image");
+    // Each browser's first open loads the editor and the document cold.
+    await expect(content(page)).toContainText("A shared image", { timeout: 20000 });
   }
   const identities = await Promise.all(
     [owner, editor, viewer].map((page) => api(page, "/api/auth/session")),
