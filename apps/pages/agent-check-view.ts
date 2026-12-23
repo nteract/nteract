@@ -613,6 +613,7 @@ export function checkViewScript() {
 //   node check-view.mjs <entry.js> [options]
 //     --data <alias>=<path>    Bind a local file as model.get(alias) and "data/<alias>" (repeatable)
 //     --import <name>=<path>   Bind a local JS file as bare import "<name>" (repeatable)
+//     --anywidget              Pass --data values as DataViews and require a default AFM export
 //     --state <json>           Initial model state JSON object
 //     --theme <light|dark>     Starting theme (default: light; switches to opposite during check)
 //     --frames <n>             Animation frames to step after mount (default: 1)
@@ -634,6 +635,7 @@ const HELP = \`Usage: node check-view.mjs <entry.js> [options]
 Options:
   --data <alias>=<path>    Bind a local file as model.get(alias) and "data/<alias>"
   --import <name>=<path>   Bind a local JS file as bare import "<name>"
+  --anywidget              Pass --data values as DataViews and require a default AFM export
   --state <json>           Initial model state JSON object
   --theme <light|dark>     Initial theme (default: light)
   --frames <n>             requestAnimationFrame steps to tick (default: 1)

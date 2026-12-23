@@ -112,7 +112,8 @@ export function compileModuleView(spec: unknown): ModuleCheck {
       !(value.data !== undefined && value.files !== undefined),
       `${at}data and ${at}files cannot both be set.`,
     );
-    const bindings = value.data ?? value.files ?? {};
+    const bindings =
+      value.data !== undefined ? value.data : value.files !== undefined ? value.files : {};
     check(
       state === undefined || (isObject(state) && Object.keys(state).every(validModelKey)),
       `${at}state must be a JSON object with one entry per model key.`,

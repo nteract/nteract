@@ -180,6 +180,7 @@ test("a view refuses unsafe, ambiguous and unbounded definitions", () => {
     [{ module, buffers: [] }, /does not take buffers/],
     [{ module, state: [] }, /^state must be/],
     [{ module, state: { constructor: 1 } }, /^state must be/],
+    [{ module, data: null }, /^data must map/],
     [{ module, data: { x: bind("binary") }, files: { y: bind("binary") } }, /cannot both be set/],
     [{ module, files: { "1x": bind("binary") } }, /isn't a data name/],
     [{ module, files: { x: bind("binary", { as: "text" }) } }, /as "bytes" or "json"/],
