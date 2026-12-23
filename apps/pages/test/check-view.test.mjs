@@ -599,4 +599,18 @@ test("check-view.mjs runs an @nteract/view component with createRender, useData,
   assert.equal(res.code, 0, res.stderr + res.stdout);
   const report = JSON.parse(res.stdout);
   assert.equal(report.ok, true);
+
+  // Also accept `export default createRender(...)` and `{ model }` prop destructuring.
+  const defaultEntry = path.join(dir, "default-create-render.js");
+  writeFileSync(
+    defaultEntry,
+    `import { createRender } from "@nteract/view";
+    export default createRender(({ model }) => {
+      if (typeof model?.get !== "function") throw new Error("expected model prop");
+      return null;
+    });`,
+  );
+  const defRes = await runChecker(checker, [defaultEntry, "--json"]);
+  assert.equal(defRes.code, 0, defRes.stderr + defRes.stdout);
+  assert.equal(JSON.parse(defRes.stdout).ok, true);
 });

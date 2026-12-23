@@ -88,8 +88,8 @@ test("createRender mounts, exposes model/host, syncs useModelState, and unsubscr
   }
 
   const controller = new AbortController();
-  const cleanup = createRender(Explorer)({ model, el, signal: controller.signal, host });
-  await waitFor(() => el.textContent === "min=0.5", "initial render");
+  const cleanup = await createRender(Explorer)({ model, el, signal: controller.signal, host });
+  assert.equal(el.textContent, "min=0.5");
 
   assert.equal(capturedModel, model);
   assert.equal(capturedHost, host);
@@ -117,7 +117,7 @@ test("createRender skips mounting when signal is already aborted", async (t) => 
   const controller = new AbortController();
   controller.abort();
   let rendered = false;
-  const cleanup = createRender(() => {
+  const cleanup = await createRender(() => {
     rendered = true;
     return h("p", null, "nope");
   })({ model, el, signal: controller.signal });
@@ -149,11 +149,17 @@ test("useData suspends for FileObject, decodes Parquet/CSV/JSON, and updates on 
     return h("output", null, `${kept.length}/${runs.length}:${runs.columns.join(",")}`);
   }
 
-  const cleanup = createRender(Chart)({ model, el, signal: new AbortController().signal });
+  let settled = false;
+  const cleanupPromise = createRender(Chart)({ model, el, signal: new AbortController().signal });
+  cleanupPromise.then(() => {
+    settled = true;
+  });
   await waitFor(() => el.textContent === "Loading…", "suspense fallback");
+  assert.equal(settled, false, "render promise stays pending while useData is suspended");
 
   resolveFirst();
-  await waitFor(() => el.textContent === "1/2:score", "resolved csv");
+  const cleanup = await cleanupPromise;
+  assert.equal(el.textContent, "1/2:score");
   await waitFor(() => model.listening("runs"), "listener registered after commit");
 
   // Swapping the bound file updates in place without remounting.
@@ -182,14 +188,40 @@ test("useData returns non-file values synchronously and honors explicit format o
     return h("div", null, `${cfg.title}:${table.numRows}:${file.name}`);
   }
 
-  const cleanup = createRender(View)({ model, el, signal: new AbortController().signal });
-  await waitFor(() => el.textContent === "v1:2:runs", "initial value + parquet table");
+  const cleanup = await createRender(View)({ model, el, signal: new AbortController().signal });
+  assert.equal(el.textContent, "v1:2:runs");
 
   model.set("config", { title: "v2" });
   await waitFor(() => el.textContent === "v2:2:runs", "updated value");
 
   cleanup();
   await waitFor(() => el.textContent === "", "unmount");
+});
+
+test("createRender supports default-export factory form, model/host props, and rejects on render error", async (t) => {
+  const el = mountDom(t);
+  const model = localModel({ label: "ok" });
+  const host = { getContext: () => ({ theme: "dark" }) };
+
+  // Called with no args as an AFM factory (`export default createRender(App)`).
+  const fn = createRender(({ model: m, host: hst }) =>
+    h("span", null, `${m.get("label")}:${hst.getContext().theme}`),
+  );
+  const factory = fn();
+  assert.equal(typeof factory.render, "function");
+
+  const cleanup = await factory.render({ model, el, signal: new AbortController().signal, host });
+  assert.equal(el.textContent, "ok:dark");
+  cleanup();
+  await waitFor(() => el.textContent === "", "unmount");
+
+  // Component errors reject the render promise cleanly instead of hanging.
+  await assert.rejects(
+    createRender(() => {
+      throw Error("render-boom");
+    })({ model, el, signal: new AbortController().signal }),
+    /render-boom/,
+  );
 });
 
 test("hooks throw a clear error outside createRender()", async (t) => {

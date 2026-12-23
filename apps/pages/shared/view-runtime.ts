@@ -2,6 +2,7 @@
 // Matches @anywidget/react's createRender / useModel / useModelState API and
 // adds useData for Pages FileObject and value bindings.
 import {
+  Component as ReactComponent,
   Suspense,
   createContext,
   createElement,
@@ -9,6 +10,7 @@ import {
   useCallback,
   useContext,
   useDeferredValue,
+  useEffect,
   useSyncExternalStore,
   type ComponentType,
   type ReactNode,
@@ -169,41 +171,94 @@ export function useData<T = unknown>(key: string, format: DataFormat = "auto"): 
   return readFile(deferred, format) as T;
 }
 
+function Ready({ onReady }: { onReady: () => void }) {
+  useEffect(() => {
+    onReady();
+  }, [onReady]);
+  return null;
+}
+
+class RenderErrorBoundary extends ReactComponent<
+  { onError: (error: unknown) => void; children?: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch(error: unknown) {
+    this.props.onError(error);
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 /**
  * Turn a React component into an anywidget `render` hook.
  * Wraps the component in model/host context and a Suspense boundary for
- * `useData()`, and unmounts cleanly on cleanup.
+ * `useData()`, waits for initial Suspense resolution/commit before marking
+ * the output frame ready, and unmounts cleanly on abort.
  */
-export function createRender(Component: ComponentType, options?: RenderOptions) {
-  return function render({
-    model,
-    el,
-    signal,
-    host,
-  }: {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function createRender(Component: ComponentType<any>, options?: RenderOptions) {
+  function render(ctx?: {
     model: AnyModel;
     el: HTMLElement;
     signal: AbortSignal;
     host?: OutputRuntimeHost;
-  }): () => void {
-    if (signal.aborted) return () => {};
+  }): { render: typeof render } | Promise<() => void> {
+    if (!ctx) return { render };
+    const { model, el, signal, host } = ctx;
+    if (signal.aborted) return Promise.resolve(() => {});
     const root = createRoot(el);
-    const fallback =
-      options?.fallback !== undefined
-        ? options.fallback
-        : createElement("div", { className: "output-muted" }, "Loading…");
-    root.render(
-      createElement(
-        ViewContext.Provider,
-        { value: { model, host, signal } },
-        createElement(Suspense, { fallback }, createElement(Component)),
-      ),
-    );
     let mounted = true;
-    return () => {
+    const unmount = () => {
       if (!mounted) return;
       mounted = false;
       root.unmount();
     };
-  };
+    const fallback =
+      options?.fallback !== undefined
+        ? options.fallback
+        : createElement("div", { className: "output-muted" }, "Loading…");
+    return new Promise<() => void>((resolve, reject) => {
+      let settled = false;
+      const finish = (cb: () => void) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        cb();
+      };
+      const onAbort = () =>
+        finish(() => {
+          unmount();
+          resolve(unmount);
+        });
+      const onReady = () => finish(() => resolve(unmount));
+      const onError = (error: unknown) =>
+        finish(() => {
+          queueMicrotask(unmount);
+          reject(error);
+        });
+      signal.addEventListener("abort", onAbort, { once: true });
+      root.render(
+        createElement(
+          RenderErrorBoundary,
+          { onError },
+          createElement(
+            ViewContext.Provider,
+            { value: { model, host, signal } },
+            createElement(
+              Suspense,
+              { fallback },
+              createElement(Component, { model, host, signal }),
+              createElement(Ready, { onReady }),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+  return render;
 }

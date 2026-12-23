@@ -292,7 +292,7 @@ export async function viewImportCheck(
       code: "module_unparsed",
       view_id: op.view_id,
       in: item.in,
-      suggested_action: `Pages couldn't read ${where(item.in)} as a JavaScript module (${String(item.message).slice(0, 80)}), so its imports weren't checked. ${saved} Check that the module parses.`,
+      suggested_action: `Pages couldn't read ${where(item.in)} as a JavaScript module (${String(item.message).slice(0, 80)}), so its imports weren't checked. ${saved} Check that the module parses (Pages runs plain browser ESM without JSX — use React.createElement / h() instead of <Tag>).`,
     });
   for (const item of unchecked)
     warnings.push({
