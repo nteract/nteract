@@ -700,3 +700,27 @@ test("the first views guide read shows how to copy, bind and place a Project ren
   assert.equal(bind.data.results.source_id, "scores");
   assert.equal(place.attrs.view_id, bind.view_id);
 });
+
+test("first 3800 chars of /llms/views.txt are self-contained with balanced fences", () => {
+  const views = mediaGuide("/llms/views.txt", origin);
+  const first = views.slice(0, 3800);
+  for (const token of [
+    'useData("results")',
+    "export default { render: createRender(App) };",
+    '"op":"set_source"',
+    '"op":"set_view"',
+    '"op":"insert_node"',
+    '"source_from"',
+    "project_sources",
+    "semiotic/network",
+    "semiotic/xy",
+    "semiotic/ordinal",
+    "SankeyDiagram",
+  ]) {
+    assert.ok(first.includes(token), `Missing ${token} in first 3800 chars of views.txt`);
+  }
+  for (const limit of [3800, 4000]) {
+    const fences = views.slice(0, limit).match(/^```/gm) ?? [];
+    assert.equal(fences.length % 2, 0, `Open code fence at char ${limit}`);
+  }
+});

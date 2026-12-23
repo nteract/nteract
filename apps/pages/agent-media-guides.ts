@@ -657,27 +657,47 @@ function viewsGuide(origin: string, { renderLinks }: MediaGuideSettings) {
     module: { source_id: "activity-module" },
     view_revision: null,
   };
-  return `For a Parquet or CSV table, use insert_node with type dataframe. For a custom JavaScript chart, control or React component, create a module view. A source names bytes. A view connects an entry module to its inputs. A view node places it on the Page.
+  return `For a Parquet or CSV table, use insert_node with type dataframe. For a simple static chart, use a Vega-Lite \`spec\`. For an interactive chart, control or React view, create a module view. Check the Page read's \`project_sources\` first for a reusable renderer (\`read_page({project_id, sources:true})\`).
+
+## Quick start (JSX + \`@nteract/view\`)
+
+JSX (\`<div>...</div>\`) compiles automatically with no \`import React\` needed (plain JavaScript only; TypeScript is not compiled). **Always export through \`createRender\` — a bare \`export default function App()\` fails.** Bound data does not arrive as props: call \`useData("<alias>")\`, which decodes Parquet rows, CSV rows, JSON, text, or value bindings automatically. Never read \`model.data\` or call \`.json()\` on Parquet/CSV files.
+
+\`\`\`js
+import { useState } from "react";
+import { createRender, useData } from "@nteract/view";
+import { Switch } from "@/components/ui/switch";
+
+function App() {
+  const rows = useData("results") ?? [];
+  const [activeOnly, setActiveOnly] = useState(false);
+  const shown = activeOnly ? rows.filter((r) => r.active) : rows;
+  return (
+    <div>
+      <label><Switch checked={activeOnly} onCheckedChange={setActiveOnly} /> Active only</label>
+      <p>{shown.length} of {rows.length} rows</p>
+    </div>
+  );
+}
+export default { render: createRender(App) };
+\`\`\`
+
+Send three \`edit_page\` requests with the current Page revision (\`r…\`) and a fresh nonce each (here \`results\` is the view data alias and \`scores\` is the Page source ID):
+
+1. Save module (and any inline data): \`{"op":"set_source","source_id":"app","media_type":"text/javascript","text":"<module>"}\`
+2. Save view (solo op): \`{"op":"set_view","view_id":"explorer","module":{"source_id":"app"},"data":{"results":{"source_id":"scores"}}}\`
+3. Place view: \`{"op":"insert_node","type":"view","attrs":{"view_id":"explorer"}}\`
+
+To copy a Project renderer from \`project_sources\`, replace step 1 with \`{"op":"set_source","source_id":"app","source_from":{"project_id":"<project_id>","source_id":"<source_id>","revision":"<source_revision>"}}\` and bind its expected data aliases.
+
+**Semiotic named exports** (separate catalog entries — use exact component names):
+- \`semiotic/network\`: \`SankeyDiagram\`, \`ForceDirectedGraph\`, \`ChordDiagram\`, \`TreeDiagram\`, \`Treemap\`, \`CirclePack\`
+- \`semiotic/xy\`: \`LineChart\`, \`AreaChart\`, \`Scatterplot\`, \`BubbleChart\`, \`Heatmap\`, \`WaterfallChart\`
+- \`semiotic/ordinal\`: \`BarChart\`, \`GroupedBarChart\`, \`StackedBarChart\`, \`BoxPlot\`, \`ViolinPlot\`, \`SwarmPlot\`, \`DotPlot\`, \`RidgelinePlot\`
 
 ${VISUAL_CHOICE_ADVICE}
 
-Before writing a view, check the Page read's project_sources for a matching renderer. For the full list use \`read_page({project_id, sources:true})\`. See Reuse a Project figure below. For a chart with a title, metric selector, legend or readout, start with ${link(origin, "/llms/figures.txt", "editorial figures")}.
-
-Inside Figure, use --figure-1 through --figure-4 for peers, --figure-accent for emphasis and --figure-muted for context. Keep series colors stable. Direct labels, different line styles or shapes should carry the comparison in grayscale.
-
-## Choose a charting library
-
-Start with the reader’s task. Use a library for common chart scales and axes. Custom SVG is useful for explanatory diagrams, annotations and layouts that need precise placement. Check labels and values at narrow widths and in both themes.
-
-| Visual | Use |
-| --- | --- |
-| Statistical charts (bar, line, area, scatter, dot, heatmap, facets, choropleth) | \`@observablehq/plot\` (or a declarative Vega-Lite \`spec\` when no custom controls are needed) |
-| Slopegraphs, labeled maps and custom overlays | SVG with \`d3\` for precise placement. Mix D3 with \`@observablehq/plot\` for a shared cursor (see the two-line example in \`/llms/figures.txt\`). Use Figure colors for fill and stroke. |
-| Flows, Sankey diagrams, chord/force/hierarchical networks, rich ordinal or XY frames | \`semiotic/network\` (\`SankeyDiagram\`, \`ForceDirectedGraph\`, \`ChordDiagram\`), \`semiotic/ordinal\`, \`semiotic/xy\` |
-| Interactive zoom/pan, 3D, box/violin, scientific charts | \`plotly.js\` |
-| Street maps / geographic boundaries | \`maplibre-gl\` or \`@observablehq/plot\` + \`topojson-client\` |
-| Flowcharts, sequence/state/ER/Gantt diagrams | Mermaid (\`pele\` or fenced \`\`\`mermaid\`\`\`) |
-| Custom diagram layouts | SVG with \`d3\` scales/layouts (or an \`https:\` ESM layout plugin such as \`d3-sankey\` when \`semiotic/network\` does not fit) and semantic CSS tokens |
+For a chart with a title, metric selector, legend or readout, start with ${link(origin, "/llms/figures.txt", "editorial figures")}. Inside Figure, use --figure-1 through --figure-4 for peers, --figure-accent for emphasis and --figure-muted for context. Keep series colors stable. Direct labels, different line styles or shapes should carry the comparison in grayscale.
 
 ## Interactive controls
 
@@ -710,40 +730,25 @@ See ${link(origin, "/llms/components.txt", "View components and icons")} for the
 
 Write the entry as a \`text/javascript\` source: send its code in \`set_source\` as text, or upload a file over ${INLINE_SOURCE_MAX_BYTES / 1024} KiB (${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}). Send \`module\` (with optional \`data\`, \`state\`, \`stylesheet\`, \`imports\`, and child \`models\`) for a JavaScript view, or \`spec\` for a declarative Vega-Lite chart.
 
-**React + JSX (recommended for interactive views):** JSX (\`<div>...</div>\`) compiles automatically with no \`import React\` needed (plain JavaScript only — TypeScript syntax is not compiled). Import \`createRender\`, \`useData\`, and \`useModelState\` from \`@nteract/view\`:
-
 - \`createRender(App)\` mounts \`<App />\` inside a Suspense boundary, waits for initial data to commit, and unmounts on abort. Export as \`export default { render: createRender(App) };\` (or \`export default createRender(App)\` / \`export const render = createRender(App)\`).
-- \`useData("name")\` subscribes to \`change:<name>\` and decodes Parquet rows, CSV rows, JSON, text, or value bindings (\`as: "json"\` / \`as: "bytes"\`) automatically. Always prefer \`useData("name")\` over calling \`.json()\` on Parquet/CSV files, and never read \`model.data\`. Guard empty initial rows (\`useData("name") ?? []\`) if needed.
+- \`useData("name")\` subscribes to \`change:<name>\` and decodes Parquet rows, CSV rows, JSON, text, or value bindings (\`as: "json"\` / \`as: "bytes"\`) automatically.
 - \`useModelState("key", defaultValue)\` returns \`[value, setValue]\` backed by \`state\`.
 
-\`\`\`js
-import { useState } from "react";
-import { createRender, useData } from "@nteract/view";
-import * as Plot from "@observablehq/plot";
-import { Figure, FigureHeader, FigurePlot, FigureReadout } from "@/components/ui/figure";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-
-function ActivityExplorer() {
-  const rows = useData("activity") ?? [];
-  const groups = ["All", ...new Set(rows.map((r) => r.group))];
-  const [group, setGroup] = useState("All");
-  const visible = group === "All" ? rows : rows.filter((r) => r.group === group);
-  const total = visible.reduce((sum, r) => sum + Number(r.people || 0), 0);
-  return (
-    <Figure>
-      <FigureHeader title="Daily activity" meta={group + " · " + total + " people"} />
-      <ToggleGroup type="single" variant="outline" value={group} onValueChange={(v) => v && setGroup(v)}>
-        {groups.map((g) => <ToggleGroupItem key={g} value={g}>{g}</ToggleGroupItem>)}
-      </ToggleGroup>
-      <FigurePlot draw={(width) => Plot.plot({ width, height: 180, marks: [Plot.barY(visible, { x: "day", y: "people", tip: true })] })} />
-      <FigureReadout aria-live="polite">{visible.length} rows · total {total}</FigureReadout>
-    </Figure>
-  );
-}
-export default { render: createRender(ActivityExplorer) };
-\`\`\`
-
 **Plain JavaScript (D3 / Plot / Plotly / Canvas):** export \`default { render({ model, el, signal, host }) }\` (or a named \`render\` function). render receives { model, el, signal, host } and may return a cleanup function. See ${link(origin, "/llms/anywidget.txt", "Bringing an existing anywidget")} for \`state\`, \`stylesheet\`, \`as: "bytes"\` / \`as: "json"\`, and child \`models\`.
+
+## Choose a charting library
+
+Start with the reader’s task. Use a library for common chart scales and axes. Custom SVG is useful for explanatory diagrams, annotations and layouts that need precise placement. Check labels and values at narrow widths and in both themes.
+
+| Visual | Use |
+| --- | --- |
+| Statistical charts (bar, line, area, scatter, dot, heatmap, facets, choropleth) | \`@observablehq/plot\` (or a declarative Vega-Lite \`spec\` when no custom controls are needed) |
+| Slopegraphs, labeled maps and custom overlays | SVG with \`d3\` for precise placement. Mix D3 with \`@observablehq/plot\` for a shared cursor (see the two-line example in \`/llms/figures.txt\`). Use Figure colors for fill and stroke. |
+| Flows, Sankey diagrams, chord/force/hierarchical networks, rich ordinal or XY frames | \`semiotic/network\` (\`SankeyDiagram\`, \`ForceDirectedGraph\`, \`ChordDiagram\`), \`semiotic/ordinal\`, \`semiotic/xy\` |
+| Interactive zoom/pan, 3D, box/violin, scientific charts | \`plotly.js\` |
+| Street maps / geographic boundaries | \`maplibre-gl\` or \`@observablehq/plot\` + \`topojson-client\` |
+| Flowcharts, sequence/state/ER/Gantt diagrams | Mermaid (\`pele\` or fenced \`\`\`mermaid\`\`\`) |
+| Custom diagram layouts | SVG with \`d3\` scales/layouts (or an \`https:\` ESM layout plugin such as \`d3-sankey\` when \`semiotic/network\` does not fit) and semantic CSS tokens |
 
 Send JSON objects or lists as application/json text and a small table as text/csv text; upload larger tables, and Parquet, as files. ${DATA_FORMAT_ADVICE} Each name in data is a key on the model, and model.get(name) is a file: ask it with await for .parquet(), .csv(), .json(), .text() or .arrayBuffer(). .csv() gives an array of row objects with a columns list of the names, as Observable's FileAttachment.csv does, typed as a table's values are. A table has numRows, schema.fields, getChild(name).toArray() and toArray(), and Plot takes it directly. Listen for change:<name> to redraw in place; otherwise the view starts again with the new data. Forgetting await passes a promise to Plot, which then draws nothing.
 

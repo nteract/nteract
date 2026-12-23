@@ -485,7 +485,9 @@ function stubModule(specifier) {
       "    if (signal?.aborted) return () => {};",
       "    const cleanups = [];",
       "    const prev = _ctx;",
+      "    const prevInRender = globalThis.__pagesInCreateRender;",
       "    _ctx = { model, host, signal, cleanups };",
+      "    globalThis.__pagesInCreateRender = true;",
       "    try {",
       "      for (let i = 0; i < 8; i++) {",
       "        try { Component({ model, host, signal }); break; } catch (thrown) {",
@@ -498,7 +500,7 @@ function stubModule(specifier) {
       "        div.textContent = 'rendered';",
       "        el.appendChild(div);",
       "      }",
-      "    } finally { _ctx = prev; }",
+      "    } finally { globalThis.__pagesInCreateRender = prevInRender; _ctx = prev; }",
       "    return () => { for (const fn of cleanups.splice(0)) fn(); };",
       "  }",
       "  return render;",
@@ -531,6 +533,12 @@ function stubModule(specifier) {
       value = /^[A-Z]/.test(name) ? renderChildren : "() => ''";
     } else if (specifier === "lucide-react" && /^[A-Z]/.test(name)) {
       value = name === "LucideProvider" ? renderChildren : "() => null";
+    } else if (specifier === "react/jsx-runtime" && (name === "jsx" || name === "jsxs")) {
+      value = "(type, props) => ({ $$typeof: Symbol.for('react.transitional.element'), type, props })";
+    } else if (specifier === "react" && name === "createElement") {
+      value = "(type, props, ...children) => ({ $$typeof: Symbol.for('react.transitional.element'), type, props, children })";
+    } else if (specifier === "react" && /^use[A-Z]/.test(name)) {
+      value = "(...args) => { if (!globalThis.__pagesInCreateRender) throw new TypeError('Cannot read properties of null (reading ' + " + JSON.stringify(name) + " + ')'); return p." + name + "(...args); }";
     }
     lines.push("export const " + name + " = " + value + ";");
   }
@@ -1876,17 +1884,44 @@ async function main() {
   env.doc.body.appendChild(el);
 
   // 4. Import entry and validate export contract
+  const BARE_REACT_HINT =
+    'React component exported directly. Export default { render: createRender(App) } from "@nteract/view" and read bindings with useData("alias"), not props.';
+  const isReactEl = (v) =>
+    typeof v === "object" &&
+    v !== null &&
+    (v.$$typeof === Symbol.for("react.element") ||
+      v.$$typeof === Symbol.for("react.transitional.element"));
+  const rethrowReact = (error) => {
+    if (
+      error instanceof TypeError &&
+      /\\bnull\\b/.test(error.message) &&
+      /\\buse[A-Z]\\w*\\b/.test(error.message)
+    ) {
+      throw new Error(BARE_REACT_HINT, { cause: error });
+    }
+    throw error;
+  };
   const exported = await withTimeout(import(entryUrl), opts.timeout, "Module import");
   let widget;
-  if (!opts.anywidget && typeof exported.render === "function") {
-    widget = { render: exported.render };
-  } else if (typeof exported.default === "function") {
-    widget =
-      exported.default.length >= 1
-        ? { render: exported.default }
-        : await withTimeout(exported.default(), opts.timeout, "Default factory");
-  } else {
-    widget = exported.default;
+  if (exported.default !== undefined) {
+    if (typeof exported.default === "function") {
+      if (exported.default.length >= 1) {
+        widget = { render: exported.default };
+      } else {
+        try {
+          widget = await withTimeout(exported.default(), opts.timeout, "Default factory");
+        } catch (error) {
+          rethrowReact(error);
+        }
+      }
+    } else {
+      widget = exported.default;
+    }
+  } else if (!opts.anywidget && typeof exported.render === "function") {
+    widget = { initialize: exported.initialize, render: exported.render };
+  }
+  if (isReactEl(widget)) {
+    throw new Error(BARE_REACT_HINT);
   }
   if (
     !widget ||
@@ -1911,11 +1946,19 @@ async function main() {
   }
   globalThis.__pagesCheckWarnings = report.warnings;
   if (typeof widget.render === "function") {
-    const renderCleanup = await withTimeout(
-      Promise.resolve(widget.render({ model, el, signal, host })),
-      opts.timeout,
-      "render()",
-    );
+    let renderCleanup;
+    try {
+      renderCleanup = await withTimeout(
+        Promise.resolve(widget.render({ model, el, signal, host })),
+        opts.timeout,
+        "render()",
+      );
+    } catch (error) {
+      rethrowReact(error);
+    }
+    if (isReactEl(renderCleanup)) {
+      throw new Error(BARE_REACT_HINT);
+    }
     if (typeof renderCleanup === "function") cleanups.push(renderCleanup);
   }
 

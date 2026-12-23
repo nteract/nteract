@@ -613,6 +613,39 @@ test("check-view.mjs runs an @nteract/view component with createRender, useData,
   const defRes = await runChecker(checker, [defaultEntry, "--json"]);
   assert.equal(defRes.code, 0, defRes.stderr + defRes.stdout);
   assert.equal(JSON.parse(defRes.stdout).ok, true);
+
+  // Bare React components (0-arg or 1-arg, with hooks or JSX return, or under { render }) fail
+  // with an actionable <200-char createRender hint instead of opaque null.useState / blank render.
+  for (const [name, src] of [
+    [
+      "bare-0arg-hook.js",
+      `import { useState } from "react";
+      export default function App() { const [x] = useState(0); return <div>{x}</div>; }`,
+    ],
+    ["bare-0arg-jsx.js", `export default function App() { return <div>hello</div>; }`],
+    [
+      "bare-1arg-hook.js",
+      `import { useState } from "react";
+      export default function App({ data }) { const [x] = useState(data?.x ?? 0); return <div>{x}</div>; }`,
+    ],
+    [
+      "bare-1arg-jsx.js",
+      `export default function App({ model }) { return <div>{String(model)}</div>; }`,
+    ],
+    [
+      "bare-object-render.js",
+      `function App() { return <div>hello</div>; }
+      export default { render: App };`,
+    ],
+  ]) {
+    const p = path.join(dir, name);
+    writeFileSync(p, src);
+    const bad = await runChecker(checker, [p, "--json"]);
+    assert.notEqual(bad.code, 0, `${name} should fail`);
+    const rep = JSON.parse(bad.stdout);
+    assert.equal(rep.ok, false, name);
+    assert.match(rep.errors.join("\n"), /React component exported directly.*createRender/, name);
+  }
 });
 
 test("check-view.mjs transpiles JSX view modules and surfaces export/Parquet hints", async (t) => {
