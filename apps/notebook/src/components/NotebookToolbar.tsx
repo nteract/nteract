@@ -68,6 +68,7 @@ interface NotebookToolbarProps {
   projectAlternativeFiles?: string[];
   hostManaged?: boolean;
   embeddedInKiloDesktop?: boolean;
+  condaHandoverDeclined?: boolean;
 }
 
 export function NotebookToolbar({
@@ -104,6 +105,7 @@ export function NotebookToolbar({
   projectAlternativeFiles,
   hostManaged = false,
   embeddedInKiloDesktop = false,
+  condaHandoverDeclined = false,
 }: NotebookToolbarProps) {
   const [kernelspecs, setKernelspecs] = useState<KernelspecInfo[]>([]);
   const [condaCommandCopied, setCondaCommandCopied] = useState(false);
@@ -160,7 +162,8 @@ export function NotebookToolbar({
     : kernelStatus === KERNEL_STATUS.ERROR && kernelErrorMessage
       ? `Error \u2014 ${kernelErrorMessage}`
       : kernelStatusText;
-  const suppressEmbeddedCondaHandover = hostManaged && embeddedInKiloDesktop;
+  const suppressEmbeddedCondaHandover =
+    hostManaged && embeddedInKiloDesktop && !condaHandoverDeclined;
   const condaEnvCreateCommand = extractCondaEnvCreateCommand(kernelErrorMessage ?? null);
   const showCondaEnvYmlMissingBanner =
     !suppressEmbeddedCondaHandover &&
@@ -262,6 +265,7 @@ export function NotebookToolbar({
           condaPython,
           condaChannels,
           projectContext,
+          hostManaged,
         })}
       {showCondaEnvYmlMissingBanner && (
         <CondaEnvYmlMissingBanner
@@ -355,6 +359,7 @@ function renderIpykernelErrorPrompt({
   condaPython,
   condaChannels,
   projectContext,
+  hostManaged,
 }: {
   envSource: string;
   errorReason: string | null;
@@ -362,6 +367,7 @@ function renderIpykernelErrorPrompt({
   condaPython: string | null;
   condaChannels: string[] | null;
   projectContext: ProjectContext | null;
+  hostManaged: boolean;
 }): ReactElement | null {
   // Pixi project: the .toml is the source of truth; user must add
   // ipykernel explicitly.
@@ -385,6 +391,21 @@ function renderIpykernelErrorPrompt({
     condaChannels,
     projectContext,
   );
+
+  if (
+    hostManaged &&
+    errorReason === KERNEL_ERROR_REASON.MISSING_IPYKERNEL &&
+    envSource.startsWith("conda")
+  ) {
+    return (
+      <RuntimeErrorBanner
+        headline="ipykernel not found in Conda environment."
+        instruction="Install ipykernel into this Conda environment and restart the kernel."
+        contextItems={contextItems}
+        details={errorDetails}
+      />
+    );
+  }
 
   // Inline / PEP 723 / inline conda: env is a shared content-addressed
   // cache — we can't safely delete it from the launch path. Bump the
@@ -496,6 +517,7 @@ function RuntimeErrorBanner({
       icon={<Info />}
       title={headline}
       className="border-t border-b-0"
+      data-testid="ipykernel-error-notice"
       details={
         contextItems.length > 0 || details ? (
           <>

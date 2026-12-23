@@ -48,6 +48,7 @@ module.exports = {
         options?: { socketPath?: string; peerLabel?: string },
       ): Promise<{ notebookId: string }>;
       openTelemetryRegistration?: unknown;
+      openEnvironmentHostRegistration?: unknown;
     };
     // Transpilers wrap a plain CommonJS namespace for default imports.
     for (const entry of ["index.cjs", "relay.cjs", "electron.cjs"]) {
@@ -61,9 +62,10 @@ module.exports = {
     expect(session.notebookId).toBe("notebook-from-path");
     expect(api.calls).toEqual([{ notebookPath: "/tmp/analysis.ipynb", options }]);
     expect(api.openTelemetryRegistration).toBeUndefined();
+    expect(api.openEnvironmentHostRegistration).toBeUndefined();
   });
 
-  it("forwards the optional telemetry export without wrapping its handle", async () => {
+  it("forwards the optional telemetry and environment-host exports without wrapping their handles", async () => {
     const fixture = fs.mkdtempSync(path.join(packageRoot, ".index-test-"));
     temporaryDirectories.push(fixture);
     for (const file of fs
@@ -74,8 +76,12 @@ module.exports = {
     fs.writeFileSync(
       path.join(fixture, "binding.cjs"),
       `
-const handle = { updatePermission: async () => {}, close: async () => {} };
-module.exports = { openTelemetryRegistration: async () => handle };
+const telemetryHandle = { updatePermission: async () => {}, close: async () => {} };
+const envHostHandle = { close: async () => {} };
+module.exports = {
+  openTelemetryRegistration: async () => telemetryHandle,
+  openEnvironmentHostRegistration: async () => envHostHandle,
+};
 `,
     );
     const api = require(path.join(fixture, "index.cjs"));
@@ -83,6 +89,10 @@ module.exports = { openTelemetryRegistration: async () => handle };
     expect(api.openTelemetryRegistration).toBe(binding.openTelemetryRegistration);
     expect(await api.openTelemetryRegistration({})).toBe(
       await binding.openTelemetryRegistration({}),
+    );
+    expect(api.openEnvironmentHostRegistration).toBe(binding.openEnvironmentHostRegistration);
+    expect(await api.openEnvironmentHostRegistration({})).toBe(
+      await binding.openEnvironmentHostRegistration({}),
     );
   });
 });

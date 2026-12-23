@@ -141,6 +141,8 @@ impl HostEnvironmentRegistry {
     pub async fn wait_for_first_lease(&self) {
         loop {
             let notified = self.lease_connected_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if self.has_seen_lease() {
                 return;
             }

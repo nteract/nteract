@@ -73,17 +73,15 @@ pub async fn get_or_create_room_result(
 
     info!("[notebook-sync] Creating room for {}", uuid);
     let mut path_for_room = options.path.clone();
-    let room = Arc::new(
-        NotebookRoom::new_fresh_with_trusted_packages(
-            uuid,
-            path_for_room.clone(),
-            options.docs_dir,
-            options.blob_store,
-            options.ephemeral,
-            options.trusted_packages,
-        )?
-        .with_host_environment(Arc::clone(rooms.host_environment())),
-    );
+    let room = Arc::new(NotebookRoom::new_fresh_with_host_environment(
+        uuid,
+        path_for_room.clone(),
+        options.docs_dir,
+        options.blob_store,
+        options.ephemeral,
+        options.trusted_packages,
+        Arc::clone(rooms.host_environment()),
+    )?);
     if path_for_room.is_none() {
         path_for_room = room.file_binding.path().await;
     }

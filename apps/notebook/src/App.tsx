@@ -1906,6 +1906,11 @@ function AppContent() {
   // leaving a dead notebook with no explanation.
   const [condaHandoverDeclined, setCondaHandoverDeclined] = useState(false);
   useEffect(() => {
+    return () => {
+      condaHandoverKeyRef.current = null;
+    };
+  }, []);
+  useEffect(() => {
     if (lifecycle.lifecycle !== "Error") {
       condaHandoverKeyRef.current = null;
       setCondaHandoverDeclined((declined) => (declined ? false : declined));
@@ -1931,15 +1936,20 @@ function AppContent() {
     const dedupKey = JSON.stringify([request, errorDetails ?? ""]);
     if (condaHandoverKeyRef.current === dedupKey) return;
     condaHandoverKeyRef.current = dedupKey;
+    setCondaHandoverDeclined(false);
 
     host.conda
       ?.requestEnvironmentSetup(request)
       .then((result) => {
-        if (!result?.accepted) setCondaHandoverDeclined(true);
+        if (condaHandoverKeyRef.current === dedupKey && !result?.accepted) {
+          setCondaHandoverDeclined(true);
+        }
       })
       .catch((error: unknown) => {
         logger.warn("[App] Failed to hand conda environment setup over to host:", error);
-        setCondaHandoverDeclined(true);
+        if (condaHandoverKeyRef.current === dedupKey) {
+          setCondaHandoverDeclined(true);
+        }
       });
   }, [
     embeddedInKiloDesktop,
@@ -1957,6 +1967,7 @@ function AppContent() {
   const handleHostKernelStart = useCallback(() => {
     setDismissedLaunchError(null);
     condaHandoverKeyRef.current = null;
+    setCondaHandoverDeclined(false);
     if (lifecycle.lifecycle !== "Running") {
       return tryStartKernel();
     }
@@ -2394,6 +2405,7 @@ function AppContent() {
               projectAlternativeFiles={runtimeState.project_alternative_files}
               hostManaged={hostManaged}
               embeddedInKiloDesktop={embeddedInKiloDesktop}
+              condaHandoverDeclined={condaHandoverDeclined}
             />
           }
           stageClassName="min-w-0 flex-1"

@@ -863,6 +863,41 @@ describe("connection/identity slot wiring", () => {
     expect(screen.queryByTestId("conda-env-yml-missing-banner")).not.toBeInTheDocument();
   });
 
+  it("restores CondaEnvYmlMissing and MissingIpykernel notices when condaHandoverDeclined is true", () => {
+    const { rerender } = render(
+      <NotebookToolbar
+        {...baseProps}
+        {...propsForStatus(KERNEL_STATUS.ERROR)}
+        lifecycle={{ lifecycle: "Error" }}
+        runtime="python"
+        errorReason={KERNEL_ERROR_REASON.CONDA_ENV_YML_MISSING}
+        kernelErrorMessage="Conda environment missing. Run: conda env create -f /tmp/environment.yml"
+        hostManaged
+        embeddedInKiloDesktop
+        condaHandoverDeclined
+      />,
+    );
+
+    expect(screen.getByTestId("conda-env-yml-missing-banner")).toBeInTheDocument();
+
+    rerender(
+      <NotebookToolbar
+        {...baseProps}
+        {...propsForStatus(KERNEL_STATUS.ERROR)}
+        lifecycle={{ lifecycle: "Error" }}
+        runtime="python"
+        envSource="conda:env_yml"
+        errorReason={KERNEL_ERROR_REASON.MISSING_IPYKERNEL}
+        kernelErrorMessage="ipykernel is not installed"
+        hostManaged
+        embeddedInKiloDesktop
+        condaHandoverDeclined
+      />,
+    );
+
+    expect(screen.getByTestId("ipykernel-error-notice")).toBeInTheDocument();
+  });
+
   it("shows factual alternative_files notice outside embedded KD host", () => {
     render(
       <NotebookToolbar

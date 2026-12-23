@@ -17,6 +17,8 @@ export interface CondaEnvironmentSetupRequest {
     prefix?: string;
     channels?: string[];
     dependencies?: string[];
+    /** Python version constraint declared by the notebook or environment.yml. */
+    python?: string;
 }
 export interface CondaEnvironmentSetupResult {
     accepted: boolean;

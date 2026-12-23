@@ -173,6 +173,7 @@ async fn reconcile_notebook_trust(room: &NotebookRoom, approved: &DetectedProjec
             &notebook_path,
             Some(approved),
             &state,
+            room.project_file_order(),
         )
     };
     let Some(covered) = covered else {

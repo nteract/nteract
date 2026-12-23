@@ -1088,6 +1088,7 @@ async fn handle_attempt(
             // Fall back to prewarmed (scoped to family)
             else {
                 let fallback = match auto_scope {
+                    Some("uv") => EnvSource::Prewarmed(PackageManager::Uv),
                     Some("conda") => EnvSource::Prewarmed(PackageManager::Conda),
                     Some("pixi") => EnvSource::Prewarmed(PackageManager::Pixi),
                     _ if room.is_conda_host_managed() => {

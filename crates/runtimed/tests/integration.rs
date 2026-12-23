@@ -7869,3 +7869,73 @@ async fn test_environment_host_grace_window_delays_conda_pool_warming() {
     pool_client.shutdown().await.ok();
     let _ = tokio::time::timeout(Duration::from_secs(2), daemon_handle).await;
 }
+
+#[tokio::test]
+async fn test_host_managed_auto_scoped_uv_does_not_route_to_conda() {
+    use notebook_protocol::connection::{
+        EnvironmentHostCondaMode, EnvironmentHostProjectFileOrder, PackageManager,
+    };
+    use runtime_doc::KernelErrorReason;
+    use runtimed_client::environment_host::{EnvironmentHostOptions, EnvironmentHostRegistration};
+
+    let temp_dir = TempDir::new().unwrap();
+    let config = test_config(&temp_dir);
+    let socket_path = config.socket_path.clone();
+
+    let daemon = Daemon::new_for_test(config).unwrap();
+    let daemon_handle = tokio::spawn(async move {
+        daemon.run().await.ok();
+    });
+
+    let pool_client = PoolClient::new(socket_path.clone());
+    assert!(wait_for_daemon(&pool_client).await);
+
+    let lease = EnvironmentHostRegistration::open(
+        &socket_path,
+        EnvironmentHostOptions {
+            conda_mode: EnvironmentHostCondaMode::HostManaged,
+            project_file_order: EnvironmentHostProjectFileOrder::CondaFirst,
+        },
+    )
+    .await
+    .unwrap()
+    .expect("daemon must accept EnvironmentHost lease");
+
+    let plain_dir = temp_dir.path().join("uv-scoped");
+    std::fs::create_dir_all(&plain_dir).unwrap();
+    let nb_path = plain_dir.join("uv.ipynb");
+    write_test_ipynb(&nb_path, &[("c1", "code", "1 + 1", vec![])]);
+
+    let opened = connect::connect_open(socket_path.clone(), nb_path, "tester")
+        .await
+        .unwrap();
+    let handle = opened.handle;
+    assert!(wait_for_session_ready(&handle, SESSION_READY_TIMEOUT).await);
+
+    let _ = handle
+        .send_request(NotebookRequest::LaunchKernel {
+            kernel_type: "python".to_string(),
+            env_source: LaunchSpec::AutoScoped(PackageManager::Uv),
+            notebook_path: None,
+        })
+        .await
+        .unwrap();
+
+    let state = wait_for_runtime_state(&handle, |s| {
+        matches!(
+            s.kernel.lifecycle,
+            RuntimeLifecycle::Running(_) | RuntimeLifecycle::Error
+        )
+    })
+    .await;
+    assert_ne!(
+        state.kernel.error_reason.as_deref(),
+        Some(KernelErrorReason::HostCondaSetupRequired.as_str())
+    );
+    assert_ne!(state.kernel.env_source, "conda:prewarmed");
+
+    drop(handle);
+    lease.close().await.unwrap();
+    pool_client.shutdown().await.ok();
+    let _ = tokio::time::timeout(Duration::from_secs(2), daemon_handle).await;
+}

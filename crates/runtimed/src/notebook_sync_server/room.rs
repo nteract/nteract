@@ -1980,16 +1980,6 @@ pub struct NotebookRoom {
 }
 
 impl NotebookRoom {
-    pub(crate) fn with_host_environment(
-        mut self,
-        host_environment: Arc<crate::host_environment::HostEnvironmentRegistry>,
-    ) -> Self {
-        let managed = host_environment.is_conda_host_managed();
-        let _ = self.state.with_doc(|sd| sd.set_host_managed(managed));
-        self.host_environment = host_environment;
-        self
-    }
-
     pub(crate) fn is_conda_host_managed(&self) -> bool {
         self.host_environment.is_conda_host_managed()
     }
@@ -2237,11 +2227,32 @@ impl NotebookRoom {
     #[allow(private_interfaces)]
     pub fn new_fresh_with_trusted_packages(
         uuid: uuid::Uuid,
+        path: Option<PathBuf>,
+        docs_dir: &Path,
+        blob_store: Arc<BlobStore>,
+        ephemeral: bool,
+        trusted_packages: crate::trusted_packages::TrustedPackageStore,
+    ) -> anyhow::Result<Self> {
+        Self::new_fresh_with_host_environment(
+            uuid,
+            path,
+            docs_dir,
+            blob_store,
+            ephemeral,
+            trusted_packages,
+            Arc::new(crate::host_environment::HostEnvironmentRegistry::new()),
+        )
+    }
+
+    #[allow(private_interfaces)]
+    pub fn new_fresh_with_host_environment(
+        uuid: uuid::Uuid,
         mut path: Option<PathBuf>,
         docs_dir: &Path,
         blob_store: Arc<BlobStore>,
         ephemeral: bool,
         trusted_packages: crate::trusted_packages::TrustedPackageStore,
+        host_environment: Arc<crate::host_environment::HostEnvironmentRegistry>,
     ) -> anyhow::Result<Self> {
         let id = uuid;
         // Use uuid string as the notebook_id for doc filename derivation and NotebookDoc construction.
@@ -2435,6 +2446,7 @@ impl NotebookRoom {
                     p,
                     None,
                     &initial,
+                    host_environment.project_file_order(),
                 ) {
                     match trusted_packages.add_from_info(&covered, "project_file") {
                         Ok(()) => {
@@ -2464,6 +2476,7 @@ impl NotebookRoom {
         let mut state_doc = RuntimeStateDoc::try_new()
             .map_err(|e| anyhow::anyhow!("create runtime state doc: {e}"))?;
         state_doc.set_runtime_state_doc_id(Some(&runtime_state_doc_id))?;
+        state_doc.set_host_managed(host_environment.is_conda_host_managed())?;
         let state = runtime_doc::RuntimeStateHandle::new(state_doc, state_changed_tx);
         let (comms_changed_tx, _) = broadcast::channel(16);
         let comms_doc = runtime_doc::CommsDoc::try_new()
@@ -2723,7 +2736,7 @@ impl NotebookRoom {
             next_queue_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             current_runtime_agent_id: Arc::new(RwLock::new(None)),
             kernel_launch_gate: KernelLaunchGate::default(),
-            host_environment: Arc::new(crate::host_environment::HostEnvironmentRegistry::new()),
+            host_environment,
         })
     }
 
