@@ -186,6 +186,7 @@ test("ready views and rendered charts with a 0px empty output frame report faile
       `<section class="wordgard-view-embed" data-view-id="live-empty" data-h="1"><div class="wordgard-view-canvas"><figure class="pages-anywidget-view" data-output-state="ready"><iframe data-output-empty="true"></iframe></figure></div></section>`,
       `<section class="wordgard-view-embed" data-view-id="live-nonempty" data-h="300"><div class="wordgard-view-canvas"><figure class="pages-anywidget-view" data-output-state="ready"><iframe></iframe></figure></div></section>`,
       `<section class="wordgard-view-embed" data-view-id="chart-empty" data-h="1"><div class="wordgard-view-canvas"><div class="pages-view" data-view-state="drawn"><div class="pages-view-chart"><div class="pages-chart" data-chart-status="rendered"><iframe data-output-empty="true"></iframe></div></div></div></div></section>`,
+      `<section class="wordgard-view-embed" data-view-id="chart-drawing" data-h="1"><div class="wordgard-view-canvas"><div class="pages-view" data-view-state="drawn"><div class="pages-view-chart"><div class="pages-chart" data-chart-status="drawing"><iframe data-output-empty="true"></iframe></div></div></div></div></section>`,
       `<section class="wordgard-view-embed" data-view-id="chart-nonempty" data-h="240"><div class="wordgard-view-canvas"><div class="pages-view" data-view-state="drawn"><div class="pages-view-chart"><div class="pages-chart" data-chart-status="rendered"><iframe></iframe></div></div></div></div></section>`,
     ].join(""),
   );
@@ -195,6 +196,7 @@ test("ready views and rendered charts with a 0px empty output frame report faile
       ["live-empty", "failed", "View rendered empty (0px height)."],
       ["live-nonempty", "drawn", ""],
       ["chart-empty", "failed", "View rendered empty (0px height)."],
+      ["chart-drawing", "waiting", ""],
       ["chart-nonempty", "drawn", ""],
     ],
   );
@@ -206,6 +208,7 @@ test("ready views and rendered charts with a 0px empty output frame report faile
       ["live-empty", "waiting"],
       ["live-nonempty", "drawn"],
       ["chart-empty", "waiting"],
+      ["chart-drawing", "waiting"],
       ["chart-nonempty", "drawn"],
     ],
   );

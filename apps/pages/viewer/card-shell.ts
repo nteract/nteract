@@ -34,7 +34,7 @@ import { cardContent } from "../model/page-card.ts";
 import { textPath } from "../model/richtext-format.ts";
 import { decode } from "./wordgard-model.ts";
 import { readOnlyPageConfig, type SnapshotRasterizer } from "./wordgard-page-config.ts";
-import { DATA_CELL, viewSettled, viewWidget } from "./widget-report.ts";
+import { dataframeState, viewSettled, viewWidget } from "./widget-report.ts";
 import { themeStore } from "./theme.ts";
 import { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH, encodeCard } from "./card-raster.ts";
 
@@ -286,14 +286,8 @@ function widgetsDrawn(shell: Element): boolean {
     )
       return false;
   }
-  for (const table of shell.querySelectorAll(".wordgard-dataframe-table")) {
-    if (!onScreen(table)) continue;
-    const canvas = table.querySelector(".wordgard-dataframe-canvas");
-    const status = table.querySelector(".wordgard-dataframe-body > p") as HTMLElement | null;
-    const failed =
-      status && !status.hidden && /unavailable|can't show/i.test(status.textContent ?? "");
-    if (!failed && !canvas?.querySelector(DATA_CELL)) return false;
-  }
+  for (const table of shell.querySelectorAll(".wordgard-dataframe-table"))
+    if (onScreen(table) && dataframeState(table).state === "waiting") return false;
   return true;
 }
 
@@ -407,14 +401,10 @@ export function firstScreenReport(shell: Element): FirstScreenWidget[] {
   });
   shell.querySelectorAll(".wordgard-dataframe-table").forEach((table, index) => {
     if (!onScreen(table)) return;
-    const status = table.querySelector(".wordgard-dataframe-body > p") as HTMLElement | null;
-    const text = status && !status.hidden ? (status.textContent ?? "") : "";
-    const drawn = !!table.querySelector(".wordgard-dataframe-canvas")?.querySelector(DATA_CELL);
     widgets.push({
       kind: "dataframe",
       id: String(index),
-      state: drawn ? "drawn" : /unavailable|can't show/i.test(text) ? "failed" : "waiting",
-      message: drawn ? "" : text.trim().slice(0, 200),
+      ...dataframeState(table),
       renderer: "sift",
     });
   });

@@ -151,8 +151,6 @@ test("the first-screen report names each widget's kind, state and renderer", () 
       textContent: "Failed to fetch dynamically imported module: blob:x",
     }),
   );
-  const blank = add(embed({ state: "drawn", chart: "rendered" }), "blank");
-  blank.querySelector(".pages-chart").innerHTML = '<iframe data-output-empty="true"></iframe>';
   const unloaded = add(embed(), "unloaded");
   Object.assign(unloaded.querySelector(".wordgard-view-canvas"), {
     textContent: "This view couldn't be loaded.",
@@ -183,6 +181,18 @@ test("the first-screen report names each widget's kind, state and renderer", () 
     '<div class="wordgard-dataframe-body"></div><div class="wordgard-dataframe-canvas">' +
     '<div class="sift-row" role="row"><div class="sift-cell">mcp</div></div></div>';
 
+  // Settled tables that hold no data cell: zero rows, a source the Page
+  // doesn't hold, and Sift's own error box.
+  for (const inner of [
+    '<div class="sift-empty-state"><div class="sift-empty-text">No matching rows</div></div>',
+    '<p class="wordgard-dataframe-missing">This source is not on this Page.</p>',
+    '<div class="sift-root" role="alert">Error: the file could not be read.</div>',
+  ]) {
+    const settled = shell.appendChild(document.createElement("div"));
+    settled.className = "wordgard-dataframe-table";
+    settled.innerHTML = `<div class="wordgard-dataframe-body"><p hidden></p></div><div class="wordgard-dataframe-canvas">${inner}</div>`;
+  }
+
   assert.deepEqual(
     firstScreenReport(shell).map(({ kind, id, state, renderer }) => [kind, id, state, renderer]),
     [
@@ -191,22 +201,23 @@ test("the first-screen report names each widget's kind, state and renderer", () 
       ["view", "blocked", "blocked", "chart"],
       ["view", "chunk", "failed", "chart"],
       ["view", "broken", "failed", "chart"],
-      ["view", "blank", "failed", "chart"],
       ["view", "unloaded", "failed", "chart"],
       ["view", "widget", "drawn", "caption"],
       ["diagram", "0", "drawn", "mermaid"],
       ["dataframe", "0", "failed", "sift"],
       ["dataframe", "1", "waiting", "sift"],
       ["dataframe", "2", "drawn", "sift"],
+      ["dataframe", "3", "drawn", "sift"],
+      ["dataframe", "4", "failed", "sift"],
+      ["dataframe", "5", "failed", "sift"],
     ],
   );
-  assert.equal(firstScreenReport(shell)[7].message, "Daily activity");
+  assert.equal(firstScreenReport(shell)[6].message, "Daily activity");
   assert.equal(
     firstScreenReport(shell)[4].message,
     "Failed to fetch dynamically imported module: blob:x",
   );
-  assert.equal(firstScreenReport(shell)[5].message, "View rendered empty (0px height).");
-  assert.equal(firstScreenReport(shell)[6].message, "This view couldn't be loaded.");
+  assert.equal(firstScreenReport(shell)[5].message, "This view couldn't be loaded.");
   assert.equal(viewSettled(unloaded), true, "a renderer that didn't load has given up");
 });
 

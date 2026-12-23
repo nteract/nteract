@@ -92,9 +92,6 @@ export function viewWidget(embed: HTMLElement): MountedWidget {
       message: text(chart.querySelector(".pages-chart-message")),
       renderer: "chart",
     };
-  // A chart that rendered nothing: its output frame is 0px tall.
-  if (state === "drawn" && embed.querySelector(EMPTY_OUTPUT_FRAME))
-    return { kind: "view", id, state: "failed", message: EMPTY_VIEW_MESSAGE, renderer: "chart" };
   const message = (
     view?.querySelector("[role=status], p")?.textContent ??
     status?.textContent ??
@@ -150,7 +147,9 @@ function liveViewState(
  *   `blocked` with its sentence when the view isn't on the Page, else
  *   waiting;
  * - `unreachable` data, which nothing on a render page reconnects to fetch;
- * - a chart that rendered into an empty output frame.
+ * - a chart that rendered into an empty output frame. A card never holds
+ *   that frame: its chart draws in a frame outside the shell and shows the
+ *   snapshot, and a snapshot with nothing in it is the chart's error.
  */
 function renderViewState(
   embed: HTMLElement,
@@ -188,6 +187,24 @@ const emptyTable = (canvas: Element | null | undefined) => {
 const height = (element: Element) => Math.round(element.getBoundingClientRect().height);
 
 /**
+ * What a dataframe table (`.wordgard-dataframe-table`) shows. It has drawn
+ * when a cell holds data or Sift shows its zero-row state. It has failed
+ * when Sift shows its own error box, the table follows a source the Page
+ * doesn't hold, or the lifecycle's sentence says it can't be shown. Anything
+ * else is still loading. The card shell and the render page both read this.
+ */
+export function dataframeState(table: Element): { state: WidgetState; message: string } {
+  const canvas = table.querySelector(".wordgard-dataframe-canvas");
+  const status = table.querySelector(".wordgard-dataframe-body > p") as HTMLElement | null;
+  const shown = status && !status.hidden ? text(status) : "";
+  const refusal = canvas?.querySelector("[role=alert], .wordgard-dataframe-missing");
+  if (canvas?.querySelector(DATA_CELL) || emptyTable(canvas))
+    return { state: "drawn", message: "" };
+  if (refusal) return { state: "failed", message: text(refusal) };
+  return { state: /unavailable|can't show/i.test(shown) ? "failed" : "waiting", message: shown };
+}
+
+/**
  * Each widget a render page drew under `root`, by kind in document order:
  * views, then diagrams, dataframes and images. Ids are the view id for a
  * view; for a dataframe, the source id of a source-bound table, else the
@@ -222,17 +239,10 @@ export function renderWidgets(
   });
   root.querySelectorAll(".wordgard-dataframe-table").forEach((table, index) => {
     const canvas = table.querySelector(".wordgard-dataframe-canvas") as HTMLElement | null;
-    const status = table.querySelector(".wordgard-dataframe-body > p") as HTMLElement | null;
-    const shown = status && !status.hidden ? text(status) : "";
-    // Sift's own error box, and a followed source the Page doesn't hold.
-    const refusal = canvas?.querySelector("[role=alert], .wordgard-dataframe-missing");
-    const drawn = !!canvas?.querySelector(DATA_CELL) || emptyTable(canvas);
-    const failed = !drawn && (!!refusal || /unavailable|can't show/i.test(shown));
     widgets.push({
       kind: "dataframe",
       id: canvas?.dataset.sourceId ?? canvas?.dataset.assetId ?? String(index),
-      state: drawn ? "drawn" : failed ? "failed" : "waiting",
-      message: drawn ? "" : refusal ? text(refusal) : shown,
+      ...dataframeState(table),
       height: height(table),
     });
   });

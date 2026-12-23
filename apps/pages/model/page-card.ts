@@ -28,7 +28,8 @@
 // it was written with until its first screen next changes.
 //
 // `rich` says the first screen holds Mermaid, a dataframe, a view or an image, which
-// the JSON card can only stand in for. Nothing reads it yet.
+// the JSON card can only stand in for. The library's picture backfill offers
+// a rich card that has no current picture (viewer/card-backfill-offers.ts).
 import { surfaceRead } from "./page-surface-read.ts";
 import { readKind } from "./native-read.ts";
 import { PagesLink } from "./wordgard-doc.ts";
@@ -137,6 +138,9 @@ export function clipNode(node: unknown, room: number): PreviewNode | null {
   if (typeof node === "string") return clipText(node, room);
   if (!Array.isArray(node) || typeof node[0] !== "string" || WHOLE.has(node[0])) return null;
   const [tag, attrs, ...children] = node;
+  // A view placeholder's text is its view id, which `view_titles` is keyed
+  // by. A clipped id would name no view, or another one.
+  if ((attrs as Record<string, unknown> | null)?.["data-card-placeholder"] === "view") return null;
 
   const out: [string, Record<string, unknown>, ...unknown[]] = [
     tag,

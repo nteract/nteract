@@ -12,8 +12,9 @@
 //
 // Nothing is uploaded unless the first screen drew whole (card-shell.ts
 // `unfinishedFirstScreen`): every widget finished, and every view drew. A
-// draw that is declined holds
-// its hash for CARD_CAPTURE_HOLD_MS, then tries again, so a view that was
+// draw that is declined holds its hash for CARD_CAPTURE_HOLD_MS, then tries
+// again. The tab remembers the last declined hash only; the rest bounds the
+// draws of any other. So a view that was
 // still loading gets its picture later and one that stays broken costs a
 // draw per hold, not per rest. The stored picture, or the JSON card, stands
 // meanwhile.
