@@ -325,10 +325,18 @@ export function createWidgetSession(
   const BARE_REACT_COMPONENT_HINT =
     'React component exported directly. Export default { render: createRender(App) } from "@nteract/view" and read bindings with useData("alias"), not props.';
 
+  const CREATE_RENDER_MARK = Symbol.for("nteract.view.createRender");
+
   const REACT_ELEMENT_TYPES = new Set<symbol>([
     Symbol.for("react.element"),
     Symbol.for("react.transitional.element"),
   ]);
+
+  const REACT_HOOK_NAME =
+    "(?:use|useState|useEffect|useLayoutEffect|useInsertionEffect|useMemo|useCallback|useRef|useContext|useReducer|useId|useTransition|useDeferredValue|useSyncExternalStore|useImperativeHandle|useDebugValue|useActionState|useOptimistic|useFormStatus)";
+  const NULL_HOOK_ERROR = new RegExp(
+    `(?:Cannot read properties of null \\(reading ['"]${REACT_HOOK_NAME}['"]\\)|null is not an object \\(evaluating '[^']*\\.${REACT_HOOK_NAME}'\\)|can't access property ["']${REACT_HOOK_NAME}["'],[^\\n]*is null)`,
+  );
 
   function isReactElement(value: unknown): boolean {
     return (
@@ -338,12 +346,15 @@ export function createWidgetSession(
     );
   }
 
+  function isCreateRender(fn: unknown): boolean {
+    return (
+      typeof fn === "function" &&
+      Boolean((fn as unknown as Record<symbol, unknown>)[CREATE_RENDER_MARK])
+    );
+  }
+
   function rethrowWithReactHint(error: unknown): never {
-    if (
-      error instanceof TypeError &&
-      /\bnull\b/.test(error.message) &&
-      /\buse[A-Z]\w*\b/.test(error.message)
-    ) {
+    if (error instanceof TypeError && NULL_HOOK_ERROR.test(error.message)) {
       throw new Error(BARE_REACT_COMPONENT_HINT, { cause: error });
     }
     throw error;
@@ -532,7 +543,8 @@ export function createWidgetSession(
           host,
         });
       } catch (error) {
-        rethrowWithReactHint(error);
+        if (!isCreateRender(record.widget.render)) rethrowWithReactHint(error);
+        throw error;
       }
       if (isReactElement(result)) throw Error(BARE_REACT_COMPONENT_HINT);
       cleanup(lifetime.signal, result, diagnostic);

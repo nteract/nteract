@@ -303,6 +303,7 @@ const chartCatalog = await buildLibraryCatalog(process.cwd(), {
     "@nteract/view",
     "plotly.js",
     "react",
+    "react/jsx-runtime",
     "react-dom/client",
     "@observablehq/plot",
     "d3",

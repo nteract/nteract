@@ -484,30 +484,37 @@ function stubModule(specifier) {
       "    const { model, el, signal, host } = ctx;",
       "    if (signal?.aborted) return () => {};",
       "    const cleanups = [];",
-      "    const prev = _ctx;",
-      "    const prevInRender = globalThis.__pagesInCreateRender;",
-      "    _ctx = { model, host, signal, cleanups };",
-      "    globalThis.__pagesInCreateRender = true;",
-      "    try {",
-      "      for (let i = 0; i < 8; i++) {",
-      "        try { Component({ model, host, signal }); break; } catch (thrown) {",
-      "          if (thrown && typeof thrown.then === 'function') { await thrown; continue; }",
-      "          throw thrown;",
-      "        }",
+      "    for (let i = 0; i < 8; i++) {",
+      "      const prev = _ctx;",
+      "      const prevInRender = globalThis.__pagesInCreateRender;",
+      "      _ctx = { model, host, signal, cleanups };",
+      "      globalThis.__pagesInCreateRender = true;",
+      "      let suspended = null;",
+      "      try {",
+      "        Component({ model, host, signal });",
+      "        break;",
+      "      } catch (thrown) {",
+      "        if (thrown && typeof thrown.then === 'function') suspended = thrown;",
+      "        else throw thrown;",
+      "      } finally {",
+      "        globalThis.__pagesInCreateRender = prevInRender;",
+      "        _ctx = prev;",
       "      }",
-      "      if (el && !el.childNodes?.length && globalThis.document) {",
-      "        const div = globalThis.document.createElement('div');",
-      "        div.textContent = 'rendered';",
-      "        el.appendChild(div);",
-      "      }",
-      "    } finally { globalThis.__pagesInCreateRender = prevInRender; _ctx = prev; }",
+      "      await suspended;",
+      "    }",
+      "    if (el && !el.childNodes?.length && globalThis.document) {",
+      "      const div = globalThis.document.createElement('div');",
+      "      div.textContent = 'rendered';",
+      "      el.appendChild(div);",
+      "    }",
       "    return () => { for (const fn of cleanups.splice(0)) fn(); };",
       "  }",
+      "  render[Symbol.for('nteract.view.createRender')] = true;",
       "  return render;",
       "}",
     ].join("\\n");
   }
-  if (!specifier.startsWith("@/components/ui/") && specifier !== "lucide-react" && specifier !== "topojson-client" && specifier !== "pele" && !specifier.startsWith("semiotic/")) lines.push("export default p;");
+  if (!specifier.startsWith("@/components/ui/") && specifier !== "lucide-react" && specifier !== "topojson-client" && specifier !== "pele" && !specifier.startsWith("semiotic/") && specifier !== "react") lines.push("export default p;");
   const namedByLib = {
     ...${JSON.stringify(viewComponents)},
     "maplibre-gl": ${JSON.stringify(maplibreExports)},
@@ -527,6 +534,29 @@ function stubModule(specifier) {
     "@nteract/sift/parquet": ["loadTableFile", "readParquetMetadata"],
   };
   const renderChildren = "({ children } = {}) => children ?? null";
+  if (specifier === "react") {
+    lines.push(
+      "function _guardHook(name, impl) { return (...args) => { if (!globalThis.__pagesInCreateRender) throw new TypeError('Cannot read properties of null (reading ' + JSON.stringify(name) + ')'); return impl(...args); }; }",
+      "const _reactExports = {",
+      "  createElement: (type, props, ...children) => ({ $$typeof: Symbol.for('react.transitional.element'), type, props: { ...(props || {}), ...(children.length === 1 ? { children: children[0] } : children.length > 1 ? { children } : {}) } }),",
+      "  createContext: (value) => ({ _currentValue: value, Provider: ({ children } = {}) => children ?? null }),",
+      "  use: _guardHook('use', (v) => v),",
+      "  useState: _guardHook('useState', (init) => [typeof init === 'function' ? init() : init, () => {}]),",
+      "  useReducer: _guardHook('useReducer', (_r, init, initFn) => [initFn ? initFn(init) : init, () => {}]),",
+      "  useMemo: _guardHook('useMemo', (fn) => fn()),",
+      "  useCallback: _guardHook('useCallback', (fn) => fn),",
+      "  useRef: _guardHook('useRef', (init) => ({ current: init })),",
+      "  useEffect: _guardHook('useEffect', () => {}),",
+      "  useLayoutEffect: _guardHook('useLayoutEffect', () => {}),",
+      "  useId: _guardHook('useId', () => 'pages-id'),",
+      "  useContext: _guardHook('useContext', (ctx) => ctx?._currentValue),",
+      "  useDeferredValue: _guardHook('useDeferredValue', (v) => v),",
+      "  useImperativeHandle: _guardHook('useImperativeHandle', () => {}),",
+      "  useSyncExternalStore: _guardHook('useSyncExternalStore', (_sub, getSnap) => getSnap()),",
+      "};",
+      "export default new Proxy(p, { get(t, prop) { return Object.prototype.hasOwnProperty.call(_reactExports, prop) ? _reactExports[prop] : t[prop]; } });",
+    );
+  }
   for (const name of namedByLib[specifier] || []) {
     let value = "p." + name;
     if (specifier.startsWith("@/components/ui/")) {
@@ -534,11 +564,9 @@ function stubModule(specifier) {
     } else if (specifier === "lucide-react" && /^[A-Z]/.test(name)) {
       value = name === "LucideProvider" ? renderChildren : "() => null";
     } else if (specifier === "react/jsx-runtime" && (name === "jsx" || name === "jsxs")) {
-      value = "(type, props) => ({ $$typeof: Symbol.for('react.transitional.element'), type, props })";
-    } else if (specifier === "react" && name === "createElement") {
-      value = "(type, props, ...children) => ({ $$typeof: Symbol.for('react.transitional.element'), type, props, children })";
-    } else if (specifier === "react" && /^use[A-Z]/.test(name)) {
-      value = "(...args) => { if (!globalThis.__pagesInCreateRender) throw new TypeError('Cannot read properties of null (reading ' + " + JSON.stringify(name) + " + ')'); return p." + name + "(...args); }";
+      value = "(type, props) => ({ $$typeof: Symbol.for('react.transitional.element'), type, props: props || {} })";
+    } else if (specifier === "react") {
+      value = "Object.prototype.hasOwnProperty.call(_reactExports, " + JSON.stringify(name) + ") ? _reactExports[" + JSON.stringify(name) + "] : p." + name;
     }
     lines.push("export const " + name + " = " + value + ";");
   }
@@ -562,8 +590,11 @@ export async function resolve(specifier, context, nextResolve) {
     );
   }
   if (cfg.libraries.includes(specifier)) {
-    // Node has no map canvas and the installed UMD lacks the catalog's named exports.
-    if (specifier === "maplibre-gl") return { url: "pages-lib:maplibre-gl", shortCircuit: true };
+    // Node has no map canvas, the installed maplibre UMD lacks ESM exports, and React hooks must
+    // match the stubbed @nteract/view createRender context rather than resolving a local node_modules React.
+    if (specifier === "maplibre-gl" || specifier === "react" || specifier === "react/jsx-runtime") {
+      return { url: "pages-lib:" + encodeURIComponent(specifier), shortCircuit: true };
+    }
     try {
       return await nextResolve(specifier, context);
     } catch {
@@ -1886,17 +1917,25 @@ async function main() {
   // 4. Import entry and validate export contract
   const BARE_REACT_HINT =
     'React component exported directly. Export default { render: createRender(App) } from "@nteract/view" and read bindings with useData("alias"), not props.';
+  const CREATE_RENDER_MARK = Symbol.for("nteract.view.createRender");
+  const NULL_HOOK_ERROR = new RegExp(
+    ${JSON.stringify(
+      "(?:Cannot read properties of null \\(reading ['\"]" +
+        "(?:use|useState|useEffect|useLayoutEffect|useInsertionEffect|useMemo|useCallback|useRef|useContext|useReducer|useId|useTransition|useDeferredValue|useSyncExternalStore|useImperativeHandle|useDebugValue|useActionState|useOptimistic|useFormStatus)" +
+        "['\"]\\)|null is not an object \\(evaluating '[^']*\\." +
+        "(?:use|useState|useEffect|useLayoutEffect|useInsertionEffect|useMemo|useCallback|useRef|useContext|useReducer|useId|useTransition|useDeferredValue|useSyncExternalStore|useImperativeHandle|useDebugValue|useActionState|useOptimistic|useFormStatus)" +
+        "'\\)|can't access property [\"']" +
+        "(?:use|useState|useEffect|useLayoutEffect|useInsertionEffect|useMemo|useCallback|useRef|useContext|useReducer|useId|useTransition|useDeferredValue|useSyncExternalStore|useImperativeHandle|useDebugValue|useActionState|useOptimistic|useFormStatus)" +
+        "[\"'],[^\\n]*is null)",
+    )},
+  );
   const isReactEl = (v) =>
     typeof v === "object" &&
     v !== null &&
     (v.$$typeof === Symbol.for("react.element") ||
       v.$$typeof === Symbol.for("react.transitional.element"));
   const rethrowReact = (error) => {
-    if (
-      error instanceof TypeError &&
-      /\\bnull\\b/.test(error.message) &&
-      /\\buse[A-Z]\\w*\\b/.test(error.message)
-    ) {
+    if (error instanceof TypeError && NULL_HOOK_ERROR.test(error.message)) {
       throw new Error(BARE_REACT_HINT, { cause: error });
     }
     throw error;
@@ -1954,7 +1993,8 @@ async function main() {
         "render()",
       );
     } catch (error) {
-      rethrowReact(error);
+      if (!widget.render[CREATE_RENDER_MARK]) rethrowReact(error);
+      throw error;
     }
     if (isReactEl(renderCleanup)) {
       throw new Error(BARE_REACT_HINT);

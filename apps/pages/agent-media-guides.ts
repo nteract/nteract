@@ -732,7 +732,7 @@ Write the entry as a \`text/javascript\` source: send its code in \`set_source\`
 
 - \`createRender(App)\` mounts \`<App />\` inside a Suspense boundary, waits for initial data to commit, and unmounts on abort. Export as \`export default { render: createRender(App) };\` (or \`export default createRender(App)\` / \`export const render = createRender(App)\`).
 - \`useData("name")\` subscribes to \`change:<name>\` and decodes Parquet rows, CSV rows, JSON, text, or value bindings (\`as: "json"\` / \`as: "bytes"\`) automatically.
-- \`useModelState("key", defaultValue)\` returns \`[value, setValue]\` backed by \`state\`.
+- \`useModelState("key")\` returns \`[value, setValue]\` backed by \`state\` (seed initial values in the view's \`state\` object).
 
 **Plain JavaScript (D3 / Plot / Plotly / Canvas):** export \`default { render({ model, el, signal, host }) }\` (or a named \`render\` function). render receives { model, el, signal, host } and may return a cleanup function. See ${link(origin, "/llms/anywidget.txt", "Bringing an existing anywidget")} for \`state\`, \`stylesheet\`, \`as: "bytes"\` / \`as: "json"\`, and child \`models\`.
 
