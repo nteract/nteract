@@ -170,15 +170,10 @@ try {
     agentId,
   );
   assert.equal(recorded?.final, true, JSON.stringify(recorded));
-  // The next visit lists the picture.
-  await owner.reload();
-  await expect(card(owner, AGENT_TITLE).locator("img.page-card-image").first()).toBeVisible({
-    timeout: 30000,
-  });
-  await card(owner, AGENT_TITLE).screenshot({
-    path: path.join(shots, "card-backfill-light.png"),
-  });
-  // The module view's Page gets its picture from the frame's snapshot.
+  // The module view's Page gets its picture from the frame's snapshot. The
+  // pass draws one Page at a time, in the order their cards reach the grid:
+  // a row the device cache painted before the listing answered goes first.
+  // So both pictures are stored before the visit that lists them.
   await expect
     .poll(async () => (await moduleCard())?.image?.card_hash ?? null, {
       timeout: 90000,
@@ -186,6 +181,14 @@ try {
     })
     .toMatch(/^[0-9a-f]{64}$/);
   assert.deepEqual(themesFor(moduleId), ["dark", "light"]);
+  // The next visit lists both pictures.
+  await owner.reload();
+  await expect(card(owner, AGENT_TITLE).locator("img.page-card-image").first()).toBeVisible({
+    timeout: 30000,
+  });
+  await card(owner, AGENT_TITLE).screenshot({
+    path: path.join(shots, "card-backfill-light.png"),
+  });
   await expect(card(owner, MODULE_TITLE).locator("img.page-card-image").first()).toBeVisible({
     timeout: 30000,
   });

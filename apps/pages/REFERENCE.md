@@ -5733,15 +5733,18 @@ opens, then from each upload's answer.
 
 A picture is stored only when the first screen drew whole
 (`unfinishedFirstScreen` in [card-shell.ts](viewer/card-shell.ts)): every widget finished within the
-shell's 10 s wait, and every view drew. A view that is still loading, is
+shell's 10 s wait, and every view and table drew. A view that is still loading, is
 blocked, or failed (its chart drew its error box, or its renderer or data
 didn't load) declines the draw before anything is rasterized, in the open-Page
 capture and in the library backfill alike. The stored picture, or the JSON
 card, stands. The reason is that a picture stands until `card_hash` changes,
 and a view's document is not part of that hash: a picture of a chart's error
-would outlive the error. A diagram or table that gave up is still drawn as
-the Page shows it, because its source is in the Page document and fails the
-same way in every tab. An image that failed is drawn as its empty slot: a
+would outlive the error. A table that shows an error or a missing source
+declines the same way: its data is fetched, and a source-bound table reads
+its version from the sources document, so another tab may draw it. A table
+with no rows has drawn. A diagram that gave up is still drawn as the Page
+shows it, because its source is in the Page document and fails the same way
+in every tab. An image that failed is drawn as its empty slot: a
 repeatable failure for a missing asset, best effort for an https image that
 was unreachable at capture time. A declined capture holds its hash for
 10 minutes in that tab, then tries again; a changed first screen is not held.

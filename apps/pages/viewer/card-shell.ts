@@ -425,16 +425,19 @@ export function firstScreenReport(shell: Element): FirstScreenWidget[] {
 /**
  * Why `report`'s first screen isn't stored as the Page's card picture, or
  * null when it may be: `waiting` while a widget hasn't finished, `failed`
- * when a view didn't draw.
+ * when a view or a table didn't draw.
  *
  * A stored picture stands until the first screen's `card_hash` changes, and
  * a view's document is not part of that hash. So a picture is stored only
  * when it shows the first screen whole. A view that failed here (its chart
  * threw, its renderer or data didn't load, or the tab may not read it) may
  * draw in another tab or on a later visit, and nothing would replace a
- * picture of its error. A diagram or table that gave up is drawn as the
- * Page shows it: its source is in the Page document, so the same first
- * screen fails the same way everywhere. An image that failed is drawn as
+ * picture of its error. A table is the same: its data is fetched, and a
+ * source-bound table reads its version from the sources document, so a
+ * failed fetch or a sources document that hasn't arrived shows an error
+ * another tab wouldn't. A table with no rows has drawn. A diagram that
+ * gave up is drawn as the Page shows it: its source is in the Page
+ * document, so it fails the same way everywhere. An image that failed is drawn as
  * its empty slot. That is a repeatable failure for a missing asset, and
  * best effort for an https image that was unreachable at capture time.
  */
@@ -443,7 +446,8 @@ export function unfinishedFirstScreen(
 ): "waiting" | "failed" | null {
   if (report.some((widget) => widget.state === "waiting")) return "waiting";
   const undrawn = (widget: FirstScreenWidget) =>
-    widget.kind === "view" && (widget.state === "failed" || widget.state === "blocked");
+    (widget.kind === "view" || widget.kind === "dataframe") &&
+    (widget.state === "failed" || widget.state === "blocked");
   return report.some(undrawn) ? "failed" : null;
 }
 

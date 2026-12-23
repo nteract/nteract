@@ -319,6 +319,10 @@ test("helpers: key, language, bounded size and clipping", () => {
   assert.equal(sizeWithin(["p", {}, "abc"], 100), JSON.stringify(["p", {}, "abc"]).length);
   assert.equal(sizeWithin(["p", {}, "x".repeat(1000)], 100), Infinity);
   assert.deepEqual(clipNode(["p", {}, "hello world"], 14), ["p", {}, "hel"]);
+  // A view placeholder's text is its view id: kept whole or dropped, never cut.
+  const placeholder = ["p", { "data-card-placeholder": "view" }, "timings_chart"];
+  assert.equal(clipNode(placeholder, 44), null);
+  assert.deepEqual(clipNode(["li", {}, placeholder, "tail"], 60), ["li", {}]);
   assert.equal(clipNode(["tr", {}, ["td", {}, "a"]], 4), null);
   assert.equal(clipNode(["p", {}, "x"], 3), null);
 });

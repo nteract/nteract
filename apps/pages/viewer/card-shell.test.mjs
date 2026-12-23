@@ -239,9 +239,13 @@ test("a first screen is stored only when every widget finished and every view dr
   assert.equal(unfinishedFirstScreen([prose, view("failed")]), "failed");
   assert.equal(unfinishedFirstScreen([prose, view("blocked")]), "failed");
   assert.equal(unfinishedFirstScreen([view("failed"), view("waiting")]), "waiting");
-  // A diagram, table or image that gave up fails the same way in every tab.
+  // A table's error may be a failed fetch or sources that haven't arrived.
+  assert.equal(unfinishedFirstScreen([{ ...prose, kind: "dataframe", state: "failed" }]), "failed");
+  assert.equal(unfinishedFirstScreen([{ ...prose, kind: "dataframe", state: "drawn" }]), null);
+  // A diagram or image that gave up is drawn as the Page shows it.
   for (const kind of ["diagram", "dataframe", "image"]) {
-    assert.equal(unfinishedFirstScreen([{ ...prose, kind, state: "failed" }]), null, kind);
+    if (kind !== "dataframe")
+      assert.equal(unfinishedFirstScreen([{ ...prose, kind, state: "failed" }]), null, kind);
     assert.equal(unfinishedFirstScreen([{ ...prose, kind, state: "waiting" }]), "waiting", kind);
   }
 });
