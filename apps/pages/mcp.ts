@@ -238,7 +238,7 @@ const editOperation = {
     },
     source_id: string,
     name: string,
-    source_revision: { ...nullableString, description: "Revision, or null/omit to create." },
+    source_revision: { ...nullableString, description: "Revision (omit to create)." },
     view_id: string,
     module: {
       ...sourceBinding,
@@ -252,11 +252,11 @@ const editOperation = {
     patch: { type: "object" },
     expected: { type: "object" },
     reset: { type: "array", items: string },
-    imports: { type: "object", description: "Custom Page JS helpers only; omit hosted libs." },
+    imports: { type: "object", description: "Custom Page JS helpers only." },
     stylesheet: sourceBinding,
     models: { type: "object" },
     spec: { type: "object" },
-    view_revision: { ...nullableString, description: "Revision, or null/omit to create." },
+    view_revision: { ...nullableString, description: "Revision (omit to create)." },
     align: choice("inline", ...ALIGNMENTS),
     dark_asset_id: {
       ...nullableString,
@@ -266,15 +266,13 @@ const editOperation = {
     ...locator,
     column: {
       ...string,
-      description:
-        "Header text for table row node_id (rows[0]=header; omit match_text for whole cell).",
+      description: "Table header for row node_id (omit match_text for whole cell).",
     },
-    replacement: { ...string, description: "Literal text." },
-    replacement_markdown: { ...string, description: "Inline Markdown." },
+    replacement: { ...string, description: "Literal." },
+    replacement_markdown: { ...string, description: "Inline MD." },
     add: {
       ...addSchema,
-      description:
-        'format_match marks. {"variant":"light"} softens colors/mutes text. Clear color with remove:["color"].',
+      description: 'Marks; {"variant":"light"} softens; remove:["color"] clears.',
     },
     remove: { type: "array", items: choice(...MARK_NAMES) },
     all: { ...boolean, description: "format_match: all in node." },
@@ -542,18 +540,16 @@ export const tools: McpToolDescriptor[] = [
     "edit_page",
     "Atomic Page/Project edits (no H1 repeating title). Pass page_id or project_id, never both. /llms/editing.txt, /llms/views.txt.\n" +
       "replace_match: match_text + replacement|replacement_markdown; replace_nodes: {op, node_id, through_node_id?, markdown}.\n" +
-      "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (no markdown).\n" +
-      "set_footnote: {op, note_id, markdown}.\n" +
-      "set_source: {op, source_id, source_revision?, text, media_type} | {..., asset_id} | {..., source_from:{project_id,source_id,revision:source_revision}}.\n" +
+      "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (no markdown). set_footnote: {op, note_id, markdown}.\n" +
+      "set_source: {op, source_id, source_revision?, text|asset_id|source_from:{project_id,source_id,revision:source_revision}, media_type}.\n" +
       "set_view: {op, view_id, title?, module|spec, data?, state?, persistence?, imports?, view_revision?} (solo; /llms/figures.txt for Figure + FigureControls).\n" +
-      "set_view_state: {op, view_id|channel, patch?, expected?, reset?} (solo).\n" +
+      "set_view_state: {op, view_id|channel, patch?, expected?, reset?}.\n" +
       "insert_node: {op, type: 'view'|'dataframe', attrs: {view_id} | {binding: {source_id}}, after_node_id?}",
     {
       ...guard,
       conflict_scope: {
         ...choice("page", "target"),
-        description:
-          "Omit: replace/format_match, set_node, inserts apply past unrelated changes. page: exact revision.",
+        description: "Omit for target-scoped rebase; page for exact revision.",
       },
       operations: { type: "array", items: editOperation },
     },
