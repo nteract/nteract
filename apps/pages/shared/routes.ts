@@ -451,8 +451,7 @@ export function readPageRoute(input: string | URL): PageRoute {
     const library = readLibraryView(url.searchParams);
     return { kind: "pages", library, path: libraryPath(PAGES_PATH, library) };
   }
-  // /s/<id> links predate the Project name; they open the Project's own path.
-  const project = /^\/(?:project|s)\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
+  const project = /^\/project\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
   if (project) {
     const slug = project[2] ?? null;
     if (!isProjectId(project[1]) || (slug !== null && !isPageSlug(slug)))

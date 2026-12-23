@@ -35,12 +35,7 @@ const CONDITIONAL = [
  */
 export function pageShellSlug(request: Request, url: URL = new URL(request.url)): string | null {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
-  if (
-    !url.pathname.startsWith("/p/") &&
-    !url.pathname.startsWith("/project/") &&
-    !url.pathname.startsWith("/s/")
-  )
-    return null;
+  if (!url.pathname.startsWith("/p/") && !url.pathname.startsWith("/project/")) return null;
   const route = readPageRoute(url.href);
   return route.kind === "page" || route.kind === "project" ? route.slug : null;
 }

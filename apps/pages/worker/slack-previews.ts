@@ -127,7 +127,7 @@ export function slackTarget(value: unknown, origin: string): SlackTarget | null 
         ? { kind: "page", pageId: route.pageId }
         : null;
     }
-    const project = /^\/(?:project|s)\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
+    const project = /^\/project\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
     if (project && isProjectId(project[1]) && (project[2] === undefined || isPageSlug(project[2])))
       return { kind: "project", projectId: project[1] };
     return null;

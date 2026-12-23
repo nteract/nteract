@@ -146,26 +146,26 @@ test("slugged links resolve to the same published Page and asset paths do not", 
   assert.equal(slackPageId(`${origin}/p/${id}/preview.json`, origin), null);
 });
 
-test("slackTarget resolves Pages and Projects (including /s/ and slugs) and rejects asset paths", () => {
+test("slackTarget resolves Pages and Projects (including slugs) and rejects /s/ and asset paths", () => {
   const projectId = `prj_${id}`;
+  const legacyProjectId = `sp_${id}`;
   assert.deepEqual(slackTarget(`${origin}/p/${id}`, origin), { kind: "page", pageId: id });
   assert.deepEqual(slackTarget(`${origin}/p/${id}/My-Page`, origin), { kind: "page", pageId: id });
   assert.deepEqual(slackTarget(`${origin}/project/${projectId}`, origin), {
     kind: "project",
     projectId,
   });
+  assert.deepEqual(slackTarget(`${origin}/project/${legacyProjectId}`, origin), {
+    kind: "project",
+    projectId: legacyProjectId,
+  });
   assert.deepEqual(slackTarget(`${origin}/project/${projectId}/Launch-Plan`, origin), {
     kind: "project",
     projectId,
   });
-  assert.deepEqual(slackTarget(`${origin}/s/${projectId}`, origin), {
-    kind: "project",
-    projectId,
-  });
-  assert.deepEqual(slackTarget(`${origin}/s/${projectId}/Launch-Plan#intro`, origin), {
-    kind: "project",
-    projectId,
-  });
+  assert.equal(slackTarget(`${origin}/s/${projectId}`, origin), null);
+  assert.equal(slackTarget(`${origin}/s/${legacyProjectId}`, origin), null);
+  assert.equal(slackTarget(`${origin}/s/${projectId}/Launch-Plan#intro`, origin), null);
   assert.equal(slackPageId(`${origin}/project/${projectId}`, origin), null);
   assert.equal(slackTarget(`${origin}/project/${projectId}/preview.json`, origin), null);
   assert.equal(slackTarget(`${origin}/project/${projectId}/preview.png`, origin), null);
@@ -229,6 +229,7 @@ test("Project Slack unfurls and details emit /project/<id> URLs and never expose
         source: "composer",
         unfurl_id: "composer-project",
         links: [
+          { url: `${origin}/project/${projectId}` },
           { url: `${origin}/s/${projectId}` },
           { url: `${origin}/project/${missingProjectId}` },
         ],
@@ -238,8 +239,9 @@ test("Project Slack unfurls and details emit /project/<id> URLs and never expose
     { send },
   );
   assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.metadata.entities.length, 2);
   const [publishedEntity, missingEntity] = calls[0].body.metadata.entities;
-  assert.equal(publishedEntity.app_unfurl_url, `${origin}/s/${projectId}`);
+  assert.equal(publishedEntity.app_unfurl_url, `${origin}/project/${projectId}`);
   assert.equal(publishedEntity.url, `${origin}/project/${projectId}`);
   assert.deepEqual(publishedEntity.external_ref, { id: projectId, type: "pages.project" });
   assert.equal(publishedEntity.entity_payload.attributes.display_type, "Project");

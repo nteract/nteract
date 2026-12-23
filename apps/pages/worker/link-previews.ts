@@ -133,8 +133,7 @@ const ROUTE = /^\/(p|project)\/([^/]*)\/(meta|card)\.json$/;
  * `/p/<id>/<file>.json` or `{ kind: "project", projectId, file }` for
  * `/project/<id>/<file>.json`, where `file` is "meta" or "card". The ID is
  * the path segment as sent, unchecked: a malformed one answers the kind's
- * one 404, after authentication. The older `/s/<id>` Project route has no
- * JSON routes; those paths stay the app's.
+ * one 404, after authentication.
  */
 export function readLinkRoute(pathname: string): LinkRoute | null {
   const match = ROUTE.exec(pathname);

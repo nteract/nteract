@@ -419,7 +419,6 @@ test("Project previews resolve through host mappings without leaking document_id
   for (const path of [
     `/project/${projectId}/preview.json`,
     `/project/${projectId}/preview.png?v=1`,
-    `/s/${projectId}/preview.json`,
     `/project/${missingProjectId}/preview.json`,
     `/project/${missingProjectId}/preview.png?v=1`,
   ]) {
@@ -427,6 +426,7 @@ test("Project previews resolve through host mappings without leaking document_id
     assert.equal(res.status, 404, path);
     assert.equal(res.headers.get("cache-control"), "no-store", path);
   }
+  assert.equal((await send(`/s/${projectId}/preview.json`)).status, 404);
 
   // Publish a snapshot on the Project's content Page.
   await w.env.PAGES_ASSETS.put(imageAssetKey(pageId, asset), image);
@@ -447,12 +447,7 @@ test("Project previews resolve through host mappings without leaking document_id
   const expectedImageUrl = projectPreviewImageUrl(origin, projectId, 1);
   assert.equal(expectedImageUrl, `${origin}/project/${projectId}/preview.png?v=1`);
 
-  for (const route of [
-    `/project/${projectId}`,
-    `/s/${projectId}`,
-    `/project/${projectId}/Unapproved-slug`,
-    `/s/${projectId}/Unapproved-slug`,
-  ]) {
+  for (const route of [`/project/${projectId}`, `/project/${projectId}/Unapproved-slug`]) {
     const html = await (await send(route)).text();
     assert.match(html, /<title>Project Launch · Pages<\/title>/);
     assert.doesNotMatch(html, /Unapproved slug/);
@@ -462,8 +457,16 @@ test("Project previews resolve through host mappings without leaking document_id
     assert.doesNotMatch(html, /Secret Project Title/);
     assert.ok(!html.includes(pageId), `${route} HTML must never expose document_id`);
   }
+  // Legacy /s/ paths are not Project routes and never serve published Project previews.
+  for (const route of [`/s/${projectId}`, `/s/${projectId}/Unapproved-slug`]) {
+    const html = await (await send(route)).text();
+    assert.doesNotMatch(html, /Project Launch/);
+    assert.doesNotMatch(html, /Secret Project Title/);
+    assert.ok(!html.includes(pageId), `${route} HTML must never expose document_id`);
+  }
 
-  for (const jsonRoute of [`/project/${projectId}/preview.json`, `/s/${projectId}/preview.json`]) {
+  {
+    const jsonRoute = `/project/${projectId}/preview.json`;
     const res = await send(jsonRoute);
     assert.equal(res.status, 200, jsonRoute);
     assert.equal(res.headers.get("cache-control"), "no-store");
@@ -475,17 +478,18 @@ test("Project previews resolve through host mappings without leaking document_id
     assert.equal(body.author, "Kyle Kelley");
     assert.equal(body.image_url, expectedImageUrl);
   }
+  assert.equal((await send(`/s/${projectId}/preview.json`)).status, 404);
 
-  for (const pngRoute of [
-    `/project/${projectId}/preview.png?v=1`,
-    `/s/${projectId}/preview.png?v=1`,
-  ]) {
+  {
+    const pngRoute = `/project/${projectId}/preview.png?v=1`;
     const png = await send(pngRoute);
     assert.equal(png.status, 200, pngRoute);
     assert.equal(png.headers.get("content-type"), "image/png");
     assert.equal(png.headers.get("cache-control"), "public, max-age=300");
     assert.deepEqual(new Uint8Array(await png.arrayBuffer()), image);
   }
+  const legacyPng = await send(`/s/${projectId}/preview.png?v=1`);
+  assert.notEqual(legacyPng.headers.get("content-type"), "image/png");
   assert.equal((await send(`/project/${projectId}/preview.png?v=2`)).status, 200);
   // The image route stored where the Project points, and needs no host after that.
   const pointerKey = projectPreviewPointerKey(projectId);

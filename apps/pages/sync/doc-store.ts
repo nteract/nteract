@@ -5,7 +5,6 @@ import { cbor } from "../shared/cbor.ts";
 // uses IndexedDB (idb-byte-store.ts); the host uses its Durable Object storage.
 //
 //   sync/<doc>/m2               manifest { version: 2, seq, format, snapshot, heads }
-//   sync/<doc>/m                legacy manifest, read only until upgraded
 //   sync/<doc>/c/<seq>          chunk descriptor { seq, parts, bytes }
 //   sync/<doc>/o/<seq>/<part>   object written by manifest seq, in parts
 //   sync/<doc>/s                the browser's encoded sync state with the host
@@ -69,8 +68,6 @@ export const COMPACT_MAX_CHUNKS = 256;
 
 const manifestKey = (id: string): string => `sync/${id}/m2`;
 
-const legacyManifestKey = (id: string): string => `sync/${id}/m`;
-
 const objectKey = (id: string, seq: number, part: number): string => `sync/${id}/o/${seq}/${part}`;
 
 const chunkKey = (id: string, seq: number): string => `sync/${id}/c/${seq}`;
@@ -113,7 +110,7 @@ export class DocStore {
   async ids(): Promise<string[]> {
     const keys = await this.#bytes.list("sync/");
     const ids = [
-      ...new Set(keys.filter((k) => /\/m2?$/.test(k)).map((k) => k.slice(5, k.lastIndexOf("/")))),
+      ...new Set(keys.filter((k) => k.endsWith("/m2")).map((k) => k.slice(5, k.lastIndexOf("/")))),
     ];
     await Promise.all(ids.map((id) => this.open(id)));
     return ids.filter((id) => Boolean(this.#manifests.get(id)));
@@ -124,23 +121,26 @@ export class DocStore {
    */
   async open(id: string): Promise<DocManifest | null> {
     if (this.#manifests.has(id)) return this.#manifests.get(id) ?? null;
-    const bytes =
-      (await this.#bytes.load(manifestKey(id))) ?? (await this.#bytes.load(legacyManifestKey(id)));
-    const manifest = bytes ? normalize(cbor.decode(bytes) as Record<string, unknown>) : null;
-    if (manifest?.version === 2) {
-      // Every committed seq after the snapshot is an append. Read that exact
-      // range, not a prefix listing that could include an interrupted append.
-      manifest.chunks = await Promise.all(
-        Array.from({ length: manifest.seq - (manifest.snapshot?.seq ?? 0) }, async (_, i) => {
-          const seq = (manifest.snapshot?.seq ?? 0) + i + 1;
-          const chunkBytes = await this.#bytes.load(chunkKey(id, seq));
-          if (!chunkBytes) throw new Error(`Missing stored chunk descriptor ${id}/${seq}`);
-          const chunk = cbor.decode(chunkBytes) as ObjectDescriptor;
-          if (chunk.seq !== seq) throw new Error(`Invalid stored chunk descriptor ${id}/${seq}`);
-          return chunk;
-        }),
-      );
+    const bytes = await this.#bytes.load(manifestKey(id));
+    if (!bytes) {
+      if (await this.#bytes.load(`sync/${id}/m`))
+        throw new Error(`Legacy manifest sync/${id}/m is unsupported`);
+      if (!this.#manifests.has(id)) this.#manifests.set(id, null);
+      return null;
     }
+    const manifest = normalize(cbor.decode(bytes) as Record<string, unknown>);
+    // Every committed seq after the snapshot is an append. Read that exact
+    // range, not a prefix listing that could include an interrupted append.
+    manifest.chunks = await Promise.all(
+      Array.from({ length: manifest.seq - (manifest.snapshot?.seq ?? 0) }, async (_, i) => {
+        const seq = (manifest.snapshot?.seq ?? 0) + i + 1;
+        const chunkBytes = await this.#bytes.load(chunkKey(id, seq));
+        if (!chunkBytes) throw new Error(`Missing stored chunk descriptor ${id}/${seq}`);
+        const chunk = cbor.decode(chunkBytes) as ObjectDescriptor;
+        if (chunk.seq !== seq) throw new Error(`Invalid stored chunk descriptor ${id}/${seq}`);
+        return chunk;
+      }),
+    );
     if (!this.#manifests.has(id)) this.#manifests.set(id, manifest);
     return this.#manifests.get(id) ?? null;
   }
@@ -187,9 +187,11 @@ export class DocStore {
       heads: [...heads],
     };
 
-    const descriptorEntry: ByteStoreEntry[] =
-      m.version === 2 ? [[chunkKey(id, seq), cbor.encode(object)]] : [];
-    await this.#commit(id, next, [...this.#parts(id, seq, chunk), ...descriptorEntry, ...extra]);
+    await this.#commit(id, next, [
+      ...this.#parts(id, seq, chunk),
+      [chunkKey(id, seq), cbor.encode(object)],
+      ...extra,
+    ]);
     return next;
   }
 
@@ -245,8 +247,6 @@ export class DocStore {
   async remove(id: string): Promise<void> {
     const m = await this.open(id);
     if (!m) return;
-    // Remove the fallback first; a crash must never expose a stale legacy doc.
-    await this.#bytes.remove(legacyManifestKey(id));
     await this.#bytes.remove(manifestKey(id));
     this.#manifests.set(id, null);
     await this.#bytes.remove(syncStateKey(id));
@@ -266,15 +266,11 @@ export class DocStore {
   }
 
   async #commit(id: string, next: DocManifest, entries: ReadonlyArray<ByteStoreEntry>) {
-    // Legacy manifests retain their inline chunks until the next compaction.
-    // The v2 cache has the same shape for callers, but disk metadata is O(1)
-    // in chunk count (heads still scale with concurrent writers).
+    // The in-memory cache keeps `chunks` for callers, while disk metadata is
+    // O(1) in chunk count (heads still scale with concurrent writers).
     const { chunks: _chunks, ...manifest } = next;
     try {
-      await this.#bytes.saveMany([
-        ...entries,
-        [manifestKey(id), cbor.encode(next.version === 2 ? manifest : next)],
-      ]);
+      await this.#bytes.saveMany([...entries, [manifestKey(id), cbor.encode(manifest)]]);
     } catch (error) {
       // A rejected put may have committed. Reload before allocating a seq so
       // a retry cannot overwrite objects the durable manifest already names.
@@ -283,10 +279,6 @@ export class DocStore {
       throw error;
     }
     this.#manifests.set(id, next);
-    // An old viewer must not read v2 as an empty chunk list and rewrite it as
-    // v1. Publish only at m2; remove the old viewer's key after that commit.
-    if (await this.#bytes.load(legacyManifestKey(id)))
-      await this.#bytes.remove(legacyManifestKey(id));
   }
 
   *#parts(id: string, seq: number, bytes: Uint8Array): Generator<ByteStoreEntry, void, void> {
@@ -377,14 +369,13 @@ function partCount(bytes: Uint8Array): number {
 }
 
 function normalize(m: Record<string, unknown>): DocManifest {
-  if (m["version"] !== undefined && m["version"] !== 2)
-    throw new Error(`Unsupported manifest version ${m["version"]}`);
+  if (m["version"] !== 2) throw new Error(`Unsupported manifest version ${m["version"]}`);
   return {
-    ...(m["version"] === 2 ? { version: 2 as const } : {}),
+    version: 2 as const,
     seq: m["seq"] as number,
     format: (m["format"] ?? "automerge") as DocStoreFormat,
     snapshot: (m["snapshot"] ?? null) as ObjectDescriptor | null,
-    chunks: (m["chunks"] ?? []) as ObjectDescriptor[],
+    chunks: [],
     heads: (m["heads"] ?? []) as string[],
   };
 }
