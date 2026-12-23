@@ -772,6 +772,20 @@ export function Library({
     overview &&
     !homeRowsStale &&
     (rows.length > 0 || (!view.loading && !view.failed && !!projects?.length));
+  // An account with nothing in the default unfiltered view sees Get started,
+  // with no list options (group, sort, display) above it.
+  const getStarted =
+    empty &&
+    !params.query &&
+    !params.access &&
+    !params.projectId &&
+    !normalizedQuery &&
+    !chosen.access &&
+    !chosen.projectId &&
+    !view.canLoadMore &&
+    !drafts?.length
+      ? onStarter
+      : undefined;
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
   // The host allows only the Project owner and editors to add Pages to a Project.
@@ -938,7 +952,8 @@ export function Library({
             </div>
           </>
         ) : (
-          list && (
+          list &&
+          !getStarted && (
             <list.LibraryOptions
               chosen={chosen}
               dateGroupAvailable={dateGroupAvailable}
@@ -1014,20 +1029,11 @@ export function Library({
             </button>
           </p>
         )}
-        {empty &&
-        onStarter &&
-        !params.query &&
-        !params.access &&
-        !params.projectId &&
-        !normalizedQuery &&
-        !chosen.access &&
-        !chosen.projectId &&
-        !view.canLoadMore &&
-        !drafts?.length ? (
+        {getStarted ? (
           <Suspense fallback={null}>
             <GetStarted
               fallback={emptyState}
-              onCopy={onStarter}
+              onCopy={getStarted}
               onBlank={onCreate}
               disabled={creating}
               account={viewerProfile}
