@@ -32,7 +32,12 @@ export function ListHeader({
       <div className="library-heading library-list-heading">
         <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
           {title}
-          {note && <span className="library-list-note">{note}</span>}
+          {note && (
+            <>
+              {" "}
+              <span className="library-list-note">{note}</span>
+            </>
+          )}
         </h1>
         {children}
       </div>

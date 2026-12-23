@@ -38,7 +38,7 @@ const TYPES = {
 // The viewer's hashed files (scripts/viewer-chunks.mjs) and the paths the
 // shell answers with index.html.
 const HASHED_FILE = /^\/(?:chunks\/[A-Z2-7]{8}\.js|[a-z]+-[A-Z2-7]{8}\.(?:js|css|wasm))$/;
-const SHELL_PATH = /^\/(?:$|pages\/?$|projects\/?$|inbox\/?$|p\/|project\/)/;
+const SHELL_PATH = /^\/(?:$|pages\/?$|projects\/?$|trash\/?$|inbox\/?$|p\/|project\/)/;
 
 function selfSignedCertificate() {
   const directory = mkdtempSync(path.join(tmpdir(), "pages-edge-proxy-"));

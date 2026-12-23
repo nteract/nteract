@@ -1728,7 +1728,8 @@ dialog::backdrop {
 }
 /* Headings focused programmatically for screen-reader announcements draw no focus ring. */
 .no-access h1:focus,
-.trash-view h1:focus {
+.trash-view h1:focus,
+.library-list-heading h1:focus {
   outline: none;
 }
 .welcome .access-notice p {
@@ -2590,6 +2591,8 @@ html:has(main.workspace.document) {
   align-items: center;
   gap: 0.25rem;
   min-width: 0;
+  /* The first link's text lines up with the page's edge. */
+  margin-inline-start: -0.7rem;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -2609,9 +2612,6 @@ html:has(main.workspace.document) {
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
-}
-.home-lists a:first-child {
-  margin-inline-start: -0.7rem;
 }
 .home-lists a:hover {
   color: var(--foreground);
@@ -2900,10 +2900,14 @@ html:has(main.workspace.document) {
     min-height: 44px;
   }
 }
-/* Phones: the Project chits and tabs each scroll sideways when they don't fit,
-   the options share the next row and wrap rather than clip, every control is
-   at least 40-44px tall, and menus open as a bottom sheet. */
+/* Phones: Home's list links scroll sideways when they don't fit, the options
+   share the next row and wrap rather than clip, every control is at least
+   40-44px tall, and menus open as a bottom sheet. */
 @media (max-width: 640px) {
+  .index-back-link {
+    min-height: 44px;
+    margin-bottom: 0;
+  }
   .app-header.dashboard-header {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "nav actions" "search search";

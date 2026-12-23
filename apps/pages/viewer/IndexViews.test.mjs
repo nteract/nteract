@@ -489,7 +489,7 @@ test("each view lists its own Pages under its own head, with no tabs or Project 
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
   assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Launch", "Loose notes", "Archive"]);
-  assert.deepEqual(head(host), { title: "All Pages", note: "4 Pages", create: true, home: "/" });
+  assert.deepEqual(head(host), { title: "Your Pages", note: "4 Pages", create: true, home: "/" });
 
   await app.rerender(createElement(Library, { ...props, view: {} }));
   await settle();
@@ -559,9 +559,9 @@ test("an address with a Project lists the Pages in that Project; its banner open
   assert.deepEqual(views, [], "views the address gave report nothing back");
   await click(button(host, "Clear Project filter"));
   await settle();
-  assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
+  assert.deepEqual(calls.at(-1), { limit: 50 }, "Clear returns to every Page");
   assert.deepEqual(views.at(-1), [
-    { query: "", access: "owned", sort: "activity", projectId: null, group: "date" },
+    { query: "", access: null, sort: "activity", projectId: null, group: "date" },
     { replace: false },
   ]);
   assert.equal(host.querySelector(".library-project-banner"), null);
@@ -638,13 +638,13 @@ test("a Project the account can't list says so and offers to clear the filter", 
   assert.deepEqual(projectRefreshes, [{}]);
   await click(button(host, "Clear Project filter"));
   await settle();
-  assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
+  assert.deepEqual(calls.at(-1), { limit: 50 }, "Clear returns to every Page");
   assert.deepEqual(views.at(-1), [
-    { query: "", access: "owned", sort: "activity", projectId: null, group: "date" },
+    { query: "", access: null, sort: "activity", projectId: null, group: "date" },
     { replace: false },
   ]);
   assert.equal(host.querySelector(".library-filter-notice"), null);
-  assert.equal(text(host, ".index-row-link").length, 4);
+  assert.equal(text(host, ".index-row-link").length, 5, "shared Pages too");
   await app.unmount();
 });
 
@@ -1021,6 +1021,11 @@ test("a new view keeps the results in place: no status line above them, and one 
   held = true;
   await app.rerender(createElement(Library, { ...props, view: { access: "shared" } }));
   assert.equal(host.querySelector(".library-body"), body, "the same body stays");
+  assert.deepEqual(
+    head(host),
+    { title: "Shared with you", note: null, create: false, home: "/" },
+    "the rows that still show are not the new list's count",
+  );
   assert.equal(progress.dataset.active, "true", "the bar runs");
   assert.equal(body.dataset.stale, "true", "the rows it replaces dim");
   assert.equal(host.querySelector(".index-searching"), null, "no line pushed above the rows");
@@ -4097,7 +4102,7 @@ test("the Loose Pages view lists project_id none as a grid under its own head", 
     ["Loose notes"],
   );
   assert.equal(host.querySelector(".index-row-link"), null);
-  assert.deepEqual(text(host, "h1"), ["Loose Pages1 Page"]);
+  assert.deepEqual(text(host, "h1"), ["Loose Pages 1 Page"]);
   assert.deepEqual(head(host), { title: "Loose Pages", note: "1 Page", create: true, home: "/" });
   // None of the library's chrome: tabs, Project bar, grouping, display.
   for (const gone of [

@@ -728,6 +728,11 @@ test("a library choice pushes the address at / and /pages, and Back restores the
   await settle();
   assert.equal(location.pathname + location.search, "/?show=shared");
   assert.equal(heading(), "Shared with you");
+  assert.equal(
+    document.activeElement,
+    document.querySelector("main h1"),
+    "the link left with Home, so the list's heading takes the keyboard",
+  );
   history.back();
   await settle();
   assert.equal(location.pathname + location.search, "/", "Back");

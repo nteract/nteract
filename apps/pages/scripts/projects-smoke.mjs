@@ -1214,6 +1214,7 @@ try {
   // The owned view has no link; its address still works.
   await alice.goto(at("?show=owned"));
   await expect(alice).toHaveURL(at("?show=owned"));
+  await expect(listHeading("Your Pages")).toBeVisible();
   await expect(rowLink("Zeta loose note")).toBeVisible();
   await expect(rowLink("Roadmap")).toHaveCount(0);
   complete("The library lists everything, the account's own Pages and Pages shared with it");
@@ -1231,7 +1232,8 @@ try {
   await expect(rowLink("Alpha survey")).toBeVisible();
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
   await projectBanner.getByRole("button", { name: "Clear Project filter" }).click();
-  await expect(alice).toHaveURL(at("?show=owned"));
+  await expect(alice).toHaveURL(at(""));
+  await expect(listHeading("All Pages")).toBeVisible();
   await expect(projectBanner).toHaveCount(0);
   await expect(rowLink("Zeta loose note")).toBeVisible();
   await alice.goBack();
@@ -1524,10 +1526,8 @@ try {
     window.innerWidth,
   ]);
   assert.ok(width[0] <= width[1], `the library scrolls sideways on a phone: ${width}`);
-  console.log(
-    `[projects-smoke] the Home link on a 390px phone is ${(await narrowHome.boundingBox()).height}px tall`,
-  );
   for (const control of [
+    narrowHome,
     sortSegment(narrow, "Last activity"),
     sortSegment(narrow, "Title"),
     narrow.getByRole("button", { name: "New Page", exact: true }),

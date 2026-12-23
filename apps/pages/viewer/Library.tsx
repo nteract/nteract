@@ -219,6 +219,8 @@ export type LibraryRowsProps = {
 
 /** The list of every Page the account can open, at /pages. */
 export const ALL_PAGES = "All Pages";
+/** The list `show=owned` names. Nothing links to it; its address still opens. */
+export const OWNED_PAGES = "Your Pages";
 /** The list of other people's Pages the account can open (`show=shared`). */
 export const SHARED_PAGES = "Shared with you";
 /** The list an older `project=<id>` link opens; its banner names the Project. */
@@ -682,10 +684,13 @@ export function Library({
   }, [waitingForList]);
   // Whether the rows are every row: the last settled answer had no cursor.
   // A recheck over rows that still show keeps what that answer said.
-  const settledComplete = useRef(false);
-  if (snapshot.state.name === "ready") settledComplete.current = snapshot.state.cursor === null;
-  else if (view.loading || view.failed) settledComplete.current = false;
-  const complete = settledComplete.current;
+  // It holds for the request that answer was for: rows a new request still
+  // shows are another list's.
+  const settledComplete = useRef<LibraryRequest | null>(null);
+  if (snapshot.state.name === "ready")
+    settledComplete.current = snapshot.state.cursor === null ? snapshot.state.params : null;
+  else if (view.loading || view.failed) settledComplete.current = null;
+  const complete = !!settledComplete.current && sameLibraryRequest(settledComplete.current, params);
   const homeView = useMemo(
     () =>
       overview
@@ -779,7 +784,9 @@ export function Library({
       ? SHARED_PAGES
       : params.projectId
         ? PROJECT_PAGES
-        : ALL_PAGES;
+        : params.access === "owned"
+          ? OWNED_PAGES
+          : ALL_PAGES;
   const searched = !!(params.query || normalizedQuery);
   const total = loose ? looseTotal : complete && !view.failed ? rows.length : null;
   const heading = {
@@ -795,6 +802,20 @@ export function Library({
     // people's Pages, and a Project's list has Add Page of its own.
     create: !shared && (loose || !params.projectId),
   };
+  // A link on Home that opens a list unmounts with Home, and the keyboard's
+  // place with it: the list's heading takes it. Focus that is somewhere (the
+  // search field, while a query shows the list) stays there.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const cameFromHome = useRef(false);
+  const listShown = !overview && !!list;
+  useEffect(() => {
+    if (overview) cameFromHome.current = true;
+    else if (listShown && cameFromHome.current) {
+      cameFromHome.current = false;
+      const active = document.activeElement;
+      if (!active || active === document.body) headingRef.current?.focus();
+    }
+  }, [overview, listShown]);
   if (waitingForList)
     return (
       <main className="page-library index-view library-view">
@@ -810,7 +831,12 @@ export function Library({
       {overview ? (
         <h1 className="sr-only">Home</h1>
       ) : list ? (
-        <list.ListHeader title={heading.title} note={heading.note} onHome={onHome}>
+        <list.ListHeader
+          title={heading.title}
+          note={heading.note}
+          onHome={onHome}
+          headingRef={headingRef}
+        >
           {heading.create && (
             <Button type="button" onClick={() => onCreate?.()} disabled={creating}>
               <Plus size={18} aria-hidden="true" /> New Page
@@ -818,7 +844,13 @@ export function Library({
           )}
         </list.ListHeader>
       ) : (
-        <h1 className="sr-only">{heading.title}</h1>
+        // The head is in the list's chunk, which didn't load.
+        <>
+          <a href="/" className="index-back-link" onClick={onHome && follow(onHome)}>
+            Home
+          </a>
+          <h1 className="sr-only">{heading.title}</h1>
+        </>
       )}
       {!overview && !searchBridge && (
         <form
@@ -864,7 +896,7 @@ export function Library({
           creating={creating}
           onAddPage={canCreateInActiveProject ? onCreateInProject : undefined}
           onOpenProject={onOpenProject}
-          onClear={() => choose({ projectId: null })}
+          onClear={() => choose({ access: null, projectId: null })}
         />
       )}
       <div className={`library-controls${overview ? "" : " library-controls-plain"}`}>
@@ -932,7 +964,7 @@ export function Library({
             <button
               type="button"
               className="subtle-button"
-              onClick={() => choose({ projectId: null })}
+              onClick={() => choose({ access: null, projectId: null })}
             >
               Clear Project filter
             </button>

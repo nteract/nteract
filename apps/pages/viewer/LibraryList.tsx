@@ -262,7 +262,13 @@ export function SortSwitch({
 }) {
   if (sorts.length !== 2)
     return (
-      <ChoiceMenu label="Sort" icon={ArrowDownUp} choices={sorts} value={value} onChoose={onChoose} />
+      <ChoiceMenu
+        label="Sort"
+        icon={ArrowDownUp}
+        choices={sorts}
+        value={value}
+        onChoose={onChoose}
+      />
     );
   return (
     <div

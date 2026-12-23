@@ -765,7 +765,6 @@ test("Empty Trash skips pages restored elsewhere without archiving and reports a
           onRestored: () => {},
           onPurged: () => {},
           onHome: () => {},
-          onSelectTab: () => {},
         }),
       ),
     );

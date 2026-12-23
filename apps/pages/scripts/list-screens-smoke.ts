@@ -117,6 +117,10 @@ try {
     const main = view.locator("main");
     await expect(main.locator("a.index-back-link")).toHaveAttribute("href", "/");
     await expect(main.locator("a.index-back-link")).toHaveText(/Home/);
+    if ((view.viewportSize()?.width ?? 1280) < 600) {
+      const box = await main.locator("a.index-back-link").boundingBox();
+      assert.ok((box?.height ?? 0) >= 44, `the phone's Home link is ${box?.height}px tall`);
+    }
     await expect(main.locator("h1")).toContainText(title);
     await expect(
       view.locator(".library-tab, .project-chit, .library-workspace-bar, .project-filter-bar"),

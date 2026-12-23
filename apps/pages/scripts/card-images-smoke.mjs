@@ -363,7 +363,14 @@ try {
   complete("Back reuses the thumbnail only after a fresh listing");
 
   await access({ action: "set_role", principal: alicePrincipal, role: null });
-  await alice.goto(`${origin}/?show=shared`);
+  // In the running tab, which still remembers the card: Home, then its
+  // Shared with you link.
+  await alice.locator("main a.index-back-link").click();
+  await alice
+    .getByRole("navigation", { name: "Lists" })
+    .getByRole("link", { name: "Shared with you" })
+    .click();
+  await expect(alice).toHaveURL(`${origin}/?show=shared`);
   await expect(alice.locator("main").getByRole("heading", { level: 1 })).toContainText(
     "Shared with you",
   );
