@@ -323,7 +323,6 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
   let timerSub: Subscription | null = null;
   let seq = 0;
   let unanswered: Promise<unknown> | null = null;
-  let unloading = false;
 
   const cancelTimers = () => {
     timerSub?.unsubscribe();
@@ -403,13 +402,10 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
       const resettable = keys.filter((key) => writable.has(key));
       if (resettable.length > 0) dispatch({ type: "reset", keys: resettable });
     },
-    /** Send everything queued. `unloading` says the document is going away, so
-     * nothing can wait for the request in flight. */
-    flush(options: { unloading?: boolean } = {}) {
+    /** Send everything queued, serialized behind any request still in flight. */
+    flush(_options: { unloading?: boolean } = {}) {
       if (!canWrite) return;
-      unloading = options.unloading === true;
       dispatch({ type: "flush_now" });
-      unloading = false;
     },
     resume() {
       dispatch({ type: "resume" });
