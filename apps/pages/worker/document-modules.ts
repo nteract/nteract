@@ -2,8 +2,9 @@ import { blockChangeRefusal } from "../model/block-shape.ts";
 import { commentsGenesis } from "../model/comments-doc.ts";
 import { documentFeatures } from "../model/schema-features.ts";
 import { sourcesGenesis } from "../model/sources-doc.ts";
+import { stateGenesis } from "../model/view-state-doc.ts";
 import { viewGenesis } from "../model/view-doc.ts";
-import { SOURCES_LABEL, VIEW_LABEL } from "../shared/document-ids.ts";
+import { SOURCES_LABEL, STATE_LABEL, VIEW_LABEL } from "../shared/document-ids.ts";
 import { BLOCKING, commentAdmission } from "../sync/comments.ts";
 import { Refusal } from "../sync/host.ts";
 import { COMMENTS_LABEL } from "./comments-store.ts";
@@ -17,7 +18,7 @@ export type DocumentModuleHost = {
   block: (principal: string, code: string) => void;
 };
 export type DocumentModule = {
-  type: "pages.page" | "pages.comments" | "pages.sources" | "pages.view";
+  type: "pages.page" | "pages.comments" | "pages.sources" | "pages.view" | "pages.state";
   kind: string;
   revisionLetter: string | null;
   revisionNoun: string;
@@ -206,6 +207,24 @@ export const VIEW_MODULE = Object.freeze({
   derived: Object.freeze({ label: VIEW_LABEL, genesis: viewGenesis }),
 } satisfies Readonly<DocumentModule>);
 
+/** Shared live view state and cross-view channels for one Page
+ * (model/view-state-doc.ts): written by the host alone via authenticated state
+ * commands or edit_page set_view_state; read-only to browsers over PlainSync.
+ * @satisfies {Readonly<DocumentModule>}
+ */
+export const STATE_MODULE = Object.freeze({
+  type: "pages.state" as const,
+  kind: "state",
+  revisionLetter: null,
+  revisionNoun: "view state",
+  revisionField: null,
+  writeAccess: null,
+  deniedWrites: "refuse" as const,
+  writeAction: null,
+  hostMessages: false,
+  derived: Object.freeze({ label: STATE_LABEL, genesis: stateGenesis }),
+} satisfies Readonly<DocumentModule>);
+
 /**
  * The documents a Page's host serves, in registration order.
  */
@@ -214,6 +233,7 @@ export const PAGE_FAMILY_MODULES: readonly Readonly<DocumentModule>[] = Object.f
   COMMENTS_MODULE,
   SOURCES_MODULE,
   VIEW_MODULE,
+  STATE_MODULE,
 ]);
 
 /**

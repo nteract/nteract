@@ -63,6 +63,7 @@ import {
   errorResponse,
   logFailure,
   json,
+  requireWrite,
   withDomainAccess,
 } from "./auth.ts";
 import { SOCKET_JOINED_PREFIX } from "./hibernation.ts";
@@ -72,9 +73,20 @@ import {
   COMMENTS_MODULE,
   PAGE_MODULE,
   SOURCES_MODULE,
+  STATE_MODULE,
   VIEW_MODULE,
   keyedDoc,
 } from "./document-modules.ts";
+import { StateRateLimiter } from "./state-rate-limiter.ts";
+import {
+  applyPreparedStateMutation,
+  prepareStateMutation,
+  readViewLiveState,
+  viewStateMetaFromRecord,
+  type StatePatchRequest,
+  type ViewStateDoc,
+} from "../model/view-state-doc.ts";
+import { readView } from "../model/view-record.ts";
 import { HOST_SENDER_ID, PlainSync, clearPrefixes } from "./plain-sync.ts";
 import { logSyncRefused, logSyncRounds } from "./plain-sync-log.ts";
 import { BLOCKING as BLOCKING_COMMENT_CODES } from "../sync/comments.ts";
@@ -217,6 +229,9 @@ export class Page {
   declare serverSenderId?: typeof HOST_SENDER_ID;
   declare commentsUuid?: string;
   declare sourcesUuid?: string;
+  declare stateUuid?: string;
+  declare stateHandle?: HostHandle;
+  declare stateRate?: StateRateLimiter;
   declare projectAccessResolutions?: WeakMap<object, ProjectAccessResolution>;
   declare projectLease?: ProjectLease;
   declare contentActivity?: ContentActivity;
@@ -982,6 +997,7 @@ export class Page {
     }
     await this.loadComments();
     await this.sourcesEvent({ type: "boot", recorded: recordNamesSources(this.metadata) });
+    await this.loadStateIfStored();
     for (const [viewId, format] of await this.storedViews()) {
       // A view in a format this build doesn't write is never opened: not
       // served, replayed, rewritten or released. It still counts toward the
@@ -1509,7 +1525,11 @@ export class Page {
    * once the document is stored, so this also creates it. Returns its
    * handle; the caller replays its journal. */
   async importDerived(
-    module: typeof COMMENTS_MODULE | typeof SOURCES_MODULE | typeof VIEW_MODULE,
+    module:
+      | typeof COMMENTS_MODULE
+      | typeof SOURCES_MODULE
+      | typeof STATE_MODULE
+      | typeof VIEW_MODULE,
     uuid: string,
   ) {
     const documentId = derivedDocumentId(uuid);
@@ -1638,6 +1658,105 @@ export class Page {
   /** The Page's sources document, or undefined while it doesn't exist. */
   sourcesView() {
     return this.sourcesState?.name === "ready" ? this.sourcesHandle?.doc() : undefined;
+  }
+
+  /** Derived Automerge document ID for this Page's shared view state. */
+  async stateDocumentId() {
+    this.stateUuid ??= await derivedDocUuid(
+      STATE_MODULE.derived.label,
+      loadedPageValue(this.metadata, "metadata").pageId,
+    );
+    return derivedDocumentId(this.stateUuid);
+  }
+
+  /** The Page's shared view state document, or undefined while it doesn't exist. */
+  stateDoc(): ViewStateDoc | undefined {
+    return this.stateHandle?.doc() as ViewStateDoc | undefined;
+  }
+
+  /** Load `pages.state` on boot if its marker key is stored. */
+  async loadStateIfStored() {
+    const marker = await this.ctx.storage.get<{ format?: number }>("host/state");
+    if (!marker || marker.format !== WRITTEN_FORMATS[STATE_MODULE.type]) return;
+    await this.stateDocumentId();
+    this.stateHandle = await this.importDerived(
+      STATE_MODULE,
+      loadedPageValue(this.stateUuid, "state ID"),
+    );
+    this.assertNotAbandoned();
+  }
+
+  /** Create and persist `pages.state` on demand (e.g. first persisted view or write). */
+  async ensureStateDocument() {
+    if (this.stateHandle) return this.stateHandle;
+    const docId = await this.stateDocumentId();
+    this.stateHandle = await this.importDerived(
+      STATE_MODULE,
+      loadedPageValue(this.stateUuid, "state ID"),
+    );
+    this.assertNotAbandoned();
+    await loadedPageValue(this.plain, "sync host").flush([docId]);
+    await this.ctx.storage.put("host/state", { format: WRITTEN_FORMATS[STATE_MODULE.type] });
+    await this.ctx.storage.sync();
+    return this.stateHandle;
+  }
+
+  /** Forget the shared state document when the Page is purged or dropped. */
+  dropState() {
+    this.stateHandle = undefined;
+  }
+
+  /**
+   * Shared server-side state mutation path used by authenticated browser
+   * commands (`POST /api/pages/<id>/view-state`) and agent `set_view_state`.
+   * Enforces edit authority, rate limits, persistence rules, per-key expected
+   * fences, and byte caps before mutating Automerge via `admitTrusted`.
+   */
+  async mutateViewState(identity: PageIdentity, request: StatePatchRequest) {
+    requireWrite(identity);
+    loadedPageValue(this.policy, "access policy").account(identity, true);
+    if (pageState(this.metadata) !== "active" || this.recoveryBlocked)
+      throw new HttpError(403, "Cannot update view state on this Page");
+    this.stateRate ??= new StateRateLimiter();
+    const target = request.view_id ?? request.channel ?? "page";
+    const tripped = this.stateRate.charge(identity.principal, String(target));
+    if (tripped)
+      throw new HttpError(
+        429,
+        `Too many view state updates (${tripped} rate limit).`,
+        "state_rate_limited",
+      );
+    const viewRecord =
+      request.view_id !== undefined
+        ? readView(this.viewDoc(request.view_id), request.view_id)
+        : undefined;
+    const viewMeta = viewRecord ? viewStateMetaFromRecord(viewRecord) : undefined;
+    let prepared;
+    try {
+      prepared = prepareStateMutation(this.stateDoc(), request, viewMeta);
+    } catch (error) {
+      const e = error as { status?: number; code?: string; message?: string };
+      throw new HttpError(
+        e.status ?? 400,
+        e.message ?? "Invalid view state update",
+        e.code ?? "invalid_state",
+      );
+    }
+    if (prepared.changed) {
+      const handle = await this.ensureStateDocument();
+      handle.update((doc) =>
+        A.change(doc, (draft) =>
+          applyPreparedStateMutation(draft as unknown as ViewStateDoc, prepared),
+        ),
+      );
+      await this.flush();
+    }
+    const live_state = viewMeta ? readViewLiveState(this.stateDoc(), viewMeta) : undefined;
+    return {
+      ok: true,
+      changed: prepared.changed,
+      ...(live_state ? { live_state } : {}),
+    };
   }
 
   /** The views the host lists (VIEW_KEY_PREFIX), `[view_id, format]` by
@@ -2457,6 +2576,7 @@ export class Page {
       ...(this.sourcesHandle
         ? [derivedDocumentId(loadedPageValue(this.sourcesUuid, "sources ID"))]
         : []),
+      ...(this.stateHandle ? [derivedDocumentId(loadedPageValue(this.stateUuid, "state ID"))] : []),
       ...this.servedViews().map(([, entry]) => derivedDocumentId(entry.uuid)),
     ];
   }
@@ -2794,6 +2914,10 @@ export class Page {
 
   writeView(request: Request, identity: PageIdentity, body: PageToolCall) {
     return pageTools.writeView(this, request, identity, body);
+  }
+
+  writeViewState(request: Request, identity: PageIdentity, body: PageToolCall) {
+    return pageTools.writeViewState(this, request, identity, body);
   }
 
   /** Owner or a valid viewer/editor grant on the deleted metadata. A role
