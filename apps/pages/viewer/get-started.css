@@ -346,6 +346,10 @@
     margin-top: 12px;
     padding: 0;
   }
+  /* On a phone the prompt wraps to two or three lines above the preview. */
+  .get-started-examples[data-empty] .get-started-preview {
+    height: calc(min(60vh, 420px) + 100px);
+  }
   /* When the examples fail, the panel is only as tall as its message needs. */
   .get-started-examples[data-empty="failed"] .get-started-panel {
     margin: 0;
