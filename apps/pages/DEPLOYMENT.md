@@ -1182,15 +1182,16 @@ audience) and sends it as `Authorization: Bearer <token>`. The token is an
 HS256 JWT that Kilo signs with a key Pages never holds. It lives five minutes,
 is at most 16,384 characters, and its claims are `version`, `kiloUserId`, `env`,
 `aud` (the deployment's audience), `iat`, `exp`,
-`tokenPurpose: "delegated-workload"` and `credentialExchange: false`. On
-`pages-dev`, the classifier also forwards UTS `at+jwt` tokens with
-`scope: "pages-dev:tools.use"` whose protected header `alg` is in
-`EdDSA`, `ML-DSA-65`, or `ML-DSA-87`.
+`tokenPurpose: "delegated-workload"` and `credentialExchange: false`. The
+classifier also forwards UTS `at+jwt` tokens whose `aud` is
+`PAGES_KILO_AUDIENCE`, whose `scope` is `<PAGES_KILO_AUDIENCE>:tools.use`, and
+whose protected header `alg` is in `EdDSA`, `ML-DSA-65`, or `ML-DSA-87`.
 
 A deployment needs nothing new: the same three `PAGES_KILO_*` settings. Pages
 treats a bearer as a Kilo token when it is a three-part JWT whose unverified
-`aud` is `PAGES_KILO_AUDIENCE` and whose `tokenPurpose` is
-`delegated-workload` ([worker/kilo-token.ts](worker/kilo-token.ts)). Those
+`aud` is `PAGES_KILO_AUDIENCE` and either its `tokenPurpose` is
+`delegated-workload` or it is a UTS `at+jwt` with `<PAGES_KILO_AUDIENCE>:tools.use`
+([worker/kilo-token.ts](worker/kilo-token.ts)). Those
 claims only choose the check; they never become identity. Pages trades the
 token at Kilo's exchange, the same call the browser sign-in makes, with the
 shared secret, or with a service token for `web:pages-auth.exchange` when the
