@@ -23,11 +23,11 @@ export const LAZY_STYLES = Object.freeze({
   "sources-panel.css": "before",
   "wordgard.css": "before",
   "formatting-toolbar.css": "after",
+  "get-started.css": "after",
   "go-to.css": "after",
   "page-menu.css": "after",
   "page-outline.css": "after",
   "phone-sheet.css": "after",
-  "starter-cards.css": "after",
   "sub-pages.css": "after",
 });
 

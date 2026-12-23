@@ -1,6 +1,7 @@
 import { readAsset } from "./asset-reads.ts";
 import { DOWNLOAD_AUTHORIZE_PATH, downloadRefusal } from "./asset-downloads.ts";
-import { configuredStarters } from "../shared/starter-pages.ts";
+import { starterAssetResponse } from "./starter-assets.ts";
+import { starterOffers } from "./starter-pages.ts";
 import { emptyStateArt } from "./empty-state-art.ts";
 import {
   DEPLOYMENT_THEME_PATH,
@@ -1478,12 +1479,28 @@ const gateway = {
         const local = await handleLocalOidcRequest(request, env, { store: localOidcStore(env.DB) });
         if (local) return local;
       }
-      if (url.pathname === "/api/starters" && request.method === "GET")
-        return Response.json(
-          configuredStarters(env.PAGES_STARTERS).filter(
-            (id) => id !== "dashboard" || !!env.PAGES_ASSETS,
-          ),
+      // The starters this deployment offers. A signed-in account also gets
+      // the deployment's own Markdown for each, to preview it; without a
+      // session the answer names the starters only. A starter that stores
+      // assets is offered only where the asset bucket is bound.
+      if (url.pathname === "/api/starters" && request.method === "GET") {
+        // Only a refused credential means no session. Any other failure is
+        // an error, so a signed-in account is never shown the bundled text
+        // in place of the deployment's.
+        const signedIn = await authenticate(request, env).then(
+          () => true,
+          (error) => {
+            if (error instanceof HttpError && (error.status === 401 || error.status === 403))
+              return false;
+            throw error;
+          },
         );
+        return Response.json(starterOffers(env as Record<string, unknown>, signedIn), {
+          headers: { "cache-control": "private, no-store" },
+        });
+      }
+      const starterAsset = starterAssetResponse(request, url.pathname);
+      if (starterAsset) return starterAsset;
       if (url.pathname === "/connect")
         return await decorateHtmlResponse(await connectAgentResponse(request, env), env, url);
       if (url.pathname === CLAUDE_PLUGIN_PATH) return claudePluginResponse(request, env);

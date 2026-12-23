@@ -1,6 +1,13 @@
 import type { CatalogHostEnv } from "./host-env.ts";
-import { configuredStarters, isStarter } from "../shared/starter-pages.ts";
-import { starterMarkdown, storeDashboardDataset } from "./starter-pages.ts";
+import {
+  configuredStarterMarkdown,
+  configuredStarters,
+  starterId,
+} from "../shared/starter-pages.ts";
+import { starterContent, starterParts } from "../shared/starter-content.ts";
+import { partsAssets } from "../shared/starter-parts.ts";
+import { storeStarterAssets } from "./starter-assets.ts";
+import { creationParts, starterLead, starterStaged } from "./starter-pages.ts";
 import type {
   LeafEvent,
   LifecycleOperation as CatalogLifecycleOperation,
@@ -175,10 +182,11 @@ import type { CountedPrefix } from "./catalog-counts.ts";
 import type { SearchHit } from "./user-search-index.ts";
 
 type Inspection = Awaited<ReturnType<typeof inspectOperation>>;
-// A Catalog serializes creations. Until the dataset is confirmed, every Dashboard
-// attempt reuses this unassigned Page ID. An uncertain R2 write therefore
-// consumes neither a Page slot nor a second asset key after a reload.
-const DASHBOARD_STAGE = "host/starter-dashboard-stage";
+// A Catalog serializes creations. Until a starter's assets are confirmed,
+// every attempt at a starter that stores assets reuses this unassigned Page
+// ID. An uncertain R2 write therefore consumes neither a Page slot nor a
+// second asset key after a reload.
+const STARTER_STAGE = "host/starter-dashboard-stage";
 /** Small, private per-account index. Document ownership stays in each Page DO. */
 export class Catalog {
   declare counted?: ReturnType<typeof countedStorage<DurableObjectStorage>>;
@@ -858,7 +866,7 @@ export class Catalog {
         validateCreateInput(args);
         if (
           args.starter !== undefined &&
-          (!isStarter(args.starter) ||
+          (!starterId(args.starter) ||
             args.project_id ||
             args.space_id ||
             args.parent_id ||
@@ -931,11 +939,19 @@ export class Catalog {
         replay.headers.set(REPLAYED_RECEIPT_HEADER, "1");
         return replay;
       }
+      // An id this starter set replaced names its successor.
+      const starter = registering ? null : starterId(args.starter);
       if (!intent) {
+        // A deployment's own Markdown stands in for the starter's text.
+        const override = starter
+          ? configuredStarterMarkdown(this.env as Record<string, unknown>, starter)
+          : undefined;
+        const parts = starter ? starterParts(starter, override) : null;
         if (
-          isStarter(args.starter) &&
-          (!configuredStarters(this.env.PAGES_STARTERS).includes(args.starter) ||
-            (args.starter === "dashboard" && !this.env.PAGES_ASSETS))
+          starter &&
+          parts &&
+          (!configuredStarters(this.env.PAGES_STARTERS).includes(starter) ||
+            (partsAssets(starterContent[starter], parts).length > 0 && !this.env.PAGES_ASSETS))
         )
           throw new HttpError(400, "This starter is unavailable");
         await this.requirePageRoom(limit);
@@ -950,37 +966,44 @@ export class Catalog {
             "creation_conflict",
           );
         let templateBody: string | undefined;
-        if (isStarter(args.starter)) {
-          const configured = this.env[`PAGES_STARTER_${args.starter.toUpperCase()}_MARKDOWN`];
-          templateBody =
-            typeof configured === "string" ? configured : starterMarkdown[args.starter];
+        if (parts) {
+          templateBody = starterLead(parts);
           validateCreateInput({ markdown: templateBody });
         }
         let pageId = registering ? requirePageIdArgument(args.page_id) : crypto.randomUUID();
-        let dataset: string | undefined;
-        if (args.starter === "dashboard" && this.env.PAGES_ASSETS) {
-          const staged = await this.storage.get<string>(DASHBOARD_STAGE);
-          if (staged) pageId = staged;
-          else await this.storage.put(DASHBOARD_STAGE, pageId);
-          dataset = await storeDashboardDataset(this.env.PAGES_ASSETS, pageId);
+        // A staged starter is written in several edits after its Page exists.
+        const staged = !!parts && starterStaged(parts);
+        let starterAssets: Record<string, string> | undefined;
+        const assetNames = starter && parts ? partsAssets(starterContent[starter], parts) : [];
+        if (assetNames.length && this.env.PAGES_ASSETS) {
+          const reserved = await this.storage.get<string>(STARTER_STAGE);
+          if (reserved) pageId = reserved;
+          else await this.storage.put(STARTER_STAGE, pageId);
+          starterAssets = await storeStarterAssets(this.env.PAGES_ASSETS, pageId, assetNames);
         }
         intent = {
           fingerprint: digest,
           pending: true,
-          ...(dataset && { dataset }),
+          ...(starterAssets && { starterAssets }),
           ...(templateBody !== undefined && { templateBody }),
+          ...(override !== undefined && { starterOverride: true }),
           pageId,
           createdAt: new Date().toISOString(),
         };
-        const placement = dataset
+        const placement = staged
           ? undefined
           : await this.resolveLocation(request, registering ? {} : args);
         intent = await reserveOperation(this.storage, { key, entry: intent });
         if (!placement) {
-          // Dashboard has no parent or Project. Its journal holds the ID, dataset
-          // and body until every document is ready. Only a published Dashboard
-          // gets a page/ key, which is what consumes the account's Page quota.
-          await this.storage.put({ [key]: intent, [DASHBOARD_STAGE]: null });
+          // A staged starter has no parent or Project. Its journal holds the ID,
+          // assets and body until every document is ready. Only a published
+          // copy gets a page/ key, which is what consumes the account's Page
+          // quota.
+          // Only a copy that stores assets took the reserved Page ID.
+          await this.storage.put({
+            [key]: intent,
+            ...(starterAssets && { [STARTER_STAGE]: null }),
+          });
         } else {
           const { location, rekeyed } = placement;
           await this.storage.put({
@@ -998,9 +1021,9 @@ export class Catalog {
         }
       }
       if (!hasCreationId(intent)) throw new Error("Missing creation page ID");
-      if (inspected.entry && args.starter === "dashboard") {
-        // Earlier starter builds reserved a counted row before the rich edits.
-        // Its journal already has everything needed to resume without the row.
+      if (inspected.entry && starter && starterStaged(creationParts(starter, intent))) {
+        // A staged starter resumes from its journal alone. A counted row left
+        // under its Page ID is not its reservation.
         const pageKey = `page/${intent.pageId}`;
         const previous = await this.storage.get<CatalogEntry>(pageKey);
         if (previous?.pending) await this.storage.delete(pageKey);

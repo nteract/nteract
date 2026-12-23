@@ -214,7 +214,7 @@ const BODY_SEARCH_ENTRY_INPUT = /(?:^|\/)viewer\/body-search-chunk\.ts$/;
  * routing, the Pages mark, header omni search, the Project filter bar and
  * popover (ProjectFilterBar.tsx), the library's device cache, Inbox count and
  * read-mark sender, profile pictures, and boot preview. The editor, body
- * search, Inbox, NextWaiting, StarterCards, TrashView, AccountDialogs,
+ * search, Inbox, NextWaiting, GetStarted, TrashView, AccountDialogs,
  * PagePicker, and off-happy-path StateScreens all load dynamically. Raise the
  * ceiling only in a change that says why.
  */

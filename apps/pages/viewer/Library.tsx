@@ -54,7 +54,18 @@ import { ListSkeleton } from "./ListSkeleton.tsx";
 // is never asked again in this tab for that account, nor is the chunk
 // loaded for it.
 import type { StarterId } from "../shared/starter-pages.ts";
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ViewerProfile } from "./ProfilePicture.tsx";
 import {
   ArrowDownUp,
   ArrowUpRight,
@@ -150,7 +161,7 @@ export type ListingParams = import("./listing-machine.ts").ListingParams;
 export type LibraryOpenOptions = { slug?: string | null; anchor?: string | null };
 export type LibraryViewChangeOptions = { replace?: boolean };
 export type LibraryListInfo = { id: string | undefined; folded: boolean };
-const StarterCards = lazy(() => import("./StarterCards.tsx"));
+const GetStarted = lazy(() => import("./GetStarted.tsx"));
 export type LibraryProps = {
   tool: ToolCaller;
   principal?: string | null;
@@ -267,6 +278,8 @@ export function Library({
   searchBridge = null,
   onQuerySync = null,
 }: LibraryProps) {
+  // The Get started screen names the account on its example's agent caret.
+  const viewerProfile = useContext(ViewerProfile);
   const start = useMemo(() => normalizeLibraryView(shown), []);
   const [text, setText] = useState(start.query);
   const [group, setGroup] = useState(start.group);
@@ -980,7 +993,13 @@ export function Library({
         !view.canLoadMore &&
         !drafts?.length ? (
           <Suspense fallback={null}>
-            <StarterCards fallback={emptyState} onChoose={onStarter} disabled={creating} />
+            <GetStarted
+              fallback={emptyState}
+              onCopy={onStarter}
+              onBlank={onCreate}
+              disabled={creating}
+              account={viewerProfile}
+            />
           </Suspense>
         ) : (
           emptyState
