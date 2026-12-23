@@ -335,14 +335,16 @@ try {
   // On Back, hold the fresh listing while the tab restores its remembered
   // row. It must neither paint private bytes nor race the listing with a
   // separate card request. Playwright routing disables HTTP cache here.
+  // The open Page asks list_pages for the Pages it holds (SubPages.tsx), and
+  // that request can go out after its text shows. Only the library's counts.
   await card(alice, TITLE).click();
   await expect(alice.locator("wg-content").first()).toContainText("Weekly usage review");
   const release = Promise.withResolvers();
   const requests = [];
   const hold = async (route) => {
     const request = route.request();
-    const op = request.postDataJSON()?.operation;
-    if (op === "page_cards" || op === "list_pages") {
+    const { operation: op, arguments: args } = request.postDataJSON() ?? {};
+    if (op === "page_cards" || (op === "list_pages" && !args?.parent_id)) {
       requests.push([op, request.headers()["x-pages-card-theme"]]);
       if (op === "list_pages") await release.promise;
     }

@@ -433,11 +433,14 @@ try {
   await expect(formatMenu).toHaveCount(0);
   await expect(style).toBeFocused();
   // Closing the picker without choosing a file keeps keyboard focus on Insert.
+  // Playwright intercepts the picker only after its listener reaches the
+  // renderer, and a key press can get there first. Listening before the menu
+  // opens puts awaited page round trips between the two.
   const insert = a.locator("#page-formatting").getByRole("button", { name: "Insert", exact: true });
+  const chooser = a.waitForEvent("filechooser");
   await insert.focus();
   await a.keyboard.press("Enter");
   await expect(a.getByRole("menuitem", { name: "Insert image or dataset" })).toBeFocused();
-  const chooser = a.waitForEvent("filechooser");
   await a.keyboard.press("Enter");
   await (await chooser).setFiles([]);
   await expect(insert).toBeFocused();
