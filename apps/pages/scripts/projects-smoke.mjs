@@ -38,10 +38,11 @@ const ok = async (name, operation, args) => {
   assert.equal(result.isError, false, `${operation}: ${JSON.stringify(result.body)}`);
   return result.body;
 };
-// A heading's action button keeps its label on one line and a 44px touch
-// target, however long the title beside it.
-async function oneLineButton(tab, name, label) {
-  const button = tab.getByRole("button", { name, exact: true });
+// A heading's action keeps its label on one line and a 44px touch target,
+// however long the title beside it. `role` is "link" for an action that is
+// an address, such as Home's way to Trash.
+async function oneLineButton(tab, name, label, role = "button") {
+  const button = tab.getByRole(role, { name, exact: true });
   await expect(button).toBeVisible();
   const { lines, height } = await button.evaluate((element) => {
     const range = document.createRange();
@@ -582,7 +583,7 @@ try {
   // /pages at 1280px: Name, Source and Last activity columns, and a grid of cards
   // that this browser remembers, with no query or stored flag.
   await owner.goto(`${origin}/pages`);
-  await expect(owner.getByRole("heading", { name: "Pages", exact: true })).toBeVisible({
+  await expect(owner.getByRole("heading", { level: 1, name: /^All Pages/ })).toBeVisible({
     timeout: 60000,
   });
   const desktopPages = owner.getByRole("list", { name: "Today", exact: true });
@@ -647,86 +648,115 @@ try {
     "/pages at 1280px shows Source and Last activity columns, a remembered grid of card links, and Project labels that open their Project",
   );
 
-  // The heading row, tabs and menus hold still when a view comes back empty.
-  // Nothing is shared with the owner, so Shared with you lists nothing. Every
-  // frame of the switch keeps the same boxes, and the results start where
-  // the list did: no line is pushed in above them while the request runs.
+  // The Home link, the heading row and the menus hold still when a list comes
+  // back empty. Nothing is shared with the owner, so Shared with you lists
+  // nothing. The two lists are two history entries with Home between them, so
+  // history.go() switches straight from one to the other. Every frame of the
+  // switch keeps the same boxes, and the results start where the list did: no
+  // line is pushed in above them while the request runs.
   {
-    const ownerTab = (name) =>
-      owner.getByRole("group", { name: "Show" }).getByRole("button", { name, exact: true });
-    const sample = () =>
+    // What is measured, by the one-off sample and by the per-frame recorder.
+    // The heading's text and its one button differ by list, so it gives its
+    // box as a whole row; the rest give their own boxes.
+    const install = () =>
       owner.evaluate(() => {
-        const box = (element) => {
-          const rect = element.getBoundingClientRect();
-          return [rect.x, rect.y, rect.width, rect.height].map(Math.round);
+        window.__measure = () => {
+          const box = (element) => {
+            if (!element) return null;
+            const rect = element.getBoundingClientRect();
+            return [rect.x, rect.y, rect.width, rect.height].map(Math.round);
+          };
+          const body = document.querySelector(".library-body");
+          const first = body
+            ? [...body.children].find((child) => !child.classList.contains("sr-only"))
+            : null;
+          return JSON.stringify({
+            back: box(document.querySelector("main a.index-back-link")),
+            heading: box(document.querySelector(".library-list-heading")),
+            controls: box(document.querySelector(".library-controls")),
+            menus: [...document.querySelectorAll(".library-menu-button")].map(box),
+            body: body ? box(body).slice(0, 3) : null,
+            first: first ? Math.round(first.getBoundingClientRect().y) : null,
+            clientWidth: document.documentElement.clientWidth,
+          });
         };
-        const body = document.querySelector(".library-body");
-        const first = [...body.children].find((child) => !child.classList.contains("sr-only"));
-        return JSON.stringify({
-          header: box(document.querySelector(".library-workspace-bar")),
-          controls: box(document.querySelector(".library-controls")),
-          tabs: [...document.querySelectorAll(".library-tab")].map(box),
-          menus: [...document.querySelectorAll(".library-menu-button")].map(box),
-          body: box(body).slice(0, 3),
-          first: first ? Math.round(first.getBoundingClientRect().y) : null,
-          clientWidth: document.documentElement.clientWidth,
-        });
       });
+    const sample = () => owner.evaluate(() => window.__measure());
     const record = () =>
       owner.evaluate(() => {
         window.__frames = [];
         const step = () => {
-          const body = document.querySelector(".library-body");
-          const box = (element) => {
-            const rect = element.getBoundingClientRect();
-            return [rect.x, rect.y, rect.width, rect.height].map(Math.round);
-          };
-          const first = [...body.children].find((child) => !child.classList.contains("sr-only"));
-          window.__frames.push(
-            JSON.stringify({
-              header: box(document.querySelector(".library-workspace-bar")),
-              controls: box(document.querySelector(".library-controls")),
-              tabs: [...document.querySelectorAll(".library-tab")].map(box),
-              menus: [...document.querySelectorAll(".library-menu-button")].map(box),
-              body: box(body).slice(0, 3),
-              first: first ? Math.round(first.getBoundingClientRect().y) : null,
-              clientWidth: document.documentElement.clientWidth,
-            }),
-          );
+          window.__frames.push(window.__measure());
           if (window.__frames.length < 90) requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
       });
+    const listHeading = (name) =>
+      owner.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) });
+    // Home reaches each list by a link; Shared with you is at /?show=shared.
+    await owner.locator("main a.index-back-link").click();
+    await expect(owner).toHaveURL(`${origin}/`);
+    const lists = owner.getByRole("navigation", { name: "Lists" });
+    await expect(lists.getByRole("link", { name: "All Pages", exact: true })).toHaveAttribute(
+      "href",
+      "/pages",
+    );
+    await expect(lists.getByRole("link", { name: "Trash", exact: true })).toHaveAttribute(
+      "href",
+      "/trash",
+    );
+    await lists.getByRole("link", { name: "Shared with you", exact: true }).click();
+    await expect(owner).toHaveURL(`${origin}/?show=shared`);
+    await expect(listHeading("Shared with you")).toBeVisible({ timeout: 30000 });
+    await expect(owner.locator(".library-empty")).toHaveText("Nothing is shared with you yet.", {
+      timeout: 30000,
+    });
+    // Shared with you makes no Page, and has no By Project.
+    await expect(owner.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
+    await expect(
+      owner.getByRole("group", { name: "Group by" }).getByRole("button", { name: "By Project" }),
+    ).toHaveCount(0);
+    await owner.evaluate(() => history.go(-2));
+    await expect(owner).toHaveURL(`${origin}/pages`);
+    await expect(listHeading("All Pages")).toBeVisible({ timeout: 30000 });
+    await expect(desktopRow("Q4 plan")).toBeVisible({ timeout: 30000 });
     await expect(owner.locator(".library-results")).toHaveAttribute("aria-busy", "false");
     assert.equal(
       await owner.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter),
       "stable",
       "the library keeps its scrollbar's room",
     );
+    await install();
     const before = await sample();
     await record();
-    await ownerTab("Shared with you").click();
+    await owner.evaluate(() => history.go(2));
+    await expect(owner).toHaveURL(`${origin}/?show=shared`);
     await expect(owner.locator(".library-empty")).toHaveText("Nothing is shared with you yet.", {
       timeout: 30000,
     });
     await expect.poll(() => owner.evaluate(() => window.__frames.length)).toBe(90);
     const frames = await owner.evaluate(() => window.__frames);
-    const moved = frames.filter((frame) => frame !== before);
-    assert.deepEqual(moved, [], `the library moved switching to an empty tab: ${before}`);
+    const moved = [...new Set(frames.filter((frame) => frame !== before))];
+    assert.deepEqual(moved, [], `the library moved switching to an empty list: ${before}`);
     assert.equal(await sample(), before);
     await still(owner);
     await owner.screenshot({ path: `${output}/library-empty-shared.png` });
     await record();
-    await ownerTab("All Pages").click();
+    await owner.evaluate(() => history.go(-2));
+    await expect(owner).toHaveURL(`${origin}/pages`);
     await expect(desktopRow("Q4 plan")).toBeVisible({ timeout: 30000 });
     await expect.poll(() => owner.evaluate(() => window.__frames.length)).toBe(90);
     assert.deepEqual(
-      (await owner.evaluate(() => window.__frames)).filter((frame) => frame !== before),
+      [
+        ...new Set(
+          (await owner.evaluate(() => window.__frames)).filter((frame) => frame !== before),
+        ),
+      ],
       [],
-      "the library moved switching back from an empty tab",
+      "the library moved switching back from an empty list",
     );
   }
-  complete("Switching to an empty tab and back moves no control, and the results stay put");
+  complete("Switching to an empty list and back moves no control, and the results stay put");
 
   // On a phone /pages lists from the shell. /projects also loads its index
   // panel. Both routes defer the editor until a Page opens.
@@ -797,7 +827,7 @@ try {
     .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
   const nonShellChunks = () => chunks.filter((chunk) => !shellChunks.includes(chunk));
   const allPages = phone.getByRole("list", { name: "Today", exact: true });
-  await expect(phone.getByRole("heading", { name: "Pages", exact: true })).toBeVisible({
+  await expect(phone.getByRole("heading", { level: 1, name: /^All Pages/ })).toBeVisible({
     timeout: 60000,
   });
   const pageRow = (name) =>
@@ -1084,12 +1114,17 @@ try {
   const shots = output;
   const library = alice.locator(".library-results");
   const rowLink = (name) => library.getByRole("link", { name, exact: true });
-  const tabButton = (name) =>
-    alice.getByRole("group", { name: "Show" }).getByRole("button", { name, exact: true });
-  const menu = (name) => alice.getByRole("button", { name: new RegExp(`^${name}: `) });
-  const choose = async (name, choice) => {
-    await menu(name).click();
-    await alice.getByRole("menuitemradio", { name: choice, exact: true }).click();
+  // Every list's head: its name in the h1, with its count beside it.
+  const listHeading = (name) =>
+    alice.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) });
+  const homeLink = alice.locator("main a.index-back-link");
+  const aliceNewPage = alice.getByRole("button", { name: "New Page", exact: true });
+  // Sort is two segments; the chosen one is pressed.
+  const sortSegment = (view, choice) =>
+    view.getByRole("group", { name: "Sort" }).getByRole("button", { name: choice, exact: true });
+  const sortBy = async (choice) => {
+    await sortSegment(alice, choice).click();
+    await expect(sortSegment(alice, choice)).toHaveAttribute("aria-pressed", "true");
   };
   // The full list is at /pages; / is Home.
   const at = (search) => `${origin}/pages${search}`;
@@ -1120,12 +1155,15 @@ try {
   };
   const coldMark = toolCalls.length;
   await alice.goto(at(""));
-  await expect(alice.getByRole("heading", { name: "Pages", exact: true })).toBeAttached({
+  await expect(alice.getByRole("heading", { level: 1, name: /^All Pages/ })).toBeAttached({
     timeout: 60000,
   });
   for (const name of ["Alpha survey", "Zeta loose note", "Roadmap", title])
     await expect(rowLink(name)).toBeVisible({ timeout: 30000 });
-  await expect(tabButton("All Pages")).toHaveAttribute("aria-pressed", "true");
+  await expect(listHeading("All Pages")).toBeVisible();
+  await expect(listHeading("All Pages").locator(".library-list-note")).toHaveText(/^\d+ Pages$/);
+  await expect(homeLink).toHaveAttribute("href", "/");
+  await expect(aliceNewPage).toBeVisible();
   assert.deepEqual(
     await listingsSince(coldMark),
     { list_pages: 1, list_projects: 1 },
@@ -1173,8 +1211,15 @@ try {
   ).toHaveAttribute("datetime", new Date(zetaListed.content_updated_at).toISOString());
   complete("A row whose content and catalog times differ shows its last activity");
 
-  await tabButton("Shared with you").click();
-  await expect(alice).toHaveURL(at("?show=shared"));
+  // Home links to each list; Shared with you is at /?show=shared.
+  await homeLink.click();
+  await expect(alice).toHaveURL(`${origin}/`);
+  await alice
+    .getByRole("navigation", { name: "Lists" })
+    .getByRole("link", { name: "Shared with you", exact: true })
+    .click();
+  await expect(alice).toHaveURL(`${origin}/?show=shared`);
+  await expect(listHeading("Shared with you")).toBeVisible({ timeout: 30000 });
   await expect(rowLink("Roadmap")).toBeVisible();
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
   await expect(
@@ -1183,40 +1228,63 @@ try {
       .filter({ has: alice.getByRole("link", { name: "Roadmap", exact: true }) })
       .locator(".index-row-shared"),
   ).toHaveText("Shared");
-  const projectChit = (label) =>
-    alice
-      .getByRole("region", { name: "Projects" })
-      .getByRole("button", { name: label, exact: true });
   const groupControl = (label) =>
     alice
       .getByRole("group", { name: "Group by" })
       .getByRole("button", { name: label, exact: true });
-  await expect(projectChit(aliceProject.title)).toHaveAttribute("aria-disabled", "true");
-  // The owned view has no tab; its address still works.
+  // Shared with you names no Project to filter by, groups by date only, and
+  // makes no Page.
+  await expect(listHeading("Shared with you").locator(".library-list-note")).toHaveText(
+    /^\d+ Pages?$/,
+  );
+  await expect(alice.locator(".library-project-banner")).toHaveCount(0);
+  await expect(groupControl("By date")).toBeVisible();
+  await expect(groupControl("By Project")).toHaveCount(0);
+  await expect(aliceNewPage).toHaveCount(0);
+  await alice.goBack();
+  await expect(alice).toHaveURL(`${origin}/`);
+  await alice.goForward();
+  await expect(alice).toHaveURL(`${origin}/?show=shared`);
+  await expect(listHeading("Shared with you")).toBeVisible({ timeout: 30000 });
+  // The owned view has no link; its address still works.
   await alice.goto(at("?show=owned"));
   await expect(alice).toHaveURL(at("?show=owned"));
+  await expect(listHeading("Your Pages")).toBeVisible();
   await expect(rowLink("Zeta loose note")).toBeVisible();
   await expect(rowLink("Roadmap")).toHaveCount(0);
   complete("The library lists everything, the account's own Pages and Pages shared with it");
 
-  await projectChit(aliceProject.title).click();
+  // Nothing links to a Project filter; its address still lists the Project's
+  // Pages under a banner that names it.
+  const projectBanner = alice.locator(".library-project-banner");
+  await alice.goto(at(`?show=owned&project=${aliceProject.project_id}`));
   await expect(alice).toHaveURL(at(`?show=owned&project=${aliceProject.project_id}`));
+  await expect(listHeading("Project Pages")).toBeVisible({ timeout: 60000 });
+  await expect(projectBanner.locator(".library-project-banner-title")).toHaveText(
+    aliceProject.title,
+  );
+  await expect(aliceNewPage).toHaveCount(0);
   await expect(rowLink("Alpha survey")).toBeVisible();
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
-  await tabButton("All Pages").click();
+  await projectBanner.getByRole("button", { name: "Clear Project filter" }).click();
   await expect(alice).toHaveURL(at(""));
-  await expect(rowLink("Roadmap")).toBeVisible();
+  await expect(listHeading("All Pages")).toBeVisible();
+  await expect(projectBanner).toHaveCount(0);
+  await expect(rowLink("Zeta loose note")).toBeVisible();
   await alice.goBack();
   await expect(alice).toHaveURL(at(`?show=owned&project=${aliceProject.project_id}`));
-  await expect(tabButton("All Pages")).toHaveAttribute("aria-pressed", "true");
+  await expect(listHeading("Project Pages")).toBeVisible();
+  await expect(projectBanner.locator(".library-project-banner-title")).toHaveText(
+    aliceProject.title,
+  );
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
-  await expect(projectChit(aliceProject.title)).toHaveAttribute("aria-pressed", "true");
-  await projectChit(aliceProject.title).click();
-  await tabButton("All Pages").click();
+  await alice.goto(at(""));
   await expect(alice).toHaveURL(at(""));
-  complete("A Project filter lists Your items in it, and Back restores it");
+  await expect(listHeading("All Pages")).toBeVisible({ timeout: 60000 });
+  await expect(rowLink("Roadmap")).toBeVisible({ timeout: 30000 });
+  complete("A Project filter's address lists Your items in it, and Back restores it");
 
-  await choose("Sort", "Title");
+  await sortBy("Title");
   await expect(alice).toHaveURL(at("?sort=title"));
   await expect(rowLink("Zeta loose note")).toBeVisible();
   // The previous order shows, busy, until the title-sorted page lands.
@@ -1227,7 +1295,7 @@ try {
     `title order: ${titles}`,
   );
   await expect(groupControl("By date")).toHaveAttribute("aria-disabled", "true");
-  await choose("Sort", "Last activity");
+  await sortBy("Last activity");
   await expect(alice).toHaveURL(at(""));
   await expect(groupControl("By date")).toHaveAttribute("aria-pressed", "true");
   await groupControl("By Project").click();
@@ -1238,7 +1306,7 @@ try {
     `/project/${aliceProject.project_id}`,
   );
   await expect(heading("Shared with you")).toBeVisible();
-  await expect(heading("Your items")).toBeVisible();
+  await expect(heading("Loose Pages")).toBeVisible();
   await expect(
     alice.getByRole("list", { name: aliceProject.title, exact: true }).getByRole("link", {
       name: "Alpha survey",
@@ -1288,7 +1356,7 @@ try {
   await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "true");
   await alice.keyboard.press(" ");
   await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false");
-  await expect(groupToggle("Your items")).toHaveAttribute("aria-expanded", "true");
+  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "true");
   await expect(rowLink("Zeta loose note")).toBeVisible();
   await alice.mouse.move(0, 0);
   await still(alice);
@@ -1298,7 +1366,7 @@ try {
     timeout: 60000,
   });
   await expect(groupToggle(aliceProject.title)).toHaveAttribute("aria-expanded", "false");
-  await expect(groupToggle("Your items")).toHaveAttribute("aria-expanded", "true");
+  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "true");
   await expect(rowLink("Alpha survey")).toBeHidden();
   await alice.emulateMedia({ colorScheme: "dark" });
   await alice.reload();
@@ -1311,7 +1379,7 @@ try {
   await alice.screenshot({ path: `${shots}/library-desktop-folded-dark.png` });
   await alice.emulateMedia({ colorScheme: "light" });
   await alice.reload();
-  await expect(groupToggle("Your items")).toHaveAttribute("aria-expanded", "true", {
+  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "true", {
     timeout: 60000,
   });
   await expect(groupToggle(aliceProject.title)).toHaveAttribute("aria-expanded", "false");
@@ -1455,7 +1523,7 @@ try {
   narrow.on("pageerror", (error) => report.errors.push(error.message));
   await narrow.goto(`${origin}/pages?group=project`);
   // The nav says Pages; on a phone the heading is for screen readers only.
-  await expect(narrow.getByRole("heading", { name: "Pages", exact: true })).toBeAttached({
+  await expect(narrow.getByRole("heading", { level: 1, name: /^All Pages/ })).toBeAttached({
     timeout: 60000,
   });
   await expect(narrow.getByRole("heading", { level: 2, name: /^Shared with you/ })).toBeVisible({
@@ -1466,12 +1534,18 @@ try {
   const createBox = await createButton.boundingBox();
   assert.ok(createBox && createBox.x >= 0 && createBox.x + createBox.width <= 320, "New Page fits");
   assert.ok(await narrow.evaluate(() => document.documentElement.scrollWidth <= 320));
-  const trashTab = narrow.getByRole("button", { name: "Trash", exact: true });
-  await trashTab.scrollIntoViewIfNeeded();
-  const trashBox = await trashTab.boundingBox();
+  const narrowHome = narrow.locator("main a.index-back-link");
+  const narrowHomeBox = await narrowHome.boundingBox();
   assert.ok(
-    trashBox && trashBox.x >= 0 && trashBox.x + trashBox.width <= 320,
-    "Trash scrolls into view",
+    narrowHomeBox && narrowHomeBox.x >= 0 && narrowHomeBox.x + narrowHomeBox.width <= 320,
+    "the Home link fits",
+  );
+  const narrowHeadingBox = await narrow.locator(".library-list-heading h1").boundingBox();
+  assert.ok(
+    narrowHeadingBox &&
+      narrowHeadingBox.x >= 0 &&
+      narrowHeadingBox.x + narrowHeadingBox.width <= 320,
+    "the list's name and count fit",
   );
   await narrow.setViewportSize({ width: 641, height: 844 });
   const searchBox = await narrow.getByRole("search").boundingBox();
@@ -1488,10 +1562,9 @@ try {
   ]);
   assert.ok(width[0] <= width[1], `the library scrolls sideways on a phone: ${width}`);
   for (const control of [
-    narrow
-      .getByRole("group", { name: "Show" })
-      .getByRole("button", { name: "All Pages", exact: true }),
-    narrow.getByRole("button", { name: /^Sort: / }),
+    narrowHome,
+    sortSegment(narrow, "Last activity"),
+    sortSegment(narrow, "Title"),
     narrow.getByRole("button", { name: "New Page", exact: true }),
     narrow.getByRole("button", { name: "Grid view", exact: true }),
     narrow.getByRole("button", { name: "List view", exact: true }),
@@ -1500,17 +1573,16 @@ try {
     assert.ok(box.height >= 44, `a phone control is ${box.height}px tall`);
   }
   const clipped = await narrow
-    .locator(".library-menu-value")
+    .locator(".library-sort-switch button")
     .evaluateAll((values) =>
       values.filter((value) => value.scrollWidth > value.clientWidth).map((v) => v.textContent),
     );
-  assert.deepEqual(clipped, [], "phone menus show their whole labels");
+  assert.deepEqual(clipped, [], "the phone's Sort segments show their whole labels");
   await still(narrow);
   await narrow.screenshot({ path: `${shots}/library-phone.png` });
-  await narrow.getByRole("button", { name: /^Sort: / }).tap();
-  await expect(narrow.getByRole("menu", { name: "Sort" })).toBeVisible();
-  await narrow.screenshot({ path: `${shots}/library-phone-sort-menu.png` });
-  await narrow.getByRole("menuitemradio", { name: "Title", exact: true }).tap();
+  await sortSegment(narrow, "Title").tap();
+  await expect(sortSegment(narrow, "Title")).toHaveAttribute("aria-pressed", "true");
+  await narrow.screenshot({ path: `${shots}/library-phone-sort-title.png` });
   await expect(narrow).toHaveURL(`${origin}/pages?sort=title&group=project`);
   const dashboardSearch = narrow.getByRole("searchbox", { name: "Search Pages" });
   await dashboardSearch.fill("Alpha survey");
@@ -1635,15 +1707,13 @@ try {
     const { memberContext, tab, teamList } = await memberTab("bob@localhost");
     await teamList.getByRole("button", { name: /\d+ Pages?/ }).click();
     await expect(teamList.getByRole("button", { name: "New Page" })).toHaveCount(0);
+    // A viewer's Project filter makes no Page: no New Page in its head, and
+    // no Add Page in the banner.
     await tab.goto(`${origin}/?show=owned&project=${team.project_id}`);
     await expect(tab.getByRole("link", { name: "Open Project", exact: true })).toBeVisible();
-    await tab.getByRole("button", { name: "New Page", exact: true }).click();
-    await expect(tab.getByLabel("Page title")).toBeFocused({ timeout: 30000 });
-    const created = pageIdOf(tab.url());
-    const personal = await ok("viewer", "list_pages", { access: "owned" });
-    const entry = personal.pages.find((page) => page.page_id === created);
-    assert.ok(entry, "the viewer owns the Page created from the filtered library");
-    assert.ok(!entry.project_id, "the Page is outside the shared Project");
+    await expect(tab.getByRole("heading", { level: 1, name: /^Project Pages/ })).toBeVisible();
+    await expect(tab.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
+    await expect(tab.getByRole("button", { name: "Add Page", exact: true })).toHaveCount(0);
     await memberContext.close();
   }
   {
@@ -1711,7 +1781,12 @@ try {
   await expect(fresh.locator(".pages-trigger")).toHaveCount(0);
   await expect(fresh.getByRole("searchbox", { name: "Search Pages" })).toBeVisible();
   await oneLineButton(fresh, "New Page", "Pages library");
-  await oneLineButton(fresh, "Trash", "Pages library");
+  await oneLineButton(
+    fresh.getByRole("navigation", { name: "Lists" }),
+    "Trash",
+    "Pages library",
+    "link",
+  );
   await fresh.screenshot({ path: `${output}/pages-library-mobile.png` });
   await phoneContext.close();
   complete(

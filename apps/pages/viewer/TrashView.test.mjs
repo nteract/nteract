@@ -167,7 +167,7 @@ test("a permanent deletion from Trash moves this browser's copy to the recovery 
           // The archive is written before the app hears about the purge.
           purged.push([id, (await listLocalRecoveries(identity, id)).length]);
         },
-        onBack: () => {},
+        onHome: () => {},
       }),
     ),
   );
@@ -248,7 +248,7 @@ test("permanent deletion confirmation opens as a modal dialog, returns focus on 
         onOpen: () => {},
         onRestored: () => {},
         onPurged: () => {},
-        onBack: () => {},
+        onHome: () => {},
       }),
     ),
   );
@@ -342,7 +342,7 @@ test("purge_preview_invalid refreshes the preview token in place so a second con
         onOpen: () => {},
         onRestored: () => {},
         onPurged: () => {},
-        onBack: () => {},
+        onHome: () => {},
       }),
     ),
   );
@@ -401,7 +401,7 @@ test("failed preview refresh after purge_preview_invalid hides stale counts and 
         onOpen: () => {},
         onRestored: () => {},
         onPurged: () => {},
-        onBack: () => {},
+        onHome: () => {},
       }),
     ),
   );
@@ -439,8 +439,7 @@ test("Trash omits the verbose intro copy and hides Empty Trash when Trash is emp
         onOpen: () => {},
         onRestored: () => {},
         onPurged: () => {},
-        onBack: () => {},
-        onSelectTab: () => {},
+        onHome: () => {},
       }),
     ),
   );
@@ -448,6 +447,72 @@ test("Trash omits the verbose intro copy and hides Empty Trash when Trash is emp
   assert.doesNotMatch(host.textContent ?? "", /Pages in Trash are hidden from collaborators/);
   assert.match(host.textContent ?? "", /Trash is empty\./);
   assert.equal(button(host, "Empty Trash"), undefined);
+  await act(() => root.unmount());
+});
+
+test("Trash has the list head: a Home link, its name with a count, and Empty Trash as its one button", async () => {
+  const identity = { principal: crypto.randomUUID() };
+  const pages = [
+    { page_id: crypto.randomUUID(), title: "Alpha", trashed_at: "2026-12-01T00:00:00.000Z" },
+    { page_id: crypto.randomUUID(), title: "", trashed_at: "2026-12-02T00:00:00.000Z" },
+  ];
+  const went = [];
+  const host = document.createElement("div");
+  document.body.replaceChildren(host);
+  const root = createRoot(host);
+  const render = (listed) =>
+    act(() =>
+      root.render(
+        createElement(TrashView, {
+          key: listed.length,
+          tool: async () => ({ pages: listed, next_cursor: null }),
+          principal: identity.principal,
+          identity,
+          onOpen: () => {},
+          onRestored: () => {},
+          onPurged: () => {},
+          onHome: () => went.push("home"),
+        }),
+      ),
+    );
+  await render(pages);
+  await settle();
+  const back = host.querySelector("main > a.index-back-link");
+  assert.equal(back.textContent.trim(), "Home");
+  assert.equal(back.getAttribute("href"), "/");
+  assert.equal(host.querySelector("h1").firstChild.textContent, "Trash");
+  assert.equal(host.querySelector("h1 .library-list-note").textContent, "2 Pages");
+  assert.deepEqual(
+    [...host.querySelectorAll(".library-list-heading button")].map((b) => b.textContent.trim()),
+    ["Empty Trash"],
+    "one button in the head",
+  );
+  for (const gone of [
+    ".library-tabs",
+    ".library-tab",
+    ".project-filter-bar",
+    ".library-workspace-bar",
+  ])
+    assert.equal(host.querySelector(gone), null, `no ${gone}`);
+  assert.deepEqual(
+    [...host.querySelectorAll(".trash-row")].map((row) =>
+      [...row.querySelectorAll("button")].map((b) => b.textContent.trim()),
+    ),
+    [
+      ["Restore", "Delete permanently"],
+      ["Restore", "Delete permanently"],
+    ],
+  );
+  await click(back);
+  assert.deepEqual(went, ["home"], "a plain click goes Home in place");
+
+  await render(pages.slice(0, 1));
+  await settle();
+  assert.equal(host.querySelector("h1 .library-list-note").textContent, "1 Page");
+  await render([]);
+  await settle();
+  assert.equal(host.querySelector("h1 .library-list-note"), null, "an empty Trash shows no count");
+  assert.equal(host.querySelector(".library-list-heading button"), null);
   await act(() => root.unmount());
 });
 
@@ -515,8 +580,7 @@ test("Empty Trash confirms, locks while emptying, archives local copies, and ret
         onEmptied: async (result) => {
           emptiedCalls.push(result);
         },
-        onBack: () => {},
-        onSelectTab: () => {},
+        onHome: () => {},
       }),
     ),
   );
@@ -614,8 +678,7 @@ test("Empty Trash shows partial failures and retries failed items cleanly", asyn
         onEmptied: async (result) => {
           emptiedCalls.push(result);
         },
-        onBack: () => {},
-        onSelectTab: () => {},
+        onHome: () => {},
       }),
     ),
   );
@@ -701,8 +764,7 @@ test("Empty Trash skips pages restored elsewhere without archiving and reports a
           onOpen: () => {},
           onRestored: () => {},
           onPurged: () => {},
-          onBack: () => {},
-          onSelectTab: () => {},
+          onHome: () => {},
         }),
       ),
     );

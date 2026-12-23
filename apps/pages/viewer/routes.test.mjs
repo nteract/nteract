@@ -28,6 +28,7 @@ import {
   PAGES_QUERY_MAX,
   PROJECTS_PATH,
   INBOX_PATH,
+  TRASH_PATH,
   INBOX_VIEWS,
   inboxPath,
   normalizeInboxView,
@@ -574,6 +575,25 @@ test("/projects and /pages are exact index routes with an optional trailing slas
   assert.equal(pagesPath("  "), "/pages");
   assert.equal(pagesPath("a&b"), "/pages?q=a%26b");
   assert.equal(readPageRoute(pagesPath("a&b=c")).library.query, "a&b=c");
+});
+test("/trash is an index route with one address", () => {
+  for (const path of ["/trash", "/trash/", "/trash?show=shared", "/trash?q=a#x"])
+    assert.deepEqual(readPageRoute(path), { kind: "trash", path: TRASH_PATH }, path);
+  assert.equal(TRASH_PATH, "/trash");
+  assert.equal(isIndexRoute(readPageRoute("/trash")), true);
+  assert.equal(isLibraryRoute(readPageRoute("/trash")), false, "Trash keeps no library view");
+  for (const path of ["/trash/x", "/Trash", "/trashed", `/trash/${id}`])
+    assert.equal(readPageRoute(path).kind, "missing", path);
+});
+test("a Project filter still reads from an older link, at / and /pages", () => {
+  const projectId = `prj_${id}`;
+  for (const base of ["/", "/pages"]) {
+    const route = readPageRoute(`${base}?project=${projectId}`);
+    assert.equal(route.kind, base === "/" ? "home" : "pages");
+    assert.equal(route.library.projectId, projectId);
+    assert.equal(route.library.access, "owned");
+    assert.equal(route.path, `${base}?show=owned&project=${projectId}`);
+  }
 });
 test("/inbox is an index route whose view lives in the address, waiting by default", () => {
   for (const path of ["/inbox", "/inbox/", "/inbox?view=waiting", "/inbox?view=nonsense"])

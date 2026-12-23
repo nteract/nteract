@@ -82,6 +82,7 @@ test("the head script starts the viewer's exact session request on viewer routes
     "/project/prj_5f0c4a5e-6c1e-4b0e-9a8f-0d0d4c5e6f70",
     "/projects",
     "/pages?q=roadmap",
+    "/trash",
   ]) {
     const { win, calls } = browser(pathname, () => new Promise(() => {}));
     startEarlySession(win);
@@ -102,6 +103,7 @@ test("the head script leaves pages that never check the session alone", () => {
     "/p/not-a-page",
     "/other",
     "/pages/x",
+    "/trash/x",
   ]) {
     const { win, calls } = browser(pathname, () => new Promise(() => {}));
     startEarlySession(win);

@@ -50,11 +50,11 @@
   background: color-mix(in srgb, var(--project-accent) 7%, var(--background));
   font-size: 0.875rem;
 }
-/* The Loose Pages view's head: the count sits beside the name, small. */
-.library-loose-heading {
+/* A list screen's head: the note sits beside the name, small. */
+.library-list-heading {
   margin-bottom: 1rem;
 }
-.library-loose-count {
+.library-list-note {
   margin-inline-start: 0.65rem;
   color: var(--muted-foreground);
   font-size: 0.9375rem;
@@ -62,7 +62,7 @@
   letter-spacing: 0;
   white-space: nowrap;
 }
-/* Its cards carry the Page's age at the end of the title row. */
+/* Loose Pages' cards carry the Page's age at the end of the title row. */
 .index-card-header .index-time {
   flex: none;
   margin-inline-start: auto;
@@ -71,7 +71,7 @@
   font-weight: 400;
   line-height: 1.6;
 }
-/* Its controls hold Sort alone, at the end. */
+/* A list's controls sit at the end of their row, under the head. */
 .library-controls-plain {
   justify-content: flex-end;
   border-bottom: 0;
@@ -149,20 +149,6 @@ a.library-matching-project-link:hover {
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.library-matching-project-filter {
-  flex: none;
-  min-height: 32px;
-  padding: 0.25rem 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  color: var(--muted-foreground);
-  font-size: 0.8rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.library-matching-project-filter:hover {
-  color: var(--foreground);
-}
 .library-group-switch {
   display: inline-flex;
   align-items: center;
@@ -190,6 +176,38 @@ a.library-matching-project-link:hover {
 .library-group-switch-button[aria-pressed="true"]:hover:not([aria-disabled="true"]) {
   background: var(--accent);
   color: var(--foreground);
+}
+/* Sort: two equal segments over one thumb. The thumb sits under the chosen
+   segment and slides to the other; the segments themselves stay clear. */
+.library-sort-switch {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+}
+.library-sort-switch::before {
+  content: "";
+  position: absolute;
+  inset-block: 2px;
+  inset-inline-start: 2px;
+  width: calc((100% - 6px) / 2);
+  border-radius: 0.35rem;
+  background: var(--accent);
+  transition: transform 160ms ease;
+}
+.library-sort-switch[data-chosen="1"]::before {
+  transform: translateX(calc(100% + 2px));
+}
+.library-sort-switch .library-group-switch-button {
+  position: relative;
+}
+.library-sort-switch .library-group-switch-button[aria-pressed="true"],
+.library-sort-switch .library-group-switch-button[aria-pressed="true"]:hover {
+  background: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-sort-switch::before {
+    transition: none;
+  }
 }
 .library-group-switch-button[aria-disabled="true"] {
   opacity: 0.45;
@@ -370,6 +388,14 @@ a.library-matching-project-link:hover {
   .library-group-switch-button {
     flex: 1 1 0;
     min-height: 40px;
+  }
+  /* Sort shares its row with Grid/List and takes what is left. */
+  .library-group-switch.library-sort-switch {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .library-sort-switch .library-group-switch-button {
+    min-height: 44px;
   }
   .library-project-banner {
     flex-wrap: wrap;

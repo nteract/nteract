@@ -90,6 +90,7 @@ export const SUITES = Object.freeze(
     { flag: "--projects", script: "scripts/projects-smoke.mjs" },
     { flag: "--dashboard", script: "scripts/dashboard-smoke.ts" },
     { flag: "--home", script: "scripts/home-smoke.ts" },
+    { flag: "--lists", script: "scripts/list-screens-smoke.ts" },
     { flag: "--revocation", script: "scripts/revocation-smoke.mjs" },
     {
       flag: "--cold-open",

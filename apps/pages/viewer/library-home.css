@@ -469,7 +469,7 @@
   border-radius: 0;
 }
 
-/* Home's control row: the tabs, then New Page at the end. */
+/* Home's control row: the links to the lists, then New Page at the end. */
 .library-home-actions {
   display: flex;
   align-items: center;

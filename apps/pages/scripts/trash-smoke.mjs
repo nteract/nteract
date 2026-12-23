@@ -25,8 +25,15 @@ const signIn = (email) =>
     acceptDialogs: true,
     onError: (error) => report.errors.push(error.message),
   });
+/** Trash by Home's link when `page` is on Home, else by its address. */
 async function openTrash(page) {
-  await page.getByRole("button", { name: "Trash", exact: true }).click();
+  if (new URL(page.url()).pathname === "/")
+    await page
+      .getByRole("navigation", { name: "Lists" })
+      .getByRole("link", { name: "Trash", exact: true })
+      .click();
+  else await page.goto(origin + "/trash");
+  await expect(page).toHaveURL(origin + "/trash");
   await expect(page.locator(".trash-view")).toBeVisible();
 }
 const listed = async (page, args = {}) =>

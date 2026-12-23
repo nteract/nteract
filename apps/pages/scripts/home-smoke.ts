@@ -399,8 +399,8 @@ try {
 
   /**
    * The Loose Pages view in `view`: its own head (Home, the name with the
-   * count, New Page), Sort, and `count` Page cards in a grid. None of the
-   * library's tabs, Project bar, grouping, display toggle or rows.
+   * count, New Page), Sort, and `count` Page cards in a grid. No
+   * grouping, display toggle, Project banner or rows.
    */
   const looseScreen = async (view: Page, name: string, count: number) => {
     if (!view.url().endsWith(LOOSE_LIST)) await view.goto(`${origin}${LOOSE_LIST}`);
@@ -414,11 +414,11 @@ try {
     await expect(main.getByRole("button", { name: "New Page", exact: true })).toHaveCount(1);
     await expect(main.locator(".index-card-link")).toHaveCount(count);
     await expect(main.locator(".index-card-link .index-time")).toHaveCount(count);
-    await expect(main.getByRole("button", { name: "Sort", exact: false }).first()).toBeVisible();
+    await expect(main.getByRole("group", { name: "Sort" }).getByRole("button")).toHaveCount(2);
     for (const gone of [
       ".library-tab",
       ".project-filter-bar",
-      ".library-group-switch",
+      '[aria-label="Group by"]',
       ".library-project-banner",
       ".index-row-link",
       ".library-group-heading",
@@ -464,12 +464,18 @@ try {
   await expect(home.locator(".home-loose")).toContainText("6 Pages · not in a Project");
   await expect(home.locator(".home-loose-pages > li")).toHaveCount(4);
   await expect(home.getByRole("heading", { name: "Also changed" })).toBeVisible();
-  for (const name of ["Sort", "Grid", "List", "By date", "By Project"])
+  for (const name of ["Grid", "List", "By date", "By Project", "Last activity", "Title"])
     await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Home", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(page.getByRole("group", { name: "Sort" })).toHaveCount(0);
+  // Home reaches each list by a link; it has no tab row.
+  const lists = home.getByRole("navigation", { name: "Lists" });
+  for (const [name, href] of [
+    ["All Pages", "/pages"],
+    ["Shared with you", "/?show=shared"],
+    ["Trash", "/trash"],
+  ])
+    await expect(lists.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
+  await expect(page.locator(".library-tab")).toHaveCount(0);
   // Let the card previews land before the capture.
   await expect(home.locator(".home-recent .page-card-preview")).toHaveCount(5, { timeout: 30_000 });
   await page.waitForLoadState("networkidle");
@@ -479,15 +485,18 @@ try {
 
   await home.getByRole("link", { name: "See everything that changed" }).click();
   await expect(page).toHaveURL(`${origin}/pages`);
-  await expect(page.getByRole("button", { name: "All Pages", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
+  const allPages = page.locator("main.page-library");
+  await expect(allPages.getByRole("heading", { level: 1 })).toContainText("All Pages");
+  await expect(allPages.getByRole("link", { name: "Home", exact: true })).toHaveAttribute(
+    "href",
+    "/",
   );
-  await expect(page.getByRole("button", { name: "Sort", exact: false }).first()).toBeVisible();
-  await expect(page.getByRole("region", { name: "Projects" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Sort" })).toBeVisible();
+  for (const gone of [".library-tab", ".project-filter-bar"])
+    await expect(page.locator(gone)).toHaveCount(0);
   await page.waitForLoadState("networkidle");
   await capture(page, "all-pages-1280-light");
-  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await allPages.getByRole("link", { name: "Home", exact: true }).click();
   await expect(page).toHaveURL(`${origin}/`);
   await expect(home.getByRole("heading", { name: "Jump back in" })).toBeVisible();
   complete("See everything that changed opens the full list, and Home returns");
@@ -536,7 +545,9 @@ try {
     await capture(view, `home-${width}-${scheme}`);
     if (width === 390) {
       await view.goto(`${origin}/pages`);
-      await expect(view.getByRole("button", { name: "All Pages", exact: true })).toBeVisible();
+      await expect(view.locator("main").getByRole("heading", { level: 1 })).toContainText(
+        "All Pages",
+      );
       await view.waitForLoadState("networkidle");
       assert.ok(await noSidewaysScroll(view), `no sideways overflow on /pages at ${width}px`);
       await capture(view, `all-pages-${width}-${scheme}`);

@@ -296,13 +296,11 @@
   }
 }
 
-/* On a phone the screen starts right under the Show tabs, so the top of the
-   example shows before any scrolling. "Blank Page" does New Page's job here;
-   an account sees this screen only while it has no Project to pick, and an
-   empty listing has nothing to group or sort. The Show tabs stay: Trash is
-   reached from them. */
+/* On a phone the screen starts right under the list's name, so the top of
+   the example shows before any scrolling. "Blank Page" does New Page's job
+   here, and an empty listing has nothing to group or sort. */
 @media (max-width: 640px) {
-  body:has(.get-started) .library-workspace-bar,
+  body:has(.get-started) .library-list-heading > button,
   body:has(.get-started) .library-options {
     display: none;
   }

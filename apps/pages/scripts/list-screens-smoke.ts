@@ -1,0 +1,407 @@
+// List screens E2E. One account goes from nothing, to one Page of each kind,
+// to many, and at each stage a real browser checks every list screen:
+//   1. Each starts with the Home link, then its heading, with no tab row and
+//      no Project chit bar: All Pages (/pages), a search, Shared with you
+//      (/?show=shared), Loose Pages and Trash (/trash).
+//   2. Home reaches All Pages, Shared with you and Trash by its three links,
+//      and each list's Home link returns.
+//   3. New Page heads All Pages and Loose Pages, not Shared with you.
+//   4. All Pages keeps the list display and By Project, whose loose group is
+//      "Loose Pages". Shared with you offers no By Project.
+//   5. Trash opens from its address, survives a reload and Back leaves it.
+//   6. A Project filter (/pages?project=<id>) still opens from its address.
+//   7. An address that names nothing lands on Home with the notice.
+//   8. Sort is two segments on All Pages, Shared with you, Loose Pages and a
+//      search: a choice is in the address and Back restores the other.
+//   9. Nothing overflows sideways at 390px.
+// It captures each screen in light and dark at 1280px and 390px.
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { expect, type Page } from "@playwright/test";
+import {
+  createMcpClient,
+  createSharer,
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn,
+  smokeEnv,
+} from "./smoke-harness.ts";
+
+interface ListsReport {
+  completed: string[];
+  errors: string[];
+  cleaned: boolean;
+  failure: string | null;
+}
+
+const { origin, output, keys } = await smokeEnv({
+  defaultOutput: "/tmp/pages-lists-e2e",
+  requireKeys: true,
+  keyHint: "Run through local-sharing-e2e.mjs --lists for fixture API keys",
+});
+const report: ListsReport = { completed: [], errors: [], cleaned: false, failure: null };
+const complete = createStepLogger("Lists E2E", report);
+
+const callMcp = createMcpClient({ origin, keys, driver: "Lists E2E agent" });
+// `viewer` is bob@localhost, the account under test. `editor` is
+// alice@localhost, who shares Pages with it.
+async function mcp(operation: string, args: Record<string, unknown>, who = "viewer"): Promise<any> {
+  const { isError, body } = await callMcp(who, operation, args);
+  assert.notEqual(isError, true, `${who} ${operation}: ${JSON.stringify(body)}`);
+  return body;
+}
+const nonce = () => crypto.randomUUID();
+
+const ME = "bob@localhost";
+const SHARED = "/?show=shared";
+const LOOSE = "/pages?show=owned&project=none";
+const VIEWS = [
+  [1280, "light"],
+  [1280, "dark"],
+  [390, "light"],
+  [390, "dark"],
+] as const;
+type Stage = "empty" | "one" | "many";
+
+const PLACES = ["Shed", "Pier", "Barn", "Mill"];
+const KINDS = ["inventory", "repairs", "ledger"];
+const BODY = (title: string) =>
+  `## ${title}\n\nWhere the spare parts are kept and who to ask for them.\n\n- Count the stock\n- Mend what broke\n- Write it in the book`;
+
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
+const openPages: Page[] = [];
+
+async function capture(page: Page, name: string) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: `${output}/${name}.png`, fullPage: true });
+}
+const noSidewaysScroll = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+try {
+  const create = (title: string, projectId: string | null = null, who = "viewer") =>
+    mcp(
+      "create_page",
+      { title, ...(projectId && { project_id: projectId }), markdown: BODY(title), nonce: nonce() },
+      who,
+    );
+  const trash = async (title: string) => {
+    const made = await create(title);
+    await mcp("delete_page", { page_id: made.page_id, nonce: nonce() });
+  };
+  const me = (await mcp("list_pages", { limit: 1 })).principal;
+  assert.ok(me, "expected the account's principal from list_pages");
+  const share = createSharer(browser, origin, "alice@localhost");
+  const shareWithMe = async (title: string, role: string) => {
+    const made = await create(title, null, "editor");
+    await share("manage_page_access", {
+      page_id: made.page_id,
+      action: "set_role",
+      principal: me,
+      role,
+      // The Page's first grant.
+      expected_revision: 0,
+      nonce: nonce(),
+    });
+  };
+
+  const view = await signIn(browser, origin, ME, {
+    onPage: (p) => openPages.push(p),
+    onError: (error) => report.errors.push(`${ME}: ${error.message}`),
+  });
+
+  /** The head every list screen has, and the chrome none of them has. */
+  const head = async (title: string, create: boolean) => {
+    const main = view.locator("main");
+    await expect(main.locator("a.index-back-link")).toHaveAttribute("href", "/");
+    await expect(main.locator("a.index-back-link")).toHaveText(/Home/);
+    if ((view.viewportSize()?.width ?? 1280) < 600) {
+      const box = await main.locator("a.index-back-link").boundingBox();
+      assert.ok((box?.height ?? 0) >= 44, `the phone's Home link is ${box?.height}px tall`);
+    }
+    await expect(main.locator("h1")).toContainText(title);
+    await expect(
+      view.locator(".library-tab, .project-chit, .library-workspace-bar, .project-filter-bar"),
+    ).toHaveCount(0);
+    await expect(view.getByRole("group", { name: "Show" })).toHaveCount(0);
+    await expect(
+      main.locator(".library-list-heading").getByRole("button", { name: "New Page" }),
+    ).toHaveCount(create ? 1 : 0);
+  };
+
+  /** Each screen at one stage, in every width and scheme. */
+  const screens = async (stage: Stage, counts: { mine: number; shared: number; trash: number }) => {
+    const pages = (count: number) => `${count} ${count === 1 ? "Page" : "Pages"}`;
+    for (const [width, scheme] of VIEWS) {
+      await view.setViewportSize({ width, height: width < 600 ? 844 : 900 });
+      await view.emulateMedia({ colorScheme: scheme });
+      const shot = async (name: string) => {
+        await view.waitForLoadState("networkidle");
+        assert.ok(await noSidewaysScroll(view), `no sideways overflow: ${name} ${stage} ${width}`);
+        await capture(view, `${name}-${stage}-${width}-${scheme}`);
+      };
+      const main = view.locator("main");
+
+      await view.goto(`${origin}/`);
+      const lists = view.getByRole("navigation", { name: "Lists" });
+      await expect(lists.getByRole("link", { name: "All Pages" })).toHaveAttribute(
+        "href",
+        "/pages",
+      );
+      await expect(lists.getByRole("link", { name: "Shared with you" })).toHaveAttribute(
+        "href",
+        SHARED,
+      );
+      await expect(lists.getByRole("link", { name: "Trash" })).toHaveAttribute("href", "/trash");
+      await shot("home");
+
+      await view.goto(`${origin}/pages`);
+      await head("All Pages", true);
+      const all = counts.mine + counts.shared;
+      if (all) await expect(main.locator(".library-list-note")).toHaveText(pages(all));
+      else await expect(main).toContainText("Get started");
+      await shot("all-pages");
+
+      await view.goto(`${origin}/pages?q=ledger`);
+      await head("Search results", true);
+      if (counts.mine) await expect(main).toContainText("Shed ledger");
+      else await expect(main).toContainText("No Pages match");
+      await shot("search");
+
+      await view.goto(`${origin}${SHARED}`);
+      await head("Shared with you", false);
+      await expect(view.getByRole("button", { name: "By Project" })).toHaveCount(0);
+      if (counts.shared)
+        await expect(main.locator(".library-list-note")).toHaveText(pages(counts.shared));
+      else await expect(main).toContainText("Nothing is shared with you yet.");
+      await shot("shared");
+
+      await view.goto(`${origin}${LOOSE}`);
+      await head("Loose Pages", true);
+      await shot("loose");
+
+      await view.goto(`${origin}/trash`);
+      await expect(view.locator("main.trash-view")).toBeVisible();
+      await head("Trash", false);
+      if (counts.trash) {
+        await expect(main.getByRole("button", { name: "Empty Trash" })).toBeVisible();
+        await expect(main.getByRole("button", { name: "Restore" })).toHaveCount(counts.trash);
+      } else await expect(main).toContainText("Trash is empty.");
+      await shot("trash");
+    }
+    await view.setViewportSize({ width: 1280, height: 900 });
+    await view.emulateMedia({ colorScheme: "light" });
+  };
+
+  await screens("empty", { mine: 0, shared: 0, trash: 0 });
+  complete("An account with nothing: every list screen has its head and its empty state");
+
+  await create("Shed ledger");
+  await shareWithMe("Choir alto line", "editor");
+  await trash("Old rota");
+  await screens("one", { mine: 1, shared: 1, trash: 1 });
+  complete("One Page of each kind: each list counts it");
+
+  const projects: string[] = [];
+  for (const title of ["Harvest Supper", "Footpath Survey"]) {
+    const project = await mcp("manage_project", {
+      action: "create",
+      title,
+      description: `${title} working notes.`,
+      nonce: nonce(),
+    });
+    projects.push(project.project_id);
+    for (const page of ["Plan", "Shopping list", "Rota"])
+      await create(`${title}: ${page}`, project.project_id);
+  }
+  const loose = PLACES.flatMap((place) => KINDS.map((kind) => `${place} ${kind}`)).filter(
+    (title) => title !== "Shed ledger",
+  );
+  for (const title of loose) await create(title);
+  for (const [index, part] of ["soprano", "tenor", "bass", "descant", "organ"].entries())
+    await shareWithMe(`Choir ${part} line`, index % 2 ? "viewer" : "commenter");
+  for (const title of ["Spent candles", "Last year's fete", "Broken gauge", "Duplicate keys"])
+    await trash(title);
+  await screens("many", { mine: 6 + 1 + loose.length, shared: 6, trash: 5 });
+  complete("Many Pages: each list holds them at both widths and in both schemes");
+
+  // Sort is two segments on every list that has an order. A choice is in
+  // the address, and Back restores the other.
+  const segment = (name: string) =>
+    view.getByRole("group", { name: "Sort" }).getByRole("button", { name, exact: true });
+  for (const [name, address, sorted] of [
+    ["all-pages", "/pages", "/pages?sort=title"],
+    ["shared", SHARED, "/?show=shared&sort=title"],
+    ["loose", LOOSE, `${LOOSE}&sort=title`],
+    ["search", "/pages?q=ledger", "/pages?q=ledger&sort=title"],
+  ]) {
+    for (const [width, scheme] of VIEWS) {
+      await view.setViewportSize({ width, height: width < 600 ? 844 : 900 });
+      await view.emulateMedia({ colorScheme: scheme });
+      await view.goto(`${origin}${address}`);
+      await expect(segment("Last activity")).toHaveAttribute("aria-pressed", "true");
+      await expect(segment("Title")).toHaveAttribute("aria-pressed", "false");
+      await expect(view.getByRole("button", { name: /^Sort: / })).toHaveCount(0);
+      await segment("Title").click();
+      await expect.poll(() => new URL(view.url()).searchParams.get("sort")).toBe("title");
+      assert.equal(new URL(view.url()).pathname, new URL(sorted, origin).pathname);
+      await expect(segment("Title")).toHaveAttribute("aria-pressed", "true");
+      await expect(segment("Last activity")).toHaveAttribute("aria-pressed", "false");
+      // Both segments are one row, and each shows its whole label.
+      const boxes = await Promise.all(
+        ["Last activity", "Title"].map((label) => segment(label).boundingBox()),
+      );
+      assert.equal(boxes[0]?.y, boxes[1]?.y, `Sort is one row: ${name} ${width}`);
+      // The thumb is half the switch, so the segments must be equal halves.
+      assert.ok(
+        Math.abs((boxes[0]?.width ?? 0) - (boxes[1]?.width ?? 1)) < 1,
+        `Sort's segments are equal: ${name} ${width}: ${boxes[0]?.width} ${boxes[1]?.width}`,
+      );
+      const clipped = await view
+        .locator(".library-sort-switch button")
+        .evaluateAll((buttons) => buttons.filter((b) => b.scrollWidth > b.clientWidth).length);
+      assert.equal(clipped, 0, `Sort labels fit: ${name} ${width}`);
+      await view.waitForLoadState("networkidle");
+      assert.ok(await noSidewaysScroll(view), `no sideways overflow: sort ${name} ${width}`);
+      await capture(view, `sort-title-${name}-many-${width}-${scheme}`);
+      await view.goBack();
+      await expect(view).toHaveURL(`${origin}${address}`);
+      await expect(segment("Last activity")).toHaveAttribute("aria-pressed", "true");
+    }
+  }
+  // The keyboard reaches both segments, and the focus ring is 1px.
+  await view.setViewportSize({ width: 1280, height: 900 });
+  await view.emulateMedia({ colorScheme: "light" });
+  await view.goto(`${origin}/pages`);
+  await segment("Last activity").focus();
+  await view.keyboard.press("Tab");
+  await expect(segment("Title")).toBeFocused();
+  const ring = await segment("Title").evaluate((button) => {
+    const style = getComputedStyle(button);
+    return `${style.outlineWidth} ${style.outlineStyle} ${style.boxShadow}`;
+  });
+  assert.match(ring, /(^1px solid)|( 0px 0px 0px 1px)/, `Sort's focus ring: ${ring}`);
+  await view.keyboard.press("Enter");
+  await expect(view).toHaveURL(`${origin}/pages?sort=title`);
+  // With reduced motion the thumb moves at once.
+  await view.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(
+    await view
+      .locator(".library-sort-switch")
+      .evaluate((group) => getComputedStyle(group, "::before").transitionDuration),
+    "0s",
+  );
+  await view.emulateMedia({ reducedMotion: "no-preference" });
+  assert.notEqual(
+    await view
+      .locator(".library-sort-switch")
+      .evaluate((group) => getComputedStyle(group, "::before").transitionDuration),
+    "0s",
+  );
+  complete(
+    "Sort is two segments on each list: in the address, restored by Back, keyboard and motion",
+  );
+
+  // Home's links and the lists' way back.
+  const main = view.locator("main");
+  const lists = view.getByRole("navigation", { name: "Lists" });
+  for (const [link, address, title] of [
+    ["All Pages", "/pages", "All Pages"],
+    ["Shared with you", SHARED, "Shared with you"],
+    ["Trash", "/trash", "Trash"],
+  ]) {
+    await view.goto(`${origin}/`);
+    await lists.getByRole("link", { name: link }).click();
+    await expect(view).toHaveURL(`${origin}${address}`);
+    await expect(main.locator("h1")).toContainText(title);
+    await main.locator("a.index-back-link").click();
+    await expect(view).toHaveURL(`${origin}/`);
+    await expect(lists).toBeVisible();
+  }
+  complete("Home's three links open their lists, and each Home link returns");
+
+  // Trash is an address: Back leaves it, Forward returns, a reload keeps it.
+  await view.goto(`${origin}/`);
+  await lists.getByRole("link", { name: "Trash" }).click();
+  await expect(view.locator("main.trash-view")).toBeVisible();
+  await view.goBack();
+  await expect(view).toHaveURL(`${origin}/`);
+  await expect(view.locator("main.trash-view")).toHaveCount(0);
+  await view.goForward();
+  await expect(view).toHaveURL(`${origin}/trash`);
+  await view.reload();
+  await expect(view.locator("main.trash-view")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Restore" })).toHaveCount(5);
+  complete("Trash survives Back, Forward and a reload");
+
+  // All Pages keeps its display and grouping.
+  for (const [width, scheme] of VIEWS) {
+    await view.setViewportSize({ width, height: width < 600 ? 844 : 900 });
+    await view.emulateMedia({ colorScheme: scheme });
+    await view.goto(`${origin}/pages`);
+    await view.getByRole("button", { name: "By Project" }).click();
+    await expect(main).toContainText("Loose Pages");
+    await expect(main).toContainText("Harvest Supper");
+    await expect(main).not.toContainText("Your items");
+    await view.waitForLoadState("networkidle");
+    assert.ok(await noSidewaysScroll(view), `no sideways overflow: by Project ${width}`);
+    await capture(view, `all-pages-by-project-many-${width}-${scheme}`);
+    await view
+      .getByRole("group", { name: "Display" })
+      .getByRole("button", { name: "List" })
+      .click();
+    await expect(main).toContainText("Loose Pages");
+    await view.waitForLoadState("networkidle");
+    assert.ok(await noSidewaysScroll(view), `no sideways overflow: list ${width}`);
+    await capture(view, `all-pages-list-many-${width}-${scheme}`);
+    await view
+      .getByRole("group", { name: "Display" })
+      .getByRole("button", { name: "Grid" })
+      .click();
+    await view.getByRole("button", { name: "By Project" }).click();
+
+    // A Project filter opens from its address, though nothing links to it.
+    await view.goto(`${origin}/pages?show=owned&project=${projects[0]}`);
+    await head("Project Pages", false);
+    await expect(main.locator(".library-project-banner")).toContainText("Harvest Supper");
+    await expect(main).toContainText("Harvest Supper: Plan");
+    await expect(main).not.toContainText("Footpath Survey: Plan");
+    await view.waitForLoadState("networkidle");
+    assert.ok(await noSidewaysScroll(view), `no sideways overflow: Project filter ${width}`);
+    await capture(view, `project-filter-many-${width}-${scheme}`);
+
+    // An address that names nothing.
+    await view.goto(`${origin}/p/not-a-page`);
+    await expect(view).toHaveURL(`${origin}/`);
+    await expect(view.getByRole("alert")).toContainText("This Page link is not valid.");
+    await expect(lists).toBeVisible();
+    await view.waitForLoadState("networkidle");
+    await capture(view, `unknown-address-many-${width}-${scheme}`);
+  }
+  assert.equal(
+    await view
+      .locator(`a[href*="project=${projects[0]}"], a[href*="project=${projects[1]}"]`)
+      .count(),
+    0,
+    "nothing on Home links to a Project filter",
+  );
+  complete("All Pages groups by Project and lists; a Project filter and a bad address still open");
+
+  assert.deepEqual(report.errors, [], `unexpected pageerrors: ${report.errors.join("; ")}`);
+  report.cleaned = true;
+  await writeFile(path.join(output, "report.json"), JSON.stringify(report, null, 2));
+} catch (error) {
+  const message = error instanceof Error ? error.stack || error.message : String(error);
+  report.failure = message;
+  report.errors.push(message);
+  for (const [index, p] of openPages.entries())
+    await p.screenshot({ path: `${output}/failure-${index}.png` }).catch(() => {});
+  await writeFile(path.join(output, "report.json"), JSON.stringify(report, null, 2)).catch(
+    () => {},
+  );
+  throw error;
+} finally {
+  await browser.close();
+}

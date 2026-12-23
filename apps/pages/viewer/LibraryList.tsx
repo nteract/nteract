@@ -1,16 +1,15 @@
-// The library's list: the Project filter bar, the grouping, sort and display
-// controls, and the rows as a list or a grid. Its own chunk, which
-// Library.tsx loads the first time it shows the list; Home (/) never needs
-// it, so none of this is on the home route's critical path.
+// The library's list: the head every list screen shares, the grouping, sort
+// and display controls, and the rows as a list or a grid. Its own chunk,
+// which Library.tsx loads the first time it shows the list; Home (/) never
+// needs it, so none of this is on the home route's critical path.
 //
-// Trash (TrashView.tsx) rides in the same chunk: it draws the same filter
-// bar and tabs. A deployment's _headers file holds at most 100 rules
+// Trash (TrashView.tsx) rides in the same chunk: it draws the same head. A
+// deployment's _headers file holds at most 100 rules
 // (scripts/viewer-chunks.mjs HEADER_RULE_LIMIT), one per hashed file, so the
 // two screens share one file rather than each taking its own.
 import { useEffect, useId, useMemo } from "react";
 import {
   ArrowDownUp,
-  ArrowLeft,
   ArrowUpRight,
   Boxes,
   CalendarDays,
@@ -28,14 +27,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LIBRARY_SORTS, projectPath } from "../shared/routes.ts";
 import { DEVICE_GROUP, groupAccent } from "./library-groups.ts";
-import { LOOSE_PAGES } from "./library-home.ts";
 import { PageCardPreview } from "./PageCardPreview.tsx";
 import { ChoiceMenu } from "./ChoiceMenu.tsx";
 import { ActivityTime, follow } from "./IndexViews.tsx";
 import { usePageCard } from "./use-page-card.ts";
 import "./library-list.css";
 
-export { ProjectFilterBar } from "./ProjectFilterBar.tsx";
+export { ListHeader } from "./ListHeader.tsx";
 export { TrashView } from "./TrashView.tsx";
 
 type DisplayMode = import("./display-mode.ts").DisplayMode;
@@ -67,6 +65,7 @@ export function LibraryOptions({
   display,
   onDisplay,
   sortOnly = false,
+  projectGroup = true,
 }: {
   chosen: LibraryView;
   dateGroupAvailable: boolean;
@@ -75,16 +74,10 @@ export function LibraryOptions({
   onDisplay: (mode: DisplayMode) => void;
   /** The view has one shape: no grouping and no display to choose. */
   sortOnly?: boolean;
+  /** The rows can sit in Projects, so By Project is offered. */
+  projectGroup?: boolean;
 }) {
-  const sort = (
-    <ChoiceMenu
-      label="Sort"
-      icon={ArrowDownUp}
-      choices={LIBRARY_SORTS}
-      value={chosen.sort}
-      onChoose={(next) => onChoose({ sort: next })}
-    />
-  );
+  const sort = <SortSwitch value={chosen.sort} onChoose={(next) => onChoose({ sort: next })} />;
   if (sortOnly) return <div className="library-options">{sort}</div>;
   return (
     <div className="library-options">
@@ -108,15 +101,17 @@ export function LibraryOptions({
         >
           By date
         </button>
-        <button
-          type="button"
-          className="library-group-switch-button"
-          aria-pressed={chosen.group === "project"}
-          title={chosen.group === "project" ? "Turn off Project grouping" : "Group by Project"}
-          onClick={() => onChoose({ group: chosen.group === "project" ? null : "project" })}
-        >
-          By Project
-        </button>
+        {projectGroup && (
+          <button
+            type="button"
+            className="library-group-switch-button"
+            aria-pressed={chosen.group === "project"}
+            title={chosen.group === "project" ? "Turn off Project grouping" : "Group by Project"}
+            onClick={() => onChoose({ group: chosen.group === "project" ? null : "project" })}
+          >
+            By Project
+          </button>
+        )}
       </div>
       {sort}
       <DisplayToggle mode={display} onChange={onDisplay} />
@@ -200,53 +195,13 @@ export function ProjectBanner({
   );
 }
 
-/**
- * The head of the Loose Pages view (/pages?show=owned&project=none): the way
- * back to Home, the name with how many Pages it holds, and New Page. A Page
- * made here is in no Project, like every Page the view lists.
- */
-export function LooseHeader({
-  count,
-  creating,
-  onCreate,
-  onHome,
-}: {
-  count: number | null;
-  creating: boolean;
-  onCreate: () => void;
-  onHome?: () => void;
-}) {
-  return (
-    <>
-      <a href="/" className="index-back-link" onClick={onHome && follow(onHome)}>
-        <ArrowLeft size={15} aria-hidden="true" /> Home
-      </a>
-      <div className="library-heading library-loose-heading">
-        <h1>
-          {LOOSE_PAGES}
-          {count !== null && count > 0 && (
-            <span className="library-loose-count">
-              {count} {count === 1 ? "Page" : "Pages"}
-            </span>
-          )}
-        </h1>
-        <Button type="button" onClick={onCreate} disabled={creating}>
-          <Plus size={18} aria-hidden="true" /> New Page
-        </Button>
-      </div>
-    </>
-  );
-}
-
 /** The Projects whose titles a search matches, above the Pages it lists. */
 export function MatchingProjects({
   projects,
   onOpenProject,
-  onFilter,
 }: {
   projects: readonly LibraryProject[];
   onOpenProject?: (projectId: string) => void;
-  onFilter: (projectId: string) => void;
 }) {
   const headingId = useId();
   return (
@@ -277,14 +232,6 @@ export function MatchingProjects({
                   <span className="library-matching-project-desc">{project.description}</span>
                 )}
               </div>
-              <button
-                type="button"
-                className="subtle-button library-matching-project-filter"
-                aria-label={`Filter Pages in ${title}`}
-                onClick={() => onFilter(project.project_id)}
-              >
-                Filter Pages
-              </button>
             </li>
           );
         })}
@@ -296,6 +243,53 @@ export function MatchingProjects({
 /** The rows, as a grid of cards or a list, by the display mode. */
 export function LibraryRows({ display, ...props }: LibraryRowsProps & { display: DisplayMode }) {
   return display === "grid" ? <PageGrid {...props} /> : <PageList {...props} />;
+}
+
+/**
+ * The list's order. Two orders are two segments with a thumb under the
+ * chosen one, which slides when the choice changes. The thumb's two places
+ * are all the styles know, so any other number of `sorts` (LIBRARY_SORTS)
+ * gets the menu.
+ */
+export function SortSwitch({
+  value,
+  onChoose,
+  sorts = LIBRARY_SORTS,
+}: {
+  value: LibraryView["sort"];
+  onChoose: (sort: LibraryView["sort"]) => void;
+  sorts?: readonly import("../shared/routes.ts").LibrarySortEntry[];
+}) {
+  if (sorts.length !== 2)
+    return (
+      <ChoiceMenu
+        label="Sort"
+        icon={ArrowDownUp}
+        choices={sorts}
+        value={value}
+        onChoose={onChoose}
+      />
+    );
+  return (
+    <div
+      className="library-group-switch library-sort-switch"
+      role="group"
+      aria-label="Sort"
+      data-chosen={sorts.findIndex((entry) => entry.value === value)}
+    >
+      {sorts.map((entry) => (
+        <button
+          key={entry.value}
+          type="button"
+          className="library-group-switch-button"
+          aria-pressed={entry.value === value}
+          onClick={() => entry.value !== value && onChoose(entry.value)}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /**
