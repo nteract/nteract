@@ -966,6 +966,8 @@ function createFileObject(alias, filePath, signal) {
       checkLive();
       if (mimeType === "application/vnd.apache.parquet")
         return Promise.reject(new Error(\`\${alias} is Parquet (\${mimeType}), not JSON. Use useData(\${JSON.stringify(alias)}) or await model.get(\${JSON.stringify(alias)}).parquet().\`));
+      if (mimeType === "text/csv" || mimeType.startsWith("text/csv;"))
+        return Promise.reject(new Error(\`\${alias} is CSV (\${mimeType}), not JSON. Use useData(\${JSON.stringify(alias)}) or await model.get(\${JSON.stringify(alias)}).csv().\`));
       jsonPromise ??= decodeText().then((s) => JSON.parse(s));
       return jsonPromise;
     },
@@ -1874,12 +1876,10 @@ async function main() {
       widget = await withTimeout(exported.default(), opts.timeout, "Default factory");
     } catch (error) {
       if (exported.default.length >= 1) {
-        throw new Error(
-          "Export default { render({ model, el, signal, host }) {} } or export function render({ model, el }), not export default function({ model, el }).",
-          { cause: error },
-        );
+        widget = { render: exported.default };
+      } else {
+        throw error;
       }
-      throw error;
     }
   } else {
     widget = exported.default;

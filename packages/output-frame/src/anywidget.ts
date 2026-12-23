@@ -346,12 +346,12 @@ export function createWidgetSession(
                 widget = await exported.default();
               } catch (error) {
                 if (exported.default.length >= 1) {
-                  throw Error(
-                    "Export default { render({ model, el, signal, host }) {} } or export function render({ model, el }), not export default function({ model, el }).",
-                    { cause: error },
-                  );
+                  // Accept `export default function render({ model, el }) {}` directly
+                  // when a 0-arg AFM factory call fails on destructuring.
+                  widget = { render: exported.default as unknown as SessionAnywidget["render"] };
+                } else {
+                  throw error;
                 }
-                throw error;
               }
             } else {
               widget = exported.default;

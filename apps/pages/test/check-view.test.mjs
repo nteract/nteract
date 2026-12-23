@@ -649,17 +649,27 @@ test("check-view.mjs transpiles JSX view modules and surfaces export/Parquet hin
   assert.equal(jsxRes.code, 0, jsxRes.stderr + jsxRes.stdout);
   assert.equal(JSON.parse(jsxRes.stdout).ok, true);
 
-  const badDefault = path.join(dir, "bad-default.js");
+  const defaultRenderFn = path.join(dir, "default-render-fn.js");
   writeFileSync(
-    badDefault,
-    `export default function render({ model, el }) { el.textContent = String(model.get("x")); }`,
+    defaultRenderFn,
+    `export default function render({ model, el }) {
+      const div = document.createElement("div");
+      div.textContent = String(model.get("x"));
+      el.appendChild(div);
+    }`,
   );
-  const badRes = await runChecker(checker, [badDefault, "--json"]);
-  assert.equal(badRes.code, 1);
-  assert.match(
-    JSON.parse(badRes.stdout).errors.join("\n"),
-    /not export default function\(\{ model, el \}\)/,
+  const fnRes = await runChecker(checker, [defaultRenderFn, "--state", '{"x":7}', "--json"]);
+  assert.equal(fnRes.code, 0, fnRes.stderr + fnRes.stdout);
+  assert.equal(JSON.parse(fnRes.stdout).ok, true);
+
+  const badCsv = path.join(dir, "bad-csv.js");
+  writeFileSync(
+    badCsv,
+    `export async function render({ model }) { await model.get("runs").json(); }`,
   );
+  const csvRes = await runChecker(checker, [badCsv, "--data", `runs=${csvPath}`, "--json"]);
+  assert.equal(csvRes.code, 1);
+  assert.match(JSON.parse(csvRes.stdout).errors.join("\n"), /runs is CSV .* not JSON/);
 
   const parquetPath = path.join(dir, "churn.parquet");
   writeFileSync(parquetPath, Buffer.from("PAR1abcdPAR1"));

@@ -198,15 +198,17 @@ test("a named render keeps the named initialize beside it, and default takes pre
   assert.deepEqual(both, ["default"]);
 });
 
-test("export default function({ model, el }) fails with an explicit export-shape hint", async (t) => {
+test("export default function({ model, el }) is accepted directly as a render function", async (t) => {
   const f = fixture(t, {
+    view: { state: { x: 42 } },
     loadModule: async () => ({
       default: function render({ model, el }) {
-        el.textContent = String(model.get("x"));
+        el.textContent = `x=${model.get("x")}`;
       },
     }),
   });
-  await assert.rejects(f.session.render(f.el), /not export default function\(\{ model, el \}\)/);
+  await f.session.render(f.el);
+  assert.equal(f.el.textContent, "x=42");
 });
 
 test("factory and initialization run once; composition shares models and exports across views", async (t) => {

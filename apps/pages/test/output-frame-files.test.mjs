@@ -629,4 +629,17 @@ test("calling json() or text() on a Parquet FileObject refuses with an explicit 
   );
   assert.equal(raw.served.bytes, 0, "refusal happens before fetching bytes");
   assert.equal((await file.arrayBuffer()).byteLength, 4, "arrayBuffer() still works on Parquet");
+
+  const csvRaw = memoryFile(new TextEncoder().encode("a,b\n1,2\n"), { mimeType: "text/csv" });
+  const csvFile = fileObject(
+    "grid",
+    exposed(csvRaw.input, lifetime.signal).descriptor,
+    lifetime.signal,
+  );
+  await assert.rejects(
+    csvFile.json(),
+    /grid is CSV \(text\/csv\), not JSON\. Use useData\("grid"\) or await model\.get\("grid"\)\.csv\(\)\./,
+  );
+  assert.equal(csvRaw.served.bytes, 0, "CSV json() refusal happens before fetching bytes");
+  assert.equal(await csvFile.text(), "a,b\n1,2\n", "text() still works on CSV");
 });
