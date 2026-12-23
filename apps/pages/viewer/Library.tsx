@@ -174,7 +174,7 @@ export type LibraryProps = {
   /** What is known of this account's Projects. Home's shape, and what an
    * empty library says, wait on list_projects' answer. */
   projectsStatus?: import("./project-list.ts").ProjectListStatus;
-  /** Whether this account may make Pages. */
+  /** Whether this account may make Pages. Every browser sign-in may (emptyMessage). */
   canWrite?: boolean;
   drafts?: readonly LibraryPageItem[];
   notice?: string;
@@ -244,6 +244,10 @@ export function emptyMessage(params: LibraryRequest, canWrite = true): string {
     return "No Loose Pages. A Page you make here is in no Project.";
   if (params.projectId) return "No Pages in this Project.";
   if (params.access === "shared") return "Nothing is shared with you yet.";
+  // No browser sign-in lacks write: worker/auth.ts sets `canWrite: true` for
+  // every cookie session. This covers a credential that does lack it, such as
+  // a read-only API key or an OAuth grant without `pages:write`, if one ever
+  // reaches the library.
   if (!canWrite) return "No Pages yet. Pages shared with you appear under Shared with you.";
   if (params.access === "owned") return "You have no Pages yet. Start one with New Page.";
   return "No Pages yet. Start one with New Page.";

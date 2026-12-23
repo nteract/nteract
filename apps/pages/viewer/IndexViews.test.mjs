@@ -4443,6 +4443,8 @@ for (const [screen, base] of [
   });
 }
 
+// No browser sign-in lacks write; this keeps the text right for a credential
+// that does, if one reaches the library.
 test("a read-only account with nothing listed isn't asked to write", async () => {
   for (const view of [{}, { access: "owned" }]) {
     const app = await mount(
