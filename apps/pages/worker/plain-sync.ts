@@ -419,7 +419,7 @@ export class PlainSync {
         // cannot spoof "typing…" in a thread.
         ephemeral: (conn, _doc, envelope) => {
           if (conn.ephemeral === false) return false;
-          if (!conn.canComment) {
+          if (!(conn.access as ConnectionAccessShape | undefined)?.canComment) {
             try {
               const decoded = cbor.decode(envelope.payload) as { kind?: unknown } | null;
               if (decoded && typeof decoded === "object" && decoded.kind === "comment-typing")
