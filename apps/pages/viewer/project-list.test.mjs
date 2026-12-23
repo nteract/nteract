@@ -14,6 +14,7 @@ const refreshing = (principal = "alice", key = "k1", verified = true) => ({
   key,
   verified,
 });
+const failed = (principal = "alice") => ({ name: "failed", principal });
 const request = (principal = "alice", key = "k2", fresh = false) => ({
   type: "request",
   principal,
@@ -133,11 +134,11 @@ const ROWS = [
     expect: rejected(idle, REJECT.idle),
   },
   {
-    label: "a failed first request knows nothing",
+    label: "a failed first request has nothing to fall back on",
     case: "current",
     state: loading(),
     event: { type: "failed", key: "k1" },
-    expect: { state: idle, effects: [] },
+    expect: { state: failed(), effects: [] },
   },
   {
     label: "a superseded first request's failure changes nothing",
@@ -164,7 +165,7 @@ const ROWS = [
     case: "dropped",
     state: refreshing("alice", "k1", false),
     event: { type: "failed", key: "k1" },
-    expect: { state: idle, effects: [{ type: "clear" }] },
+    expect: { state: failed(), effects: [{ type: "clear" }] },
   },
   {
     label: "an answer naming no account shows, unverified",
@@ -187,7 +188,42 @@ const ROWS = [
     event: { type: "failed", key: "k1" },
     expect: rejected(refreshing("alice", "k2"), REJECT.stale),
   },
-  ...[idle, loading(), ready(), refreshing()].map((state) => ({
+  {
+    label: "a retry after a failure loads again",
+    case: "same",
+    state: failed(),
+    event: request(),
+    expect: { state: loading("alice", "k2"), effects: [fetch("k2")] },
+  },
+  {
+    label: "another account doesn't start from this one's failure",
+    case: "account",
+    state: failed(),
+    event: request("bob", "k2"),
+    expect: { state: loading("bob", "k2"), effects: [{ type: "clear" }, fetch("k2")] },
+  },
+  ...[
+    { type: "loaded", key: "k1", verified: true },
+    { type: "failed", key: "k1" },
+  ].map((event) => ({
+    label: `a late ${event.type} after the failure is ignored`,
+    state: failed(),
+    event,
+    expect: rejected(failed(), REJECT.idle),
+  })),
+  {
+    label: "with no request coming, a list nobody asked for reads as failed",
+    state: idle,
+    event: { type: "abandoned", principal: "alice" },
+    expect: { state: failed(), effects: [] },
+  },
+  ...[loading(), ready(), refreshing(), failed()].map((state) => ({
+    label: `abandoning changes nothing once ${state.name}`,
+    state,
+    event: { type: "abandoned", principal: "alice" },
+    expect: rejected(state, REJECT.settled),
+  })),
+  ...[idle, loading(), ready(), refreshing(), failed()].map((state) => ({
     label: `signing out from ${state.name} forgets the Projects`,
     state,
     event: { type: "reset" },
@@ -197,10 +233,10 @@ const ROWS = [
 
 test("the project-list table covers every state and event", async () => {
   assert.deepEqual(await runTable(projectListMachine, ROWS), {
-    rows: 28,
-    pairs: 16,
+    rows: 38,
+    pairs: 25,
     unreachable: 0,
-    cases: 17,
+    cases: 19,
   });
 });
 
@@ -234,11 +270,15 @@ test("screens asking at once share one list_projects request", async () => {
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].args, { limit: 100 });
   assert.equal(filter, projectsView, "both wait on the same answer");
-  assert.equal(shown().ready, false);
+  assert.equal(shown().status, "loading");
   calls[0].resolve({ projects: [{ project_id: "p1" }], next_cursor: null, principal: "alice" });
   assert.deepEqual((await filter).projects, [{ project_id: "p1" }]);
   await settle();
-  assert.deepEqual(shown(), { principal: "alice", projects: [{ project_id: "p1" }], ready: true });
+  assert.deepEqual(shown(), {
+    principal: "alice",
+    projects: [{ project_id: "p1" }],
+    status: "ready",
+  });
   // A later visit asks again; the Projects stay while it does.
   list.request("alice");
   assert.equal(calls.length, 2);
@@ -264,11 +304,15 @@ test("another account's Projects never show for this one", async () => {
   calls[0].resolve({ projects: [{ project_id: "hers" }], principal: "alice" });
   await settle();
   list.request("bob");
-  assert.deepEqual(shown(), { principal: null, projects: [], ready: false }, "cleared at once");
+  assert.deepEqual(
+    shown(),
+    { principal: null, projects: [], status: "loading" },
+    "cleared at once",
+  );
   list.reset();
   calls[1].resolve({ projects: [{ project_id: "his" }], principal: "bob" });
   await settle();
-  assert.equal(shown().ready, false, "a reply after sign-out shows nothing");
+  assert.equal(shown().status, "idle", "a reply after sign-out shows nothing");
   assert.equal(list.state.name, "idle");
 });
 
@@ -278,8 +322,10 @@ test("a failed refresh keeps what was listed; a failed first request can be retr
   calls[0].reject(new TypeError("Failed to fetch"));
   await assert.rejects(first, TypeError);
   await settle();
-  assert.equal(list.state.name, "idle");
+  assert.equal(list.state.name, "failed");
+  assert.deepEqual(shown(), { principal: "alice", projects: [], status: "failed" });
   list.request("alice");
+  assert.equal(shown().status, "loading", "the retry is");
   calls[1].resolve({ projects: [{ project_id: "p1" }], principal: "alice" });
   await settle();
   const again = list.request("alice");
@@ -297,8 +343,8 @@ test("an answer for another account never shows as this one's Projects", async (
   // Another window signed in as Bob, and the cookie followed.
   calls[0].resolve({ projects: [{ project_id: "his" }], principal: "bob" });
   await settle();
-  assert.deepEqual(shown(), { principal: null, projects: [], ready: false });
-  assert.equal(list.state.name, "idle");
+  assert.deepEqual(shown(), { principal: "alice", projects: [], status: "failed" });
+  assert.equal(list.state.name, "failed");
   // An answer that names no account (an older API) shows, as the library
   // listing shows one; it isn't kept past the next request.
   list.request("alice");
@@ -307,7 +353,7 @@ test("an answer for another account never shows as this one's Projects", async (
   assert.deepEqual(shown(), {
     principal: "alice",
     projects: [{ project_id: "anon" }],
-    ready: true,
+    status: "ready",
   });
   list.request("alice");
   calls[2].resolve({ projects: [{ project_id: "hers" }], principal: "alice" });
@@ -315,7 +361,7 @@ test("an answer for another account never shows as this one's Projects", async (
   assert.deepEqual(shown(), {
     principal: "alice",
     projects: [{ project_id: "hers" }],
-    ready: true,
+    status: "ready",
   });
   // A failed refresh drops Projects only an unverified answer listed.
   list.request("alice");
@@ -325,7 +371,7 @@ test("an answer for another account never shows as this one's Projects", async (
   list.request("alice");
   calls[4].reject(new TypeError("Failed to fetch"));
   await settle();
-  assert.deepEqual(shown(), { principal: null, projects: [], ready: false });
+  assert.deepEqual(shown(), { principal: "alice", projects: [], status: "failed" });
   list.request("alice");
   calls[5].resolve({ projects: [{ project_id: "hers" }], principal: "alice" });
   await settle();
@@ -372,7 +418,7 @@ test("retitle patches a remembered Project in place and leaves idle or unrelated
   const { list, calls, shown } = harness();
   // Before any answer has landed, retitle is a no-op.
   assert.equal(list.retitle("prj_1", "Renamed"), false);
-  assert.equal(shown().ready, false);
+  assert.equal(shown().status, "idle");
 
   list.request("alice");
   calls[0].resolve({

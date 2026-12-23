@@ -171,7 +171,7 @@ test("a 401 during recovery still ends with the account's Projects shown", async
   assert.equal(forgets(), 2);
   calls[0].resolve(ALICES);
   await settle();
-  assert.equal(shown().ready, false, "the reset dropped it");
+  assert.equal(shown().status, "idle", "the reset dropped it");
   assert.equal(dones(), 0, "a rerun is still to come");
   // The rearmed recovery runs once more and asks again.
   assert.equal(sessions.length, 2);
@@ -180,7 +180,7 @@ test("a 401 during recovery still ends with the account's Projects shown", async
   assert.equal(calls.length, 2);
   calls[1].resolve(ALICES);
   await settle();
-  assert.deepEqual(shown(), { principal: "alice", projects: ALICES.projects, ready: true });
+  assert.deepEqual(shown(), { principal: "alice", projects: ALICES.projects, status: "ready" });
   assert.equal(recovery.state.name, "idle");
   assert.equal(dones(), 1, "done once, after the last check");
 });

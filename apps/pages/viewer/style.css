@@ -2708,6 +2708,10 @@ html:has(main.workspace.document) {
   padding: 1.5rem 1rem;
   text-align: center;
 }
+/* A failure and its Try again. */
+p.library-state {
+  gap: 0.75rem;
+}
 .library-body > .library-results,
 .library-body > .library-state {
   transition: opacity 120ms;

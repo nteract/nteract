@@ -5,12 +5,15 @@
  * made while another for the same account is in flight joins it.
  *
  * States:
- * - idle: nothing known.
+ * - idle: nothing known and nothing asked. The shell asks when the library
+ *   shows (main.tsx).
  * - loading: the first request for `principal` is in flight under `key`.
  * - ready: `principal`'s Projects are in the store. `verified` says the
  *   answer named `principal`; an answer that named no account isn't.
  * - refreshing: a later request for `principal` is in flight under `key`;
  *   the Projects already listed stay, with their `verified`.
+ * - failed: `principal`'s request failed with no answer to keep. The next
+ *   request loads again.
  *
  * Events:
  * - request: list `principal`'s Projects. One in flight for the same account
@@ -18,8 +21,10 @@
  *   after a create or move this tab made. Another account starts over.
  * - loaded / failed: the request for `key` settled; `loaded` says whether
  *   the answer was `verified`. A key that no longer matches belongs to a
- *   superseded request. A failed first request knows nothing; a failed
- *   refresh keeps what was listed only when it was verified.
+ *   superseded request. A failed first request leaves `failed`; so does a
+ *   failed refresh, unless what was listed was verified, which stays.
+ * - abandoned: nothing more will ask for `principal`'s Projects by itself: a
+ *   signed-out recovery ended after a refusal forgot them. Only `idle` moves.
  * - reset: another account signed in, or none did.
  *
  * Effects: `fetch` asks list_projects under `key`; `show` puts that answer's
@@ -44,11 +49,13 @@ export type ProjectListState =
   | { name: "idle" }
   | { name: "loading"; principal: string; key: string }
   | { name: "ready"; principal: string; verified: boolean }
-  | { name: "refreshing"; principal: string; key: string; verified: boolean };
+  | { name: "refreshing"; principal: string; key: string; verified: boolean }
+  | { name: "failed"; principal: string };
 export type ProjectListEvent =
   | { type: "request"; principal: string; key: string; fresh: boolean }
   | { type: "loaded"; key: string; verified: boolean }
   | { type: "failed"; key: string }
+  | { type: "abandoned"; principal: string }
   | { type: "reset" };
 export type ProjectListEffect =
   | { type: "fetch"; key: string }
@@ -59,11 +66,21 @@ export type ProjectListAnswer = {
   projects?: readonly (import("./Library.tsx").LibraryProject & { role?: string })[];
   [key: string]: unknown;
 };
+/** What a screen can say about the Projects of the snapshot's `principal`:
+ * the machine's state, where `ready` holds during a refresh too. */
+export type ProjectListStatus = "idle" | "loading" | "ready" | "failed";
 export type ProjectListSnapshot = Readonly<{
   principal: string | null;
   projects: readonly (import("./Library.tsx").LibraryProject & { role?: string })[];
-  ready: boolean;
+  status: ProjectListStatus;
 }>;
+const STATUS: Readonly<Record<ProjectListState["name"], ProjectListStatus>> = Object.freeze({
+  idle: "idle",
+  loading: "loading",
+  ready: "ready",
+  refreshing: "ready",
+  failed: "failed",
+});
 
 const check = (condition: boolean, message: string) => {
   if (!condition) throw new Error(message);
@@ -87,12 +104,13 @@ const event = (...keys: string[]) => shape("type", keys);
 
 export const projectListSpec = Object.freeze({
   name: "project-list",
-  states: ["idle", "loading", "ready", "refreshing"],
-  events: ["request", "loaded", "failed", "reset"],
+  states: ["idle", "loading", "ready", "refreshing", "failed"],
+  events: ["request", "loaded", "failed", "abandoned", "reset"],
   cases: {
     "loading/request": ["join", "fresh", "account"],
     "refreshing/request": ["join", "fresh", "account"],
     "ready/request": ["same", "account"],
+    "failed/request": ["same", "account"],
     "loading/loaded": ["current", "stale"],
     "loading/failed": ["current", "stale"],
     "refreshing/loaded": ["current", "stale"],
@@ -104,11 +122,13 @@ export const projectListSpec = Object.freeze({
       loading: state("principal", "key"),
       ready: state("principal", "verified"),
       refreshing: state("principal", "key", "verified"),
+      failed: state("principal"),
     },
     events: {
       request: event("principal", "key", "fresh"),
       loaded: event("key", "verified"),
       failed: event("key"),
+      abandoned: event("principal"),
       reset: event(),
     },
     effects: { fetch: event("key"), show: event("key"), clear: event() },
@@ -119,6 +139,7 @@ export const REJECT = Object.freeze({
   joined: "A request for this account is already in flight",
   idle: "No request is in flight",
   stale: "A newer request superseded this one",
+  settled: "The account's Projects were asked for",
 });
 
 const inFlight = (
@@ -136,7 +157,7 @@ function transition(
       if (inFlight(current) && !input.fresh) return reject(current, REJECT.joined);
 
       const next: ProjectListState =
-        current.name === "loading"
+        current.name === "loading" || current.name === "failed"
           ? { name: "loading", principal: input.principal, key: input.key }
           : {
               name: "refreshing",
@@ -156,6 +177,10 @@ function transition(
       effects,
     };
   }
+  if (input.type === "abandoned")
+    return current.name === "idle"
+      ? { state: { name: "failed", principal: input.principal }, effects: [] }
+      : reject(current, REJECT.settled);
   if (!inFlight(current)) return reject(current, REJECT.idle);
   if (input.key !== current.key) return reject(current, REJECT.stale);
   if (input.type === "loaded")
@@ -166,7 +191,7 @@ function transition(
   if (current.name === "refreshing" && current.verified)
     return { state: { name: "ready", principal: current.principal, verified: true }, effects: [] };
   return {
-    state: { name: "idle" },
+    state: { name: "failed", principal: current.principal },
     effects: current.name === "refreshing" ? [{ type: "clear" }] : [],
   };
 }
@@ -180,13 +205,14 @@ export const projectListMachine = defineMachine({
 const EMPTY: ProjectListSnapshot = Object.freeze({
   principal: null,
   projects: Object.freeze([]),
-  ready: false,
+  status: "idle",
 });
 
 /** Runs the machine against `call` (request.ts `tool`). The store holds
- * `{ principal, projects, ready }`; `ready` is false until `principal`'s
- * first answer. `onOtherAccount()` hears the current request answered for
- * another account; a superseded one's answer says nothing. */
+ * `{ principal, projects, status }`; `status` follows the machine's state,
+ * and `principal` is the account a `ready` or `failed` one is about.
+ * `onOtherAccount()` hears the current request answered for another account;
+ * a superseded one's answer says nothing. */
 export class ProjectList {
   store: Store<ProjectListSnapshot> = new Store(EMPTY);
 
@@ -246,7 +272,7 @@ export class ProjectList {
     if (!projectId || typeof title !== "string") return false;
     let changed = false;
     this.store.update((snapshot) => {
-      if (!snapshot.ready) return snapshot;
+      if (snapshot.status !== "ready") return snapshot;
       const projects = snapshot.projects.map((project) => {
         if (project.project_id !== projectId || project.title === title) return project;
         changed = true;
@@ -255,6 +281,11 @@ export class ProjectList {
       return changed ? { ...snapshot, projects } : snapshot;
     });
     return changed;
+  }
+  /** Say that nothing more will ask for `principal`'s Projects by itself, so
+   * a list with nothing asked reads as failed. Any other state stays. */
+  abandon(principal: string) {
+    this.#dispatch({ type: "abandoned", principal });
   }
   /** Forget the account's Projects: another account signed in, or none. */
   reset() {
@@ -266,6 +297,14 @@ export class ProjectList {
     if (result.rejected) return false;
     this.#state = result.state;
     for (const effect of result.effects) this.#run(effect);
+    const next = this.#state;
+    const status = STATUS[next.name];
+    this.store.update((current) => {
+      if (current.status === status) return current;
+      return next.name === "failed"
+        ? { ...EMPTY, principal: next.principal, status }
+        : { ...current, status };
+    });
     return true;
   }
 
@@ -279,7 +318,7 @@ export class ProjectList {
         const projects = Array.isArray(this.#answer?.projects) ? this.#answer.projects : [];
         this.#answer = null;
         const principal = this.#state.name === "idle" ? null : this.#state.principal;
-        this.store.update(() => ({ principal, projects, ready: true }));
+        this.store.update(() => ({ principal, projects, status: "ready" }));
         return;
       }
       case "fetch": {

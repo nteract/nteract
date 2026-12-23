@@ -82,6 +82,13 @@
 .get-started-actions a {
   text-decoration: none;
 }
+.get-started-trash {
+  margin: 16px 0 0;
+  font-size: 13px;
+}
+.get-started-trash a {
+  color: var(--muted-foreground);
+}
 
 .get-started-examples {
   flex: 0 1 640px;
@@ -171,6 +178,7 @@
 .get-started-preview-loading {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   display: grid;
   align-content: start;
   gap: 14px;
@@ -204,6 +212,26 @@
 .get-started-preview-failed strong {
   color: var(--foreground);
   font-size: 1.25rem;
+}
+/* No examples to show yet: the panel keeps the place it has between the tabs
+   and the copy button. */
+.get-started-examples[data-empty] .get-started-panel {
+  margin: 44px 0;
+}
+.get-started-offers-failed {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 16px;
+  color: var(--muted-foreground);
+  font-size: 14.5px;
+  text-align: center;
+}
+.get-started-offers-failed p {
+  margin: 0;
 }
 /* The Page column an open Page uses (style.css `.document`), fitted to the
    preview: no outer margin, and no height of its own. */
@@ -288,6 +316,13 @@
     flex: none;
     height: min(60vh, 420px);
   }
+  .get-started-examples[data-empty] .get-started-panel {
+    margin: 54px 0 56px;
+  }
+  /* The example's height, and that of the one-line prompt above it. */
+  .get-started-examples[data-empty] .get-started-preview {
+    height: calc(min(60vh, 420px) + 68px);
+  }
   .get-started-preview .document.get-started-page {
     --article-inset: 1rem;
   }
@@ -310,5 +345,12 @@
     gap: 20px;
     margin-top: 12px;
     padding: 0;
+  }
+  /* With no example to show, the panel is only as tall as its message needs. */
+  .get-started-examples[data-empty] .get-started-panel {
+    margin: 0;
+  }
+  .get-started-examples[data-empty] .get-started-preview {
+    height: 160px;
   }
 }
