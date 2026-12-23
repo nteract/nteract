@@ -2154,10 +2154,11 @@ nothing up. View documents work the same way, with a held view embed asking.
 
 A document the host doesn't have and one the socket may not read get the same
 answer, and the host checks read access again when it creates the document, so
-the wait tells a reader nothing the answer didn't. A socket waits for at most
-64 documents; an id past that is answered but not remembered, and is found on
-the next connection. The ids are kept with the socket's joined documents, so a
-wait outlasts hibernation. A host older than this answers and doesn't
+the wait tells a reader nothing the answer didn't. The host remembers up to 64
+ids for a socket. One that asks for more waits for any document: it is joined
+to each new one it may read, of the few a Page has, and ignores those it didn't
+ask for. What a socket waits for is kept with its joined documents, so a wait
+outlasts hibernation. A host older than this answers and doesn't
 remember: a viewer connected to one finds the document on its next connection.
 
 The Page's source store ([viewer/page-source-store.ts](viewer/page-source-store.ts))

@@ -20,8 +20,9 @@ export type PagesSocketAttachment = import("../types/pages.d.ts").PagesSocketAtt
  *
  * A socket joins the Page's document, its comments, its sources and one
  * document per view, up to `MAX_VIEWS`: 13 ids at most at a time, about 450
- * bytes. `joined` also names the documents it asked for that the host doesn't
- * have (sync/host.ts `awaited`), so it still gets them after a wake. A version 1 attachment carries them in `joined`. With a large
+ * bytes. `joined` also holds what it awaits (sync/host.ts `awaited`): ids of
+ * documents the host doesn't have, or AWAITS_ANY. A version 1 attachment
+ * carries them in `joined`. With a large
  * identity they don't fit; reserving room for them at accept would send those
  * identities to the resident path. Instead, once they no longer fit, the host
  * keeps them in its storage under `socketJoinedKey(senderId)` and writes a

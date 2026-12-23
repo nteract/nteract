@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { HOST_LIMITS, defaultPolicy } from "./host.ts";
+import { AWAITS_ANY, HOST_LIMITS, defaultPolicy } from "./host.ts";
 import { browser, host, idle, newId, raw, reconnect, until, urlOf } from "./test-helpers.mjs";
 
 const reader = (principal = "account:reader") => ({ principal, role: "viewer" });
@@ -74,22 +74,42 @@ test("access is checked when the document is created, not only when it was asked
   assert.equal(gone.frames.length, 1);
 });
 
-test("a connection waits for a bounded number of documents, and only a sync frame asks", async () => {
+test("a connection that asks for more than the bound waits for any document it may read", async () => {
   const waits = [];
-  const h = await host({ policy: { awaited: (_conn, id) => waits.push(id) } });
+  const h = await host({
+    policy: {
+      canRead: (conn, document) => defaultPolicy.canRead(conn) && document.kind !== "secret",
+      awaited: (_conn, id) => waits.push(id),
+    },
+  });
   const client = raw(h, reader());
-  const ids = Array.from({ length: HOST_LIMITS.maxAwaited + 1 }, newId);
+  const ids = Array.from({ length: HOST_LIMITS.maxAwaited + 6 }, newId);
   for (const id of [...ids, ids[0]]) ask(client, id);
   await until(() => client.frames.length === ids.length + 1);
   assert.ok(client.frames.every((frame) => frame.has === false));
-  assert.deepEqual(waits, ids.slice(0, -1), "each is reported once, up to the bound");
-  // Past the bound the answer is all it gets; a created one makes room.
-  await h.seed(ids.at(-1), "page", doc());
-  await h.seed(ids[0], "page", doc());
-  await until(() => about(client, ids[0]).length === 3);
-  assert.equal(about(client, ids.at(-1)).length, 1);
-  assert.equal(client.conn.awaited.size, HOST_LIMITS.maxAwaited - 1);
+  const kept = ids.slice(0, HOST_LIMITS.maxAwaited);
+  assert.deepEqual(waits, [...kept, AWAITS_ANY], "each is reported once, then the marker");
+  assert.deepEqual([...client.conn.awaited], [AWAITS_ANY], "the set stays bounded");
+  // The first and the last it asked for both arrive, however many it named.
+  for (const id of [ids[0], ids.at(-1)]) {
+    await h.seed(id, "page", doc());
+    await until(() => about(client, id).some((frame) => frame.has), { label: "the document" });
+  }
+  const secret = newId();
+  await h.seed(secret, "secret", doc());
+  await idle();
+  assert.equal(about(client, secret).length, 0, "one it can't read stays unsaid");
 
+  // What was reported restores the waits after an eviction.
+  const woken = raw(h, reader("account:woken"));
+  h.rejoin(woken.conn, waits);
+  const late = newId();
+  await h.seed(late, "page", doc());
+  await until(() => about(woken, late).some((frame) => frame.has));
+});
+
+test("only a sync frame asks for a document", async () => {
+  const h = await host();
   const other = raw(h, reader("account:other"));
   const e = { messageId: "m", origin: { kind: "browser", id: "x" }, payload: new Uint8Array([1]) };
   other.link.client.send({ t: "eph", doc: newId(), e });
@@ -148,6 +168,50 @@ test("a waiting find asks again on the next connection, where the document may a
     assert.equal((await finds[0]).doc().title, "Made later");
     await h.seed(after, "page", doc());
     assert.equal((await finds[1]).doc().title, "Made later");
+  } finally {
+    await client.repo.shutdown();
+  }
+});
+
+test("a waiting find gets a document the host already served empty", async () => {
+  const h = await host();
+  const id = newId();
+  // Registered, as a create whose first import failed leaves it.
+  h.register(id, "page");
+  const client = await browser(h, reader());
+  try {
+    let told = 0;
+    const found = client.repo.find(urlOf(id), { onMissing: () => told++ });
+    await until(() => told === 1);
+    await h.seed(id, "page", doc());
+    assert.equal((await found).doc().title, "Made later");
+  } finally {
+    await client.repo.shutdown();
+  }
+});
+
+test("a wait that was given up isn't asked for on the next connection", async () => {
+  const h = await host();
+  const [dropped, wanted] = [newId(), newId()];
+  const client = await browser(h, reader());
+  try {
+    const stop = new AbortController();
+    await assert.rejects(
+      client.repo.find(urlOf(dropped), {
+        signal: stop.signal,
+        onMissing: () => stop.abort(Error("enough")),
+      }),
+      /enough/,
+    );
+    let told = 0;
+    const found = client.repo.find(urlOf(wanted), { onMissing: () => told++ });
+    await until(() => told === 1);
+    reconnect(client, h);
+    await until(() => client.conn.awaited.has(wanted));
+    await idle();
+    assert.deepEqual([...client.conn.awaited], [wanted]);
+    await h.seed(wanted, "page", doc());
+    await found;
   } finally {
     await client.repo.shutdown();
   }

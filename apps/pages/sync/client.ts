@@ -142,6 +142,8 @@ export type TreeState = {
   dirty: boolean;
   deleted: boolean;
   handles: Set<ClientHandle>;
+  /** `find` calls asking the host for this document now, or waiting for it. */
+  finds: number;
   queue: Promise<unknown>;
   sync: {
     state: A.SyncState;
@@ -412,10 +414,11 @@ export class SyncClient {
    * background if connected); otherwise synchronizes once with the host and
    * throws `Document <docId> is unavailable` when absent or unreachable.
    *
-   * With `onMissing`, a host that answers it holds no such document calls it,
-   * and `find` stays pending: the host sends the document if it comes to
-   * serve one this connection may read, and `find` resolves then. The wait
-   * ends only with that, with `signal`, or with the document's deletion here.
+   * With `onMissing`, a host that answers without a document calls it, and
+   * `find` stays pending. The host holds none, or serves one that is still
+   * empty; either way it sends the document's first change to a connection
+   * that asked and may read it, and `find` resolves then. The wait ends only
+   * with that, with `signal`, or with the document's deletion here.
    */
   async find(
     rawId: string | Uint8Array,
@@ -437,18 +440,23 @@ export class SyncClient {
       this.#releaseUnusedHandle(tree, handle);
       throw new Error(`Document ${docId} is unavailable`);
     }
-    const { peers } = await this.#synchronize(tree, options);
-    if (hasData(tree)) return handle;
-    if (options.onMissing && peers[0]?.outcome === "unavailable") {
-      // Before telling the caller, so nothing arrives unheard. The tree keeps
-      // the handle, so a new connection asks for the document again.
-      const arrival = arrived(handle, options.signal);
-      options.onMissing();
-      await arrival;
+    tree.finds++;
+    try {
+      const { outcome } = await this.#synchronize(tree, options);
+      if (!hasData(tree)) {
+        if (!options.onMissing || outcome !== "complete")
+          throw new Error(`Document ${docId} is unavailable`);
+        // Before telling the caller, so nothing arrives unheard. The tree
+        // keeps the handle, so a new connection asks for the document again.
+        const arrival = arrived(handle, options.signal);
+        options.onMissing();
+        await arrival;
+      }
       return handle;
+    } finally {
+      tree.finds--;
+      this.#releaseUnusedHandle(tree, handle);
     }
-    this.#releaseUnusedHandle(tree, handle);
-    throw new Error(`Document ${docId} is unavailable`);
   }
 
   /**
@@ -1190,8 +1198,10 @@ export class SyncClient {
     return handle;
   }
 
+  /** Drop the handle of a document that has no data and no `find` running:
+   * nothing here wants it, so a new connection doesn't ask for it. */
   #releaseUnusedHandle(tree: TreeState, handle: ClientHandle) {
-    if (!hasData(tree) && this.#handles.get(tree.id) === handle) {
+    if (!hasData(tree) && !tree.finds && this.#handles.get(tree.id) === handle) {
       tree.handles.delete(handle);
       this.#handles.delete(tree.id);
     }
@@ -1213,6 +1223,7 @@ export class SyncClient {
         dirty: false,
         deleted: false,
         handles: new Set(),
+        finds: 0,
         queue: Promise.resolve(),
         sync: {
           state: A.initSyncState(),

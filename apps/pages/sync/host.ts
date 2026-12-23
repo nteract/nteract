@@ -38,7 +38,9 @@ import { RECEIVE_LIMITS, RECEIVE_OPEN, receiveStep } from "./receive-queue.ts";
 // the connection asked (`awaited`). When a document of that id is registered
 // and the connection may read it, the connection joins it as if it had asked
 // then, so the first commit reaches it by fan-out. One answer covers both
-// cases: a reader never learns that a document it can't read exists.
+// cases: a reader never learns that a document it can't read exists. A
+// connection that asks for more than `maxAwaited` documents awaits every one
+// (AWAITS_ANY), and ignores what it has no use for.
 //
 // Each browser connection has a receive queue bound (receive-queue.ts) and
 // an ephemeral payload cap; going over either refuses the frame and closes the
@@ -122,8 +124,8 @@ export type HostConnection = HostConnectionIdentity & {
   transport: WireTransport;
   closed: boolean;
   receive: ReceiveState;
-  /** Documents it asked for that it couldn't read here: SyncHost.register
-   * joins it to one it may read once that is served. */
+  /** Documents it asked for that it couldn't read here, or AWAITS_ANY:
+   * SyncHost.register joins it to one it may read once that is served. */
   awaited: Set<string>;
 };
 
@@ -241,9 +243,8 @@ export const HOST_LIMITS: Readonly<HostLimits> = Object.freeze({
   // Presence (a selection) is a few hundred bytes; the host fans each
   // message out to every reader.
   maxEphemeralBytes: 64 * 1024,
-  // A Page serves at most 13 documents, so a reader waits for a few at a
-  // time. An id past the bound is answered but not remembered: the reader
-  // finds that document on its next connection.
+  // A reader usually waits for one or two documents. Past this many ids it
+  // waits for any (AWAITS_ANY).
   maxAwaited: 64,
 });
 
@@ -267,6 +268,12 @@ export class Refusal extends Error {
     this.close = close;
   }
 }
+
+/** In a connection's `awaited`, in place of ids: it asked for more documents
+ * than the host remembers one by one, so it is joined to every new one it may
+ * read. A host serves few documents, so this costs less than the ids. No
+ * document has this id (wire.ts names them in hex). */
+export const AWAITS_ANY = "*";
 
 const ACTOR_PREFIX = "actor/";
 
@@ -333,7 +340,9 @@ export const defaultPolicy: SyncHostPolicy = {
   /** A connection's first frame for `doc`; from now on it receives fan-out. */
   joined() {},
   /** A connection asked for document `id`, which it can't read here now. It
-   * is joined to the document if the host comes to serve it. */
+   * is joined to the document if the host comes to serve it. AWAITS_ANY is
+   * reported once, when the connection passes the bound. Pass every id
+   * reported to `rejoin` to restore the waits. */
   awaited() {},
   refused() {},
   /** A frame whose changes were stored and acked: `ms` from its arrival to
@@ -434,7 +443,7 @@ export class SyncHost {
       };
       this.#docs.set(id, doc);
       for (const conn of this.#conns)
-        if (conn.awaited.has(id) && this.#readable(conn, doc)) {
+        if ((conn.awaited.has(id) || conn.awaited.has(AWAITS_ANY)) && this.#readable(conn, doc)) {
           conn.awaited.delete(id);
           this.#join(conn, doc);
         }
@@ -710,7 +719,7 @@ export class SyncHost {
     for (const id of docIds) {
       const doc = this.#docs.get(id);
       if (!doc || !this.#readable(conn, doc)) {
-        if (conn.awaited.size < this.limits.maxAwaited) conn.awaited.add(id);
+        this.#remember(conn, id);
         continue;
       }
       if (doc.conns.has(conn)) continue;
@@ -1244,12 +1253,23 @@ export class SyncHost {
     return conn.trusted === true || this.policy.canRead(conn, doc);
   }
 
-  /** Remember that `conn` asked for a document it can't read here. */
+  /**
+   * Remember that `conn` asked for a document it can't read here. Returns
+   * what was added to `awaited`, or undefined when that already covers `id`.
+   */
+  #remember(conn: HostConnection, id: string): string | undefined {
+    if (conn.awaited.has(AWAITS_ANY) || conn.awaited.has(id)) return undefined;
+    const added = conn.awaited.size < this.limits.maxAwaited ? id : AWAITS_ANY;
+    if (added === AWAITS_ANY) conn.awaited.clear();
+    conn.awaited.add(added);
+    return added;
+  }
+
   #await(conn: HostConnection, id: string) {
-    if (conn.awaited.has(id) || conn.awaited.size >= this.limits.maxAwaited) return;
-    conn.awaited.add(id);
+    const added = this.#remember(conn, id);
+    if (added === undefined) return;
     try {
-      this.policy.awaited(conn, id);
+      this.policy.awaited(conn, added);
     } catch {
       /* Reporting must not stop the answer. */
     }
