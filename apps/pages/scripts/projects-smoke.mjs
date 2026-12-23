@@ -305,7 +305,29 @@ try {
   await expect(rail).toContainText("Pages · 2");
   await expect(rail.locator(".page-rail-list a").first()).toBeVisible();
   await expect(projectNav).toHaveCount(0);
-  await owner.locator(".page-rail-toggle").click();
+  // Zoomed out to the Project list, the rail no longer holds the Pages: the
+  // line shows beside it. The marked Project row zooms back in.
+  await rail.locator(".page-rail-back").click();
+  await expect(rail).toHaveAttribute("data-level", "projects");
+  await expect(projectNav.getByRole("button", { name: /2 Pages/ })).toBeVisible();
+  await rail.locator('.page-rail-item[aria-current="true"]').click();
+  await expect(rail).toHaveAttribute("data-level", "tree");
+  await expect(projectNav).toHaveCount(0);
+  // A window with no room for the rail takes the rail and its button away.
+  // Focus either held goes to the Go to field, not to nothing.
+  const goToField = owner.locator(".app-header .document-switcher");
+  for (const held of [".page-rail [data-rail-first]", ".page-rail-toggle"]) {
+    await owner.locator(held).focus();
+    await owner.setViewportSize({ width: 1000, height: 900 });
+    await expect(owner.locator(".page-rail-toggle")).toHaveCount(0);
+    await expect(goToField).toBeFocused();
+    await expect(projectNav.getByRole("button", { name: /2 Pages/ })).toBeVisible();
+    await owner.setViewportSize({ width: 1280, height: 900 });
+    await expect(rail).toBeVisible();
+  }
+  // Hidden with the keyboard from inside the rail: focus goes to the button.
+  await rail.locator("[data-rail-first]").focus();
+  await owner.evaluate(() => document.querySelector(".page-rail-toggle").click());
   await expect(rail).toHaveCount(0);
   await expect(owner.locator(".page-rail-toggle")).toBeFocused();
   await expect(projectNav.getByRole("button", { name: /2 Pages/ })).toBeVisible();

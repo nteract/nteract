@@ -28,9 +28,10 @@
 //   { type: "docked", docked }         a side panel docked or left
 //   { type: "room", room }             the window's room changed
 //
-// The back line and the marked row change `level` only. The main area
+// The back line and the marked row change `level` only. The open document
 // changes when another row is chosen, which the shell reports as `located`:
-// the rail then shows that document's own level.
+// the rail then shows that document's own level. A Project's Pages line
+// follows the level too (railHoldsProjectPages).
 
 export type RailContext = "none" | "project" | "page";
 export type RailLevel = "projects" | "tree" | "outline";

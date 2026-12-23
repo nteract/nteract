@@ -1,8 +1,9 @@
 // The left rail beside a Project or a Page in a Project. It lists one level
 // at a time (rail-machine.ts): the Page's outline, the Project's Pages, or
-// the account's Projects. Its back line changes the level and never the main
-// area; a row opens what it names. The show/hide button keeps its corner of
-// the window whether the rail shows or not.
+// the account's Projects. Its back line changes the level and never the open
+// document; a row opens what it names. On a Project, the Pages line under the
+// title shows wherever the rail is not on the Project's tree. The show/hide
+// button keeps its corner of the window whether the rail shows or not.
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   Boxes,
@@ -388,19 +389,24 @@ export function PageRail(props: PageRailProps) {
     rail.current?.querySelector<HTMLElement>("[data-rail-first]")?.focus({ preventScroll: true });
   }, [state.level]);
   const shown = !!project && railShown(state);
+  const toggleShown = !!project && railToggleShown(state);
   // The rail leaves the screen when it is hidden, steps aside or loses its
-  // room. Focus it held goes to the toggle, or to the header's Go to field
-  // where the toggle goes too. Read here, before the commit removes the rail;
-  // the effect of the render that commits uses it.
-  const leaving = !shown && !!rail.current?.contains(document.activeElement);
+  // room, and the toggle leaves with it where there is no room. Focus either
+  // held goes to the toggle, or to the header's Go to field where the toggle
+  // goes too. Read here, before the commit removes them; the effect of the
+  // render that commits uses it.
+  const active = document.activeElement;
+  const leaving =
+    (!shown && !!rail.current?.contains(active)) ||
+    (!toggleShown && !!toggle.current && toggle.current === active);
   useLayoutEffect(() => {
     if (!leaving) return;
     (
       toggle.current ?? document.querySelector<HTMLElement>(".app-header .document-switcher")
     )?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown]);
-  if (!project || !railToggleShown(state)) return null;
+  }, [shown, toggleShown]);
+  if (!project || !toggleShown) return null;
   const send = (event: RailEvent) => {
     // Only an event that changes the level moves focus; one that leaves the
     // level as it is must not leave a claim for a later change.
