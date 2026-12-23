@@ -350,11 +350,11 @@ try {
     await page.screenshot({ path: `${output}/source-code-dark.png` });
     await page.evaluate(() => document.documentElement.classList.remove("dark"));
     await expect(panel).toContainText("Source ID: renderer");
-    await expect(panel).toContainText("Anywidget · module");
-    await expect(panel).toContainText("Anywidget · models.child.module");
+    await expect(panel).toContainText("Interactive view · module");
+    await expect(panel).toContainText("Interactive view · models.child.module");
     await expect(panel).toContainText("Pinned · revision 1");
     await panel
-      .getByRole("button", { name: /Custom widget Anywidget · module Follows latest/ })
+      .getByRole("button", { name: /Custom widget Interactive view · module Follows latest/ })
       .click();
     await expect(page.locator(".wordgard-view-embed.source-revealed")).toBeFocused();
     await edit([
@@ -377,10 +377,10 @@ try {
     await page.screenshot({ path: `${output}/anywidget-sources-wide.png` });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(panel).toBeVisible();
-    await expect(panel).toContainText("Anywidget · models.child.module");
+    await expect(panel).toContainText("Interactive view · models.child.module");
     await page.screenshot({ path: `${output}/anywidget-sources-phone.png` });
     await panel
-      .getByRole("button", { name: /Custom widget Anywidget · models.child.module/ })
+      .getByRole("button", { name: /Custom widget Interactive view · models.child.module/ })
       .click();
     await expect(panel).toHaveCount(0);
     await expect(page.locator(".wordgard-view-embed.source-revealed")).toBeFocused();
@@ -391,7 +391,7 @@ try {
       ".widget { color: teal; }",
     );
     await expect(panel.locator(".source-file-preview .wg-t-prop")).toHaveText("color");
-    await expect(panel).toContainText("Anywidget · stylesheet", { timeout: 30000 });
+    await expect(panel).toContainText("Interactive view · stylesheet", { timeout: 30000 });
     const dockWidth = (await panel.boundingBox()).width;
     await panel.getByRole("button", { name: "Expand sources" }).click();
     assert.ok((await panel.boundingBox()).width > dockWidth);
@@ -468,7 +468,7 @@ try {
     await expect(panel).toContainText("This source isn't available on this Page", {
       timeout: 30000,
     });
-    await expect(panel).toContainText("Anywidget · stylesheet");
+    await expect(panel).toContainText("Interactive view · stylesheet");
     if (keep) {
       // Keep the demo readable: bind the widget to a new name after deletion.
       const cssReplacement = await upload(Buffer.from(".widget { color: teal; }"), "text/css");

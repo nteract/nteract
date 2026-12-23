@@ -300,6 +300,7 @@ const libraryManifest =
 const libraryRevision = sha256Hex(libraryManifest);
 const chartCatalog = await buildLibraryCatalog(process.cwd(), {
   entries: [
+    "@nteract/view",
     "plotly.js",
     "react",
     "react-dom/client",
