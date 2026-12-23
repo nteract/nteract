@@ -5514,20 +5514,27 @@ only a retry of the same request finishes it.
 A grid card shows a scaled, read-only rendering of the Page's first screen.
 The Page host builds a `card.v1` bundle from its document
 ([page-card.ts](model/page-card.ts)): `{ v, card_hash, content_updated_at,
-title, blocks, truncated, rich }`. `blocks` is
+title, blocks, truncated, rich, view_titles }`. `blocks` is
 [page-preview.ts](model/page-preview.ts)'s JSON from its own `renderNode`,
 never HTML, cut at 8 KiB serialized and 64 top-level nodes. A node that
 doesn't fit is clipped to its leading children and text (a table keeps whole
 rows), and the card ends there. A top-level node that shows nothing (no text, no
 placeholder, rule or checkbox) is dropped, so an emptied Page has no blocks and
 keeps the grid's icon. Images become a placeholder with their alt text, never
-bytes or a URL; a dataframe becomes a placeholder with its title; links lose
+bytes or a URL; a dataframe becomes a placeholder with its title; a view
+becomes one holding its view id; links lose
 their `href`; a code block names its language, so Mermaid stays code.
+`view_titles` maps each first-screen view id to the title in that view's
+document, and the grid draws a view's placeholder as a chart glyph with the
+title, or the id when the map doesn't name it. The map is outside
+`card_hash`: the owner's tab and the Page host build the hash from the Page
+document alone, so a card keeps the titles it was written with until its
+first screen next changes.
 `card_hash` hashes `CARD_BUILDER_VERSION` and exactly the title, blocks and
 `truncated`, so an edit below the fold changes nothing, and bumping the version
 for a builder change rewrites each card on its Page's next flush. `rich` says
-the card holds Mermaid, a dataframe or an image, which the JSON can only stand
-in for. The library's picture backfill offers a rich card with no current
+the card holds Mermaid, a dataframe, a view or an image, which the JSON can
+only stand in for. The library's picture backfill offers a rich card with no current
 picture ([card-backfill.ts](viewer/card-backfill.ts)).
 
 The card is written beside each content-activity flush, after an accepted
@@ -5726,6 +5733,23 @@ cancels it too, and the cancelled capture doesn't count against the
 two-minute rest. The tab
 learns the stored hash from one `GET /api/pages/:id/card-image` when the Page
 opens, then from each upload's answer.
+
+A picture is stored only when the first screen drew whole
+(`unfinishedFirstScreen` in [card-shell.ts](viewer/card-shell.ts)): every widget finished within the
+shell's 10 s wait, and every view drew. A view that is still loading, is
+blocked, or failed (its chart drew its error box, or its renderer or data
+didn't load) declines the draw before anything is rasterized, in the open-Page
+capture and in the library backfill alike. The stored picture, or the JSON
+card, stands. The reason is that a picture stands until `card_hash` changes,
+and a view's document is not part of that hash: a picture of a chart's error
+would outlive the error. A diagram, table or image that gave up is still
+drawn as the Page shows it, because its source is in the Page document and
+fails the same way in every tab. A declined capture holds its hash for
+10 minutes in that tab, then tries again; a changed first screen is not held.
+The backfill records the decline as `waiting` or `failed`, both of which it
+retries on a later visit, twice at most per hash. `CARD_BUILDER_VERSION` 5
+changes every Page's hash once, so a picture stored from a failed chart by an
+earlier build is redrawn on its owner's next visit.
 
 The rasterizer can't read a view's sandboxed output frame, so a view reaches
 the picture as a PNG the frame draws itself. A chart mounts its frame in the

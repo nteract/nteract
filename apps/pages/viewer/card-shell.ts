@@ -16,9 +16,10 @@
 // Drawing is two steps. `mountFirstScreen` renders one theme into the frame,
 // waits for its widgets up to READY_MS and reports each first-screen widget
 // (`FirstScreenWidget`). `rasterizeFirstScreen` turns a mounted shell into an
-// image. `renderCardImages` composes them for both themes; a caller that
-// must not store an unfinished picture passes `accept` to stop before the
-// raster (card-backfill.ts). An executable view (module or anywidget) draws
+// image. `renderCardImages` composes them for both themes, for a caller that
+// stores the picture: it stops before the raster when a widget is unfinished
+// or a view failed (`unfinishedFirstScreen`), and when the caller's `accept`
+// declines (card-backfill.ts). An executable view (module or anywidget) draws
 // its title, unless the caller passes `snapshotRasterizer`: then it runs in
 // its output frame and draws a snapshot. Only the backfill passes it.
 //
@@ -298,7 +299,8 @@ function widgetsDrawn(shell: Element): boolean {
 
 /**
  * Wait (bounded) for the first screen's widgets and images. A widget still
- * drawing at the deadline is captured as it is.
+ * drawing at the deadline is reported `waiting`; a caller that rasterizes
+ * anyway (previewScreen) draws it as it is.
  */
 async function widgetsReady(shell: Element, signal: AbortSignal) {
   await firstValueFrom(
@@ -430,6 +432,29 @@ export function firstScreenReport(shell: Element): FirstScreenWidget[] {
   return widgets;
 }
 
+/**
+ * Why `report`'s first screen isn't stored as the Page's card picture, or
+ * null when it may be: `waiting` while a widget hasn't finished, `failed`
+ * when a view didn't draw.
+ *
+ * A stored picture stands until the first screen's `card_hash` changes, and
+ * a view's document is not part of that hash. So a picture is stored only
+ * when it shows the first screen whole. A view that failed here (its chart
+ * threw, its renderer or data didn't load, or the tab may not read it) may
+ * draw in another tab or on a later visit, and nothing would replace a
+ * picture of its error. A diagram, table or image that gave up is drawn as
+ * the Page shows it: its source is in the Page document, so the same first
+ * screen fails the same way everywhere.
+ */
+export function unfinishedFirstScreen(
+  report: readonly FirstScreenWidget[],
+): "waiting" | "failed" | null {
+  if (report.some((widget) => widget.state === "waiting")) return "waiting";
+  const undrawn = (widget: FirstScreenWidget) =>
+    widget.kind === "view" && (widget.state === "failed" || widget.state === "blocked");
+  return report.some(undrawn) ? "failed" : null;
+}
+
 /** The offscreen frame a caller mounts into; close it with closeCardFrame. */
 export async function openCardFrame(signal: AbortSignal): Promise<HTMLIFrameElement> {
   await whenIdle();
@@ -526,9 +551,11 @@ export async function rasterizeFirstScreen(
 }
 
 /**
- * Both themes' images of `doc`'s first screen. `accept(report, theme)` runs
- * after each theme mounts; returning a string declines the draw with that
- * reason (CardDrawDeclined) before anything is rasterized.
+ * Both themes' images of `doc`'s first screen, for storing. After each
+ * theme mounts, an unfinished first screen (`unfinishedFirstScreen`)
+ * declines the draw with its reason (CardDrawDeclined) before anything is
+ * rasterized; otherwise `accept(report, theme)` runs, and returning a string
+ * declines it with that reason.
  */
 export async function renderCardImages({
   doc,
@@ -564,7 +591,7 @@ export async function renderCardImages({
         sources,
         snapshotRasterizer,
       });
-      const verdict = accept(report, theme);
+      const verdict = unfinishedFirstScreen(report) ?? accept(report, theme);
       if (verdict !== true) throw new CardDrawDeclined(verdict, report);
       images.push({ theme, blob: await rasterizeFirstScreen(frame, shell, signal, theme), report });
     }

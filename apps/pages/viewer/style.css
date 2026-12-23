@@ -2434,8 +2434,9 @@ details.account-actions > div a:hover {
 .page-card-doc :is(th, td) > p {
   margin: 0;
 }
-/* Images and dataframes stand in as labeled boxes: a card holds no image
-   bytes or dataset, only alt text or a title. */
+/* Images, dataframes and views stand in as labeled boxes: a card holds no
+   image bytes, dataset or chart, only alt text or a title. A dataframe's and
+   a view's label is a title; an image's alt text is muted. */
 .page-card-doc [data-card-placeholder] {
   display: flex;
   align-items: center;
@@ -2447,8 +2448,9 @@ details.account-actions > div a:hover {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--muted);
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 13px;
+  font-weight: 550;
   line-height: 1.35;
 }
 .page-card-doc [data-card-placeholder]::before {
@@ -2457,19 +2459,23 @@ details.account-actions > div a:hover {
   width: 26px;
   height: 26px;
   background: currentColor;
-  -webkit-mask: var(--card-placeholder-icon) center / contain no-repeat;
-  mask: var(--card-placeholder-icon) center / contain no-repeat;
+  -webkit-mask: var(--card-icon) center / contain no-repeat;
+  mask: var(--card-icon) center / contain no-repeat;
   opacity: 0.8;
 }
 .page-card-doc [data-card-placeholder="image"] {
-  --card-placeholder-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21'/%3E%3C/svg%3E");
+  --card-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21'/%3E%3C/svg%3E");
   justify-content: center;
   min-height: 150px;
+  color: var(--muted-foreground);
+  font-weight: inherit;
 }
 .page-card-doc [data-card-placeholder="dataframe"] {
-  --card-placeholder-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Cpath d='M3 9h18M3 15h18M9 3v18'/%3E%3C/svg%3E");
-  color: var(--foreground);
-  font-weight: 550;
+  --card-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Cpath d='M3 9h18M3 15h18M9 3v18'/%3E%3C/svg%3E");
+}
+/* A view stands in as three bars and its title. */
+.page-card-doc [data-card-placeholder="view"] {
+  --card-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M0 4h2v4H0zM3 0h2v8H3zM6 2h2v6H6z'/%3E%3C/svg%3E");
 }
 /* Phones: Name and Last activity only, with no column labels, two cards to a
    row, and 44px toggles. */

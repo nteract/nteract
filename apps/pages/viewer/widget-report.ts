@@ -28,14 +28,19 @@ export const DATA_CELL = ".sift-row:not(.sift-row-placeholder) .sift-cell:not(.s
 const text = (element: Element | null | undefined) =>
   (element?.textContent ?? "").trim().slice(0, MESSAGE_CHARACTERS);
 
+/** A renderer chunk that didn't load (view-output.ts `data-view-load`). */
+const LOAD_FAILED = "[data-view-load=failed]";
+
 /**
  * Whether a view embed (wordgard-views.ts) is done: its chart finished
  * (vega-chart.ts `data-chart-status` past "drawing", drawn or in its error
  * state), or it shows a sentence that stays: a blocked view or data that
- * couldn't load (view-draw.ts), or a chart chunk that didn't load.
+ * couldn't load (view-draw.ts), or a renderer or chart chunk that didn't
+ * load.
  */
 export function viewSettled(embed: Element): boolean {
   if (embed.querySelector("[data-widget-caption]")) return true;
+  if (embed.querySelector(LOAD_FAILED)) return true;
   const view = embed.querySelector(".pages-view") as HTMLElement | null;
   const state = view?.dataset.viewState;
   // An executable view drawn as its frame's snapshot image.
@@ -51,7 +56,11 @@ export function viewSettled(embed: Element): boolean {
   return status?.textContent === VIEW_EMBED_UNAVAILABLE;
 }
 
-/** The view embed's own widget: state and message from what it shows. */
+/**
+ * The view embed's own widget: state and message from what it shows. A
+ * chart that drew its error box, and a renderer that didn't load, have
+ * failed: a card must not take either for a drawn view.
+ */
 export function viewWidget(embed: HTMLElement): MountedWidget {
   const id = embed.dataset.viewId ?? "";
   const caption = embed.querySelector("[data-widget-caption]");
@@ -63,9 +72,23 @@ export function viewWidget(embed: HTMLElement): MountedWidget {
       message: caption.textContent ?? "",
       renderer: "caption",
     };
+  const load = embed.querySelector(LOAD_FAILED);
+  if (load) return { kind: "view", id, state: "failed", message: text(load), renderer: "chart" };
   const view = embed.querySelector(".pages-view") as HTMLElement | null;
   const state = view?.dataset.viewState;
   const status = embed.querySelector(":scope > .wordgard-view-status");
+  const chart = view?.querySelector(".pages-view-chart:not([hidden]) .pages-chart") as
+    | HTMLElement
+    | null
+    | undefined;
+  if (state === "drawn" && chart?.dataset.chartStatus === "error")
+    return {
+      kind: "view",
+      id,
+      state: "failed",
+      message: text(chart.querySelector(".pages-chart-message")),
+      renderer: "chart",
+    };
   const message = (
     view?.querySelector("[role=status], p")?.textContent ??
     status?.textContent ??
@@ -120,19 +143,16 @@ function liveViewState(
 /**
  * What a render page reads in a view embed beyond what a card reads
  * (viewWidget), or null when the card's reading stands:
- * - a renderer chunk that didn't load (view-output.ts `data-view-load`);
  * - the placeholder view-output.ts draws until it knows the renderer:
  *   `blocked` with its sentence when the view isn't on the Page, else
  *   waiting;
  * - `unreachable` data, which nothing on a render page reconnects to fetch;
- * - a chart that drew its error (vega-chart.ts `data-chart-status`).
+ * - a chart that rendered into an empty output frame.
  */
 function renderViewState(
   embed: HTMLElement,
   emptyAsFailed: boolean,
 ): { state: WidgetState; message: string } | null {
-  const load = embed.querySelector("[data-view-load=failed]");
-  if (load) return { state: "failed", message: text(load) };
   const view = embed.querySelector(".pages-view") as HTMLElement | null;
   const placeholder = embed.querySelector(".pages-view-placeholder") as HTMLElement | null;
   if (!view && placeholder)
@@ -145,8 +165,6 @@ function renderViewState(
     | HTMLElement
     | null
     | undefined;
-  if (view?.dataset.viewState === "drawn" && chart?.dataset.chartStatus === "error")
-    return { state: "failed", message: text(chart.querySelector(".pages-chart-message")) };
   if (
     view?.dataset.viewState === "drawn" &&
     chart?.dataset.chartStatus === "rendered" &&

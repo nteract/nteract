@@ -10,6 +10,9 @@
 // `transform: scale()` (style.css, .page-card-scale), so every card shows
 // the same small type whatever its width.
 //
+// A view's placeholder holds its view id; the card's `view_titles` names
+// the view, and the placeholder shows that title (`titledViews`).
+//
 // A card whose Page has images for the same `card_hash` draws them over the
 // JSON (PageCardImage.tsx).
 import { Fragment } from "react";
@@ -18,7 +21,35 @@ import { previewNodes } from "./PagePreview.tsx";
 import { PageCardImage, cardImageOf } from "./PageCardImage.tsx";
 
 export type CardImageRef = import("./PageCardImage.tsx").CardImageRef;
-export type PageCardData = { blocks: Array<{ id: string; content: unknown[] }>; image?: unknown };
+export type PageCardData = {
+  blocks: Array<{ id: string; content: unknown[] }>;
+  image?: unknown;
+  view_titles?: unknown;
+};
+
+/**
+ * Card content with each view placeholder showing its view's title from
+ * `titles` (`{ [view_id]: title }`) in place of its id. A view `titles`
+ * doesn't name keeps its id, as does a card written before titles.
+ */
+export function titledViews(content: unknown, titles: unknown): unknown {
+  if (!titles || typeof titles !== "object" || !Array.isArray(content)) return content;
+  const named = titles as Record<string, unknown>;
+  const walk = (node: unknown): unknown => {
+    if (!Array.isArray(node)) return node;
+    const [tag, attrs, ...children] = node;
+    if (typeof tag !== "string") return node.map(walk);
+    const view =
+      (attrs as Record<string, unknown> | null)?.["data-card-placeholder"] === "view" &&
+      typeof children[0] === "string"
+        ? children[0]
+        : null;
+    if (view === null) return [tag, attrs, ...children.map(walk)];
+    const title = Object.hasOwn(named, view) ? named[view] : undefined;
+    return typeof title === "string" && title.trim() ? [tag, attrs, title] : node;
+  };
+  return content.map(walk);
+}
 
 /**
  * @param props `priority`: the card is among the first in the grid; `onImageLoaded`
@@ -47,7 +78,9 @@ export function PageCardPreview({
         <div className="page-card-doc">
           {card.blocks.map((block) => (
             <Fragment key={block.id}>
-              {previewNodes(block.content, block.id, { inert: true })}
+              {previewNodes(titledViews(block.content, card.view_titles), block.id, {
+                inert: true,
+              })}
             </Fragment>
           ))}
         </div>

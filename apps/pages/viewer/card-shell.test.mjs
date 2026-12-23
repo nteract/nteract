@@ -12,6 +12,7 @@ import {
   firstScreenSpans,
   renderCardImages,
   shellBlocks,
+  unfinishedFirstScreen,
   viewSettled,
 } from "./card-shell.ts";
 import { VIEW_EMBED_STATUS, VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
@@ -142,6 +143,18 @@ test("the first-screen report names each widget's kind, state and renderer", () 
   add(embed({ state: "drawn", chart: "drawing" }), "slow");
   add(embed({ state: "blocked" }), "blocked");
   add(embed({ status: VIEW_EMBED_UNAVAILABLE }), "chunk");
+  // A chart that drew its error box, and a renderer that never loaded.
+  const broken = add(embed({ state: "drawn", chart: "error" }), "broken");
+  broken.querySelector(".pages-chart").append(
+    Object.assign(document.createElement("p"), {
+      className: "pages-chart-message",
+      textContent: "Failed to fetch dynamically imported module: blob:x",
+    }),
+  );
+  const unloaded = add(embed(), "unloaded");
+  Object.assign(unloaded.querySelector(".wordgard-view-canvas"), {
+    textContent: "This view couldn't be loaded.",
+  }).dataset.viewLoad = "failed";
   const widget = add(embed(), "widget");
   widget
     .querySelector(".wordgard-view-canvas")
@@ -175,6 +188,8 @@ test("the first-screen report names each widget's kind, state and renderer", () 
       ["view", "slow", "waiting", "chart"],
       ["view", "blocked", "blocked", "chart"],
       ["view", "chunk", "failed", "chart"],
+      ["view", "broken", "failed", "chart"],
+      ["view", "unloaded", "failed", "chart"],
       ["view", "widget", "drawn", "caption"],
       ["diagram", "0", "drawn", "mermaid"],
       ["dataframe", "0", "failed", "sift"],
@@ -182,7 +197,38 @@ test("the first-screen report names each widget's kind, state and renderer", () 
       ["dataframe", "2", "drawn", "sift"],
     ],
   );
-  assert.equal(firstScreenReport(shell)[4].message, "Daily activity");
+  assert.equal(firstScreenReport(shell)[6].message, "Daily activity");
+  assert.equal(
+    firstScreenReport(shell)[4].message,
+    "Failed to fetch dynamically imported module: blob:x",
+  );
+  assert.equal(firstScreenReport(shell)[5].message, "This view couldn't be loaded.");
+  assert.equal(viewSettled(unloaded), true, "a renderer that didn't load has given up");
+});
+
+const view = (state, fields = {}) => ({
+  kind: "view",
+  id: "timings_chart",
+  state,
+  message: "",
+  renderer: "chart",
+  ...fields,
+});
+
+test("a first screen is stored only when every widget finished and every view drew", () => {
+  const prose = { kind: "image", id: "0", state: "drawn", message: "", renderer: "image" };
+  assert.equal(unfinishedFirstScreen([]), null, "prose alone is whole");
+  assert.equal(unfinishedFirstScreen([view("drawn"), prose]), null);
+  assert.equal(unfinishedFirstScreen([view("drawn", { renderer: "caption" })]), null);
+  assert.equal(unfinishedFirstScreen([prose, view("waiting")]), "waiting");
+  assert.equal(unfinishedFirstScreen([prose, view("failed")]), "failed");
+  assert.equal(unfinishedFirstScreen([prose, view("blocked")]), "failed");
+  assert.equal(unfinishedFirstScreen([view("failed"), view("waiting")]), "waiting");
+  // A diagram, table or image that gave up fails the same way in every tab.
+  for (const kind of ["diagram", "dataframe", "image"]) {
+    assert.equal(unfinishedFirstScreen([{ ...prose, kind, state: "failed" }]), null, kind);
+    assert.equal(unfinishedFirstScreen([{ ...prose, kind, state: "waiting" }]), "waiting", kind);
+  }
 });
 
 test("a declined first screen stops before the raster with its reason and report", async () => {

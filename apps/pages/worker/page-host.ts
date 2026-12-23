@@ -1126,6 +1126,7 @@ export class Page {
         if (!this.handle || pageState(this.metadata) !== "active") return null;
         return pageCard(pageDocument(this.handle.doc()), {
           contentUpdatedAt: this.contentActivity?.value ?? null,
+          viewTitle: (viewId) => this.viewDoc(viewId)?.title,
         });
       },
       // card.json, shared with card image uploads (card-images.ts).
