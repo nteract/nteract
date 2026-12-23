@@ -1713,7 +1713,8 @@ lookup entries in each socket attachment ([hibernation.ts](worker/hibernation.ts
 non-OIDC credentials (API keys, OAuth, Kilo tokens) and attachments that don't fit
 when the socket is accepted stay on the resident path. A socket joins up to 13
 documents: the Page, its comments, its sources and up to `MAX_VIEWS` (10) views.
-With a large identity they don't fit in the attachment. The Page DO then keeps them
+The ids it asked for that the host doesn't have are kept with them. With a large
+identity they don't fit in the attachment. The Page DO then keeps them
 under `host/socket-joined/<sender>` and the attachment moves to version 2, which
 names none, so the socket keeps hibernating. A cold wake that restores sockets
 reads the lists back, closes a socket whose list is missing with `4503
@@ -2012,13 +2013,10 @@ The Page title has a read-only sources line outside the content document
 ([viewer/SourcesLine.tsx](viewer/SourcesLine.tsx)). It reads the session's
 source store, including unused sources, and uses the existing host-document
 lookup machine to discover the first source while a Page is already open.
-The host announces a Page's first source to its open sockets, so the line
-appears about as fast as an edit does; once the document is open, source
-changes arrive through live sync. A viewer that misses the announcement
-finds the document by polling. A visible, connected Page without sources
-holds lookup demand: three initial attempts, then one lookup after 10
-seconds, 30 seconds, and every 60 seconds until the document exists. This
-also applies to Pages with no data consumers.
+Its one lookup waits on the host, which sends the document when the Page's
+first source creates it, so the line appears about as fast as an edit does.
+This also applies to Pages with no data consumers. Once the document is open,
+source changes arrive through live sync.
 No sources, or a sources document that hasn't arrived, renders no line and
 keeps the title's normal spacing. A stored sources document supplies the
 same metadata offline; this does not cache Parquet bytes.
@@ -2130,8 +2128,7 @@ The viewer declares `pages.sources:1` and syncs the document read-only
 connection the host admits brings its discovery, which moves the machine:
 no `documents.sources` is `absent` and looks nothing up; a descriptor at a
 format this build doesn't read is `unreadable`; a discovery without a
-`documents` map, or a socket that answers the named document as unknown while
-still connected, is `unserved` (an older host); a named one is looked up with
+`documents` map is `unserved` (an older host); a named one is looked up with
 the comments document's timeout and backoff. An open document stays open
 across reconnects, and anything else starts over on the next admitted
 connection. The replica exposes only its state and the document's value as
@@ -2144,28 +2141,24 @@ Page opens nothing either. It does this on every path, a failed recovery
 capture included. The document's synced bytes stay in the tab's replica
 database, the same as the Page's and comments' synced bytes.
 
-Once the record names the type, the host sends open sockets a `documents`
-message with the descriptor discovery would give. The machine takes it as
-`announced`: it drops its misses and starts a new burst of lookups, from
-whatever it was doing. The message isn't stored or acknowledged, so the
-viewer doesn't depend on it. It also derives the document's id from the Page
-id ([shared/document-ids.ts](shared/document-ids.ts)) and looks it up
-on the live connection when a reader asks for a source the Page doesn't hold
-and the machine is `absent`. A miss there is the host saying the document
-doesn't exist yet. The lookup retries twice on the backoff, then the machine
-rests in `absent` behind a look-again window: asks inside it run one lookup
-when it ends, and each further miss widens it (10 s, 30 s, then 60 s). The
-misses outlast a closed replica and a new connection: a lookup by the derived
-id after one waits out what is left of the window, then looks once, with no
-new burst. A reader still waiting on a missing source is
-standing demand: while it waits, one lookup runs as each window ends, so a
-document the host creates later is found; when nothing waits, nothing runs.
-View documents work the same way, with a held view embed as the demand.
-Before each lookup that follows a miss, the
-repo's cached unavailable answer is evicted so the lookup asks the host;
-eviction runs only while the repo still holds that answer and no replica has
-the document installed. A Page with no sources and nothing asking looks
-nothing up.
+The viewer also derives the document's id from the Page id
+([shared/document-ids.ts](shared/document-ids.ts)) and looks it up on the
+live connection when a reader asks for a source the Page doesn't hold and the
+machine is `absent`. It asks once per connection. A host that has no such
+document answers so, and remembers that the socket asked
+([sync/host.ts](sync/host.ts) `awaited`). The machine reports `absent` and the
+lookup stays open; when the host starts serving the document, it joins the
+socket to it and the first commit arrives as any other does. Nothing polls. A
+new connection asks again, and a Page with no sources and nothing asking looks
+nothing up. View documents work the same way, with a held view embed asking.
+
+A document the host doesn't have and one the socket may not read get the same
+answer, and the host checks read access again when it creates the document, so
+the wait tells a reader nothing the answer didn't. A socket waits for at most
+64 documents; an id past that is answered but not remembered, and is found on
+the next connection. The ids are kept with the socket's joined documents, so a
+wait outlasts hibernation. A host older than this answers and doesn't
+remember: a viewer connected to one finds the document on its next connection.
 
 The Page's source store ([viewer/page-source-store.ts](viewer/page-source-store.ts))
 projects the document's readable sources by id, skipping an entry the host
@@ -2812,14 +2805,13 @@ live connection ([viewer/view-replicas.ts](viewer/view-replicas.ts)), with
 the sources document's lookup machine
 ([viewer/host-doc-open-machine.ts](viewer/host-doc-open-machine.ts)): a view
 whose document doesn't exist yet, such as one written while the tab is open,
-is looked up again once per look-again window while its embed holds it. The
+reads as not on this Page and draws when the host creates it. The
 document is read with the host's reader
 ([model/view-record.ts](model/view-record.ts) `readView`): a document with
 no `revision` reads as not on this Page, and a record no host write produces
-reads as one that can't be read. At most 10 views have an open replica; a
-view named past that waits for a slot, and a view whose document is missing
-gives its slot to one that hasn't had one, so every view the Page holds
-draws.
+reads as one that can't be read. At most 10 views look or draw at once, and a
+view named past that waits for a place. One the host answered it doesn't have
+stops counting, so every view the Page holds draws.
 
 Each data name resolves through the Page's source store: `{ source_id }`
 follows the source, and `{ source_id, revision }` reads that revision's

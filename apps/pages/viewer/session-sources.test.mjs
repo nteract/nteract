@@ -1,5 +1,5 @@
 // PageSession's sources and view replicas: each admitted connection moves
-// them, a reader that asks for a missing source looks again, the Page's
+// them, a reader that asks for a missing source waits for it, the Page's
 // source store reads them, and a replaced replica opens its own.
 // The machine is covered by host-doc-open-machine.test.mjs, its interpreter by
 // host-doc-replica.test.mjs, and retirement on every real path (sources and
@@ -9,7 +9,6 @@ import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import * as A from "@automerge/automerge";
 import { VirtualTimeScheduler } from "rxjs";
-import { LOOK_AGAIN_MS, MISSING_ATTEMPTS, retryDelay } from "./host-doc-open-machine.ts";
 import { PageSession } from "./session.ts";
 import {
   derivedDocumentId,
@@ -33,9 +32,9 @@ function heldRepo() {
   const calls = [];
   return {
     calls,
-    find(id, { signal } = {}) {
+    find(id, { signal, onMissing } = {}) {
       return new Promise((resolve, reject) => {
-        calls.push({ id, signal, resolve, reject });
+        calls.push({ id, signal, resolve, reject, miss: onMissing });
         signal?.addEventListener("abort", () => reject(signal.reason ?? Error("aborted")));
       });
     },
@@ -180,72 +179,19 @@ test("a Page's first source, created while the tab is open, opens when a table a
   );
 });
 
-test("a table waiting for a Page's first source asks once per window until it stops waiting", async (t) => {
+test("a table waiting for a Page's first source asks once and gets it when the host creates it", async (t) => {
   const scheduler = new VirtualTimeScheduler();
-  const advance = (ms) => {
-    const target = scheduler.frame + ms;
-    scheduler.maxFrames = target;
-    scheduler.flush();
-    scheduler.frame = target;
-    scheduler.maxFrames = Infinity;
-  };
   const { session, admit } = fixture(t, { scheduler });
   admit(withoutSources);
-  const waiting = session.pageSources.versions(["usage"]).subscribe(() => {});
-  const answer = async () => {
-    await until(() => session.repo.calls.some((call) => !call.answered), { label: "a lookup" });
-    for (const call of session.repo.calls.filter((each) => !each.answered)) {
-      call.answered = true;
-      call.reject(Error(`Document ${call.id} is unavailable`));
-    }
-    await tick();
-  };
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
-    await answer();
-    advance(retryDelay(attempt));
-  }
-  assert.equal(session.repo.calls.length, MISSING_ATTEMPTS);
-  for (const [index, window] of LOOK_AGAIN_MS.entries()) {
-    advance(window);
-    await answer();
-    assert.equal(session.repo.calls.length, MISSING_ATTEMPTS + index + 1, `after ${window} ms`);
-  }
-  // The table goes away: nothing asks after the window it is in.
-  waiting.unsubscribe();
-  advance(600_000);
-  await tick();
-  assert.equal(session.repo.calls.length, MISSING_ATTEMPTS + LOOK_AGAIN_MS.length);
-});
-
-test("the host's announcement opens a Page's first source without waiting out the window", async (t) => {
-  const scheduler = new VirtualTimeScheduler();
-  const { session, admit, pageId } = fixture(t, { scheduler });
-  admit({ ...withoutSources, serverSenderId: "host" });
-  const id = derivedDocumentId(await sourcesDocUuid(pageId));
   session.pageSources.versions(["usage"]).subscribe(() => {});
-  // Miss the whole first burst, so the replica rests.
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
-    await until(() => session.repo.calls.length === attempt, { label: `lookup ${attempt}` });
-    session.repo.calls[attempt - 1].reject(Error(`Document ${id} is unavailable`));
-    await tick();
-    if (attempt < MISSING_ATTEMPTS) {
-      scheduler.maxFrames = scheduler.frame + retryDelay(attempt);
-      scheduler.flush();
-    }
-  }
-  assert.equal(session.sources.state$.snapshot().cooling, true);
-  const announce = (senderId, sources) =>
-    session.ephemeral({ senderId, message: { kind: "documents", documents: { sources } } });
-  // Only the host announces, and only a format this build reads.
-  announce("another-tab", { id, type: "pages.sources", format: 1 });
-  announce("host", { id, type: "pages.sources", format: 99 });
-  announce("host", null);
+  await until(() => session.repo.calls.length === 1, { label: "the lookup" });
+  session.repo.calls[0].miss();
+  assert.equal(session.sources.state$.snapshot().name, "absent");
+  scheduler.maxFrames = 600_000;
+  scheduler.flush();
   await tick();
-  assert.equal(session.repo.calls.length, MISSING_ATTEMPTS);
-  announce("host", { id, type: "pages.sources", format: 1 });
-  await until(() => session.repo.calls.length === MISSING_ATTEMPTS + 1, { label: "the lookup" });
-  assert.equal(session.repo.calls.at(-1).id, id);
-  session.repo.calls.at(-1).resolve({ doc: () => sourcesWith("a".repeat(64)), on() {}, off() {} });
+  assert.equal(session.repo.calls.length, 1, "nothing polls");
+  session.repo.calls[0].resolve({ doc: () => sourcesWith("a".repeat(64)), on() {}, off() {} });
   await tick();
   assert.equal(session.pageSources.snapshot().usage.asset_id, "a".repeat(64));
 });
@@ -266,7 +212,7 @@ test("with no connection, a table's ask reads the sources document from this tab
   session.pageSources.versions(["usage"]).subscribe((v) => versions.push(v.usage));
   await until(() => session.repo.calls.length === 1, { label: "the stored read" });
   assert.equal(session.repo.calls[0].id, derivedDocumentId(await sourcesDocUuid(pageId)));
-  assert.equal(session.sources.state$.snapshot().via, "stored");
+  assert.equal(session.sources.state$.snapshot().stored, true);
   session.repo.calls[0].resolve({ doc: () => sourcesWith("a".repeat(64)), on() {}, off() {} });
   await tick();
   assert.equal(session.sources.state$.snapshot().name, "ready");

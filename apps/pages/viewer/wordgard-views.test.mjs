@@ -9,7 +9,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { VirtualTimeScheduler } from "rxjs";
-import { LOOK_AGAIN_MS, MISSING_ATTEMPTS, retryDelay } from "./host-doc-open-machine.ts";
 import { MAX_VIEWS, VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { VIEW_MEDIA_TYPE } from "./view-store.ts";
 import { VIEW_EMBED_STATUS, VIEW_NOT_HERE, viewLifecycle } from "./wordgard-views.ts";
@@ -115,15 +114,14 @@ function page({ existing = new Set(), throwOnDestroy = false } = {}) {
   const views = new ViewReplicas({
     pageId: PAGE,
     viewDocumentId: async (pageId, viewId) => `${pageId}/${viewId}`,
-    find: (id, { signal } = {}) =>
+    find: (id, { signal, onMissing } = {}) =>
       new Promise((resolve, reject) => {
-        const call = { id, settled: false };
+        const call = { id, settled: false, miss: onMissing };
         call.resolve = (value) => ((call.settled = true), resolve(value));
         call.reject = (error) => ((call.settled = true), reject(error));
         calls.push(call);
         signal?.addEventListener("abort", () => call.reject(signal.reason ?? Error("aborted")));
       }),
-    link: () => 1,
     linked: () => true,
     scheduler,
     closeDelay: VIEW_CLOSE_DELAY_MS,
@@ -145,7 +143,7 @@ function page({ existing = new Set(), throwOnDestroy = false } = {}) {
           on() {},
           off() {},
         });
-      else call.reject(Error(`Document ${call.id} is unavailable`));
+      else call.miss();
     }
     await flush();
   };
@@ -158,7 +156,8 @@ function page({ existing = new Set(), throwOnDestroy = false } = {}) {
     await flush();
     return one;
   };
-  /** Answer lookups and let `ms` pass, `rounds` times. */
+  /** Answer lookups and let `ms` pass, `rounds` times. A lookup for a view
+   * the host doesn't hold is told so and waits. */
   const run = async (rounds, ms = 1_000) => {
     for (let round = 0; round < rounds; round++) {
       await answer();
@@ -239,35 +238,28 @@ test("a Page without views says its chart isn't on this Page", async () => {
   assert.equal(f.frame.canvas.textContent, VIEW_NOT_HERE);
 });
 
-test("a mounted embed of a missing view asks once per window, and draws once the host makes it", async () => {
+test("a mounted embed of a missing view asks once, and draws once the host makes it", async () => {
   const p = page();
   const one = await p.show("sales");
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) await p.run(1, retryDelay(attempt));
-  assert.equal(p.calls.length, MISSING_ATTEMPTS);
+  await p.run(1);
   const [mount] = p.chunk.mounts;
   assert.equal(mount.view.reason, "missing");
-  for (const [index, window] of LOOK_AGAIN_MS.entries()) {
-    p.advance(window);
-    await flush();
-    assert.equal(p.calls.length, MISSING_ATTEMPTS + index + 1, `one lookup after ${window} ms`);
-    await p.run(1, 0);
-  }
-  // The host makes the view; the next window's lookup finds it.
-  p.existing.add("sales");
-  p.advance(60_000);
+  p.advance(600_000);
   await flush();
+  assert.equal(p.calls.length, 1);
+  // The host makes the view: the lookup that waited finds it.
+  p.existing.add("sales");
   await p.run(1, 0);
   assert.equal(mount.view.status, "ready", "the mounted chart draws without a reload");
+  assert.equal(p.calls.length, 1);
 
   // Removed, the embed lets go after its park; nothing asks after the close.
-  p.existing.delete("sales");
   one.lifecycle.disconnect();
   p.advance(PARK + VIEW_CLOSE_DELAY_MS);
   await flush();
-  const asked = p.calls.length;
   p.advance(600_000);
   await flush();
-  assert.equal(p.calls.length, asked);
+  assert.equal(p.calls.length, 1);
   assert.deepEqual(p.views.open, []);
 });
 
@@ -281,7 +273,7 @@ test("embeds scrolled past for missing views don't keep a real chart from drawin
     one.near(false);
     passed.push(one);
   }
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) await p.run(1, retryDelay(attempt));
+  await p.run(1);
   assert.equal(p.views.open.length, MAX_VIEWS);
   // A real chart further down comes near.
   await p.show("sales");
@@ -296,7 +288,7 @@ test("a real chart reached while missing views are still being looked up draws o
   const real = await p.show("sales");
   const mount = p.chunk.mounts.at(-1);
   assert.equal(mount.view.reason, "limit", "every slot is busy");
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) await p.run(1, retryDelay(attempt));
+  await p.run(1);
   await p.run(1);
   assert.equal(mount.view.status, "ready", "admitted without a reload");
   real.lifecycle.disconnect();

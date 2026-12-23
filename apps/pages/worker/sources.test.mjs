@@ -583,32 +583,6 @@ test("a Page revision that isn't current still writes a source", async (t) => {
   assert.equal(malformed.body.code, "invalid_revision");
 });
 
-test("the first source write announces the document once its record is stored; later writes don't", async (t) => {
-  const h = await sourcesHost(t);
-  await h.tool(h.host, "read_page", { include_content: false });
-  const announced = [];
-  const { broadcast } = h.host.handle;
-  h.host.handle.broadcast = function (message) {
-    if (message.kind === "documents")
-      announced.push({
-        documents: message.documents,
-        recorded: h.storage.values.get("host/document").documentFormats["pages.sources"],
-      });
-    return broadcast.call(this, message);
-  };
-  assert.equal((await h.setSource(h.host, [usage()])).status, 200);
-  const connected = await h.call(h.host, `/api/connect?page=${pageId}`);
-  // The same descriptor a new connection's discovery gives.
-  assert.deepEqual(announced, [
-    { documents: { sources: connected.body.documents.sources }, recorded: 1 },
-  ]);
-  assert.equal(
-    (await h.setSource(h.host, [usage({ asset_id: second, source_revision: "1" })])).status,
-    200,
-  );
-  assert.equal(announced.length, 1);
-});
-
 test("a restart after the genesis is stored, before the record names it, starts over", async (t) => {
   const h = await sourcesHost(t);
   h.storage.crashes.push({ test: namesSources, before: true });

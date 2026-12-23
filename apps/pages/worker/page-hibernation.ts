@@ -330,7 +330,7 @@ function persistHibernatedAttachments(host: PageHibernationHost): void {
 export function recordSocketJoined(
   host: PageHibernationHost,
   conn: PlainConnection,
-  doc: import("../sync/host.ts").HostDocument,
+  doc: Pick<import("../sync/host.ts").HostDocument, "id">,
 ): void {
   const entry = host.hibernatedByConn.get(conn);
   if (!entry || !doc?.id || entry.joined.has(doc.id)) return;

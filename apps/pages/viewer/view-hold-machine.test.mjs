@@ -33,15 +33,15 @@ const ROWS = [
 
   row(
     "waiting: another holder waits with it",
-    waiting(1, "missing"),
+    waiting(1, "yielded"),
     "hold",
-    go(waiting(2, "missing")),
+    go(waiting(2, "yielded")),
   ),
   row("waiting: one of two lets go", waiting(2), "release", go(waiting(1)), "more"),
   row("waiting: the last lets go and it stops waiting", waiting(1), "release", go(closed), "last"),
   row(
     "waiting: a slot frees; the replica opens and asks",
-    waiting(2, "missing"),
+    waiting(2, "yielded"),
     "admit",
     go(held(2), "open", "demand"),
   ),
@@ -64,7 +64,7 @@ const ROWS = [
     "held: its document is missing and a fresh view takes the slot",
     held(2),
     "evict",
-    go(waiting(2, "missing"), "undemand", "shut"),
+    go(waiting(2, "yielded"), "undemand", "shut"),
   ),
   row("held: no timer is armed", held(1), "closeTimer", no(held(1), REJECT.stale)),
   row(

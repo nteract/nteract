@@ -36,7 +36,7 @@ import { BACKEND_LIMITS } from "../model/limits.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { derivedDocumentId, sourcesDocUuid, viewDocumentId } from "../shared/document-ids.ts";
 import { admissionCloseOutcome } from "../shared/admission.ts";
-import { HostDocReplica, evictUnavailable } from "./host-doc-replica.ts";
+import { HostDocReplica } from "./host-doc-replica.ts";
 import { PageSourceStore, sourcesAnswer$ } from "./page-source-store.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { connectUrl } from "./early-session.ts";
@@ -203,9 +203,6 @@ export async function connectPageReader({
   let linked = true;
   const lookups: import("./host-doc-replica.ts").HostDocReplicaOptions = {
     find: (id, options) => backend.find(id, options),
-    forget: (id, options) => evictUnavailable(backend, id, options),
-    claims: new Set<string>(),
-    link: () => (linked ? 1 : undefined),
     linked: () => linked,
     stored: () => false,
     scheduler,

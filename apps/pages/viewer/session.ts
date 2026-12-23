@@ -71,7 +71,7 @@ import {
   viewerReconnectMachine,
 } from "./reconnect-machine.ts";
 import { commentsOpenMachine } from "./comments-open-machine.ts";
-import { HostDocReplica, evictUnavailable } from "./host-doc-replica.ts";
+import { HostDocReplica } from "./host-doc-replica.ts";
 import { connectionAccess, pageSyncAddress, socketOpened } from "./page-connection.ts";
 export { pageSyncAddress } from "./page-connection.ts";
 import { PageSourceStore } from "./page-source-store.ts";
@@ -862,17 +862,9 @@ export class PageSession {
     // receipt outages, reconnect stability, and presence and agent-progress
     // lifetimes. Readers of `peers` and `agentProgress` use it too.
     this.now = now;
-    // How the sources and view replicas reach the repo. A host document a
-    // derived lookup missed is evicted just before the next lookup of it, so
-    // that lookup asks the host. Eviction happens only while the repo still
-    // holds the unavailable answer and no replica has the id installed
-    // (`claims`): the repo's eviction closes the document for every holder.
+    // How the sources and view replicas reach the repo.
     const lookups: import("./host-doc-replica.ts").HostDocReplicaOptions = {
       find: (id, options) => present(this.repo, "replica").find(id, options),
-      forget: (id, options) => evictUnavailable(this.repo, id, options),
-      claims: new Set<string>(),
-      // A lookup's connection: the admitted one, or none while disconnected.
-      link: () => (this.sockets.size ? this.connectionGeneration : undefined),
       // Whether an ask may look a document up on a connection now.
       linked: () => this.lookupsOpen,
       // Whether an ask with no connection may read this tab's stored copy:
@@ -964,9 +956,8 @@ export class PageSession {
    * session. */
   get pageSources() {
     // A reader waiting on a source the store doesn't hold asks for the
-    // sources document for as long as it waits, so a Page's first source,
-    // created while this tab is open, is found without waiting for the next
-    // admitted connection.
+    // sources document. The host sends it when it creates it, so a Page's
+    // first source reaches a tab that is already open.
     this.sourceStore ??= new PageSourceStore({
       pageId: this.pageId,
       doc$: this.sources.doc$,
@@ -3661,12 +3652,6 @@ export class PageSession {
             replace: message.snapshot === true,
           },
         );
-        return;
-      }
-      if (message.kind === "documents") {
-        // The host created the Page's sources document on this connection.
-        if (this.lookupsOpen && plainObject(message.documents))
-          this.sources.announced({ documents: message.documents });
         return;
       }
       if (message.kind === "tool-edit" && Array.isArray(message.heads)) {
