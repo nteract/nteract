@@ -630,9 +630,17 @@ test("an inbox found unavailable from /inbox hides the library's Inbox without a
 });
 
 test("Home has header search, Inbox corner and links to the lists, and leaves the list's controls to /pages", async () => {
+  const listing = {
+    ...catalog,
+    list_pages: {
+      pages: [{ page_id: "1a160b47-6df1-4983-81eb-489ca5a26812", title: "Roadmap" }],
+      next_cursor: null,
+      principal: "one",
+    },
+  };
   history.replaceState(null, "", "/");
   const before = globalThis.__editorImports ?? 0;
-  await boot(signedIn, catalog);
+  await boot(signedIn, listing);
   await settle();
   assert.equal(document.querySelector("main h1")?.textContent, "Home");
   assert.ok(document.querySelector("main.library-home"), "Home shows at /");
