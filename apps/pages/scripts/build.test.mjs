@@ -766,15 +766,24 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   assert.equal(shell.includes("viewer/DialogSurface.tsx"), false);
   const dialogLoads = [...staticClosure(dialogSurface)];
   assert.equal(dialogLoads.includes(editor), false, "the dialog chunk doesn't load the editor");
-  const [trashView] = chunks.filter(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/TrashView.tsx",
+  // The full list, its controls and Trash share one chunk. Home (/) shows
+  // none of them, so the shell holds none of them.
+  const [libraryList] = chunks.filter(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/LibraryList.tsx",
   );
-  assert.ok(trashView, "TrashView.tsx loads only for /trash");
-  assert.equal(shell.includes("viewer/TrashView.tsx"), false);
+  assert.ok(libraryList, "LibraryList.tsx loads only for a list, a search or /trash");
+  for (const module of [
+    "viewer/LibraryList.tsx",
+    "viewer/TrashView.tsx",
+    "viewer/ProjectFilterBar.tsx",
+    "viewer/ChoiceMenu.tsx",
+  ])
+    assert.equal(shell.includes(module), false, `${module} stays out of the shell`);
+  assert.ok(shell.includes("viewer/LibraryHome.tsx"), "Home renders from the shell");
   assert.equal(
-    [...staticClosure(trashView)].includes(editor),
+    [...staticClosure(libraryList)].includes(editor),
     false,
-    "the Trash chunk doesn't load the editor",
+    "the list chunk doesn't load the editor",
   );
   const [accountDialogs] = chunks.filter(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/AccountDialogs.tsx",
@@ -839,7 +848,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
       bodySearch,
       inbox,
       getStarted,
-      trashView,
+      libraryList,
       accountDialogs,
       pagePicker,
       stateScreens,

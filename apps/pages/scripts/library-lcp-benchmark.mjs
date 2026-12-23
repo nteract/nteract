@@ -339,7 +339,7 @@ try {
       }).observe({ type: "largest-contentful-paint", buffered: true });
   };
   // What a load opens, and what shows it has drawn.
-  const target = PAGE_OPEN ? `${proxy.origin}/p/${ids[0]}` : `${proxy.origin}/?grid=1`;
+  const target = PAGE_OPEN ? `${proxy.origin}/p/${ids[0]}` : `${proxy.origin}/pages?grid=1`;
   const drawn = (page) =>
     PAGE_OPEN
       ? expect

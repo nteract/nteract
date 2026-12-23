@@ -571,6 +571,73 @@ test("create_page places Pages in a Project, under a parent, and enforces depth 
   );
 });
 
+test("list_pages project_id none lists the Pages in no Project, and every listing counts them", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Team");
+  const placed = (await w.createPage({ title: "Roadmap", project_id: project.project_id })).body;
+  const loose = (await w.createPage({ title: "Loose note" })).body;
+  const under = (await w.createPage({ title: "Under it", parent_id: loose.page_id })).body;
+  const more = (await w.createPage({ title: "Second note" })).body;
+
+  const none = await w.call("owner", "list_pages", { project_id: "none" });
+  assert.equal(none.status, 200);
+  assert.deepEqual(ids(none), [loose.page_id, under.page_id, more.page_id].sort());
+  assert.equal(none.body.loose_count, 3);
+  const all = await w.call("owner", "list_pages");
+  assert.ok(ids(all).includes(placed.page_id));
+  assert.equal(all.body.loose_count, 3, "the plain listing counts them too");
+  const overMcp = await w.mcp("owner", "list_pages", { project_id: "none" });
+  assert.equal(overMcp.isError, false);
+  assert.equal(overMcp.body.pages.length, 3);
+
+  // A cursor is sealed to the filter: the plain listing does not open it.
+  const first = await w.call("owner", "list_pages", { project_id: "none", limit: 1 });
+  assert.equal(first.body.pages.length, 1);
+  assert.ok(first.body.next_cursor);
+  const next = await w.call("owner", "list_pages", {
+    project_id: "none",
+    limit: 1,
+    cursor: first.body.next_cursor,
+  });
+  assert.equal(next.status, 200);
+  assert.notEqual(next.body.pages[0].page_id, first.body.pages[0].page_id);
+  const crossed = await w.call("owner", "list_pages", { limit: 1, cursor: first.body.next_cursor });
+  assert.equal(crossed.body.code, "invalid_cursor");
+
+  // Another account sees its own Pages and its own count, never these.
+  const other = await w.call("member", "list_pages", { project_id: "none" });
+  assert.equal(other.status, 200);
+  assert.deepEqual([ids(other), other.body.loose_count], [[], 0]);
+  assert.equal((await w.call("member", "list_pages")).body.loose_count, 0);
+  // A Project filter and a kind that lists nothing still carry the count.
+  const inProject = await w.call("owner", "list_pages", { project_id: project.project_id });
+  assert.equal(inProject.body.loose_count, 3);
+  assert.equal((await w.call("owner", "list_pages", { kind: "notebook" })).body.loose_count, 3);
+
+  // A move changes the count; Trash does not carry one.
+  await w.call("owner", "move_page", {
+    page_id: more.page_id,
+    project_id: project.project_id,
+    nonce: "move-more",
+  });
+  assert.equal((await w.call("owner", "list_pages", { project_id: "none" })).body.loose_count, 2);
+  assert.equal(
+    (await w.call("owner", "list_pages", { in_trash: true })).body.loose_count,
+    undefined,
+  );
+
+  for (const args of [
+    { project_id: "none", in_trash: true },
+    { project_id: "none", access: "shared" },
+    { project_id: "none", parent_id: loose.page_id },
+    { project_id: "none", parent_id: null },
+  ]) {
+    const refused = await w.call("owner", "list_pages", args);
+    assert.equal(refused.status, 400, JSON.stringify(args));
+    assert.equal(refused.body.code, "invalid_list_arguments");
+  }
+});
+
 test("list_pages filters by Project and parent, verifies every row and hides the Project from grantees", async (t) => {
   const w = await world(t);
   const project = await w.createProject("Team");
@@ -2344,6 +2411,7 @@ test("a shared parent's hidden children never show through pagination", async (t
     limit: 1,
     next_cursor: null,
     quota: { limit: 250, count: 0, trash_count: 0 },
+    loose_count: 0,
     principal: w.member,
     account: {
       principal: w.member,

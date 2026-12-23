@@ -626,19 +626,27 @@ test("an inbox found unavailable from /inbox hides the library's Inbox without a
   }
 });
 
-test("Home is the Pages library with header search, Inbox corner, Trash tab, and no Browse pill", async () => {
+test("Home has header search, Inbox corner and Trash tab, and leaves the list's controls to /pages", async () => {
   history.replaceState(null, "", "/");
   const before = globalThis.__editorImports ?? 0;
   await boot(signedIn, catalog);
   await settle();
-  assert.equal(document.querySelector("main h1")?.textContent, "Pages");
+  assert.equal(document.querySelector("main h1")?.textContent, "Home");
+  assert.ok(document.querySelector("main.library-home"), "Home shows at /");
   assert.equal(globalThis.__editorImports, before + 1);
   assert.equal(document.querySelector(".index-nav"), null, "no floating Pages/Projects pill nav");
   assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill on the dashboard");
   assert.ok(document.querySelector('header input[type="search"]'), "omni search lives in header");
   assert.ok(document.querySelector("header a.library-inbox"), "Inbox sits in the header corner");
   assert.ok(document.querySelector(".library-tab-trash"), "Trash sits in the dashboard tabs");
-  assert.ok(document.querySelector('[role="group"][aria-label="Display"]'), "no flag needed");
+  for (const label of ["Display", "Group by"])
+    assert.equal(markup(`[role="group"][aria-label="${label}"]`), null, `Home has no ${label}`);
+  // The full list keeps them.
+  history.pushState(null, "", "/pages");
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+  await until(() => document.querySelector('[role="group"][aria-label="Display"]'));
+  assert.equal(document.querySelector("main h1")?.textContent, "Pages");
+  assert.equal(markup("main.library-home"), null);
   assert.equal(
     document.querySelector('[aria-label="List view"]').getAttribute("aria-pressed"),
     "true",
@@ -716,7 +724,12 @@ test("a library choice pushes the address at / and /pages, and Back restores the
     history.back();
     await settle();
     assert.equal(location.pathname + location.search, base, `${base}: Back`);
-    assert.equal(tab("All").getAttribute("aria-pressed"), "true", `${base}: Back restores All`);
+    const plain = base === "/" ? "Home" : "All Pages";
+    assert.equal(
+      tab(plain).getAttribute("aria-pressed"),
+      "true",
+      `${base}: Back restores ${plain}`,
+    );
     history.forward();
     await settle();
     assert.equal(location.pathname + location.search, shared, `${base}: Forward`);
@@ -751,9 +764,7 @@ test("a Page opened from a /pages search keeps its address when the editor fails
     );
     await settle();
     assert.equal(location.pathname + location.search, "/pages?q=road");
-    const row = [...document.querySelectorAll(".index-row-link")].find(
-      (link) => link.textContent === "Roadmap",
-    );
+    const row = pageLinks().find((link) => linkTitle(link) === "Roadmap");
     await act(() => {
       row.dispatchEvent(
         new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
@@ -802,8 +813,13 @@ const gatedCatalog = (
     return { pages, next_cursor: null, principal: who.current };
   },
 });
-const rows = () =>
-  [...document.querySelectorAll(".index-row-link")].map((link) => link.textContent);
+/** The links that open a Page: a list row, or one of Home's cards and rows. */
+const PAGE_LINKS = ".index-row-link, .home-card-link, .home-row, .home-loose-page";
+const linkTitle = (link) =>
+  (link.querySelector(".home-card-title, .home-row-title, .home-loose-title") ?? link).textContent;
+const pageLinks = () => [...document.querySelectorAll(PAGE_LINKS)];
+/** The titles on screen, each once: Home can show a Page in two sections. */
+const rows = () => [...new Set(pageLinks().map(linkTitle))];
 /** The start of what `selector` matches, or null. Assert on this, not on the
  * element: a failing assertion holding a jsdom node makes the test runner
  * serialize the whole DOM, which hangs the file instead of naming the test. */
@@ -828,7 +844,8 @@ test("a cold library visit lists once and asks list_projects once, at / and /pag
   await settle();
   assert.deepEqual(
     listings(projects.requests),
-    { list_pages: 0, list_projects: 1 },
+    // One list_pages orders the covers; no Project here has a cover to fill.
+    { list_pages: 1, list_projects: 1 },
     "/projects and the shell share one list_projects",
   );
   history.replaceState(null, "", "/");
@@ -843,7 +860,7 @@ test("/ keeps its view in the canonical address", async () => {
 });
 
 test("Back and Forward over a grouping ask for nothing", async () => {
-  history.replaceState(null, "", "/");
+  history.replaceState(null, "", "/pages");
   const app = await boot(signedIn, gatedCatalog({}));
   await settle();
   const from = app.requests.length;
@@ -853,12 +870,12 @@ test("Back and Forward over a grouping ask for nothing", async () => {
     );
   await click(groupButton("By Project"));
   await settle();
-  assert.equal(location.pathname + location.search, "/?group=project");
+  assert.equal(location.pathname + location.search, "/pages?group=project");
   const control = groupButton("By Project");
   control.focus();
   history.back();
   await settle();
-  assert.equal(location.pathname + location.search, "/");
+  assert.equal(location.pathname + location.search, "/pages");
   assert.equal(
     document.querySelector(".library-group-heading")?.dataset.accent,
     "date",
@@ -866,7 +883,7 @@ test("Back and Forward over a grouping ask for nothing", async () => {
   );
   history.forward();
   await settle();
-  assert.equal(location.pathname + location.search, "/?group=project");
+  assert.equal(location.pathname + location.search, "/pages?group=project");
   assert.equal(
     document.querySelector(".library-group-heading")?.dataset.accent,
     "items",
@@ -874,11 +891,11 @@ test("Back and Forward over a grouping ask for nothing", async () => {
   );
   await click(groupButton("By Project"));
   await settle();
-  assert.equal(location.pathname + location.search, "/?group=none");
+  assert.equal(location.pathname + location.search, "/pages?group=none");
   assert.equal(markup(".library-group"), null);
   history.back();
   await settle();
-  assert.equal(location.pathname + location.search, "/?group=project");
+  assert.equal(location.pathname + location.search, "/pages?group=project");
   assert.ok(document.querySelector(".library-group"));
   assert.deepEqual(listings(app.requests, from), { list_pages: 0, list_projects: 0 });
   assert.equal(document.activeElement, control, "focus stays on the control");
@@ -893,9 +910,7 @@ test("Back from a Page paints the library from memory and lists it once", async 
   const gate = {};
   const app = await boot(signedIn, gatedCatalog(gate));
   await settle();
-  const row = [...document.querySelectorAll(".index-row-link")].find(
-    (link) => link.textContent === "Roadmap",
-  );
+  const row = pageLinks().find((link) => linkTitle(link) === "Roadmap");
   await click(row);
   await settle();
   // The row knew the title: the address carries its slug from the click on,
@@ -938,10 +953,7 @@ test("the stopped screen for a Page in an unopened format leaves with its route"
   });
   await settle();
   const stopped = () => document.querySelector("main.unopened-page")?.dataset.state ?? null;
-  const open = () =>
-    click(
-      [...document.querySelectorAll(".index-row-link")].find((l) => l.textContent === "Roadmap"),
-    );
+  const open = () => click(pageLinks().find((l) => linkTitle(l) === "Roadmap"));
   await open();
   await settle();
   assert.equal(shownPagePath(), `/p/${ROADMAP}`);
@@ -1720,9 +1732,7 @@ const pageAction = (label) =>
     (button) => button.textContent === label,
   );
 const openRow = async (title) => {
-  await click(
-    [...document.querySelectorAll(".index-row-link")].find((link) => link.textContent === title),
-  );
+  await click(pageLinks().find((link) => linkTitle(link) === title));
   await settle();
 };
 /** Open `pageId`'s address and leave the library behind; the open never ends. */
@@ -2840,7 +2850,7 @@ test("Back from an open Page closes the switcher picker and hides it on the dash
   await boot(signedIn, { ...gatedCatalog({}), read_page: { breadcrumbs: [] } });
   await settle();
   assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill on /");
-  await click(document.querySelector(".index-row-link"));
+  await click(pageLinks()[0]);
   await settle();
   const switcher = document.querySelector("button.pages-trigger.document-switcher");
   assert.ok(switcher, "switcher chevron appears on an open Page");
@@ -3081,14 +3091,14 @@ test("the switcher picker never repaints a walk past the age limit or after a 40
   gate.refuse = true;
   await click(
     [...document.querySelectorAll('[role="group"][aria-label="Show"] button')].find(
-      (element) => element.textContent === "Your items",
+      (element) => element.textContent === "Shared with you",
     ),
   );
   await settle();
   gate.refuse = false;
   await click(button("Try again"));
   await settle();
-  await click(document.querySelector(".index-row-link"));
+  await click(pageLinks()[0]);
   await settle();
   Object.assign(gate, closed());
   await click(switcher());
@@ -3550,7 +3560,7 @@ test("creating a Project falls back to get_project when the receipt omits docume
   assert.equal(shownPagePath(), `/project/${PROJECT}`);
 });
 
-test("renaming a Project updates the dashboard Project filter immediately on return", async (t) => {
+test("renaming a Project updates its Home cover immediately on return", async (t) => {
   cleanUp(t);
   globalThis.__editor = editorSurface;
   history.replaceState(null, "", "/");
@@ -3586,7 +3596,7 @@ test("renaming a Project updates the dashboard Project filter immediately on ret
   });
   await settle();
   assert.equal(
-    document.querySelector(".project-chit-label")?.textContent,
+    document.querySelector(".home-project-title")?.textContent,
     "Launch",
     "initial Project title shows on the dashboard",
   );
@@ -3602,7 +3612,7 @@ test("renaming a Project updates the dashboard Project filter immediately on ret
   await settle();
   assert.equal(location.pathname, "/");
   assert.equal(
-    document.querySelector(".project-chit-label")?.textContent,
+    document.querySelector(".home-project-title")?.textContent,
     "Launch v2",
     "projectList.retitle shows the renamed title before list_projects resolves",
   );
@@ -3610,7 +3620,7 @@ test("renaming a Project updates the dashboard Project filter immediately on ret
   holdList = false;
   for (const release of pendingLists.splice(0)) release();
   await settle();
-  assert.equal(document.querySelector(".project-chit-label")?.textContent, "Launch v2");
+  assert.equal(document.querySelector(".home-project-title")?.textContent, "Launch v2");
 });
 
 test("Back from a regular Page requests list_projects immediately without waiting for close", async (t) => {
@@ -3835,7 +3845,7 @@ for (const [from, gesture] of [
       paths: { [path]: () => previewAnswer("one") },
     });
     await settle();
-    const row = document.querySelector("a.index-row-link");
+    const row = pageLinks()[0];
     const other = document.createElement(from === "another link" ? "a" : "input");
     if (from === "another link") {
       other.href = "#";
@@ -3877,7 +3887,7 @@ test("scrolling cancels a dashboard touch read and a later click cannot reuse it
     paths: { [path]: () => passive.promise },
   });
   await settle();
-  const row = document.querySelector("a.index-row-link");
+  const row = pageLinks()[0];
   const touch = (type) =>
     row.dispatchEvent(
       Object.assign(new window.Event(type, { bubbles: true }), {
@@ -3915,7 +3925,7 @@ for (const [name, owner] of [
     });
     await settle();
     assert.equal(toolCalls(app, path), 0);
-    const row = document.querySelector("a.index-row-link");
+    const row = pageLinks()[0];
     await act(() => {
       row.dispatchEvent(
         Object.assign(new window.Event("pointerover", { bubbles: true }), { pointerType: "mouse" }),

@@ -24,7 +24,7 @@
 import { bodySearchMachine, bodySearchStart } from "./body-search-machine.ts";
 import { BODY_SEARCH_MEMORY } from "./body-search-loader.ts";
 import { Store } from "./store.ts";
-import { hasSearchableChar, libraryRequest, pagePath } from "../shared/routes.ts";
+import { NO_PROJECT, hasSearchableChar, libraryRequest, pagePath } from "../shared/routes.ts";
 
 export type LibraryAccess = import("../shared/routes.ts").LibraryAccess;
 export type LibraryViewInput = import("../shared/routes.ts").LibraryViewInput;
@@ -366,7 +366,11 @@ export class BodySearch {
         {
           query: request.query,
           limit: this.#limit,
-          ...(request.projectId ? { project_id: request.projectId } : {}),
+          // search_pages takes no NO_PROJECT: that view searches every owned
+          // Page's text.
+          ...(request.projectId && request.projectId !== NO_PROJECT
+            ? { project_id: request.projectId }
+            : {}),
           ...(request.access ? { access: request.access } : {}),
         },
         { signal },

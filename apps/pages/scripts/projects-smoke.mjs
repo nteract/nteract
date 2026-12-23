@@ -386,7 +386,7 @@ try {
   await expect(switcher.getByRole("group", { name: `Pages in ${title}` })).toContainText("Roadmap");
   await expect(switcher.getByRole("group", { name: "Projects", exact: true })).toHaveCount(0);
   const browse = switcher.getByRole("navigation", { name: "Browse" });
-  await expect(browse.getByRole("link", { name: "All Pages" })).toHaveAttribute("href", "/");
+  await expect(browse.getByRole("link", { name: "All Pages" })).toHaveAttribute("href", "/pages");
   await expect(browse.getByRole("link", { name: "All Projects" })).toHaveAttribute(
     "href",
     "/projects",
@@ -683,7 +683,7 @@ try {
     await still(owner);
     await owner.screenshot({ path: `${output}/library-empty-shared.png` });
     await record();
-    await ownerTab("All").click();
+    await ownerTab("All Pages").click();
     await expect(desktopRow("Q4 plan")).toBeVisible({ timeout: 30000 });
     await expect.poll(() => owner.evaluate(() => window.__frames.length)).toBe(90);
     assert.deepEqual(
@@ -776,7 +776,15 @@ try {
   await expect(pageRow(title)).toHaveCount(0);
   await fitsScreen("/pages");
   await minimumRowHeight(allPages);
-  assert.deepEqual(nonShellChunks(), [], "loading /pages fetched a non-shell chunk");
+  // /pages loads the list's own chunk (LibraryList.tsx) on demand. None of
+  // what it fetched is the editor.
+  for (const chunk of new Set(nonShellChunks())) {
+    const source = await (await phoneContext.request.get(origin + chunk)).text();
+    assert.ok(
+      !/export\s*\{[^}]*\bPageSession\b/.test(source),
+      `loading /pages fetched the editor chunk ${chunk}`,
+    );
+  }
   await phone.screenshot({ path: `${output}/pages-mobile.png` });
   complete("/pages on a phone lists Pages by Name and Last activity, without the editor chunk");
 
@@ -817,14 +825,12 @@ try {
   await phone.goto(`${origin}/projects`);
   await expect(phone).toHaveURL(`${origin}/projects`);
   const projectList = phone.getByRole("list", { name: "Projects" });
-  const projectRow = projectList
-    .getByRole("listitem")
-    .filter({ has: phone.getByRole("link", { name: title, exact: true }) });
+  const projectRow = projectList.getByRole("listitem").filter({ hasText: title });
   await expect(projectRow).toContainText("Where the launch lives.");
   await fitsScreen("/projects");
   await minimumRowHeight(projectList);
   await phone.screenshot({ path: `${output}/projects-mobile.png` });
-  await projectRow.getByRole("link", { name: title, exact: true }).tap();
+  await projectRow.getByRole("link").tap();
   await expect(phone).toHaveURL(projectUrl(origin, project));
   const mobileProjectNav = phone.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(mobileProjectNav).toBeVisible();
@@ -1050,7 +1056,8 @@ try {
     await menu(name).click();
     await alice.getByRole("menuitemradio", { name: choice, exact: true }).click();
   };
-  const at = (search) => `${origin}/${search}`;
+  // The full list is at /pages; / is Home.
+  const at = (search) => `${origin}/pages${search}`;
   // What each library visit costs: list_pages and list_projects calls at
   // /api/tools, counted from a mark once the screen has settled: the rows
   // are no longer busy and no tool call is in flight.
@@ -1077,17 +1084,17 @@ try {
     };
   };
   const coldMark = toolCalls.length;
-  await alice.goto(`${origin}/`);
+  await alice.goto(at(""));
   await expect(alice.getByRole("heading", { name: "Pages", exact: true })).toBeAttached({
     timeout: 60000,
   });
   for (const name of ["Alpha survey", "Zeta loose note", "Roadmap", title])
     await expect(rowLink(name)).toBeVisible({ timeout: 30000 });
-  await expect(tabButton("All")).toHaveAttribute("aria-pressed", "true");
+  await expect(tabButton("All Pages")).toHaveAttribute("aria-pressed", "true");
   assert.deepEqual(
     await listingsSince(coldMark),
     { list_pages: 1, list_projects: 1 },
-    "a cold visit to / lists once and asks list_projects once",
+    "a cold visit to /pages lists once and asks list_projects once",
   );
   complete("A cold library visit sends one list_pages and one list_projects");
   // Last activity is the time list_pages orders by: content_updated_at, else
@@ -1150,26 +1157,27 @@ try {
       .getByRole("group", { name: "Group by" })
       .getByRole("button", { name: label, exact: true });
   await expect(projectChit(aliceProject.title)).toHaveAttribute("aria-disabled", "true");
-  await tabButton("Your items").click();
+  // The owned view has no tab; its address still works.
+  await alice.goto(at("?show=owned"));
   await expect(alice).toHaveURL(at("?show=owned"));
   await expect(rowLink("Zeta loose note")).toBeVisible();
   await expect(rowLink("Roadmap")).toHaveCount(0);
-  complete("The library's tabs list everything, Your items and Pages shared with you");
+  complete("The library lists everything, the account's own Pages and Pages shared with it");
 
   await projectChit(aliceProject.title).click();
   await expect(alice).toHaveURL(at(`?show=owned&project=${aliceProject.project_id}`));
   await expect(rowLink("Alpha survey")).toBeVisible();
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
-  await tabButton("All").click();
+  await tabButton("All Pages").click();
   await expect(alice).toHaveURL(at(""));
   await expect(rowLink("Roadmap")).toBeVisible();
   await alice.goBack();
   await expect(alice).toHaveURL(at(`?show=owned&project=${aliceProject.project_id}`));
-  await expect(tabButton("Your items")).toHaveAttribute("aria-pressed", "true");
+  await expect(tabButton("All Pages")).toHaveAttribute("aria-pressed", "true");
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
   await expect(projectChit(aliceProject.title)).toHaveAttribute("aria-pressed", "true");
   await projectChit(aliceProject.title).click();
-  await tabButton("All").click();
+  await tabButton("All Pages").click();
   await expect(alice).toHaveURL(at(""));
   complete("A Project filter lists Your items in it, and Back restores it");
 
@@ -1352,7 +1360,7 @@ try {
   await alice.screenshot({ path: `${shots}/library-desktop-dark.png` });
   await alice.emulateMedia({ colorScheme: "light" });
   // The shortcut opens on the grid, and the library's address drops it.
-  await alice.goto(`${origin}/?group=project&grid=1`);
+  await alice.goto(`${origin}/pages?group=project&grid=1`);
   const aliceDisplay = alice.getByRole("group", { name: "Display" });
   await expect(aliceDisplay.getByRole("button", { name: "Grid view" })).toHaveAttribute(
     "aria-pressed",
@@ -1410,7 +1418,7 @@ try {
   const narrow = await alicePhone.newPage();
   phones.set("alice-phone", narrow);
   narrow.on("pageerror", (error) => report.errors.push(error.message));
-  await narrow.goto(`${origin}/?group=project`);
+  await narrow.goto(`${origin}/pages?group=project`);
   // The nav says Pages; on a phone the heading is for screen readers only.
   await expect(narrow.getByRole("heading", { name: "Pages", exact: true })).toBeAttached({
     timeout: 60000,
@@ -1445,7 +1453,9 @@ try {
   ]);
   assert.ok(width[0] <= width[1], `the library scrolls sideways on a phone: ${width}`);
   for (const control of [
-    narrow.getByRole("group", { name: "Show" }).getByRole("button", { name: "All", exact: true }),
+    narrow
+      .getByRole("group", { name: "Show" })
+      .getByRole("button", { name: "All Pages", exact: true }),
     narrow.getByRole("button", { name: /^Sort: / }),
     narrow.getByRole("button", { name: "New Page", exact: true }),
     narrow.getByRole("button", { name: "Grid view", exact: true }),
@@ -1466,7 +1476,7 @@ try {
   await expect(narrow.getByRole("menu", { name: "Sort" })).toBeVisible();
   await narrow.screenshot({ path: `${shots}/library-phone-sort-menu.png` });
   await narrow.getByRole("menuitemradio", { name: "Title", exact: true }).tap();
-  await expect(narrow).toHaveURL(`${origin}/?sort=title&group=project`);
+  await expect(narrow).toHaveURL(`${origin}/pages?sort=title&group=project`);
   const dashboardSearch = narrow.getByRole("searchbox", { name: "Search Pages" });
   await dashboardSearch.fill("Alpha survey");
   await expect(narrow.getByRole("link", { name: "Alpha survey", exact: true })).toBeVisible();
@@ -1474,9 +1484,12 @@ try {
   await narrow.getByRole("link", { name: /^Inbox/ }).tap();
   await expect(narrow).toHaveURL(`${origin}/inbox`);
   await expect(dashboardSearch).toHaveValue("");
-  await narrow.locator("main").getByRole("link", { name: "Pages", exact: true }).tap();
-  await expect(narrow.getByRole("link", { name: "Zeta loose note", exact: true })).toBeVisible();
-  complete("Opening Inbox clears library search and the Pages link returns to the full list");
+  await narrow.locator("main").getByRole("link", { name: "Home", exact: true }).tap();
+  await expect(narrow).toHaveURL(`${origin}/`);
+  await expect(
+    narrow.locator(".home-recent").getByRole("link", { name: /Zeta loose note/ }),
+  ).toBeVisible();
+  complete("Opening Inbox clears library search and the Home link returns to Home");
   await alicePhone.close();
   phones.delete("alice-phone");
   complete("The library on a phone: no sideways scroll, 44px controls, and a menu sheet");
@@ -1632,13 +1645,14 @@ try {
     if (pathname.startsWith("/chunks/")) freshChunks.push(pathname);
   });
   await fresh.goto(`${origin}/projects`);
-  await expect(fresh.getByRole("link", { name: title, exact: true })).toBeVisible({
-    timeout: 60000,
-  });
+  const freshCover = fresh
+    .getByRole("list", { name: "Projects" })
+    .getByRole("link", { name: title });
+  await expect(freshCover).toBeVisible({ timeout: 60000 });
   assert.ok(!freshChunks.includes(editorChunk), "loading /projects fetched the editor chunk");
   // From that fresh /projects load, into the Project and one of its Pages: the
   // editor loads on demand there, and an agent's caret shows.
-  await fresh.getByRole("link", { name: title, exact: true }).tap();
+  await freshCover.tap();
   const inProject = fresh.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(fresh.locator("wg-content").first()).toContainText("Where the launch lives.");
   await inProject.getByRole("button", { name: /\d+ Pages?/ }).tap();

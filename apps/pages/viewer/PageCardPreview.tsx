@@ -11,7 +11,9 @@
 // the same small type whatever its width.
 //
 // A card whose Page has images for the same `card_hash` draws them over the
-// JSON (PageCardImage.tsx).
+// JSON (PageCardImage.tsx). A card whose Page opens with a picture says so
+// (`data-leads="image"`), for a surface that crops the capture's margins to
+// the picture (library-home.css).
 import { Fragment } from "react";
 import { FileText } from "lucide-react";
 import { previewNodes } from "./PagePreview.tsx";
@@ -19,6 +21,22 @@ import { PageCardImage, cardImageOf } from "./PageCardImage.tsx";
 
 export type CardImageRef = import("./PageCardImage.tsx").CardImageRef;
 export type PageCardData = { blocks: Array<{ id: string; content: unknown[] }>; image?: unknown };
+
+/**
+ * Whether card content opens with a picture: its first node, or that node's
+ * first child at any depth, is the card's image placeholder
+ * (model/page-card.ts).
+ */
+function leadsWithImage(content: unknown): boolean {
+  let node = Array.isArray(content) ? content[0] : null;
+  while (Array.isArray(node)) {
+    const attrs = node[1];
+    const own = attrs && typeof attrs === "object" && !Array.isArray(attrs);
+    if (own && (attrs as Record<string, unknown>)["data-card-placeholder"] === "image") return true;
+    node = node[own ? 2 : 1];
+  }
+  return false;
+}
 
 /**
  * @param props `priority`: the card is among the first in the grid; `onImageLoaded`
@@ -42,7 +60,11 @@ export function PageCardPreview({
   }
   const image = cardImageOf(card);
   return (
-    <div className="index-card-preview page-card-preview" aria-hidden="true">
+    <div
+      className="index-card-preview page-card-preview"
+      data-leads={leadsWithImage(card.blocks[0].content) ? "image" : undefined}
+      aria-hidden="true"
+    >
       <div className="page-card-scale">
         <div className="page-card-doc">
           {card.blocks.map((block) => (

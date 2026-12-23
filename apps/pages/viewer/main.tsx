@@ -38,6 +38,7 @@ import type { PageMenuAction } from "./PageControls.tsx";
 import {
   INBOX_PATH,
   LIBRARY_DEFAULTS,
+  PAGES_PATH,
   PROJECTS_PATH,
   clampPagesQuery,
   inboxPath,
@@ -149,8 +150,9 @@ type Placement = Awaited<ReturnType<typeof pageLocation>>;
 type Unopened = { pageId: string; principal: string };
 type BrowserAccount = { identity: Owner | null; canWrite?: boolean; accountControls?: boolean };
 
+// Trash shares the library list's chunk (LibraryList.tsx).
 const LazyTrashView = lazy(() =>
-  import("./TrashView.tsx").then((module) => ({ default: module.TrashView })),
+  import("./LibraryList.tsx").then((module) => ({ default: module.TrashView })),
 );
 
 const loadStateScreens = () => import("./StateScreens.tsx");
@@ -2385,7 +2387,9 @@ function App() {
                   : null,
               onCreateInProject: (projectId) => createIn({ project_id: projectId }),
               onTrash: showTrash,
-              onOpenIndex: navigateIndex,
+              // Go to's All Pages is the full list; Home is the brand link.
+              onOpenIndex: (kind) =>
+                kind === "pages" ? openIndex(readPageRoute(PAGES_PATH)) : navigateIndex(kind),
               projects,
               currentProjectId: projectOpen,
               onOpenProject: (id) => openProject(id),
@@ -2582,6 +2586,7 @@ function App() {
               <ProjectsIndex
                 key={index.visit}
                 tool={tool}
+                principal={index.principal}
                 requestProjects={() => projectList.request(index.principal)}
                 onNavigate={navigateIndex}
                 onOpenProject={(id) => openProject(id)}
@@ -2659,7 +2664,12 @@ function App() {
               tool={tool}
               principal={index?.principal ?? account.principal}
               view={index?.library ?? libraryOf(readPageRoute(location.href))}
+              home={(index?.kind ?? readPageRoute(location.href).kind) === "home"}
+              onHome={() => home(null)}
+              onShowAll={(view) => openIndex(readPageRoute(libraryPath(PAGES_PATH, view)))}
+              onShowProjects={() => navigateIndex("projects")}
               projects={projects}
+              projectsReady={projectsReady}
               drafts={localPages}
               notice={usage ?? undefined}
               creating={creating}
