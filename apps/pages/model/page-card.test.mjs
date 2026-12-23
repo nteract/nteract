@@ -175,11 +175,16 @@ test("a view's placeholder names its id, and view_titles carries its title outsi
 
   const long = await pageCard(doc, { viewTitle: () => "x".repeat(500) });
   assert.equal(long.view_titles.untitled.length, 200);
+  // A stored map keeps only titles for the views its blocks hold.
   assert.deepEqual(
-    readStoredCard({ ...titled, view_titles: { a: "Alpha", b: 3, c: " " } }).view_titles,
-    { a: "Alpha" },
+    readStoredCard({
+      ...titled,
+      view_titles: { timings_chart: " Stored ", untitled: 3, elsewhere: "Dropped" },
+    }).view_titles,
+    { timings_chart: "Stored" },
   );
-  assert.deepEqual(readStoredCard({ ...titled, view_titles: ["x"] }).view_titles, { 0: "x" });
+  for (const view_titles of [["x"], "x", null, undefined])
+    assert.deepEqual(readStoredCard({ ...titled, view_titles }).view_titles, {});
 });
 
 test("rich counts only what the card holds: an image below the fold isn't", async (t) => {

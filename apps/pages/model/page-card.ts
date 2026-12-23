@@ -390,11 +390,11 @@ export async function pageCard(
   } = {},
 ): Promise<PageCard> {
   const content = cardContent(doc, { maxBytes });
-  const titles: Record<string, string> = {};
+  const titles: [string, string][] = [];
   if (viewTitle)
     for (const id of cardViewIds(content.blocks.map((block) => block.content))) {
       const title = cardViewTitle(viewTitle(id));
-      if (title) titles[id] = title;
+      if (title) titles.push([id, title]);
     }
   return {
     v: CARD_VERSION,
@@ -404,39 +404,43 @@ export async function pageCard(
     blocks: content.blocks,
     truncated: content.truncated,
     rich: content.rich,
-    view_titles: titles,
+    view_titles: Object.fromEntries(titles),
   };
 }
 
 /**
  * A stored card as `page_cards` returns it, or null when it isn't one this
- * build reads. Readers never trust the stored object's extra fields.
+ * build reads. Readers never trust the stored object's extra fields, and
+ * `view_titles` keeps only the views its blocks hold.
  */
 export function readStoredCard(value: unknown): PageCard | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   if (record.v !== CARD_VERSION) return null;
   if (typeof record.card_hash !== "string" || !Array.isArray(record.blocks)) return null;
+  const blocks = record.blocks.filter(
+    (block) =>
+      !!block &&
+      typeof block === "object" &&
+      typeof (block as Record<string, unknown>).id === "string" &&
+      Array.isArray((block as Record<string, unknown>).content),
+  );
+  const named =
+    record.view_titles && typeof record.view_titles === "object"
+      ? (record.view_titles as Record<string, unknown>)
+      : {};
   return {
     v: CARD_VERSION,
     card_hash: record.card_hash,
     content_updated_at:
       typeof record.content_updated_at === "string" ? record.content_updated_at : null,
     title: typeof record.title === "string" ? record.title : "",
-    blocks: record.blocks.filter(
-      (block) =>
-        !!block &&
-        typeof block === "object" &&
-        typeof (block as Record<string, unknown>).id === "string" &&
-        Array.isArray((block as Record<string, unknown>).content),
-    ),
+    blocks,
     truncated: record.truncated === true,
     rich: record.rich === true,
     view_titles: Object.fromEntries(
-      Object.entries(
-        record.view_titles && typeof record.view_titles === "object" ? record.view_titles : {},
-      ).flatMap(([id, value]) => {
-        const title = cardViewTitle(value);
+      cardViewIds(blocks.map((block) => (block as { content: unknown }).content)).flatMap((id) => {
+        const title = Object.hasOwn(named, id) ? cardViewTitle(named[id]) : undefined;
         return title ? [[id, title]] : [];
       }),
     ),

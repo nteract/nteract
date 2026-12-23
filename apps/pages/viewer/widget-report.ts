@@ -28,6 +28,9 @@ export const DATA_CELL = ".sift-row:not(.sift-row-placeholder) .sift-cell:not(.s
 const text = (element: Element | null | undefined) =>
   (element?.textContent ?? "").trim().slice(0, MESSAGE_CHARACTERS);
 
+const EMPTY_OUTPUT_FRAME = 'iframe[data-output-empty="true"]';
+const EMPTY_VIEW_MESSAGE = "View rendered empty (0px height).";
+
 /** A renderer chunk that didn't load (view-output.ts `data-view-load`). */
 const LOAD_FAILED = "[data-view-load=failed]";
 
@@ -89,6 +92,9 @@ export function viewWidget(embed: HTMLElement): MountedWidget {
       message: text(chart.querySelector(".pages-chart-message")),
       renderer: "chart",
     };
+  // A chart that rendered nothing: its output frame is 0px tall.
+  if (state === "drawn" && embed.querySelector(EMPTY_OUTPUT_FRAME))
+    return { kind: "view", id, state: "failed", message: EMPTY_VIEW_MESSAGE, renderer: "chart" };
   const message = (
     view?.querySelector("[role=status], p")?.textContent ??
     status?.textContent ??
@@ -109,9 +115,6 @@ export function viewWidget(embed: HTMLElement): MountedWidget {
     renderer,
   };
 }
-
-const EMPTY_OUTPUT_FRAME = 'iframe[data-output-empty="true"]';
-const EMPTY_VIEW_MESSAGE = "View rendered empty (0px height).";
 
 /**
  * A live executable view (module-view.ts outside card mode) draws a

@@ -5739,9 +5739,11 @@ didn't load) declines the draw before anything is rasterized, in the open-Page
 capture and in the library backfill alike. The stored picture, or the JSON
 card, stands. The reason is that a picture stands until `card_hash` changes,
 and a view's document is not part of that hash: a picture of a chart's error
-would outlive the error. A diagram, table or image that gave up is still
-drawn as the Page shows it, because its source is in the Page document and
-fails the same way in every tab. A declined capture holds its hash for
+would outlive the error. A diagram or table that gave up is still drawn as
+the Page shows it, because its source is in the Page document and fails the
+same way in every tab. An image that failed is drawn as its empty slot: a
+repeatable failure for a missing asset, best effort for an https image that
+was unreachable at capture time. A declined capture holds its hash for
 10 minutes in that tab, then tries again; a changed first screen is not held.
 The backfill records the decline as `waiting` or `failed`, both of which it
 retries on a later visit, twice at most per hash. `CARD_BUILDER_VERSION` 5

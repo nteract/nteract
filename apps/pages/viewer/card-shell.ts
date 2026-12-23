@@ -442,9 +442,11 @@ export function firstScreenReport(shell: Element): FirstScreenWidget[] {
  * when it shows the first screen whole. A view that failed here (its chart
  * threw, its renderer or data didn't load, or the tab may not read it) may
  * draw in another tab or on a later visit, and nothing would replace a
- * picture of its error. A diagram, table or image that gave up is drawn as
- * the Page shows it: its source is in the Page document, so the same first
- * screen fails the same way everywhere.
+ * picture of its error. A diagram or table that gave up is drawn as the
+ * Page shows it: its source is in the Page document, so the same first
+ * screen fails the same way everywhere. An image that failed is drawn as
+ * its empty slot. That is a repeatable failure for a missing asset, and
+ * best effort for an https image that was unreachable at capture time.
  */
 export function unfinishedFirstScreen(
   report: readonly FirstScreenWidget[],

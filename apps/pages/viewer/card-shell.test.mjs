@@ -151,6 +151,8 @@ test("the first-screen report names each widget's kind, state and renderer", () 
       textContent: "Failed to fetch dynamically imported module: blob:x",
     }),
   );
+  const blank = add(embed({ state: "drawn", chart: "rendered" }), "blank");
+  blank.querySelector(".pages-chart").innerHTML = '<iframe data-output-empty="true"></iframe>';
   const unloaded = add(embed(), "unloaded");
   Object.assign(unloaded.querySelector(".wordgard-view-canvas"), {
     textContent: "This view couldn't be loaded.",
@@ -189,6 +191,7 @@ test("the first-screen report names each widget's kind, state and renderer", () 
       ["view", "blocked", "blocked", "chart"],
       ["view", "chunk", "failed", "chart"],
       ["view", "broken", "failed", "chart"],
+      ["view", "blank", "failed", "chart"],
       ["view", "unloaded", "failed", "chart"],
       ["view", "widget", "drawn", "caption"],
       ["diagram", "0", "drawn", "mermaid"],
@@ -197,12 +200,13 @@ test("the first-screen report names each widget's kind, state and renderer", () 
       ["dataframe", "2", "drawn", "sift"],
     ],
   );
-  assert.equal(firstScreenReport(shell)[6].message, "Daily activity");
+  assert.equal(firstScreenReport(shell)[7].message, "Daily activity");
   assert.equal(
     firstScreenReport(shell)[4].message,
     "Failed to fetch dynamically imported module: blob:x",
   );
-  assert.equal(firstScreenReport(shell)[5].message, "This view couldn't be loaded.");
+  assert.equal(firstScreenReport(shell)[5].message, "View rendered empty (0px height).");
+  assert.equal(firstScreenReport(shell)[6].message, "This view couldn't be loaded.");
   assert.equal(viewSettled(unloaded), true, "a renderer that didn't load has given up");
 });
 
