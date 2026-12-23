@@ -824,3 +824,35 @@ test("check-view.mjs transpiles JSX view modules and surfaces export/Parquet hin
     /useData\("notes"\) found no binding on model\. Pass --data notes=<path>/,
   );
 });
+
+test("check-view.mjs routes useLocalState through setLocal and never saves it", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-local-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  writeFileSync(checker, await fetchServedScript());
+  const entry = path.join(dir, "local.js");
+  writeFileSync(
+    entry,
+    `import { createRender, useLocalState, useModel } from "@nteract/view";
+    function Panel() {
+      const model = useModel();
+      const calls = [];
+      for (const name of ["set", "setLocal", "save_changes"]) {
+        const original = model[name];
+        model[name] = (...args) => { calls.push(name); return original(...args); };
+      }
+      const [, setHovered] = useLocalState("hovered");
+      setHovered("r1");
+      if (calls[0] !== "setLocal" || calls.includes("save_changes")) throw new Error("called " + calls.join());
+      if (model.get("hovered") !== "r1") throw new Error("value not set");
+      delete model.setLocal;
+      setHovered("r2");
+      if (model.get("hovered") !== "r2") throw new Error("no fallback to set");
+      return null;
+    }
+    export default { render: createRender(Panel) };`,
+  );
+  const res = await runChecker(checker, [entry, "--state", '{"hovered":null}', "--json"]);
+  assert.equal(res.code, 0, res.stderr + res.stdout);
+  assert.equal(JSON.parse(res.stdout).ok, true);
+});

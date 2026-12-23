@@ -9,6 +9,7 @@ import { preparePayload } from "@nteract/output-frame/payload";
 const {
   createWidgetSession,
   localModel,
+  scopedModel,
   WIDGET_STATES,
   widgetTransition,
   VIEW_STATES,
@@ -224,6 +225,31 @@ test("export default function({ model, el }) runs once as render and surfaces it
   });
   await assert.rejects(g.session.render(g.el), /render exploded/);
   assert.equal(failingCalls, 1);
+});
+
+test("localModel onSave forwards only locally dirtied keys and applyRemote suppresses JSON-equal echoes", () => {
+  const saved = [];
+  const changes = [];
+  const model = localModel({ a: 1, b: { nested: [1, 2] } }, (patch) => saved.push(patch));
+  model.on("change:a", () => changes.push("a"));
+  model.on("change:b", () => changes.push("b"));
+
+  model.set("a", 2);
+  model.save_changes();
+  assert.deepEqual(saved, [{ a: 2 }]);
+  model.save_changes();
+  assert.deepEqual(saved, [{ a: 2 }], "no-op save_changes when nothing is dirty");
+
+  // JSON-equal remote update fires nothing and dirties nothing.
+  model.applyRemote({ a: 2, b: { nested: [1, 2] } });
+  assert.deepEqual(changes, ["a"]);
+
+  // Distinct remote update updates value and fires change without marking dirty.
+  model.applyRemote({ b: { nested: [3] } });
+  assert.deepEqual(model.get("b"), { nested: [3] });
+  assert.deepEqual(changes, ["a", "b"]);
+  model.save_changes();
+  assert.deepEqual(saved, [{ a: 2 }], "remote updates never echo back through save_changes()");
 });
 
 test("factory and initialization run once; composition shares models and exports across views", async (t) => {
@@ -757,4 +783,30 @@ test("bare React component exports fail with createRender hint while unrelated T
     loadModule: async () => ({ default: { render: markedRender } }),
   });
   await assert.rejects(marked.session.render(marked.el), /reading 'useState'/);
+});
+
+test("setLocal fires listeners and keeps the key out of every later save", async () => {
+  const saved = [];
+  const events = [];
+  const model = localModel({ hovered: null, a: 1 }, (patch) => saved.push(patch));
+  // A view gets the scoped model, so setLocal has to reach through it.
+  const scoped = scopedModel(model, new AbortController().signal);
+  scoped.on("change:hovered", () => events.push("change:hovered"));
+  scoped.on("change", () => events.push("change"));
+
+  scoped.setLocal("hovered", "r1");
+  assert.equal(scoped.get("hovered"), "r1");
+  await Promise.resolve();
+  assert.deepEqual(events, ["change:hovered", "change"]);
+  scoped.setLocal("hovered", "r1");
+  assert.equal(events.length, 2, "the same value fires nothing");
+  scoped.save_changes();
+  assert.deepEqual(saved, []);
+
+  // A key set() marked is unmarked, even when the value doesn't move.
+  scoped.set("hovered", "r2");
+  scoped.setLocal("hovered", "r2");
+  scoped.set("a", 2);
+  scoped.save_changes();
+  assert.deepEqual(saved, [{ a: 2 }]);
 });

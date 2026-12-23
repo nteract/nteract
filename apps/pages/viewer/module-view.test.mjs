@@ -7,6 +7,7 @@ import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
 import { withModulePreloads } from "../scripts/viewer-chunks.mjs";
 import { BehaviorSubject, of } from "rxjs";
+import { readViewLiveState, viewStateKey, viewStateMetaFromRecord } from "../shared/view-state.ts";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { readView, setView, viewGenesis } from "../model/view-doc.ts";
 import { imageAssetUrl } from "../shared/image-assets.ts";
@@ -458,6 +459,8 @@ function mountModuleView(
     store,
     syncState$,
     decode = parquetColumns,
+    stateDoc$,
+    saveViewState,
   } = {},
 ) {
   const write = moduleViewWriter();
@@ -468,12 +471,14 @@ function mountModuleView(
     store?.sources ??
     new PageSourceStore({ pageId: PAGE, doc$, request: assetRequest(gate, log), csvArrow });
   const view$ = new BehaviorSubject({ status: "ready", view: write(fields) });
-  const calls = { mounts: [], destroyed: 0, data: [] };
+  const calls = { mounts: [], destroyed: 0, data: [], state: [] };
   const mounted = mount(window.document.body, {
     view$,
     sources,
     frameUrl: FRAME,
     syncState$,
+    stateDoc$,
+    saveViewState,
     maxTotalBytes,
     columnDecoder: async () => decode,
     theme: { subscribe: () => () => {}, getSnapshot: () => ({ resolved: "light" }) },
@@ -482,6 +487,7 @@ function mountModuleView(
         frame: { title: payload.title },
         destroy: () => calls.destroyed++,
         setHostContext() {},
+        setState: (patch) => calls.state.push(patch),
         setData(name, value) {
           if (rejectData === name) {
             rejectData = undefined;
@@ -1476,4 +1482,136 @@ test("renderer dependencies stay inert until an executable view needs them, once
   assert.equal(links().length, 1);
   first.destroy();
   second.destroy();
+});
+
+// A mounted view with two shared keys, the synced state document it follows,
+// and a host whose answers the test gives one at a time.
+async function mountSharedState(t, { threshold, cutoff } = {}) {
+  const stateDoc = (seq, shared) => ({
+    seq,
+    values: Object.fromEntries(
+      Object.entries(shared)
+        .filter(([, value]) => value !== undefined)
+        .map(([key, value]) => [viewStateKey("chart", "root", key, 1), JSON.stringify(value)]),
+    ),
+  });
+  const stateDoc$ = new BehaviorSubject(stateDoc(2, { threshold, cutoff }));
+  const requests = [];
+  const mounted = mountModuleView(t, {
+    fields: {
+      state: { threshold: 0.5, cutoff: 1 },
+      persistence: {
+        threshold: { scope: "shared", type: "number" },
+        cutoff: { scope: "shared", type: "number" },
+      },
+    },
+    stateDoc$,
+    saveViewState: (request) =>
+      new Promise((resolve) => {
+        const ack = (state_seq, shared) =>
+          resolve({
+            status: "ok",
+            state_seq,
+            live_state: readViewLiveState(
+              stateDoc(state_seq, shared),
+              viewStateMetaFromRecord(mounted.view$.value.view),
+            ),
+          });
+        requests.push({ request, resolve, ack });
+      }),
+  });
+  const { calls, root } = mounted;
+  await until(() => calls.mounts.length === 1, "the view never mounted");
+  // What the frame shows: its first state, its own edits, then what it is told.
+  const edit = (patch) => {
+    calls.state.push(patch);
+    calls.mounts.at(-1).options.onStateSave(patch);
+  };
+  const shown = () => Object.assign({}, calls.mounts.at(-1).payload.state, ...calls.state);
+  const sent = async (count) => {
+    await until(() => requests.length >= count, `request ${count} was never sent`);
+    return requests[count - 1];
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const button = root.querySelector(".pages-view-reset");
+  return { ...mounted, stateDoc$, stateDoc, requests, edit, shown, sent, settle, button };
+}
+
+test("a late save answer never replaces a newer synced value", async (t) => {
+  const f = await mountSharedState(t);
+  f.edit({ threshold: 0.8 });
+  const save = await f.sent(1);
+  // An agent's write lands after ours, and its sync arrives before our answer.
+  f.stateDoc$.next(f.stateDoc(4, { threshold: 0.9 }));
+  assert.equal(f.shown().threshold, 0.8, "an unanswered edit stays on screen");
+  save.ack(3, { threshold: 0.8 });
+  await until(() => f.shown().threshold === 0.9, "the newer remote value was lost");
+});
+
+test("a save answer newer than the synced copy settles the keys it skipped", async (t) => {
+  const f = await mountSharedState(t);
+  f.edit({ threshold: 0.8 });
+  const save = await f.sent(1);
+  f.stateDoc$.next(f.stateDoc(3, { threshold: 0.6 }));
+  save.ack(4, { threshold: 0.8 });
+  await f.settle();
+  assert.equal(f.shown().threshold, 0.8, "the older synced value came back");
+});
+
+test("Reset runs after the save in flight and returns every shared key to its default", async (t) => {
+  const f = await mountSharedState(t, { threshold: 0.7 });
+  assert.equal(f.button.hidden, false);
+  // `cutoff` is on its way for the first time, so the synced copy has no
+  // value for it, and a newer edit of it is still unsent.
+  f.edit({ cutoff: 2 });
+  const save = await f.sent(1);
+  assert.deepEqual(save.request, {
+    view_id: "chart",
+    view_revision: "1",
+    patch: { cutoff: 2 },
+  });
+  f.edit({ cutoff: 3 });
+  f.button.click();
+  await f.settle();
+  assert.equal(f.requests.length, 1, "the reset overtook the save");
+
+  save.ack(3, { threshold: 0.7, cutoff: 2 });
+  const reset = await f.sent(2);
+  assert.deepEqual(reset.request, {
+    view_id: "chart",
+    view_revision: "1",
+    reset: ["threshold", "cutoff"],
+  });
+  reset.ack(4, {});
+  await until(() => f.shown().cutoff === 1 && f.shown().threshold === 0.5, "defaults not shown");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(f.requests.length, 2, "the dropped edit was sent after the reset");
+});
+
+test("a write names the revision its mount shows, and a torn-down mount keeps the old one", async (t) => {
+  const f = await mountSharedState(t);
+  const state = {
+    state: { threshold: 0.5, cutoff: 1 },
+    persistence: {
+      threshold: { scope: "shared", type: "number" },
+      cutoff: { scope: "shared", type: "number" },
+    },
+  };
+  // A title change keeps the mount, so its writes move to the new revision.
+  f.view$.next({ status: "ready", view: f.write({ ...state, title: "Renamed" }) });
+  f.edit({ threshold: 0.8 });
+  const save = await f.sent(1);
+  assert.equal(f.calls.mounts.length, 1);
+  assert.equal(save.request.view_revision, "2");
+  save.ack(3, { threshold: 0.8 });
+  await f.settle();
+
+  // reset_state remounts the view. The old mount's last edit goes out marked
+  // with the revision it was made on, which the host refuses.
+  f.edit({ threshold: 0.9 });
+  f.view$.next({ status: "ready", view: f.write({ ...state, reset_state: true }) });
+  const flushed = await f.sent(2);
+  assert.deepEqual(flushed.request.patch, { threshold: 0.9 });
+  assert.equal(flushed.request.view_revision, "2");
+  assert.equal(f.view$.value.view.revision, "3");
 });

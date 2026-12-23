@@ -153,6 +153,8 @@ export function mountModuleOutput(
     onState = () => {},
     onUnhandledData = () => {},
     onTooltip,
+    onStateSave,
+    persistedKeys,
     libraryOrigin,
   } = options ?? ({} as Partial<OutputOptions>);
   if (!frameUrl) throw Error("An output frame URL is required.");
@@ -202,6 +204,7 @@ export function mountModuleOutput(
   const subscriptions = new Subscription();
   const lifetime = new AbortController();
   let state: OutputState = "connecting";
+  let queuedStatePatch: Record<string, unknown> | null = null;
   // One read budget for the view, shared by all of its files, including
   // those a data change exposes. Created at mount.
   let budget: ReadBudget;
@@ -379,6 +382,7 @@ export function mountModuleOutput(
               context,
               files: described,
               ...(onTooltip && { hostTooltips: true }),
+              ...(persistedKeys?.length && { persistedKeys: [...persistedKeys] }),
             },
             [...new Set(transfers)],
           );
@@ -390,11 +394,19 @@ export function mountModuleOutput(
         (data.event === "loaded" || data.event === "initialized" || data.event === "rendered")
       ) {
         step(data.event);
+        if (state === "ready" && queuedStatePatch) {
+          const patch = queuedStatePatch;
+          queuedStatePatch = null;
+          channel.port1.postMessage({ type: "state", patch });
+        }
       } else if (data.type === "error") {
         step(
           "fail",
           typeof data.message === "string" ? data.message.slice(0, 500) : "Output failed.",
         );
+      } else if (data.type === "save-state") {
+        if (state !== "ready" || !onStateSave || !record(data.patch)) return;
+        onStateSave(data.patch);
       } else if (data.type === "unhandled-data") {
         // No listener in the view would show this change. Only an answer to
         // a data message the host sent counts, once per message, so view
@@ -459,6 +471,14 @@ export function mountModuleOutput(
         throw Error(`Unknown data name: ${String(name).slice(0, 80)}`);
       checkDataInput(value);
       deliver([name, value]);
+    },
+    setState(patch) {
+      if (lifetime.signal.aborted || !record(patch)) return;
+      if (state !== "ready") {
+        queuedStatePatch = { ...queuedStatePatch, ...patch };
+        return;
+      }
+      channel.port1.postMessage({ type: "state", patch });
     },
     // `rasterizer` is the source text of an ES module the frame imports to
     // draw a view that registered no snapshot handler (snapshot.ts). Text

@@ -87,6 +87,46 @@ export function useModelState<T = unknown>(
   return [value, setValue];
 }
 
+/**
+ * Subscribe to a view-local model key (e.g. hover, tooltip, temporary UI) and
+ * return `[value, setValue]`. Never calls `save_changes()` and never marks the
+ * key changed, so a later save of another key doesn't carry it either.
+ */
+export function useLocalState<T = unknown>(
+  key: string,
+): [T, (value: T | ((previous: T) => T)) => void] {
+  const model = useModel();
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      model.on(`change:${key}`, onChange);
+      return () => model.off(`change:${key}`, onChange);
+    },
+    [model, key],
+  );
+  const value = useSyncExternalStore(subscribe, () => model.get(key) as T);
+  const setValue = useCallback(
+    (next: T | ((previous: T) => T)) => {
+      const resolved =
+        typeof next === "function" ? (next as (previous: T) => T)(model.get(key) as T) : next;
+      if (model.setLocal) model.setLocal(key, resolved);
+      else model.set(key, resolved);
+    },
+    [model, key],
+  );
+  return [value, setValue];
+}
+
+/**
+ * Subscribe to a cross-view linked channel alias declared in `persistence`
+ * (`{ scope: "channel", name: "..." }`). Uses the view's declared alias so
+ * components stay decoupled from channel wiring and permissions.
+ */
+export function useChannel<T = unknown>(
+  alias: string,
+): [T, (value: T | ((previous: T) => T)) => void] {
+  return useModelState<T>(alias);
+}
+
 function isFile(value: unknown): value is FileObject {
   return (
     typeof value === "object" &&

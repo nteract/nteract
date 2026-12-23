@@ -367,15 +367,16 @@ test("revision handles take each module's letter and name its document", () => {
   );
 });
 
-test("the Page family is four modules with distinct kinds and handle letters", () => {
-  assert.deepEqual([...PAGE_FAMILY.keys()], ["page", "comments", "sources", "view"]);
+test("the Page family is five modules with distinct kinds and handle letters", () => {
+  assert.deepEqual([...PAGE_FAMILY.keys()], ["page", "comments", "sources", "view", "state"]);
   assert.equal(PAGE_FAMILY.get("page"), PAGE_MODULE);
   assert.equal(PAGE_FAMILY.get("comments"), COMMENTS_MODULE);
   assert.equal(PAGE_FAMILY.get("sources"), SOURCES_MODULE);
   assert.equal(PAGE_FAMILY.get("view"), VIEW_MODULE);
+  assert.equal(PAGE_FAMILY.get("state")?.type, "pages.state");
   assert.deepEqual(
     PAGE_FAMILY_MODULES.map((module) => module.type),
-    [...MEMBER_TYPES, "pages.sources", "pages.view"],
+    [...MEMBER_TYPES, "pages.sources", "pages.view", "pages.state"],
     "one module for each member type of a Page, and one for each type a Page may hold",
   );
   // Journal entries name one view's document by its key.

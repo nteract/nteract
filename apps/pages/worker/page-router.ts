@@ -201,6 +201,7 @@ export interface PageRouterHost {
   readonly commentsHandle?: HostHandle;
   readonly commentsUuid?: string;
   readonly sourcesUuid?: string;
+  readonly stateUuid?: string;
   readonly plain?: PlainSync;
   readonly policy?: DocumentPolicy;
   readonly serverSenderId?: typeof HOST_SENDER_ID;
@@ -284,6 +285,12 @@ export interface PageRouterHost {
   enqueue(request: Request, prepared?: PreparedAccess): Promise<Response>;
   observeMemberName(identity: PageIdentity): Promise<void>;
   sourcesView(): ReturnType<HostHandle["doc"]> | undefined;
+  stateDoc(): import("../model/view-state-doc.ts").ViewStateDoc | undefined;
+  mutateViewState(
+    identity: PageIdentity,
+    request: import("../model/view-state-doc.ts").StatePatchRequest,
+  ): Promise<unknown>;
+  writeViewState(request: Request, identity: PageIdentity, body: PageToolCall): Promise<unknown>;
   viewDocumentIds(): Record<string, string>;
   profiles(): Record<string, unknown>;
   actorSnapshot(): Record<string, unknown>;
@@ -912,6 +919,15 @@ export async function run(
         throw new HttpError(403, "Cannot save figure preview");
       return await saveViewSnapshot(host, request, args, prepared?.snapshotImage);
     }
+    if (url.pathname === "/internal/view-state" && request.method === "POST") {
+      const args = prepared?.args ?? (await pageArguments(request));
+      return json(
+        await host.mutateViewState(
+          identity,
+          args as import("../model/view-state-doc.ts").StatePatchRequest,
+        ),
+      );
+    }
     if (url.pathname === "/internal/card-image/authorize") {
       // A writer's grid card image (card-images.ts): this host's policy
       // and its loaded document decide, never D1.
@@ -1076,6 +1092,9 @@ export async function run(
             ? derivedDocumentId(loadedPageValue(host.sourcesUuid, "sources UUID"))
             : undefined,
           viewIds,
+          host.stateDoc()
+            ? derivedDocumentId(loadedPageValue(host.stateUuid, "state UUID"))
+            : undefined,
         ),
         view_snapshots: pictures,
         recordStorage: "automerge",
@@ -1216,6 +1235,7 @@ export async function run(
           getPresence: (doc) => host.activityState().read(doc, { excludeAgent: identity }),
           commentsDoc: host.commentsView(),
           sourcesDoc: host.sourcesView(),
+          stateDoc: host.stateDoc(),
           datasetSummary: (assetId) => host.datasetSummary(assetId),
           sourceText: (assetId, maxBytes) => host.sourceText(assetId, maxBytes),
           views: host.viewReads(),
@@ -1373,6 +1393,15 @@ export async function run(
             "invalid_arguments",
           );
         return json(await host.writeView(request, identity, body));
+      }
+      if (ops.some((op) => op?.op === "set_view_state")) {
+        if (ops.length !== 1)
+          throw new HttpError(
+            400,
+            "A batch with set_view_state holds only that one operation. Send the other operations in a second edit_page request.",
+            "invalid_arguments",
+          );
+        return json(await host.writeViewState(request, identity, body));
       }
       // A batch with a set_source writes the sources document and nothing
       // else.

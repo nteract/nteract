@@ -1,5 +1,6 @@
 import { isExecutableView } from "../shared/output-view.ts";
 import { MODULE_FIELDS } from "../shared/module-view.ts";
+import { computeStateSince } from "../shared/view-state.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import * as A from "@automerge/automerge/slim";
 import { boundedWriter } from "./author.ts";
@@ -46,6 +47,7 @@ export type ViewDocument = {
   spec: string;
   catalog_revision?: string;
   data: Record<string, PagesSourceBinding>;
+  state_since?: Record<string, number>;
   revision?: string;
   producer?: { kind: string; at: string; by: StoredAuthor };
 };
@@ -56,6 +58,7 @@ export type ValidatedViewOperation = {
   media_type: string;
   spec: Record<string, unknown>;
   data?: Record<string, PagesSourceBinding>;
+  reset_state?: boolean;
   view_revision: string | null;
 };
 export type ViewSummary = {
@@ -73,6 +76,7 @@ export type ViewEditReceipt = {
   view_id: string;
   view_revision: string;
   catalog_revision?: string;
+  removed_state_keys?: string[];
 };
 
 /** A view is one configured renderer in its own Automerge document, the `pages.view`
@@ -108,7 +112,16 @@ export type ViewEditReceipt = {
  * (a write stored the document and stopped before its change applied).
  */
 
-const FIELDS = ["op", "view_id", "title", "media_type", "spec", "data", "view_revision"];
+const FIELDS = [
+  "op",
+  "view_id",
+  "title",
+  "media_type",
+  "spec",
+  "data",
+  "reset_state",
+  "view_revision",
+];
 
 /**
  * Hex of 16 bytes: the genesis actor for a view document.
@@ -268,6 +281,8 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
     if (CONTROL.test(op.title))
       fail("invalid_view", "title can't hold control characters such as a newline or NUL");
   }
+  if (op.reset_state !== undefined && typeof op.reset_state !== "boolean")
+    fail("invalid_view", "reset_state must be a boolean");
   if (typeof op.media_type !== "string" || !VIEW_MEDIA_TYPES.includes(op.media_type))
     fail("invalid_view", "Unknown media_type. Send module or spec without a media_type.");
   if (
@@ -476,6 +491,17 @@ export function setView(
           bindingOf(b) as PagesSourceBinding,
         ]),
       );
+  const { state_since, removedKeys } = isExecutableView(op.media_type)
+    ? computeStateSince(
+        previous?.spec,
+        op.spec,
+        Number(revision),
+        previous?.state_since,
+        op.reset_state === true,
+      )
+    : { state_since: {}, removedKeys: [] };
+  if (Object.keys(state_since).length > 0) doc.state_since = state_since;
+  else if (doc.state_since !== undefined) delete doc.state_since;
   doc.revision = revision;
   doc.producer = { kind: "edit_page", at, by: boundedWriter(by) };
   return {
@@ -483,5 +509,6 @@ export function setView(
     view_id: op.view_id,
     view_revision: revision,
     ...(doc.catalog_revision && { catalog_revision: doc.catalog_revision }),
+    ...(removedKeys.length ? { removed_state_keys: removedKeys } : {}),
   };
 }

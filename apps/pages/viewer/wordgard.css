@@ -588,6 +588,40 @@
   position: static;
   margin-inline-start: auto;
 }
+.pages-chart-header .pages-view-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+}
+.pages-chart-header .pages-view-reset[hidden] {
+  display: none;
+}
+.pages-chart-header .pages-view-reset svg {
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+}
+.pages-chart-header .pages-view-reset:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.pages-chart-header .pages-view-reset:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
 .pages-anywidget-view {
   margin: 0;
 }
@@ -2288,7 +2322,8 @@ span.unknown-node {
 /* A render is for reading: no Maximize or Copy on diagrams, charts, views
    or equations. Maximize would put `?view=` in the address, which on this
    route draws one view alone. */
-.render-page .wordgard-diagram-actions {
+.render-page .wordgard-diagram-actions,
+.render-page .pages-view-reset {
   display: none;
 }
 /* The render page (render-page.ts): its footnotes, listed below the Page's

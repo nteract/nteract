@@ -27,6 +27,18 @@ import {
   skipWhile,
 } from "rxjs";
 import { checkViewSpec } from "../shared/view-spec.ts";
+import {
+  effectiveViewModelState,
+  viewStateMetaFromRecord,
+  type StatePatchRequest,
+  type ViewStateDocShape,
+} from "../shared/view-state.ts";
+import {
+  createViewStateBridge,
+  writablePersistedKeys,
+  type BridgeWrite,
+  type SavePatchOutcome,
+} from "./view-state-bridge.ts";
 import { createWideToggle } from "./wide-blocks.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import {
@@ -135,6 +147,11 @@ export type AnywidgetMountOptions = {
   view$: Observable<ViewProjection>;
   sources: PageSourceStore;
   sourcesAnswer$?: Observable<SourcesAnswerState>;
+  stateDoc$?: Observable<ViewStateDocShape | undefined> | null;
+  demandState?: (() => () => void) | null;
+  saveViewState?:
+    | ((request: StatePatchRequest, options?: { keepalive?: boolean }) => Promise<SavePatchOutcome>)
+    | null;
   frameUrl?: string;
   mountOutput?: typeof mountModuleOutput;
   frameRuntime?: string | (() => string | Promise<string>);
@@ -226,7 +243,13 @@ export function anywidgetPlan(
     (role === "file" ? data : code)[name] = asset(version);
     if (as) forms[name] = as;
   }
-  const key = JSON.stringify([view.media_type, view.spec, view.catalog_revision ?? null, code]);
+  const key = JSON.stringify([
+    view.media_type,
+    view.spec,
+    view.state_since ?? null,
+    view.catalog_revision ?? null,
+    code,
+  ]);
   return {
     view,
     definition,
@@ -287,6 +310,9 @@ export function mount(
     view$,
     sources,
     sourcesAnswer$ = of("known"),
+    stateDoc$ = null,
+    demandState = null,
+    saveViewState = null,
     frameUrl = metaContent(container.ownerDocument, "pages-output-frame-url") ?? OUTPUT_FRAME_URL,
     mountOutput = mountModuleOutput,
     // Resolves with the frame runtime's text, which the output host's
@@ -343,6 +369,30 @@ export function mount(
     title.textContent = name;
     root.setAttribute("aria-label", name);
   }
+  const resetStateButton = doc.createElement("button");
+  resetStateButton.type = "button";
+  resetStateButton.className = "pages-view-reset";
+  resetStateButton.setAttribute("data-editor-chrome", "");
+  resetStateButton.title = "Reset shared view state to defaults";
+  resetStateButton.setAttribute("aria-label", "Reset shared view state to defaults");
+  const resetIcon = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  resetIcon.setAttribute("viewBox", "0 0 24 24");
+  resetIcon.setAttribute("fill", "none");
+  resetIcon.setAttribute("stroke", "currentColor");
+  resetIcon.setAttribute("stroke-width", "2");
+  resetIcon.setAttribute("stroke-linecap", "round");
+  resetIcon.setAttribute("stroke-linejoin", "round");
+  resetIcon.setAttribute("aria-hidden", "true");
+  const resetPath1 = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  resetPath1.setAttribute("d", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8");
+  const resetPath2 = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  resetPath2.setAttribute("d", "M3 3v5h5");
+  resetIcon.append(resetPath1, resetPath2);
+  const resetLabel = doc.createElement("span");
+  resetLabel.textContent = "Reset";
+  resetStateButton.append(resetIcon, resetLabel);
+  resetStateButton.hidden = true;
+  if (!card) header.append(resetStateButton);
   const actions = header.appendChild(doc.createElement("div"));
   actions.className = "wordgard-diagram-actions";
   actions.setAttribute("role", "group");
@@ -817,12 +867,50 @@ export function mount(
                           }
                           controller.signal.throwIfAborted();
                           recovery?.unsubscribe();
+                          let stateSub: import("rxjs").Subscription | null = null;
+                          let releaseStateDemand: (() => void) | null = null;
+                          let stateBridge: ReturnType<typeof createViewStateBridge> | null = null;
+                          let onPageHide: (() => void) | null = null;
+                          // Register teardown before acquiring state demand, bridge, or listeners
+                          // so early returns (card) or mount throws cannot leak resources.
+                          controller.signal.addEventListener(
+                            "abort",
+                            () => {
+                              stateSub?.unsubscribe();
+                              stateBridge?.flush();
+                              stateBridge?.close();
+                              if (onPageHide)
+                                doc.defaultView?.removeEventListener("pagehide", onPageHide);
+                              releaseStateDemand?.();
+                              resetStateButton.hidden = true;
+                              resetStateButton.onclick = null;
+                            },
+                            { once: true },
+                          );
+                          const viewMeta = viewStateMetaFromRecord(plan.view);
+                          const hasPersistence = Object.keys(viewMeta.persistence).length > 0;
+                          const persistedKeys =
+                            hasPersistence && !card
+                              ? writablePersistedKeys(viewMeta.persistence)
+                              : [];
+                          let latestStateDoc: ViewStateDocShape | undefined;
+                          if (hasPersistence && stateDoc$) {
+                            releaseStateDemand = demandState?.() ?? null;
+                            const initialSub = stateDoc$.pipe(take(1)).subscribe((d) => {
+                              latestStateDoc = d;
+                            });
+                            initialSub.unsubscribe();
+                          }
+                          const initialEffective = hasPersistence
+                            ? effectiveViewModelState(latestStateDoc, viewMeta)
+                            : null;
                           const payload: ModuleOutput = {
                             kind: "module",
                             // The newest title: it may have changed while
                             // inputs loaded.
                             title: latest$.value.view.title,
                             ...plan.definition,
+                            ...(initialEffective ? { state: initialEffective.values } : {}),
                             assets: assets as ModuleOutput["assets"],
                             libraryPreloads: modulePreloads(assets.entry.bytes, outcome, {
                               imports,
@@ -834,6 +922,141 @@ export function mount(
                                 libraryIntegrity: readyIntegrity,
                               }),
                           };
+                          const skippedRemote = new Set<string>();
+                          const pushPersisted = (
+                            persisted: Record<string, unknown>,
+                            onlySkipped = false,
+                          ) => {
+                            const patch: Record<string, unknown> = {};
+                            let count = 0;
+                            for (const [k, v] of Object.entries(persisted)) {
+                              if (onlySkipped && !skippedRemote.has(k)) continue;
+                              if (stateBridge?.hasLocalKey(k)) {
+                                if (!onlySkipped) skippedRemote.add(k);
+                                continue;
+                              }
+                              skippedRemote.delete(k);
+                              patch[k] = v;
+                              count++;
+                            }
+                            if (count > 0) outputHandle?.setState(patch);
+                          };
+                          const pushRemoteState = (nextDoc: ViewStateDocShape | undefined) => {
+                            const next = effectiveViewModelState(nextDoc, viewMeta);
+                            currentDirtyKeys = next.dirtyKeys;
+                            updateResetButton();
+                            pushPersisted(next.persisted, false);
+                          };
+                          const persistedFromLiveState = (
+                            live: import("../shared/view-state.ts").LiveViewState,
+                          ): Record<string, unknown> => {
+                            const persisted: Record<string, unknown> = {};
+                            for (const [key, rule] of Object.entries(viewMeta.persistence)) {
+                              const override =
+                                rule.scope === "channel"
+                                  ? Object.hasOwn(live.channels, rule.name)
+                                    ? live.channels[rule.name]
+                                    : undefined
+                                  : Object.hasOwn(live.shared, key)
+                                    ? live.shared[key]
+                                    : undefined;
+                              persisted[key] =
+                                override !== undefined ? override : viewMeta.state[key];
+                            }
+                            return persisted;
+                          };
+                          const saveWrite = async (
+                            { patch = {}, reset = [] }: BridgeWrite,
+                            opts?: { keepalive?: boolean },
+                          ): Promise<SavePatchOutcome> => {
+                            if (!saveViewState) return { status: "refused" };
+                            const writes: { key: string; value?: unknown; reset: boolean }[] = [
+                              ...reset.map((key) => ({ key, reset: true })),
+                              ...Object.entries(patch).map(([key, value]) => ({
+                                key,
+                                value,
+                                reset: false,
+                              })),
+                            ];
+                            let last: SavePatchOutcome = { status: "ok" };
+                            for (let i = 0; i < writes.length; i += 16) {
+                              const chunk = writes.slice(i, i + 16);
+                              const sets = chunk.filter((write) => !write.reset);
+                              const resets = chunk.filter((write) => write.reset);
+                              // `latest$` holds the newest revision with this mount's code
+                              // and generations: a title change keeps the mount and its
+                              // right to write, a remount leaves it behind.
+                              last = await saveViewState(
+                                {
+                                  view_id: plan.view.view_id,
+                                  view_revision: latest$.value.view.revision,
+                                  ...(sets.length && {
+                                    patch: Object.fromEntries(
+                                      sets.map(({ key, value }) => [key, value]),
+                                    ),
+                                  }),
+                                  ...(resets.length && { reset: resets.map(({ key }) => key) }),
+                                },
+                                opts,
+                              );
+                              if (last.status !== "ok") return last;
+                            }
+                            return last;
+                          };
+                          if (persistedKeys.length > 0 && saveViewState && !card) {
+                            stateBridge = createViewStateBridge({
+                              persistence: viewMeta.persistence,
+                              canWrite: true,
+                              send: saveWrite,
+                              onSettled: (reason, liveState, ackSeq) => {
+                                if (reason === "ack") {
+                                  // The answer and the synced document arrive in either
+                                  // order. Skipped keys take the newer of the two.
+                                  const latestStateSeq = latestStateDoc?.seq ?? 0;
+                                  const ackIsNewest =
+                                    liveState && ackSeq !== undefined && ackSeq >= latestStateSeq;
+                                  pushPersisted(
+                                    ackIsNewest
+                                      ? persistedFromLiveState(liveState)
+                                      : effectiveViewModelState(latestStateDoc, viewMeta).persisted,
+                                    true,
+                                  );
+                                  return;
+                                }
+                                pushRemoteState(latestStateDoc);
+                              },
+                            });
+                            onPageHide = () => stateBridge?.flush({ unloading: true });
+                            doc.defaultView?.addEventListener("pagehide", onPageHide);
+                          }
+                          let currentDirtyKeys = initialEffective?.dirtyKeys ?? [];
+                          const updateResetButton = () => {
+                            resetStateButton.hidden =
+                              card || !saveViewState || currentDirtyKeys.length === 0;
+                          };
+                          updateResetButton();
+                          resetStateButton.onclick =
+                            saveViewState && !card
+                              ? () => {
+                                  // An edit still on its way isn't in the synced document,
+                                  // so its key isn't dirty there yet.
+                                  const keys = persistedKeys.filter(
+                                    (key) =>
+                                      currentDirtyKeys.includes(key) ||
+                                      stateBridge?.hasLocalKey(key),
+                                  );
+                                  if (keys.length === 0) return;
+                                  if (!stateBridge) {
+                                    void saveWrite({ reset: keys });
+                                    return;
+                                  }
+                                  // The frame still shows the edits this drops. The reset's
+                                  // answer puts the defaults back, even for a key the host
+                                  // never stored and so won't sync a change for.
+                                  for (const key of keys) skippedRemote.add(key);
+                                  stateBridge.reset(keys);
+                                }
+                              : null;
                           // A card's frame mounts in the caller's own
                           // document, not the card's: the card shell is a
                           // same-origin child iframe, and the bootstrap
@@ -860,6 +1083,10 @@ export function mount(
                             libraryOrigin,
                             runtime: frameRuntime,
                             hostContext: readHostContext(root, resolvedTheme()),
+                            ...(stateBridge && {
+                              persistedKeys,
+                              onStateSave: (patch) => stateBridge?.propose(patch),
+                            }),
                             ...(hostTooltip && {
                               onTooltip(tooltip) {
                                 if (controller.signal.aborted || done) return;
@@ -898,6 +1125,12 @@ export function mount(
                             plan: AnywidgetPlan;
                             names: readonly string[];
                           } = { plan, names: [] };
+                          if (hasPersistence && stateDoc$) {
+                            stateSub = stateDoc$.subscribe((nextDoc) => {
+                              latestStateDoc = nextDoc;
+                              pushRemoteState(nextDoc);
+                            });
+                          }
                           changes = latest$
                             .pipe(
                               scan(

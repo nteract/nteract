@@ -29,6 +29,7 @@ export type LifecycleEvent = "fail" | "dispose" | "initialized" | "load" | "load
 export interface LocalModel {
   get(key: string): unknown;
   set(key: string, value: unknown): void;
+  setLocal?(key: string, value: unknown): void;
   on(event: string, fn: Listener): void;
   off(event?: string | null, fn?: Listener | null): void;
   listening(key: string): boolean;
@@ -39,6 +40,7 @@ export interface LocalModel {
 export interface ScopedModel {
   get(key: string): unknown;
   set(key: string, value: unknown): void;
+  setLocal?(key: string, value: unknown): void;
   on(event: string, callback: Listener): void;
   off(event?: string | null, callback?: Listener | null): void;
   save_changes(): void;
@@ -72,7 +74,7 @@ export interface WidgetRecord {
   state: WidgetState;
   lifetime: AbortController;
   definition: ModelDefinition;
-  model: LocalModel;
+  model: LocalModel & { applyRemote(patch: Record<string, unknown>): void };
   task?: Promise<WidgetRecord>;
   widget?: SessionAnywidget;
   exports?: object;
@@ -81,27 +83,58 @@ export interface WidgetRecord {
 // A model's values and listeners. `change:<key>` fires as each key is set.
 // `change` fires once for all the keys set before the next microtask, so a
 // listener on it reads a settled model.
-export function localModel(initial: Record<string, unknown>): LocalModel {
+export function localModel(
+  initial: Record<string, unknown>,
+  onSave?: (patch: Record<string, unknown>) => void,
+): LocalModel & { applyRemote(patch: Record<string, unknown>): void } {
   const values = new Map<string, unknown>(Object.entries(initial));
   const listeners = new Map<string, Set<Listener>>();
+  const dirty = new Set<string>();
   let changing = false;
   let warned = false;
   const emit = (event: string) => {
     for (const fn of Array.from(listeners.get(event) ?? [])) fn();
+  };
+  const scheduleChange = () => {
+    if (changing) return;
+    changing = true;
+    queueMicrotask(() => {
+      changing = false;
+      emit("change");
+    });
   };
   return {
     get: (key: string) => values.get(key),
     set(key: string, value: unknown) {
       if (Object.is(values.get(key), value) && values.has(key)) return;
       values.set(key, value);
-      if (!changing) {
-        changing = true;
-        queueMicrotask(() => {
-          changing = false;
-          emit("change");
-        });
-      }
+      dirty.add(key);
+      scheduleChange();
       emit(`change:${key}`);
+    },
+    // A value that stays in this frame: the key's listeners fire, and no
+    // later save_changes() carries it, even if set() had marked it.
+    setLocal(key: string, value: unknown) {
+      dirty.delete(key);
+      if (Object.is(values.get(key), value) && values.has(key)) return;
+      values.set(key, value);
+      scheduleChange();
+      emit(`change:${key}`);
+    },
+    applyRemote(patch: Record<string, unknown>) {
+      for (const [key, next] of Object.entries(patch)) {
+        const current = values.get(key);
+        if (Object.is(current, next) && values.has(key)) continue;
+        try {
+          if (values.has(key) && JSON.stringify(current) === JSON.stringify(next)) continue;
+        } catch {
+          // Non-JSON local values always update.
+        }
+        values.set(key, next);
+        dirty.delete(key);
+        scheduleChange();
+        emit(`change:${key}`);
+      }
     },
     on(event: string, fn: Listener) {
       if (!listeners.has(event)) listeners.set(event, new Set());
@@ -116,7 +149,13 @@ export function localModel(initial: Record<string, unknown>): LocalModel {
     // Whether a listener that a change to `key` fires is registered now.
     listening: (key: string) =>
       [`change:${key}`, "change"].some((event) => (listeners.get(event)?.size ?? 0) > 0),
-    save_changes() {}, // Viewer-local state; no persistent or remote destination.
+    save_changes() {
+      if (!onSave || dirty.size === 0) return;
+      const patch: Record<string, unknown> = {};
+      for (const key of dirty) patch[key] = values.get(key);
+      dirty.clear();
+      onSave(patch);
+    },
     send() {
       if (warned) return;
       warned = true;
@@ -132,6 +171,7 @@ export function scopedModel(model: LocalModel, signal: AbortSignal): ScopedModel
   const scoped: ScopedModel = {
     get: model.get,
     set: model.set,
+    ...(model.setLocal && { setLocal: model.setLocal }),
     save_changes: model.save_changes,
     send: model.send,
     on(event: string, callback: Listener) {
@@ -261,6 +301,7 @@ export interface WidgetSession {
   render(el: HTMLElement): Promise<void>;
   dataDecision(name: string): DataDecision;
   setData(name: string, value: unknown): boolean;
+  applyRemoteState(patch: Record<string, unknown>): void;
 }
 
 // A registry belongs to one iframe mount and its code. Every model has one
@@ -277,6 +318,7 @@ export function createWidgetSession(
     timeoutMs = 10000,
     scheduler,
     diagnostic = (error) => console.error("View lifecycle failed", error),
+    onStateSave,
   }: {
     document: Document;
     signal: AbortSignal;
@@ -287,6 +329,7 @@ export function createWidgetSession(
     timeoutMs?: number;
     scheduler?: SchedulerLike;
     diagnostic?: Diagnostic;
+    onStateSave?: (patch: Record<string, unknown>) => void;
   },
 ): WidgetSession {
   const data = new Map(
@@ -305,7 +348,10 @@ export function createWidgetSession(
         state: "idle",
         lifetime,
         definition,
-        model: localModel(Object.fromEntries(initial)),
+        model: localModel(
+          Object.fromEntries(initial),
+          id === ROOT_MODEL_ID ? onStateSave : undefined,
+        ),
         task: undefined,
         widget: undefined,
         exports: undefined,
@@ -582,6 +628,9 @@ export function createWidgetSession(
       if (!found) return false;
       found.record.model.set(found.key, value);
       return true;
+    },
+    applyRemoteState(patch: Record<string, unknown>) {
+      root.model.applyRemote(patch);
     },
   };
 }

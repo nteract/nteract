@@ -214,6 +214,13 @@ export interface OutputOptions {
    * provided, the frame runtime exposes `host.setTooltip` to views.
    */
   onTooltip?: (tooltip: OutputTooltip | null) => void;
+  /**
+   * Called when the root model calls `save_changes()` after mutating one or
+   * more declared `persistedKeys`. Only keys in `persistedKeys` are forwarded.
+   */
+  onStateSave?: (patch: Record<string, unknown>) => void;
+  /** Model keys the iframe is allowed to forward on `save_changes()`. */
+  persistedKeys?: readonly string[];
 }
 
 export interface OutputTooltipRow {
@@ -251,6 +258,11 @@ export interface OutputHandle {
    */
   setData(name: string, value: DataInput): void;
   /**
+   * Apply remote shared/channel state updates to the root model without
+   * triggering remounts on unlistened keys or echoing back through `onStateSave`.
+   */
+  setState(patch: Record<string, unknown>): void;
+  /**
    * Request a bounded PNG raster snapshot from a ready output view. A view's
    * own `host.onSnapshot` handler draws it. Without one, `rasterizer`, the
    * source text of an ES module whose default export is
@@ -273,11 +285,15 @@ export interface OutputHostContext {
   styles?: { variables?: Readonly<Record<string, string>> };
 }
 
-/** The AFM model API. Changes stay in the frame: save_changes publishes
- * nothing, and send warns once and delivers nothing. */
+/** The AFM model API. save_changes forwards the root model's changed
+ * `persistedKeys` to `onStateSave` when the embedder provides it, and is
+ * otherwise local. send warns once and delivers nothing. */
 export interface AnyModel<T extends Record<string, unknown> = Record<string, unknown>> {
   get<K extends keyof T>(key: K): T[K];
   set<K extends keyof T>(key: K, value: T[K]): void;
+  /** Set a key without marking it changed: listeners fire, and no later
+   * save_changes carries the value. Absent on other AFM hosts. */
+  setLocal?<K extends keyof T>(key: K, value: T[K]): void;
   on(event: `change:${string}`, callback: () => void): void;
   /** Fires once after any number of keys change together. */
   on(event: "change", callback: () => void): void;
