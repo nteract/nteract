@@ -147,7 +147,7 @@ try {
     )
     .toEqual([true, false]);
   const backfillUploads = uploads(owner);
-  await owner.goto(`${origin}/`);
+  await owner.goto(`${origin}/pages`);
   await expect(card(owner, AGENT_TITLE)).toBeVisible({ timeout: 30000 });
   await expect
     .poll(async () => (await agentCard())?.image?.card_hash ?? null, {
@@ -155,7 +155,7 @@ try {
       intervals: [1000],
     })
     .toMatch(/^[0-9a-f]{64}$/);
-  assert.equal(new URL(owner.url()).pathname, "/", "the owner never opened the Page");
+  assert.equal(new URL(owner.url()).pathname, "/pages", "the owner never opened the Page");
   const themesFor = (id) =>
     backfillUploads
       .filter((url) => new URL(url, origin).pathname === `/api/pages/${id}/card-image`)

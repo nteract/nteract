@@ -50,10 +50,13 @@ try {
     });
   const project = await mutate("create_project", { title: "Return fixture" });
   await reader.goto(origin + "/projects");
-  await expect(reader.getByRole("link", { name: "Return fixture", exact: true })).toBeVisible();
+  // A Project on /projects is a cover: one link whose name starts with the title.
+  const cover = (tab, title) =>
+    tab.getByRole("list", { name: "Projects" }).getByRole("link", { name: title });
+  await expect(cover(reader, "Return fixture")).toBeVisible();
   await away();
   await mutate("create_project", { title: "Created while away" });
-  const newProject = reader.getByRole("link", { name: "Created while away", exact: true });
+  const newProject = cover(reader, "Created while away");
   await expect(newProject).toHaveCount(0);
   await resume();
   await expect(newProject).toBeVisible();
@@ -116,7 +119,7 @@ try {
     role: "viewer",
   });
   await member.goto(origin + "/projects");
-  const shared = member.getByRole("link", { name: "Return fixture", exact: true });
+  const shared = cover(member, "Return fixture");
   await expect(shared).toBeVisible();
   await away(member);
   await mutate("manage_project_access", {

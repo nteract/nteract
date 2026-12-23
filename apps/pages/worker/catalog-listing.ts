@@ -165,6 +165,24 @@ async function currentScan(host: CatalogListingHost, listing: ListingProject) {
  * come back in the candidate source's order; a title sort orders by the
  * source's title snapshot, not the verified title shown.
  */
+// One count for each held scan: a write that could change it drops the scan.
+const looseCounts = new WeakMap<object, number>();
+
+/**
+ * How many of this account's active Pages are in no Project, at any depth
+ * under a top-level Page. A listing from this account's Catalog answers it
+ * as `loose_count`; a listing of a Project another account owns does not.
+ */
+export function looseCount(token: object, locations: Map<string, LocationEntry>): number {
+  const kept = looseCounts.get(token);
+  if (kept !== undefined) return kept;
+  let count = 0;
+  for (const [pageId, entry] of locations)
+    if (entry.state === "active" && projectOf(locations, pageId) === null) count += 1;
+  looseCounts.set(token, count);
+  return count;
+}
+
 export async function listPages(
   host: CatalogListingHost,
   request: Request,
@@ -269,11 +287,12 @@ export async function listPages(
     const entry = locations.get(pageId);
     if (!entry) return false;
     if (options.spaceId && projectOf(locations, pageId) !== options.spaceId) return false;
+    if (options.loose && projectOf(locations, pageId) !== null) return false;
     if (options.parentId === null && entry.parent_id !== null) return false;
     if (options.parentId && entry.parent_id !== options.parentId) return false;
     return true;
   };
-  const filtered = options.spaceId !== null || options.parentId !== undefined;
+  const filtered = options.spaceId !== null || options.loose || options.parentId !== undefined;
   // Children of a shared parent come from its owner's Catalog, so a
   // rejected one may be a Page the caller can't see at all. That listing
   // checks every child before it paginates or filters by tag; see
@@ -303,6 +322,7 @@ export async function listPages(
       limit: options.limit,
       next_cursor: null,
       quota,
+      ...(!options.inTrash && { loose_count: looseCount(scanned.token, locations) }),
       principal: identity.principal,
       account: accountIdentity(identity),
     });
@@ -405,7 +425,10 @@ export async function listPages(
               // Shared Pages are never in a Project here, and never under a
               // parent this account owns.
               shared:
-                options.access !== "owned" && !options.spaceId && options.parentId === undefined,
+                options.access !== "owned" &&
+                !options.spaceId &&
+                !options.loose &&
+                options.parentId === undefined,
             }),
         options,
         scope,
@@ -439,6 +462,7 @@ export async function listPages(
         )
       : null,
     quota,
+    ...(!options.inTrash && { loose_count: looseCount(scanned.token, locations) }),
     principal: identity.principal,
     account: accountIdentity(identity),
     ...(options.tags && { tag_filter: options.tags.canonical }),
@@ -696,7 +720,7 @@ export async function scanCandidates(
     // Pages in a Project belong to its owner in this build, and only owned
     // Pages hold sub-pages: a shared Page is listed under a parent only
     // when that parent's owner lists it as a child.
-    if (options.inTrash || options.spaceId) return null;
+    if (options.inTrash || options.spaceId || options.loose) return null;
     if (options.parentId !== undefined && !scope.sharedChildren?.has(row.page_id)) return null;
     const delegated = scope.memberRows?.rows.get(row.page_id);
     const result: VerifySharedResult & { overloaded?: boolean } =

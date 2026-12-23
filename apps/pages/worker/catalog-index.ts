@@ -189,6 +189,8 @@ export type ListOptions = {
   needle: string | null;
   cursor: string | null;
   spaceId: string | null;
+  /** Only Pages in no Project (`project_id: "none"`). Never with `spaceId`. */
+  loose: boolean;
   parentId: string | null | undefined;
   kind: ListKind | null;
   access: ListAccess | null;
@@ -1645,11 +1647,18 @@ export const LIST_MAX_LIMIT = 100;
  * owned Pages, so "shared" refuses in_trash and project_id rather than
  * answering an empty list that looks like a real one.
  *
+ * `project_id: "none"` (NO_PROJECT) lists the caller's Pages in no Project.
+ * Those are owned Pages, so it refuses what a Project ID refuses, and
+ * `parent_id` too.
+ *
  * Under `in_trash`, "activity" means the most recently trashed first, and
  * the options carry the internal "trashed" order for it: in Trash, being
  * trashed is a Page's latest activity, and an edit can't happen there. The
  * caller never names "trashed".
  */
+/** `project_id` for the Pages in no Project. */
+export const NO_PROJECT = "none";
+
 export function parseListArguments(args: Record<string, unknown> = {}): ListOptions {
   const fail = (message: string) => new HttpError(400, message, "invalid_list_arguments");
   if (!args || typeof args !== "object" || Array.isArray(args))
@@ -1675,6 +1684,7 @@ export function parseListArguments(args: Record<string, unknown> = {}): ListOpti
     needle: null,
     cursor: null,
     spaceId: null,
+    loose: false,
     // undefined: any parent; null: top level; otherwise that parent's children.
     parentId: undefined,
     kind: null,
@@ -1706,8 +1716,13 @@ export function parseListArguments(args: Record<string, unknown> = {}): ListOpti
     if (!isPublicListSort(args.sort)) throw fail("sort must be activity, created or title");
     options.sort = args.sort;
   }
-  if (args.space_id !== undefined && args.space_id !== null)
+  if (args.space_id === NO_PROJECT) options.loose = true;
+  else if (args.space_id !== undefined && args.space_id !== null)
     options.spaceId = requireSpaceIdArgument(args.space_id);
+  if (options.loose && args.parent_id !== undefined)
+    throw fail(
+      "project_id none lists every Page in no Project; it does not combine with parent_id",
+    );
   if (args.parent_id === null) {
     if (!options.spaceId)
       throw fail("parent_id null lists a Project's top level; pass project_id too");
@@ -1742,11 +1757,11 @@ export function parseListArguments(args: Record<string, unknown> = {}): ListOpti
       throw new HttpError(400, "Invalid cursor; restart from the first page", "invalid_cursor");
     options.cursor = args.cursor;
   }
-  if (options.inTrash && (options.spaceId || options.parentId !== undefined))
+  if (options.inTrash && (options.spaceId || options.loose || options.parentId !== undefined))
     throw fail("in_trash lists your whole Trash; it does not combine with project_id or parent_id");
   if (options.access === "shared" && options.inTrash)
     throw fail("Trash lists only Pages you own; in_trash does not combine with access shared");
-  if (options.access === "shared" && options.spaceId)
+  if (options.access === "shared" && (options.spaceId || options.loose))
     throw fail(
       "Projects hold only their owner's Pages; project_id does not combine with access shared",
     );
@@ -1789,7 +1804,8 @@ const SCOPE_SORTS = Object.freeze({
  */
 export function listScope(options: Partial<ListOptions>): string {
   return JSON.stringify([
-    options.spaceId ?? null,
+    // No Project ID spells NO_PROJECT.
+    options.loose ? NO_PROJECT : (options.spaceId ?? null),
     options.parentId ?? null,
     options.parentId === undefined,
     options.kind ?? null,

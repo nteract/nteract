@@ -135,7 +135,7 @@ async function cardsFor(page, ids, timeout = 30_000) {
 
 /** Open the library as a grid and check that a reload remembers the shortcut. */
 async function openGrid(page) {
-  await page.goto(`${origin}/?grid=1`);
+  await page.goto(`${origin}/pages?grid=1`);
   await expect(page.getByRole("button", { name: "Grid view" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -359,7 +359,7 @@ try {
     ["wide", owner],
     ["narrow", phone],
   ]) {
-    await page.goto(`${origin}/?grid=1`);
+    await page.goto(`${origin}/pages?grid=1`);
     for (const spec of created)
       await expect(card(page, spec.title).locator(".page-card-preview")).toBeVisible({
         timeout: 30000,
@@ -427,7 +427,7 @@ try {
     await owner.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
     await expect(owner.locator(".library-view")).toBeVisible({ timeout: 60000 });
     const landed = (await probe(owner)).titles;
-    await owner.goto(`${origin}/?grid=1`);
+    await owner.goto(`${origin}/pages?grid=1`);
     await expect(owner.getByRole("heading", { name: "Get started", exact: true })).toBeVisible({
       timeout: 30000,
     });
@@ -448,7 +448,7 @@ try {
     // Sign out through the app: every record goes.
     await owner.locator("summary[aria-label=Account]").click();
     await owner.getByRole("button", { name: "Sign out" }).click();
-    await owner.waitForURL(`${origin}/`, { timeout: 30000 });
+    await owner.waitForURL(`${origin}/pages`, { timeout: 30000 });
     await expect
       .poll(async () => Object.keys(await deviceRecords(owner)), { timeout: 10000 })
       .toEqual([]);

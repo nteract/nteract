@@ -730,7 +730,7 @@ try {
       if (new URL(response.url()).pathname.startsWith("/chunks/"))
         chunks.push(response.text().catch(() => ""));
     });
-    await grid.goto(`${origin}/?grid=1`);
+    await grid.goto(`${origin}/pages?grid=1`);
     const card = grid
       .locator(".index-card-link")
       .filter({ has: grid.locator(`.index-card-title[title="Views qualification"]`) });

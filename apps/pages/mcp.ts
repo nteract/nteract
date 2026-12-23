@@ -398,14 +398,14 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "list_pages",
-    "List Pages (or in_trash). Without project_id, unopened Project Pages may be omitted.",
+    "List Pages (or in_trash). No project_id: unopened Project Pages may be omitted.",
     {
       query: { ...string, description: "Title substring." },
       cursor: string,
       limit: integer,
       in_trash: boolean,
-      project_id: { ...project, description: "Project Pages (owners/members)." },
-      parent_id: { ...nullableString, description: "Parent ID (null=Project root)." },
+      project_id: { ...project, description: "Project Pages (owners/members) or 'none'." },
+      parent_id: { ...nullableString, description: "Parent (null=Project root)." },
       kind: choice("page", "notebook", "dashboard", "result"),
       access: { ...choice("owned", "shared"), description: "shared excludes in_trash/project_id." },
       sort: choice("activity", "created", "title"),

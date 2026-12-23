@@ -894,6 +894,12 @@ and expires after 24 hours. Pagination is best-effort: a Page whose title or sha
 changes mid-traversal can move across the cursor, and so can a Page whose content
 changes under the activity sort.
 
+`project_id: "none"` lists the caller's Pages in no Project, at any depth under
+a top-level Page. It refuses `in_trash`, `access: "shared"` and `parent_id`.
+A listing outside Trash that the caller's own Catalog answers carries
+`loose_count`, the number of those Pages, counted once for each held location
+scan. A listing of a Project another account owns carries none.
+
 `access` narrows a listing to owner rows (`"owned"`) or non-owner rows
 (`"shared"`); every row still passes the same check. An owned-only scan never
 asks a Page host about a shared row (the account's reconcile pass still advances
@@ -5146,20 +5152,61 @@ snapshot, expired or not, admits them. Anyone else gets the usual 403, so an
 outage shows a stranger nothing new. A host with no snapshot yet refuses
 everyone that way.
 
-The viewer lists them on two screens. `/projects` shows every Project
-`list_projects` returns, with its description. The Pages library, at `/` and
-`/pages` (one screen, two addresses), shows the Pages `list_pages` returns,
-including Pages in Projects; an owned Page's row links its Project, and a
-shared row never does. Its view lives in the address, defaults left out, so a
-reload, Back and a shared link reproduce it
+The viewer lists them on three screens. `/projects` shows every Project
+`list_projects` returns as the cover Home draws, last active first, with one
+line of its description. Its order is settled before the grid shows, from the
+Project records and one unfiltered `list_pages` request. Each cover then asks
+for its own Pages when it nears the viewport
+([project-covers.ts](viewer/project-covers.ts)): `list_pages` filtered to the
+Project, 50 rows, at most 4 requests at once. The answer fills the cover's
+previews, its age and its count, which is exact up to 50 Pages and "50+
+Pages" past that. An answer never moves a cover. The Pages library, at `/pages`,
+shows the Pages `list_pages` returns, including Pages in Projects; an owned
+Page's row links its Project, and a shared row never does. Home, at `/`, is a
+summary of the same listing's first page and the account's Projects
+([library-home.ts](viewer/library-home.ts) `homeSections`):
+
+- **Jump back in:** the 5 most recently active Pages, each with its card
+  preview, its Project (or Loose Pages) and its age.
+- **Projects:** up to 8, last active first, with a link to `/projects`. A cover
+  shows two of the Project's Page previews on a tint of its accent
+  (`groupAccent`). A Project's Page count and age come from the loaded rows:
+  the count is exact once the listing has no more rows, and a floor ("12+
+  Pages") before that or for a Project another person owns. `list_projects`
+  carries no member count, so Home says only "Shared with you".
+- **Loose Pages:** the account's Pages in no Project. The count is
+  `list_pages`' `loose_count`, so it is exact however many rows have loaded.
+  With Projects it is one card of the newest 4, below Projects at every
+  width, that links to `/pages?show=owned&project=none`. With no Projects it
+  is Home's main list: up to 12 rows of title and age, under a Projects
+  heading that holds only New Project.
+- **Also changed:** the next 7 rows, and a link to `/pages`. When Loose Pages
+  is the main list, it keeps only the rows that are not in that list.
+
+A section with nothing to show is left out. Until `list_projects` answers,
+Home shows neither Projects nor Loose Pages, since their shape depends on
+whether the account has a Project.
+
+Home has no Sort, display or grouping controls and no Project filter. A search,
+the Shared with you tab, or any `sort`, `project` or `group` in the address at
+`/` shows the list there instead, with an All Pages tab beside Home. An account
+with no Pages and no Projects sees the Get started screen. The list's code and
+styles, and Trash, load as one chunk ([LibraryList.tsx](viewer/LibraryList.tsx))
+that Home does not need. The library reads that chunk through one loader
+([list-chunk.ts](viewer/list-chunk.ts)), so the filter bar, the controls and
+the rows appear in the same commit. A library that opens on a list shows one
+skeleton until the chunk arrives.
+
+The library's view lives in the address, defaults left out, so a reload, Back
+and a shared link reproduce it
 ([routes.ts](shared/routes.ts) `normalizeLibraryView`):
 
 | Parameter | Values | Effect |
 | --- | --- | --- |
 | `q` | text | `list_pages` `query`, trimmed and cut to its 200-unit limit |
-| `show` | `owned`, `shared` | the Your items or Shared with you tab: `access` |
+| `show` | `owned`, `shared` | `access`. `shared` is the Shared with you tab; `owned` has no tab and is reached by address or by a Project filter |
 | `sort` | `title` | `sort: "title"`; omitted is Last activity |
-| `project` | a Project ID | `project_id`; implies `show=owned`, dropped with `show=shared` (which `list_pages` refuses) |
+| `project` | a Project ID, or `none` | `project_id`; implies `show=owned`, dropped with `show=shared` (which `list_pages` refuses). `none` is the Loose Pages view: the Pages in no Project as a grid of Page cards under its own head (Home, the name and count, New Page), with Sort and none of the library's tabs, Project bar, grouping or display toggle; text search there covers every owned Page |
 | `group` | `none`, `project`, `date` | group sections over the loaded rows; omitted is `date` under Last activity (`none` under Title), `date` needs Last activity, and returning from Title to Last activity restores `date` |
 
 Library navigation, grouping, drafts, and view modes:
@@ -5188,7 +5235,7 @@ Library navigation, grouping, drafts, and view modes:
   The Last activity column announces `"Last active 2 days ago, …"` to screen
   readers.
 - **Local drafts & copies ("On this device"):** unsynced browser drafts appear
-  first on All and Your items when no Project filter is set (client-side title
+  first on All Pages and an owned view when no Project filter is set (client-side title
   matching filters them during search). Local copies of Pages owned by someone
   else show only when listed by the server (even with unconfirmed edits), so
   revoked titles disappear from library and picker. Each checkpoint stores
@@ -6259,11 +6306,11 @@ any of its text is kept. Results with a section match show as an "In the text" s
 the Page title, a "Shared with you" chip, the content time, and up to three
 matches, each with its heading trail and the matched words marked. A match opens
 the Page at its heading ([BodySearchSection.tsx](viewer/BodySearchSection.tsx)).
-Matching Projects appear in a "Projects" list above "In the text" in All and Your
-items when no Project filter is active. Server rows already shown in a fresh "In the text"
+Matching Projects appear in a "Projects" list above "In the text" in All Pages
+and an owned view when no Project filter is active. Server rows already shown in a fresh "In the text"
 result set are deduplicated from the rows below (unsynced local device rows stay
 visible), and any remaining title-only hits render under an "In titles" heading.
-The Your items and Shared with you tabs send `access`, so the server filters
+The Shared with you tab and an owned view send `access`, so the server filters
 before it ranks, and a tab change is a new request; the section also drops any
 result from another source.
 Status lines say when Pages are still indexing or shared Pages could not be
