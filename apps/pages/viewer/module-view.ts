@@ -368,6 +368,30 @@ export function mount(
     title.textContent = name;
     root.setAttribute("aria-label", name);
   }
+  const resetStateButton = doc.createElement("button");
+  resetStateButton.type = "button";
+  resetStateButton.className = "pages-view-reset";
+  resetStateButton.setAttribute("data-editor-chrome", "");
+  resetStateButton.title = "Reset shared view state to defaults";
+  resetStateButton.setAttribute("aria-label", "Reset shared view state to defaults");
+  const resetIcon = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  resetIcon.setAttribute("viewBox", "0 0 24 24");
+  resetIcon.setAttribute("fill", "none");
+  resetIcon.setAttribute("stroke", "currentColor");
+  resetIcon.setAttribute("stroke-width", "2");
+  resetIcon.setAttribute("stroke-linecap", "round");
+  resetIcon.setAttribute("stroke-linejoin", "round");
+  resetIcon.setAttribute("aria-hidden", "true");
+  const resetPath1 = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  resetPath1.setAttribute("d", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8");
+  const resetPath2 = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  resetPath2.setAttribute("d", "M3 3v5h5");
+  resetIcon.append(resetPath1, resetPath2);
+  const resetLabel = doc.createElement("span");
+  resetLabel.textContent = "Reset";
+  resetStateButton.append(resetIcon, resetLabel);
+  resetStateButton.hidden = true;
+  if (!card) header.append(resetStateButton);
   const actions = header.appendChild(doc.createElement("div"));
   actions.className = "wordgard-diagram-actions";
   actions.setAttribute("role", "group");
@@ -384,14 +408,6 @@ export function mount(
         })
       : null;
   if (wideToggle) actions.append(wideToggle.button);
-  const resetStateButton = doc.createElement("button");
-  resetStateButton.type = "button";
-  resetStateButton.className = "wordgard-diagram-action";
-  resetStateButton.textContent = "Reset";
-  resetStateButton.title = "Reset shared view state to defaults";
-  resetStateButton.setAttribute("aria-label", "Reset shared view state to defaults");
-  resetStateButton.hidden = true;
-  if (!card) actions.append(resetStateButton);
   const message = root.appendChild(doc.createElement("p"));
   // A pointer selection in the status line belongs to the browser, including Copy.
   message.tabIndex = -1;

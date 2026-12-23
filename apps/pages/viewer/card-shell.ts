@@ -80,7 +80,7 @@ html, body { margin: 0; background: var(--card); }
   color: var(--foreground); }
 .card-shell article { max-width: none; margin: 0; padding: 0; background: transparent; }
 .card-shell .page-block { margin: 0; }
-.card-shell .wordgard-diagram-actions, .card-shell .pele-zoom,
+.card-shell .wordgard-diagram-actions, .card-shell .pages-view-reset, .card-shell .pele-zoom,
 .card-shell .wordgard-code-actions, .card-shell .wg-code-language { display: none !important; }
 .card-shell .wordgard-diagram-canvas { padding-inline-end: 0 !important; overflow: hidden; }
 .card-shell .wordgard-document .pages-table-scroll { overflow: hidden; }

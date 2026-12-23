@@ -102,7 +102,7 @@ export const VIEW_RESERVE_PROPERTY = "--pages-view-reserve";
 export const viewEventReachesEditor = (event: Event): boolean =>
   !closestElement(
     event.target,
-    ".wordgard-diagram-actions, .pages-anywidget-view > p, .pages-anywidget-view > button",
+    ".wordgard-diagram-actions, .pages-view-reset, .pages-anywidget-view > p, .pages-anywidget-view > button",
   );
 
 /**
