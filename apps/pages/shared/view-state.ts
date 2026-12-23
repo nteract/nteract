@@ -256,24 +256,26 @@ export function computeStateSince(
 
 export function viewStateMetaFromRecord(view: {
   view_id: string;
-  spec: Record<string, unknown>;
-  state_since?: Record<string, number>;
+  spec: unknown;
+  state_since?: Readonly<Record<string, number>>;
 }): ViewStateMeta {
+  const spec =
+    view.spec && typeof view.spec === "object" && !Array.isArray(view.spec)
+      ? (view.spec as Record<string, unknown>)
+      : {};
   const state =
-    view.spec.state && typeof view.spec.state === "object" && !Array.isArray(view.spec.state)
-      ? (view.spec.state as Record<string, unknown>)
+    spec.state && typeof spec.state === "object" && !Array.isArray(spec.state)
+      ? (spec.state as Record<string, unknown>)
       : {};
   const persistence =
-    view.spec.persistence &&
-    typeof view.spec.persistence === "object" &&
-    !Array.isArray(view.spec.persistence)
-      ? (view.spec.persistence as PersistenceMap)
+    spec.persistence && typeof spec.persistence === "object" && !Array.isArray(spec.persistence)
+      ? (spec.persistence as PersistenceMap)
       : {};
   return {
     view_id: view.view_id,
     state,
     persistence,
-    state_since: view.state_since ?? {},
+    state_since: view.state_since ? { ...view.state_since } : {},
   };
 }
 

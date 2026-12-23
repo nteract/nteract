@@ -4,7 +4,15 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { Component, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
-import { createRender, useData, useHost, useModel, useModelState } from "../shared/view-runtime.ts";
+import {
+  createRender,
+  useChannel,
+  useData,
+  useHost,
+  useLocalState,
+  useModel,
+  useModelState,
+} from "../shared/view-runtime.ts";
 
 const { localModel } = await import(
   new URL("./anywidget.ts", import.meta.resolve("@nteract/output-frame/runtime"))
@@ -262,4 +270,38 @@ test("useData throws a clear error when called without an alias string", async (
     );
   }
   await new Promise((resolve) => setTimeout(resolve, 25));
+});
+
+test("useLocalState updates locally without calling save_changes(); useChannel calls save_changes()", async (t) => {
+  const el = mountDom(t);
+  const model = localModel({ hoveredId: null, cohort: "North" });
+  let saved = 0;
+  model.save_changes = () => {
+    saved++;
+  };
+  let setHovered;
+  let setCohort;
+
+  function Panel() {
+    const [hovered, _setHovered] = useLocalState("hoveredId");
+    const [cohort, _setCohort] = useChannel("cohort");
+    setHovered = _setHovered;
+    setCohort = _setCohort;
+    return h("p", null, `${cohort}:${hovered ?? "none"}`);
+  }
+
+  const cleanup = await createRender(Panel)({ model, el, signal: new AbortController().signal });
+  await waitFor(() => el.textContent === "North:none", "initial render");
+
+  setHovered("r1");
+  await waitFor(() => el.textContent === "North:r1", "local hover update");
+  assert.equal(saved, 0, "useLocalState must not call save_changes()");
+
+  setCohort("West");
+  await waitFor(() => el.textContent === "West:r1", "channel update");
+  assert.equal(saved, 1, "useChannel calls save_changes()");
+
+  cleanup();
+  await waitFor(() => el.textContent === "", "unmount");
+  await new Promise((resolve) => setTimeout(resolve, 10));
 });

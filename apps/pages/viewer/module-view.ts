@@ -27,6 +27,17 @@ import {
   skipWhile,
 } from "rxjs";
 import { checkViewSpec } from "../shared/view-spec.ts";
+import {
+  effectiveViewModelState,
+  viewStateMetaFromRecord,
+  type StatePatchRequest,
+  type ViewStateDocShape,
+} from "../shared/view-state.ts";
+import {
+  createViewStateBridge,
+  writablePersistedKeys,
+  type SavePatchResult,
+} from "./view-state-bridge.ts";
 import { createWideToggle } from "./wide-blocks.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import {
@@ -135,6 +146,11 @@ export type AnywidgetMountOptions = {
   view$: Observable<ViewProjection>;
   sources: PageSourceStore;
   sourcesAnswer$?: Observable<SourcesAnswerState>;
+  stateDoc$?: Observable<ViewStateDocShape | undefined> | null;
+  demandState?: (() => () => void) | null;
+  saveViewState?:
+    | ((request: StatePatchRequest, options?: { keepalive?: boolean }) => Promise<SavePatchResult>)
+    | null;
   frameUrl?: string;
   mountOutput?: typeof mountModuleOutput;
   frameRuntime?: string | (() => string | Promise<string>);
@@ -287,6 +303,9 @@ export function mount(
     view$,
     sources,
     sourcesAnswer$ = of("known"),
+    stateDoc$ = null,
+    demandState = null,
+    saveViewState = null,
     frameUrl = metaContent(container.ownerDocument, "pages-output-frame-url") ?? OUTPUT_FRAME_URL,
     mountOutput = mountModuleOutput,
     // Resolves with the frame runtime's text, which the output host's
@@ -359,6 +378,14 @@ export function mount(
         })
       : null;
   if (wideToggle) actions.append(wideToggle.button);
+  const resetStateButton = doc.createElement("button");
+  resetStateButton.type = "button";
+  resetStateButton.className = "wordgard-diagram-action";
+  resetStateButton.textContent = "Reset";
+  resetStateButton.title = "Reset shared view state to defaults";
+  resetStateButton.setAttribute("aria-label", "Reset shared view state to defaults");
+  resetStateButton.hidden = true;
+  if (!card) actions.append(resetStateButton);
   const message = root.appendChild(doc.createElement("p"));
   // A pointer selection in the status line belongs to the browser, including Copy.
   message.tabIndex = -1;
@@ -817,12 +844,34 @@ export function mount(
                           }
                           controller.signal.throwIfAborted();
                           recovery?.unsubscribe();
+                          let stateSub: import("rxjs").Subscription | null = null;
+                          let releaseStateDemand: (() => void) | null = null;
+                          let stateBridge: ReturnType<typeof createViewStateBridge> | null = null;
+                          let onPageHide: (() => void) | null = null;
+                          const viewMeta = viewStateMetaFromRecord(plan.view);
+                          const hasPersistence = Object.keys(viewMeta.persistence).length > 0;
+                          const persistedKeys =
+                            hasPersistence && !card
+                              ? writablePersistedKeys(viewMeta.persistence)
+                              : [];
+                          let latestStateDoc: ViewStateDocShape | undefined;
+                          if (hasPersistence && stateDoc$) {
+                            releaseStateDemand = demandState?.() ?? null;
+                            const initialSub = stateDoc$.pipe(take(1)).subscribe((d) => {
+                              latestStateDoc = d;
+                            });
+                            initialSub.unsubscribe();
+                          }
+                          const initialEffective = hasPersistence
+                            ? effectiveViewModelState(latestStateDoc, viewMeta)
+                            : null;
                           const payload: ModuleOutput = {
                             kind: "module",
                             // The newest title: it may have changed while
                             // inputs loaded.
                             title: latest$.value.view.title,
                             ...plan.definition,
+                            ...(initialEffective ? { state: initialEffective.values } : {}),
                             assets: assets as ModuleOutput["assets"],
                             libraryPreloads: modulePreloads(assets.entry.bytes, outcome, {
                               imports,
@@ -834,6 +883,32 @@ export function mount(
                                 libraryIntegrity: readyIntegrity,
                               }),
                           };
+                          if (persistedKeys.length > 0 && saveViewState && !card) {
+                            stateBridge = createViewStateBridge({
+                              persistence: viewMeta.persistence,
+                              canWrite: true,
+                              send: (patch, opts) =>
+                                saveViewState({ view_id: plan.view.view_id, patch }, opts),
+                            });
+                            onPageHide = () => stateBridge?.flush();
+                            doc.defaultView?.addEventListener("pagehide", onPageHide);
+                          }
+                          let currentDirtyKeys = initialEffective?.dirtyKeys ?? [];
+                          const updateResetButton = () => {
+                            resetStateButton.hidden =
+                              card || !saveViewState || currentDirtyKeys.length === 0;
+                          };
+                          updateResetButton();
+                          resetStateButton.onclick =
+                            saveViewState && !card
+                              ? () => {
+                                  if (currentDirtyKeys.length === 0) return;
+                                  void saveViewState({
+                                    view_id: plan.view.view_id,
+                                    reset: [...currentDirtyKeys],
+                                  });
+                                }
+                              : null;
                           // A card's frame mounts in the caller's own
                           // document, not the card's: the card shell is a
                           // same-origin child iframe, and the bootstrap
@@ -860,6 +935,10 @@ export function mount(
                             libraryOrigin,
                             runtime: frameRuntime,
                             hostContext: readHostContext(root, resolvedTheme()),
+                            ...(stateBridge && {
+                              persistedKeys,
+                              onStateSave: (patch) => stateBridge?.propose(patch),
+                            }),
                             ...(hostTooltip && {
                               onTooltip(tooltip) {
                                 if (controller.signal.aborted || done) return;
@@ -898,6 +977,28 @@ export function mount(
                             plan: AnywidgetPlan;
                             names: readonly string[];
                           } = { plan, names: [] };
+                          if (hasPersistence && stateDoc$) {
+                            stateSub = stateDoc$.subscribe((nextDoc) => {
+                              latestStateDoc = nextDoc;
+                              const next = effectiveViewModelState(nextDoc, viewMeta);
+                              currentDirtyKeys = next.dirtyKeys;
+                              updateResetButton();
+                              outputHandle?.setState(next.values);
+                            });
+                          }
+                          controller.signal.addEventListener(
+                            "abort",
+                            () => {
+                              stateSub?.unsubscribe();
+                              stateBridge?.close();
+                              if (onPageHide)
+                                doc.defaultView?.removeEventListener("pagehide", onPageHide);
+                              releaseStateDemand?.();
+                              resetStateButton.hidden = true;
+                              resetStateButton.onclick = null;
+                            },
+                            { once: true },
+                          );
                           changes = latest$
                             .pipe(
                               scan(

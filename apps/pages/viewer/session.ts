@@ -78,6 +78,7 @@ import { PageSourceStore } from "./page-source-store.ts";
 import {
   derivedDocumentId,
   sourcesDocUuid,
+  stateDocUuid,
   viewDocumentId as deriveViewDocumentId,
 } from "../shared/document-ids.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
@@ -726,6 +727,7 @@ export class PageSession {
    * (host-doc-replica.ts). It isn't part of the checkpoint or the recovery
    * archive: the host holds all of it, and this replica never changes it. */
   sources;
+  viewState;
   /** The Page's source store over `sources`, once something reads it. */
   sourceStore?: PageSourceStore;
   /** The Page's view documents on this replica, read-only
@@ -884,6 +886,10 @@ export class PageSession {
       ...lookups,
       derive: async () => derivedDocumentId(await sourcesDocUuid(pageId)),
     });
+    this.viewState = new HostDocReplica({
+      ...lookups,
+      derive: async () => derivedDocumentId(await stateDocUuid(pageId)),
+    });
     this.views = new ViewReplicas({
       ...lookups,
       pageId,
@@ -987,7 +993,29 @@ export class PageSession {
   openSources() {
     if (this.hidden || !this.connection || !this.backend) return;
     this.sources.discovered(this.connection);
+    this.viewState.discovered(this.connection, "state", "pages.state");
     this.views.connected();
+  }
+
+  /** Send an authenticated shared view state mutation to `PageHost`. */
+  async saveViewState(
+    patchRequest: import("../shared/view-state.ts").StatePatchRequest,
+    options?: { keepalive?: boolean },
+  ): Promise<import("./view-state-bridge.ts").SavePatchResult> {
+    if (!this.canWrite) return "refused";
+    try {
+      const response = (await request(`/api/pages/${encodeURIComponent(this.pageId)}/view-state`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(patchRequest),
+        ...(options?.keepalive ? { keepalive: true } : {}),
+      })) as Response;
+      if (response.ok) return "ok";
+      if (response.status === 429) return "rate_limited";
+      return "refused";
+    } catch {
+      return "refused";
+    }
   }
   get alive() {
     return isLive(this.phase$.snapshot());
@@ -1379,6 +1407,7 @@ export class PageSession {
     // capture or the archive. Their synced bytes stay in the replica's
     // database, as the Page's and comments' do.
     this.sources.retire();
+    this.viewState.retire();
     this.views.retire();
     let live = this.closedRecovery;
     if (!live) {
@@ -4327,6 +4356,7 @@ export class PageSession {
       // The replica goes, and with it any comments, sources or view lookup.
       this.commentsOpen({ type: "close" });
       this.sources.close();
+      this.viewState.close();
       this.views.close();
       this.repo = this.backend = this.storage = this.local = undefined;
       this.commentsHandle = this.pendingComments = undefined;

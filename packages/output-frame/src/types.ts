@@ -214,6 +214,13 @@ export interface OutputOptions {
    * provided, the frame runtime exposes `host.setTooltip` to views.
    */
   onTooltip?: (tooltip: OutputTooltip | null) => void;
+  /**
+   * Called when the root model calls `save_changes()` after mutating one or
+   * more declared `persistedKeys`. Only keys in `persistedKeys` are forwarded.
+   */
+  onStateSave?: (patch: Record<string, unknown>) => void;
+  /** Model keys the iframe is allowed to forward on `save_changes()`. */
+  persistedKeys?: readonly string[];
 }
 
 export interface OutputTooltipRow {
@@ -250,6 +257,11 @@ export interface OutputHandle {
    * with no listener for it answers through `onUnhandledData`.
    */
   setData(name: string, value: DataInput): void;
+  /**
+   * Apply remote shared/channel state updates to the root model without
+   * triggering remounts on unlistened keys or echoing back through `onStateSave`.
+   */
+  setState(patch: Record<string, unknown>): void;
   /**
    * Request a bounded PNG raster snapshot from a ready output view. A view's
    * own `host.onSnapshot` handler draws it. Without one, `rasterizer`, the

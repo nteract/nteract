@@ -226,6 +226,31 @@ test("export default function({ model, el }) runs once as render and surfaces it
   assert.equal(failingCalls, 1);
 });
 
+test("localModel onSave forwards only locally dirtied keys and applyRemote suppresses JSON-equal echoes", () => {
+  const saved = [];
+  const changes = [];
+  const model = localModel({ a: 1, b: { nested: [1, 2] } }, (patch) => saved.push(patch));
+  model.on("change:a", () => changes.push("a"));
+  model.on("change:b", () => changes.push("b"));
+
+  model.set("a", 2);
+  model.save_changes();
+  assert.deepEqual(saved, [{ a: 2 }]);
+  model.save_changes();
+  assert.deepEqual(saved, [{ a: 2 }], "no-op save_changes when nothing is dirty");
+
+  // JSON-equal remote update fires nothing and dirties nothing.
+  model.applyRemote({ a: 2, b: { nested: [1, 2] } });
+  assert.deepEqual(changes, ["a"]);
+
+  // Distinct remote update updates value and fires change without marking dirty.
+  model.applyRemote({ b: { nested: [3] } });
+  assert.deepEqual(model.get("b"), { nested: [3] });
+  assert.deepEqual(changes, ["a", "b"]);
+  model.save_changes();
+  assert.deepEqual(saved, [{ a: 2 }], "remote updates never echo back through save_changes()");
+});
+
 test("factory and initialization run once; composition shares models and exports across views", async (t) => {
   let factories = 0,
     initialized = 0,

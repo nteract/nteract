@@ -261,11 +261,22 @@ export type WordgardReplica = {
   connection?: { view_snapshots?: import("../shared/view-snapshot.ts").ViewSnapshots };
   doc: import("../types/pages.d.ts").PageDoc;
   canWrite?: boolean;
+  canEdit?: boolean;
   sources?: {
     state$?: {
       state$: import("rxjs").Observable<import("./page-source-store.ts").SourcesDocLookupState>;
     };
   } | null;
+  viewState?: {
+    doc$: import("rxjs").Observable<
+      import("../shared/view-state.ts").ViewStateDocShape | undefined
+    >;
+    demand: () => () => void;
+  } | null;
+  saveViewState?: (
+    request: import("../shared/view-state.ts").StatePatchRequest,
+    options?: { keepalive?: boolean },
+  ) => Promise<import("./view-state-bridge.ts").SavePatchResult>;
   sync$?: {
     state$: import("rxjs").Observable<{ link?: string } | null | undefined>;
   } | null;

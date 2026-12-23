@@ -13,6 +13,14 @@ export type ViewOutputOptions = {
   view$: Observable<ViewProjection>;
   sources: import("./page-source-store.ts").PageSourceStore;
   sourcesAnswer$?: Observable<import("./page-source-store.ts").SourcesAnswerState>;
+  stateDoc$?: Observable<import("../shared/view-state.ts").ViewStateDocShape | undefined> | null;
+  demandState?: (() => () => void) | null;
+  saveViewState?:
+    | ((
+        request: import("../shared/view-state.ts").StatePatchRequest,
+        options?: { keepalive?: boolean },
+      ) => Promise<import("./view-state-bridge.ts").SavePatchResult>)
+    | null;
   pageId?: string;
   comments?: import("./embed-discussion.ts").EmbedComments | null;
   card?: boolean;

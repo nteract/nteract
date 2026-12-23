@@ -107,6 +107,7 @@ export function projectView(
       media_type,
       spec,
       ...(view.catalog_revision && { catalog_revision: view.catalog_revision }),
+      ...(view.state_since && { state_since: Object.freeze({ ...view.state_since }) }),
       ...(bindings && { data: Object.freeze(Object.fromEntries(bindings)) }),
       revision,
       // The spec as stored, for comparing two projections cheaply.

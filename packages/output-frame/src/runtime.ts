@@ -53,6 +53,7 @@ window.addEventListener("pagehide", stop, { once: true });
 type HostMessage =
   | { type: "context"; context: OutputHostContext }
   | { type: "data"; name?: unknown; input?: unknown }
+  | { type: "state"; patch?: Record<string, unknown> }
   | { type: "snapshot"; id: number; scale: number; rasterizer?: unknown }
   | {
       type: "mount";
@@ -60,6 +61,7 @@ type HostMessage =
       payload: PreparedPayload;
       files?: Record<string, unknown>;
       hostTooltips?: boolean;
+      persistedKeys?: readonly string[];
     };
 
 // The boot message: {type, runtime, connect, nonce} with the mount's port
@@ -151,6 +153,15 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
         } catch (error) {
           console.error("Output theme listener failed", error);
         }
+      }
+      return;
+    }
+    if (data?.type === "state") {
+      if (state !== "ready" || !session || !data.patch || typeof data.patch !== "object") return;
+      try {
+        session.applyRemoteState(data.patch);
+      } catch (error) {
+        console.error("Output state update failed", error);
       }
       return;
     }
@@ -254,11 +265,28 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
           ((await import(url)) as { bind: (value: FileObject) => void }).bind(source);
       }
       // The entry is imported here, after the import map above.
+      const allowedStateKeys = Array.isArray(data.persistedKeys)
+        ? new Set(data.persistedKeys.filter((k): k is string => typeof k === "string"))
+        : null;
       const created = createWidgetSession(
         { ...data.payload, data: frameData.initial },
         {
           document,
           signal: lifetime.signal,
+          onStateSave: allowedStateKeys?.size
+            ? (patch) => {
+                if (lifetime.signal.aborted || state !== "ready") return;
+                const filtered: Record<string, unknown> = {};
+                let count = 0;
+                for (const [k, v] of Object.entries(patch)) {
+                  if (allowedStateKeys.has(k)) {
+                    filtered[k] = v;
+                    count++;
+                  }
+                }
+                if (count > 0) send({ type: "save-state", patch: filtered });
+              }
+            : undefined,
           contextHost: {
             getContext: () => context,
             onContextChange(listener) {

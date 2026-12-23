@@ -732,13 +732,15 @@ export const hostDocOpenMachine = defineMachine({
 export function discoveryEvent(
   connection: { documents?: Record<string, unknown> | undefined } | null | undefined,
   parse: (raw: unknown) => { type: string; id: string } | null | undefined,
+  key = "sources",
+  expectedType = "pages.sources",
 ): DiscoveredEvent {
   const documents = connection?.documents;
   if (!documents || typeof documents !== "object" || Array.isArray(documents))
     return { type: "discovered", answer: "unaware" };
-  if (!Object.hasOwn(documents, "sources")) return { type: "discovered", answer: "none" };
-  const descriptor = parse(documents.sources);
-  if (!descriptor || descriptor.type !== "pages.sources")
+  if (!Object.hasOwn(documents, key)) return { type: "discovered", answer: "none" };
+  const descriptor = parse(documents[key]);
+  if (!descriptor || descriptor.type !== expectedType)
     return { type: "discovered", answer: "unreadable" };
   return { type: "discovered", answer: "named", id: descriptor.id };
 }
