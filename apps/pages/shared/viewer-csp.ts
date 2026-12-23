@@ -1,4 +1,4 @@
-import { OUTPUT_FRAME_URL } from "./anywidget-view.ts";
+import { OUTPUT_FRAME_URL } from "./output-view.ts";
 
 // Cloudflare injects either the exact file or a version beneath it.
 const beacon = "https://static.cloudflareinsights.com/beacon.min.js";

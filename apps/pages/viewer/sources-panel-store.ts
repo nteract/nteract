@@ -13,7 +13,7 @@ import { nativeRead, readChildren, readKind } from "../model/native-read.ts";
 import * as A from "@automerge/automerge/slim";
 import { orderedBlockIds } from "../model/order.ts";
 import { readSource } from "../model/sources-doc.ts";
-import { isExecutableView, MODULE_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { isExecutableView, MODULE_MEDIA_TYPE } from "../shared/output-view.ts";
 import { parseAssetPath } from "../shared/dataset-assets.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import { sourcesAnswer } from "./page-source-store.ts";

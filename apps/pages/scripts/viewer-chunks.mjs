@@ -221,7 +221,9 @@ const BODY_SEARCH_ENTRY_INPUT = /(?:^|\/)viewer\/body-search-chunk\.ts$/;
 // The first grid response can carry images. The decoder, cancellation and
 // account-scoped reuse checks (including the IndexedDB lookup that prevents
 // retransmission on reload) must be ready before the first listing.
-export const CRITICAL_PATH_CEILING = 589_500;
+// 600 KiB (~25 KiB above the current 575 KiB baseline) leaves modest headroom
+// for pre-launch UI polish without letting the editor or WASM leak in.
+export const CRITICAL_PATH_CEILING = 614_400;
 
 /**
  * The home route's critical path, checked: the files (app.js and its static
@@ -311,7 +313,7 @@ export function executableViewPreloads(metafile) {
     Object.keys(metafile.outputs).find((file) =>
       pattern.test(metafile.outputs[file].entryPoint ?? ""),
     );
-  const renderer = entry(/(?:^|\/)viewer\/anywidget-view\.ts$/);
+  const renderer = entry(/(?:^|\/)viewer\/module-view\.ts$/);
   const editor = entry(EDITOR_ENTRY_INPUT);
   if (!renderer || !editor) return { preload: [], prefetch: [] };
   const runtime = entry(/(?:^|\/)\.output-dist\/frame-runtime\.mjs$/);

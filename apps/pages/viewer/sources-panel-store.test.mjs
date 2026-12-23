@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
-import { MODULE_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { MODULE_MEDIA_TYPE } from "../shared/output-view.ts";
 import { Store } from "./store.ts";
 import {
   projectSourcesPanel,

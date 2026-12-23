@@ -1,6 +1,6 @@
 import { standardImports, viewComponents } from "./shared/widget-imports.ts";
 import { CHECK_VIEW_PATH } from "./agent-check-view.ts";
-import { OUTPUT_ASSET_TYPES } from "./shared/anywidget-view.ts";
+import { OUTPUT_ASSET_TYPES } from "./shared/output-view.ts";
 import { CHART_MAX_ROWS } from "./shared/chart-spec.ts";
 import { VIEW_SPEC_MAX_BYTES } from "./shared/view-spec.ts";
 import { SOURCE_HISTORY_LIMIT } from "./model/sources-doc.ts";

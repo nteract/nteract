@@ -1,5 +1,5 @@
 import { catalogDigest } from "../shared/widget-imports.ts";
-import { isExecutableView } from "../shared/anywidget-view.ts";
+import { isExecutableView } from "../shared/output-view.ts";
 // Reading a stored view record (`pages.view`, model/view-doc.ts): the
 // rules a host write keeps, shared by the host, which writes views, and the
 // viewer, which draws them. It imports no spec checker, so the viewer's

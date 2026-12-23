@@ -207,7 +207,7 @@ for (const fails of [true, false])
           ].join("\n"),
         );
         for (const name of [
-          "anywidget-view.ts",
+          "output-view.ts",
           "output-frame-paths.ts",
           "viewer-csp.ts",
           "brand-mark.ts",
@@ -637,7 +637,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   };
   assert.ok(inputsOf([...editorLoads(editor)]).includes("wasm-ready:pages-wasm-ready"));
   const renderer = chunks.find(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/anywidget-view.ts",
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/module-view.ts",
   );
   assert.ok(renderer);
   const { prefetch: deferred, preload } = executableViewPreloads(result.metafile);

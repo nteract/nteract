@@ -5,7 +5,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { definitionAssets } from "@nteract/output-frame/schema";
 import { dataTarget } from "@nteract/output-frame/data";
-import { authoredModule, compileModuleView, storedModule } from "../shared/module-view.ts";
+import { authoredModule, compileModuleView } from "../shared/module-view.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import {
@@ -16,7 +16,7 @@ import {
   viewGenesis,
   viewSummary,
 } from "../model/view-doc.ts";
-import { anywidgetPlan, planChange } from "../viewer/anywidget-view.ts";
+import { anywidgetPlan, planChange } from "../viewer/module-view.ts";
 
 const bind = (source_id, extra) => ({ source_id, ...extra });
 const writer = { principal: "account:test", displayName: "Test", driver: "Agent" };
@@ -76,8 +76,20 @@ test("one flat operation defines a view, and a read returns the fields that wrot
   assert.deepEqual(written, before, "validation does not rewrite the caller's operation");
   const stored = readView(doc, "explorer");
   assert.equal(stored.media_type, "application/vnd.nteract.module-view.v1+json");
-  assert.deepEqual(stored.spec, storedModule(full));
+  assert.deepEqual(stored.spec, full);
   assert.deepEqual(authoredModule(stored.spec), full);
+  // Older stored specs using `files` still compile and normalize to `data`.
+  const legacySpec = {
+    module: bind("code"),
+    files: { rows: bind("binary") },
+    models: { child: { module: bind("code"), files: { clip: bind("binary", { as: "bytes" }) } } },
+  };
+  assert.equal(compileModuleView(legacySpec).ok, true);
+  assert.deepEqual(authoredModule(legacySpec), {
+    module: bind("code"),
+    data: { rows: bind("binary") },
+    models: { child: { module: bind("code"), data: { clip: bind("binary", { as: "bytes" }) } } },
+  });
   assert.deepEqual(doc.data, {}, "the spec is the one home of a binding");
   const again = operation({ ...authoredModule(stored.spec), view_revision: "1" });
   assert.deepEqual(validateViewOperation(again).spec, stored.spec);
@@ -139,7 +151,7 @@ test("the fields pick the format, and a view_type may only agree", () => {
 });
 
 test("a compiled view names assets and data as the frame takes them", () => {
-  const compiled = compileModuleView(storedModule(full));
+  const compiled = compileModuleView(full);
   assert.equal(compiled.ok, true, compiled.error);
   const names = compiled.dependencies.map(({ name }) => name);
   assert.deepEqual(names, [
@@ -168,6 +180,8 @@ test("a view refuses unsafe, ambiguous and unbounded definitions", () => {
     [{ module, buffers: [] }, /does not take buffers/],
     [{ module, state: [] }, /^state must be/],
     [{ module, state: { constructor: 1 } }, /^state must be/],
+    [{ module, data: null }, /^data must map/],
+    [{ module, data: { x: bind("binary") }, files: { y: bind("binary") } }, /cannot both be set/],
     [{ module, files: { "1x": bind("binary") } }, /isn't a data name/],
     [{ module, files: { x: bind("binary", { as: "text" }) } }, /as "bytes" or "json"/],
     [{ module, files: { x: bind("binary", { path: ["a"] }) } }, /as "bytes" or "json"/],
@@ -230,11 +244,11 @@ test("the host checks each binding's source, retained pin and media type before 
 });
 
 test("a followed module is new code; a followed data source, on any model, is a data change", () => {
-  const spec = storedModule({
+  const spec = {
     module: bind("code"),
     data: { rows: bind("binary") },
     models: { child: { module: bind("code", { revision: "1" }), data: { rows: bind("binary") } } },
-  });
+  };
   const view = {
     ...operation({}),
     media_type: "application/vnd.nteract.module-view.v1+json",

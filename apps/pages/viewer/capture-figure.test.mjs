@@ -4,7 +4,7 @@ import { Subject, VirtualTimeScheduler, switchMap } from "rxjs";
 import { JSDOM } from "jsdom";
 import { capturePlan, captureResult, settledFigure } from "./capture-figure.ts";
 import { viewFingerprint } from "../shared/view-snapshot.ts";
-import { MODULE_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { MODULE_MEDIA_TYPE } from "../shared/output-view.ts";
 
 test("only an editor missing this theme and version needs a fresh render", () => {
   const inputs = { projection: { view: { view_id: "chart" } }, fingerprint: "current" };

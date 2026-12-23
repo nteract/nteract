@@ -5,12 +5,12 @@
 // and CSV render as a Sift table.
 import { bindingOf } from "./sources.ts";
 import { imageAssetUrl, validAssetId } from "./image-assets.ts";
-import { CSV_MEDIA_TYPE } from "./anywidget-view.ts";
+import { CSV_MEDIA_TYPE } from "./output-view.ts";
 
 export const PARQUET_MEDIA_TYPE = "application/vnd.apache.parquet";
 /** A comma-separated UTF-8 text file whose first row names the columns. A
  * dataframe node, a chart and a module view read it as a table. It is also an
- * upload type, defined beside the others in anywidget-view.ts. */
+ * upload type, defined beside the others in output-view.ts. */
 export { CSV_MEDIA_TYPE };
 export const DATASET_MAX_BYTES = 5 * 1024 * 1024;
 export const DATASET_ACCEPT = `.parquet,${PARQUET_MEDIA_TYPE}`;
