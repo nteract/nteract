@@ -2703,7 +2703,6 @@ function App() {
               onShowProjects={() => navigateIndex("projects")}
               projects={projects}
               projectsStatus={projectsStatus}
-              canWrite={authentication.current?.canWrite === true}
               drafts={localPages}
               notice={usage ?? undefined}
               creating={creating}

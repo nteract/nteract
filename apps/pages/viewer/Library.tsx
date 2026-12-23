@@ -174,8 +174,6 @@ export type LibraryProps = {
   /** What is known of this account's Projects. Home's shape, and what an
    * empty library says, wait on list_projects' answer. */
   projectsStatus?: import("./project-list.ts").ProjectListStatus;
-  /** Whether this account may make Pages. */
-  canWrite?: boolean;
   drafts?: readonly LibraryPageItem[];
   notice?: string;
   creating?: boolean;
@@ -238,13 +236,12 @@ export const UNKNOWN_PROJECT_MESSAGE = "This Project isn't one you can open.";
 /**
  * What an empty listing says, for the view it listed.
  */
-export function emptyMessage(params: LibraryRequest, canWrite = true): string {
+export function emptyMessage(params: LibraryRequest): string {
   if (params.query) return `No Pages match “${params.query}”.`;
   if (params.projectId === NO_PROJECT)
     return "No Loose Pages. A Page you make here is in no Project.";
   if (params.projectId) return "No Pages in this Project.";
   if (params.access === "shared") return "Nothing is shared with you yet.";
-  if (!canWrite) return "No Pages yet. Pages shared with you appear under Shared with you.";
   if (params.access === "owned") return "You have no Pages yet. Start one with New Page.";
   return "No Pages yet. Start one with New Page.";
 }
@@ -269,7 +266,6 @@ export function Library({
   onShowProjects,
   projects,
   projectsStatus = "ready",
-  canWrite = true,
   drafts = [],
   notice = "",
   creating = false,
@@ -791,7 +787,7 @@ export function Library({
       className="library-state"
       captionClassName="library-empty"
     >
-      {emptyMessage(params, canWrite)}
+      {emptyMessage(params)}
     </ListingEmptyState>
   );
   // Home draws once there is something to draw: a row, or a Project once the
