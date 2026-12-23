@@ -203,6 +203,10 @@ export function writablePersistedKeys(persistence: PersistenceMap): string[] {
 }
 
 export type SavePatchResult = "ok" | "retryable" | "refused";
+export type SavePatchOutcome = {
+  status: SavePatchResult;
+  live_state?: import("../shared/view-state.ts").LiveViewState;
+};
 
 export type BridgeSettleReason = "ack" | "refused" | "suspended" | "resumed";
 
@@ -216,11 +220,15 @@ export interface ViewStateBridgeOptions {
   send: (
     patch: Record<string, unknown>,
     options?: { keepalive?: boolean },
-  ) => Promise<SavePatchResult>;
+  ) => Promise<SavePatchOutcome | SavePatchResult>;
   onStatus?: (status: BridgeStatus) => void;
-  /** Called whenever a write settles or cooldown resumes so the caller can
-   * replay skipped remote updates (`ack`) or revert dropped edits. */
-  onSettled?: (reason: BridgeSettleReason) => void;
+  /** Called whenever a write settles or cooldown resumes. On `"ack"`, carries
+   * the authoritative post-write `live_state` returned by the host so the
+   * caller never reverts to a pre-ack WebSocket snapshot. */
+  onSettled?: (
+    reason: BridgeSettleReason,
+    liveState?: import("../shared/view-state.ts").LiveViewState,
+  ) => void;
 }
 
 /** Edge controller driving `stateBridgeTransition` with RxJS timers. */
@@ -271,19 +279,34 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
         const mySeq = ++seq;
         void send(effect.patch, { keepalive: effect.keepalive })
           .then(
-            (result): BridgeEvent =>
-              result === "ok"
-                ? { type: "ack" }
-                : result === "retryable"
-                  ? { type: "retryable" }
-                  : { type: "refused" },
-            (): BridgeEvent => ({ type: "retryable" }),
+            (
+              result,
+            ): {
+              event: BridgeEvent;
+              liveState?: import("../shared/view-state.ts").LiveViewState;
+            } => {
+              const outcome: SavePatchOutcome =
+                typeof result === "string" ? { status: result } : result;
+              return {
+                event:
+                  outcome.status === "ok"
+                    ? { type: "ack" }
+                    : outcome.status === "retryable"
+                      ? { type: "retryable" }
+                      : { type: "refused" },
+                liveState: outcome.live_state,
+              };
+            },
+            (): {
+              event: BridgeEvent;
+              liveState?: import("../shared/view-state.ts").LiveViewState;
+            } => ({ event: { type: "retryable" }, liveState: undefined }),
           )
-          .then((outcome) => {
+          .then(({ event: outcome, liveState }) => {
             if (mySeq === seq && state.status !== "closed") {
               dispatch(outcome);
               if (state.status === "suspended") onSettled?.("suspended");
-              else if (outcome.type === "ack") onSettled?.("ack");
+              else if (outcome.type === "ack") onSettled?.("ack", liveState);
               else if (outcome.type === "refused") onSettled?.("refused");
             }
           });

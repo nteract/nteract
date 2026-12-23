@@ -276,7 +276,7 @@ export type WordgardReplica = {
   saveViewState?: (
     request: import("../shared/view-state.ts").StatePatchRequest,
     options?: { keepalive?: boolean },
-  ) => Promise<import("./view-state-bridge.ts").SavePatchResult>;
+  ) => Promise<import("./view-state-bridge.ts").SavePatchOutcome>;
   sync$?: {
     state$: import("rxjs").Observable<{ link?: string } | null | undefined>;
   } | null;

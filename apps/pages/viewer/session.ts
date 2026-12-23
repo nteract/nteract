@@ -1001,24 +1001,24 @@ export class PageSession {
   async saveViewState(
     patchRequest: import("../shared/view-state.ts").StatePatchRequest,
     options?: { keepalive?: boolean },
-  ): Promise<import("./view-state-bridge.ts").SavePatchResult> {
-    if (!this.canWrite) return "refused";
+  ): Promise<import("./view-state-bridge.ts").SavePatchOutcome> {
+    if (!this.canWrite) return { status: "refused" };
     try {
       // `request()` resolves with parsed JSON on 2xx and throws with `.status`
       // on non-2xx responses.
-      await request(`/api/pages/${encodeURIComponent(this.pageId)}/view-state`, {
+      const body = (await request(`/api/pages/${encodeURIComponent(this.pageId)}/view-state`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(patchRequest),
         ...(options?.keepalive ? { keepalive: true } : {}),
-      });
-      return "ok";
+      })) as { live_state?: import("../shared/view-state.ts").LiveViewState } | null;
+      return { status: "ok", ...(body?.live_state ? { live_state: body.live_state } : {}) };
     } catch (error) {
       const status = (error as { status?: number } | null)?.status;
       // Network errors (no HTTP status), 429, and 5xx are transient/retryable;
       // 4xx validation/permission errors are permanent refusals.
-      if (status === undefined || status === 429 || status >= 500) return "retryable";
-      return "refused";
+      if (status === undefined || status === 429 || status >= 500) return { status: "retryable" };
+      return { status: "refused" };
     }
   }
   get alive() {

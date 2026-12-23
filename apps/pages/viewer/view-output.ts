@@ -19,7 +19,7 @@ export type ViewOutputOptions = {
     | ((
         request: import("../shared/view-state.ts").StatePatchRequest,
         options?: { keepalive?: boolean },
-      ) => Promise<import("./view-state-bridge.ts").SavePatchResult>)
+      ) => Promise<import("./view-state-bridge.ts").SavePatchOutcome>)
     | null;
   pageId?: string;
   comments?: import("./embed-discussion.ts").EmbedComments | null;

@@ -36,7 +36,7 @@ import {
 import {
   createViewStateBridge,
   writablePersistedKeys,
-  type SavePatchResult,
+  type SavePatchOutcome,
 } from "./view-state-bridge.ts";
 import { createWideToggle } from "./wide-blocks.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
@@ -149,7 +149,7 @@ export type AnywidgetMountOptions = {
   stateDoc$?: Observable<ViewStateDocShape | undefined> | null;
   demandState?: (() => () => void) | null;
   saveViewState?:
-    | ((request: StatePatchRequest, options?: { keepalive?: boolean }) => Promise<SavePatchResult>)
+    | ((request: StatePatchRequest, options?: { keepalive?: boolean }) => Promise<SavePatchOutcome>)
     | null;
   frameUrl?: string;
   mountOutput?: typeof mountModuleOutput;
@@ -906,16 +906,13 @@ export function mount(
                               }),
                           };
                           const skippedRemote = new Set<string>();
-                          const pushRemoteState = (
-                            nextDoc: ViewStateDocShape | undefined,
+                          const pushPersisted = (
+                            persisted: Record<string, unknown>,
                             onlySkipped = false,
                           ) => {
-                            const next = effectiveViewModelState(nextDoc, viewMeta);
-                            currentDirtyKeys = next.dirtyKeys;
-                            updateResetButton();
                             const patch: Record<string, unknown> = {};
                             let count = 0;
-                            for (const [k, v] of Object.entries(next.persisted)) {
+                            for (const [k, v] of Object.entries(persisted)) {
                               if (onlySkipped && !skippedRemote.has(k)) continue;
                               if (stateBridge?.hasLocalKey(k)) {
                                 if (!onlySkipped) skippedRemote.add(k);
@@ -927,24 +924,57 @@ export function mount(
                             }
                             if (count > 0) outputHandle?.setState(patch);
                           };
+                          const pushRemoteState = (nextDoc: ViewStateDocShape | undefined) => {
+                            const next = effectiveViewModelState(nextDoc, viewMeta);
+                            currentDirtyKeys = next.dirtyKeys;
+                            updateResetButton();
+                            pushPersisted(next.persisted, false);
+                          };
+                          const persistedFromLiveState = (
+                            live: import("../shared/view-state.ts").LiveViewState,
+                          ): Record<string, unknown> => {
+                            const persisted: Record<string, unknown> = {};
+                            for (const [key, rule] of Object.entries(viewMeta.persistence)) {
+                              const override =
+                                rule.scope === "channel"
+                                  ? Object.hasOwn(live.channels, rule.name)
+                                    ? live.channels[rule.name]
+                                    : undefined
+                                  : Object.hasOwn(live.shared, key)
+                                    ? live.shared[key]
+                                    : undefined;
+                              persisted[key] =
+                                override !== undefined ? override : viewMeta.state[key];
+                            }
+                            return persisted;
+                          };
                           if (persistedKeys.length > 0 && saveViewState && !card) {
                             stateBridge = createViewStateBridge({
                               persistence: viewMeta.persistence,
                               canWrite: true,
                               send: async (patch, opts) => {
                                 const entries = Object.entries(patch);
+                                let last: SavePatchOutcome = { status: "ok" };
                                 for (let i = 0; i < entries.length; i += 16) {
                                   const chunk = Object.fromEntries(entries.slice(i, i + 16));
-                                  const res = await saveViewState(
+                                  last = await saveViewState(
                                     { view_id: plan.view.view_id, patch: chunk },
                                     opts,
                                   );
-                                  if (res !== "ok") return res;
+                                  if (last.status !== "ok") return last;
                                 }
-                                return "ok";
+                                return last;
                               },
-                              onSettled: (reason) =>
-                                pushRemoteState(latestStateDoc, reason === "ack"),
+                              onSettled: (reason, liveState) => {
+                                if (reason === "ack") {
+                                  // Reconcile skipped keys from the host's authoritative post-write
+                                  // `live_state`, never from a potentially pre-ack WebSocket doc.
+                                  if (liveState)
+                                    pushPersisted(persistedFromLiveState(liveState), true);
+                                  return;
+                                }
+                                pushRemoteState(latestStateDoc);
+                              },
                             });
                             onPageHide = () => stateBridge?.flush();
                             doc.defaultView?.addEventListener("pagehide", onPageHide);
@@ -965,7 +995,7 @@ export function mount(
                                       view_id: plan.view.view_id,
                                       reset: keys.slice(i, i + 16),
                                     });
-                                    if (res !== "ok") break;
+                                    if (res.status !== "ok") break;
                                   }
                                 }
                               : null;
