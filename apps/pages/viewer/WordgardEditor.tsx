@@ -109,7 +109,6 @@ import {
   wordgardCodeNewlines,
   wordgardForeignMarks,
   insertPlainLineBreak,
-  remoteEditorPosition,
   wordgardHistory,
   wordgardListJoins,
   wordgardListStarts,
@@ -141,7 +140,7 @@ import { keySelection } from "./wordgard-key-selection.ts";
 import { codeBrackets } from "./wordgard-code-brackets.ts";
 import { codeComments } from "./wordgard-code-comments.ts";
 import { codeWords } from "./wordgard-code-words.ts";
-import { projectChanges } from "./wordgard-projection.ts";
+import { dispatchPeerChange } from "./wordgard-peer-change.ts";
 import {
   createWordgardCollaboration,
   publishWordgardSelection,
@@ -1250,39 +1249,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       if (writing || !alive) return;
       try {
         collab.observeChange(event);
-
-        let selection:
-          | ((cx: import("wordgard/state").GardSelection.Context) => GardSelection)
-          | undefined;
-        const { anchor, head } = editor.state.selection;
-        // Let Wordgard map a selected node (an image, a dataframe, a rule) through the
-        // projection change set. Rebuilding it as a text range would bring back text
-        // controls on peer edits.
-        if (
-          !(editor.state.selection instanceof GardSelection.Node) &&
-          event.nativeBefore &&
-          event.nativeAfter &&
-          !event.changes.empty
-        ) {
-          const path = ["blocks", id, "richText"];
-          try {
-            const caret = anchor === head;
-            const a = remoteEditorPosition(event, path, anchor, { caret }),
-              h = caret ? a : remoteEditorPosition(event, path, head);
-            selection = (cx) =>
-              GardSelection.range(GardSelection.near(cx, a).anchor, GardSelection.near(cx, h).head);
-          } catch {
-            /* Wordgard maps the selection through its change set. */
-          }
-        }
-        editor.dispatch({
-          // The binding's change set starts from its previous tree; reuse it
-          // when the editor shows that same tree.
-          changes:
-            editor.state.doc === event.before.doc
-              ? event.changes
-              : projectChanges(editor.state.doc, event.after.doc),
-          selection,
+        dispatchPeerChange(editor, event, ["blocks", id, "richText"], {
           // The native cursor can move even when the rendered text is equal
           // (a peer deletes one "a" and adds another), so re-resolve always.
           effects: editor.state.field(uploadPreview) ? resolveUploadPreview.of(null) : [],
