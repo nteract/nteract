@@ -309,7 +309,7 @@ try {
         spec: {
           module: { source_id: "renderer" },
           stylesheet: { source_id: "styles" },
-          files: { buffer: { source_id: "bytes", as: "bytes" } },
+          data: { buffer: { source_id: "bytes", as: "bytes" } },
           models: { child: { module: { source_id: "renderer", revision: "1" } } },
         },
       },
@@ -489,7 +489,7 @@ try {
           spec: {
             module: { source_id: "renderer" },
             stylesheet: { source_id: "theme" },
-            files: { buffer: { source_id: "bytes", as: "bytes" } },
+            data: { buffer: { source_id: "bytes", as: "bytes" } },
             models: { child: { module: { source_id: "renderer", revision: "1" } } },
           },
         },

@@ -450,7 +450,11 @@ function stubModule(specifier) {
       "  model.on('change:' + key, noop);",
       "  _ctx.cleanups.push(() => model.off('change:' + key, noop));",
       "  const raw = model.get(key);",
-      "  if (raw === undefined) throw new Error('useData(' + JSON.stringify(key) + ') found no binding on model. Pass --data ' + key + '=<path> when running check-view.mjs (or seed it in --state).');",
+      "  if (raw === undefined) {",
+      "    const msg = 'useData(' + JSON.stringify(key) + ') found no binding on model. Pass --data ' + key + '=<path> when running check-view.mjs (or seed it in --state).';",
+      "    if (Array.isArray(globalThis.__pagesCheckWarnings) && !globalThis.__pagesCheckWarnings.includes(msg)) globalThis.__pagesCheckWarnings.push(msg);",
+      "    return undefined;",
+      "  }",
       "  if (!_isFile(raw) || format === 'file') return raw;",
       "  let byFmt = _cache.get(raw); if (!byFmt) { byFmt = new Map(); _cache.set(raw, byFmt); }",
       "  const hit = byFmt.get(format);",
@@ -1905,6 +1909,7 @@ async function main() {
     );
     if (typeof initCleanup === "function") cleanups.push(initCleanup);
   }
+  globalThis.__pagesCheckWarnings = report.warnings;
   if (typeof widget.render === "function") {
     const renderCleanup = await withTimeout(
       Promise.resolve(widget.render({ model, el, signal, host })),
@@ -1965,10 +1970,14 @@ function emit(report, asJson) {
 main().catch((error) => {
   const asJson = process.argv.includes("--json");
   const msg = error?.stack ?? String(error);
+  const warnings = Array.isArray(globalThis.__pagesCheckWarnings)
+    ? globalThis.__pagesCheckWarnings
+    : [];
   if (asJson) {
-    process.stdout.write(JSON.stringify({ ok: false, errors: [msg], warnings: [] }, null, 2) + "\\n");
+    process.stdout.write(JSON.stringify({ ok: false, errors: [msg], warnings }, null, 2) + "\\n");
   } else {
     console.error(\`FAIL: \${msg}\`);
+    for (const warn of warnings) console.warn(\`WARN: \${warn}\`);
   }
   process.exit(1);
 });

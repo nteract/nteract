@@ -2522,8 +2522,10 @@ same `view` node; `/llms/libraries.txt` and `read_page` with `views: true` or
   AFM object or factory. Each `data` key exposes a lazy file object on `model`
   (see [Module view data: files and tables](#module-view-data-files-and-tables));
   `import f from "data/<name>"` returns the same file object bound at mount.
-- **`vega-lite` & `anywidget`:** use `vega-lite` for chart specs with named
-  data, or `anywidget` for widget specs that need a model.
+- **`vega-lite`:** use `spec` for declarative Vega-Lite chart specs with named
+  data. Widgets with model state or stylesheets use `module` with `state`,
+  `stylesheet`, `data` (`as: "bytes"` / `as: "json"`), and optional child
+  `models`.
 - **Reactivity & remounting:** each binding follows its source unless pinned to
   a `revision`. When a followed `data` source moves to a new asset (including a
   different file type), a view listening via `model.on("change:<name>", …)`
