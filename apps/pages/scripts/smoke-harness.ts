@@ -162,6 +162,21 @@ export function keepListView() {
 }
 
 /**
+ * Start a browser context with the left rail hidden, for steps that read what
+ * the rail replaces at a wide window: a Project's Pages line and the Project
+ * breadcrumb. Add with `context.addInitScript`. A toggle the smoke makes
+ * still sticks.
+ */
+export function hideRail() {
+  try {
+    if (!localStorage.getItem("nteract.pages.rail"))
+      localStorage.setItem("nteract.pages.rail", "hidden");
+  } catch {
+    // Storage can be blocked on an opaque origin before the first navigation.
+  }
+}
+
+/**
  * Sign a fresh browser context into the local OIDC issuer as `email` and wait
  * until the Pages library shell is ready.
  */

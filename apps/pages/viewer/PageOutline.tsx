@@ -33,6 +33,9 @@ export type PageOutlineProps = {
   followingKey?: string | null;
   onToggleFollow?: (participant: PresenceParticipant) => void;
   onUserNavigate?: () => void;
+  /** Where the outline is drawn: floating beside the Page, or as the rail's
+   * outline level (PageRail.tsx), which gives it its place and its size. */
+  variant?: "floating" | "rail";
 };
 
 /**
@@ -242,6 +245,7 @@ export function PageOutline({
   followingKey,
   onToggleFollow,
   onUserNavigate,
+  variant = "floating",
 }: PageOutlineProps) {
   const [docTick, setDocTick] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -351,7 +355,10 @@ export function PageOutline({
     };
   }, [article, items]);
 
-  if (items.length === 0) return null;
+  const rail = variant === "rail";
+  // Floating, a Page with no headings shows no outline. The rail keeps its
+  // level's label and says so.
+  if (items.length === 0 && !rail) return null;
 
   const scrollToTop = () => {
     onUserNavigate?.();
@@ -364,20 +371,26 @@ export function PageOutline({
     setActiveId(items[0]?.id ?? null);
   };
 
-  return (
-    <div className="page-outline">
-      <nav className="page-outline-panel" aria-label="Table of contents" data-testid="page-outline">
-        <div className="page-outline-header">
-          <button
-            type="button"
-            className="page-outline-title"
-            title="Scroll to top"
-            onClick={scrollToTop}
-          >
-            Outline
-          </button>
-        </div>
+  const panel = (
+    <nav
+      className={rail ? "page-outline-panel page-rail-outline" : "page-outline-panel"}
+      aria-label="Table of contents"
+      data-testid="page-outline"
+    >
+      <div className="page-outline-header">
+        <button
+          type="button"
+          className="page-outline-title"
+          title="Scroll to top"
+          onClick={scrollToTop}
+        >
+          Outline
+        </button>
+      </div>
 
+      {items.length === 0 ? (
+        <p className="page-rail-empty">No headings yet.</p>
+      ) : (
         <ul className="page-outline-list">
           {items.map((item, index) => {
             const here = presenceByItem.get(item.id) ?? [];
@@ -406,7 +419,8 @@ export function PageOutline({
             );
           })}
         </ul>
-      </nav>
-    </div>
+      )}
+    </nav>
   );
+  return rail ? panel : <div className="page-outline">{panel}</div>;
 }

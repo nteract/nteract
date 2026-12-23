@@ -425,7 +425,10 @@ function App() {
     } | null>(null),
     // The New Project or Move to… dialog: null, { kind: "create" } or
     // { kind: "move", pageId, title, projectId }. Each runs its own machine.
-    [containerDialog, setContainerDialog] = useState<ContainerDialog | null>(null);
+    [containerDialog, setContainerDialog] = useState<ContainerDialog | null>(null),
+    // The rail lists the open Page's Project (PageRail.tsx): that Project's
+    // Pages stay listed for it, as they do while Go to is open.
+    [railTree, setRailTree] = useState(false);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null),
     [toolbarOpen, setToolbarOpen] = useState(false),
     [active, setActive] = useState<string | null>(null),
@@ -1385,7 +1388,7 @@ function App() {
   // Go to over a Page in a Project walks that Project's Pages while it is
   // open. Another Project, account or a closed Go to closes that walk.
   const goToScope =
-    pickerOpen && page && hasDocument(session) && placement?.kind !== "project"
+    (pickerOpen || railTree) && page && hasDocument(session) && placement?.kind !== "project"
       ? placement?.project_id
       : null;
   useEffect(() => {
@@ -1958,6 +1961,32 @@ function App() {
     projectPagesShown && projectPages
       ? projectPages.pages.filter((item) => item.project_id === placement.project_id).map(ownTitle)
       : [];
+  // The Pages of the open document's Project, for Go to's Project group and
+  // the rail's tree. Over a Project's own content they are the tree's list,
+  // and show once the tree does; over a Page they are the Project's walk.
+  const projectGroup: {
+    project_id: string;
+    title?: string;
+    own?: boolean;
+    pages: readonly import("./rail-tree.ts").RailTreePage[] | null;
+    failed?: boolean;
+  } | null =
+    placement?.project_id && (placement.kind !== "project" || projectPagesShown)
+      ? {
+          project_id: placement.project_id,
+          title: placementProject?.title,
+          ...(placement.kind === "project"
+            ? { own: true, pages: projectPagesList }
+            : {
+                pages:
+                  (projectWalkState.name === "ready" || projectWalkState.name === "refreshing") &&
+                  projectWalkState.principal === account?.principal
+                    ? projectWalkSnapshot.items.map(ownTitle)
+                    : null,
+                failed: projectWalkState.name === "failed",
+              }),
+        }
+      : null;
   const shownAccountName = displayAccountName(menuAccount);
   const usage = quotaNotice(quota);
   const openComments = threads.filter((thread) => thread.state === "open").length;
@@ -2350,26 +2379,7 @@ function App() {
               loading: pickerLoading,
               waiting: pickerSnapshot.state.name === "loading",
               facts,
-              // Over a Project's own content the group is the tree's list,
-              // and shows once the tree does.
-              projectGroup:
-                placement?.project_id && (placement.kind !== "project" || projectPagesShown)
-                  ? {
-                      project_id: placement.project_id,
-                      title: placementProject?.title,
-                      ...(placement.kind === "project"
-                        ? { own: true, pages: projectPagesList }
-                        : {
-                            pages:
-                              (projectWalkState.name === "ready" ||
-                                projectWalkState.name === "refreshing") &&
-                              projectWalkState.principal === account?.principal
-                                ? projectWalkSnapshot.items.map(ownTitle)
-                                : null,
-                            failed: projectWalkState.name === "failed",
-                          }),
-                    }
-                  : null,
+              projectGroup,
               currentId: page?.page_id,
               onClose: () => picker.close(),
               onOpen: (id, options) => {
@@ -2398,12 +2408,13 @@ function App() {
               error: pickerError,
               goTo: !!page && hasDocument(session),
               phone: phoneHeader && !!page && hasDocument(session),
+              rail: editorModule,
               children:
                 pickerOpen &&
                 page &&
                 hasDocument(session) &&
                 editorModule &&
-                ((query, showMore, matches) => (
+                ((query, showMore, matches, lead) => (
                   <editorModule.GoToPage
                     query={query}
                     matchLimit={matches.limit}
@@ -2417,6 +2428,7 @@ function App() {
                     onComments={phoneHeader ? () => commentsOpen || toggleComments() : undefined}
                     onShare={phoneHeader ? () => pageCommands.current?.share() : undefined}
                     onMore={phoneHeader ? showMore : undefined}
+                    lead={lead}
                   />
                 )),
               more:
@@ -2468,6 +2480,12 @@ function App() {
               projectPagesShown={projectPagesShown}
               projectPagesList={projectPagesList}
               addsToProject={addsToProject}
+              railTree={{ pages: projectGroup?.pages ?? null, failed: projectGroup?.failed }}
+              projects={projects}
+              onRailTree={setRailTree}
+              onHome={() => home(null)}
+              onTrash={showTrash}
+              onNewProject={() => setContainerDialog({ kind: "create" })}
               creating={creating}
               onOpenProject={(id) => openProject(id)}
               onOpenPage={open}

@@ -145,6 +145,8 @@ const bundle = await build({
           resolveDir: path.dirname(fileURLToPath(import.meta.url)),
           contents:
             'export {watchDashboard} from "./dashboard-preview.ts";export {openPageWithRetry} from "./page-open.ts";\n' +
+            // The rail's machine and tree order are real: Go to's levels run them.
+            'export {initialRail, railHomeLevel, railTransition} from "./rail-machine.ts";export {projectTree} from "./projects.ts";\n' +
             'import { ProjectPages as RealProjectPages } from "./ProjectPages.tsx";\n' +
             'import { PageTitleInput as RealPageTitleInput } from "./PageTitleInput.tsx";\n' +
             'import { PageWorkspace as RealPageWorkspace } from "./PageWorkspace.tsx";\n' +
@@ -165,6 +167,7 @@ const bundle = await build({
             "export const MarginThreads = pick('MarginThreads', () => null);\n" +
             "export const SourcesLine = pick('SourcesLine', () => null);\n" +
             "export const SubPages = pick('SubPages', () => null);\n" +
+            "export const PageRail = pick('PageRail', () => null);\n" +
             "export const PageFootnotes = pick('PageFootnotes', () => null);\n" +
             "export const ProjectPages = pick('ProjectPages', RealProjectPages);\n" +
             "export const PageTitleInput = pick('PageTitleInput', RealPageTitleInput);\n" +
@@ -2155,6 +2158,76 @@ test("a late document location cannot disclose a Project after an account change
   assert.equal(projectListings.length, 0, "the stale Project tree is never requested");
   assert.equal(document.querySelector(".project-eyebrow"), null);
   assert.doesNotMatch(document.body.textContent, /Private Project/);
+});
+
+test("a Project's Pages line gives way to the rail and returns when the rail hides", async (t) => {
+  cleanUp(t);
+  // A window wide enough for the rail; not a phone.
+  const narrow = globalThis.matchMedia;
+  globalThis.matchMedia = (query) => ({
+    matches: /min-width/.test(query),
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  t.after(() => {
+    globalThis.matchMedia = narrow;
+    localStorage.removeItem("nteract.pages.rail");
+  });
+  // The rail's own button, without its stylesheet.
+  const PageRail = ({ state, dispatch }) =>
+    createElement(
+      "div",
+      null,
+      createElement(
+        "button",
+        {
+          type: "button",
+          className: "page-rail-toggle",
+          "data-level": state.level,
+          onClick: () => dispatch({ type: "toggle" }),
+        },
+        "rail",
+      ),
+      createElement(
+        "button",
+        { type: "button", className: "fake-rail-back", onClick: () => dispatch({ type: "back" }) },
+        "back",
+      ),
+    );
+  globalThis.__editor = { ...editorSurface, PageRail };
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Content");
+  history.replaceState(null, "", `/project/${PROJECT}`);
+  await boot(signedIn, {
+    ...catalog,
+    get_project: { project_id: PROJECT, document_id: ROADMAP, title: "Launch", role: "owner" },
+    read_page: { project_id: PROJECT, kind: "project", breadcrumbs: [] },
+    list_pages: {
+      principal: "one",
+      pages: [{ page_id: PLAN, project_id: PROJECT, parent_id: null, title: "Plan" }],
+      next_cursor: null,
+    },
+  });
+  const toggle = await until(() => document.querySelector(".page-rail-toggle"));
+  assert.ok(toggle, "the rail is offered on a Project");
+  await settle();
+  assert.equal(document.querySelector(".project-pages"), null, "the rail holds the Pages");
+  // Hidden: the line is the way to the Pages again, and focus stays put.
+  toggle.focus();
+  await click(toggle);
+  assert.ok(await until(() => document.querySelector(".project-pages a")), "the line returns");
+  assert.equal(localStorage.getItem("nteract.pages.rail"), "hidden");
+  assert.equal(document.activeElement, document.querySelector(".page-rail-toggle"));
+  // Shown from inside the line: the line goes and focus moves to the rail.
+  document.querySelector(".project-pages a").focus();
+  await click(document.querySelector(".page-rail-toggle"));
+  await settle();
+  assert.equal(document.querySelector(".project-pages"), null);
+  assert.equal(document.activeElement, document.querySelector(".page-rail-toggle"));
+  assert.notEqual(document.activeElement, document.body);
+  // Zoomed out to the Project list, the rail no longer holds the Pages.
+  await click(document.querySelector(".fake-rail-back"));
+  assert.ok(await until(() => document.querySelector(".project-pages a")), "the line returns");
+  assert.equal(document.querySelector(".page-rail-toggle").dataset.level, "projects");
 });
 
 test("late Project tree rows never paint over the next document", async (t) => {
