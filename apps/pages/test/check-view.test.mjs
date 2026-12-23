@@ -681,4 +681,16 @@ test("check-view.mjs transpiles JSX view modules and surfaces export/Parquet hin
   const pqRes = await runChecker(checker, [badParquet, "--data", `churn=${parquetPath}`, "--json"]);
   assert.equal(pqRes.code, 1);
   assert.match(JSON.parse(pqRes.stdout).errors.join("\n"), /churn is Parquet .* not JSON/);
+
+  const missingDataRes = await runChecker(checker, [
+    jsxEntry,
+    "--state",
+    '{"threshold":0.5}',
+    "--json",
+  ]);
+  assert.equal(missingDataRes.code, 1);
+  assert.match(
+    JSON.parse(missingDataRes.stdout).errors.join("\n"),
+    /useData\("runs"\) found no binding on model\. Pass --data runs=<path>/,
+  );
 });

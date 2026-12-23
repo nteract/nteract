@@ -450,6 +450,7 @@ function stubModule(specifier) {
       "  model.on('change:' + key, noop);",
       "  _ctx.cleanups.push(() => model.off('change:' + key, noop));",
       "  const raw = model.get(key);",
+      "  if (raw === undefined) throw new Error('useData(' + JSON.stringify(key) + ') found no binding on model. Pass --data ' + key + '=<path> when running check-view.mjs (or seed it in --state).');",
       "  if (!_isFile(raw) || format === 'file') return raw;",
       "  let byFmt = _cache.get(raw); if (!byFmt) { byFmt = new Map(); _cache.set(raw, byFmt); }",
       "  const hit = byFmt.get(format);",

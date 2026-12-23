@@ -2512,9 +2512,9 @@ asks again.
 ### Writes
 
 `edit_page` sends `set_view` as a solo operation. Every view carries `view_id`,
-`title`, `view_type`, and `view_revision` (all three view types share the same
-`view` node; `/llms/libraries.txt` and `read_page` with `views: true` or `view_id`
-list host-provided library names):
+optional `title`, and `view_revision` (JavaScript and Vega-Lite views share the
+same `view` node; `/llms/libraries.txt` and `read_page` with `views: true` or
+`view_id` list host-provided library names):
 
 - **`module` (default for new JavaScript):** names an entry source in `module`,
   optional `data` file bindings, and optional `imports` for local JavaScript

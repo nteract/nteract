@@ -22,9 +22,7 @@ export type PagesViewDependency = import("../types/pages.d.ts").PagesViewDepende
 // `module`, `stylesheet` and each entry of `imports` bind a source. `state`
 // holds initial JSON values and `data` binds sources to model keys, so one
 // key is in at most one of them. `models` holds child models by id, each
-// { module, stylesheet?, state?, data? }. Older stored views may still use
-// `files` in place of `data`; `compileModuleView` and `authoredModule` read
-// either so stored documents continue opening without migration.
+// { module, stylesheet?, state?, data? }.
 
 /** What a data key holds: a file object without `as`, a DataView for "bytes"
  * and a parsed value for "json". */
@@ -38,7 +36,7 @@ export const MODULE_FIELDS = Object.freeze([
   "stylesheet",
   "models",
 ]);
-const MODEL_FIELDS = ["module", "stylesheet", "state", "data", "files"];
+const MODEL_FIELDS = ["module", "stylesheet", "state", "data"];
 const MAX_IMPORTS = 16;
 
 export type ModuleViewDefinition = Omit<ModelDefinition, "module"> & {
@@ -50,27 +48,6 @@ export type ModuleCheck =
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
-
-const mapModels = (models: unknown, each: (model: Record<string, unknown>) => unknown): unknown =>
-  isObject(models)
-    ? Object.fromEntries(
-        Object.entries(models).map(([id, model]) => [id, isObject(model) ? each(model) : model]),
-      )
-    : models;
-
-const renamed = (from: string, to: string) => (fields: Record<string, unknown>) =>
-  Object.fromEntries(
-    Object.entries(fields).map(([key, value]) => [key === from ? to : key, value]),
-  );
-
-/** Normalize a stored spec to the fields `set_view` takes (`files` -> `data` for older views). */
-export function authoredModule(spec: Record<string, unknown>): Record<string, unknown> {
-  const rename = renamed("files", "data");
-  const fields = rename(spec);
-  return fields.models === undefined
-    ? fields
-    : { ...fields, models: mapModels(fields.models, rename) };
-}
 
 /**
  * Check a stored spec and list every source it binds. A dependency's `name`
@@ -108,12 +85,7 @@ export function compileModuleView(spec: unknown): ModuleCheck {
         ? undefined
         : bind(value.stylesheet, "stylesheet", `${at}stylesheet`, CSS_MEDIA_TYPE);
     const { state } = value;
-    check(
-      !(value.data !== undefined && value.files !== undefined),
-      `${at}data and ${at}files cannot both be set.`,
-    );
-    const bindings =
-      value.data !== undefined ? value.data : value.files !== undefined ? value.files : {};
+    const bindings = value.data !== undefined ? value.data : {};
     check(
       state === undefined || (isObject(state) && Object.keys(state).every(validModelKey)),
       `${at}state must be a JSON object with one entry per model key.`,

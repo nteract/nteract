@@ -223,7 +223,7 @@ export async function viewImportCheck(
   const libraries = [...standardImports];
   const imports = Object.keys(op.spec.imports ?? {});
   // A key held as bytes or JSON is a value on the model, with no import.
-  const files = Object.entries((op.spec.data ?? op.spec.files ?? {}) as Record<string, unknown>)
+  const files = Object.entries((op.spec.data ?? {}) as Record<string, unknown>)
     .filter(([, input]) => !(input as { as?: unknown }).as)
     .map(([alias]) => alias);
 
