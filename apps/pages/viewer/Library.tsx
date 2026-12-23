@@ -2,16 +2,21 @@ import { onListingReturn } from "./listing-return.ts";
 import { Button } from "@/components/ui/button";
 import { ListingEmptyState } from "./EmptyStateArt.tsx";
 import { ListSkeleton } from "./ListSkeleton.tsx";
-// The Pages library, at / and /pages: every Page the account can open, with
-// tabs for All Pages and Shared with you, a Project filter, a sort, and
-// group sections over the rows it has loaded. It renders from the shell
-// chunk; nothing here imports the editor.
+// The Pages library, at / and /pages: the Pages the account can open, as one
+// list per view. All Pages is the plain view at /pages; Shared with you
+// (`show=shared`), Loose Pages (`project=none`) and a search (`q`) are views
+// of the same listing, each with a sort and group sections over the rows it
+// has loaded. Every list has one head (LibraryList.tsx ListHeader): a Home
+// link, its name with a count, and at most one button. It renders from the
+// shell chunk; nothing here imports the editor.
 //
 // At / (`home`), the plain view is Home (LibraryHome.tsx): the same rows
 // drawn as Jump back in, Project covers, Loose Pages and Also changed, with
-// no filter, sort, grouping or display control. A search, the Shared with
-// you tab or a Project filter shows the list there; the full list with every
-// control is the plain view at /pages, which Home links to.
+// no sort, grouping or display control, and links to All Pages, Shared with
+// you and Trash. A search or Shared with you shows its list there.
+//
+// `project=<id>` lists one Project's Pages. Nothing in the app links to it (a
+// Project opens at /project/<id>); the address stays for links made before.
 //
 // One Listing (listing.ts) owns the request and its rows. React keeps local
 // UI state only: the search box's text, the grouping and the display. The
@@ -32,7 +37,7 @@ import { ListSkeleton } from "./ListSkeleton.tsx";
 // kept per account and grouping in this browser (library-folds.ts), so a
 // fold survives a reload, Load more and rows that join the group later.
 //
-// The heading row, the tabs and the menus never move with the results. The
+// The head and the menus never move with the results. The
 // results sit in one body with a fixed floor: loading, empty and failed
 // states share one box there, and a new request shows as a bar along the
 // control row and dimmed rows, never as a line pushed in above them.
@@ -78,6 +83,8 @@ import {
   INBOX_PATH,
   LIBRARY_DEFAULTS,
   NO_PROJECT,
+  PAGES_PATH,
+  TRASH_PATH,
   clampPagesQuery,
   groupApplies,
   libraryRequest,
@@ -104,7 +111,7 @@ import { Clock } from "./clock.ts";
 import { FIRST_SCREEN_CARDS } from "../shared/card-stream.ts";
 import { PageCards } from "./page-cards.ts";
 import { LibraryHome, LibraryHomeSkeleton } from "./LibraryHome.tsx";
-import { homeSections } from "./library-home.ts";
+import { LOOSE_PAGES, homeSections } from "./library-home.ts";
 import { CardShrinkOffers } from "./card-shrink-offers.ts";
 import { CardBackfillOffers } from "./card-backfill-offers.ts";
 import { BODY_SEARCH_MEMORY, BodySearchLoader } from "./body-search-loader.ts";
@@ -210,23 +217,12 @@ export type LibraryRowsProps = {
   aged?: boolean;
 };
 
-/**
- * The tabs Trash shows beside itself: Home, and list_pages' shared `access`.
- * The library draws the same two, with All Pages between them wherever the
- * list shows.
- */
-export const LIBRARY_TABS: readonly { access: LibraryAccess; label: string }[] = Object.freeze([
-  { access: null, label: "Home" },
-  { access: "shared", label: "Shared with you" },
-]);
-/** The tab for the list of every Page the account can open. */
-export const ALL_PAGES_TAB = "All Pages";
-
-/** Why the Project filter is unavailable on the shared tab. */
-export const SHARED_PROJECT_REASON =
-  "Projects hold only your own Pages. Switch to All Pages to filter by Project.";
-/** The Project menu's label for a `project` the account can't list. */
-export const UNKNOWN_PROJECT = "Unknown Project";
+/** The list of every Page the account can open, at /pages. */
+export const ALL_PAGES = "All Pages";
+/** The list of other people's Pages the account can open (`show=shared`). */
+export const SHARED_PAGES = "Shared with you";
+/** The list an older `project=<id>` link opens; its banner names the Project. */
+export const PROJECT_PAGES = "Project Pages";
 export { PROJECT_NOT_FOUND };
 /** What the library says about a Project filter it can't name. */
 export const UNKNOWN_PROJECT_MESSAGE = "This Project isn't one you can open.";
@@ -320,7 +316,7 @@ export function Library({
   // One cache scope per mount: the account this library lists for.
   const scope = useMemo(() => cache?.scope(principal) ?? null, []);
   const [display, setDisplay] = useState(() => readDisplayMode(browser()));
-  // The Loose Pages view (LibraryList.tsx LooseHeader) is one grid in the
+  // The Loose Pages view is one grid in the
   // sort's order: no grouping, no list and none of the library's tabs. It
   // follows the view the address asks for, so its chrome and its first
   // request's cards don't wait for the listing to apply that view.
@@ -351,10 +347,10 @@ export function Library({
     });
     const created = new Listing({
       fetch: fetchPages,
-      // A Project the account can't list says so beside its filter, with
-      // the way out, rather than in the banner. When the filter bar still
-      // carries that Project, ask the shell to refresh `list_projects` so
-      // the deleted pill drops without waiting for a reload.
+      // A Project the account can't list says so in the list, with the way
+      // out, rather than in the banner. When the account's Projects still
+      // hold that Project, ask the shell to refresh `list_projects` so its
+      // banner drops without waiting for a reload.
       report: (message) => {
         const state = created.snapshot().state;
         if (
@@ -636,7 +632,10 @@ export function Library({
   );
   const titlesHeadingId = useId();
   const showTitlesHeading = !!textSection?.results.length;
-  const shownGroup = !loose && groupApplies(group, params.sort) ? group : null;
+  // Shared Pages show no Project, so Shared with you never groups by one.
+  const shared = params.access === "shared";
+  const shownGroup =
+    !loose && !(shared && group === "project") && groupApplies(group, params.sort) ? group : null;
   const sections = useMemo(
     () => groupRows(visibleRows, shownGroup, { now }),
     [visibleRows, shownGroup, now],
@@ -674,9 +673,9 @@ export function Library({
     if (!overview && listChunk.snapshot().name === "idle") listChunk.request();
   }, [overview]);
   // A library that opens on a list waits for the list's chunk behind one
-  // skeleton, so the tabs never paint and then move when the filter bar and
-  // the controls arrive around them. Once anything has shown, the tabs stay:
-  // a switch from Home changes the screen under them anyway.
+  // skeleton, so nothing paints and then moves when the head and the controls
+  // arrive. Once anything has shown, the screen stays: a switch from Home
+  // changes it under the header anyway.
   const [painted, setPainted] = useState(false);
   const waitingForList = !overview && !list && listState.name !== "failed" && !painted;
   useEffect(() => {
@@ -771,10 +770,36 @@ export function Library({
     !!activeProject &&
     !!onCreateInProject &&
     (activeProject.role === "owner" || activeProject.role === "editor");
+  // What the list's head says (LibraryList.tsx ListHeader): the list's name,
+  // or "Search results" over a query with the list it searched. The count
+  // shows once it is known: list_pages totals Loose Pages alone, so every
+  // other list counts its rows when the last answer held them all.
+  const listName = loose
+    ? LOOSE_PAGES
+    : shared
+      ? SHARED_PAGES
+      : params.projectId
+        ? PROJECT_PAGES
+        : ALL_PAGES;
+  const searched = !!(params.query || normalizedQuery);
+  const total = loose ? looseTotal : complete && !view.failed ? rows.length : null;
+  const heading = {
+    title: searched ? "Search results" : listName,
+    note: searched
+      ? listName === ALL_PAGES
+        ? null
+        : `in ${listName === PROJECT_PAGES ? activeProject?.title || "a Project" : listName}`
+      : total
+        ? `${total} ${total === 1 ? "Page" : "Pages"}`
+        : null,
+    // New Page makes a Page in no Project: not one for a list of other
+    // people's Pages, and a Project's list has Add Page of its own.
+    create: !shared && (loose || !params.projectId),
+  };
   if (waitingForList)
     return (
       <main className="page-library index-view library-view">
-        <h1 className="sr-only">Pages</h1>
+        <h1 className="sr-only">{heading.title}</h1>
         <ListSkeleton
           variant={shownDisplay === "grid" ? "grid" : "list"}
           className="index-status library-state"
@@ -783,74 +808,88 @@ export function Library({
     );
   return (
     <main className={`page-library index-view library-view${overview ? " library-home" : ""}`}>
-      {!loose && <h1 className="sr-only">{overview ? "Home" : "Pages"}</h1>}
-      {loose && list && (
-        <list.LooseHeader
-          count={looseTotal}
+      {overview ? (
+        <h1 className="sr-only">Home</h1>
+      ) : list ? (
+        <list.ListHeader title={heading.title} note={heading.note} onHome={onHome}>
+          {heading.create && (
+            <Button type="button" onClick={() => onCreate?.()} disabled={creating}>
+              <Plus size={18} aria-hidden="true" /> New Page
+            </Button>
+          )}
+        </list.ListHeader>
+      ) : (
+        <h1 className="sr-only">{heading.title}</h1>
+      )}
+      {!overview && !searchBridge && (
+        <form
+          className="index-search library-search-form"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            // A search reports itself once it lists, like typing.
+            const next = { ...listing.params(), query: text };
+            listing.load(next);
+            bodySearch.show(next);
+          }}
+        >
+          <label className="picker-search library-search">
+            <Search size={18} aria-hidden="true" />
+            <input
+              ref={search}
+              aria-label="Search Pages"
+              aria-keyshortcuts="/"
+              placeholder="Search Pages"
+              type="search"
+              enterKeyHint="search"
+              value={text}
+              onChange={(event) => {
+                // Clamped here rather than by maxLength, which counts code
+                // units and can keep half of an emoji.
+                const value = clampPagesQuery(event.target.value);
+                setText(value);
+                listing.search(value);
+              }}
+            />
+            {!text && (
+              <kbd className="library-search-key" aria-hidden="true">
+                /
+              </kbd>
+            )}
+          </label>
+        </form>
+      )}
+      {activeProject && list && (
+        <list.ProjectBanner
+          project={activeProject}
           creating={creating}
-          onCreate={() => onCreate?.()}
-          onHome={onHome}
+          onAddPage={canCreateInActiveProject ? onCreateInProject : undefined}
+          onOpenProject={onOpenProject}
+          onClear={() => choose({ projectId: null })}
         />
       )}
-      {!overview && !loose && (
-        <>
-          <div className="library-workspace-bar">
-            {list ? (
-              <list.ProjectFilterBar
-                projects={
-                  unknownProject
-                    ? projects?.filter((p) => p.project_id !== chosen.projectId)
-                    : projects
-                }
-                selectedProjectId={chosen.projectId === NO_PROJECT ? null : chosen.projectId}
-                unknownProject={unknownProject}
-                unavailable={chosen.access === "shared" ? SHARED_PROJECT_REASON : null}
-                onSelect={(projectId: string | null) => choose({ projectId })}
-                onOpenProject={onOpenProject}
-                onCreateProject={onCreateProject}
-              />
-            ) : (
-              <div className="project-filter-bar" />
-            )}
-            {!searchBridge && (
-              <form
-                className="index-search library-search-form"
-                role="search"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  // A search reports itself once it lists, like typing.
-                  const next = { ...listing.params(), query: text };
-                  listing.load(next);
-                  bodySearch.show(next);
-                }}
+      <div className={`library-controls${overview ? "" : " library-controls-plain"}`}>
+        {overview ? (
+          <>
+            {/* Home reaches each list from here; a list goes back by its
+                Home link. */}
+            <nav className="home-lists" aria-label="Lists">
+              <a href={PAGES_PATH} onClick={onShowAll && follow(() => onShowAll())}>
+                All Pages
+              </a>
+              <a
+                href={libraryPath("/", { access: "shared" })}
+                onClick={follow(() => choose({ access: "shared", projectId: null }))}
               >
-                <label className="picker-search library-search">
-                  <Search size={18} aria-hidden="true" />
-                  <input
-                    ref={search}
-                    aria-label="Search Pages"
-                    aria-keyshortcuts="/"
-                    placeholder="Search Pages"
-                    type="search"
-                    enterKeyHint="search"
-                    value={text}
-                    onChange={(event) => {
-                      // Clamped here rather than by maxLength, which counts code
-                      // units and can keep half of an emoji.
-                      const value = clampPagesQuery(event.target.value);
-                      setText(value);
-                      listing.search(value);
-                    }}
-                  />
-                  {!text && (
-                    <kbd className="library-search-key" aria-hidden="true">
-                      /
-                    </kbd>
-                  )}
-                </label>
-              </form>
-            )}
-            <div className="library-actions">
+                Shared with you
+              </a>
+              {onTrash && (
+                <a href={TRASH_PATH} onClick={follow(onTrash)}>
+                  <Trash2 size={15} aria-hidden="true" /> Trash
+                </a>
+              )}
+            </nav>
+            <div className="library-home-actions">
               <Button
                 type="button"
                 className="library-create-button"
@@ -861,83 +900,7 @@ export function Library({
                 <span className="library-create-label">New Page</span>
               </Button>
             </div>
-          </div>
-          {activeProject && list && (
-            <>
-              <list.ProjectBanner
-                project={activeProject}
-                creating={creating}
-                onAddPage={canCreateInActiveProject ? onCreateInProject : undefined}
-                onOpenProject={onOpenProject}
-                onClear={() => choose({ projectId: null })}
-              />
-            </>
-          )}
-        </>
-      )}
-      <div className={`library-controls${loose ? " library-controls-plain" : ""}`}>
-        {!loose && (
-          <div className="library-tabs">
-            <div className="library-tabs-primary" role="group" aria-label="Show">
-              {onHome && (
-                <button
-                  type="button"
-                  className="library-tab"
-                  aria-pressed={overview}
-                  onClick={() => {
-                    if (!overview) onHome();
-                  }}
-                >
-                  Home
-                </button>
-              )}
-              {!overview && (
-                <button
-                  type="button"
-                  className="library-tab"
-                  aria-pressed={chosen.access !== "shared"}
-                  onClick={() => {
-                    // At /, the plain view is Home, so everything is at /pages.
-                    // A search goes along.
-                    if (home && onShowAll)
-                      onShowAll(chosen.query ? { query: chosen.query } : undefined);
-                    else choose({ access: null, projectId: null });
-                  }}
-                >
-                  {ALL_PAGES_TAB}
-                </button>
-              )}
-              <button
-                type="button"
-                className="library-tab"
-                aria-pressed={chosen.access === "shared"}
-                onClick={() => choose({ access: "shared", projectId: null })}
-              >
-                Shared with you
-              </button>
-            </div>
-            {onTrash && (
-              <>
-                <span className="library-tabs-sep" aria-hidden="true" />
-                <button type="button" className="library-tab library-tab-trash" onClick={onTrash}>
-                  <Trash2 size={15} aria-hidden="true" /> Trash
-                </button>
-              </>
-            )}
-          </div>
-        )}
-        {overview ? (
-          <div className="library-home-actions">
-            <Button
-              type="button"
-              className="library-create-button"
-              onClick={() => onCreate?.()}
-              disabled={creating}
-            >
-              <Plus size={18} aria-hidden="true" />
-              <span className="library-create-label">New Page</span>
-            </Button>
-          </div>
+          </>
         ) : (
           list && (
             <list.LibraryOptions
@@ -947,6 +910,7 @@ export function Library({
               display={display}
               onDisplay={chooseDisplay}
               sortOnly={loose}
+              projectGroup={!shared}
             />
           )
         )}
@@ -976,13 +940,7 @@ export function Library({
           </p>
         )}
         {matchingProjects.length > 0 && list && (
-          <>
-            <list.MatchingProjects
-              projects={matchingProjects}
-              onOpenProject={onOpenProject}
-              onFilter={(projectId) => choose({ projectId })}
-            />
-          </>
+          <list.MatchingProjects projects={matchingProjects} onOpenProject={onOpenProject} />
         )}
         {/* Matches in Page text, above the title matches. */}
         {textSection && textModule && (

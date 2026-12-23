@@ -291,11 +291,16 @@ try {
   await peer.goBack();
   await expect(peer).toHaveURL(origin + "/");
   // Out-of-grammar segments are not a Page route.
+  // An address that names nothing lands on Home and says so.
   await peer.goto(`${origin}/p/${slugged.page_id}/view`);
   await expect(peer.getByRole("alert")).toContainText("not valid");
+  await expect(peer).toHaveURL(origin + "/");
+  await expect(peer.locator("main.library-home")).toBeVisible();
   // Missing routes remain visible instead of silently displaying an unrelated document.
   await peer.goto(origin + "/p/not-a-page");
   await expect(peer.getByRole("alert")).toContainText("not valid");
+  await expect(peer).toHaveURL(origin + "/");
+  await expect(peer.locator("main.library-home")).toBeVisible();
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({

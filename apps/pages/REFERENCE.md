@@ -5187,14 +5187,44 @@ A section with nothing to show is left out. Until `list_projects` answers,
 Home shows neither Projects nor Loose Pages, since their shape depends on
 whether the account has a Project.
 
-Home has no Sort, display or grouping controls and no Project filter. A search,
-the Shared with you tab, or any `sort`, `project` or `group` in the address at
-`/` shows the list there instead, with an All Pages tab beside Home. An account
-with no Pages and no Projects sees the Get started screen. The list's code and
-styles, and Trash, load as one chunk ([LibraryList.tsx](viewer/LibraryList.tsx))
-that Home does not need. The library reads that chunk through one loader
-([list-chunk.ts](viewer/list-chunk.ts)), so the filter bar, the controls and
-the rows appear in the same commit. A library that opens on a list shows one
+Home has no Sort, display or grouping controls. Where a tab row would sit it
+links to the lists: All Pages (`/pages`), Shared with you (`/?show=shared`)
+and Trash (`/trash`). A search, or any `show`, `sort`, `project` or `group` in
+the address at `/`, shows the list there instead. An account with no Pages and
+no Projects sees the Get started screen.
+
+Every list screen has one head ([ListHeader.tsx](viewer/ListHeader.tsx)): a
+Home link, the list's name with a note beside it, and at most one button.
+
+| Screen | Address | Name | Note | Button |
+| --- | --- | --- | --- | --- |
+| All Pages | `/pages` | All Pages | count | New Page |
+| Shared with you | `/?show=shared` | Shared with you | count | none |
+| Loose Pages | `/pages?show=owned&project=none` | Loose Pages | `loose_count` | New Page |
+| Search | `q` on any of them | Search results | the list searched, when it is not All Pages | New Page, on All Pages and Loose Pages |
+| Trash | `/trash` | Trash | count | Empty Trash |
+
+`list_pages` totals Loose Pages alone, so the other counts show once the last
+answer carried no cursor. No list screen has tabs or a Project bar; Home is
+the way between them. `project=<id>` still lists one Project's Pages, headed
+Project Pages with a banner that names the Project, for links made before a
+Project opened at `/project/<id>`. Nothing in the viewer links to it.
+
+`list_pages` says nothing about who shared a Page: a shared row carries its
+ID, title, times and `shared: true`. The host's access check knows the Page's
+owner and the caller's role, and the listing leaves both out, so Shared with
+you names no sharer.
+
+Trash lists the account's own trashed Pages, each with Restore and Delete
+permanently. It is an index route with one address, so Back, a reload and a
+pasted link reach it. An address that names nothing lands on Home with a
+"This Page link is not valid." strip, and Home's address replaces it.
+
+The list's code and styles, and Trash, load as one chunk
+([LibraryList.tsx](viewer/LibraryList.tsx)) that Home does not need. The
+library reads that chunk through one loader
+([list-chunk.ts](viewer/list-chunk.ts)), so the head, the controls and the
+rows appear in the same commit. A library that opens on a list shows one
 skeleton until the chunk arrives.
 
 The library's view lives in the address, defaults left out, so a reload, Back
@@ -5204,9 +5234,9 @@ and a shared link reproduce it
 | Parameter | Values | Effect |
 | --- | --- | --- |
 | `q` | text | `list_pages` `query`, trimmed and cut to its 200-unit limit |
-| `show` | `owned`, `shared` | `access`. `shared` is the Shared with you tab; `owned` has no tab and is reached by address or by a Project filter |
+| `show` | `owned`, `shared` | `access`. `shared` is Shared with you; `owned` is reached by address or with `project` |
 | `sort` | `title` | `sort: "title"`; omitted is Last activity |
-| `project` | a Project ID, or `none` | `project_id`; implies `show=owned`, dropped with `show=shared` (which `list_pages` refuses). `none` is the Loose Pages view: the Pages in no Project as a grid of Page cards under its own head (Home, the name and count, New Page), with Sort and none of the library's tabs, Project bar, grouping or display toggle; text search there covers every owned Page |
+| `project` | a Project ID, or `none` | `project_id`; implies `show=owned`, dropped with `show=shared` (which `list_pages` refuses). `none` is the Loose Pages view: the Pages in no Project as a grid of Page cards under its own head (Home, the name and count, New Page), with Sort and no grouping or display toggle; text search there covers every owned Page |
 | `group` | `none`, `project`, `date` | group sections over the loaded rows; omitted is `date` under Last activity (`none` under Title), `date` needs Last activity, and returning from Title to Last activity restores `date` |
 
 Library navigation, grouping, drafts, and view modes:
@@ -5217,8 +5247,8 @@ Library navigation, grouping, drafts, and view modes:
   mounted library directly (changing grouping alone sends no network request and
   preserves focus).
 - **Grouping & folding (`viewer/library-groups.ts`, `viewer/library-folds.ts`):**
-  groups organize loaded rows by Project (each Project, Your items, Shared with
-  you; hides the Source column) or by last activity (Today, Yesterday, Previous
+  groups organize loaded rows by Project (each Project, Loose Pages, Shared with
+  you; hides the Source column; not offered on Shared with you) or by last activity (Today, Yesterday, Previous
   7 days, Previous 30 days, each month of the last year, then each year, in
   order of first appearance, using `activityAt` = `content_updated_at ??
   updated_at` from [listing.ts](viewer/listing.ts)). Each group heading is a
@@ -5229,7 +5259,7 @@ Library navigation, grouping, drafts, and view modes:
   assigns headings a bar, tint, and label color (one of six hashed by Project
   ID, distinct accents for Shared with you and On this device, and a neutral
   age-fading accent for date groups; all ≥ 4.5:1 contrast in both themes).
-- **Layout stability & screen readers:** heading row, tabs, and menus stay fixed
+- **Layout stability & screen readers:** the head and menus stay fixed
   across loading, empty, and error states (shared box with fixed floor, reserved
   scrollbar gutter, progress bar along the control row dimming replaced rows).
   The Last activity column announces `"Last active 2 days ago, …"` to screen

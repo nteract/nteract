@@ -51,8 +51,15 @@ async function unopen(pageId) {
 }
 const listed = async (page, pageId, args = {}) =>
   (await tool(page, "list_pages", args)).body.pages.some((entry) => entry.page_id === pageId);
+/** Trash by Home's link when `page` is on Home, else by its address. */
 async function openTrash(page) {
-  await page.getByRole("button", { name: "Trash", exact: true }).click();
+  if (new URL(page.url()).pathname === "/")
+    await page
+      .getByRole("navigation", { name: "Lists" })
+      .getByRole("link", { name: "Trash", exact: true })
+      .click();
+  else await page.goto(origin + "/trash");
+  await expect(page).toHaveURL(origin + "/trash");
   await expect(page.locator(".trash-view")).toBeVisible();
 }
 /** This browser's local catalog entries for a Page: whether each is

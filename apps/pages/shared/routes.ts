@@ -38,6 +38,7 @@ export type InboxView = "waiting" | "unread" | "open" | "resolved";
 export type PageRoute =
   | { kind: "projects"; path: string }
   | { kind: "inbox"; inbox: InboxView; path: string }
+  | { kind: "trash"; path: string }
   | { kind: "pages"; library: LibraryView; path: string }
   | { kind: "project"; projectId: string; path: string; slug: string | null }
   | { kind: "page"; pageId: string; path: string; slug: string | null }
@@ -428,6 +429,9 @@ export const inboxPath = (view: unknown = INBOX_VIEWS[0]): string => {
   const current = normalizeInboxView(view);
   return current === INBOX_VIEWS[0] ? INBOX_PATH : `${INBOX_PATH}?view=${current}`;
 };
+// Trash (viewer/TrashView.tsx): the account's own trashed Pages. It has no
+// view to keep, so its address is the bare path.
+export const TRASH_PATH = "/trash";
 /**
  * Index routes render from the shell alone; the editor chunk waits until a
  * Page opens. Home (/) is the library too but starts the editor at boot,
@@ -435,8 +439,11 @@ export const inboxPath = (view: unknown = INBOX_VIEWS[0]): string => {
  */
 export const isIndexRoute = (
   route: PageRoute | null | undefined,
-): route is Extract<PageRoute, { kind: "projects" | "pages" | "inbox" }> =>
-  route?.kind === "projects" || route?.kind === "pages" || route?.kind === "inbox";
+): route is Extract<PageRoute, { kind: "projects" | "pages" | "inbox" | "trash" }> =>
+  route?.kind === "projects" ||
+  route?.kind === "pages" ||
+  route?.kind === "inbox" ||
+  route?.kind === "trash";
 /**
  * Both addresses of the Pages library.
  */
@@ -457,6 +464,7 @@ export function readPageRoute(input: string | URL): PageRoute {
     const inbox = normalizeInboxView(url.searchParams.get("view"));
     return { kind: "inbox", inbox, path: inboxPath(inbox) };
   }
+  if (/^\/trash\/?$/.test(url.pathname)) return { kind: "trash", path: TRASH_PATH };
   if (/^\/pages\/?$/.test(url.pathname)) {
     const library = readLibraryView(url.searchParams);
     return { kind: "pages", library, path: libraryPath(PAGES_PATH, library) };

@@ -105,7 +105,7 @@ test("groups keep the order their first row appears in, and count loaded rows", 
     ["On this device", [id(9)]],
     ["Launch", [id(1), id(5)]],
     ["Shared with you", [id(2), id(6)]],
-    ["Your items", [id(3)]],
+    ["Loose Pages", [id(3)]],
     ["Notes", [id(4)]],
   ]);
   assert.deepEqual(summary(groupRows(rows, "date", { now, ...utc })), [

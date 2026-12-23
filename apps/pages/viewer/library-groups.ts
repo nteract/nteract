@@ -36,7 +36,7 @@ export type LibraryRowSection<T> = {
 /** Rows only this browser holds (deviceRows) group on their own, first. */
 export const DEVICE_GROUP = Object.freeze({ key: "device", label: "On this device" });
 /** Owned rows outside any Project. */
-export const ITEMS_GROUP = Object.freeze({ key: "items", label: "Your items" });
+export const ITEMS_GROUP = Object.freeze({ key: "items", label: "Loose Pages" });
 /** Rows shared with the account. They never reveal a Project. */
 export const SHARED_GROUP = Object.freeze({ key: "shared", label: "Shared with you" });
 /** Rows without a readable time. */

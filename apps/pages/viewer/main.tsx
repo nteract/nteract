@@ -40,6 +40,7 @@ import {
   LIBRARY_DEFAULTS,
   PAGES_PATH,
   PROJECTS_PATH,
+  TRASH_PATH,
   clampPagesQuery,
   inboxPath,
   isIndexRoute,
@@ -127,7 +128,7 @@ import type { LibraryProps } from "./Library.tsx";
 import type { CommentThread } from "./CommentsPanel.tsx";
 import type { NoAccessState } from "./no-access.ts";
 
-type ScreenKind = "home" | "pages" | "projects" | "inbox";
+type ScreenKind = "home" | "pages" | "projects" | "inbox" | "trash";
 type Visit = {
   kind: ScreenKind;
   principal: string | null;
@@ -391,7 +392,6 @@ function App() {
     // This browser's local catalog for the account (local-catalog.ts), as
     // the last refresh read it. The library and the picker show its drafts.
     [localListing, setLocalListing] = useState<LocalListing | null>(null),
-    [trashOpen, setTrashOpen] = useState(false),
     // A Page the host refused to open for its document format, with no
     // session: { pageId, principal } for its stopped screen, or null.
     [unopened, setUnopened] = useState<Unopened | null>(null),
@@ -480,7 +480,6 @@ function App() {
     screen = useRef<{
       index: Visit | null;
       projectOpen: string | null;
-      trashOpen: boolean;
       opening: boolean;
       placement: Placement | null;
       unopened: Unopened | null;
@@ -529,7 +528,7 @@ function App() {
     pageActionsTrigger,
     resetPanels,
   } = panels;
-  screen.current = { index, projectOpen, trashOpen, opening, placement, unopened, noAccess };
+  screen.current = { index, projectOpen, opening, placement, unopened, noAccess };
   // The block whose editor holds the Page's selection, read by returnFocus.
   activeBlock.current = active;
   // True while `revision` is the latest navigation and `principal` still the
@@ -965,7 +964,6 @@ function App() {
     setNotice("");
     setOpening(false);
     picker.close();
-    setTrashOpen(false);
     setUnopened(null);
     dispatchNoAccess({ type: "cleared" });
     setProjectOpen(null);
@@ -1029,7 +1027,8 @@ function App() {
       void openProject(route.projectId, { anchor, slug: route.slug ?? null });
     }
   }
-  /** Show an index route (readPageRoute's `projects`, `pages` or `inbox`). */
+  /** Show an index route (readPageRoute's `projects`, `pages`, `inbox` or
+   * `trash`). */
   function openIndex(route: PageRoute, { historyMode = "push" } = {}) {
     if (!isIndexRoute(route)) return;
     home(null, { historyMode: "none", refreshCatalog: false });
@@ -1097,9 +1096,9 @@ function App() {
     setError("");
     retry();
   };
+  /** Trash is its own address, so Back returns to what showed before it. */
   function showTrash() {
-    home(null, { refreshCatalog: false });
-    setTrashOpen(true);
+    openIndex(readPageRoute(TRASH_PATH));
   }
   async function reopen(id: string, { restore = false } = {}) {
     // Access changed on the host; open a fresh session for the current grant.
@@ -1129,7 +1128,6 @@ function App() {
       !!shown &&
       !shown.opening &&
       !shown.projectOpen &&
-      !shown.trashOpen &&
       !shown.unopened &&
       shown.noAccess.name === "none" &&
       (shown.index?.kind === "home" || shown.index?.kind === "pages") &&
@@ -1171,10 +1169,10 @@ function App() {
     // Replace drops unknown or default parameters from the address.
     else if (route.kind === "home")
       home(null, { historyMode: "replace", refreshCatalog: false, library: route.library });
+    // An address that names nothing lands on Home, which says so. Replace
+    // puts Home's address in its place, so a reload shows Home alone.
     else {
-      host.navigate();
-      releaseCurrent();
-      setOpening(false);
+      home(null, { historyMode: "replace", refreshCatalog: false });
       setError("This Page link is not valid.");
     }
     // The Projects index requests its first page through the same ProjectList
@@ -1396,7 +1394,10 @@ function App() {
   const dashboardScreen =
     !!account && !page && !opening && !projectOpen && !unopened && noAccess.name === "none";
   const isLibraryScreen =
-    dashboardScreen && !trashOpen && index?.kind !== "inbox" && index?.kind !== "projects";
+    dashboardScreen &&
+    index?.kind !== "trash" &&
+    index?.kind !== "inbox" &&
+    index?.kind !== "projects";
   useEffect(() => {
     const principal = account?.principal;
     if (!isLibraryScreen || !principal || !localListing) return;
@@ -1429,7 +1430,8 @@ function App() {
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
   }, [dashboardScreen]);
-  const refreshHeaderInbox = dashboardScreen && (trashOpen || index?.kind === "projects");
+  const refreshHeaderInbox =
+    dashboardScreen && (index?.kind === "trash" || index?.kind === "projects");
   useEffect(() => {
     if (!refreshHeaderInbox) return;
     inboxCount.refresh();
@@ -1916,13 +1918,15 @@ function App() {
     document.title = brandTabTitle(
       page
         ? page.title || "Untitled"
-        : index?.kind === "projects" && !projectOpen && !trashOpen && !opening
+        : index?.kind === "projects" && !projectOpen && !opening
           ? "Projects"
-          : index?.kind === "inbox" && !projectOpen && !trashOpen && !opening
+          : index?.kind === "inbox" && !projectOpen && !opening
             ? "Inbox"
-            : undefined,
+            : index?.kind === "trash" && !projectOpen && !opening
+              ? "Trash"
+              : undefined,
     );
-  }, [page?.title, index, projectOpen, trashOpen, opening]);
+  }, [page?.title, index, projectOpen, opening]);
   // The open Page's title as this tab has it, over a listing's older copy.
   const ownTitle = <T extends { page_id: string }>(item: T) =>
     page && item.page_id === page.page_id ? { ...item, title: page.title } : item;
@@ -2615,33 +2619,14 @@ function App() {
                 onOtherAccount={() => accountHooks.otherAccount()}
               />
             </Suspense>
-          ) : trashOpen ? (
-            <Suspense
-              fallback={
-                <main className="welcome">
-                  <p role="status">Loading Trash…</p>
-                </main>
-              }
-            >
+          ) : index?.kind === "trash" ? (
+            <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
               <LazyTrashView
+                key={index.visit}
                 tool={tool}
                 principal={account.principal}
                 identity={authentication.current?.identity}
-                projects={projects}
-                creating={creating}
-                onBack={() => home(null)}
-                onSelectTab={(access) =>
-                  home(null, { refreshCatalog: false, library: { ...LIBRARY_DEFAULTS, access } })
-                }
-                onSelectProject={(projectId) =>
-                  home(null, {
-                    refreshCatalog: false,
-                    library: { ...LIBRARY_DEFAULTS, projectId },
-                  })
-                }
-                onOpenProject={(id) => openProject(id)}
-                onCreate={create}
-                onCreateProject={() => setContainerDialog({ kind: "create" })}
+                onHome={() => home(null)}
                 onOpen={(id, link) => open(id, { slug: link?.slug ?? null })}
                 onRestored={async () => {
                   listingCache.forgetOwnedViews();

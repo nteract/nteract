@@ -510,7 +510,7 @@ test("initial session error detail stays in disclosure while signed-in renewal b
 
 test("/pages and /projects render from the shell without importing the editor", async () => {
   for (const [path, heading, tab, listing] of [
-    ["/pages", "Pages", "Pages", "list_pages"],
+    ["/pages", "All Pages", "Pages", "list_pages"],
     ["/projects/", "Projects", "Projects · Pages", "list_projects"],
   ]) {
     history.replaceState(null, "", path);
@@ -626,7 +626,7 @@ test("an inbox found unavailable from /inbox hides the library's Inbox without a
   }
 });
 
-test("Home has header search, Inbox corner and Trash tab, and leaves the list's controls to /pages", async () => {
+test("Home has header search, Inbox corner and links to the lists, and leaves the list's controls to /pages", async () => {
   history.replaceState(null, "", "/");
   const before = globalThis.__editorImports ?? 0;
   await boot(signedIn, catalog);
@@ -638,15 +638,29 @@ test("Home has header search, Inbox corner and Trash tab, and leaves the list's 
   assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill on the dashboard");
   assert.ok(document.querySelector('header input[type="search"]'), "omni search lives in header");
   assert.ok(document.querySelector("header a.library-inbox"), "Inbox sits in the header corner");
-  assert.ok(document.querySelector(".library-tab-trash"), "Trash sits in the dashboard tabs");
+  assert.deepEqual(
+    [...document.querySelectorAll('nav.home-lists[aria-label="Lists"] a')].map((link) => [
+      link.textContent.trim(),
+      link.getAttribute("href"),
+    ]),
+    [
+      ["All Pages", "/pages"],
+      ["Shared with you", "/?show=shared"],
+      ["Trash", "/trash"],
+    ],
+    "Home links to each list",
+  );
+  assert.equal(markup('[role="group"][aria-label="Show"]'), null, "Home has no tab row");
   for (const label of ["Display", "Group by"])
     assert.equal(markup(`[role="group"][aria-label="${label}"]`), null, `Home has no ${label}`);
   // The full list keeps them.
   history.pushState(null, "", "/pages");
   await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
   await until(() => document.querySelector('[role="group"][aria-label="Display"]'));
-  assert.equal(document.querySelector("main h1")?.textContent, "Pages");
+  assert.match(document.querySelector("main h1")?.textContent, /^All Pages/);
   assert.equal(markup("main.library-home"), null);
+  assert.equal(markup("nav.home-lists"), null, "a list has no links to the other lists");
+  assert.equal(document.querySelector("main a.index-back-link")?.getAttribute("href"), "/");
   assert.equal(
     document.querySelector('[aria-label="List view"]').getAttribute("aria-pressed"),
     "true",
@@ -698,44 +712,62 @@ test("?grid=1 opens the library on the grid; a no-query reload keeps the stored 
 });
 
 test("a library choice pushes the address at / and /pages, and Back restores the view", async () => {
-  for (const base of ["/", "/pages"]) {
-    history.replaceState(null, "", base);
-    const app = await boot(signedIn, {
-      ...catalog,
-      list_pages: {
-        pages: [{ page_id: "1a160b47-6df1-4983-81eb-489ca5a26812", title: "Roadmap" }],
-        next_cursor: null,
-      },
-    });
-    await settle();
-    const tab = (label) =>
-      [...document.querySelectorAll('[role="group"][aria-label="Show"] button')].find(
-        (element) => element.textContent === label,
-      );
-    await act(() => {
-      tab("Shared with you").dispatchEvent(
-        new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
-      );
-    });
-    await settle();
-    const shared = base === "/" ? "/?show=shared" : "/pages?show=shared";
-    assert.equal(location.pathname + location.search, shared, base);
-    assert.equal(tab("Shared with you").getAttribute("aria-pressed"), "true");
-    history.back();
-    await settle();
-    assert.equal(location.pathname + location.search, base, `${base}: Back`);
-    const plain = base === "/" ? "Home" : "All Pages";
-    assert.equal(
-      tab(plain).getAttribute("aria-pressed"),
-      "true",
-      `${base}: Back restores ${plain}`,
-    );
-    history.forward();
-    await settle();
-    assert.equal(location.pathname + location.search, shared, `${base}: Forward`);
-    assert.equal(tab("Shared with you").getAttribute("aria-pressed"), "true");
-    assert.deepEqual(app.banners(), []);
-  }
+  const listed = {
+    ...catalog,
+    list_pages: {
+      pages: [{ page_id: "1a160b47-6df1-4983-81eb-489ca5a26812", title: "Roadmap" }],
+      next_cursor: null,
+    },
+  };
+  const heading = () => document.querySelector("main h1")?.firstChild?.textContent;
+  // Home's link to Shared with you is a choice at /.
+  history.replaceState(null, "", "/");
+  const home = await boot(signedIn, listed);
+  await settle();
+  await click(document.querySelector('nav.home-lists a[href="/?show=shared"]'));
+  await settle();
+  assert.equal(location.pathname + location.search, "/?show=shared");
+  assert.equal(heading(), "Shared with you");
+  history.back();
+  await settle();
+  assert.equal(location.pathname + location.search, "/", "Back");
+  assert.ok(document.querySelector("main.library-home"), "Back restores Home");
+  history.forward();
+  await settle();
+  assert.equal(location.pathname + location.search, "/?show=shared", "Forward");
+  assert.equal(heading(), "Shared with you");
+  // Its Home link is the way back, as a new entry.
+  await click(document.querySelector("main a.index-back-link"));
+  await settle();
+  assert.equal(location.pathname + location.search, "/");
+  assert.ok(document.querySelector("main.library-home"));
+  assert.deepEqual(home.banners(), []);
+
+  // A sort is a choice at /pages.
+  history.replaceState(null, "", "/pages");
+  const pages = await boot(signedIn, listed);
+  await settle();
+  await click(document.querySelector('button[aria-haspopup="menu"][aria-label^="Sort: "]'));
+  await click(
+    [...document.querySelectorAll('[role="menuitemradio"]')].find((item) =>
+      item.textContent.includes("Title"),
+    ),
+  );
+  await settle();
+  assert.equal(location.pathname + location.search, "/pages?sort=title");
+  history.back();
+  await settle();
+  assert.equal(location.pathname + location.search, "/pages", "/pages: Back");
+  assert.match(
+    document
+      .querySelector('button[aria-haspopup="menu"][aria-label^="Sort: "]')
+      .getAttribute("aria-label"),
+    /Last activity/,
+  );
+  history.forward();
+  await settle();
+  assert.equal(location.pathname + location.search, "/pages?sort=title", "/pages: Forward");
+  assert.deepEqual(pages.banners(), []);
   history.replaceState(null, "", "/");
 });
 
@@ -775,7 +807,7 @@ test("a Page opened from a /pages search keeps its address when the editor fails
     assert.equal(shownPagePath(), `/p/${pageId}`);
     assert.ok(document.querySelector(".build-update[role=alert]"), "the reload banner shows");
     // The listing behind the banner kept the search that was typed.
-    assert.equal(document.querySelector("main h1")?.textContent, "Pages");
+    assert.equal(document.querySelector("main h1")?.textContent, "Search results");
     assert.equal(document.querySelector('input[type="search"]').value, "road");
     // Back returns to that search, and from there the address follows it again.
     history.back();
@@ -3016,10 +3048,7 @@ test("a list_projects answer for another account checks the session, and stops a
   for (let i = 0; i < 4; i++) await settle();
   assert.equal(sessionRequests(app), sessions, "and then it stops");
   assert.equal(toolCalls(app, "list_projects"), projects);
-  const choices = [...document.querySelectorAll(".project-filter-bar .project-chit-label")].map(
-    (label) => label.textContent,
-  );
-  assert.equal(choices.includes("His"), false, `Bob's Projects never show: ${choices.join(", ")}`);
+  assert.doesNotMatch(document.body.textContent, /\bHis\b/, "Bob's Projects never show");
 });
 
 test("the switcher picker never repaints a walk past the age limit or after a 401", async (t) => {
@@ -3089,11 +3118,7 @@ test("the switcher picker never repaints a walk past the age limit or after a 40
   await settle();
   delete gate.promise;
   gate.refuse = true;
-  await click(
-    [...document.querySelectorAll('[role="group"][aria-label="Show"] button')].find(
-      (element) => element.textContent === "Shared with you",
-    ),
-  );
+  await click(document.querySelector('nav.home-lists a[href="/?show=shared"]'));
   await settle();
   gate.refuse = false;
   await click(button("Try again"));
@@ -3305,7 +3330,8 @@ test("a switcher walk answered for another account says so when the session chec
 
 test("a 401 during recovery still ends with the account's Projects shown", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  // A search lists the Projects its text matches, whatever list_pages says.
+  history.replaceState(null, "", "/pages?q=Launch");
   const server = { refusePages: false, projectRefusals: 0 };
   const refused = () =>
     Response.json({ error: "Sign in required", code: "unauthenticated" }, { status: 401 });
@@ -3335,18 +3361,15 @@ test("a 401 during recovery still ends with the account's Projects shown", async
   await settle();
   await settle();
   assert.equal(toolCalls(app, "list_projects"), projects + 3, "Back, recovery, and its rerun");
-  await until(() =>
-    [...document.querySelectorAll(".project-filter-bar .project-chit-label")].some(
-      (label) => label.textContent === "Launch",
-    ),
-  );
-  const choices = [...document.querySelectorAll(".project-filter-bar .project-chit-label")].map(
-    (label) => label.textContent,
-  );
-  assert.ok(choices.includes("Launch"), `the Projects show: ${choices.join(", ")}`);
+  const matched = () =>
+    [...document.querySelectorAll(".library-matching-project-link")].map(
+      (link) => link.textContent,
+    );
+  await until(() => matched().includes("Launch"));
+  assert.ok(matched().includes("Launch"), `the Projects show: ${matched().join(", ")}`);
 });
 
-test("dashboard Trash tab and header omni search transition cleanly within the unified shell", async (t) => {
+test("Trash has its own address, and header omni search leaves it for the search results", async (t) => {
   cleanUp(t);
   history.replaceState(null, "", "/");
   await boot(signedIn, {
@@ -3380,12 +3403,29 @@ test("dashboard Trash tab and header omni search transition cleanly within the u
   );
   assert.equal(document.activeElement, document.querySelector('header input[type="search"]'));
 
-  await click(document.querySelector(".library-tab-trash"));
+  const heading = () => document.querySelector("main h1")?.firstChild?.textContent;
+  await click(document.querySelector('nav.home-lists a[href="/trash"]'));
   await settle();
-  assert.equal(document.querySelector("main h1")?.textContent, "Trash");
+  assert.equal(location.pathname + location.search, "/trash", "Trash is an address");
+  assert.equal(document.title, "Trash · Pages");
+  assert.equal(heading(), "Trash");
+  assert.equal(document.querySelector("main h1 .library-list-note")?.textContent, "1 Page");
   assert.ok(document.querySelector("main.index-view.library-view.trash-view"));
-  assert.equal(document.querySelector(".library-tab-trash")?.getAttribute("aria-current"), "page");
+  assert.equal(markup('[role="group"][aria-label="Show"]'), null, "Trash has no tab row");
   assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill in Trash");
+  assert.deepEqual(
+    [...document.querySelectorAll(".trash-row .page-card-title")].map((node) => node.textContent),
+    ["Old draft"],
+  );
+  // Back returns to Home, and Forward to Trash.
+  history.back();
+  await settle();
+  assert.equal(location.pathname, "/");
+  assert.ok(document.querySelector("main.library-home"), "Back from Trash shows Home");
+  history.forward();
+  await settle();
+  assert.equal(location.pathname, "/trash");
+  assert.equal(heading(), "Trash");
 
   // Typing in header Omni Search from Trash transitions directly back to the library with the query.
   const search = document.querySelector('header input[type="search"]');
@@ -3396,14 +3436,56 @@ test("dashboard Trash tab and header omni search transition cleanly within the u
     search.dispatchEvent(new window.Event("input", { bubbles: true }));
   });
   await settle();
-  assert.equal(document.querySelector("main h1")?.textContent, "Pages");
+  assert.equal(heading(), "Search results");
+  assert.equal(location.pathname + location.search, "/?q=road");
   assert.equal(document.querySelector('header input[type="search"]').value, "road");
 
-  // Switching to Trash clears the stale library query from the header search input.
-  await click(document.querySelector(".library-tab-trash"));
+  // Trash's Home link goes to Home, and a visit to Trash clears the stale
+  // library query from the header search input.
+  await click(document.querySelector("main a.index-back-link"));
   await settle();
-  assert.equal(document.querySelector("main h1")?.textContent, "Trash");
+  assert.ok(document.querySelector("main.library-home"));
+  await click(document.querySelector('nav.home-lists a[href="/trash"]'));
+  await settle();
+  assert.equal(heading(), "Trash");
   assert.equal(document.querySelector('header input[type="search"]').value, "");
+  await click(document.querySelector("main a.index-back-link"));
+  await settle();
+  assert.equal(location.pathname, "/", "Trash's Home link goes to Home");
+});
+
+test("/trash opens from a pasted link and a reload, without importing the editor", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/trash/");
+  const before = globalThis.__editorImports ?? 0;
+  const app = await boot(signedIn, {
+    ...catalog,
+    list_pages: (args) => ({
+      pages: args.in_trash ? [] : [{ page_id: ROADMAP, title: "Roadmap" }],
+      next_cursor: null,
+      principal: "one",
+    }),
+  });
+  await settle();
+  assert.equal(location.pathname, "/trash", "the trailing slash is dropped");
+  assert.equal(document.querySelector("main h1")?.textContent, "Trash");
+  assert.match(document.querySelector("main")?.textContent ?? "", /Trash is empty\./);
+  assert.equal(document.querySelector("main h1 .library-list-note"), null, "no count when empty");
+  assert.equal(button("Empty Trash"), undefined, "nothing to empty");
+  assert.equal(globalThis.__editorImports ?? 0, before, "/trash imported the editor");
+  assert.deepEqual(app.banners(), []);
+});
+
+test("an address that names nothing lands on Home and says the link is not valid", async (t) => {
+  cleanUp(t);
+  for (const path of ["/nowhere", "/p/not-a-page", "/project/nope"]) {
+    history.replaceState(null, "", path);
+    const app = await boot(signedIn, catalog);
+    await settle();
+    assert.equal(location.pathname + location.search, "/", `${path} lands on Home's address`);
+    assert.ok(document.querySelector("main.library-home"), `${path} shows Home`);
+    assert.deepEqual(app.banners(), ["This Page link is not valid."], path);
+  }
 });
 
 test("Move to… opens nothing if the account changed while read_page was asked", async (t) => {
@@ -3668,8 +3750,9 @@ test("Back from a regular Page requests list_projects immediately without waitin
 
 test("Library tab return and stale project_not_found filter refresh list_projects without looping 404s", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/?show=owned");
   const deletedProject = "prj_3d2f8c10-4b7a-4e92-8f61-9a0b1c2d3e4f";
+  // An older link to one Project's list: nothing in the app links here now.
+  history.replaceState(null, "", `/?project=${deletedProject}`);
   const launchDoc = "2b160b47-6df1-4983-81eb-489ca5a26812";
   let deleted = false;
   let missingProjectPageCalls = 0;
@@ -3696,23 +3779,17 @@ test("Library tab return and stale project_not_found filter refresh list_project
     }),
   });
   await settle();
-  const findChit = (label) =>
-    [...document.querySelectorAll(".project-chit")].find((el) => el.textContent?.includes(label));
-  assert.ok(findChit("Archive"), "the Project pill shows before deletion");
+  const banner = () => document.querySelector(".library-project-banner-title")?.textContent;
+  assert.equal(banner(), "Archive", "the Project's banner shows before deletion");
+  assert.equal(document.querySelector("main h1")?.textContent, "Project Pages");
 
-  // Delete the Project externally, then click the stale pill before switching tabs.
+  // Delete the Project externally, then come back to the tab.
   deleted = true;
-  await act(async () => {
-    findChit("Archive").click();
-  });
+  await act(() => window.dispatchEvent(new window.Event("blur")));
+  await act(() => window.dispatchEvent(new window.Event("focus")));
   await settle();
   assert.equal(missingProjectPageCalls, 1);
-  assert.equal(
-    findChit("Archive"),
-    undefined,
-    "the stale Project title drops after project_not_found",
-  );
-  assert.ok(findChit("Unknown Project"), "the active filter falls back to Unknown Project");
+  assert.equal(banner(), undefined, "the stale Project title drops after project_not_found");
   assert.match(
     document.querySelector(".library-filter-notice")?.textContent ?? "",
     /This Project isn't one you can open\./,
@@ -3731,7 +3808,7 @@ test("Library tab return and stale project_not_found filter refresh list_project
   await act(() => window.dispatchEvent(new window.Event("blur")));
   await act(() => window.dispatchEvent(new window.Event("focus")));
   await settle();
-  assert.ok(findChit("Archive"));
+  assert.equal(banner(), "Archive");
   assert.ok(!document.querySelector(".library-filter-notice"));
   assert.match(document.body.textContent, /No Pages in this Project/);
 });

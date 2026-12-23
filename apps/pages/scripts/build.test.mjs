@@ -772,12 +772,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/LibraryList.tsx",
   );
   assert.ok(libraryList, "LibraryList.tsx loads only for a list, a search or /trash");
-  for (const module of [
-    "viewer/LibraryList.tsx",
-    "viewer/TrashView.tsx",
-    "viewer/ProjectFilterBar.tsx",
-    "viewer/ChoiceMenu.tsx",
-  ])
+  for (const module of ["viewer/LibraryList.tsx", "viewer/TrashView.tsx", "viewer/ChoiceMenu.tsx"])
     assert.equal(shell.includes(module), false, `${module} stays out of the shell`);
   assert.ok(shell.includes("viewer/LibraryHome.tsx"), "Home renders from the shell");
   assert.equal(
