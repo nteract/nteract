@@ -223,6 +223,8 @@ test("a deployment's own Markdown is previewed without the example request", asy
     assert.deepEqual(globalThis.__previews[0].input.parts, [
       { kind: "markdown", markdown: "# Ours" },
     ]);
+    // The example's title names the example's content, not the deployment's.
+    assert.equal(globalThis.__previews[0].input.title, "Meeting notes");
     await act(() => ui.tabs()[1].click());
     assert.ok(ui.host.querySelector(".get-started-ask"));
   } finally {

@@ -20,6 +20,14 @@ export function isStarter(value: unknown): value is StarterId {
 }
 
 /**
+ * The title of a copy of starter `id`, and of its preview. The example's own
+ * title names the example's content, so a copy made from a deployment's
+ * Markdown takes the starter's label.
+ */
+export const starterTitle = (id: StarterId, overridden: boolean): string =>
+  overridden ? starters[id].label : starters[id].title;
+
+/**
  * The ids of the three starters this set replaced, and the starter each one
  * became. A deployment's `PAGES_STARTERS`, its `PAGES_STARTER_<ID>_MARKDOWN`
  * variables and a create_page retry may still name one.

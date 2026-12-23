@@ -1,6 +1,6 @@
 import type { DurableObjectState, DurableObjectStorage } from "@cloudflare/workers-types";
 import { MAX_DEPTH, deriveLocation } from "../model/location.ts";
-import { starterId, starters } from "../shared/starter-pages.ts";
+import { starterId, starterTitle } from "../shared/starter-pages.ts";
 import { starterContent } from "../shared/starter-content.ts";
 import { partsAssets } from "../shared/starter-parts.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
@@ -121,7 +121,7 @@ export async function completeCreation(
       registering
         ? { ...args, page_id: pageId }
         : {
-            title: starter ? starters[starter].title : args.title,
+            title: starter ? starterTitle(starter, intent.starterOverride === true) : args.title,
             markdown: starter ? intent.templateBody : args.markdown,
             page_id: pageId,
             ...(delegated && { owner }),

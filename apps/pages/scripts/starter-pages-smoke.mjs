@@ -193,7 +193,8 @@ try {
   const custom = await tool(other, "create_page", { starter: "focus", nonce: crypto.randomUUID() });
   assert.equal(custom.status, 200, JSON.stringify(custom.body));
   const read = await tool(other, "read_page", { page_id: custom.body.page_id });
-  assert.equal(read.body.title, starters.meeting.title);
+  // The deployment's text takes the starter's label, not the example's title.
+  assert.equal(read.body.title, starters.meeting.label);
   assert.match(read.body.blocks[0].markdown, /My deployment focus/);
   // The preview shows the deployment's text, without the default prompt.
   const fresh = await signIn(browser, origin, "alice@localhost");

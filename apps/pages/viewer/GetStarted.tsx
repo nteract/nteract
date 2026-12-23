@@ -6,7 +6,12 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { Database, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { starterContent, starterParts } from "../shared/starter-content.ts";
-import { readStarterOffers, starters, type StarterId } from "../shared/starter-pages.ts";
+import {
+  readStarterOffers,
+  starterTitle,
+  starters,
+  type StarterId,
+} from "../shared/starter-pages.ts";
 import {
   agentFlag,
   start,
@@ -27,12 +32,15 @@ type PreviewAgent = import("./starter-preview.ts").PreviewAgent;
  */
 function StarterPreview({
   id,
+  title,
   markdown,
   agent,
   onDrawn,
   onFailed,
 }: {
   id: StarterId;
+  /** The title a copy would have. It follows `id` and `markdown`. */
+  title: string;
   /** The deployment's own Markdown for this starter, when it set one. */
   markdown?: string;
   agent: PreviewAgent;
@@ -53,7 +61,7 @@ function StarterPreview({
       .then(([editor]) => {
         if (closed) return;
         preview = editor.drawStarterPreview(host, {
-          title: starters[id].title,
+          title,
           parts: starterParts(id, markdown),
           data: starterContent[id],
           agent: latest.current.agent,
@@ -171,6 +179,7 @@ export default function GetStarted({
   const selected = state.selected;
   const offer = state.starters.find((starter) => starter.id === selected);
   const content = starterContent[selected];
+  const title = starterTitle(selected, offer?.markdown !== undefined);
   const tabId = (id: StarterId) => `${base}-tab-${id}`;
   const panelId = `${base}-panel`;
   const copying = state.copy === "copying";
@@ -258,14 +267,14 @@ export default function GetStarted({
             <div
               className="get-started-preview"
               role="group"
-              aria-label={`Preview of ${starters[selected].title}`}
+              aria-label={`Preview of ${title}`}
               aria-busy={state.preview === "loading"}
               tabIndex={0}
             >
               {state.preview === "failed" ? (
                 <div className="get-started-preview-failed">
                   <p>
-                    <strong>{starters[selected].title}</strong>
+                    <strong>{title}</strong>
                   </p>
                   <p>The preview didn’t load. A copy still opens the whole Page.</p>
                   <Button
@@ -293,6 +302,7 @@ export default function GetStarted({
                   <StarterPreview
                     key={selected}
                     id={selected}
+                    title={title}
                     markdown={offer?.markdown}
                     agent={agent}
                     onDrawn={(id) => send({ type: "previewDrawn", id })}

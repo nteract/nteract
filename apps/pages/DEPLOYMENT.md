@@ -2090,8 +2090,10 @@ bucket binding; without it they are left out.
 To supply your own content for a starter, set
 `PAGES_STARTER_<ID>_MARKDOWN`, for example `PAGES_STARTER_MEETING_MARKDOWN`.
 Your Markdown replaces the starter’s text and pictures; its charts and tables
-follow your Markdown. The preview shows your Markdown too, and hides the
-example request, which describes the bundled content. Changes apply to future
+follow your Markdown. A copy is then titled with the starter’s name, such as
+“Meeting notes”, instead of the bundled example’s title. The preview shows
+your Markdown too, and hides the example request, which describes the bundled
+content. Changes apply to future
 copies. `/api/starters` lists the offered ids to anyone and adds your
 Markdown only for a signed-in account.
 
