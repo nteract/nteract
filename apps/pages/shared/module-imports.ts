@@ -1,6 +1,7 @@
 // The JS build of the lexer: no WebAssembly and no async init, so it runs in
 // a Worker and in celld, which refuse to compile WebAssembly from bytes.
 import { parse } from "es-module-lexer/js";
+import { transpileJsx } from "@nteract/output-frame/jsx";
 
 // es-module-lexer's import types. 3 is `import.meta`, which loads nothing.
 const STATIC = new Set([1, 4, 6]); // `import`/`export … from`, source phase, defer
@@ -31,7 +32,7 @@ export type LexedModuleImports =
 export function lexModuleImports(text: unknown): LexedModuleImports {
   let found;
   try {
-    [found] = parse(String(text));
+    [found] = parse(transpileJsx(String(text)));
   } catch (error) {
     return { unparsed: String(error instanceof Error ? error.message : error) };
   }

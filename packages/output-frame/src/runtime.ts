@@ -7,6 +7,7 @@ import { createWidgetSession, type WidgetSession } from "./anywidget.ts";
 import type { PreparedPayload } from "./payload.ts";
 import { snapshotAnswer } from "./snapshot.ts";
 import { isFileObject } from "./file-object.ts";
+import { transpileJsxBytes } from "./jsx.ts";
 import type { FileObject, OutputHostContext, OutputRuntimeHost, OutputState } from "./types.ts";
 
 // The frame runtime. The embedding page sends it as text in the boot message
@@ -204,7 +205,9 @@ function connect(event: MessageEvent<{ connect?: unknown; nonce?: unknown }>): v
         // the bound names come after them and may not replace one.
         const bound: [string, string][] = [];
         for (const [name, asset] of Object.entries(data.payload.imports ?? {})) {
-          const url = URL.createObjectURL(new Blob([asset.bytes], { type: "text/javascript" }));
+          const url = URL.createObjectURL(
+            new Blob([transpileJsxBytes(asset.bytes)], { type: "text/javascript" }),
+          );
           cleanup(() => URL.revokeObjectURL(url));
           bound.push([name, url]);
         }

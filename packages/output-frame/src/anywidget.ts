@@ -9,6 +9,7 @@ import {
 } from "rxjs";
 import { modelDefinitions, ROOT_MODEL_ID } from "./schema.ts";
 import { dataTarget, type DataDecision } from "./data.ts";
+import { transpileJsxBytes } from "./jsx.ts";
 import type { PreparedPayload } from "./payload.ts";
 import type {
   Awaitable,
@@ -244,7 +245,7 @@ export interface WidgetModule {
 }
 
 async function importModule(code: Uint8Array<ArrayBuffer>): Promise<WidgetModule> {
-  const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+  const url = URL.createObjectURL(new Blob([transpileJsxBytes(code)], { type: "text/javascript" }));
   try {
     return (await import(/* @vite-ignore */ url)) as WidgetModule;
   } finally {
@@ -338,14 +339,26 @@ export function createWidgetSession(
         (async () => {
           const exported = await loadModule(payload.assets[record.definition.module].bytes);
           record.lifetime.signal.throwIfAborted();
-          const widget =
-            exported.default !== undefined
-              ? typeof exported.default === "function"
-                ? await exported.default()
-                : exported.default
-              : typeof exported.render === "function"
-                ? { initialize: exported.initialize, render: exported.render }
-                : undefined;
+          let widget: SessionAnywidget | undefined;
+          if (exported.default !== undefined) {
+            if (typeof exported.default === "function") {
+              try {
+                widget = await exported.default();
+              } catch (error) {
+                if (exported.default.length >= 1) {
+                  throw Error(
+                    "Export default { render({ model, el, signal, host }) {} } or export function render({ model, el }), not export default function({ model, el }).",
+                    { cause: error },
+                  );
+                }
+                throw error;
+              }
+            } else {
+              widget = exported.default;
+            }
+          } else if (typeof exported.render === "function") {
+            widget = { initialize: exported.initialize, render: exported.render };
+          }
           record.lifetime.signal.throwIfAborted();
           if (
             !widget ||

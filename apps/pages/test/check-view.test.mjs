@@ -614,3 +614,61 @@ test("check-view.mjs runs an @nteract/view component with createRender, useData,
   assert.equal(defRes.code, 0, defRes.stderr + defRes.stdout);
   assert.equal(JSON.parse(defRes.stdout).ok, true);
 });
+
+test("check-view.mjs transpiles JSX view modules and surfaces export/Parquet hints", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-jsx-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  writeFileSync(checker, await fetchServedScript());
+  const csvPath = path.join(dir, "runs.csv");
+  writeFileSync(csvPath, "cost,score\n1,0.4\n2,0.9\n");
+
+  const jsxEntry = path.join(dir, "jsx-view.js");
+  writeFileSync(
+    jsxEntry,
+    `import { createRender, useData, useModelState } from "@nteract/view";
+    function App() {
+      const runs = useData("runs");
+      const [min] = useModelState("threshold");
+      return (
+        <>
+          <div className="summary">{runs.filter((r) => r.score >= min).length}</div>
+        </>
+      );
+    }
+    export default { render: createRender(App) };`,
+  );
+  const jsxRes = await runChecker(checker, [
+    jsxEntry,
+    "--data",
+    `runs=${csvPath}`,
+    "--state",
+    '{"threshold":0.5}',
+    "--json",
+  ]);
+  assert.equal(jsxRes.code, 0, jsxRes.stderr + jsxRes.stdout);
+  assert.equal(JSON.parse(jsxRes.stdout).ok, true);
+
+  const badDefault = path.join(dir, "bad-default.js");
+  writeFileSync(
+    badDefault,
+    `export default function render({ model, el }) { el.textContent = String(model.get("x")); }`,
+  );
+  const badRes = await runChecker(checker, [badDefault, "--json"]);
+  assert.equal(badRes.code, 1);
+  assert.match(
+    JSON.parse(badRes.stdout).errors.join("\n"),
+    /not export default function\(\{ model, el \}\)/,
+  );
+
+  const parquetPath = path.join(dir, "churn.parquet");
+  writeFileSync(parquetPath, Buffer.from("PAR1abcdPAR1"));
+  const badParquet = path.join(dir, "bad-parquet.js");
+  writeFileSync(
+    badParquet,
+    `export async function render({ model }) { await model.get("churn").json(); }`,
+  );
+  const pqRes = await runChecker(checker, [badParquet, "--data", `churn=${parquetPath}`, "--json"]);
+  assert.equal(pqRes.code, 1);
+  assert.match(JSON.parse(pqRes.stdout).errors.join("\n"), /churn is Parquet .* not JSON/);
+});

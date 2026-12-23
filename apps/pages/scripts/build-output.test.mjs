@@ -151,7 +151,7 @@ test("the frame runtime the viewer sends is one strict classic script with its s
   // An import map appended at mount applies only while no module has loaded,
   // so the runtime is never a module.
   assert.match(FRAME_RUNTIME, /^"use strict";/);
-  assert.doesNotMatch(FRAME_RUNTIME, /import\.meta|^\s*(import|export)\b/m);
+  assert.doesNotThrow(() => new Function(FRAME_RUNTIME), "runtime parses as a classic script");
   assert.match(FRAME_RUNTIME, /\bimport\(/, "dynamic import() stays a real dynamic import");
   assert.ok(FRAME_RUNTIME.includes(RUNTIME_ENTRY), "it defines the bootstrap's entry point");
   assert.ok(FRAME_RUNTIME.includes("--background"), "it carries styles.css");

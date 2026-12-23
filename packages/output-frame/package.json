@@ -20,12 +20,14 @@
     "./column-set": "./src/column-set.ts",
     "./table": "./src/table.ts",
     "./file-object": "./src/file-object.ts",
+    "./jsx": "./src/jsx.ts",
     "./whole-file-total": "./src/whole-file-total.ts",
     "./read-budget": "./src/read-budget.ts",
     "./snapshot": "./src/snapshot.ts",
     "./tooltip": "./src/tooltip.ts"
   },
   "dependencies": {
-    "rxjs": "^7.8.2"
+    "rxjs": "^7.8.2",
+    "sucrase": "^3.35.1"
   }
 }

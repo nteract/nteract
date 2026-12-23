@@ -266,6 +266,33 @@ test("a module the lexer can't read is written with a warning", async (t) => {
   assert.equal(written.body.warnings[0].in, "entry");
 });
 
+test("a JSX module parses cleanly and still checks its imports", async (t) => {
+  const h = await importsHost(t);
+  h.code.set(
+    ENTRY,
+    `import { createRender, useData } from "@nteract/view";
+    import { Figure, FigureHeader } from "@/components/ui/figure";
+    function App() {
+      const rows = useData("rows");
+      return <Figure><FigureHeader title={"Rows: " + rows.length} /></Figure>;
+    }
+    export default { render: createRender(App) };`,
+  );
+  const ok = await h.edit([moduleView()]);
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.warnings, undefined);
+
+  h.code.set(
+    ENTRY,
+    `import missing from "nonexistent-pkg";
+    export default { render: () => <div>{missing}</div> };`,
+  );
+  const refused = await h.edit([moduleView({ view_id: "chart2" })]);
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.equal(refused.body.code, "invalid_view");
+  assert.match(JSON.stringify(refused.body), /nonexistent-pkg/);
+});
+
 test("a module whose bytes can't be read is written with a warning that it wasn't checked", async (t) => {
   const h = await importsHost(t);
   const written = await h.edit([moduleView()]);

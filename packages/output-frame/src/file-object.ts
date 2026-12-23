@@ -115,9 +115,21 @@ export function fileObject(name: string, descriptor: unknown, lifetime: AbortSig
       return promise;
     };
   };
+  const parquetRefusal = (kind: "JSON" | "text") =>
+    mimeType === "application/vnd.apache.parquet"
+      ? `${name} is Parquet (${mimeType}), not ${kind}. Use useData(${JSON.stringify(name)}) or await model.get(${JSON.stringify(name)}).parquet().`
+      : null;
   const whole = live(() => port.request({ kind: "bytes" }));
-  const text = live(() => whole().then(decode));
-  const json = live(() => text().then((value) => JSON.parse(value) as unknown));
+  const text = live(() => {
+    const refused = parquetRefusal("text");
+    return refused ? Promise.reject(Error(refused)) : whole().then(decode);
+  });
+  const json = live(() => {
+    const refused = parquetRefusal("JSON");
+    return refused
+      ? Promise.reject(Error(refused))
+      : text().then((value) => JSON.parse(value) as unknown);
+  });
   const table = live(() => port.request({ kind: "columns", format: "parquet" }).then(columnTable));
   const rows = live(() => port.request({ kind: "columns", format: "csv" }).then(columnRows));
   const range = (start?: number, end?: number): FileRange => {
