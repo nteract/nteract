@@ -17,6 +17,7 @@ import {
   createSharer,
   createStepLogger,
   launchSmokeBrowser,
+  hideRail,
   keepListView,
   smokeEnv,
 } from "./smoke-harness.ts";
@@ -296,6 +297,17 @@ try {
   const projectNav = owner.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(owner.locator(".project-eyebrow")).toHaveText("Project");
   await expect(owner.locator(".project-eyebrow a")).toHaveCount(0);
+  // At this width the rail holds the Project's Pages, so the Pages line under
+  // the title is not drawn. Hiding the rail brings the line back; the choice
+  // is kept for this browser, so the steps below read the line.
+  const rail = owner.locator(".page-rail");
+  await expect(rail).toHaveAttribute("data-level", "tree");
+  await expect(rail).toContainText("Pages · 2");
+  await expect(rail.locator(".page-rail-list a").first()).toBeVisible();
+  await expect(projectNav).toHaveCount(0);
+  await owner.locator(".page-rail-toggle").click();
+  await expect(rail).toHaveCount(0);
+  await expect(owner.locator(".page-rail-toggle")).toBeFocused();
   await expect(projectNav.getByRole("button", { name: /2 Pages/ })).toBeVisible();
   await projectNav.getByRole("button", { name: /2 Pages/ }).click();
   const list = projectNav.getByRole("list");
@@ -954,6 +966,7 @@ try {
     assert.equal(invited.status, 200, JSON.stringify(invited.body));
   }
   const aliceContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await aliceContext.addInitScript(hideRail);
   await aliceContext.addInitScript(keepListView);
   const alice = await aliceContext.newPage();
   phones.set("alice", alice);
@@ -1574,6 +1587,7 @@ try {
   assert.equal(bobCreate.body.code, "project_create_forbidden");
   const memberTab = async (email) => {
     const memberContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await memberContext.addInitScript(hideRail);
     const tab = await memberContext.newPage();
     tab.on("pageerror", (error) => report.errors.push(error.message));
     const login = await memberContext.request.get(`${origin}/api/auth/login`, {

@@ -848,7 +848,7 @@ export function PagePicker({
   );
   // The Project's Pages and sub-pages in the Project's order, the open Page
   // checked. Its row returns to the outline; another opens that Page.
-  const treeRows = level === "tree" && projectGroup && (
+  const treeRows = !typing && level === "tree" && projectGroup && (
     <nav
       className="picker-list go-to-group go-to-resting go-to-tree"
       role="group"

@@ -2176,14 +2176,23 @@ test("a Project's Pages line gives way to the rail and returns when the rail hid
   // The rail's own button, without its stylesheet.
   const PageRail = ({ state, dispatch }) =>
     createElement(
-      "button",
-      {
-        type: "button",
-        className: "page-rail-toggle",
-        "data-level": state.level,
-        onClick: () => dispatch({ type: "toggle" }),
-      },
-      "rail",
+      "div",
+      null,
+      createElement(
+        "button",
+        {
+          type: "button",
+          className: "page-rail-toggle",
+          "data-level": state.level,
+          onClick: () => dispatch({ type: "toggle" }),
+        },
+        "rail",
+      ),
+      createElement(
+        "button",
+        { type: "button", className: "fake-rail-back", onClick: () => dispatch({ type: "back" }) },
+        "back",
+      ),
     );
   globalThis.__editor = { ...editorSurface, PageRail };
   globalThis.__openPage = async (id) => fakeSession(id, "one", "Content");
@@ -2215,6 +2224,10 @@ test("a Project's Pages line gives way to the rail and returns when the rail hid
   assert.equal(document.querySelector(".project-pages"), null);
   assert.equal(document.activeElement, document.querySelector(".page-rail-toggle"));
   assert.notEqual(document.activeElement, document.body);
+  // Zoomed out to the Project list, the rail no longer holds the Pages.
+  await click(document.querySelector(".fake-rail-back"));
+  assert.ok(await until(() => document.querySelector(".project-pages a")), "the line returns");
+  assert.equal(document.querySelector(".page-rail-toggle").dataset.level, "projects");
 });
 
 test("late Project tree rows never paint over the next document", async (t) => {

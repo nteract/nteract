@@ -167,13 +167,20 @@ test("a Project shows its Pages in the rail or in its Pages line, never neither"
   for (const state of STATES) {
     const label = JSON.stringify(state);
     const holds = railHoldsProjectPages(state);
-    // Only a Project has the line, and only a showing rail replaces it.
-    assert.equal(holds, state.context === "project" && shown(state), label);
+    // Only a Project has the line, and only a rail showing its Pages
+    // replaces it.
+    assert.equal(
+      holds,
+      state.context === "project" && state.level === "tree" && shown(state),
+      label,
+    );
     if (state.context !== "project") continue;
     const line = !holds;
-    assert.notEqual(line, railShown(state), `${label} exactly one`);
-    // Hidden, stepped aside for a docked panel, or no room: the line shows.
-    if (!state.open || railSteppedAside(state) || state.room === "none")
+    // The Pages are on screen once: in the rail's tree, or in the line.
+    assert.notEqual(line, railShown(state) && state.level === "tree", `${label} exactly one`);
+    // Hidden, stepped aside for a docked panel, no room, or zoomed out to
+    // the Project list: the line shows.
+    if (!state.open || railSteppedAside(state) || state.room === "none" || state.level !== "tree")
       assert.equal(line, true, `${label} line`);
   }
 });

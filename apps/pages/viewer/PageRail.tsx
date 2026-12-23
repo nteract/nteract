@@ -388,13 +388,17 @@ export function PageRail(props: PageRailProps) {
     rail.current?.querySelector<HTMLElement>("[data-rail-first]")?.focus({ preventScroll: true });
   }, [state.level]);
   const shown = !!project && railShown(state);
-  // The rail leaves the screen when it is hidden or steps aside. Focus it
-  // held goes to the toggle, which stays; read before the commit removes it.
-  const leaving = useRef(false);
-  leaving.current = !shown && !!rail.current?.contains(document.activeElement);
+  // The rail leaves the screen when it is hidden, steps aside or loses its
+  // room. Focus it held goes to the toggle, or to the header's Go to field
+  // where the toggle goes too. Read here, before the commit removes the rail;
+  // the effect of the render that commits uses it.
+  const leaving = !shown && !!rail.current?.contains(document.activeElement);
   useLayoutEffect(() => {
-    if (leaving.current) toggle.current?.focus({ preventScroll: true });
-    leaving.current = false;
+    if (!leaving) return;
+    (
+      toggle.current ?? document.querySelector<HTMLElement>(".app-header .document-switcher")
+    )?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
   if (!project || !railToggleShown(state)) return null;
   const send = (event: RailEvent) => {

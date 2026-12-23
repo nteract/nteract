@@ -178,16 +178,15 @@ export function PageWorkspace({
   // place. Focus it held goes to the rail's first control; read before the
   // commit removes the line.
   const holdsPages = railHoldsProjectPages(rail.state);
-  const pagesLineLeaving = React.useRef(false);
-  pagesLineLeaving.current =
+  const pagesLineLeaving =
     holdsPages &&
     !!article.current?.querySelector(".project-pages")?.contains(document.activeElement);
   React.useLayoutEffect(() => {
-    if (pagesLineLeaving.current)
+    if (pagesLineLeaving)
       document
         .querySelector<HTMLElement>(".page-rail [data-rail-first], .page-rail-toggle")
         ?.focus({ preventScroll: true });
-    pagesLineLeaving.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [holdsPages]);
   // One outline: the rail's outline level where the rail shows, else floating.
   const outline = editor.PageOutline && (!railOn || rail.state.level === "outline") && (
