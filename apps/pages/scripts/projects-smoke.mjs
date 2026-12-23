@@ -287,8 +287,8 @@ try {
   await expect(owner.locator(".account-actions")).toBeVisible({
     timeout: 60000,
   });
-  // A link from before the Project name opens the Project at its own path.
-  await owner.goto(`${origin}/s/${project.project_id}`);
+  // Open the Project at its canonical /project/ path.
+  await owner.goto(`${origin}/project/${project.project_id}`);
   await expect(owner.getByLabel("Page title")).toHaveValue(title, { timeout: 60000 });
   await expect(owner.locator("wg-content").first()).toContainText("Where the launch lives.");
   await expect(owner.locator("wg-content").first()).toHaveAttribute("contenteditable", "true");
@@ -343,7 +343,7 @@ try {
   await expect(pendingRow).toHaveCount(0);
   await owner.keyboard.press("Escape");
   await owner.setViewportSize({ width: 1280, height: 900 });
-  complete("The browser opened the unified Project editor and Page tree from an /s/ link");
+  complete("The browser opened the unified Project editor and Page tree");
 
   await projectNav.getByRole("button", { name: /2 Pages/ }).click();
   await list.getByRole("link", { name: "Q4 plan" }).click();

@@ -42,9 +42,8 @@ export const ADDRESS_SLUG_DEBOUNCE_MS = 1_000;
 /**
  * The address to show for Page or Project `id` titled `title`, with `href` the
  * address showing now, or null to leave it alone. Only a `/p/<id>` address for
- * that Page, or a `/project/<id>` or `/s/<id>` address for that Project,
- * changes, and only its path: the title's slug replaces whatever slug it shows
- * (and `/s/<id>` canonicalizes to `/project/<id>/<slug>`), and its search and
+ * that Page, or a `/project/<id>` address for that Project, changes, and only
+ * its path: the title's slug replaces whatever slug it shows, and its search and
  * fragment stay. Null when the title gives no slug, or the path already
  * carries it.
  */

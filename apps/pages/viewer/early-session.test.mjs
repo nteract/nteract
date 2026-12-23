@@ -365,9 +365,11 @@ test("the head script starts connection discovery on Page and Project routes onl
     [`/?page=${PAGE}`, { key: PAGE, url: `${connectUrl(PAGE)}&preview=1` }],
     [`/project/${PROJECT}`, { key: PROJECT, url: `${projectConnectUrl(PROJECT)}&preview=1` }],
     [
-      `/s/${LEGACY_PROJECT}`,
+      `/project/${LEGACY_PROJECT}`,
       { key: LEGACY_PROJECT, url: `${projectConnectUrl(LEGACY_PROJECT)}&preview=1` },
     ],
+    [`/s/${LEGACY_PROJECT}`, null],
+    [`/s/${PROJECT}`, null],
     ["/", null],
     ["/projects", null],
     ["/project/not-a-project", null],

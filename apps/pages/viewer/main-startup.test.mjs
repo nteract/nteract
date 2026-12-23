@@ -1787,7 +1787,7 @@ test("a Page's sources and the Pages it holds share one row under the title afte
   );
 });
 
-test("Project and legacy links open the existing document editor and tree", async (t) => {
+test("Project and content Page links open the existing document editor and tree", async (t) => {
   cleanUp(t);
   const opened = [];
   globalThis.__editor = editorSurface;
@@ -1804,7 +1804,7 @@ test("Project and legacy links open the existing document editor and tree", asyn
     opened.push(id);
     return fakeSession(id, "one", "Existing project content");
   };
-  for (const prefix of ["project", "s", "p"]) {
+  for (const prefix of ["project", "p"]) {
     history.replaceState(null, "", `/${prefix}/${prefix === "p" ? ROADMAP : PROJECT}`);
     const app = await boot(signedIn, {
       ...catalog,

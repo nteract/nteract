@@ -1391,7 +1391,9 @@ test("Project links in Page blocks, comments and the preview get the Project gly
       ),
       Leaf.text(" plan", [link(`/project/${PROJECT}`)]),
       Leaf.text(" · "),
-      Leaf.text("older", [link(`/s/${LEGACY}#intro`)]),
+      Leaf.text("older", [link(`/project/${LEGACY}#intro`)]),
+      Leaf.text(" · "),
+      Leaf.text("removed", [link(`/s/${LEGACY}#intro`)]),
       Leaf.text(" · "),
       Leaf.text("json", [link(`/project/${PROJECT}/meta.json`)]),
       Leaf.text(" · "),
@@ -1424,6 +1426,7 @@ test("Project links in Page blocks, comments and the preview get the Project gly
     assert.deepEqual(links, [
       ["the launch plan", "project-link", PROJECT, null],
       ["older", "project-link", LEGACY, null],
+      ["removed", "", null, null],
       ["json", "", null, null],
       ["upper", "", null, null],
       ["evil", "", null, null],
@@ -1531,8 +1534,8 @@ test("a Project link's card asks for the Project, and a forged data-project-id o
   assert.equal(linkAt(own, { currentProjectId: PROJECT }), null);
   assert.equal(linkAt(own, { base: `https://pages.example/project/${PROJECT}` }), null);
   assert.equal(linkAt(own, { currentProjectId: `prj_${third}` }).id, PROJECT);
-  // A legacy /s/ link with an sp_ ID is a Project target too.
-  const older = projectLink(LEGACY, { href: `/s/${LEGACY}#intro` });
+  // An sp_ ID on /project/ is a Project target; legacy /s/ links are not.
+  const older = projectLink(LEGACY, { href: `/project/${LEGACY}#intro` });
   assert.deepEqual(
     { ...linkAt(older), element: null, elements: null },
     {
@@ -1541,10 +1544,12 @@ test("a Project link's card asks for the Project, and a forged data-project-id o
       kind: "project",
       id: LEGACY,
       anchor: "intro",
-      href: `https://pages.example/s/${LEGACY}#intro`,
+      href: `https://pages.example/project/${LEGACY}#intro`,
       comment: false,
     },
   );
+  const removed = projectLink(LEGACY, { href: `/s/${LEGACY}#intro` });
+  assert.equal(linkAt(removed), null);
   c.stop();
 });
 
