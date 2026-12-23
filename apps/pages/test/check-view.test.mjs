@@ -693,6 +693,21 @@ test("check-view.mjs runs an @nteract/view component with createRender, useData,
   const statefulRes = await runChecker(checker, [stateful, "--json"]);
   assert.equal(statefulRes.code, 0, statefulRes.stderr + statefulRes.stdout);
   assert.equal(JSON.parse(statefulRes.stdout).ok, true);
+
+  // useData() with no alias fails with a clear actionable error instead of silent undefined.
+  const noAlias = path.join(dir, "usedata-no-alias.js");
+  writeFileSync(
+    noAlias,
+    `import { createRender, useData } from "@nteract/view";
+    function App() { const { grants } = useData(); return <div>{grants?.length}</div>; }
+    export default { render: createRender(App) };`,
+  );
+  const noAliasRes = await runChecker(checker, [noAlias, "--json"]);
+  assert.notEqual(noAliasRes.code, 0);
+  assert.match(
+    JSON.parse(noAliasRes.stdout).errors.join("\n"),
+    /useData\(alias\) requires a binding name string/,
+  );
 });
 
 test("check-view.mjs transpiles JSX view modules and surfaces export/Parquet hints", async (t) => {

@@ -246,3 +246,20 @@ test("hooks throw a clear error outside createRender()", async (t) => {
   root.unmount();
   await new Promise((resolve) => setTimeout(resolve, 10));
 });
+
+test("useData throws a clear error when called without an alias string", async (t) => {
+  const el = mountDom(t);
+  const model = localModel({ sales: [{ v: 1 }] });
+  for (const badKey of [undefined, "", "   "]) {
+    const child = el.ownerDocument.createElement("div");
+    el.appendChild(child);
+    await assert.rejects(
+      createRender(() => {
+        useData(badKey);
+        return h("div");
+      })({ model, el: child, signal: new AbortController().signal }),
+      /useData\(alias\) requires a binding name string/,
+    );
+  }
+  await new Promise((resolve) => setTimeout(resolve, 25));
+});

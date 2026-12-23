@@ -639,9 +639,10 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
   }
   const examples = [...guide.matchAll(/```js\n([\s\S]*?)\n```/g)];
   assert.equal(examples.length, 4);
-  const hybrid = examples.find(([, code]) => code.includes('from "d3"'));
+  const hybrid = examples.find(
+    ([, code]) => code.includes('from "d3"') && code.includes('from "@observablehq/plot"'),
+  );
   assert.ok(hybrid);
-  assert.match(hybrid[1], /from "@observablehq\/plot"/);
   assert.match(hybrid[1], /FigureReadout/);
   assert.ok(
     guide.indexOf("## Related guides") > 0 && guide.indexOf("## Related guides") <= 10_000,
@@ -744,4 +745,9 @@ test("first 3800 chars of /llms/views.txt are self-contained with balanced fence
   }
   // useModelState takes only a key (no unsupported defaultValue argument).
   assert.doesNotMatch(views, /useModelState\([^)]*,/);
+  // Both declarative JSX+D3 and imperative d3.select(el) recipes are present.
+  assert.match(views, /## Custom visuals with D3/);
+  assert.match(views, /function RankedBars\(\)/);
+  assert.match(views, /select\(el\)\.append\("svg"\)/);
+  assert.match(mediaGuide("/llms/figures.txt", origin), /## Custom SVG with D3/);
 });

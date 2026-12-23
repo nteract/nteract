@@ -512,7 +512,11 @@ function Distribution() {
   );
 }
 export default { render: createRender(Distribution) };
-\`\`\``;
+\`\`\`
+
+## Custom SVG with D3
+
+Import scales, shapes and layouts from \`"d3"\` (no subpaths), compute coordinates, and render JSX \`<svg viewBox>\` inside \`Figure\` with \`var(--figure-accent)\` and \`host.setTooltip?.(...)\`. See ${link(origin, "/llms/views.txt", "Interactive views")} for full React+D3 and imperative \`d3.select(el)\` recipes.`;
 }
 
 function componentsGuide(origin: string) {
@@ -731,10 +735,87 @@ See ${link(origin, "/llms/components.txt", "View components and icons")} for the
 Write the entry as a \`text/javascript\` source: send its code in \`set_source\` as text, or upload a file over ${INLINE_SOURCE_MAX_BYTES / 1024} KiB (${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}). Send \`module\` (with optional \`data\`, \`state\`, \`stylesheet\`, \`imports\`, and child \`models\`) for a JavaScript view, or \`spec\` for a declarative Vega-Lite chart.
 
 - \`createRender(App)\` mounts \`<App />\` inside a Suspense boundary, waits for initial data to commit, and unmounts on abort. Export as \`export default { render: createRender(App) };\` (or \`export default createRender(App)\` / \`export const render = createRender(App)\`).
-- \`useData("name")\` subscribes to \`change:<name>\` and decodes Parquet rows, CSV rows, JSON, text, or value bindings (\`as: "json"\` / \`as: "bytes"\`) automatically.
+- \`useData("name")\` requires the binding alias string (calling \`useData()\` with no argument throws). It subscribes to \`change:<name>\` and decodes Parquet rows, CSV rows, JSON, text, or value bindings (\`as: "json"\` / \`as: "bytes"\`) automatically.
 - \`useModelState("key")\` returns \`[value, setValue]\` backed by \`state\` (seed initial values in the view's \`state\` object).
+- \`Plot.plot(...)\` returns a DOM element, not a React element: inside JSX mount it through \`<FigurePlot draw={(width) => Plot.plot(...)} />\`, never \`{Plot.plot(...)}\`.
 
 **Plain JavaScript (D3 / Plot / Plotly / Canvas):** export \`default { render({ model, el, signal, host }) }\` (or a named \`render\` function). render receives { model, el, signal, host } and may return a cleanup function. See ${link(origin, "/llms/anywidget.txt", "Bringing an existing anywidget")} for \`state\`, \`stylesheet\`, \`as: "bytes"\` / \`as: "json"\`, and child \`models\`.
+
+## Custom visuals with D3
+
+Two paths work cleanly from bound data to D3 visuals (always import from \`"d3"\`, never subpaths like \`"d3/array"\` or \`"d3-scale"\`):
+
+1. **D3 math + React/JSX SVG** (best when you want React state, \`@/components/ui/*\` controls, and \`Figure\`): call \`useData("alias")\` inside \`createRender(App)\`, compute scales/paths/layouts with \`d3\`, and render \`<svg viewBox={...}>\` directly in JSX:
+
+\`\`\`js
+import { createRender, useData, useHost } from "@nteract/view";
+import { max, scaleBand, scaleLinear } from "d3";
+import { Figure, FigureHeader } from "@/components/ui/figure";
+
+function RankedBars() {
+  const rows = useData("metrics") ?? [], host = useHost();
+  const w = 540, left = 110, h = Math.max(72, rows.length * 26 + 12);
+  const x = scaleLinear([0, max(rows, (d) => +d.value) || 1], [left, w - 42]);
+  const y = scaleBand(rows.map((d) => d.label), [6, h - 6]).padding(0.24);
+  return (
+    <Figure>
+      <FigureHeader title="Custom D3 layout" meta="D3 scales + JSX SVG" />
+      <svg viewBox={\`0 0 \${w} \${h}\`} style={{ width: "100%", height: "auto" }} onPointerLeave={() => host.setTooltip?.(null)}>
+        {rows.map((d, i) => (
+          <g key={d.label} onPointerMove={(e) => host.setTooltip?.({ x: e.clientX, y: e.clientY, title: d.label, rows: [{ key: "Value", value: String(d.value) }] })}>
+            <text x={left - 8} y={(y(d.label) ?? 0) + y.bandwidth() / 2} dy="0.35em" textAnchor="end" fill="currentColor" fontSize="12">{d.label}</text>
+            <rect x={left} y={y(d.label)} width={Math.max(1, x(+d.value) - left)} height={y.bandwidth()} rx="3" fill={i === 0 ? "var(--figure-accent)" : "var(--figure-muted)"} />
+            <text x={x(+d.value) + 6} y={(y(d.label) ?? 0) + y.bandwidth() / 2} dy="0.35em" fill="currentColor" fontSize="11">{d.value}</text>
+          </g>
+        ))}
+      </svg>
+    </Figure>
+  );
+}
+export default { render: createRender(RankedBars) };
+\`\`\`
+
+2. **Imperative \`d3.select(el)\`** (best for transitions, force simulations, brushes, or zero-React views): load rows from \`model.get("alias")\` (\`.csv()\`, \`.json()\`, or \`(await model.get("alias").parquet()).toArray()\`), observe \`el\` width with \`ResizeObserver\`, draw with \`select(el)\`, and clean up on return:
+
+\`\`\`js
+import { max, scaleBand, scaleLinear, select } from "d3";
+
+export async function render({ model, el, signal, host }) {
+  let rows = await model.get("metrics").csv(); // or (await model.get("metrics").parquet()).toArray()
+  const draw = () => {
+    const width = Math.max(300, Math.round(el.getBoundingClientRect().width) || 560);
+    const left = Math.min(120, Math.round(width * 0.28)), right = 44, rowH = 28;
+    const height = Math.max(80, rows.length * rowH + 16);
+    const x = scaleLinear([0, max(rows, (d) => +d.value) || 1], [left, width - right]);
+    const y = scaleBand(rows.map((d) => d.label), [8, height - 8]).padding(0.24);
+    el.replaceChildren();
+    const svg = select(el).append("svg")
+      .attr("viewBox", \`0 0 \${width} \${height}\`)
+      .style("width", "100%").style("display", "block")
+      .on("pointerleave", () => host.setTooltip?.(null));
+    const g = svg.selectAll("g").data(rows).join("g")
+      .on("pointermove", (e, d) =>
+        host.setTooltip?.({ x: e.clientX, y: e.clientY, title: d.label, rows: [{ key: "Value", value: String(d.value) }] }));
+    g.append("text").attr("x", left - 8).attr("y", (d) => (y(d.label) ?? 0) + y.bandwidth() / 2)
+      .attr("dy", "0.35em").attr("text-anchor", "end").attr("fill", "currentColor").attr("font-size", 12).text((d) => d.label);
+    g.append("rect").attr("x", left).attr("y", (d) => y(d.label))
+      .attr("width", (d) => Math.max(1, x(+d.value) - left)).attr("height", y.bandwidth()).attr("rx", 3)
+      .attr("fill", (_, i) => (i === 0 ? "var(--primary)" : "var(--muted-foreground)"));
+    g.append("text").attr("x", (d) => x(+d.value) + 6).attr("y", (d) => (y(d.label) ?? 0) + y.bandwidth() / 2)
+      .attr("dy", "0.35em").attr("fill", "currentColor").attr("font-size", 11).text((d) => d.value);
+  };
+  const reload = async () => {
+    rows = await model.get("metrics").csv();
+    if (!signal.aborted) draw();
+  };
+  const ro = new ResizeObserver(draw);
+  ro.observe(el);
+  model.on("change:metrics", reload);
+  signal.addEventListener("abort", () => { ro.disconnect(); host.setTooltip?.(null); }, { once: true });
+  draw();
+  return () => { ro.disconnect(); model.off("change:metrics", reload); host.setTooltip?.(null); };
+}
+\`\`\`
 
 ## Choose a charting library
 
