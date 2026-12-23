@@ -2068,18 +2068,45 @@ the comments panel. The viewer supplies the accessible text.
 
 ## First-visit starter Pages
 
-An empty library offers Focus Page, Design Doc and Dashboard. Selecting one
-creates a private Page in the signed-in account. Dashboard includes a copy of
-a four-week fictional cohort dataset in the new Page’s asset storage. Its chart
-and table both follow the Page’s named source.
+An account with no Pages sees a “Get started” screen. It explains how to
+connect an agent and shows six example Pages, one per tab: Weekly review,
+Decision doc, Research log, Meeting notes, How it works and Trip plan. Each
+tab shows the request an agent could be given and a read-only preview of the
+Page. “Open a copy of this Page” creates a private Page in the signed-in
+account.
+
+Weekly review includes a copy of a seven-week fictional sign-up dataset in the
+new Page’s asset storage; its chart and table both follow the Page’s named
+source. Trip plan stores two pictures the same way. The preview reads those
+files from `/api/starters/assets/<name>`, which serves only the bundled files.
 
 Set the Wrangler variable `PAGES_STARTERS` to a comma-separated list to choose
-and order the cards, for example `dashboard,focus`. The default is
-`focus,design,dashboard`. An empty string disables the picker. Dashboard
-requires the `PAGES_ASSETS` bucket binding. To supply your own opening
-content, set `PAGES_STARTER_FOCUS_MARKDOWN`, `PAGES_STARTER_DESIGN_MARKDOWN`
-or `PAGES_STARTER_DASHBOARD_MARKDOWN`. A new Dashboard appends the chart and
-table after that Markdown. Changes apply to future copies.
+and order the tabs, for example `weekly,meeting`. The ids are `weekly`,
+`decision`, `research`, `meeting`, `explainer` and `trip`, and that is the
+default order. An empty string removes the examples, and the screen shows the
+ordinary empty state. Weekly review and Trip plan require the `PAGES_ASSETS`
+bucket binding; without it they are left out.
+
+To supply your own content for a starter, set
+`PAGES_STARTER_<ID>_MARKDOWN`, for example `PAGES_STARTER_MEETING_MARKDOWN`.
+Your Markdown replaces the starter’s text and pictures; its charts and tables
+follow your Markdown. The preview shows your Markdown too, and hides the
+example request, which describes the bundled content. Changes apply to future
+copies.
+
+The ids of the three starters this set replaced still work. Each one selects
+the starter that took its place, in `PAGES_STARTERS`, in its Markdown variable
+and in `create_page`:
+
+| Earlier id | Starter | Earlier variable, still read |
+| --- | --- | --- |
+| `dashboard` | `weekly` | `PAGES_STARTER_DASHBOARD_MARKDOWN` |
+| `design` | `decision` | `PAGES_STARTER_DESIGN_MARKDOWN` |
+| `focus` | `meeting` | `PAGES_STARTER_FOCUS_MARKDOWN` |
+
+When both variables for a starter are set, the one named for the current id
+wins. A deployment that set `PAGES_STARTERS` keeps the starters it chose; to
+offer the three new ones, add their ids.
 
 ## White-label theme tokens
 

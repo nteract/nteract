@@ -753,11 +753,11 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   );
   for (const input of inputsOf(nextLoads))
     assert.doesNotMatch(input, /wordgard|CommentRichText/, `the next-thread chunk loads ${input}`);
-  const starterCards = chunks.find(
-    (file) => local(outputs[file].entryPoint ?? "") === "viewer/StarterCards.tsx",
+  const getStarted = chunks.find(
+    (file) => local(outputs[file].entryPoint ?? "") === "viewer/GetStarted.tsx",
   );
-  assert.ok(starterCards, "the first-visit picker loads only for an empty library");
-  assert.equal(shell.includes("viewer/StarterCards.tsx"), false);
+  assert.ok(getStarted, "the Get started screen loads only for an empty library");
+  assert.equal(shell.includes("viewer/GetStarted.tsx"), false);
   // The shared shadcn/Radix modal shell loads only when a ContainerDialog opens.
   const [dialogSurface] = chunks.filter(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/DialogSurface.tsx",
@@ -838,7 +838,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
       cardPasses,
       bodySearch,
       inbox,
-      starterCards,
+      getStarted,
       trashView,
       accountDialogs,
       pagePicker,
@@ -867,7 +867,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
     "viewer/save-status.css",
     "viewer/sharing-panel.css",
     "viewer/sources-panel.css",
-    "viewer/starter-cards.css",
+    "viewer/get-started.css",
     "viewer/wordgard.css",
   ]) {
     assert.equal(appCssInputs.includes(lazyStyle), false, `app.css must not bundle ${lazyStyle}`);

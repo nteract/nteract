@@ -404,7 +404,7 @@ test("pageCreations: a nonce_conflict drops the attempt and refreshes; the next 
   assert.notEqual(world.sent.at(-1)[1], lostKey, "a new request, with a new key");
 });
 
-test("a Dashboard retry after a reload uses the same account's nonce", async (t) => {
+test("a starter retry after a reload uses the same account's nonce", async (t) => {
   const storage = new Map(),
     prior = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
@@ -420,7 +420,7 @@ test("a Dashboard retry after a reload uses the same account's nonce", async (t)
     else delete globalThis.localStorage;
   });
   const world = server(),
-    placement = { starter: "dashboard" };
+    placement = { starter: "weekly" };
   world.lose();
   const first = await pageCreations().create({ principal: "alice", placement, ...world.deps });
   assert.equal(first.name, "failed");

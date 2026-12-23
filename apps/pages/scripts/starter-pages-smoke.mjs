@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
+import { starterIds, starters } from "../shared/starter-pages.ts";
+import { starterContent } from "../shared/starter-content.ts";
 import { api, launchSmokeBrowser, restartCelld, signIn, smokeEnv, tool } from "./smoke-harness.ts";
 
 const { origin, output } = await smokeEnv({ requireOrigin: true });
@@ -10,73 +12,197 @@ try {
   const owner = await signIn(browser, origin, "dev@localhost");
   const other = await signIn(browser, origin, "bob@localhost");
   await owner.goto(origin + "/pages");
-  const picker = owner.getByRole("region", { name: "Starter Pages" });
-  await expect(picker.getByRole("button")).toHaveCount(3);
-  await picker.getByRole("link", { name: "connect your agent", exact: true }).click();
+  const screen = owner.getByRole("region", { name: "Get started" });
+  const tabs = screen.getByRole("tab");
+  const preview = screen.locator(".get-started-preview");
+  await expect(tabs).toHaveCount(starterIds.length);
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+  await expect(screen.getByText(`“${starterContent.weekly.prompt}”`)).toBeVisible();
+  await expect(screen.getByText(`Reads ${starterContent.weekly.reads}`)).toBeVisible();
+  // The preview is the starter's real content: its chart and its table.
+  const drawnChart = (scope) =>
+    scope
+      .locator('section.wordgard-view-embed[data-view-id="signups_by_week"]')
+      .frameLocator(".pages-chart-canvas iframe")
+      .locator("svg");
+  await expect(drawnChart(preview)).toContainText("Week 7", { timeout: 30000 });
+  // A table loads when it nears the viewport, so scroll the preview to it.
+  await preview.locator(".wordgard-dataframe-body").scrollIntoViewIfNeeded();
+  await expect(preview.locator(".wordgard-dataframe-canvas")).toContainText("Week 7", {
+    timeout: 30000,
+  });
+  await expect(preview.locator(".peer-caret > span")).toHaveText(/’s agent$|^Your agent$/);
+
+  // The link to connect an agent, and the way back.
+  await screen.getByRole("link", { name: "Connect your agent", exact: true }).click();
   await expect(owner.getByRole("heading", { name: "Connect an agent", exact: true })).toBeVisible();
   await owner.goBack();
-  await expect(picker).toBeVisible();
+  await expect(screen).toBeVisible();
+  // A search over an empty library shows its own empty state.
   await owner.getByRole("searchbox", { name: "Search Pages" }).fill("unmatched");
   await expect(owner.getByText("No Pages match “unmatched”.")).toBeVisible();
-  await expect(picker).toHaveCount(0);
+  await expect(screen).toHaveCount(0);
   await owner.getByRole("searchbox", { name: "Search Pages" }).fill("");
-  await expect(picker).toBeVisible();
-  await owner.screenshot({ path: output + "/starter-desktop.png" });
-  await owner.setViewportSize({ width: 390, height: 844 });
-  await owner.screenshot({ path: output + "/starter-narrow.png", fullPage: true });
-  await owner.emulateMedia({ colorScheme: "dark" });
-  await expect(owner.locator("html")).toHaveClass(/dark/);
-  await owner.screenshot({ path: output + "/starter-dark-narrow.png", fullPage: true });
-  await owner.setViewportSize({ width: 1280, height: 900 });
-  await owner.screenshot({ path: output + "/starter-dark-desktop.png" });
+  await expect(screen).toBeVisible();
+
+  // Arrow keys move between tabs; each tab swaps the prompt and the preview.
+  await tabs.first().focus();
+  await owner.keyboard.press("ArrowLeft");
+  await expect(tabs.last()).toBeFocused();
+  await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+  await owner.keyboard.press("ArrowRight");
+  await expect(tabs.first()).toBeFocused();
+  // Tab leaves the tablist, reaches the preview, and goes on to the copy button.
+  await owner.keyboard.press("Tab");
+  await expect(preview).toBeFocused();
+
+  const widths = [
+    ["1440", { width: 1440, height: 900 }],
+    ["1280", { width: 1280, height: 800 }],
+    ["390", { width: 390, height: 844 }],
+  ];
+  for (const scheme of ["light", "dark"]) {
+    await owner.emulateMedia({ colorScheme: scheme });
+    await expect(owner.locator("html")).toHaveClass(new RegExp(scheme));
+    for (const [name, viewport] of widths) {
+      await owner.setViewportSize(viewport);
+      await tabs.first().click();
+      await expect(drawnChart(preview)).toContainText("Week 7", { timeout: 30000 });
+      // The chart redraws at its new width a moment after the resize.
+      await owner.waitForTimeout(1500);
+      await owner.screenshot({ path: `${output}/get-started-${scheme}-${name}.png` });
+      if (name === "390") {
+        // On a phone the top of the example shows before any scrolling.
+        const box = await preview.boundingBox();
+        assert.ok(
+          box && box.y < viewport.height - 40,
+          `the example starts above the fold: ${box?.y}`,
+        );
+        await screen
+          .getByRole("button", { name: "Open a copy of this Page" })
+          .scrollIntoViewIfNeeded();
+        await owner.waitForTimeout(500);
+        await owner.screenshot({ path: `${output}/get-started-${scheme}-${name}-sample.png` });
+        await owner.evaluate(() => window.scrollTo(0, 0));
+      }
+    }
+  }
   await owner.emulateMedia({ colorScheme: "light" });
-  await picker.getByRole("button", { name: /Dashboard/ }).click();
-  await owner.waitForURL(/\/p\//, { timeout: 30000 });
-  const id = new URL(owner.url()).pathname.split("/")[2];
-  const chart = owner.locator('section.wordgard-view-embed[data-view-id="weekly_activity"]');
-  await expect(chart.frameLocator(".pages-chart-canvas iframe").locator("svg")).toContainText(
-    "Week 4",
-    { timeout: 30000 },
+  // At 390 nothing is wider than the screen, and controls are finger-sized.
+  assert.equal(
+    await owner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    true,
+    "the narrow screen doesn't scroll sideways",
   );
-  await expect(owner.locator(".wordgard-dataframe-canvas")).toHaveAttribute(
-    "data-source-id",
-    "cohorts",
+  for (const control of [
+    tabs.first(),
+    screen.getByRole("link", { name: "Connect your agent" }),
+    screen.getByRole("button", { name: "Blank Page" }),
+    screen.getByRole("button", { name: "Open a copy of this Page" }),
+  ]) {
+    const box = await control.boundingBox();
+    assert.ok(box && box.height >= 44, `a 44px touch target: ${JSON.stringify(box)}`);
+  }
+  await owner.setViewportSize({ width: 1280, height: 800 });
+  for (const id of starterIds) {
+    await screen.getByRole("tab", { name: starters[id].label, exact: true }).click();
+    await expect(screen.getByText(`“${starterContent[id].prompt}”`)).toBeVisible();
+    await expect(preview.locator(".document-title")).toHaveText(starters[id].title);
+    await owner.waitForTimeout(2500);
+    await owner.screenshot({ path: `${output}/get-started-tab-${id}.png` });
+  }
+
+  // Each starter opens as a whole Page. A double click makes one.
+  const made = {};
+  for (const id of starterIds) {
+    await owner.goto(origin + "/pages");
+    const before = (await tool(owner, "list_pages", {})).body.pages.length;
+    // The screen shows only while the account has no Pages of its own, so
+    // every copy after the first is made through the same create_page call.
+    if (id === starterIds[0]) {
+      await screen.getByRole("button", { name: "Open a copy of this Page" }).dblclick();
+      await owner.waitForURL(/\/p\//, { timeout: 30000 });
+      made[id] = new URL(owner.url()).pathname.split("/")[2].slice(-36);
+    } else {
+      const created = await tool(owner, "create_page", { starter: id, nonce: crypto.randomUUID() });
+      assert.equal(created.status, 200, JSON.stringify(created.body));
+      made[id] = created.body.page_id;
+      await owner.goto(`${origin}/p/${made[id]}`);
+    }
+    await expect(owner.getByRole("textbox", { name: "Page title" })).toHaveValue(
+      starters[id].title,
+      {
+        timeout: 30000,
+      },
+    );
+    const after = (await tool(owner, "list_pages", {})).body.pages.length;
+    assert.equal(after, before + 1, `${id}: one Page for one copy`);
+    await owner.waitForTimeout(3000);
+    await owner.screenshot({ path: `${output}/starter-${id}.png`, fullPage: true });
+  }
+  await owner.goto(`${origin}/p/${made.weekly}`);
+  await expect(drawnChart(owner)).toContainText("Week 7", { timeout: 30000 });
+  await owner.locator(".wordgard-dataframe-body").scrollIntoViewIfNeeded();
+  await expect(owner.locator(".wordgard-dataframe-canvas")).toContainText("Week 7", {
+    timeout: 30000,
+  });
+  // The chart leads the Page, as in the preview.
+  const weekly = await tool(owner, "read_page", { page_id: made.weekly });
+  assert.match(weekly.body.blocks[0].markdown, /^\\?\[View: signups_by_week/);
+  assert.match(JSON.stringify(weekly.body), /Add week 8 on Monday/);
+  const trip = await tool(owner, "read_page", { page_id: made.trip });
+  assert.equal(
+    JSON.stringify(trip.body).match(/!\[/g)?.length,
+    2,
+    "the trip plan has two pictures",
   );
-  await owner.screenshot({ path: output + "/starter-dashboard.png" });
-  assert.equal((await tool(other, "read_page", { page_id: id })).status, 403);
-  const args = { starter: "dashboard", nonce: crypto.randomUUID() };
+
+  assert.equal((await tool(other, "read_page", { page_id: made.weekly })).status, 403);
+  const args = { starter: "weekly", nonce: crypto.randomUUID() };
   const copy = await tool(other, "create_page", args);
   assert.equal(copy.status, 200, JSON.stringify(copy.body));
-  assert.notEqual(copy.body.page_id, id);
+  assert.notEqual(copy.body.page_id, made.weekly);
   assert.deepEqual((await tool(other, "create_page", args)).body, copy.body);
-  for (const starter of ["focus", "design"]) {
-    const result = await tool(owner, "create_page", { starter, nonce: crypto.randomUUID() });
-    assert.equal(result.status, 200, JSON.stringify(result.body));
-  }
   await owner.goto(origin + "/pages");
-  await expect(owner.getByText("Focus Page", { exact: true }).first()).toBeVisible();
-  await expect(picker).toHaveCount(0);
+  await expect(owner.getByText(starters.meeting.title, { exact: true }).first()).toBeVisible();
+  await expect(screen).toHaveCount(0);
+
+  // A deployment's own list and text, named by the ids this set replaced.
   await restartCelld({
     vars: {
-      PAGES_STARTERS: "design,focus",
+      PAGES_STARTERS: "design,focus,trip",
       PAGES_STARTER_FOCUS_MARKDOWN: "## My deployment focus",
     },
   });
-  assert.deepEqual((await api(owner, "/api/starters")).body, ["design", "focus"]);
+  assert.deepEqual((await api(owner, "/api/starters")).body, [
+    { id: "decision" },
+    { id: "meeting", markdown: "## My deployment focus" },
+    { id: "trip" },
+  ]);
   assert.equal(
-    (await tool(owner, "create_page", { starter: "dashboard", nonce: crypto.randomUUID() })).status,
+    (await tool(owner, "create_page", { starter: "weekly", nonce: crypto.randomUUID() })).status,
     400,
   );
   assert.deepEqual((await tool(other, "create_page", args)).body, copy.body);
   const custom = await tool(other, "create_page", { starter: "focus", nonce: crypto.randomUUID() });
   assert.equal(custom.status, 200, JSON.stringify(custom.body));
   const read = await tool(other, "read_page", { page_id: custom.body.page_id });
+  assert.equal(read.body.title, starters.meeting.title);
   assert.match(read.body.blocks[0].markdown, /My deployment focus/);
+  // The preview shows the deployment's text, without the default prompt.
+  const fresh = await signIn(browser, origin, "alice@localhost");
+  await fresh.goto(origin + "/pages");
+  const configured = fresh.getByRole("region", { name: "Get started" });
+  await expect(configured.getByRole("tab")).toHaveCount(3);
+  await configured.getByRole("tab", { name: starters.meeting.label, exact: true }).click();
+  await expect(configured.locator(".get-started-preview")).toContainText("My deployment focus");
+  await expect(configured.locator(".get-started-ask")).toHaveCount(0);
+  await fresh.screenshot({ path: `${output}/get-started-configured.png` });
   const updated = await tool(other, "edit_page", {
     page_id: copy.body.page_id,
     revision: copy.body.revision,
     nonce: crypto.randomUUID(),
-    operations: [{ op: "insert_markdown", markdown: "My dashboard notes" }],
+    operations: [{ op: "insert_markdown", markdown: "My weekly notes" }],
   });
   assert.equal(updated.status, 200, JSON.stringify(updated.body));
   await writeFile(output + "/report.json", JSON.stringify({ cleaned: true }));

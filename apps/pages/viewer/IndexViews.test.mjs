@@ -78,6 +78,16 @@ const bundle = await build({
         build.onLoad({ filter: /.*/, namespace: "card-backfill-stub" }, () => ({
           contents: "export function startCardBackfill() { return { offer() {}, stop() {} }; }",
         }));
+        // The Get started screen's preview loads the editor chunk
+        // (page-editor.ts) behind an empty library; these tests never draw it.
+        build.onResolve({ filter: /\/page-editor\.ts$/ }, () => ({
+          path: "page-editor",
+          namespace: "page-editor-stub",
+        }));
+        build.onLoad({ filter: /.*/, namespace: "page-editor-stub" }, () => ({
+          contents:
+            "export function drawStarterPreview() { throw new Error('not drawn in tests'); }",
+        }));
         build.onResolve({ filter: /^[^./]/ }, ({ path, resolveDir }) => {
           if (
             path.startsWith("@/") ||

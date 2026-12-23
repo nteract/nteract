@@ -355,10 +355,11 @@ export function pageCreations({ run = runPageCreation }: { run?: typeof runPageC
       const result = await exclusive(async () => {
         account(principal);
         let attempt = attempts.get(key) ?? null;
-        // Dashboard creates several documents before publication. Keep its nonce
-        // through reloads so a retry can finish the reserved Page.
-        const storedKey =
-          placement.starter === "dashboard" ? `pages.dashboard-attempt.${principal}` : null;
+        // A starter can write several documents before publication. Keep its
+        // nonce through reloads so a retry finishes the reserved Page.
+        const storedKey = placement.starter
+          ? `pages.starter.${placement.starter}.${principal}`
+          : null;
         if (storedKey) {
           try {
             attempt ??= { nonce: localStorage.getItem(storedKey) || crypto.randomUUID() };

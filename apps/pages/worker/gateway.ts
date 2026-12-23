@@ -1,6 +1,9 @@
 import { readAsset } from "./asset-reads.ts";
 import { DOWNLOAD_AUTHORIZE_PATH, downloadRefusal } from "./asset-downloads.ts";
-import { configuredStarters } from "../shared/starter-pages.ts";
+import { configuredStarterMarkdown, configuredStarters } from "../shared/starter-pages.ts";
+import { starterContent, starterParts } from "../shared/starter-content.ts";
+import { partsAssets } from "../shared/starter-parts.ts";
+import { starterAssetResponse } from "./starter-assets.ts";
 import { emptyStateArt } from "./empty-state-art.ts";
 import {
   DEPLOYMENT_THEME_PATH,
@@ -1478,12 +1481,21 @@ const gateway = {
         const local = await handleLocalOidcRequest(request, env, { store: localOidcStore(env.DB) });
         if (local) return local;
       }
+      // The starters this deployment offers, each with the deployment's own
+      // Markdown when it set one. A starter that stores assets is offered
+      // only where the asset bucket is bound.
       if (url.pathname === "/api/starters" && request.method === "GET")
         return Response.json(
-          configuredStarters(env.PAGES_STARTERS).filter(
-            (id) => id !== "dashboard" || !!env.PAGES_ASSETS,
-          ),
+          configuredStarters(env.PAGES_STARTERS).flatMap((id) => {
+            const markdown = configuredStarterMarkdown(env as Record<string, unknown>, id);
+            const needsAssets =
+              partsAssets(starterContent[id], starterParts(id, markdown)).length > 0;
+            if (needsAssets && !env.PAGES_ASSETS) return [];
+            return [markdown === undefined ? { id } : { id, markdown }];
+          }),
         );
+      const starterAsset = starterAssetResponse(request, url.pathname);
+      if (starterAsset) return starterAsset;
       if (url.pathname === "/connect")
         return await decorateHtmlResponse(await connectAgentResponse(request, env), env, url);
       if (url.pathname === CLAUDE_PLUGIN_PATH) return claudePluginResponse(request, env);
