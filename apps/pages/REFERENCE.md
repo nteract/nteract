@@ -935,6 +935,58 @@ Trash and moves don't change it. `updated_at` keeps its meaning: the newest
 title, discovery or lifecycle observation. A shared Page's `content_updated_at`
 comes from its host's check, like its title.
 
+A shared row (`shared: true`) also says whose Page it is and what the caller may
+do with it. An owned row has neither field.
+
+| Field | Value |
+| --- | --- |
+| `role` | `"viewer"`, `"commenter"` or `"editor"`: the account's role on the Page, from the Page host's check. A read-only credential lists the account's role and still cannot write. |
+| `owner.name` | The owner's display name, as the Page's host record holds it from the Page's creation. |
+| `owner.key` | An opaque key for the owner. It is the same on every row and listing page for one caller and owner, so a client can group rows by it and tell two owners with one name apart. |
+| `owner.picture` | The owner's cached profile picture URL, when the deployment's identity provider has supplied one. |
+
+The listing never returns the owner's principal or email
+([`worker/listing-owners.ts`](worker/listing-owners.ts)). `owner.key` is a
+keyed digest of the caller and the owner under the deployment's session secret,
+so it differs for every caller and names no account; rotating the secret changes
+it. With no session secret configured the key lasts as long as the Catalog's
+isolate, as a listing cursor does.
+
+A record holds the account's display name from the Page's creation.
+`listedOwnerName` withholds what is not a name: the principal (an identity
+provider that sent no name), any name holding a principal, an at sign in any
+form, a control or a hidden character, and a name of one token that reads as a
+login or an address's local part: one with a digit, a period, an underscore, a
+plus sign or other local-part punctuation, or one that does not start with a
+capital letter in a script that has them. `Rin`, `Jean-Luc`, `J.R.` and `李雷`
+are shown; `rin`, `rin.okafor`, `Rin.Okafor` and `rin+notes` are not. An owner
+named on one row of a listing page is named on all of their rows on that page;
+a row whose owner no row names has no `owner`.
+
+`picture` is read once for the distinct named owners of a listing page, with a
+400 ms deadline, since the listing holds its Catalog's serial queue. A read that
+fails or misses it leaves the names without pictures and stops picture reads in
+that isolate for a minute, or until the late read succeeds, as a cold isolate's
+first read does. Neither a missing name nor a missing picture fails a listing. The URL is the one the identity provider supplied, as comment authors'
+pictures are.
+
+A listing of a Project another account owns (`project_id`) carries `owner` and
+no `role`: it checks the Project's Pages against the Project's grant alone,
+which a grant on an ancestor Page or through an organization can exceed. A
+listing of a shared parent's children (`parent_id`) carries both. A row
+delegated by a Project owner's Catalog (`PAGES_MEMBER_LISTINGS`) carries the
+owner name its Page offered, and under a parent the role that parent's check
+reported: a delegated Page has no grants of its own.
+
+A row also carries no `role` when its Page's check could not read all of the
+policy the caller inherits, such as an ancestor Page's during an outage. The
+role it could decide is a floor, and the Page's own answer marks it
+`role_partial`.
+
+In the library, Shared with you groups its rows by `owner.key`, most recently
+changed owner first, under every sort; rows with no `owner` follow under "Other
+Pages". Each card and row shows the account's `role`.
+
 | `sort` | Order | Key | Missing key |
 | --- | --- | --- | --- |
 | `"activity"` (default) | newest first, then Page ID descending | `activity_at`: `content_updated_at`, else `updated_at` | falls back to `updated_at` |
@@ -5212,10 +5264,8 @@ Project opened at `/project/<id>`. Nothing in the viewer links to it. Its Clear
 Project filter button returns to All Pages. `show=owned` alone lists the
 account's own Pages, headed Your Pages; nothing links to it either.
 
-`list_pages` says nothing about who shared a Page: a shared row carries its
-ID, title, times and `shared: true`. The host's access check knows the Page's
-owner and the caller's role, and the listing leaves both out, so Shared with
-you names no sharer.
+Shared with you names each Page's sharer from the `owner` its row carries, and
+the account's access from its `role`.
 
 Trash lists the account's own trashed Pages, each with Restore and Delete
 permanently. It is an index route with one address, so Back, a reload and a
@@ -5257,7 +5307,15 @@ Library navigation, grouping, drafts, and view modes:
   disclosure button showing row count, with a `By date` / `By Project` switch in
   the toolbar. Folds persist per browser/account/grouping by group key in
   `localStorage["nteract.pages.folds"]` (max 4 accounts, 100 folds each), so
-  renamed Projects and newly loaded rows keep their fold state. `groupAccent`
+  renamed Projects and newly loaded rows keep their fold state. Shared with
+  you has one grouping and no switch: `ownerSections` puts each owner's Pages
+  under a heading with their picture or initials, their name and "shared N
+  Pages" for the rows loaded so far. Owners order by their most recently
+  changed Page under either sort, and the sort orders the Pages inside each.
+  Rows with no `owner` follow under "Other Pages". Its grid cards carry the
+  account's access under the title ("Can view", "Can comment", "Can edit"). Its
+  list's third column is Access; a phone's list has no third column, so the
+  access sits beside the time. An owner's group folds for the visit only. `groupAccent`
   assigns headings a bar, tint, and label color (one of six hashed by Project
   ID, distinct accents for Shared with you and On this device, and a neutral
   age-fading accent for date groups; all ≥ 4.5:1 contrast in both themes).

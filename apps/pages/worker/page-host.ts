@@ -600,6 +600,7 @@ export class Page {
         observed: { at: stored.observed_at, keep: stored.keep !== false },
         contentUpdatedAt: acceptedTime(activity?.content_updated_at),
         formats: formatsReported(this.env),
+        rolePartial: this.inheritedPartial(identity),
       }),
     );
     if (offered && fence) response.headers.set(LISTING_FENCE, fence);
@@ -928,6 +929,10 @@ export class Page {
 
   parentAccessForCaller(identity?: object | null) {
     return pageHibernation.parentAccessForCaller(this, identity);
+  }
+
+  inheritedPartial(identity?: object | null) {
+    return pageHibernation.inheritedPartial(this, identity);
   }
 
   projectAccessFor(identity: object, metadata: Parameters<typeof resolveInheritedAccess>[1]) {

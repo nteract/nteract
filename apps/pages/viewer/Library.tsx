@@ -103,7 +103,7 @@ import {
   pagesRequest,
   projectTitles,
 } from "./listing.ts";
-import { groupRows } from "./library-groups.ts";
+import { groupRows, ownerSections } from "./library-groups.ts";
 import { readFolds, toggleFold, writeFolds } from "./library-folds.ts";
 import { listingCache, thumbnailView } from "./listing-cache.ts";
 import { readDisplayMode, writeDisplayMode } from "./display-mode.ts";
@@ -215,6 +215,8 @@ export type LibraryRowsProps = {
   eager: number;
   /** Grid cards show each Page's age (the Loose Pages view). */
   aged?: boolean;
+  /** Shared rows say what the account may do with them (Shared with you). */
+  access?: boolean;
 };
 
 /** The list of every Page the account can open, at /pages. */
@@ -633,20 +635,23 @@ export function Library({
   );
   const titlesHeadingId = useId();
   const showTitlesHeading = !!textSection?.results.length;
-  // Shared Pages show no Project, so Shared with you never groups by one.
+  // Shared with you has one grouping, by each Page's owner, under every
+  // sort; the date and Project groupings belong to the other lists.
   const shared = params.access === "shared";
-  const shownGroup =
-    !loose && !(shared && group === "project") && groupApplies(group, params.sort) ? group : null;
+  const shownGroup = !loose && !shared && groupApplies(group, params.sort) ? group : null;
   const sections = useMemo(
-    () => groupRows(visibleRows, shownGroup, { now }),
-    [visibleRows, shownGroup, now],
+    () => (shared ? ownerSections(visibleRows) : groupRows(visibleRows, shownGroup, { now })),
+    [shared, visibleRows, shownGroup, now],
   );
   // Folds for the grouping that shows. The account this library listed for
-  // owns them; one it doesn't know folds for this visit only.
+  // owns them; one it doesn't know folds for this visit only. An owner's
+  // group folds for this visit only.
   const [folds, setFolds] = useState(() => readFolds(browser(), principal));
-  const folded = shownGroup ? (folds[shownGroup] ?? EMPTY) : EMPTY;
+  const [ownerFolds, setOwnerFolds] = useState<readonly string[]>(EMPTY);
+  const folded = shared ? ownerFolds : shownGroup ? (folds[shownGroup] ?? EMPTY) : EMPTY;
 
   const changeFolds = (next: readonly string[]) => {
+    if (shared) return setOwnerFolds(next);
     if (!shownGroup) return;
     const kept = writeFolds(browser(), principal, shownGroup, next);
     if (kept) setFolds((current) => ({ ...current, [shownGroup]: kept }));
@@ -941,7 +946,7 @@ export function Library({
               display={display}
               onDisplay={chooseDisplay}
               sortOnly={loose}
-              projectGroup={!shared}
+              groupSwitch={!shared}
             />
           )
         )}
@@ -1066,6 +1071,7 @@ export function Library({
               <list.LibraryRows
                 display={shownDisplay}
                 aged={loose}
+                access={shared}
                 sections={sections}
                 grouping={shownGroup}
                 folded={folded}

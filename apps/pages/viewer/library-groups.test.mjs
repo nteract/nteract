@@ -3,13 +3,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEVICE_GROUP,
+  HELD_GROUP,
   ITEMS_GROUP,
+  OTHER_OWNERS_GROUP,
   SHARED_GROUP,
   PROJECT_ACCENTS,
   UNDATED_GROUP,
   dateGroup,
   groupAccent,
   groupRows,
+  ownerSections,
   projectGroup,
 } from "./library-groups.ts";
 import { pageRow, projectTitles } from "./listing.ts";
@@ -120,6 +123,87 @@ test("groups keep the order their first row appears in, and count loaded rows", 
   assert.deepEqual(summary(groupRows(rows, null)), [[null, rows.map((row) => row.id)]]);
   assert.deepEqual(groupRows([], "project"), []);
   assert.deepEqual(groupRows([], null), []);
+});
+
+const rin = { key: "k-rin", name: "Rin Okafor", picture: "https://avatars.example/rin.png" };
+const sol = { key: "k-sol", name: "Sol Marek" };
+const theirs = (n, owner, updated_at, extra = {}) =>
+  pageRow({ page_id: id(n), title: `Page ${n}`, shared: true, owner, updated_at, ...extra });
+const owners = (sections) =>
+  sections.map((section) => [section.key, section.label, section.rows.map((row) => row.id)]);
+
+test("shared rows group by owner, most recently changed owner first, in the listing's order", () => {
+  // The listing's own order: newest first.
+  const rows = [
+    theirs(1, sol, "2026-11-03T10:00:00Z"),
+    theirs(2, rin, "2026-11-02T10:00:00Z"),
+    theirs(3, sol, "2026-11-01T10:00:00Z"),
+    theirs(4, rin, "2026-10-01T10:00:00Z"),
+  ];
+  const sections = ownerSections(rows);
+  assert.deepEqual(owners(sections), [
+    ["owner:k-sol", "Sol Marek", [id(1), id(3)]],
+    ["owner:k-rin", "Rin Okafor", [id(2), id(4)]],
+  ]);
+  assert.deepEqual(sections[0].owner, { name: "Sol Marek", picture: null });
+  assert.deepEqual(sections[1].owner, { name: "Rin Okafor", picture: rin.picture });
+  assert.deepEqual(ownerSections([]), []);
+});
+
+test("a title sort keeps the owner groups in activity order and sorts within each", () => {
+  // The listing's order under the title sort.
+  const rows = [
+    theirs(1, rin, "2026-09-01T10:00:00Z", { title: "Alpha" }),
+    theirs(2, sol, "2026-10-01T10:00:00Z", { title: "Beta" }),
+    theirs(3, rin, "2026-11-03T10:00:00Z", { title: "Gamma" }),
+    theirs(4, sol, "2026-08-01T10:00:00Z", { title: "Zeta" }),
+  ];
+  assert.deepEqual(owners(ownerSections(rows)), [
+    ["owner:k-rin", "Rin Okafor", [id(1), id(3)]],
+    ["owner:k-sol", "Sol Marek", [id(2), id(4)]],
+  ]);
+  // A content time counts as the change, as the Last activity sort does.
+  const edited = [
+    theirs(5, rin, "2026-11-01T10:00:00Z"),
+    theirs(6, sol, "2026-01-01T10:00:00Z", { content_updated_at: "2026-11-02T10:00:00Z" }),
+  ];
+  assert.deepEqual(
+    ownerSections(edited).map((section) => section.label),
+    ["Sol Marek", "Rin Okafor"],
+  );
+});
+
+test("rows with no owner follow in Other Pages, held slots lead, and two owners with one name stay apart", () => {
+  const twin = { key: "k-twin", name: "Rin Okafor" };
+  const rows = [
+    pageRow({ page_id: id(9), shared: true, held: true }),
+    theirs(1, undefined, "2026-11-03T12:00:00Z"),
+    theirs(2, rin, "2026-11-03T10:00:00Z"),
+    theirs(3, twin, "2026-11-02T10:00:00Z"),
+    theirs(4, undefined, undefined),
+    theirs(5, rin, undefined),
+  ];
+  const sections = ownerSections(rows);
+  assert.deepEqual(owners(sections), [
+    [HELD_GROUP.key, null, [id(9)]],
+    ["owner:k-rin", "Rin Okafor", [id(2), id(5)]],
+    ["owner:k-twin", "Rin Okafor", [id(3)]],
+    [OTHER_OWNERS_GROUP.key, "Other Pages", [id(1), id(4)]],
+  ]);
+  assert.equal(sections.at(-1).owner, undefined);
+  assert.equal(groupAccent(sections[1]).accent, "owner");
+  assert.equal(groupAccent(sections.at(-1)).accent, "owner");
+});
+
+test("an owner group shows the name and picture of its most recently changed row", () => {
+  const renamed = { key: "k-rin", name: "Rin O.", picture: "https://avatars.example/new.png" };
+  const [section] = ownerSections([
+    theirs(1, rin, "2026-10-01T10:00:00Z", { title: "Alpha" }),
+    theirs(2, renamed, "2026-11-03T10:00:00Z", { title: "Beta" }),
+  ]);
+  assert.equal(section.label, "Rin O.");
+  assert.deepEqual(section.owner, { name: "Rin O.", picture: renamed.picture });
+  assert.equal(section.rows.length, 2);
 });
 
 test("rows a Load more appends join the groups they belong to", () => {

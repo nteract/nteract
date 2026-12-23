@@ -160,6 +160,7 @@ test("a check from the host record answers as a booted host does, for every rela
       title: "Launch plan",
       shared: true,
       owner: h.f.owner,
+      owner_name: "Owner",
       role: memberRole,
       source: "member",
       revision: 1,

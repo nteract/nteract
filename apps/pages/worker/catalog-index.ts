@@ -309,6 +309,8 @@ export type VerifiedSharedPage = {
   listing?: import("./project-access.ts").ListingProject;
   documents_unopened?: boolean;
   owner?: string;
+  owner_name?: unknown;
+  role_partial?: unknown;
   title?: unknown;
   state?: string;
   role?: string;

@@ -14,6 +14,9 @@
 //   8. Sort is two segments on All Pages, Shared with you, Loose Pages and a
 //      search: a choice is in the address and Back restores the other.
 //   9. Nothing overflows sideways at 390px.
+//  10. Shared with you groups its Pages by owner: two local accounts share
+//      with a third, which sees a group for each with their name, initials
+//      and "shared N Pages", and its access on every card and row.
 // It captures each screen in light and dark at 1280px and 390px.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -22,11 +25,11 @@ import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import {
   createMcpClient,
-  createSharer,
   createStepLogger,
   launchSmokeBrowser,
   signIn,
   smokeEnv,
+  tool,
 } from "./smoke-harness.ts";
 
 interface ListsReport {
@@ -45,8 +48,8 @@ const report: ListsReport = { completed: [], errors: [], cleaned: false, failure
 const complete = createStepLogger("Lists E2E", report);
 
 const callMcp = createMcpClient({ origin, keys, driver: "Lists E2E agent" });
-// `viewer` is bob@localhost, the account under test. `editor` is
-// alice@localhost, who shares Pages with it.
+// `viewer` is bob@localhost, the account under test. Alice and the local
+// developer share Pages with it from their own browser sessions (ALICE, DEV).
 async function mcp(operation: string, args: Record<string, unknown>, who = "viewer"): Promise<any> {
   const { isError, body } = await callMcp(who, operation, args);
   assert.notEqual(isError, true, `${who} ${operation}: ${JSON.stringify(body)}`);
@@ -55,6 +58,10 @@ async function mcp(operation: string, args: Record<string, unknown>, who = "view
 const nonce = () => crypto.randomUUID();
 
 const ME = "bob@localhost";
+// The accounts that share with ME, and the names the local issuer gives them.
+const ALICE = { email: "alice@localhost", name: "Alice Example", initials: "AE" };
+const DEV = { email: "dev@localhost", name: "Local Developer", initials: "LD" };
+type Sharer = typeof ALICE;
 const SHARED = "/?show=shared";
 const LOOSE = "/pages?show=owned&project=none";
 const VIEWS = [
@@ -93,10 +100,22 @@ try {
   };
   const me = (await mcp("list_pages", { limit: 1 })).principal;
   assert.ok(me, "expected the account's principal from list_pages");
-  const share = createSharer(browser, origin, "alice@localhost");
-  const shareWithMe = async (title: string, role: string) => {
-    const made = await create(title, null, "editor");
-    await share("manage_page_access", {
+  // A Page records its owner's name from the session that creates it, so
+  // each sharer creates and shares from a signed-in browser of their own.
+  const sessions = new Map<string, Promise<Page>>();
+  const asPerson = async (who: Sharer, operation: string, args: Record<string, unknown>) => {
+    if (!sessions.has(who.email)) sessions.set(who.email, signIn(browser, origin, who.email));
+    const { status, body } = await tool(await sessions.get(who.email)!, operation, args);
+    assert.equal(status, 200, `${who.email} ${operation}: ${JSON.stringify(body)}`);
+    return body as any;
+  };
+  const shareWithMe = async (title: string, role: string, from: Sharer = ALICE) => {
+    const made = await asPerson(from, "create_page", {
+      title,
+      markdown: BODY(title),
+      nonce: nonce(),
+    });
+    await asPerson(from, "manage_page_access", {
       page_id: made.page_id,
       action: "set_role",
       principal: me,
@@ -173,9 +192,15 @@ try {
       await view.goto(`${origin}${SHARED}`);
       await head("Shared with you", false);
       await expect(view.getByRole("button", { name: "By Project" })).toHaveCount(0);
-      if (counts.shared)
+      await expect(view.getByRole("group", { name: "Group by" })).toHaveCount(0);
+      if (counts.shared) {
         await expect(main.locator(".library-list-note")).toHaveText(pages(counts.shared));
-      else await expect(main).toContainText("Nothing is shared with you yet.");
+        // Every shared Page sits under its owner.
+        await expect(
+          main.locator('.library-group-heading[data-accent="owner"]', { hasText: ALICE.name }),
+        ).toHaveCount(1);
+        await expect(main.locator(".index-card-access")).toHaveCount(counts.shared);
+      } else await expect(main).toContainText("Nothing is shared with you yet.");
       await shot("shared");
 
       await view.goto(`${origin}${LOOSE}`);
@@ -220,12 +245,117 @@ try {
     (title) => title !== "Shed ledger",
   );
   for (const title of loose) await create(title);
-  for (const [index, part] of ["soprano", "tenor", "bass", "descant", "organ"].entries())
+  for (const [index, part] of ["soprano", "tenor", "bass"].entries())
     await shareWithMe(`Choir ${part} line`, index % 2 ? "viewer" : "commenter");
+  // A second owner, whose Pages are the most recently changed.
+  await shareWithMe("Bell ringing rota", "viewer", DEV);
+  await shareWithMe("Tower key holders", "editor", DEV);
   for (const title of ["Spent candles", "Last year's fete", "Broken gauge", "Duplicate keys"])
     await trash(title);
   await screens("many", { mine: 6 + 1 + loose.length, shared: 6, trash: 5 });
   complete("Many Pages: each list holds them at both widths and in both schemes");
+
+  // Shared with you: a group for each owner, most recently changed first.
+  for (const [width, scheme] of VIEWS) {
+    await view.setViewportSize({ width, height: width < 600 ? 844 : 900 });
+    await view.emulateMedia({ colorScheme: scheme });
+    await view.goto(`${origin}${SHARED}`);
+    const groups = view.locator("main .library-group");
+    await expect(groups).toHaveCount(2);
+    for (const [index, who, count, titles] of [
+      [0, DEV, "shared 2 Pages", ["Tower key holders", "Bell ringing rota"]],
+      [
+        1,
+        ALICE,
+        "shared 4 Pages",
+        ["Choir bass line", "Choir tenor line", "Choir soprano line", "Choir alto line"],
+      ],
+    ] as const) {
+      const group = groups.nth(index);
+      const heading = group.locator(".library-group-heading");
+      await expect(heading).toHaveAttribute("data-accent", "owner");
+      await expect(heading.locator(".library-group-label")).toHaveText(who.name);
+      await expect(heading.locator(".library-owner-count")).toHaveText(count);
+      await expect(heading.locator(".library-owner-initials")).toHaveText(who.initials);
+      await expect(group.locator(".index-card-title")).toHaveText([...titles]);
+    }
+    await expect(groups.nth(0).locator(".index-card-access")).toHaveText(["Can edit", "Can view"]);
+    await expect(groups.nth(1).locator(".index-card-access")).toHaveText([
+      "Can comment",
+      "Can view",
+      "Can comment",
+      "Can edit",
+    ]);
+    // No owner's address is on the screen or in the listing it drew from.
+    const shown = await view.locator("main").innerText();
+    const listed = JSON.stringify((await mcp("list_pages", { access: "shared" })).pages);
+    for (const who of [ALICE, DEV]) {
+      assert.ok(!shown.includes(who.email), `${who.email} is shown`);
+      assert.ok(!listed.includes(who.email), `${who.email} is listed`);
+    }
+    assert.match(listed, /"owner":\{"key":"[\w-]{16}","name":"Alice Example"\}/);
+    await view.waitForLoadState("networkidle");
+    assert.ok(await noSidewaysScroll(view), `no sideways overflow: owners ${width}`);
+    await capture(view, `shared-owners-many-${width}-${scheme}`);
+
+    // By title: the same groups in the same order, each sorted by title.
+    await view
+      .getByRole("group", { name: "Sort" })
+      .getByRole("button", { name: "Title", exact: true })
+      .click();
+    await expect(groups.nth(0).locator(".library-group-label")).toHaveText(DEV.name);
+    await expect(groups.nth(0).locator(".index-card-title")).toHaveText([
+      "Bell ringing rota",
+      "Tower key holders",
+    ]);
+    await expect(groups.nth(1).locator(".index-card-title")).toHaveText([
+      "Choir alto line",
+      "Choir bass line",
+      "Choir soprano line",
+      "Choir tenor line",
+    ]);
+
+    // The list keeps the groups, and its third column is the access.
+    await view
+      .getByRole("group", { name: "Display" })
+      .getByRole("button", { name: "List" })
+      .click();
+    await expect(groups).toHaveCount(2);
+    // A phone's list has no third column: the access sits beside the time.
+    const accessCells = groups
+      .nth(0)
+      .locator(width < 600 ? ".index-row-access" : ".index-cell-source");
+    await expect(accessCells).toHaveText(["Can view", "Can edit"]);
+    for (const cell of await accessCells.all()) await expect(cell).toBeVisible();
+    if (width >= 600) {
+      await expect(view.locator("main .index-column-source")).toBeVisible();
+      await expect(view.locator("main .index-column-source")).toHaveText("Access");
+    }
+    await view.waitForLoadState("networkidle");
+    // Sort's thumb has finished sliding to Title.
+    await view.waitForTimeout(300);
+    assert.ok(await noSidewaysScroll(view), `no sideways overflow: owners list ${width}`);
+    await capture(view, `shared-owners-list-many-${width}-${scheme}`);
+    await view
+      .getByRole("group", { name: "Display" })
+      .getByRole("button", { name: "Grid" })
+      .click();
+  }
+  await view.setViewportSize({ width: 1280, height: 900 });
+  await view.emulateMedia({ colorScheme: "light" });
+  // A group folds to its heading, and its focus ring is 1px.
+  await view.goto(`${origin}${SHARED}`);
+  const fold = view.locator("main .library-group-toggle").first();
+  await fold.focus();
+  const foldRing = await fold.evaluate((button) => getComputedStyle(button).outline);
+  assert.match(foldRing, /1px/, `an owner group's focus ring: ${foldRing}`);
+  await view.keyboard.press("Enter");
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(view.locator("main .library-group").first().locator(".index-card")).toHaveCount(0);
+  await expect(view.locator("main .library-owner-count").first()).toHaveText("shared 2 Pages");
+  await view.keyboard.press("Enter");
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  complete("Shared with you groups Pages by owner, with each Page's access, in every sort");
 
   // Sort is two segments on every list that has an order. A choice is in
   // the address, and Back restores the other.

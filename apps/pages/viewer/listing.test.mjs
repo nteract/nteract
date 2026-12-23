@@ -467,13 +467,24 @@ test("library Page rows retain only host-disclosed Project membership", () => {
     contentUpdatedAt: null,
     project: { id: projectId, title: "Launch", href: `/project/${projectId}` },
     shared: false,
+    owner: null,
+    role: null,
     local: null,
   });
   assert.deepEqual(pageRow({ page_id: pageId, title: "Notes" }).project, null);
   // A shared row's place from the device cache names nothing.
-  const held = pageRow({ page_id: pageId, shared: true, held: true, title: "Secret" });
+  const held = pageRow({
+    page_id: pageId,
+    shared: true,
+    held: true,
+    title: "Secret",
+    owner: { key: "k1", name: "Rin Okafor" },
+    role: "editor",
+  });
   assert.equal(held.held, true);
   assert.equal(held.title, "");
+  assert.equal(held.owner, null);
+  assert.equal(held.role, null);
   assert.equal(
     pageRow({ page_id: pageId, updated_at: "2026-11-01T18:00:00.000Z" }).activityAt,
     "2026-11-01T18:00:00.000Z",
@@ -492,6 +503,28 @@ test("library Page rows retain only host-disclosed Project membership", () => {
   assert.equal(pageRow({ page_id: pageId, shared: true }).project, null);
   assert.equal(pageRow({ page_id: pageId, project_id: projectId }).href, `/p/${pageId}`);
   assert.equal(pageRow({ page_id: pageId, shared: true }).href, `/p/${pageId}`);
+});
+
+test("a shared row keeps the owner and role the host named, and nothing malformed", () => {
+  const row = (fields) => pageRow({ page_id: pageId, shared: true, ...fields });
+  const named = row({
+    owner: { key: "k1", name: "Rin Okafor", picture: "https://avatars.example/rin.png" },
+    role: "commenter",
+  });
+  assert.deepEqual(named.owner, {
+    key: "k1",
+    name: "Rin Okafor",
+    picture: "https://avatars.example/rin.png",
+  });
+  assert.equal(named.role, "commenter");
+  assert.deepEqual(row({ owner: { key: "k1", name: "Rin Okafor" } }).owner, {
+    key: "k1",
+    name: "Rin Okafor",
+    picture: null,
+  });
+  for (const owner of [undefined, null, "Rin", { name: "Rin" }, { key: "k1" }, { key: 1, name: 2 }])
+    assert.equal(row({ owner }).owner, null);
+  for (const role of [undefined, "owner", "none", 3]) assert.equal(row({ role }).role, null);
 });
 
 test("a library row links to its Page with the title's slug, and opens it at that address", () => {

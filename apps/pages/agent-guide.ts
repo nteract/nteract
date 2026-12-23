@@ -1052,6 +1052,11 @@ is incomplete. Omitted when empty and complete.
 | \`tags\` / \`include_tags\` | Boolean tag filter (\`AND\`/\`OR\`/\`NOT\`); see ${link(origin, "/llms/tags.txt", "Page tags")}. |
 | \`limit\` / \`cursor\` | 1–100 (default 50). Pass \`next_cursor\` with identical args until \`null\`. Pagination is not a snapshot. |
 
+A shared Page (\`shared: true\`) carries \`role\` (the account's role: viewer,
+commenter or editor; a read-only credential still cannot write) and, when its
+owner has a display name, \`owner\`: {name, key, picture?}. \`key\` is opaque and
+stable for you; group by it, never by name. With project_id, rows carry no role.
+
 A null content_updated_at means no content edit time is recorded, including
 for new Pages and legacy Pages; do not invent an edit timestamp from
 updated_at or created_at.
