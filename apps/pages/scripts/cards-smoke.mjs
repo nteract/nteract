@@ -447,8 +447,16 @@ try {
     assert.ok(!Object.values(records).some((record) => record.principal === session));
     // Sign out through the app: every record goes.
     await owner.locator("summary[aria-label=Account]").click();
+    // Signing out loads /pages again, the address it is already at, so the
+    // address can't tell the two documents apart. The old one may also draw the
+    // signed-out screen before it goes: wait for the next one, then its screen.
+    const reloaded = owner.waitForEvent("load", { timeout: 30000 });
     await owner.getByRole("button", { name: "Sign out" }).click();
-    await owner.waitForURL(`${origin}/pages`, { timeout: 30000 });
+    await reloaded;
+    await expect(owner.getByRole("link", { name: "Sign in", exact: true })).toBeVisible({
+      timeout: 30000,
+    });
+    assert.equal(owner.url(), `${origin}/pages`);
     await expect
       .poll(async () => Object.keys(await deviceRecords(owner)), { timeout: 10000 })
       .toEqual([]);
