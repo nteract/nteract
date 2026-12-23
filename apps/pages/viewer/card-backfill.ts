@@ -454,7 +454,7 @@ export class CardBackfill {
  * that ends the turn without an upload. A widget still waiting may finish
  * on a later visit; a screen where only captions drew, or nothing drew,
  * adds nothing to the JSON card. The shell declines a first screen with a
- * view that failed before it asks (card-shell.ts `unfinishedFirstScreen`);
+ * view or table that failed before it asks (card-shell.ts `unfinishedFirstScreen`);
  * that turn ends `failed`, which a later visit tries again.
  */
 export function acceptFirstScreen(
