@@ -4,7 +4,7 @@
 // the asset's upload time nor the date of the rows in that asset.
 import { asyncScheduler, map, timer } from "rxjs";
 import { toDate } from "./relative-time.ts";
-import { ANYWIDGET_MEDIA_TYPE, CSS_MEDIA_TYPE, ESM_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { CSS_MEDIA_TYPE, ESM_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 
 export type TimeInput = import("./relative-time.ts").TimeInput;
 export type SourceTimeOptions = { locale?: string; timeZone?: string };
@@ -25,7 +25,7 @@ export type SourceLineModel = {
 };
 
 // Rendering code stays inspectable in the pane, but isn't a data refresh.
-const renderingTypes = new Set([ANYWIDGET_MEDIA_TYPE, CSS_MEDIA_TYPE, ESM_MEDIA_TYPE]);
+const renderingTypes = new Set([CSS_MEDIA_TYPE, ESM_MEDIA_TYPE]);
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

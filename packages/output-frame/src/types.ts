@@ -17,53 +17,35 @@ export interface OutputAsset {
   assetId?: string;
 }
 
-export interface WidgetDefinition {
-  /** Named text/javascript asset containing a standard AFM. */
-  _esm: string;
-  /** Optional named text/css asset. */
-  _css?: string;
-  state?: Record<string, unknown>;
-  buffers?: string[];
-  buffer_paths?: (string | number)[][];
-}
-
-export interface AnywidgetSpec extends WidgetDefinition {
-  /** Additional models referenced as anywidget:<id>. The root ID is root. */
-  models?: Record<string, WidgetDefinition>;
-}
-
-export interface AnywidgetOutput {
-  title?: string;
-  spec: AnywidgetSpec;
-  assets: Record<string, OutputAsset>;
-  imports?: Record<string, OutputAsset>;
-  /**
-   * Bare name → URL of a library module the embedder serves on its own
-   * origin: `<origin>/catalog/<revision>/<file>.js`, one revision per map,
-   * over https (http only on a loopback host). At most 64.
-   */
-  libraries?: Record<string, string>;
-  /**
-   * Library module URL (a library or a chunk it imports, in the same catalog
-   * revision) → `sha256-<base64>` of its bytes. The frame's import map
-   * carries it, so the browser refuses a module whose bytes differ.
-   */
-  libraryIntegrity?: Record<string, string>;
-}
-
 export interface ByteSource {
   readonly byteLength: number;
   read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array>;
 }
 
-export interface ModuleOutput {
+/** One model of a view: its module, its style and its initial state. */
+export interface ModelDefinition {
+  /** The name of a text/javascript asset. */
+  module: string;
+  /** The name of a text/css asset. */
+  stylesheet?: string;
+  /** Initial JSON values, one model key each. */
+  state?: Record<string, unknown>;
+}
+
+/** A view: the root model, whose module is the asset named "entry", and any
+ * child models. A model's data keys come from OutputOptions.files. */
+export interface ModuleOutput extends Omit<ModelDefinition, "module"> {
+  kind: "module";
+  title?: string;
+  /** "entry" and every asset a definition names, and no other. */
+  assets: { entry: OutputAsset } & Record<string, OutputAsset>;
+  /** Child models by id, each referenced as `anywidget:<id>`. The root's id
+   * is "root". */
+  models?: Record<string, ModelDefinition>;
+  imports?: Record<string, OutputAsset>;
   /** Shared chunks to fetch after installing the map. Each URL must have
    * a checked digest in libraryIntegrity. */
   libraryPreloads?: string[];
-  kind: "module";
-  title?: string;
-  assets: { entry: OutputAsset };
-  imports?: Record<string, OutputAsset>;
   /**
    * Bare name → URL of a library module the embedder serves on its own
    * origin: `<origin>/catalog/<revision>/<file>.js`, one revision per map,
@@ -98,7 +80,7 @@ export interface ColumnSet {
 export type TableFormat = "parquet" | "csv";
 
 /**
- * A module view's data input: one file the embedder serves when the view
+ * One file the embedder serves when the view
  * asks (src/byte-source.ts). Nothing is read at mount.
  */
 export interface FileInput extends ByteSource {
@@ -127,7 +109,7 @@ export interface FileRange {
 }
 
 /**
- * What a module view gets for each bound file, from `model.get(alias)` and
+ * What a view gets for each bound file, from `model.get(alias)` and
  * from `import f from "data/<alias>"` (src/file-object.ts). `byteLength`
  * and `read` make it a Sift byte source.
  */
@@ -173,7 +155,7 @@ export interface TableColumn extends Iterable<unknown> {
   toJSON(): Float64Array | BigInt64Array | BigUint64Array | readonly unknown[];
 }
 
-/** What a module view's model holds for a Parquet file (src/table.ts): an Arrow-style table. */
+/** What `parquet()` resolves to (src/table.ts): an Arrow-style table. */
 export interface ColumnTable extends Iterable<Row> {
   readonly numRows: number;
   readonly numCols: number;
@@ -187,12 +169,20 @@ export interface ColumnTable extends Iterable<Row> {
   select(names: readonly string[]): ColumnTable;
 }
 
-/** A module view's file (the model holds a FileObject) or an anywidget buffer. */
-export type DataInput = FileInput | Uint8Array;
+/** A value the embedder read before handing it over: bytes, which the model
+ * holds as a DataView, or a JSON value, which it holds as it is. */
+export interface ValueInput {
+  readonly value: unknown;
+}
+
+/** One data key: a file the view reads itself (the model holds a FileObject),
+ * or a value that is ready when the view starts. */
+export type DataInput = FileInput | ValueInput;
 
 export interface OutputOptions {
-  /** A module view's `data/<alias>` files. Each alias is also a key on its model. */
-  files?: Record<string, FileInput>;
+  /** The view's data, by name (src/data.ts): `data/<alias>` for a key of the
+   * root model, `models/<id>/data/<alias>` for a key of a child model. */
+  files?: Record<string, DataInput>;
   /** The output host's frame path, which serves the bootstrap document. */
   frameUrl: string;
   /**
@@ -208,8 +198,8 @@ export interface OutputOptions {
   scheduler?: SchedulerLike;
   onState?: (state: OutputState, error?: string) => void;
   /**
-   * A data change reached a rendered view with no `change:<key>` listener on
-   * any key it affects, so the frame did not apply it. Called only in "ready"
+   * A data change reached a rendered view with no `change:<key>` or `change`
+   * listener on the key's model, so the frame did not apply it. Called only in "ready"
    * and only for a declared data name. Mount the view again to show it.
    */
   onUnhandledData?: (name: string) => void;
@@ -255,11 +245,9 @@ export interface OutputHandle {
   readonly state: OutputState;
   setHostContext(context: OutputHostContext): void;
   /**
-   * Offer a mounted view a new value for one declared data input: a
-   * `data/<alias>` of a module view (a FileInput), or a buffer name of an
-   * anywidget view (Uint8Array only). Sent once the view has rendered; throws for an
-   * undeclared name. A view with no listener for it answers through
-   * `onUnhandledData`.
+   * Offer a mounted view a new value for one data name it declared at mount.
+   * Sent once the view has rendered; throws for an undeclared name. A view
+   * with no listener for it answers through `onUnhandledData`.
    */
   setData(name: string, value: DataInput): void;
   /**
@@ -285,11 +273,14 @@ export interface OutputHostContext {
   styles?: { variables?: Readonly<Record<string, string>> };
 }
 
-/** The AFM model API, with local-only save_changes and unsupported backend send. */
+/** The AFM model API. Changes stay in the frame: save_changes publishes
+ * nothing, and send warns once and delivers nothing. */
 export interface AnyModel<T extends Record<string, unknown> = Record<string, unknown>> {
   get<K extends keyof T>(key: K): T[K];
   set<K extends keyof T>(key: K, value: T[K]): void;
   on(event: `change:${string}`, callback: () => void): void;
+  /** Fires once after any number of keys change together. */
+  on(event: "change", callback: () => void): void;
   on(event: "msg:custom", callback: (message: unknown, buffers: DataView[]) => void): void;
   off(event?: string | null, callback?: Function | null): void;
   save_changes(): void;

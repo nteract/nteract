@@ -353,7 +353,7 @@ test("a data change aborts the old file object, sets a new one and fires change:
   assert.equal(old.name, "activity");
   const range = old.slice(0, 4);
   const session = createWidgetSession(
-    { ...preparePayload(modulePayload), state: { activity: old } },
+    { ...preparePayload(modulePayload), data: frameData.initial },
     {
       document: dom.window.document,
       signal: lifetime.signal,
@@ -609,5 +609,5 @@ test("the host sends {mimeType, size, port} per file and refuses whole reads pas
   assert.equal((await files["data/f6"].request({ kind: "bytes" })).byteLength, 5 * MiB);
   // Host inputs of the wrong shape are refused.
   for (const bad of [text("x"), { byteLength: 1, read() {} }, { ...inputs["data/f1"], columns: 1 }])
-    assert.throws(() => output.setData("data/f1", bad), /A data input is \{mimeType/);
+    assert.throws(() => output.setData("data/f1", bad), /A data input is \{value\} or \{mimeType/);
 });

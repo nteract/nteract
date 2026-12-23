@@ -566,3 +566,51 @@ test("check-view.mjs validates @observablehq/plot stack offsets and warns on fun
     "Plot.textY: dy must be a constant number, not a function.",
   ]);
 });
+
+test("check-view.mjs runs an @nteract/view component with createRender, useData, and useModelState", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-react-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  writeFileSync(checker, await fetchServedScript());
+  const csvPath = path.join(dir, "runs.csv");
+  writeFileSync(csvPath, "cost,score\n1,0.4\n2,0.9\n");
+  const entry = path.join(dir, "explorer.js");
+  writeFileSync(
+    entry,
+    `import { createRender, useData, useModelState } from "@nteract/view";
+    function Explorer() {
+      const runs = useData("runs");
+      const [min, setMin] = useModelState("threshold");
+      if (!Array.isArray(runs) || runs.length !== 2) throw new Error("expected 2 rows");
+      if (min !== 0.5) throw new Error("expected initial threshold 0.5");
+      setMin(0.8);
+      return null;
+    }
+    export default { render: createRender(Explorer) };`,
+  );
+  const res = await runChecker(checker, [
+    entry,
+    "--data",
+    `runs=${csvPath}`,
+    "--state",
+    '{"threshold":0.5}',
+    "--json",
+  ]);
+  assert.equal(res.code, 0, res.stderr + res.stdout);
+  const report = JSON.parse(res.stdout);
+  assert.equal(report.ok, true);
+
+  // Also accept `export default createRender(...)` and `{ model }` prop destructuring.
+  const defaultEntry = path.join(dir, "default-create-render.js");
+  writeFileSync(
+    defaultEntry,
+    `import { createRender } from "@nteract/view";
+    export default createRender(({ model }) => {
+      if (typeof model?.get !== "function") throw new Error("expected model prop");
+      return null;
+    });`,
+  );
+  const defRes = await runChecker(checker, [defaultEntry, "--json"]);
+  assert.equal(defRes.code, 0, defRes.stderr + defRes.stdout);
+  assert.equal(JSON.parse(defRes.stdout).ok, true);
+});

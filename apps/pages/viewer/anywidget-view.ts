@@ -30,9 +30,9 @@ import { checkViewSpec } from "../shared/view-spec.ts";
 import { createWideToggle } from "./wide-blocks.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import {
-  MODULE_MEDIA_TYPE,
   OUTPUT_MAX_TOTAL_BYTES,
   OUTPUT_FRAME_URL,
+  isExecutableView,
 } from "../shared/anywidget-view.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
@@ -46,8 +46,8 @@ import { liveViewMaximize } from "./live-view-maximize.ts";
 import { pngDataUrl } from "./chart-snapshots.ts";
 import { themeStore } from "./theme.ts";
 
-export type AnywidgetOutput = import("@nteract/output-frame").AnywidgetOutput;
-export type AnywidgetSpec = import("@nteract/output-frame").AnywidgetSpec;
+export type ModuleViewDefinition = import("../shared/module-view.ts").ModuleViewDefinition;
+export type DataForm = import("../types/pages.d.ts").PagesViewDependency["as"];
 export type DataInput = import("@nteract/output-frame").DataInput;
 export type FileInput = import("@nteract/output-frame").FileInput;
 export type ModuleOutput = import("@nteract/output-frame").ModuleOutput;
@@ -64,9 +64,11 @@ export type ViewProjection = import("./view-store.ts").ViewProjection;
 export type AssetRef = { asset_id: string; media_type: string };
 export type AnywidgetPlan = {
   view: ProjectedView;
-  spec: unknown;
+  definition: ModuleViewDefinition;
   versions: Record<string, SourceVersion>;
   data: Record<string, AssetRef>;
+  /** The data names that hold a value instead of a file object. */
+  forms: Record<string, DataForm>;
   key: string;
   error?: undefined;
   pending?: undefined;
@@ -79,7 +81,7 @@ export type AnywidgetPlanError = {
   pending?: true;
   title?: string;
   view?: undefined;
-  spec?: undefined;
+  definition?: undefined;
   versions?: undefined;
   data?: undefined;
   key?: undefined;
@@ -199,49 +201,38 @@ const loadColumnDecoder = () => import("./module-parquet.ts").then((m) => m.parq
 // A plan splits a view into its code identity, `key`, and its data inputs,
 // `data`: name → asset. The frame's lifetime follows `key` alone.
 // - Code: the media type, the stored spec, the catalog revision, and the asset
-//   of every other dependency: a module view's entry and imports, an
-//   anywidget's modules and stylesheets.
-// - Data: a module view's data/<alias> files; an anywidget's sources used
-//   only as buffers.
+//   of every module, stylesheet and import.
+// - Data: the sources bound to model keys.
 // The title, the view revision and its producer are neither.
 
 export function anywidgetPlan(
   view: ProjectedView,
   sources: Pick<PageSourceStore, "resolve">,
 ): AnywidgetPlan {
+  if (!isExecutableView(view.media_type)) throw Error("This view isn't interactive.");
   const checked = checkViewSpec(view.spec, view.data, view.media_type);
   if (!checked.ok) throw Error(checked.error);
-  const executable = checked as
-    | import("../shared/view-spec.ts").ModuleCheckOk
-    | import("../shared/view-spec.ts").AnywidgetCheckOk;
+  const { dependencies, definition } = checked as import("../shared/view-spec.ts").ModuleCheckOk;
 
   const versions: Record<string, SourceVersion> = {};
-
-  const roles: Map<string, string[]> = new Map();
-  for (const { name, source, location, mediaType, role } of executable.dependencies) {
+  const code: Record<string, AssetRef> = {};
+  const data: Record<string, AssetRef> = {};
+  const forms: Record<string, DataForm> = {};
+  for (const { name, source, location, mediaType, role, as } of dependencies) {
     const version = sources.resolve(source);
     if (mediaType && version.media_type !== mediaType)
       throw Error(`${location} source "${source.source_id}" must be ${mediaType}.`);
     versions[name] = version;
-    roles.set(name, [...(roles.get(name) ?? []), role]);
-  }
-  const module = view.media_type === MODULE_MEDIA_TYPE;
-
-  const code: Record<string, AssetRef> = {};
-
-  const data: Record<string, AssetRef> = {};
-  for (const [name, version] of Object.entries(versions)) {
-    const isData = module
-      ? name.startsWith("data/")
-      : (roles.get(name) ?? []).every((role) => role === "buffer");
-    (isData ? data : code)[name] = asset(version);
+    (role === "file" ? data : code)[name] = asset(version);
+    if (as) forms[name] = as;
   }
   const key = JSON.stringify([view.media_type, view.spec, view.catalog_revision ?? null, code]);
   return {
     view,
-    spec: "spec" in executable ? executable.spec : undefined,
+    definition,
     versions,
     data,
+    forms,
     key,
   };
 }
@@ -302,8 +293,8 @@ export function mount(
     // bootstrap runs.
     frameRuntime = loadFrameRuntime,
     theme = themeStore,
-    // The most bytes one view's frame holds from mount: its entry, imports
-    // and anywidget assets and buffers.
+    // The most bytes one view's frame holds from mount: its modules, imports,
+    // stylesheets and the data it holds as values.
     maxTotalBytes = OUTPUT_MAX_TOTAL_BYTES,
     // Resolves with the decoder `sources.sharedResolver` decodes Parquet
     // files and converted CSV files to ColumnSets with (parquet-columns.ts).
@@ -606,13 +597,12 @@ export function mount(
                       button.removeAttribute("title");
                       delete root.dataset.inputError;
                       const plan = latest$.value;
-                      const module = plan.view.media_type === MODULE_MEDIA_TYPE;
-                      // Bytes the frame holds from mount, by name: the entry,
-                      // imports and anywidget assets and buffers. Each buffer
-                      // change replaces its name's share of the view's total.
-                      // A size is recorded only once the frame holds it. A
-                      // module view's files count nothing here; the frame
-                      // host keeps their whole-file total itself.
+                      // Bytes the frame holds from mount, by name: modules,
+                      // imports, stylesheets and data held as values. Each
+                      // data change replaces its name's share of the view's
+                      // total. A size is recorded only once the frame holds
+                      // it. Files count nothing here; the frame host keeps
+                      // their whole-file total itself.
 
                       const sizes: Map<string, number> = new Map();
 
@@ -636,23 +626,28 @@ export function mount(
                         signal.throwIfAborted();
                         return loaded;
                       };
-                      // A module view's file is opened for its size at
+                      // A value is read whole before the frame sees it. A
+                      // file is opened for its size at
                       // mount and read only when the view asks: ranges from
                       // the asset, the whole file through fetchOutputAsset
                       // (5 MiB), and a ColumnSet from Parquet or CSV through
                       // the Page's shared cache, so views of one asset decode
                       // it once per format. Those reads run under the mount and the
-                      // frame's request, not this load. An anywidget buffer
-                      // arrives whole.
+                      // frame's request, not this load.
 
                       const loadData = async (
-                        _name: string,
+                        name: string,
                         version: SourceVersion,
                         signal: AbortSignal,
                       ): Promise<LoadedDataEntry> => {
-                        if (!module) {
+                        // Forms come from the spec, which is code: they
+                        // hold for the whole mount.
+                        const form = plan.forms[name];
+                        if (form) {
                           const { bytes } = await loadBytes(version, signal);
-                          return { value: bytes, size: bytes.byteLength };
+                          const value =
+                            form === "json" ? JSON.parse(new TextDecoder().decode(bytes)) : bytes;
+                          return { value: { value }, size: bytes.byteLength };
                         }
                         const file = await openAssetByteSource(sources.pageId, version, {
                           signal,
@@ -767,8 +762,10 @@ export function mount(
                               ),
                               loadedEntries: from(entries).pipe(
                                 mergeMap(async ([name, version]) => {
-                                  if (name.startsWith("data/")) {
+                                  if (Object.hasOwn(plan.data, name)) {
                                     const entry = await loadData(name, version, signal);
+                                    checkTotal(name, entry.size);
+                                    sizes.set(name, entry.size);
                                     return [name, entry] as readonly [
                                       string,
                                       LoadedDataEntry | OutputAsset,
@@ -806,13 +803,12 @@ export function mount(
 
                           const imports: Record<string, OutputAsset> = {};
 
-                          const files: Record<string, FileInput> = {};
+                          const files: Record<string, DataInput> = {};
                           for (const [name] of entries) {
                             const input = loaded.get(name);
                             if (!input) continue;
-                            if (name.startsWith("data/")) {
-                              const dataEntry = input as LoadedDataEntry;
-                              files[name] = dataEntry.value as FileInput;
+                            if (Object.hasOwn(plan.data, name)) {
+                              files[name] = (input as LoadedDataEntry).value;
                             } else if (name.startsWith("import/")) {
                               imports[name.slice(7)] = input as OutputAsset;
                             } else {
@@ -821,10 +817,16 @@ export function mount(
                           }
                           controller.signal.throwIfAborted();
                           recovery?.unsubscribe();
-                          const payloadCommon = {
+                          const payload: ModuleOutput = {
+                            kind: "module",
                             // The newest title: it may have changed while
                             // inputs loaded.
                             title: latest$.value.view.title,
+                            ...plan.definition,
+                            assets: assets as ModuleOutput["assets"],
+                            libraryPreloads: modulePreloads(assets.entry.bytes, outcome, {
+                              imports,
+                            }),
                             ...(Object.keys(imports).length && { imports }),
                             ...(libraries && { libraries }),
                             ...(libraries &&
@@ -832,21 +834,6 @@ export function mount(
                                 libraryIntegrity: readyIntegrity,
                               }),
                           };
-
-                          const payload: ModuleOutput | AnywidgetOutput = module
-                            ? {
-                                ...payloadCommon,
-                                kind: "module",
-                                libraryPreloads: modulePreloads(assets.entry.bytes, outcome, {
-                                  imports,
-                                }),
-                                assets: assets as { entry: OutputAsset },
-                              }
-                            : {
-                                ...payloadCommon,
-                                spec: plan.spec as AnywidgetSpec,
-                                assets,
-                              };
                           // A card's frame mounts in the caller's own
                           // document, not the card's: the card shell is a
                           // same-origin child iframe, and the bootstrap

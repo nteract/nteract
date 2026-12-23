@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { BehaviorSubject } from "rxjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { MODULE_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 import { Store } from "./store.ts";
 import {
   projectSourcesPanel,
@@ -162,11 +162,11 @@ test("view demand is shared by placements, follows updates and releases on remov
   // when a stored definition is unreadable before a later valid revision.
   const widget = {
     title: "Widget",
-    media_type: ANYWIDGET_MEDIA_TYPE,
+    media_type: MODULE_MEDIA_TYPE,
     revision: "2",
     spec: {
       module: { source_id: "renderer" },
-      buffers: [{ source: { source_id: "usage" }, path: ["rows"] }],
+      files: { rows: { source_id: "usage" } },
     },
   };
   state$.next({ status: "ready", view: widget });
@@ -187,7 +187,7 @@ test("view demand is shared by placements, follows updates and releases on remov
       revision: "3",
       spec: {
         ...widget.spec,
-        buffers: [{ source: { source_id: "usage", revision: "1" }, path: ["rows"] }],
+        files: { rows: { source_id: "usage", revision: "1" } },
       },
     },
   });
@@ -252,15 +252,15 @@ test("retains placement identity, named inputs and pins; incomplete views aren't
         status: "ready",
         view: {
           title: "Activity",
-          media_type: ANYWIDGET_MEDIA_TYPE,
+          media_type: MODULE_MEDIA_TYPE,
           spec: {
             module: { source_id: "renderer" },
             stylesheet: { source_id: "styles" },
-            buffers: [{ source: { source_id: "usage" }, path: ["rows"] }],
+            files: { rows: { source_id: "usage" } },
             models: {
               child: {
                 module: { source_id: "renderer", revision: "1" },
-                buffers: [{ source: { source_id: "usage", revision: "1" }, path: ["rows"] }],
+                files: { rows: { source_id: "usage", revision: "1" } },
               },
             },
           },
@@ -276,15 +276,15 @@ test("retains placement identity, named inputs and pins; incomplete views aren't
     usage.uses.slice(1).map((u) => u.revision),
     [null, "1", null, "1"],
   );
-  assert.equal(usage.uses[2].input, "models.child.buffers[0].source");
-  assert.equal(usage.uses[2].role, "buffer");
-  assert.equal(usage.uses[1].type, "Anywidget");
+  assert.equal(usage.uses[2].input, "models.child.data.rows");
+  assert.equal(usage.uses[2].role, "file");
+  assert.equal(usage.uses[1].type, "Interactive view");
   assert.equal(usage.history.length, 1);
   assert.equal(result.sources.find((s) => s.source_id === "renderer").availability, "missing");
   assert.equal(result.unresolvedViews.length, 1);
 });
 test("media labels cover non-tabular assets and preserve unknown types", () => {
-  assert.equal(sourceMediaLabel(ANYWIDGET_MEDIA_TYPE), "Anywidget");
+  assert.equal(sourceMediaLabel(MODULE_MEDIA_TYPE), "Interactive view");
   assert.equal(sourceMediaLabel("text/css"), "CSS");
   assert.equal(sourceMediaLabel("audio/wav"), "WAV audio");
   assert.equal(sourceMediaLabel("application/octet-stream"), "Binary");

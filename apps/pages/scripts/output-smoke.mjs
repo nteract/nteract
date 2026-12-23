@@ -457,7 +457,7 @@ const appearance=document.querySelector('#appearance');appearance.value=themeSto
 appearance.addEventListener('change',()=>themeStore.setMode(appearance.value));
 const versions=${JSON.stringify(versions)};
 const changes=new BehaviorSubject(0);
-const view={view_id:'audio',title:'Audio exploration',media_type:'application/vnd.nteract.anywidget.v2+json',spec:{module:{source_id:'code'},buffers:[{source:{source_id:'recording'},path:['recording']}]},revision:'1'};
+const view={view_id:'audio',title:'Audio exploration',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'code'},files:{recording:{source_id:'recording',as:'bytes'}}},revision:'1'};
 const view$=new BehaviorSubject({status:'ready',view});
 let failNext=false;
 const decoded=new Map();
@@ -518,7 +518,7 @@ window.fixture={editor(){
   const libraryHandle=mount(el,{view$:libraryView$,sources,sourcesAnswer$:null});
   window.fixture.updateRuns=()=>{versions.runs=versions.updatedRuns;changes.next(8)};
   window.fixture.endLibraryView=()=>{libraryHandle.destroy();el.remove()};
-},example(){versions.code=versions.example;view$.next({status:'ready',view:{...view,spec:{module:{source_id:'code'},buffers:[{source:{source_id:'recording'},path:['recording']},{source:{source_id:'dmel'},path:['dmel']}],state:{description:${JSON.stringify(description)}}}}})},module(integrity){
+},example(){versions.code=versions.example;view$.next({status:'ready',view:{...view,spec:{module:{source_id:'code'},files:{recording:{source_id:'recording',as:'bytes'},dmel:{source_id:'dmel',as:'bytes'}},state:{description:${JSON.stringify(description)}}}}})},module(integrity){
   const view=${JSON.stringify(moduleView)};
   const text=s=>new TextEncoder().encode(s);
   const file=text(view.file);

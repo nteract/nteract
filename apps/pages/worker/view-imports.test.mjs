@@ -144,7 +144,7 @@ test("a refused module set_view leaves no view and its example saves as written"
   assert.deepEqual(await h.views(), []);
 
   const example = JSON.parse(refused.body.error.slice(refused.body.error.indexOf("{")));
-  assert.equal(example.view_type, "module");
+  assert.deepEqual(example.module, { source_id: "main" });
   const saved = await h.edit([example]);
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.equal(saved.body.result.edits[0].view_revision, "1");
@@ -529,33 +529,20 @@ test("a set_source that gives a followed import new code warns for each view it 
   assert.equal(changed.body.result.edits[0].source_revision, "2");
 });
 
-test("an anywidget view with an unresolved static import is written with a warning", async (t) => {
+test("a child model's module is held to the same import rule as the entry", async (t) => {
   const h = await importsHost(t);
   h.code.set(ENTRY, `import _ from "lodash";\nexport default { render() {} };`);
   const written = await h.edit([
     {
       op: "set_view",
-      view_type: "anywidget",
       view_id: "widget",
-      title: "Widget",
-      spec: { module: { source_id: "main" } },
-      view_revision: null,
+      module: { source_id: "main" },
+      models: { child: { module: { source_id: "main" } } },
     },
   ]);
-  assert.equal(written.status, 200, JSON.stringify(written.body));
-  assert.deepEqual(
-    written.body.warnings.map(({ code, specifier, in: location }) => ({
-      code,
-      specifier,
-      in: location,
-    })),
-    [{ code: "unresolved_import", specifier: "lodash", in: "spec.module" }],
-  );
-  assert.match(
-    written.body.warnings[0].suggested_action,
-    /A view can import one of the host's libraries \([^)]*\) or an https: URL\. Relative paths/,
-  );
-  assert.equal((await h.views()).length, 1);
+  assert.equal(written.status, 400, JSON.stringify(written.body));
+  assert.match(written.body.error, /"lodash" in the module, "lodash" in models\.child\.module/);
+  assert.equal((await h.views()).length, 0);
 });
 
 test("with render links on, a set_view answer of each view type carries preview, and other edits don't", async (t) => {
@@ -563,11 +550,9 @@ test("with render links on, a set_view answer of each view type carries preview,
     moduleView(),
     {
       op: "set_view",
-      view_type: "anywidget",
       view_id: "widget",
-      title: "Widget",
-      spec: { module: { source_id: "main" } },
-      view_revision: null,
+      module: { source_id: "main" },
+      state: { count: 0 },
     },
     {
       op: "set_view",

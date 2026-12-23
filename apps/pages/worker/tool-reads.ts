@@ -9,6 +9,7 @@ import { listSources, readSource } from "../model/sources-doc.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 import { readView, viewSummary } from "../model/view-doc.ts";
+import { authoredModule } from "../shared/module-view.ts";
 import { validViewId, viewType } from "../shared/views.ts";
 import { presenceFor } from "./read-presence.ts";
 import { fitActiveNodes } from "./active-nodes.ts";
@@ -270,14 +271,7 @@ function authorView(record: Record<string, unknown> | null | undefined) {
   if (!view_type) return record;
   if (view_type === "module" && fields.spec && typeof fields.spec === "object") {
     const { spec, ...rest } = fields;
-    const moduleSpec = spec as { module?: unknown; files?: unknown; imports?: unknown };
-    return {
-      ...rest,
-      view_type,
-      module: moduleSpec.module,
-      ...(moduleSpec.files ? { data: moduleSpec.files } : {}),
-      ...(moduleSpec.imports ? { imports: moduleSpec.imports } : {}),
-    };
+    return { ...rest, view_type, ...authoredModule(spec as Record<string, unknown>) };
   }
   return { ...fields, view_type };
 }

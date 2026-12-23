@@ -11,7 +11,7 @@ import {
   Table2,
 } from "lucide-react";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { MODULE_MEDIA_TYPE } from "../shared/anywidget-view.ts";
 
 const SOURCE_ICONS: Record<string, import("lucide-react").LucideIcon> = {
   [PARQUET_MEDIA_TYPE]: Table2,
@@ -22,7 +22,7 @@ const SOURCE_ICONS: Record<string, import("lucide-react").LucideIcon> = {
   "application/octet-stream": FileDigit,
   "audio/wav": FileAudio,
   "application/vnd.vegalite.v6+json": ChartNoAxesCombined,
-  [ANYWIDGET_MEDIA_TYPE]: Puzzle,
+  [MODULE_MEDIA_TYPE]: Puzzle,
 };
 
 export function SourceIcon({

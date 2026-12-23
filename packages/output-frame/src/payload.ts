@@ -1,5 +1,5 @@
-import { checkAnywidgetSpec, widgetDefinitions } from "./schema.ts";
-import type { AnywidgetOutput, AnywidgetSpec, ModuleOutput, OutputAsset } from "./types.ts";
+import { definitionAssets } from "./schema.ts";
+import type { ModelDefinition, ModuleOutput, OutputAsset } from "./types.ts";
 
 /** The most libraries one mount's map may name. */
 export const MAX_LIBRARIES = 64;
@@ -116,66 +116,59 @@ export interface CopiedAsset {
   assetId?: string;
 }
 
-export type WidgetPayload = AnywidgetOutput & { kind?: undefined };
-export type ModulePayload = ModuleOutput;
-
-export interface PreparedCommon {
+/** A checked payload, holding its own copy of every byte. */
+export interface PreparedPayload {
+  kind: "module";
   title?: string;
+  stylesheet?: string;
+  state?: Record<string, unknown>;
+  models?: Record<string, ModelDefinition>;
+  assets: { entry: CopiedAsset } & Record<string, CopiedAsset>;
   imports?: Record<string, CopiedAsset>;
   libraries?: Record<string, string>;
   libraryIntegrity?: Record<string, string>;
-}
-
-export interface PreparedModulePayload extends PreparedCommon {
   libraryPreloads?: string[];
-  kind: "module";
-  assets: { entry: CopiedAsset };
 }
-
-export interface PreparedWidgetPayload extends PreparedCommon {
-  kind?: undefined;
-  spec: AnywidgetSpec;
-  assets: Record<string, CopiedAsset>;
-}
-
-export type PreparedPayload = PreparedModulePayload | PreparedWidgetPayload;
 
 // Copy exactly the authorized view, never the unseen tail of a shared buffer.
 // Only dedicated buffers are transferred; callers retain their data.
 // `origin` is the library origin, the one origin a library map may name
 // (checkLibraries).
 export function preparePayload(
-  payload: WidgetPayload | ModulePayload,
+  payload: ModuleOutput,
   { origin }: { origin?: string } = {},
 ): PreparedPayload {
-  const module = payload.kind === "module";
-  const checked = module
-    ? { ok: true as const, names: ["entry"] }
-    : checkAnywidgetSpec(payload.spec);
-  if (!checked.ok) throw Error(checked.error);
+  const { modules, stylesheets } = definitionAssets(payload);
+  const names = [...new Set([...modules, ...stylesheets])];
   const inputs: Record<string, OutputAsset> = payload.assets ?? {};
   if (
-    Object.keys(inputs).length !== checked.names.length ||
-    checked.names.some((name) => !Object.hasOwn(inputs, name))
+    Object.keys(inputs).length !== names.length ||
+    names.some((name) => !Object.hasOwn(inputs, name))
   )
-    throw Error("Provide exactly the assets named by the widget spec.");
+    throw Error("Provide exactly the assets the view names.");
+  for (const name of modules)
+    if (inputs[name].mediaType !== "text/javascript")
+      throw Error("A view's module requires text/javascript.");
+  for (const name of stylesheets)
+    if (inputs[name].mediaType !== "text/css")
+      throw Error("A view's stylesheet requires text/css.");
   let total = 0;
   function copy(input: OutputAsset): CopiedAsset {
     if (!(input?.bytes instanceof Uint8Array) || input.bytes.length > 5 * 1024 * 1024)
-      throw Error("Widget assets require Uint8Array bytes, at most 5 MiB each.");
+      throw Error("View assets require Uint8Array bytes, at most 5 MiB each.");
     total += input.bytes.length;
-    if (total > 32 * 1024 * 1024) throw Error("Widget assets exceed 32 MiB.");
+    if (total > 32 * 1024 * 1024) throw Error("View assets exceed 32 MiB.");
     return {
       bytes: new Uint8Array(input.bytes),
       mediaType: input.mediaType,
       assetId: input.assetId,
     };
   }
-  const assets: Record<string, CopiedAsset> = Object.fromEntries(
-    checked.names.map((name) => [name, copy(inputs[name])]),
-  );
+  const assets = Object.fromEntries(
+    names.map((name) => [name, copy(inputs[name])]),
+  ) as PreparedPayload["assets"];
   const entries = Object.entries(payload.imports ?? {});
-  if (entries.length > 16) throw Error("At most 16 widget module imports are supported.");
+  if (entries.length > 16) throw Error("At most 16 module imports are supported.");
   const imports: Record<string, CopiedAsset> = Object.fromEntries(
     entries.map(([name, input]) => {
       if (
@@ -183,7 +176,7 @@ export function preparePayload(
         name in Object.prototype ||
         input?.mediaType !== "text/javascript"
       )
-        throw Error("Widget imports require a bare name and text/javascript.");
+        throw Error("Module imports require a bare name and text/javascript.");
       return [name, copy(input)];
     }),
   );
@@ -192,21 +185,6 @@ export function preparePayload(
     origin,
     payload.libraryIntegrity,
   );
-  if (module && assets.entry.mediaType !== "text/javascript")
-    throw Error("Module entry requires text/javascript.");
-  for (const [, definition] of module ? [] : widgetDefinitions(payload.spec)) {
-    if (assets[definition._esm].mediaType !== "text/javascript")
-      throw Error("_esm requires text/javascript.");
-    if (definition._css && assets[definition._css].mediaType !== "text/css")
-      throw Error("_css requires text/css.");
-  }
-  const common: PreparedCommon = {
-    title: payload.title,
-    ...(entries.length && { imports }),
-    ...(libraries && { libraries }),
-    ...(integrity && { libraryIntegrity: integrity }),
-  };
-  if (!module) return { ...common, spec: structuredClone(payload.spec), assets };
   // Hints grant no new URLs. Only the single revision and origin verified
   // by checkLibraries above can be fetched by the frame.
   const hints = payload.libraryPreloads;
@@ -218,9 +196,15 @@ export function preparePayload(
         throw Error("A module preload requires a checked library integrity entry.");
   }
   return {
-    ...common,
     kind: "module",
-    assets: { entry: assets.entry },
+    title: payload.title,
+    ...(payload.stylesheet !== undefined && { stylesheet: payload.stylesheet }),
+    ...(payload.state && { state: structuredClone(payload.state) }),
+    ...(payload.models && { models: structuredClone(payload.models) }),
+    assets,
+    ...(entries.length && { imports }),
+    ...(libraries && { libraries }),
+    ...(integrity && { libraryIntegrity: integrity }),
     ...(hints?.length && { libraryPreloads: [...new Set(hints)] }),
   };
 }

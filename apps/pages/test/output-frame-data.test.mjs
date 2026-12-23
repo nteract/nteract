@@ -8,7 +8,7 @@ import { VirtualTimeScheduler } from "rxjs";
 import { OUTPUT_STATES, answerTransition, dataTransition } from "@nteract/output-frame/lifecycle";
 import { exposeFile, receiveFile } from "@nteract/output-frame/byte-source";
 import { READ_CONCURRENCY } from "@nteract/output-frame/read-budget";
-import { createFrameData, dataDecision, receiveDataChange } from "@nteract/output-frame/data";
+import { createFrameData, dataTarget, receiveDataChange } from "@nteract/output-frame/data";
 import { preparePayload } from "@nteract/output-frame/payload";
 // The installed package's session, as test/anywidget.test.mjs loads it.
 const { createWidgetSession } = await import(
@@ -16,7 +16,7 @@ const { createWidgetSession } = await import(
 );
 
 const text = (value) => new TextEncoder().encode(value);
-// A module view's file input over the text `value`.
+// A file input over the text `value`.
 const fileOf = (value) => {
   const bytes = text(value);
   return {
@@ -160,7 +160,10 @@ test("unknown names and invalid values are refused; changes after disposal are d
   for (const name of ["data/missing", "label", "entry", "__proto__", 7])
     assert.throws(() => output.setData(name, fileOf("x")), /Unknown data name/);
   for (const bad of [{ byteLength: 1 }, text("x"), { ...fileOf("x"), bytes: undefined }])
-    assert.throws(() => output.setData("data/label", bad), /A data input is \{mimeType/);
+    assert.throws(
+      () => output.setData("data/label", bad),
+      /A data input is \{value\} or \{mimeType/,
+    );
   output.destroy();
   output.setData("data/label", fileOf("late"));
   await tick();
@@ -199,22 +202,55 @@ test("a mounted file's table request names its format; each format reads once", 
   assert.deepEqual(asked, ["csv", "parquet"], "a refused request reaches no embedder");
 });
 
-test("an anywidget view accepts bytes for its buffer names only", async (t) => {
+test("a value input crosses as its own copy, on the model it names", async (t) => {
+  const bytes = text("xoldx");
   const payload = {
-    spec: { _esm: "code", state: {}, buffers: ["clip"], buffer_paths: [["clip"]] },
-    assets: {
-      code: { bytes: text("export default {render(){}}"), mediaType: "text/javascript" },
-      clip: { bytes: text("old"), mediaType: "application/octet-stream" },
-    },
+    ...modulePayload,
+    models: { child: { module: "entry" } },
   };
-  const { output, frame } = mountWithFakeFrame(t, payload);
+  const files = {
+    "data/clip": { value: bytes.subarray(1, 4) },
+    "models/child/data/config": { value: { theme: ["a"] } },
+  };
+  const { output, frame } = mountWithFakeFrame(t, payload, { files });
   await frame.render();
-  assert.throws(() => output.setData("code", text("x")), /Unknown data name/);
-  assert.throws(() => output.setData("clip", { byteLength: 1, read() {} }), /Uint8Array/);
-  output.setData("clip", text("new"));
-  await until(() => frame.data().length === 1, "buffer change not sent");
-  assert.equal(frame.data()[0].name, "clip");
-  assert.equal(new TextDecoder().decode(frame.data()[0].input.bytes), "new");
+  const mount = frame.messages.find((m) => m.type === "mount");
+  assert.equal(new TextDecoder().decode(mount.files["data/clip"].value), "old");
+  assert.equal(mount.files["data/clip"].value.buffer.byteLength, 3, "no byte outside the view");
+  assert.equal(bytes.byteLength, 5, "the caller keeps its bytes");
+  assert.deepEqual(mount.files["models/child/data/config"], { value: { theme: ["a"] } });
+  output.setData("data/clip", { value: text("new") });
+  await until(() => frame.data().length === 1, "value change not sent");
+  assert.equal(new TextDecoder().decode(frame.data()[0].input.value), "new");
+  assert.throws(
+    () => output.setData("data/clip", { value: new Uint8Array(5 * 1024 * 1024 + 1) }),
+    /at most 5 MiB/,
+  );
+  for (const name of ["models/other/data/x", "models/child/x", "data/1x", "x"])
+    assert.throws(
+      () => mountWithFakeFrame(t, payload, { files: { [name]: { value: 1 } } }),
+      /data names, each on one of its models/,
+      name,
+    );
+});
+
+test("a data name stands for one key on one model", () => {
+  assert.deepEqual(dataTarget("data/dataFrame"), { model: "root", key: "dataFrame" });
+  assert.deepEqual(dataTarget("models/child/data/x"), { model: "child", key: "x" });
+  for (const name of [
+    "x",
+    "data/",
+    "data/a/b",
+    "data/__proto__",
+    "data/constructor",
+    "models/root/data/x",
+    "models/__proto__/data/x",
+    "models//data/x",
+    "models/a/b/data/x",
+    7,
+    undefined,
+  ])
+    assert.equal(dataTarget(name), undefined, String(name));
 });
 
 // A ranged file whose reads wait until the test releases them.
@@ -298,7 +334,10 @@ function sessionFixture(t, payload, loadModule) {
   return { session, el: dom.window.document.querySelector("main") };
 }
 
-const moduleView = (state) => ({ ...preparePayload(modulePayload), state });
+const moduleView = (values) => ({
+  ...preparePayload(modulePayload),
+  data: Object.fromEntries(Object.entries(values).map(([key, value]) => [`data/${key}`, value])),
+});
 
 test("a module view's named render gets a model whose data changes fire change events", async (t) => {
   const handle = { byteLength: 3, read: async () => new Uint8Array(3) };
@@ -318,11 +357,10 @@ test("a module view's named render gets a model whose data changes fire change e
   await session.render(el);
   assert.deepEqual(seen, [["render", label, handle]]);
   const next = new DataView(text("second").buffer);
-  assert.equal(session.setValue("label", next), true);
+  assert.equal(session.setData("data/label", next), true);
   assert.deepEqual(seen.at(-1), ["change:label", next]);
   assert.equal(el.textContent, "second");
-  assert.equal(session.setValue("unknown", next), false);
-  assert.equal(session.setBuffer("label", text("x")), false);
+  assert.equal(session.setData("data/unknown", next), false);
 });
 
 test("a module view whose default export is an AFM object or factory mounts with a model", async (t) => {
@@ -346,57 +384,7 @@ test("a module view whose default export is an AFM object or factory mounts with
     assert.deepEqual(calls.at(-1), ["render", "v"]);
   }
   const { session } = sessionFixture(t, moduleView({}), async () => ({ helper() {} }));
-  await assert.rejects(session.initialize(), /Export render\(\{model, el, signal\}\)/);
-});
-
-test("an anywidget buffer change replaces each bound path and fires change once per key", async (t) => {
-  const payload = preparePayload({
-    spec: {
-      _esm: "code",
-      state: { audio: { name: "clip", bytes: null }, pair: [null, null] },
-      buffers: ["clip", "clip", "clip"],
-      buffer_paths: [
-        ["audio", "bytes"],
-        ["pair", 0],
-        ["pair", 1],
-      ],
-    },
-    assets: {
-      code: { bytes: text("code"), mediaType: "text/javascript" },
-      clip: { bytes: text("old"), mediaType: "application/octet-stream" },
-    },
-  });
-  const changes = [];
-  let model;
-  const { session, el } = sessionFixture(t, payload, async () => ({
-    default: {
-      render(props) {
-        model = props.model;
-        for (const key of ["audio", "pair"]) model.on(`change:${key}`, () => changes.push(key));
-      },
-    },
-  }));
-  await session.initialize();
-  await session.render(el);
-  model.set("audio", { ...model.get("audio"), name: "kept locally" });
-  changes.length = 0;
-  assert.equal(session.setBuffer("clip", text("new")), true);
-  assert.deepEqual(changes, ["audio", "pair"]);
-  assert.equal(model.get("audio").name, "kept locally");
-  assert.equal(new TextDecoder().decode(model.get("audio").bytes), "new");
-  assert.deepEqual(
-    model.get("pair").map((view) => new TextDecoder().decode(view)),
-    ["new", "new"],
-  );
-  assert.equal(session.setBuffer("code", text("x")), false, "code is never data");
-});
-
-test("the data decision applies when any affected key listens and is unhandled when none does", () => {
-  assert.equal(dataDecision([]), "unknown");
-  assert.equal(dataDecision([false]), "unhandled");
-  assert.equal(dataDecision([false, false]), "unhandled");
-  assert.equal(dataDecision([true]), "apply");
-  assert.equal(dataDecision([false, true]), "apply");
+  await assert.rejects(session.initialize(), /Export default \{ render\(/);
 });
 
 test("a module view applies a data change only for a key with a change listener", async (t) => {
@@ -407,17 +395,18 @@ test("a module view applies a data change only for a key with a change listener"
     { "data/label": describe("first"), "data/once": describe("read once") },
     lifetime.signal,
   );
-  const state = Object.fromEntries(
-    Object.entries(frameData.initial).map(([name, file]) => [name.slice(5), file]),
-  );
   let model;
   const fired = [];
-  const { session, el } = sessionFixture(t, moduleView(state), async () => ({
-    render(props) {
-      model = props.model;
-      model.on("change:label", () => fired.push(model.get("label")));
-    },
-  }));
+  const { session, el } = sessionFixture(
+    t,
+    { ...preparePayload(modulePayload), data: frameData.initial },
+    async () => ({
+      render(props) {
+        model = props.model;
+        model.on("change:label", () => fired.push(model.get("label")));
+      },
+    }),
+  );
   await session.initialize();
   await session.render(el);
   const sent = [];
@@ -446,48 +435,38 @@ test("a module view applies a data change only for a key with a change listener"
   assert.equal(sent.length, 1);
 });
 
-test("an anywidget buffer change applies to every bound key when one of them listens", async (t) => {
-  const payload = preparePayload({
-    spec: {
-      _esm: "code",
-      state: { heard: null, silent: null, alone: null },
-      buffers: ["clip", "clip", "solo"],
-      buffer_paths: [["heard"], ["silent"], ["alone"]],
-    },
-    assets: {
-      code: { bytes: text("code"), mediaType: "text/javascript" },
-      clip: { bytes: text("old"), mediaType: "application/octet-stream" },
-      solo: { bytes: text("solo"), mediaType: "application/octet-stream" },
-    },
-  });
+test("the frame holds bytes as a DataView and JSON as a value, and a swap keeps the form", async (t) => {
+  const lifetime = new AbortController();
+  t.after(() => lifetime.abort());
+  const frameData = createFrameData(
+    { "data/clip": { value: text("old") }, "data/config": { value: { size: 7, port: 1 } } },
+    lifetime.signal,
+  );
   let model;
-  const fired = [];
-  const { session, el } = sessionFixture(t, payload, async () => ({
-    default: {
+  const { session, el } = sessionFixture(
+    t,
+    { ...preparePayload(modulePayload), data: frameData.initial },
+    async () => ({
       render(props) {
         model = props.model;
-        model.on("change:heard", () => fired.push("heard"));
+        model.on("change", () => {});
       },
-    },
-  }));
-  await session.initialize();
+    }),
+  );
   await session.render(el);
-  const sent = [];
+  const read = (view) => new TextDecoder().decode(view);
+  assert.ok(model.get("clip") instanceof DataView);
+  assert.equal(read(model.get("clip")), "old");
+  assert.deepEqual(model.get("config"), { size: 7, port: 1 });
   const receive = (name, value) =>
     receiveDataChange(
-      { name, input: { bytes: text(value) } },
-      { session, send: (message) => sent.push(message) },
+      { name, input: { value } },
+      { session, frameData, send: () => assert.fail("a bare change listener hears every key") },
     );
-  assert.equal(receive("clip", "new"), "apply");
-  assert.deepEqual(fired, ["heard"]);
-  for (const key of ["heard", "silent"])
-    assert.equal(new TextDecoder().decode(model.get(key)), "new", key);
-  assert.deepEqual(sent, []);
-  const alone = model.get("alone");
-  assert.equal(receive("solo", "changed"), "unhandled");
-  assert.equal(model.get("alone"), alone);
-  assert.deepEqual(sent, [{ type: "unhandled-data", name: "solo" }]);
-  assert.equal(receive("code", "x"), "unknown");
+  assert.equal(receive("data/clip", text("new")), "apply");
+  assert.equal(receive("data/config", [1]), "apply");
+  assert.equal(read(model.get("clip")), "new");
+  assert.deepEqual(model.get("config"), [1]);
 });
 
 test("the host reports unhandled data only once ready and only for declared names", async (t) => {
@@ -581,16 +560,9 @@ test("a module view's entry has no frame-side initialization timeout", async (t)
     return { outcome: () => outcome, release: () => release() };
   };
   const slowModule = start(moduleView({}));
-  const slowWidget = start(
-    preparePayload({
-      spec: { _esm: "code" },
-      assets: { code: { bytes: text("x"), mediaType: "text/javascript" } },
-    }),
-  );
   await tick();
   clock.flush();
   await tick();
-  assert.match(slowWidget.outcome(), /timed out/, "an anywidget model keeps its limit");
   assert.equal(slowModule.outcome(), "pending", "the host's startup limit is the module's bound");
   slowModule.release();
   await tick();
