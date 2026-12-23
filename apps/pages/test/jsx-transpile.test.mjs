@@ -27,6 +27,7 @@ test("transpileJsxBytes skips decode without '<' and enforces the 5 MiB cap", ()
   assert.match(compiled, /from "react\/jsx-runtime"/);
   assert.match(compiled, /_jsx\(['"]span['"]/);
 
+  assert.throws(() => transpileJsx("a".repeat(5 * 1024 * 1024 + 1)), /at most 5 MiB/);
   assert.throws(() => transpileJsx("<" + "a".repeat(5 * 1024 * 1024)), /at most 5 MiB/);
   assert.throws(() => transpileJsxBytes(new Uint8Array(5 * 1024 * 1024 + 1)), /at most 5 MiB/);
 });

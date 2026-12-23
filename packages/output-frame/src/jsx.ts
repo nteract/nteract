@@ -8,10 +8,10 @@ const MAX_MODULE_BYTES = 5 * 1024 * 1024;
  * without invoking the parser.
  */
 export function transpileJsx(code: string): string {
-  if (!code.includes("<")) return code;
   if (code.length > MAX_MODULE_BYTES) {
     throw Error("A module is at most 5 MiB.");
   }
+  if (!code.includes("<")) return code;
   return transform(code, {
     transforms: ["jsx"],
     jsxRuntime: "automatic",
