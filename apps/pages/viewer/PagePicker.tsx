@@ -251,6 +251,13 @@ export function PagePicker({
   const level =
     goTo && phone && projectGroup && levels && levels.context !== "none" ? levels.level : null;
   const atHome = !level || !rail || !levels || level === rail.railHomeLevel(levels.context);
+  // A level change removes the row that was tapped. Focus it held goes to
+  // the close button, which raises no keyboard.
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (element?.open && !element.contains(document.activeElement))
+      element.querySelector<HTMLElement>(".picker-close")?.focus({ preventScroll: true });
+  }, [level]);
   // Whether New Page shows its places (below). Focus follows them in.
   const [placing, setPlacing] = useState(false);
   useLayoutEffect(() => {

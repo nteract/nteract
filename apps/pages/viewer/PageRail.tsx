@@ -20,6 +20,7 @@ import { groupAccent } from "./library-groups.ts";
 import {
   railShown,
   railToggleShown,
+  railTransition,
   type RailEvent,
   type RailLevel,
   type RailState,
@@ -266,7 +267,7 @@ function TreeLevel({
       ) : (
         tree.pages &&
         rows.length === 0 && (
-          <p className="page-rail-empty" role={query.trim() ? "status" : undefined}>
+          <p className="page-rail-empty" role="status">
             {query.trim() ? "No matching Pages." : "No Pages yet."}
           </p>
         )
@@ -377,6 +378,7 @@ function ProjectsLevel({
 export function PageRail(props: PageRailProps) {
   const { state, dispatch, project, outline } = props;
   const rail = useRef<HTMLElement | null>(null);
+  const toggle = useRef<HTMLButtonElement | null>(null);
   // The back line leaves the screen when the level changes. Focus it held
   // goes to the new level's first control, after the commit that draws it.
   const refocus = useRef(false);
@@ -385,11 +387,23 @@ export function PageRail(props: PageRailProps) {
     refocus.current = false;
     rail.current?.querySelector<HTMLElement>("[data-rail-first]")?.focus({ preventScroll: true });
   }, [state.level]);
+  const shown = !!project && railShown(state);
+  // The rail leaves the screen when it is hidden or steps aside. Focus it
+  // held goes to the toggle, which stays; read before the commit removes it.
+  const leaving = useRef(false);
+  leaving.current = !shown && !!rail.current?.contains(document.activeElement);
+  useLayoutEffect(() => {
+    if (leaving.current) toggle.current?.focus({ preventScroll: true });
+    leaving.current = false;
+  }, [shown]);
   if (!project || !railToggleShown(state)) return null;
-  const shown = railShown(state);
   const send = (event: RailEvent) => {
+    // Only an event that changes the level moves focus; one that leaves the
+    // level as it is must not leave a claim for a later change.
     if (event.type === "back" || event.type === "current")
-      refocus.current = !!rail.current?.contains(document.activeElement);
+      refocus.current =
+        railTransition(state, event).state.level !== state.level &&
+        !!rail.current?.contains(document.activeElement);
     dispatch(event);
   };
   const name = project.title || "Project";
@@ -432,6 +446,7 @@ export function PageRail(props: PageRailProps) {
       )}
       <button
         type="button"
+        ref={toggle}
         className="page-rail-toggle"
         aria-label={`${shown ? "Hide" : "Show"} ${lists}`}
         title={`${shown ? "Hide" : "Show"} ${lists}`}
