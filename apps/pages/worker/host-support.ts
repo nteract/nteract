@@ -419,8 +419,9 @@ export const formatsReported = (
 
 /** A shared-Page check's answer. A check answered from the host record and
  * one answered by the loaded host both build it here. Fields after title let
- * the caller's Catalog index this grant; the listing returns only page_id,
- * title and content_updated_at from it. `observed` is the title's observation
+ * the caller's Catalog index this grant; a listing returns page_id, title
+ * and content_updated_at from it, and what listing-owners.ts allows of
+ * owner, owner_name and role. `observed` is the title's observation
  * (`{ at, keep }`). With `formats` (formatsReported), `documents_unopened:
  * true` marks a record whose documents this build does not open
  * (formatRefusal): its body is served to no one, so search shows none of

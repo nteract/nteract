@@ -594,6 +594,11 @@ test("Shared with you groups Pages by owner, with their picture, a count and eac
     "Can view",
     "Can view",
   ]);
+  // The same words sit beside each time, for the phone's two columns.
+  assert.deepEqual(
+    text(host, ".index-cell-updated .index-row-access"),
+    text(host, ".index-cell-source"),
+  );
   await click(host.querySelector(".index-row-link"));
   assert.deepEqual(opened, [id(21)]);
 
@@ -653,6 +658,7 @@ test("All Pages still says Shared for a shared row, whatever its role", async ()
   );
   assert.deepEqual(text(app.host, ".index-columns span"), ["Name", "Source", "Last activity"]);
   assert.deepEqual(text(app.host, ".index-row-shared"), ["Shared", "Shared"]);
+  assert.equal(app.host.querySelector(".index-row-access"), null);
   assert.equal(app.host.querySelector(".library-owner-avatar"), null);
   await app.unmount();
 });

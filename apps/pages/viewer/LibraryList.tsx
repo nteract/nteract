@@ -537,7 +537,8 @@ function Source({
  * visual only; each cell names itself to assistive tech. The Name link covers
  * the row; the Project label sits above it as its own target. Grouped by
  * Project, the group heading names each row's source, so the Source column
- * goes.
+ * goes. Phones have no Source column, so with `access` a row says the
+ * account's access beside its time there.
  */
 function PageList({
   sections,
@@ -603,6 +604,9 @@ function PageList({
                     </div>
                   )}
                   <div className="index-cell-updated">
+                    {access && row.role && (
+                      <span className="index-row-access">{ROLE_LABELS[row.role]}</span>
+                    )}
                     <ActivityTime value={row.activityAt} now={now} />
                   </div>
                 </li>

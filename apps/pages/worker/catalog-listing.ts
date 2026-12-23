@@ -94,6 +94,9 @@ export type ListingScope = {
   exhaustive: boolean;
   listing?: ListingProject;
   memberRows?: MemberRows;
+  /** The checks know only part of the caller's access, so rows carry no
+   * `role` (listSharedProjectPages). */
+  partialAccess?: boolean;
   keepVerified: ((ids: string[]) => Promise<Set<string>>) | null;
 };
 
@@ -634,6 +637,10 @@ export async function listSharedProjectPages(
       exhaustive: true,
       listing,
       memberRows,
+      // A batched check and a delegated row know the Project's grant alone,
+      // which a grant on an ancestor Page or through an organization can
+      // exceed. No row here claims a role.
+      partialAccess: true,
       // Filtered after each Page's access check, never before it.
       keepVerified: keep,
     },
@@ -758,14 +765,17 @@ export async function scanCandidates(
     // host's title observation stands in.
     const observed = row.updated_at || result.page.title_observed_at;
     // The Page host names its owner and the caller's role in its check. A
-    // delegated row carries the owner's name, and its owner and the caller's
-    // role come from the delegation that released it.
+    // delegated row carries the owner's name; its owner is the Catalog that
+    // released it, and its role the one its parent's check reported.
     const owner = delegated ? scope.memberRows?.owner : result.page.owner;
-    const ownerName =
-      typeof owner === "string" ? listedOwnerName(result.page.owner_name, owner) : null;
-    if (typeof owner === "string" && ownerName)
-      sharers.set(row.page_id, { principal: owner, name: ownerName });
-    const role = listedRole(delegated ? scope.memberRows?.role : result.page.role);
+    if (typeof owner === "string")
+      sharers.set(row.page_id, {
+        principal: owner,
+        name: listedOwnerName(result.page.owner_name, owner),
+      });
+    const role = scope.partialAccess
+      ? null
+      : listedRole(delegated ? scope.memberRows?.role : result.page.role);
     return {
       page_id: row.page_id,
       title,

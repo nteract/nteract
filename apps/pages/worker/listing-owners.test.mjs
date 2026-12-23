@@ -1,7 +1,15 @@
 // Who a shared row says owns it, and the caller's role on it.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachOwners, listedOwnerName, listedRole, ownerKey } from "./listing-owners.ts";
+import {
+  attachOwners,
+  listedOwnerName,
+  listedRole,
+  ownerKey,
+  ownerPictureBounds,
+  resetOwnerPictureCooldown,
+} from "./listing-owners.ts";
+import { isolateSetupTimeouts } from "./isolate-setup.ts";
 import { recordProfilePicture } from "./profile-pictures.ts";
 import { world } from "./projects-fixture.mjs";
 
@@ -39,20 +47,57 @@ async function rewriteRecord(w, pageId, change) {
   await host.ctx.storage.put("host/document", host.metadata);
 }
 
+/** GET /api/pages?access=shared with `key`. */
+async function fetchListing(w, key) {
+  w.tokens ??= {};
+  const { default: worker } = await import("./index.ts");
+  const response = await worker.fetch(
+    new Request("https://pages.invalid/api/pages?access=shared", {
+      headers: { authorization: `Bearer ${key}`, "x-pages-driver": "Projects test" },
+    }),
+    w.env,
+  );
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
 const shared = async (w, who = "member", args = {}) => {
   const listed = await w.call(who, "list_pages", { access: "shared", ...args });
   assert.equal(listed.status, 200, JSON.stringify(listed.body));
   return listed.body.pages;
 };
 
-test("a shown owner name is a display name: never the principal, an email or nothing", () => {
+test("a shown owner name is a display name: never a principal, an address, a handle or nothing", () => {
   const principal = "user:kilo:rin";
-  assert.equal(listedOwnerName("Rin Okafor", principal), "Rin Okafor");
+  for (const shown of ["Rin Okafor", "Rin", "Zoë", "李 雷", "rin okafor", "O'Neil-Marek, R."])
+    assert.equal(listedOwnerName(shown, principal), shown);
   assert.equal(listedOwnerName("  Rin  ", principal), "Rin");
-  assert.equal(listedOwnerName("x".repeat(400), principal).length, 256);
-  for (const withheld of [principal, "rin@example.test", "Rin <rin@example.test>", "", "   ", 7])
-    assert.equal(listedOwnerName(withheld, principal), null, String(withheld));
-  assert.equal(listedOwnerName(undefined, principal), null);
+  assert.equal(listedOwnerName(`Rin ${"x".repeat(400)}`, principal).length, 256);
+  for (const withheld of [
+    principal,
+    // Another account's principal, and one longer than a shown name.
+    "user:other:abc",
+    `user:kilo:${"r".repeat(300)}`,
+    "rin@example.test",
+    "Rin <rin@example.test>",
+    "rin＠example.test",
+    // An address whose domain a cut to length would drop.
+    `${"r".repeat(250)}.okafor@example.test`,
+    // A login, a handle, a local part.
+    "rin",
+    "rin.okafor",
+    "rin_42",
+    "RinOkafor7",
+    "\u202eRin Okafor",
+    "Rin\u0000Okafor",
+    "",
+    "   ",
+    7,
+    undefined,
+  ])
+    assert.equal(listedOwnerName(withheld, principal), null, JSON.stringify(withheld));
+  const long = `user:kilo:${"r".repeat(300)}`;
+  assert.equal(listedOwnerName(long, long), null, "a long principal is still the principal");
 });
 
 test("a listed role is a grantable role", () => {
@@ -120,14 +165,36 @@ test("a Page with no usable owner name lists with its role and no owner", async 
   await rewriteRecord(w, email, (record) => (record.ownerName = "owner@example.test"));
   const rows = new Map((await shared(w)).map((page) => [page.page_id, page]));
   assert.equal(rows.size, 4);
-  for (const pageId of [unnamed, fallback, email]) {
-    assert.equal("owner" in rows.get(pageId), false, rows.get(pageId).title);
-    assert.equal(rows.get(pageId).role, "viewer");
-    assert.equal(rows.get(pageId).shared, true);
-  }
+  // The owner is named on one row of this page, so all four list under them.
+  for (const row of rows.values()) assert.deepEqual(row.owner, rows.get(named).owner);
   assert.equal(rows.get(named).owner.name, "Fixture Person");
   const body = JSON.stringify([...rows.values()]);
   assert.ok(!body.includes(w.owner) && !body.includes("owner@example.test"));
+
+  // With no row that names them, the rows list with a role and no owner.
+  await rewriteRecord(w, named, (record) => (record.ownerName = "fixture.person"));
+  const bare = await shared(w);
+  assert.equal(bare.length, 4);
+  for (const page of bare) {
+    assert.equal("owner" in page, false, page.title);
+    assert.equal(page.shared, true);
+    assert.ok(["viewer", "editor"].includes(page.role));
+  }
+  assert.ok(!JSON.stringify(bare).includes("fixture.person"));
+});
+
+test("a read-only credential lists the same owner and the account's role", async (t) => {
+  const w = await world(t);
+  await sharedPage(w, "Plan", "editor");
+  const [row] = await shared(w);
+  // The fixture's `reader` key is the owner's; give the member a read-only one.
+  const key = w.auth.apiKey({ userId: "member-user", scopes: ["cloud:read"] });
+  const response = await w.rest("member", "GET", "/api/pages?access=shared");
+  assert.deepEqual(response.body.pages[0].owner, row.owner);
+  const readOnly = await fetchListing(w, key);
+  assert.deepEqual(readOnly.pages[0].owner, row.owner);
+  assert.equal(readOnly.pages[0].role, "editor");
+  assert.ok(!JSON.stringify(readOnly.pages).includes(w.owner));
 });
 
 test("pictures are read once for a listing's distinct owners, and a missing one leaves the name", async (t) => {
@@ -153,11 +220,64 @@ test("pictures are read once for a listing's distinct owners, and a missing one 
   assert.equal(reads.length, 1, "one read for three rows of one owner");
 });
 
-test("a picture store that fails or is absent never fails the listing", async () => {
-  const pages = [{ page_id: "a" }, { page_id: "b" }, { page_id: "c" }];
+test("a picture store that stalls costs one listing a short wait, then none until it cools", async (t) => {
+  t.after(resetOwnerPictureCooldown);
+  resetOwnerPictureCooldown();
+  t.mock.method(console, "error", () => {});
+  const bounds = { ...ownerPictureBounds };
+  t.after(() => Object.assign(ownerPictureBounds, bounds));
+  Object.assign(ownerPictureBounds, { timeout: 20, cooldown: 60_000 });
+  // The store's own setup gives up soon after, so its timer ends with the test.
+  const setup = { ...isolateSetupTimeouts };
+  t.after(() => Object.assign(isolateSetupTimeouts, setup));
+  Object.assign(isolateSetupTimeouts, { wait: 60, attempt: 60 });
+  let reads = 0;
+  const env = {
+    PAGES_KILO_APP_URL: "https://kilo.invalid",
+    // Every statement, however it is run, never answers.
+    DB: {
+      prepare() {
+        reads += 1;
+        const statement = {
+          bind: () => statement,
+          all: () => new Promise(() => {}),
+          run: () => new Promise(() => {}),
+          first: () => new Promise(() => {}),
+        };
+        return statement;
+      },
+      batch: () => new Promise(() => {}),
+      exec: () => new Promise(() => {}),
+    },
+  };
+  const sharers = new Map([["a", { principal: "user:kilo:rin", name: "Rin Okafor" }]]);
+  const list = async () => {
+    const pages = [{ page_id: "a" }];
+    const began = Date.now();
+    await attachOwners(env, "user:kilo:ada", pages, sharers);
+    return { page: pages[0], took: Date.now() - began };
+  };
+  const first = await list();
+  assert.equal(first.page.owner.name, "Rin Okafor");
+  assert.equal("picture" in first.page.owner, false);
+  assert.ok(first.took >= 15 && first.took < 500, `the first listing waited ${first.took} ms`);
+  assert.ok(reads > 0);
+  const asked = reads;
+  const second = await list();
+  assert.equal(second.page.owner.name, "Rin Okafor");
+  assert.equal(reads, asked, "a cooling store is not asked again");
+  assert.ok(second.took < 15, `the next listing waited ${second.took} ms`);
+});
+
+test("a picture store that fails or is absent never fails the listing", async (t) => {
+  t.after(resetOwnerPictureCooldown);
+  resetOwnerPictureCooldown();
+  const pages = [{ page_id: "a" }, { page_id: "b" }, { page_id: "c" }, { page_id: "d" }];
   const sharers = new Map([
     ["a", { principal: "user:kilo:rin", name: "Rin Okafor" }],
     ["b", { principal: "user:kilo:sol", name: "Sol Marek" }],
+    // An owner no row names.
+    ["d", { principal: "user:kilo:tam", name: null }],
   ]);
   const failing = {
     PAGES_KILO_APP_URL: "https://kilo.invalid",
@@ -175,6 +295,7 @@ test("a picture store that fails or is absent never fails the listing", async ()
     assert.notEqual(listed[0].owner.key, listed[1].owner.key);
     assert.equal("picture" in listed[0].owner, false);
     assert.equal("owner" in listed[2], false, "a row with no sharer is left alone");
+    assert.equal("owner" in listed[3], false, "an owner nobody names is not listed");
   }
 });
 
@@ -214,9 +335,11 @@ test("rows a Project owner's Catalog delegates carry the same owner and role as 
   const warm = await w.call("member", "list_pages", { project_id, limit: 100 });
   assert.deepEqual(asked, [], "every row was delegated");
   assert.deepEqual(warm.body, cold.body);
+  // A Project's listing checks its Pages against the Project's grant alone,
+  // so no row claims a role, checked or delegated.
   for (const page of warm.body.pages) {
     assert.equal(page.owner.name, "Fixture Person");
-    assert.equal(page.role, "commenter");
+    assert.equal("role" in page, false);
   }
   assert.equal(new Set(warm.body.pages.map((page) => page.owner.key)).size, 1);
   assert.ok(!JSON.stringify(warm.body.pages).includes(w.owner));
@@ -230,6 +353,32 @@ test("rows a Project owner's Catalog delegates carry the same owner and role as 
     assert.equal(page.owner.name, "Fixture Person");
     assert.equal(page.owner.key, warm.body.pages[0].owner.key);
     assert.equal(page.role, "commenter");
+  }
+});
+
+test("a grant on an ancestor Page shows under that Page, and a Project's listing claims no role", async (t) => {
+  for (const env of [{}, MEMBER_LISTINGS]) {
+    const w = await world(t);
+    Object.assign(w.env, env);
+    const { project_id } = await w.createProject();
+    const root = (await w.createPage({ title: "Root", project_id })).body.page_id;
+    const child = (await w.createPage({ title: "Child", parent_id: root })).body.page_id;
+    await setRole(w, { project_id }, w.member, "viewer");
+    await setRole(w, { page_id: root }, w.member, "editor");
+    await w.settle();
+    for (const pass of ["cold", "warm"]) {
+      const project = await w.call("member", "list_pages", { project_id });
+      assert.equal(project.status, 200, JSON.stringify(project.body));
+      assert.equal(project.body.pages.length, 2);
+      for (const page of project.body.pages) assert.equal("role" in page, false, pass);
+      const under = await w.call("member", "list_pages", { parent_id: root });
+      assert.deepEqual(
+        under.body.pages.map((page) => [page.page_id, page.role]),
+        [[child, "editor"]],
+        pass,
+      );
+      await w.settle();
+    }
   }
 });
 
@@ -251,7 +400,22 @@ test("a delegated row with no owner name lists without an owner", async (t) => {
   assert.deepEqual(asked, []);
   assert.deepEqual(warm.body, cold.body);
   const rows = new Map(warm.body.pages.map((page) => [page.page_id, page]));
-  assert.equal(rows.get(named).owner.name, "Fixture Person");
-  assert.equal("owner" in rows.get(unnamed), false);
-  assert.equal(rows.get(unnamed).role, "viewer");
+  // Named on one row of the page, the owner is named on both.
+  assert.deepEqual(rows.get(unnamed).owner, rows.get(named).owner);
+  await rewriteRecord(w, named, (record) => delete record.ownerName);
+  // The named Page already delegated its name; a fresh world has neither.
+  const bare = await world(t);
+  Object.assign(bare.env, MEMBER_LISTINGS);
+  const other = await bare.createProject();
+  const page = (await bare.createPage({ title: "Unnamed", project_id: other.project_id })).body
+    .page_id;
+  await rewriteRecord(bare, page, (record) => delete record.ownerName);
+  await setRole(bare, { project_id: other.project_id }, bare.member, "viewer");
+  await bare.settle();
+  for (const pass of ["cold", "warm"]) {
+    const listed = await bare.call("member", "list_pages", { project_id: other.project_id });
+    assert.equal(listed.body.pages.length, 1, pass);
+    assert.equal("owner" in listed.body.pages[0], false, pass);
+    await bare.settle();
+  }
 });

@@ -286,9 +286,14 @@ try {
       "Can comment",
       "Can edit",
     ]);
-    // No address, email or account ID of an owner reaches the page.
+    // No owner's address is on the screen or in the listing it drew from.
     const shown = await view.locator("main").innerText();
-    for (const who of [ALICE, DEV]) assert.ok(!shown.includes(who.email), `${who.email} is shown`);
+    const listed = JSON.stringify((await mcp("list_pages", { access: "shared" })).pages);
+    for (const who of [ALICE, DEV]) {
+      assert.ok(!shown.includes(who.email), `${who.email} is shown`);
+      assert.ok(!listed.includes(who.email), `${who.email} is listed`);
+    }
+    assert.match(listed, /"owner":\{"key":"[\w-]{16}","name":"Alice Example"\}/);
     await view.waitForLoadState("networkidle");
     assert.ok(await noSidewaysScroll(view), `no sideways overflow: owners ${width}`);
     await capture(view, `shared-owners-many-${width}-${scheme}`);
@@ -316,8 +321,16 @@ try {
       .getByRole("button", { name: "List" })
       .click();
     await expect(groups).toHaveCount(2);
-    await expect(view.locator("main .index-column-source")).toHaveText("Access");
-    await expect(groups.nth(0).locator(".index-cell-source")).toHaveText(["Can view", "Can edit"]);
+    // A phone's list has no third column: the access sits beside the time.
+    const accessCells = groups
+      .nth(0)
+      .locator(width < 600 ? ".index-row-access" : ".index-cell-source");
+    await expect(accessCells).toHaveText(["Can view", "Can edit"]);
+    for (const cell of await accessCells.all()) await expect(cell).toBeVisible();
+    if (width >= 600) {
+      await expect(view.locator("main .index-column-source")).toBeVisible();
+      await expect(view.locator("main .index-column-source")).toHaveText("Access");
+    }
     await view.waitForLoadState("networkidle");
     // Sort's thumb has finished sliding to Title.
     await view.waitForTimeout(300);

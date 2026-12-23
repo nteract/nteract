@@ -2,7 +2,7 @@ import { sessionKeyring } from "@nteract/session";
 import { MEMBER_ROLES, type LinkRole } from "./access.ts";
 import { logFailure } from "./auth.ts";
 import { authsuProfilePictures } from "./authsu-profile-pictures.ts";
-import { catalogIndexTimeouts, withTimeout } from "./catalog-index.ts";
+import { withTimeout } from "./catalog-index.ts";
 import type { CatalogHostEnv } from "./host-env.ts";
 import { lookupProfilePictures } from "./profile-pictures.ts";
 import { NO_TIMING } from "./server-timing.ts";
@@ -17,24 +17,43 @@ import { NO_TIMING } from "./server-timing.ts";
  * pages. A row whose owner has no usable name carries no `owner`.
  */
 export type ListedOwner = { key: string; name: string; picture?: string };
-/** A shared row's owner as the access check reported it, by Page ID. Never
- * serialized: `attachOwners` turns it into each row's `owner`. */
-export type Sharers = Map<string, { principal: string; name: string }>;
+/** A shared row's owner as the access check reported it, by Page ID, with
+ * the name its record gave or null. Never serialized: `attachOwners` turns
+ * it into each row's `owner`. */
+export type Sharers = Map<string, { principal: string; name: string | null }>;
 
 const OWNER_NAME_MAX = 256;
 const encoder = new TextEncoder();
 
+// A principal's shape (access.ts validateAccessPrincipal).
+const PRINCIPAL_SHAPED = /^[^\s:]+:\S+$/u;
+// An address, or characters that can disguise one or reorder the text.
+const UNSAFE_NAME = /[@＠\p{Cc}\p{Cf}]/u;
+// One ASCII token that is not a capitalized word: a login, a handle or the
+// local part of an address, which with a known domain is the address.
+const HANDLE = /^[a-z0-9._-]+$/i;
+const CAPITALIZED_WORD = /^[A-Z][A-Za-z]*$/;
+
 /**
  * The owner's display name as a shared row shows it, or null. A host record
- * stores the account's display name at creation, which is the principal when
- * the identity provider sent no name. That fallback and anything shaped like
- * an email address are withheld.
+ * stores the account's display name at creation. That is the principal when
+ * the identity provider sent no name, and can be a login or an address's
+ * local part when the provider had nothing better. Those are withheld, with
+ * anything shaped like a principal or holding an at sign, a control or a
+ * format character. The whole name is judged before it is cut to length.
  */
 export function listedOwnerName(name: unknown, principal: string): string | null {
   if (typeof name !== "string") return null;
-  const shown = Array.from(name.trim()).slice(0, OWNER_NAME_MAX).join("");
-  if (!shown || shown === principal || /\S@\S/u.test(shown)) return null;
-  return shown;
+  const full = name.trim();
+  if (
+    !full ||
+    full === principal ||
+    PRINCIPAL_SHAPED.test(full) ||
+    UNSAFE_NAME.test(full) ||
+    (HANDLE.test(full) && !CAPITALIZED_WORD.test(full))
+  )
+    return null;
+  return Array.from(full).slice(0, OWNER_NAME_MAX).join("");
 }
 
 /** The caller's access to a shared row: a grantable role, or null. */
@@ -94,31 +113,47 @@ export async function ownerKey(env: CatalogHostEnv, caller: string, owner: strin
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_");
 }
 
+/**
+ * A listing runs in its Catalog's serial queue, so a picture read gets a
+ * short deadline. A read that misses it stops further reads in this isolate
+ * for `cooldown`, so a stalled store costs one listing the deadline and the
+ * next ones nothing.
+ */
+export const ownerPictureBounds = { timeout: 400, cooldown: 60_000 };
+let picturesCoolUntil = 0;
+/** Ends the cooldown, for tests. */
+export const resetOwnerPictureCooldown = () => {
+  picturesCoolUntil = 0;
+};
+
 /** Cached profile pictures for `principals`, from the store the deployment's
- * identity provider fills. Empty on any failure or slow read. */
+ * identity provider fills. Empty on any failure, slow read or cooldown. */
 async function ownerPictures(env: CatalogHostEnv, principals: string[]) {
+  const none = new Map<string, string>();
+  const kilo = (env as { PAGES_KILO_APP_URL?: string }).PAGES_KILO_APP_URL;
+  if (!env.DB || (!env.PAGES_AUTHSU_URL && !kilo) || Date.now() < picturesCoolUntil) return none;
   try {
-    const kilo = (env as { PAGES_KILO_APP_URL?: string }).PAGES_KILO_APP_URL;
     return await withTimeout(
       env.PAGES_AUTHSU_URL
         ? authsuProfilePictures(env, principals)
-        : kilo
-          ? lookupProfilePictures(env.DB, principals)
-          : Promise.resolve(new Map<string, string>()),
-      catalogIndexTimeouts.read,
+        : lookupProfilePictures(env.DB, principals),
+      ownerPictureBounds.timeout,
       "Owner picture read timed out",
     );
   } catch (error) {
+    picturesCoolUntil = Date.now() + ownerPictureBounds.cooldown;
     logFailure(error, "listing-owners");
-    return new Map<string, string>();
+    return none;
   }
 }
 
 /**
- * Set `owner` on each listed shared row that has a named owner. One picture
- * read covers the distinct owners of the whole listing page. Nothing here
- * fails a listing: a row keeps its title and role with no `owner`, or an
- * `owner` with no `picture`.
+ * Set `owner` on each listed shared row that has a named owner. An owner
+ * named on one row of the page is named on all of their rows: a record made
+ * by a credential that carries no name still lists under its owner. One
+ * picture read covers the distinct named owners of the whole listing page.
+ * Nothing here fails a listing: a row keeps its title and role with no
+ * `owner`, or an `owner` with no `picture`.
  */
 export async function attachOwners(
   env: CatalogHostEnv,
@@ -131,9 +166,12 @@ export async function attachOwners(
     const sharer = sharers.get(page.page_id);
     return sharer ? [{ page, sharer }] : [];
   });
-  if (!listed.length) return;
+  const names = new Map<string, string>();
+  for (const { sharer } of listed)
+    if (sharer.name && !names.has(sharer.principal)) names.set(sharer.principal, sharer.name);
+  if (!names.size) return;
   try {
-    const principals = [...new Set(listed.map(({ sharer }) => sharer.principal))];
+    const principals = [...names.keys()];
     const [pictures, keys] = await Promise.all([
       timing.measure("owner_pictures", () => ownerPictures(env, principals)),
       Promise.all(principals.map((principal) => ownerKey(env, caller, principal))),
@@ -141,9 +179,10 @@ export async function attachOwners(
     const keyOf = new Map(principals.map((principal, index) => [principal, keys[index]]));
     for (const { page, sharer } of listed) {
       const key = keyOf.get(sharer.principal);
-      if (!key) continue;
+      const name = names.get(sharer.principal);
+      if (!key || !name) continue;
       const picture = pictures.get(sharer.principal);
-      page.owner = { key, name: sharer.name, ...(picture && { picture }) };
+      page.owner = { key, name, ...(picture && { picture }) };
     }
   } catch (error) {
     logFailure(error, "listing-owners");

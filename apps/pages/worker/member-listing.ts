@@ -18,9 +18,10 @@ import { validPageId } from "./registration.ts";
  * settled title/content activity may delegate its listing fields
  * (`page_id`, `title`, `title_observed_at`, `content_updated_at`, and
  * `owner_name` when its record has one) to its owner's Catalog. A record's
- * owner name is written once, at creation, so no mutation changes it. The Page must withdraw before any mutation that can change
- * a delegated fact (content edit, ACL write, lifecycle change, tombstone, or
- * sync socket admission). A failed withdrawal refuses that mutation with 503
+ * owner name is written once, at creation, so no mutation changes it. The
+ * Page must withdraw before any mutation that can change a delegated fact
+ * (content edit, ACL write, lifecycle change, tombstone, or sync socket
+ * admission). A failed withdrawal refuses that mutation with 503
  * and keeps the obligation.
  *
  * The owner Catalog never caches authorization: every listing re-reads live
@@ -274,9 +275,6 @@ export async function memberRows(
         owner,
         space_id: spaceId,
         principal: identity.principal,
-        // What this Project grants the member. Every row here is a Page
-        // with no grants of its own.
-        role: access.role,
         fence: snapshot.fence,
         rows,
       },
@@ -291,8 +289,8 @@ export type MemberRows = {
   fence: string;
   rows: Map<string, DelegatedListingRow>;
   offers: DelegatedListingRow[];
-  /** The caller's role on every row, as the listing knows it: the Project
-   * role the owner's Catalog decided, or the role a parent's check reported. */
+  /** The caller's role on every row, when the listing knows it: the role
+   * the check of the rows' parent reported (catalog-listing.ts). */
   role?: unknown;
 };
 
@@ -355,7 +353,6 @@ export function readMemberRows(
   return {
     owner,
     offers: [],
-    role: result.role,
     fence: result.fence,
     rows: new Map(result.rows.map((row) => [row.page_id, row])),
   };

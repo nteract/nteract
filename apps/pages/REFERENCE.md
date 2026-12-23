@@ -940,7 +940,7 @@ do with it. An owned row has neither field.
 
 | Field | Value |
 | --- | --- |
-| `role` | `"viewer"`, `"commenter"` or `"editor"`: the caller's access, from the Page host's check. |
+| `role` | `"viewer"`, `"commenter"` or `"editor"`: the account's role on the Page, from the Page host's check. A read-only credential lists the account's role and still cannot write. |
 | `owner.name` | The owner's display name, as the Page's host record holds it from the Page's creation. |
 | `owner.key` | An opaque key for the owner. It is the same on every row and listing page for one caller and owner, so a client can group rows by it and tell two owners with one name apart. |
 | `owner.picture` | The owner's cached profile picture URL, when the deployment's identity provider has supplied one. |
@@ -949,22 +949,35 @@ The listing never returns the owner's principal or email
 ([`worker/listing-owners.ts`](worker/listing-owners.ts)). `owner.key` is a
 keyed digest of the caller and the owner under the deployment's session secret,
 so it differs for every caller and names no account; rotating the secret changes
-it. A row has no `owner` when its record holds no display name, holds the
-principal in its place (an identity provider that sent no name), or holds
-something shaped like an email address. `picture` is read once for the distinct
-owners of a listing page, and a read that fails or takes longer than the index
-read deadline leaves the names without pictures. Neither a missing name nor a
-missing picture fails a listing.
+it. With no session secret configured the key lasts as long as the Catalog's
+isolate, as a listing cursor does.
 
-A row delegated by a Project owner's Catalog (`PAGES_MEMBER_LISTINGS`) carries
-the owner name its Page offered. Its `role` is the role the parent's check
-reported when the listing is of a parent's children, and otherwise the caller's
-Project role, which can be lower than a grant the caller holds on an ancestor
-Page.
+A record holds the account's display name from the Page's creation.
+`listedOwnerName` withholds what is not a name: the principal (an identity
+provider that sent no name), anything shaped like a principal, anything holding
+an at sign, a control or a format character, and a single ASCII token that is
+not a capitalized word, which is a login or an address's local part. An owner
+named on one row of a listing page is named on all of their rows on that page;
+a row whose owner no row names has no `owner`.
+
+`picture` is read once for the distinct named owners of a listing page, with a
+400 ms deadline, since the listing holds its Catalog's serial queue. A read that
+misses it leaves the names without pictures and stops picture reads in that
+isolate for a minute. Neither a missing name nor a missing picture fails a
+listing. The URL is the one the identity provider supplied, as comment authors'
+pictures are.
+
+A listing of a Project another account owns (`project_id`) carries `owner` and
+no `role`: it checks the Project's Pages against the Project's grant alone,
+which a grant on an ancestor Page or through an organization can exceed. A
+listing of a shared parent's children (`parent_id`) carries both. A row
+delegated by a Project owner's Catalog (`PAGES_MEMBER_LISTINGS`) carries the
+owner name its Page offered, and under a parent the role that parent's check
+reported: a delegated Page has no grants of its own.
 
 In the library, Shared with you groups its rows by `owner.key`, most recently
 changed owner first, under every sort; rows with no `owner` follow under "Other
-Pages". Each card and row shows the caller's `role`.
+Pages". Each card and row shows the account's `role`.
 
 | `sort` | Order | Key | Missing key |
 | --- | --- | --- | --- |
@@ -5294,8 +5307,9 @@ Library navigation, grouping, drafts, and view modes:
   Pages" for the rows loaded so far. Owners order by their most recently
   changed Page under either sort, and the sort orders the Pages inside each.
   Rows with no `owner` follow under "Other Pages". Its grid cards carry the
-  account's access under the title ("Can view", "Can comment", "Can edit"), and
-  its list's third column is Access. An owner's group folds for the visit only. `groupAccent`
+  account's access under the title ("Can view", "Can comment", "Can edit"). Its
+  list's third column is Access; a phone's list has no third column, so the
+  access sits beside the time. An owner's group folds for the visit only. `groupAccent`
   assigns headings a bar, tint, and label color (one of six hashed by Project
   ID, distinct accents for Shared with you and On this device, and a neutral
   age-fading accent for date groups; all ≥ 4.5:1 contrast in both themes).

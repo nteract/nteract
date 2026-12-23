@@ -379,6 +379,19 @@ a.library-matching-project-link:hover {
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
+/* A phone's list has no Access column, so the access sits beside the time. */
+.index-row-access {
+  display: none;
+}
+@media (max-width: 640px) {
+  .index-row-access {
+    display: inline;
+    margin-inline-end: 0.6rem;
+    color: var(--muted-foreground);
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+}
 /* An owner's group in Shared with you: their picture or initials, their
    name, then how many of their Pages have loaded. */
 .library-group-heading[data-accent="owner"] {
