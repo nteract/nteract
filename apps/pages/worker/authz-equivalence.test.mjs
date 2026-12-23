@@ -140,7 +140,7 @@ test("decide() reproduces pageAccess, pageGrant, the lease bound and disclosure 
 
 test("decide() reproduces the owner-only Space checks for authenticated callers", () => {
   const space = {
-    space_id: "sp_8f62cd68-a040-4ac0-ad23-c0afb5c0a2f2",
+    space_id: "prj_8f62cd68-a040-4ac0-ad23-c0afb5c0a2f2",
     owner,
     acl: { revision: 0, members: {} },
   };
@@ -181,7 +181,7 @@ test("decide() refuses an identity without a principal, which company view used 
 
 test("Space checks now also require an unexpired credential, as Page checks always have", () => {
   const space = {
-    space_id: "sp_8f62cd68-a040-4ac0-ad23-c0afb5c0a2f2",
+    space_id: "prj_8f62cd68-a040-4ac0-ad23-c0afb5c0a2f2",
     owner,
     acl: { revision: 0, members: {} },
   };
