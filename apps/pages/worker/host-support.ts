@@ -451,6 +451,9 @@ export function catalogAnswer(
     title: catalogTitle(title),
     shared: true,
     owner: metadata.owner,
+    // For the caller's Catalog, which decides what a listing shows of it
+    // (listing-owners.ts).
+    ...(typeof metadata.ownerName === "string" && { owner_name: metadata.ownerName }),
     role: access.role,
     source: audience ? "domain_opened" : "member",
     ...(audience && { domain: audience }),

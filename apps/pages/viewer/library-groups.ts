@@ -10,9 +10,12 @@ import { toDate } from "./relative-time.ts";
 export type TimeInput = import("./relative-time.ts").TimeInput;
 export type TimeFormatOptions = import("./relative-time.ts").TimeFormatOptions;
 export type LibraryRowProject = { id: string; title: string; href: string };
+export type LibraryRowOwner = { key: string; name: string; picture: string | null };
 export type LibraryRowLike = {
   local?: boolean | string | null;
   shared?: boolean;
+  held?: boolean;
+  owner?: LibraryRowOwner | null;
   project?: LibraryRowProject | null;
   activityAt?: TimeInput;
   [key: string]: unknown;
@@ -31,6 +34,8 @@ export type LibraryRowSection<T> = {
   rows: T[];
   projectId?: string;
   href?: string;
+  /** The person whose Pages these are (ownerSections). */
+  owner?: { name: string; picture: string | null };
 };
 
 /** Rows only this browser holds (deviceRows) group on their own, first. */
@@ -39,6 +44,10 @@ export const DEVICE_GROUP = Object.freeze({ key: "device", label: "On this devic
 export const ITEMS_GROUP = Object.freeze({ key: "items", label: "Loose Pages" });
 /** Rows shared with the account. They never reveal a Project. */
 export const SHARED_GROUP = Object.freeze({ key: "shared", label: "Shared with you" });
+/** Shared rows whose owner the host did not name. */
+export const OTHER_OWNERS_GROUP = Object.freeze({ key: "owner", label: "Other Pages" });
+/** Held shared slots: places with nothing in them yet, under no heading. */
+export const HELD_GROUP = Object.freeze({ key: "held", label: null });
 /** Rows without a readable time. */
 export const UNDATED_GROUP = Object.freeze({ key: "undated", label: "No date" });
 
@@ -147,6 +156,8 @@ export function groupAccent(section: { key?: string } | null | undefined): Libra
   if (key === DEVICE_GROUP.key) return { accent: "device", recency: null };
   if (key === SHARED_GROUP.key) return { accent: "shared", recency: null };
   if (key === ITEMS_GROUP.key) return { accent: "items", recency: null };
+  if (key === OTHER_OWNERS_GROUP.key || key.startsWith("owner:"))
+    return { accent: "owner", recency: null };
   if (key.startsWith("project:"))
     return { accent: String((fnv1a(key) % PROJECT_ACCENTS) + 1), recency: null };
   return { accent: "date", recency: recency(key) };
@@ -183,4 +194,52 @@ export function groupRows<T extends LibraryRowLike>(
     section.rows.push(row);
   }
   return [...sections.values()];
+}
+
+const timeOf = (value: TimeInput): number => toDate(value)?.getTime() ?? -Infinity;
+
+/**
+ * Shared rows in one section per owner (`owner:<key>`), each with the
+ * owner's name and picture. Rows keep the listing's order inside a section,
+ * so the sort orders each owner's Pages. Sections order by their most
+ * recently changed row, whatever the sort; owners that tie keep the order
+ * their first rows came in. An owner's name and picture are those of their
+ * most recently changed row. Rows with no named owner follow in one "Other
+ * Pages" section, and held slots lead under no heading. Load more appends
+ * rows, so a section's place can change as its rows arrive.
+ */
+export function ownerSections<T extends LibraryRowLike>(
+  rows: readonly T[],
+): LibraryRowSection<T>[] {
+  const held: T[] = [];
+  const others: T[] = [];
+  const owners: Map<string, { section: LibraryRowSection<T>; latest: number }> = new Map();
+  for (const row of rows) {
+    if (row.held) held.push(row);
+    else if (!row.owner) others.push(row);
+    else {
+      const key = `owner:${row.owner.key}`;
+      const at = timeOf(row.activityAt);
+      const { name, picture } = row.owner;
+      const group = owners.get(key);
+      if (!group)
+        owners.set(key, {
+          section: { key, label: name, rows: [row], owner: { name, picture } },
+          latest: at,
+        });
+      else {
+        group.section.rows.push(row);
+        if (at > group.latest) {
+          group.latest = at;
+          group.section.label = name;
+          group.section.owner = { name, picture };
+        }
+      }
+    }
+  }
+  return [
+    ...(held.length ? [{ ...HELD_GROUP, rows: held }] : []),
+    ...[...owners.values()].sort((a, b) => b.latest - a.latest).map(({ section }) => section),
+    ...(others.length ? [{ ...OTHER_OWNERS_GROUP, rows: others }] : []),
+  ];
 }

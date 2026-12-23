@@ -56,6 +56,7 @@ import {
   tagsUnavailable,
 } from "./host-support.ts";
 import { deliverOffers, listingQuery, readMemberRows, type MemberRows } from "./member-listing.ts";
+import { attachOwners, listedOwnerName, listedRole, type Sharers } from "./listing-owners.ts";
 import { identityAudienceKeys } from "./organization-access.ts";
 import {
   pageTagsDatabase as openPageTags,
@@ -262,7 +263,9 @@ export async function listPages(
           directMember ? identity : undefined,
         );
         sharedChildren = children;
-        memberRows = delegated;
+        // A delegated child has no grants of its own, so the caller holds on
+        // it exactly what the parent's check just reported.
+        memberRows = delegated && { ...delegated, role: shared.page.role };
         const uncached = sharedChildren.some((id) => !memberRows?.rows.has(id));
         // The same immutable owner scan placed the parent on both sides
         // of the policy read and names these direct children. A move (even
@@ -450,6 +453,7 @@ export async function listPages(
     await deliverOffers(host.env, memberRows);
   if (options.tags || options.includeTags)
     await timing.measure("tags", () => attachTags(host, result.pages, tagDb, !!options.tags));
+  await attachOwners(host.env, identity.principal, result.pages, result.sharers, timing);
   const response = json({
     pages: result.pages,
     limit: options.limit,
@@ -649,6 +653,7 @@ export async function listSharedProjectPages(
     parent_id: entries.find((entry) => entry.page_id === page.page_id)?.parent_id,
   }));
   if (options.tags || options.includeTags) await attachTags(host, pages, tagDb, !!options.tags);
+  await attachOwners(host.env, identity.principal, pages, result.sharers, timing);
   return json({
     pages,
     limit: options.limit,
@@ -673,6 +678,9 @@ export async function scanCandidates(
   const storage = host.storage;
   const resumeAt = (row: ListingRow) => positionOf(options.sort, row);
   const pruned: PruneIndexRow[] = [];
+  // Each shared row's owner, kept beside the rows: a principal is never a
+  // row field (listing-owners.ts).
+  const sharers: Sharers = new Map();
   let stale = false;
   const check = async (row: CandidateRow) => {
     // A D1 row that matched only the cut search pattern (likePattern): it
@@ -749,6 +757,15 @@ export async function scanCandidates(
     // A child found through its parent's owner has no discovery time; the
     // host's title observation stands in.
     const observed = row.updated_at || result.page.title_observed_at;
+    // The Page host names its owner and the caller's role in its check. A
+    // delegated row carries the owner's name, and its owner and the caller's
+    // role come from the delegation that released it.
+    const owner = delegated ? scope.memberRows?.owner : result.page.owner;
+    const ownerName =
+      typeof owner === "string" ? listedOwnerName(result.page.owner_name, owner) : null;
+    if (typeof owner === "string" && ownerName)
+      sharers.set(row.page_id, { principal: owner, name: ownerName });
+    const role = listedRole(delegated ? scope.memberRows?.role : result.page.role);
     return {
       page_id: row.page_id,
       title,
@@ -760,6 +777,7 @@ export async function scanCandidates(
         ? result.page.content_updated_at
         : null,
       shared: true,
+      ...(role && { role }),
       ...(options.parentId !== undefined && { parent_id: options.parentId }),
     };
   };
@@ -816,8 +834,9 @@ export async function scanCandidates(
     return {
       pages: verified.slice(0, limit).map(({ page }) => page),
       next: resumeAt(verified[limit - 1].row),
+      sharers,
     };
   // Only a scan stopped by its bound, not by the end of the candidates,
   // continues from the last scanned row.
-  return { pages: verified.map(({ page }) => page), next: exhausted ? null : position };
+  return { pages: verified.map(({ page }) => page), next: exhausted ? null : position, sharers };
 }

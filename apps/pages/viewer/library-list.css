@@ -71,6 +71,24 @@
   font-weight: 400;
   line-height: 1.6;
 }
+/* Shared with you's cards say what the account may do with each Page, on a
+   line of its own under the title, so the title keeps the card's width. */
+.index-card-header-access {
+  flex-wrap: wrap;
+  row-gap: 0.1rem;
+}
+.index-card-header-access .index-card-title {
+  flex: 1 1 0;
+}
+.index-card-access {
+  flex: 0 0 100%;
+  /* Under the title: past the 16px icon and the header's gap. */
+  padding-inline-start: calc(16px + 0.5rem);
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
 /* A list's controls sit at the end of their row, under the head. */
 .library-controls-plain {
   justify-content: flex-end;
@@ -360,6 +378,38 @@ a.library-matching-project-link:hover {
   background: var(--accent);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
+}
+/* An owner's group in Shared with you: their picture or initials, their
+   name, then how many of their Pages have loaded. */
+.library-group-heading[data-accent="owner"] {
+  min-height: 44px;
+}
+.library-owner-avatar {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.library-owner-initials {
+  border: 1px solid var(--border);
+  background: var(--accent);
+  color: var(--foreground);
+  font-size: 0.65rem;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+.library-group-heading[data-accent="owner"] .library-group-label {
+  font-size: 0.875rem;
+}
+.library-owner-count {
+  flex-shrink: 0;
+  font-weight: 400;
+  white-space: nowrap;
 }
 .library-group-open {
   flex-shrink: 0;

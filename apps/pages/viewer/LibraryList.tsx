@@ -27,6 +27,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LIBRARY_SORTS, projectPath } from "../shared/routes.ts";
 import { DEVICE_GROUP, groupAccent } from "./library-groups.ts";
+import { initials } from "./initials.ts";
+import { ProfilePicture } from "./ProfilePicture.tsx";
+import { ROLE_LABELS } from "./sharing-roles.ts";
 import { PageCardPreview } from "./PageCardPreview.tsx";
 import { ChoiceMenu } from "./ChoiceMenu.tsx";
 import { ActivityTime, follow } from "./IndexViews.tsx";
@@ -65,7 +68,7 @@ export function LibraryOptions({
   display,
   onDisplay,
   sortOnly = false,
-  projectGroup = true,
+  groupSwitch = true,
 }: {
   chosen: LibraryView;
   dateGroupAvailable: boolean;
@@ -74,11 +77,18 @@ export function LibraryOptions({
   onDisplay: (mode: DisplayMode) => void;
   /** The view has one shape: no grouping and no display to choose. */
   sortOnly?: boolean;
-  /** The rows can sit in Projects, so By Project is offered. */
-  projectGroup?: boolean;
+  /** The view chooses its grouping. Shared with you has one: by owner. */
+  groupSwitch?: boolean;
 }) {
   const sort = <SortSwitch value={chosen.sort} onChoose={(next) => onChoose({ sort: next })} />;
   if (sortOnly) return <div className="library-options">{sort}</div>;
+  if (!groupSwitch)
+    return (
+      <div className="library-options">
+        {sort}
+        <DisplayToggle mode={display} onChange={onDisplay} />
+      </div>
+    );
   return (
     <div className="library-options">
       <div className="library-group-switch" role="group" aria-label="Group by">
@@ -101,17 +111,15 @@ export function LibraryOptions({
         >
           By date
         </button>
-        {projectGroup && (
-          <button
-            type="button"
-            className="library-group-switch-button"
-            aria-pressed={chosen.group === "project"}
-            title={chosen.group === "project" ? "Turn off Project grouping" : "Group by Project"}
-            onClick={() => onChoose({ group: chosen.group === "project" ? null : "project" })}
-          >
-            By Project
-          </button>
-        )}
+        <button
+          type="button"
+          className="library-group-switch-button"
+          aria-pressed={chosen.group === "project"}
+          title={chosen.group === "project" ? "Turn off Project grouping" : "Group by Project"}
+          onClick={() => onChoose({ group: chosen.group === "project" ? null : "project" })}
+        >
+          By Project
+        </button>
       </div>
       {sort}
       <DisplayToggle mode={display} onChange={onDisplay} />
@@ -334,6 +342,7 @@ const DISPLAY_CHOICES: readonly {
  */
 const GROUP_ICONS: Readonly<Record<string, import("lucide-react").LucideIcon>> = Object.freeze({
   shared: Users,
+  owner: Users,
   device: HardDrive,
   items: UserRound,
   date: CalendarDays,
@@ -344,6 +353,8 @@ const GROUP_ICONS: Readonly<Record<string, import("lucide-react").LucideIcon>> =
  * its label and how many of its rows have loaded, which stay when folded. A
  * Project group links to its Project beside the button. The accent (a bar,
  * a tint and the label's color) helps the eye; the label names the group.
+ * An owner's group leads with their picture, or their initials, and says how
+ * many of their Pages have loaded in words: "shared 3 Pages".
  */
 function GroupHeading({
   labelId,
@@ -373,16 +384,34 @@ function GroupHeading({
         onClick={() => onToggle(section.key)}
       >
         <ChevronRight className="library-group-chevron" size={16} aria-hidden="true" />
-        <Icon className="library-group-icon" size={14} aria-hidden="true" />
+        {section.owner ? (
+          <ProfilePicture
+            imageUrl={section.owner.picture}
+            className="library-owner-avatar"
+            fallback={
+              <span className="library-owner-avatar library-owner-initials" aria-hidden="true">
+                {initials(section.owner.name)}
+              </span>
+            }
+          />
+        ) : (
+          <Icon className="library-group-icon" size={14} aria-hidden="true" />
+        )}
         <span className="library-group-label" id={labelId}>
           {section.label}
         </span>
-        <span className="library-group-count">
-          <span aria-hidden="true">{count}</span>
-          <span className="sr-only">
-            {count} {count === 1 ? "Page" : "Pages"}
+        {section.owner ? (
+          <span className="library-owner-count">
+            shared {count} {count === 1 ? "Page" : "Pages"}
           </span>
-        </span>
+        ) : (
+          <span className="library-group-count">
+            <span aria-hidden="true">{count}</span>
+            <span className="sr-only">
+              {count} {count === 1 ? "Page" : "Pages"}
+            </span>
+          </span>
+        )}
       </button>
       {section.href && section.projectId && (
         <a
@@ -455,17 +484,21 @@ function Sections({
 
 /**
  * Where a row comes from, in the Source column. A row only this browser
- * holds says "On this device", unless its group heading already does.
+ * holds says "On this device", unless its group heading already does. With
+ * `access`, the column says what the account may do with each shared Page.
  */
 function Source({
   row,
   grouping,
+  access,
   onOpenProject,
 }: {
   row: LibraryRow;
   grouping: LibraryGroup;
+  access: boolean;
   onOpenProject: (projectId: string) => void;
 }) {
+  if (access && row.role) return <span className="index-row-shared">{ROLE_LABELS[row.role]}</span>;
   if (row.local && grouping)
     return (
       <span className="index-row-none" aria-hidden="true">
@@ -516,6 +549,7 @@ function PageList({
   onOpen,
   onOpenProject,
   onWarm,
+  access = false,
 }: LibraryRowsProps) {
   const source = grouping !== "project";
   return (
@@ -525,7 +559,7 @@ function PageList({
     >
       <div className="index-columns" aria-hidden="true">
         <span className="index-column-name">Name</span>
-        {source && <span className="index-column-source">Source</span>}
+        {source && <span className="index-column-source">{access ? "Access" : "Source"}</span>}
         <span className="index-column-updated">Last activity</span>
       </div>
       <Sections
@@ -560,7 +594,12 @@ function PageList({
                   </div>
                   {source && (
                     <div className="index-cell-source">
-                      <Source row={row} grouping={grouping} onOpenProject={onOpenProject} />
+                      <Source
+                        row={row}
+                        grouping={grouping}
+                        access={access}
+                        onOpenProject={onOpenProject}
+                      />
                     </div>
                   )}
                   <div className="index-cell-updated">
@@ -618,6 +657,7 @@ function PageGrid({
   eager,
   now,
   aged = false,
+  access = false,
 }: LibraryRowsProps) {
   const ordered = useMemo(
     () => sections.flatMap((section) => (folded.includes(section.key) ? [] : section.rows)),
@@ -662,6 +702,7 @@ function PageGrid({
                 priority={first.has(row.id)}
                 defer={busy && row.shared}
                 now={aged ? now : null}
+                access={access}
               />
             ))}
           </ul>
@@ -684,9 +725,12 @@ function GridCard({
   priority,
   defer,
   now,
+  access,
 }: {
   /** The time to read the Page's age against; null shows no age. */
   now: number | null;
+  /** The card says what the account may do with a shared Page. */
+  access: boolean;
   row: LibraryRow;
   cards: PageCards;
   shrink?: CardShrinkOffers | null;
@@ -716,6 +760,7 @@ function GridCard({
         </div>
       </li>
     );
+  const role = access ? row.role : null;
   return (
     <li className="index-card" ref={element}>
       <a
@@ -725,12 +770,13 @@ function GridCard({
         onPointerDown={onWarm}
         onClick={follow(() => onOpen(row.id, { slug: row.slug }))}
       >
-        <span className="index-card-header">
+        <span className={`index-card-header${role ? " index-card-header-access" : ""}`}>
           <FileText className="index-card-icon" size={16} aria-hidden="true" />
           <span className="index-card-title" title={row.title}>
             {row.title}
           </span>
           {now !== null && <ActivityTime value={row.activityAt} now={now} />}
+          {role && <span className="index-card-access">{ROLE_LABELS[role]}</span>}
         </span>
         <PageCardPreview card={card} priority={priority} onImageLoaded={onImageLoaded} />
       </a>

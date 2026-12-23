@@ -619,6 +619,21 @@ export const activityAt = (
   page: { content_updated_at?: string | null; updated_at?: string | null } | null | undefined,
 ): string | null => page?.content_updated_at || page?.updated_at || null;
 
+/** Who owns a shared row, as list_pages names them: `key` tells owners
+ * apart and names no account. */
+export type RowOwner = { key: string; name: string; picture: string | null };
+export type RowRole = "viewer" | "commenter" | "editor";
+
+function rowOwner(value: unknown): RowOwner | null {
+  if (!value || typeof value !== "object") return null;
+  const { key, name, picture } = value as Record<string, unknown>;
+  if (typeof key !== "string" || !key || typeof name !== "string" || !name) return null;
+  return { key, name, picture: typeof picture === "string" && picture ? picture : null };
+}
+
+const rowRole = (value: unknown): RowRole | null =>
+  value === "viewer" || value === "commenter" || value === "editor" ? value : null;
+
 /**
  * A library row uses only the Project placement disclosed by the host.
  * Direct-only shares omit placement; Project members can retain it.
@@ -626,6 +641,8 @@ export const activityAt = (
  * (deviceRows): `pending` when it has never reached the server. `held`
  * marks a shared row's place from the device cache: no title, no link and
  * no card until the server lists it again (library-device-cache.ts).
+ * A shared row carries its `owner` and the account's `role` on it when the
+ * host named them; a held row carries neither.
  */
 export function pageRow(
   page: ListingPageItem,
@@ -653,6 +670,8 @@ export function pageRow(
         }
       : null,
     shared: page.shared === true,
+    owner: held ? null : rowOwner(page.owner),
+    role: held ? null : rowRole(page.role),
     local: local ? (page.pending ? "pending" : "copy") : null,
   };
 }
