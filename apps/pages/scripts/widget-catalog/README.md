@@ -18,7 +18,6 @@ A new JavaScript view uses the following `edit_page` operation once its sources 
   "op": "set_view",
   "view_id": "activity",
   "view_revision": null,
-  "view_type": "module",
   "title": "Daily activity",
   "module": {"source_id": "activity"},
   "data": {"activity": {"source_id": "example-counts"}},

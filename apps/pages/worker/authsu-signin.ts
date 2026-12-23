@@ -108,7 +108,7 @@ export type LoginTransactionRow = {
   expires_at: number;
 };
 
-const LEGACY_BINDING_COOKIE = "__Host-pages_authsu_login";
+const BINDING_COOKIE_PREFIX = "__Host-pages_authsu_login";
 const STATE_BINDING_PREFIX = "state:";
 const LOGIN_PATH = "/api/auth/login";
 const CALLBACK_PATH = "/oidc";
@@ -211,7 +211,7 @@ const hasCookie = (request: Request, name: string): boolean =>
 const bindingCookie = (name: string, value: string, maxAge: number): string =>
   `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 
-const transactionCookie = (stateHash: string): string => `${LEGACY_BINDING_COOKIE}_${stateHash}`;
+const transactionCookie = (stateHash: string): string => `${BINDING_COOKIE_PREFIX}_${stateHash}`;
 
 /**
  * authsu's authorize and token endpoints, from its discovery document. Both
@@ -695,20 +695,14 @@ async function completeLogin(
       );
     return clearScoped(signInFailed(400, "transaction_missing"), hadScopedCookie);
   }
-  // Only transactions started by an older Worker have an unprefixed hash.
-  // A new transaction never accepts the shared cookie.
   const scoped = row.binding_hash.startsWith(STATE_BINDING_PREFIX);
-  // Older transactions may still share their binding until its ten-minute expiry.
-
   const finish = (response: Response) => clearScoped(response, scoped || hadScopedCookie);
   let returnTo = "/";
   try {
     if (row.expires_at <= now) return finish(signInFailed(400, "transaction_expired"));
-    const name = scoped && scopedName ? scopedName : LEGACY_BINDING_COOKIE;
-    const expected = scoped
-      ? row.binding_hash.slice(STATE_BINDING_PREFIX.length)
-      : row.binding_hash;
-    const binding = bindingOf(request, name);
+    if (!scoped || !scopedName) return finish(signInFailed(400, "binding_mismatch"));
+    const expected = row.binding_hash.slice(STATE_BINDING_PREFIX.length);
+    const binding = bindingOf(request, scopedName);
     if (!binding || (await secretHash(binding)) !== expected)
       return finish(signInFailed(400, "binding_mismatch"));
 

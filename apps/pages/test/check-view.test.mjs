@@ -681,4 +681,35 @@ test("check-view.mjs transpiles JSX view modules and surfaces export/Parquet hin
   const pqRes = await runChecker(checker, [badParquet, "--data", `churn=${parquetPath}`, "--json"]);
   assert.equal(pqRes.code, 1);
   assert.match(JSON.parse(pqRes.stdout).errors.join("\n"), /churn is Parquet .* not JSON/);
+
+  const missingDataRes = await runChecker(checker, [
+    jsxEntry,
+    "--state",
+    '{"threshold":0.5}',
+    "--json",
+  ]);
+  assert.equal(missingDataRes.code, 1);
+  assert.match(
+    JSON.parse(missingDataRes.stdout).warnings.join("\n"),
+    /useData\("runs"\) found no binding on model\. Pass --data runs=<path>/,
+  );
+
+  const optionalDataEntry = path.join(dir, "optional-data.js");
+  writeFileSync(
+    optionalDataEntry,
+    `import { createRender, useData } from "@nteract/view";
+    function App() {
+      const notes = useData("notes") ?? [];
+      return <div>{notes.length}</div>;
+    }
+    export default { render: createRender(App) };`,
+  );
+  const optRes = await runChecker(checker, [optionalDataEntry, "--json"]);
+  assert.equal(optRes.code, 0, optRes.stderr + optRes.stdout);
+  const optReport = JSON.parse(optRes.stdout);
+  assert.equal(optReport.ok, true);
+  assert.match(
+    optReport.warnings.join("\n"),
+    /useData\("notes"\) found no binding on model\. Pass --data notes=<path>/,
+  );
 });

@@ -357,7 +357,7 @@ test("a superseded authsu callback leaves the newer browser session untouched", 
   assert.deepEqual(rows(f.env), []);
 });
 
-test("only a transaction created before per-state cookies can finish with the shared cookie", async (t) => {
+test("shared non-scoped binding cookies and unprefixed binding hashes are refused", async (t) => {
   const f = await fixture(t);
   const started = await begin(f);
   const secret = started.cookie.split("=")[1];
@@ -368,14 +368,13 @@ test("only a transaction created before per-state cookies can finish with the sh
   assert.equal(f.authsu.exchanges().length, 0);
 
   const old = await begin(f);
-  // Before the switch the row held the bare hash of the shared cookie.
   f.env.DB.sqlite
     .prepare("UPDATE authsu_login_transactions SET binding_hash = ?")
     .run(await secretHash(secret));
-  const completed = await callback(f, await throughAuthsu(old.authorize), legacyCookie);
-  assert.equal(completed.status, 303);
-  assert.ok(await sessionOf(f, completed));
-  assert.equal(setCookie(completed, LEGACY_BINDING), undefined);
+  const refused = await callback(f, await throughAuthsu(old.authorize), legacyCookie);
+  assert.equal(refused.status, 400);
+  assert.equal(reasons(f.lines).at(-1).reason, "binding_mismatch");
+  assert.equal(f.authsu.exchanges().length, 0);
 });
 
 test("a sign-in left longer than its deadline can't finish", async (t) => {
