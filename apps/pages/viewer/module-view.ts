@@ -905,14 +905,23 @@ export function mount(
                                 libraryIntegrity: readyIntegrity,
                               }),
                           };
-                          const pushRemoteState = (nextDoc: ViewStateDocShape | undefined) => {
+                          const skippedRemote = new Set<string>();
+                          const pushRemoteState = (
+                            nextDoc: ViewStateDocShape | undefined,
+                            onlySkipped = false,
+                          ) => {
                             const next = effectiveViewModelState(nextDoc, viewMeta);
                             currentDirtyKeys = next.dirtyKeys;
                             updateResetButton();
                             const patch: Record<string, unknown> = {};
                             let count = 0;
                             for (const [k, v] of Object.entries(next.persisted)) {
-                              if (stateBridge?.hasLocalKey(k)) continue;
+                              if (onlySkipped && !skippedRemote.has(k)) continue;
+                              if (stateBridge?.hasLocalKey(k)) {
+                                if (!onlySkipped) skippedRemote.add(k);
+                                continue;
+                              }
+                              skippedRemote.delete(k);
                               patch[k] = v;
                               count++;
                             }
@@ -934,7 +943,8 @@ export function mount(
                                 }
                                 return "ok";
                               },
-                              onSettled: () => pushRemoteState(latestStateDoc),
+                              onSettled: (reason) =>
+                                pushRemoteState(latestStateDoc, reason === "ack"),
                             });
                             onPageHide = () => stateBridge?.flush();
                             doc.defaultView?.addEventListener("pagehide", onPageHide);

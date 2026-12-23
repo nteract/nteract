@@ -87,7 +87,7 @@ test("bridge preserves pending newer edit on refusal, settles skipped remote upd
   const scheduler = new TestScheduler((a, b) => assert.deepEqual(a, b));
   let resolveFirst;
   let call = 0;
-  let settled = 0;
+  const settledReasons = [];
   const localChecks = [];
   const bridge = createViewStateBridge({
     persistence: PERSISTENCE,
@@ -102,8 +102,8 @@ test("bridge preserves pending newer edit on refusal, settles skipped remote upd
       if (call === 2) return "ok";
       return "retryable";
     },
-    onSettled: () => {
-      settled++;
+    onSettled: (reason) => {
+      settledReasons.push(reason);
       localChecks.push(bridge.hasLocalKey("threshold"));
     },
   });
@@ -119,26 +119,35 @@ test("bridge preserves pending newer edit on refusal, settles skipped remote upd
   bridge.propose({ threshold: 0.8 });
   assert.equal(bridge.hasLocalKey("threshold"), true);
 
-  // Patch A is refused while Patch B is pending: onSettled sees hasLocalKey === true so B is NOT clobbered.
+  // Patch A is refused while Patch B is pending: onSettled("refused") sees hasLocalKey === true so B is NOT clobbered.
   resolveFirst("refused");
   await microtasks();
-  assert.equal(settled, 1);
+  assert.deepEqual(settledReasons, ["refused"]);
   assert.equal(localChecks[0], true);
 
-  // Patch B flushes and acks: onSettled now sees hasLocalKey === false so any skipped remote update converges.
+  // Patch B flushes and acks: onSettled("ack") fires with hasLocalKey === false (only skipped remote keys replay; no snap-back).
   scheduler.flush();
   await microtasks();
-  assert.equal(settled, 2);
+  assert.deepEqual(settledReasons, ["refused", "ack"]);
   assert.equal(localChecks[1], false);
 
-  // Three consecutive retryable (429/5xx/network) failures suspend, call onSettled to revert, and recover after cooldown.
+  // Three consecutive retryable failures suspend, fire onSettled("suspended"),
+  // ignore edits made during cooldown, and fire onSettled("resumed") after cooldownMs so dropped edits revert.
   bridge.propose({ threshold: 0.9 });
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 4; i++) {
     scheduler.flush();
     await microtasks();
+    if (bridge.status === "suspended") {
+      bridge.propose({ threshold: 0.95 }); // dropped during cooldown
+    }
   }
   assert.equal(bridge.status, "idle", "bridge auto-recovers after cooldown");
-  assert.ok(settled >= 3, "onSettled fired on suspension so dropped patch reverts");
+  assert.ok(settledReasons.includes("suspended"), "onSettled('suspended') fired");
+  assert.equal(
+    settledReasons.at(-1),
+    "resumed",
+    "onSettled('resumed') reverts edits made during cooldown",
+  );
   bridge.close();
 });
 

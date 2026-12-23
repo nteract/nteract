@@ -204,6 +204,8 @@ export function writablePersistedKeys(persistence: PersistenceMap): string[] {
 
 export type SavePatchResult = "ok" | "retryable" | "refused";
 
+export type BridgeSettleReason = "ack" | "refused" | "suspended" | "resumed";
+
 export interface ViewStateBridgeOptions {
   persistence: PersistenceMap;
   canWrite: boolean;
@@ -216,9 +218,9 @@ export interface ViewStateBridgeOptions {
     options?: { keepalive?: boolean },
   ) => Promise<SavePatchResult>;
   onStatus?: (status: BridgeStatus) => void;
-  /** Called whenever a write settles (`ack`, `refused`, or `suspended`) so the
-   * caller can reconcile any skipped remote updates or revert dropped edits. */
-  onSettled?: () => void;
+  /** Called whenever a write settles or cooldown resumes so the caller can
+   * replay skipped remote updates (`ack`) or revert dropped edits. */
+  onSettled?: (reason: BridgeSettleReason) => void;
 }
 
 /** Edge controller driving `stateBridgeTransition` with RxJS timers. */
@@ -261,7 +263,10 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
         timerSub = timer(retryMs, scheduler).subscribe(() => dispatch({ type: "retry_timer" }));
       } else if (effect.type === "schedule_cooldown") {
         cancelTimers();
-        timerSub = timer(cooldownMs, scheduler).subscribe(() => dispatch({ type: "resume" }));
+        timerSub = timer(cooldownMs, scheduler).subscribe(() => {
+          dispatch({ type: "resume" });
+          onSettled?.("resumed");
+        });
       } else if (effect.type === "send") {
         const mySeq = ++seq;
         void send(effect.patch, { keepalive: effect.keepalive })
@@ -277,13 +282,9 @@ export function createViewStateBridge(options: ViewStateBridgeOptions) {
           .then((outcome) => {
             if (mySeq === seq && state.status !== "closed") {
               dispatch(outcome);
-              if (
-                outcome.type === "ack" ||
-                outcome.type === "refused" ||
-                state.status === "suspended"
-              ) {
-                onSettled?.();
-              }
+              if (state.status === "suspended") onSettled?.("suspended");
+              else if (outcome.type === "ack") onSettled?.("ack");
+              else if (outcome.type === "refused") onSettled?.("refused");
             }
           });
       }
