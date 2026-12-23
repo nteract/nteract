@@ -131,9 +131,10 @@ test("only a token for this deployment's audience and purpose goes to Kilo", asy
   assert.deepEqual(kilo.exchanges(), []);
 });
 
-test("only a Pages-dev UTS tools token is forwarded, and only Kilo's answer confers identity", async (t) => {
+test("only a deployment's own UTS tools token is forwarded, and only Kilo's answer confers identity", async (t) => {
   const deployment = "pages-dev";
   const { env, kilo, outbound } = await fixture(t, { PAGES_KILO_AUDIENCE: deployment });
+  const prodEnv = { ...env, PAGES_KILO_AUDIENCE: "pages" };
   const iat = Math.floor(Date.now() / 1000);
   const claims = {
     aud: deployment,
@@ -146,9 +147,12 @@ test("only a Pages-dev UTS tools token is forwarded, and only Kilo's answer conf
   const token = (overrides = {}, protectedHeader = header, signature = "sig") =>
     `${encode(protectedHeader)}.${encode({ ...claims, ...overrides })}.${signature}`;
   const candidate = token();
+  const prodToken = token({ aud: "pages", scope: "pages:tools.use" });
   for (const [bearer, deploymentEnv] of [
-    [candidate, { ...env, PAGES_KILO_AUDIENCE: "pages" }],
-    [token({ aud: "pages" }), { ...env, PAGES_KILO_AUDIENCE: "pages" }],
+    [candidate, prodEnv],
+    [prodToken, env],
+    [token({ aud: "pages" }), prodEnv],
+    [token({ scope: "pages:tools.use" }), env],
     [token({ scope: "pages-dev:profile.read" }), env],
     [token({}, { ...header, typ: "JWT" }), env],
     [token({}, { ...header, alg: "HS256" }), env],
@@ -162,6 +166,19 @@ test("only a Pages-dev UTS tools token is forwarded, and only Kilo's answer conf
       code: "api_keys_unsupported",
     });
   }
+  const prodSelected = kiloToken(prodEnv, request(prodToken), prodToken);
+  assert.equal(prodSelected?.uts, true);
+  assert.equal(prodSelected?.config.audience, "pages");
+  kilo.respond((_req, res) =>
+    res
+      .writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify({ user: person(), organizations: [] })),
+  );
+  const prodIdentity = await authenticate(request(prodToken), prodEnv);
+  assert.equal(prodIdentity.credentialKind, "kilo-token");
+  assert.equal(kilo.exchanges().at(-1)?.audience, "pages");
+  assert.equal(kilo.exchanges().at(-1)?.token, prodToken);
+  outbound.length = 0;
   for (const path of ["/api/auth/session", `/api/pages/${pageId}/sync`, "/api/assets/raw"]) {
     await assert.rejects(authenticate(request(candidate, { path }), env), { status: 403 });
   }
