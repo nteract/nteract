@@ -286,6 +286,9 @@ export async function runPageCreation({
   return state;
 }
 
+/** How long a starter's stored nonce is replayed after a reload. */
+export const STORED_ATTEMPT_MS = 15 * 60_000;
+
 /**
  * What outlives one run, for one tab:
  *
@@ -298,9 +301,12 @@ export async function runPageCreation({
  *   signs out (null); a run that finishes under an earlier account keeps
  *   nothing.
  *
- * `run` is the single-run driver, injected for tests.
+ * `run` is the single-run driver and `now` the clock, injected for tests.
  */
-export function pageCreations({ run = runPageCreation }: { run?: typeof runPageCreation } = {}) {
+export function pageCreations({
+  run = runPageCreation,
+  now = Date.now,
+}: { run?: typeof runPageCreation; now?: () => number } = {}) {
   let pending = false;
 
   let owner: string | null = null;
@@ -355,14 +361,22 @@ export function pageCreations({ run = runPageCreation }: { run?: typeof runPageC
       const result = await exclusive(async () => {
         account(principal);
         let attempt = attempts.get(key) ?? null;
-        // Dashboard creates several documents before publication. Keep its nonce
-        // through reloads so a retry can finish the reserved Page.
-        const storedKey =
-          placement.starter === "dashboard" ? `pages.dashboard-attempt.${principal}` : null;
+        // A starter can write several documents before publication. Keep its
+        // nonce through reloads so a retry finishes the reserved Page. The
+        // stored value is the nonce and when it was first kept. An older one
+        // is not replayed: its creation may have finished unseen, and the
+        // Page it made may be gone since.
+        const storedKey = placement.starter
+          ? `pages.starter.${placement.starter}.${principal}`
+          : null;
         if (storedKey) {
           try {
-            attempt ??= { nonce: localStorage.getItem(storedKey) || crypto.randomUUID() };
-            localStorage.setItem(storedKey, attempt.nonce);
+            const [nonce, kept] = localStorage.getItem(storedKey)?.split(" ") ?? [];
+            const stored = nonce && now() - Number(kept) < STORED_ATTEMPT_MS ? nonce : null;
+            attempt ??= { nonce: stored ?? crypto.randomUUID() };
+            // A retry in this tab keeps the time its nonce was first kept.
+            if (attempt.nonce !== nonce)
+              localStorage.setItem(storedKey, `${attempt.nonce} ${now()}`);
           } catch {
             /* The in-memory attempt still supports same-tab retries. */
           }
@@ -370,7 +384,7 @@ export function pageCreations({ run = runPageCreation }: { run?: typeof runPageC
         const state = await run({ placement, attempt, ...deps });
         if (storedKey && !replayAttempt(state)) {
           try {
-            if (localStorage.getItem(storedKey) === attempt?.nonce)
+            if (localStorage.getItem(storedKey)?.split(" ")[0] === attempt?.nonce)
               localStorage.removeItem(storedKey);
           } catch {
             /* Storage can be disabled. */

@@ -53,7 +53,7 @@ test("the module, imported renderer, files and catalog pin all affect the saved 
     spec: {
       module: { source_id: "entry" },
       imports: { plot: { source_id: "shared" } },
-      files: { visits: { source_id: "counts" } },
+      data: { visits: { source_id: "counts" } },
     },
   };
   const fingerprint = (changed, overrides) =>

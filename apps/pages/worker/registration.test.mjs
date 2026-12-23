@@ -823,7 +823,7 @@ test("a draft from before the comments stamp replays once registered, and is ref
   assert.equal((await fromPage.json()).document_id, args.document_id);
 });
 
-test("an interrupted Dashboard asset write leaves quota available for another starter", async (t) => {
+test("an interrupted starter asset write leaves quota available for another starter", async (t) => {
   const f = await fixture(t);
   f.env.PAGES_DEFAULT_PAGE_QUOTA = "1";
   const attemptedKeys = [];
@@ -835,28 +835,28 @@ test("an interrupted Dashboard asset write leaves quota available for another st
   };
   const tool = (operation, args) => f.send({ operation, arguments: args }, { path: "/api/tools" });
   for (const nonce of ["before-reload", "after-reload"]) {
-    const refused = await tool("create_page", { starter: "dashboard", nonce });
+    const refused = await tool("create_page", { starter: "weekly", nonce });
     assert.equal(refused.status, 500);
   }
   assert.equal(attemptedKeys.length, 2);
   assert.equal(attemptedKeys[0], attemptedKeys[1]);
   const list = await (await tool("list_pages", {})).json();
   assert.equal(list.quota.count, 0);
-  const focus = await tool("create_page", { starter: "focus", nonce: "choose-focus" });
-  assert.equal(focus.status, 200, await focus.text());
+  const meeting = await tool("create_page", { starter: "meeting", nonce: "choose-meeting" });
+  assert.equal(meeting.status, 200, await meeting.text());
 });
 
 test("registration rejects the create-only starter argument before reserving a Page", async (t) => {
   const f = await fixture(t);
   const { args } = registration();
-  const response = await f.send({ ...args, starter: "focus" });
+  const response = await f.send({ ...args, starter: "meeting" });
   assert.equal(response.status, 400);
   assert.equal((await response.json()).code, "invalid_arguments");
   assert.equal(f.pages.size, 0);
 });
 
 for (const refused of ["set_view", "insert_node"]) {
-  test(`Dashboard ${refused} rejection leaves room and its retry charges once at publication`, async (t) => {
+  test(`a staged starter's ${refused} rejection leaves room and its retry charges once at publication`, async (t) => {
     const f = await fixture(t);
     f.env.PAGES_DEFAULT_PAGE_QUOTA = "1";
     const bucket = cardBucket();
@@ -878,9 +878,9 @@ for (const refused of ["set_view", "insert_node"]) {
             const path = new URL(request.url).pathname;
             if (
               path === "/internal/create" &&
-              (await request.clone().json()).title === "Dashboard"
+              (await request.clone().json()).title === "Signups by week"
             ) {
-              return Response.json({ page_id: id, title: "Dashboard", revision: "r1" });
+              return Response.json({ page_id: id, title: "Signups by week", revision: "r1" });
             }
             if (path === "/internal/tool") {
               const body = await request.clone().json();
@@ -899,7 +899,7 @@ for (const refused of ["set_view", "insert_node"]) {
     };
     const tool = (operation, args) =>
       f.send({ operation, arguments: args }, { path: "/api/tools" });
-    const args = { starter: "dashboard", nonce: "retry-dashboard" };
+    const args = { starter: "weekly", nonce: "retry-weekly" };
     assert.equal((await tool("create_page", args)).status, 422);
     const list = async () => (await tool("list_pages", {})).json();
     const hidden = await list();
@@ -912,8 +912,8 @@ for (const refused of ["set_view", "insert_node"]) {
       assert.equal((await tool("create_page", args)).status, 422);
       assert.equal((await list()).quota.count, 0);
     }
-    const focus = await tool("create_page", { starter: "focus", nonce: "choose-focus" });
-    assert.equal(focus.status, 200, await focus.text());
+    const meeting = await tool("create_page", { starter: "meeting", nonce: "choose-meeting" });
+    assert.equal(meeting.status, 200, await meeting.text());
     const attempts = calls.length;
     rejectStage = false;
     const full = await tool("create_page", args);

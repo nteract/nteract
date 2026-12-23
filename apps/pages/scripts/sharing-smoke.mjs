@@ -114,7 +114,8 @@ async function leaveUnedited(person) {
   await expect(content(tab)).toContainText("shared garden");
   await expect.poll(receipts).toBeGreaterThan(0);
   assert.deepEqual(await storedPending(tab), [false]);
-  await tab.goto(`${origin}/`);
+  // The full list shows a Page once; Home can show it in two sections.
+  await tab.goto(`${origin}/pages`);
   await expect(tab.locator(".library-view")).toBeVisible({ timeout: 30000 });
   await expect(libraryRows(tab)).toHaveCount(1, { timeout: 30000 });
   await expect(tab.getByText("On this device")).toHaveCount(0);
@@ -271,7 +272,7 @@ try {
     await tab.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
     const next = await owner.context().newPage();
     next.on("pageerror", (error) => report.errors.push(error.message));
-    await next.goto(`${origin}/`);
+    await next.goto(`${origin}/pages`);
     await expect(next.locator(".library-view")).toBeVisible({ timeout: 30000 });
     assert.deepEqual(await storedPending(next), [true]);
     await expect(libraryRows(next)).toHaveCount(1, { timeout: 30000 });

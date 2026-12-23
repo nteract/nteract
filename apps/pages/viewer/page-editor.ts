@@ -11,6 +11,7 @@ export { openPageWithRetry } from "./page-open.ts";
 export { PageSession } from "./session.ts";
 export { openPageReader } from "./page-reader.ts";
 export { renderPage } from "./render-page.ts";
+export { drawStarterPreview } from "./starter-preview.ts";
 export { pageCard } from "../model/page-card.ts";
 export { orderedBlockIds } from "../model/order.ts";
 export { captureCommentDraft, sendCommentDraft } from "./comment-draft.ts";

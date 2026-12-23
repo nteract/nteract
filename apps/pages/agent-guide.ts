@@ -1046,6 +1046,7 @@ is incomplete. Omitted when empty and complete.
 | Param | Behavior |
 | --- | --- |
 | \`query\` | Title substring filter (body search is \`search_pages\`). |
+| \`project_id\` | A Project's Pages, or \`"none"\` for your Pages in no Project (\`"none"\` cannot combine with \`parent_id\`). Listings outside Trash answer \`loose_count\`, the number of your Pages in no Project (absent when listing a Project someone else owns). |
 | \`access\` | \`"owned"\` or \`"shared"\` (\`"shared"\` cannot combine with \`in_trash\` or \`project_id\`). |
 | \`sort\` | \`"activity"\` (default, by \`content_updated_at\` falling back to \`updated_at\`, or \`trashed_at\` with \`in_trash\`), \`"created"\`, or \`"title"\` (Unicode code point order). |
 | \`tags\` / \`include_tags\` | Boolean tag filter (\`AND\`/\`OR\`/\`NOT\`); see ${link(origin, "/llms/tags.txt", "Page tags")}. |
@@ -1102,8 +1103,7 @@ function projectsGuide({ origin }: GuideContext) {
 
 ## Projects
 
-A Project has editable content and a hierarchy of Pages, with its own ID starting with prj_
-(older Projects keep IDs that start with sp_). Page IDs are bare UUIDs. Passing one where the other belongs returns code
+A Project has editable content and a hierarchy of Pages, with its own ID starting with prj_. Page IDs are bare UUIDs. Passing one where the other belongs returns code
 project_id_as_page_id or page_id_as_project_id, naming the right tool and argument.
 
 - manage_project (action: "create"): title, optional description and nonce. Keep the title

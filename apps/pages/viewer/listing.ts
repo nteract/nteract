@@ -79,6 +79,8 @@ export type ListingFetchResult<T = unknown> = {
   cursor?: unknown;
   principal?: unknown;
   quota?: unknown;
+  /** list_pages' `loose_count`: the account's Pages in no Project. */
+  looseCount?: unknown;
   cards?: Record<string, unknown> | null;
 };
 
@@ -86,6 +88,7 @@ export type ListingStoredAnswer<T> = {
   items: readonly T[];
   principal: string | null;
   quota: unknown;
+  looseCount?: number;
   cards?: Record<string, unknown>;
   revision: number | undefined;
   firstItems?: readonly T[];
@@ -129,6 +132,7 @@ export type ListingOptions<T> = {
     items: readonly T[];
     principal: string | null;
     quota: unknown;
+    looseCount?: number;
     cards?: Record<string, unknown>;
     append: boolean;
   }) => void;
@@ -183,6 +187,7 @@ export class Listing<T = Record<string, unknown>> {
     items: readonly T[];
     principal: string | null;
     quota: unknown;
+    looseCount?: number;
     cards?: Record<string, unknown>;
     append: boolean;
   }) => void;
@@ -472,6 +477,7 @@ export class Listing<T = Record<string, unknown>> {
           items: Array.isArray(page?.items) ? (page.items as readonly T[]) : [],
           principal: typeof page?.principal === "string" && page.principal ? page.principal : null,
           quota: page?.quota ?? null,
+          ...(typeof page?.looseCount === "number" ? { looseCount: page.looseCount } : {}),
           ...(cards ? { cards } : {}),
           revision,
           firstItems,
@@ -567,6 +573,8 @@ export const pagesRequest =
       cursor: nextCursor(result),
       principal: result.principal ?? null,
       quota: result.quota ?? null,
+      // Absent from Trash and from a server that predates the count.
+      ...(typeof result.loose_count === "number" ? { looseCount: result.loose_count } : {}),
       ...(cards ? { cards } : {}),
     };
   };
@@ -701,18 +709,6 @@ export const projectTitles = (
   projects: readonly { project_id: string; title?: string | null }[] | null | undefined,
 ): Map<string, string> =>
   new Map((projects ?? []).map((project) => [project.project_id, project.title || "Untitled"]));
-
-/**
- * A /projects row.
- */
-export function projectRow(project: ListingProjectItem) {
-  return {
-    id: project.project_id,
-    title: project.title || "Untitled",
-    description: (project.description ?? "").trim(),
-    href: projectPath(project.project_id),
-  };
-}
 
 /**
  * What a listing screen shows besides its rows.

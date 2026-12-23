@@ -5,7 +5,7 @@
 // empty one) every RPC keeps its single argument, exactly as before.
 
 /** The default workload name the Pages binding declares as `props.caller`. */
-export const BROKER_CALLER = "pages-dev";
+export const BROKER_CALLER = "pages";
 /** The STS environment the Pages binding reaches. */
 export const BROKER_ENVIRONMENT = "production";
 
@@ -17,7 +17,7 @@ const encoder = new TextEncoder();
 export type BrokerMethod = "getBundle" | "mintTokens";
 
 /** The workload name bound into the STS caller proof: `STS_BROKER_CALLER` when
- * configured, else `PAGES_KILO_AUDIENCE`, else `pages-dev`. A malformed value
+ * configured, else `PAGES_KILO_AUDIENCE`, else `pages`. A malformed value
  * throws so the deployment fails closed instead of signing for the wrong caller. */
 export function brokerCaller(env: object): string {
   const explicit: unknown = Reflect.get(env, "STS_BROKER_CALLER");

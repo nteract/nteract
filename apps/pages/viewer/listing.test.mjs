@@ -14,7 +14,6 @@ import {
   listingView,
   pageRow,
   pagesRequest,
-  projectRow,
   projectTitles,
   projectsRequest,
 } from "./listing.ts";
@@ -507,19 +506,6 @@ test("a library row links to its Page with the title's slug, and opens it at tha
     assert.equal(bare.href, `/p/${pageId}`, String(title));
     assert.equal(bare.slug, null, String(title));
   }
-});
-
-test("a /projects row carries its description only when there is one", () => {
-  assert.deepEqual(projectRow({ project_id: projectId, title: "Launch", description: "  " }), {
-    id: projectId,
-    title: "Launch",
-    description: "",
-    href: `/project/${projectId}`,
-  });
-  assert.equal(
-    projectRow({ project_id: projectId, description: "Where it lives." }).description,
-    "Where it lives.",
-  );
 });
 
 test("a change to any param supersedes the request in flight; typing keeps the other params", async () => {

@@ -239,6 +239,9 @@ try {
     onError: (err) => report.errors.push(`owner: ${err.message}`),
   });
   await expect(page.locator("html")).toHaveClass(/dark/);
+  // Sign-in lands on Home (/). The Project filter, the list and its controls
+  // are the full list's, at /pages.
+  await page.goto(`${origin}/pages`);
   await expect(page.locator(".pages-trigger")).toHaveCount(0);
   await expect(page.locator(".index-nav")).toHaveCount(0);
   await expect(page.locator(".index-row-action")).toHaveCount(0);
@@ -304,7 +307,7 @@ try {
   await popover.locator(".project-popover-pick").first().click();
   await expect(popover).toHaveCount(0);
   await expect(page).toHaveURL(
-    `${origin}/?show=owned&project=${encodeURIComponent(tinkerProject.project_id)}`,
+    `${origin}/pages?show=owned&project=${encodeURIComponent(tinkerProject.project_id)}`,
   );
 
   // Active overflow Project promoted to slot 1 of inline chits.
@@ -352,7 +355,7 @@ try {
   await expect(banner).toHaveCount(0);
   await page
     .getByRole("group", { name: "Show" })
-    .getByRole("button", { name: "All", exact: true })
+    .getByRole("button", { name: "All Pages", exact: true })
     .click();
   complete(
     "Popover selection promotes Project to slot 1, keeps New Page constant, and banner Add Page creates inside Project",

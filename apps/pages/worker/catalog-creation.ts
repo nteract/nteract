@@ -1,6 +1,8 @@
 import type { DurableObjectState, DurableObjectStorage } from "@cloudflare/workers-types";
 import { MAX_DEPTH, deriveLocation } from "../model/location.ts";
-import { isStarter, starters } from "../shared/starter-pages.ts";
+import { starterId, starterTitle } from "../shared/starter-pages.ts";
+import { starterContent } from "../shared/starter-content.ts";
+import { partsAssets } from "../shared/starter-parts.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
 import { HttpError, authenticate, errorResponse, json, readJson, requireWrite } from "./auth.ts";
 import type { CountedPrefix, countedStorage } from "./catalog-counts.ts";
@@ -38,7 +40,8 @@ import {
   validForwardId,
 } from "./project-create.ts";
 import { requirePageIdArgument, requireSpaceIdArgument, spaceNotFound } from "./spaces.ts";
-import { populateStarterDashboard, storeDashboardDataset } from "./starter-pages.ts";
+import { storeStarterAssets } from "./starter-assets.ts";
+import { creationParts, populateStarter, starterStaged } from "./starter-pages.ts";
 import { REPLAYED_RECEIPT_HEADER } from "./usage.ts";
 
 export interface CatalogCreationHost {
@@ -102,11 +105,12 @@ export async function completeCreation(
   },
 ) {
   const pageId = intent.pageId;
-  const starter = !registering && isStarter(args.starter) ? args.starter : null;
-  const pending =
-    starter === "dashboard" ? undefined : await host.storage.get<CatalogEntry>(`page/${pageId}`);
-  if (!pending && starter !== "dashboard")
-    throw new Error("A pending creation has no Catalog entry");
+  const starter = registering ? null : starterId(args.starter);
+  const parts = starter ? creationParts(starter, intent) : null;
+  // A staged starter has no Catalog entry until its last edit lands.
+  const staged = !!parts && starterStaged(parts);
+  const pending = staged ? undefined : await host.storage.get<CatalogEntry>(`page/${pageId}`);
+  if (!pending && !staged) throw new Error("A pending creation has no Catalog entry");
   if (resumed && pending?.parent_id) await activeParent(host, pending.parent_id);
   const delegated = typeof pending?.creator === "string";
   // The Page learns its content and owner, never its location.
@@ -117,7 +121,7 @@ export async function completeCreation(
       registering
         ? { ...args, page_id: pageId }
         : {
-            title: starter ? starters[starter].title : args.title,
+            title: starter ? starterTitle(starter, intent.starterOverride === true) : args.title,
             markdown: starter ? intent.templateBody : args.markdown,
             page_id: pageId,
             ...(delegated && { owner }),
@@ -134,22 +138,32 @@ export async function completeCreation(
   if (!response.ok) return response;
   // The receipt reports the location this Catalog recorded.
   const createdReceipt = await response.json();
-  if (starter === "dashboard") {
-    if (!host.env.PAGES_ASSETS) throw new HttpError(503, "Dashboard asset storage is unavailable");
-    const result = await populateStarterDashboard(
-      request,
-      host.env.PAGES.getByName(pageId),
-      typeof intent.dataset === "string"
-        ? intent.dataset
-        : await storeDashboardDataset(host.env.PAGES_ASSETS, pageId),
+  if (starter && parts && staged) {
+    const names = partsAssets(starterContent[starter], parts);
+    const stored = catalogObject(intent.starterAssets) ? intent.starterAssets : {};
+    const missing = names.filter((name) => typeof stored[name] !== "string");
+    if (missing.length && !host.env.PAGES_ASSETS)
+      throw new HttpError(503, "Starter asset storage is unavailable");
+    const assets: Record<string, string> = {
+      ...Object.fromEntries(
+        names.flatMap((name) => (typeof stored[name] === "string" ? [[name, stored[name]]] : [])),
+      ),
+      ...(missing.length &&
+        host.env.PAGES_ASSETS &&
+        (await storeStarterAssets(host.env.PAGES_ASSETS, pageId, missing))),
+    };
+    const result = await populateStarter(request, host.env.PAGES.getByName(pageId), {
+      id: starter,
+      parts,
+      assets,
       pageId,
-      createdReceipt.revision,
-    );
+      revision: createdReceipt.revision,
+    });
     if (result instanceof Response) return result;
     createdReceipt.revision = result;
   }
   // The Catalog serializes creates through publication. An interrupted
-  // Dashboard joins the current root order when it finally succeeds.
+  // staged starter joins the current root order when it finally succeeds.
   const placement = pending ? undefined : await resolveLocation(host, request, {});
   const recorded: CatalogEntry = pending ?? {
     page_id: pageId,

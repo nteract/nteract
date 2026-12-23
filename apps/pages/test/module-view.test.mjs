@@ -5,7 +5,7 @@ import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { definitionAssets } from "@nteract/output-frame/schema";
 import { dataTarget } from "@nteract/output-frame/data";
-import { authoredModule, compileModuleView } from "../shared/module-view.ts";
+import { compileModuleView } from "../shared/module-view.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import {
@@ -77,21 +77,8 @@ test("one flat operation defines a view, and a read returns the fields that wrot
   const stored = readView(doc, "explorer");
   assert.equal(stored.media_type, "application/vnd.nteract.module-view.v1+json");
   assert.deepEqual(stored.spec, full);
-  assert.deepEqual(authoredModule(stored.spec), full);
-  // Older stored specs using `files` still compile and normalize to `data`.
-  const legacySpec = {
-    module: bind("code"),
-    files: { rows: bind("binary") },
-    models: { child: { module: bind("code"), files: { clip: bind("binary", { as: "bytes" }) } } },
-  };
-  assert.equal(compileModuleView(legacySpec).ok, true);
-  assert.deepEqual(authoredModule(legacySpec), {
-    module: bind("code"),
-    data: { rows: bind("binary") },
-    models: { child: { module: bind("code"), data: { clip: bind("binary", { as: "bytes" }) } } },
-  });
   assert.deepEqual(doc.data, {}, "the spec is the one home of a binding");
-  const again = operation({ ...authoredModule(stored.spec), view_revision: "1" });
+  const again = operation({ ...stored.spec, view_revision: "1" });
   assert.deepEqual(validateViewOperation(again).spec, stored.spec);
   assert.deepEqual(
     viewSummary(doc, "explorer").dependencies.map(({ role, location, source }) => [
@@ -181,11 +168,11 @@ test("a view refuses unsafe, ambiguous and unbounded definitions", () => {
     [{ module, state: [] }, /^state must be/],
     [{ module, state: { constructor: 1 } }, /^state must be/],
     [{ module, data: null }, /^data must map/],
-    [{ module, data: { x: bind("binary") }, files: { y: bind("binary") } }, /cannot both be set/],
-    [{ module, files: { "1x": bind("binary") } }, /isn't a data name/],
-    [{ module, files: { x: bind("binary", { as: "text" }) } }, /as "bytes" or "json"/],
-    [{ module, files: { x: bind("binary", { path: ["a"] }) } }, /as "bytes" or "json"/],
-    [{ module, state: { x: 1 }, files: { x: bind("binary") } }, /set the same model key/],
+    [{ module, files: { y: bind("binary") } }, /does not take files/],
+    [{ module, data: { "1x": bind("binary") } }, /isn't a data name/],
+    [{ module, data: { x: bind("binary", { as: "text" }) } }, /as "bytes" or "json"/],
+    [{ module, data: { x: bind("binary", { path: ["a"] }) } }, /as "bytes" or "json"/],
+    [{ module, state: { x: 1 }, data: { x: bind("binary") } }, /set the same model key/],
     [{ module, imports: { react: module } }, /unique bare name/],
     [{ module, models: { root: { module } } }, /not root/],
     [{ module, models: { child: { module, models: {} } } }, /models\.child does not take models/],
@@ -200,7 +187,7 @@ test("a view refuses unsafe, ambiguous and unbounded definitions", () => {
     [
       {
         module,
-        files: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`d${i}`, bind("binary")])),
+        data: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`d${i}`, bind("binary")])),
       },
       /at most 32 data names/,
     ],

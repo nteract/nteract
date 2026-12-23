@@ -1,12 +1,17 @@
 import { onListingReturn } from "./listing-return.ts";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ListingEmptyState } from "./EmptyStateArt.tsx";
 import { ListSkeleton } from "./ListSkeleton.tsx";
 // The Pages library, at / and /pages: every Page the account can open, with
-// tabs for All, Your items and Shared with you, a Project filter, a sort, and
+// tabs for All Pages and Shared with you, a Project filter, a sort, and
 // group sections over the rows it has loaded. It renders from the shell
 // chunk; nothing here imports the editor.
+//
+// At / (`home`), the plain view is Home (LibraryHome.tsx): the same rows
+// drawn as Jump back in, Project covers, Loose Pages and Also changed, with
+// no filter, sort, grouping or display control. A search, the Shared with
+// you tab or a Project filter shows the list there; the full list with every
+// control is the plain view at /pages, which Home links to.
 //
 // One Listing (listing.ts) owns the request and its rows. React keeps local
 // UI state only: the search box's text, the grouping and the display. The
@@ -54,36 +59,31 @@ import { ListSkeleton } from "./ListSkeleton.tsx";
 // is never asked again in this tab for that account, nor is the chunk
 // loaded for it.
 import type { StarterId } from "../shared/starter-pages.ts";
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ViewerProfile } from "./ProfilePicture.tsx";
 import {
-  ArrowDownUp,
-  ArrowUpRight,
-  Boxes,
-  CalendarDays,
-  ChevronRight,
-  FileText,
-  HardDrive,
-  Inbox as InboxIcon,
-  LayoutGrid,
-  List,
-  Plus,
-  Search,
-  Trash2,
-  UserRound,
-  Users,
-  X,
-} from "lucide-react";
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { listChunk } from "./list-chunk.ts";
+import { Inbox as InboxIcon, Plus, Search, Trash2 } from "lucide-react";
 import {
   INBOX_PATH,
   LIBRARY_DEFAULTS,
-  LIBRARY_SORTS,
+  NO_PROJECT,
   clampPagesQuery,
   groupApplies,
   libraryRequest,
   libraryPath,
   normalizeLibraryView,
   normalizePagesQuery,
-  projectPath,
   sameLibraryRequest,
   sameLibraryView,
 } from "../shared/routes.ts";
@@ -96,21 +96,20 @@ import {
   pagesRequest,
   projectTitles,
 } from "./listing.ts";
-import { DEVICE_GROUP, groupAccent, groupRows } from "./library-groups.ts";
+import { groupRows } from "./library-groups.ts";
 import { readFolds, toggleFold, writeFolds } from "./library-folds.ts";
 import { listingCache, thumbnailView } from "./listing-cache.ts";
 import { readDisplayMode, writeDisplayMode } from "./display-mode.ts";
 import { Clock } from "./clock.ts";
 import { FIRST_SCREEN_CARDS } from "../shared/card-stream.ts";
-import { PageCardPreview } from "./PageCardPreview.tsx";
-import { IDLE_CARD, PageCards, cardKeyOf, drawnCard } from "./page-cards.ts";
+import { PageCards } from "./page-cards.ts";
+import { LibraryHome, LibraryHomeSkeleton } from "./LibraryHome.tsx";
+import { homeSections } from "./library-home.ts";
 import { CardShrinkOffers } from "./card-shrink-offers.ts";
 import { CardBackfillOffers } from "./card-backfill-offers.ts";
-import { ChoiceMenu } from "./ChoiceMenu.tsx";
-import { ProjectFilterBar } from "./ProjectFilterBar.tsx";
 import { BODY_SEARCH_MEMORY, BodySearchLoader } from "./body-search-loader.ts";
 import { Store, useStore } from "./store.ts";
-import { ActivityTime, ListingFooter, follow, useConnected } from "./IndexViews.tsx";
+import { ListingFooter, follow, useConnected } from "./IndexViews.tsx";
 
 export type LibraryAccess = import("../shared/routes.ts").LibraryAccess;
 export type LibraryGroup = import("../shared/routes.ts").LibraryGroup;
@@ -150,12 +149,22 @@ export type ListingParams = import("./listing-machine.ts").ListingParams;
 export type LibraryOpenOptions = { slug?: string | null; anchor?: string | null };
 export type LibraryViewChangeOptions = { replace?: boolean };
 export type LibraryListInfo = { id: string | undefined; folded: boolean };
-const StarterCards = lazy(() => import("./StarterCards.tsx"));
+const GetStarted = lazy(() => import("./GetStarted.tsx"));
 export type LibraryProps = {
   tool: ToolCaller;
   principal?: string | null;
   view: LibraryViewInput;
+  /** This library is at /, where the plain view is Home. */
+  home?: boolean;
+  /** Go to / from another library address. */
+  onHome?: () => void;
+  /** Go to the full list at /pages, showing `view` when given. */
+  onShowAll?: (view?: LibraryViewInput) => void;
+  /** Go to /projects. */
+  onShowProjects?: () => void;
   projects?: readonly LibraryProject[] | null;
+  /** list_projects has answered for this account. Home's shape waits on it. */
+  projectsReady?: boolean;
   drafts?: readonly LibraryPageItem[];
   notice?: string;
   creating?: boolean;
@@ -195,22 +204,27 @@ export type LibraryRowsProps = {
   cards: PageCards;
   shrink: CardShrinkOffers;
   backfill: CardBackfillOffers;
+  /** How many of the grid's first cards load their images eagerly. */
+  eager: number;
+  /** Grid cards show each Page's age (the Loose Pages view). */
+  aged?: boolean;
 };
 
 /**
- * The tabs, list_pages' `access`.
+ * The tabs Trash shows beside itself: Home, and list_pages' shared `access`.
+ * The library draws the same two, with All Pages between them wherever the
+ * list shows.
  */
 export const LIBRARY_TABS: readonly { access: LibraryAccess; label: string }[] = Object.freeze([
-  { access: null, label: "All" },
-  { access: "owned", label: "Your items" },
+  { access: null, label: "Home" },
   { access: "shared", label: "Shared with you" },
 ]);
+/** The tab for the list of every Page the account can open. */
+export const ALL_PAGES_TAB = "All Pages";
 
 /** Why the Project filter is unavailable on the shared tab. */
 export const SHARED_PROJECT_REASON =
-  "Projects hold only your own Pages. Switch to All or Your items to filter by Project.";
-/** Why date groups are unavailable under the title sort. */
-export const DATE_GROUP_REASON = "Sort by Last activity to group by date";
+  "Projects hold only your own Pages. Switch to All Pages to filter by Project.";
 /** The Project menu's label for a `project` the account can't list. */
 export const UNKNOWN_PROJECT = "Unknown Project";
 export { PROJECT_NOT_FOUND };
@@ -222,6 +236,8 @@ export const UNKNOWN_PROJECT_MESSAGE = "This Project isn't one you can open.";
  */
 export function emptyMessage(params: LibraryRequest): string {
   if (params.query) return `No Pages match “${params.query}”.`;
+  if (params.projectId === NO_PROJECT)
+    return "No Loose Pages. A Page you make here is in no Project.";
   if (params.projectId) return "No Pages in this Project.";
   if (params.access === "shared") return "Nothing is shared with you yet.";
   if (params.access === "owned") return "You have no Pages yet. Start one with New Page.";
@@ -242,7 +258,12 @@ export function Library({
   tool,
   principal = null,
   view: shown,
+  home = false,
+  onHome,
+  onShowAll,
+  onShowProjects,
   projects,
+  projectsReady = true,
   drafts = [],
   notice = "",
   creating = false,
@@ -267,9 +288,14 @@ export function Library({
   searchBridge = null,
   onQuerySync = null,
 }: LibraryProps) {
+  // The Get started screen names the account on its example's agent caret.
+  const viewerProfile = useContext(ViewerProfile);
   const start = useMemo(() => normalizeLibraryView(shown), []);
   const [text, setText] = useState(start.query);
   const [group, setGroup] = useState(start.group);
+  // list_pages' `loose_count`, from the latest answer that carried one.
+  const [looseTotal, setLooseTotal] = useState<number | null>(null);
+  useEffect(() => setLooseTotal(null), [principal]);
   const clock = useConnected(() => givenClock ?? new Clock());
   const now = useStore(clock.store);
   // The owner's latest callbacks, for the listing's subscription and replies.
@@ -280,6 +306,7 @@ export function Library({
     onQuerySync,
     onRefreshProjects,
     projects,
+    principal,
   });
   latest.current = {
     onViewChange,
@@ -288,12 +315,22 @@ export function Library({
     onQuerySync,
     onRefreshProjects,
     projects,
+    principal,
   };
   // One cache scope per mount: the account this library lists for.
   const scope = useMemo(() => cache?.scope(principal) ?? null, []);
   const [display, setDisplay] = useState(() => readDisplayMode(browser()));
-  const displayNow = useRef(display);
-  displayNow.current = display;
+  // The Loose Pages view (LibraryList.tsx LooseHeader) is one grid in the
+  // sort's order: no grouping, no list and none of the library's tabs. It
+  // follows the view the address asks for, so its chrome and its first
+  // request's cards don't wait for the listing to apply that view.
+  const loose = normalizeLibraryView(shown).projectId === NO_PROJECT;
+  const shownDisplay = loose ? "grid" : display;
+  const displayNow = useRef(shownDisplay);
+  displayNow.current = shownDisplay;
+  // Whether Home shows, for the listing's requests. Set below, once the
+  // chosen view is known.
+  const overviewNow = useRef(false);
   // The grid's card loader, set once it exists, for cards the device kept
   // or list_pages delivered inline.
   const cardsRef: import("react").RefObject<PageCards | null> = useRef(null);
@@ -310,7 +347,7 @@ export function Library({
       });
     };
     const fetchPages = pagesRequest(toolCall, {
-      includeCards: () => displayNow.current === "grid" && !!principal,
+      includeCards: () => (displayNow.current === "grid" || overviewNow.current) && !!principal,
     });
     const created = new Listing({
       fetch: fetchPages,
@@ -334,7 +371,16 @@ export function Library({
       },
       idOf: (page) => String(page.page_id ?? ""),
       cache: scope,
-      onShown: ({ items: shownItems, cards: listedCards, quota, principal: answeredBy }) => {
+      onShown: ({
+        items: shownItems,
+        cards: listedCards,
+        quota,
+        looseCount,
+        principal: answeredBy,
+      }) => {
+        // Another account's count is not this one's, however late it lands.
+        if (looseCount !== undefined && answeredBy === latest.current.principal)
+          setLooseTotal(looseCount);
         if (listedCards) cardsRef.current?.accept(shownItems, listedCards, answeredBy);
         latest.current.onAnswer?.({ quota, principal: answeredBy });
       },
@@ -492,8 +538,8 @@ export function Library({
     }
   };
 
-  // Card previews for grid mode, one loader per mount. List mode never asks,
-  // and neither does a grid that doesn't know its account.
+  // Card previews for grid mode and Home, one loader per mount. List mode
+  // never asks, and neither does a grid that doesn't know its account.
   // Cards the device kept draw at once and are asked for again; each answer
   // is kept for the next visit.
   const cards = useConnected(
@@ -588,10 +634,9 @@ export function Library({
     () => (textHitIds ? rows.filter((row) => row.local || !textHitIds.has(row.id)) : rows),
     [rows, textHitIds],
   );
-  const projectsHeadingId = useId();
   const titlesHeadingId = useId();
   const showTitlesHeading = !!textSection?.results.length;
-  const shownGroup = groupApplies(group, params.sort) ? group : null;
+  const shownGroup = !loose && groupApplies(group, params.sort) ? group : null;
   const sections = useMemo(
     () => groupRows(visibleRows, shownGroup, { now }),
     [visibleRows, shownGroup, now],
@@ -611,6 +656,45 @@ export function Library({
 
   // The controls show what was chosen, which a slow request hasn't listed yet.
   const chosen = normalizeLibraryView({ ...params, query: text, group });
+  // Home shows for the plain view at /: nothing searched, filtered,
+  // re-sorted or regrouped. Its rows are the listing's, most recently active first.
+  const overview =
+    home &&
+    !chosen.query &&
+    !params.query &&
+    chosen.access === null &&
+    chosen.projectId === null &&
+    chosen.sort === LIBRARY_DEFAULTS.sort &&
+    chosen.group === LIBRARY_DEFAULTS.group;
+  overviewNow.current = overview;
+  // The list's parts, once its chunk has loaded. Home needs none of them.
+  const listState = useSyncExternalStore(listChunk.subscribe, listChunk.snapshot);
+  const list = listState.name === "ready" ? listState.module : null;
+  useEffect(() => {
+    if (!overview && listChunk.snapshot().name === "idle") listChunk.request();
+  }, [overview]);
+  // A library that opens on a list waits for the list's chunk behind one
+  // skeleton, so the tabs never paint and then move when the filter bar and
+  // the controls arrive around them. Once anything has shown, the tabs stay:
+  // a switch from Home changes the screen under them anyway.
+  const [painted, setPainted] = useState(false);
+  const waitingForList = !overview && !list && listState.name !== "failed" && !painted;
+  useEffect(() => {
+    if (!waitingForList) setPainted(true);
+  }, [waitingForList]);
+  // Whether the rows are every row: the last settled answer had no cursor.
+  // A recheck over rows that still show keeps what that answer said.
+  const settledComplete = useRef(false);
+  if (snapshot.state.name === "ready") settledComplete.current = snapshot.state.cursor === null;
+  else if (view.loading || view.failed) settledComplete.current = false;
+  const complete = settledComplete.current;
+  const homeView = useMemo(
+    () =>
+      overview
+        ? homeSections(rows, projects, { complete, looseTotal, projectsKnown: projectsReady })
+        : null,
+    [overview, rows, projects, complete, looseTotal, projectsReady],
+  );
   // A `project` list_pages refused as one the account can't list. The
   // account's Projects can't decide it: they are list_projects' first page,
   // and a Project created a moment ago may not be in them yet.
@@ -642,7 +726,6 @@ export function Library({
       .filter((project) => (project.title || "Untitled").toLowerCase().includes(needle))
       .slice(0, 5);
   }, [projects, normalizedQuery, chosen.projectId, chosen.access]);
-  const Rows = display === "grid" ? PageGrid : PageList;
   const empty = view.empty && rows.length === 0 && !unknownProject && !textSection?.results.length;
   const completedSearch =
     bodyState?.name === "unavailable" ||
@@ -656,7 +739,7 @@ export function Library({
     ? completedSearch && params.query === normalizedQuery && !matchingProjects.length
       ? "search"
       : null
-    : params.projectId
+    : params.projectId && params.projectId !== NO_PROJECT
       ? "project"
       : params.access === "shared"
         ? "shared"
@@ -670,201 +753,203 @@ export function Library({
       {emptyMessage(params)}
     </ListingEmptyState>
   );
+  // Home draws once there is something to draw: a row, or a Project once the
+  // first rows have answered. An account with neither gets the empty state.
+  // While Home's own first page loads over rows another view left (a search
+  // cleared, Back from Shared with you), those rows are not Home's: the
+  // skeleton shows until the answer replaces them. Rows this browser kept for
+  // Home itself arrive under revalidating, and do show.
+  const homeRowsStale = overview && view.searching;
+  const showHome =
+    overview &&
+    !homeRowsStale &&
+    (rows.length > 0 || (!view.loading && !view.failed && !!projects?.length));
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
-  const activeProjectTitle = activeProject ? activeProject.title || "Untitled" : null;
   // The host allows only the Project owner and editors to add Pages to a Project.
   const canCreateInActiveProject =
     !!activeProject &&
     !!onCreateInProject &&
     (activeProject.role === "owner" || activeProject.role === "editor");
-  return (
-    <main className="page-library index-view library-view">
-      <h1 className="sr-only">Pages</h1>
-      <div className="library-workspace-bar">
-        <ProjectFilterBar
-          projects={
-            unknownProject ? projects?.filter((p) => p.project_id !== chosen.projectId) : projects
-          }
-          selectedProjectId={chosen.projectId}
-          unknownProject={unknownProject}
-          unavailable={chosen.access === "shared" ? SHARED_PROJECT_REASON : null}
-          onSelect={(projectId: string | null) => choose({ projectId })}
-          onOpenProject={onOpenProject}
-          onCreateProject={onCreateProject}
+  if (waitingForList)
+    return (
+      <main className="page-library index-view library-view">
+        <h1 className="sr-only">Pages</h1>
+        <ListSkeleton
+          variant={shownDisplay === "grid" ? "grid" : "list"}
+          className="index-status library-state"
         />
-        {!searchBridge && (
-          <form
-            className="index-search library-search-form"
-            role="search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              // A search reports itself once it lists, like typing.
-              const next = { ...listing.params(), query: text };
-              listing.load(next);
-              bodySearch.show(next);
-            }}
-          >
-            <label className="picker-search library-search">
-              <Search size={18} aria-hidden="true" />
-              <input
-                ref={search}
-                aria-label="Search Pages"
-                aria-keyshortcuts="/"
-                placeholder="Search Pages"
-                type="search"
-                enterKeyHint="search"
-                value={text}
-                onChange={(event) => {
-                  // Clamped here rather than by maxLength, which counts code
-                  // units and can keep half of an emoji.
-                  const value = clampPagesQuery(event.target.value);
-                  setText(value);
-                  listing.search(value);
-                }}
-              />
-              {!text && (
-                <kbd className="library-search-key" aria-hidden="true">
-                  /
-                </kbd>
-              )}
-            </label>
-          </form>
-        )}
-        <div className="library-actions">
-          <Button
-            type="button"
-            className="library-create-button"
-            onClick={() => onCreate?.()}
-            disabled={creating}
-          >
-            <Plus size={18} aria-hidden="true" />
-            <span className="library-create-label">New Page</span>
-          </Button>
-        </div>
-      </div>
-      {activeProject && (
-        <div
-          className="library-project-banner"
-          data-accent={groupAccent({ key: `project:${activeProject.project_id}` }).accent}
-        >
-          <div className="library-project-banner-info">
-            <div className="library-project-banner-head">
-              <span className="project-chit-dot" aria-hidden="true" />
-              <strong className="library-project-banner-title">{activeProjectTitle}</strong>
-            </div>
-            {activeProject.description && (
-              <span className="library-project-banner-desc">{activeProject.description}</span>
-            )}
-          </div>
-          <div className="library-project-banner-actions">
-            {canCreateInActiveProject && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="library-project-add bg-card whitespace-nowrap max-sm:h-10"
-                disabled={creating}
-                onClick={() => onCreateInProject?.(activeProject.project_id)}
-              >
-                <Plus size={15} aria-hidden="true" /> Add Page
-              </Button>
-            )}
-            {onOpenProject && (
-              <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className="library-project-open bg-card whitespace-nowrap no-underline max-sm:h-10"
-              >
-                <a
-                  href={projectPath(activeProject.project_id)}
-                  onClick={follow(() => onOpenProject(activeProject.project_id))}
-                >
-                  Open Project <ArrowUpRight size={15} aria-hidden="true" />
-                </a>
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="library-project-clear h-8 w-8 text-muted-foreground hover:text-foreground max-sm:h-10 max-sm:w-10"
-              aria-label="Clear Project filter"
-              title="Clear Project filter"
-              onClick={() => choose({ projectId: null })}
-            >
-              <X size={15} aria-hidden="true" />
-            </Button>
-          </div>
-        </div>
+      </main>
+    );
+  return (
+    <main className={`page-library index-view library-view${overview ? " library-home" : ""}`}>
+      {!loose && <h1 className="sr-only">{overview ? "Home" : "Pages"}</h1>}
+      {loose && list && (
+        <list.LooseHeader
+          count={looseTotal}
+          creating={creating}
+          onCreate={() => onCreate?.()}
+          onHome={onHome}
+        />
       )}
-      <div className="library-controls">
-        <div className="library-tabs">
-          <div className="library-tabs-primary" role="group" aria-label="Show">
-            {LIBRARY_TABS.map(({ access, label }) => (
-              <button
-                key={label}
-                type="button"
-                className="library-tab"
-                aria-pressed={chosen.access === access}
-                onClick={() =>
-                  choose(access === "owned" ? { access } : { access, projectId: null })
+      {!overview && !loose && (
+        <>
+          <div className="library-workspace-bar">
+            {list ? (
+              <list.ProjectFilterBar
+                projects={
+                  unknownProject
+                    ? projects?.filter((p) => p.project_id !== chosen.projectId)
+                    : projects
                 }
+                selectedProjectId={chosen.projectId === NO_PROJECT ? null : chosen.projectId}
+                unknownProject={unknownProject}
+                unavailable={chosen.access === "shared" ? SHARED_PROJECT_REASON : null}
+                onSelect={(projectId: string | null) => choose({ projectId })}
+                onOpenProject={onOpenProject}
+                onCreateProject={onCreateProject}
+              />
+            ) : (
+              <div className="project-filter-bar" />
+            )}
+            {!searchBridge && (
+              <form
+                className="index-search library-search-form"
+                role="search"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  // A search reports itself once it lists, like typing.
+                  const next = { ...listing.params(), query: text };
+                  listing.load(next);
+                  bodySearch.show(next);
+                }}
               >
-                {label}
-              </button>
-            ))}
+                <label className="picker-search library-search">
+                  <Search size={18} aria-hidden="true" />
+                  <input
+                    ref={search}
+                    aria-label="Search Pages"
+                    aria-keyshortcuts="/"
+                    placeholder="Search Pages"
+                    type="search"
+                    enterKeyHint="search"
+                    value={text}
+                    onChange={(event) => {
+                      // Clamped here rather than by maxLength, which counts code
+                      // units and can keep half of an emoji.
+                      const value = clampPagesQuery(event.target.value);
+                      setText(value);
+                      listing.search(value);
+                    }}
+                  />
+                  {!text && (
+                    <kbd className="library-search-key" aria-hidden="true">
+                      /
+                    </kbd>
+                  )}
+                </label>
+              </form>
+            )}
+            <div className="library-actions">
+              <Button
+                type="button"
+                className="library-create-button"
+                onClick={() => onCreate?.()}
+                disabled={creating}
+              >
+                <Plus size={18} aria-hidden="true" />
+                <span className="library-create-label">New Page</span>
+              </Button>
+            </div>
           </div>
-          {onTrash && (
+          {activeProject && list && (
             <>
-              <span className="library-tabs-sep" aria-hidden="true" />
-              <button type="button" className="library-tab library-tab-trash" onClick={onTrash}>
-                <Trash2 size={15} aria-hidden="true" /> Trash
-              </button>
+              <list.ProjectBanner
+                project={activeProject}
+                creating={creating}
+                onAddPage={canCreateInActiveProject ? onCreateInProject : undefined}
+                onOpenProject={onOpenProject}
+                onClear={() => choose({ projectId: null })}
+              />
             </>
           )}
-        </div>
-        <div className="library-options">
-          <div className="library-group-switch" role="group" aria-label="Group by">
-            <button
-              type="button"
-              className="library-group-switch-button"
-              aria-pressed={chosen.group === "date"}
-              aria-disabled={!dateGroupAvailable || undefined}
-              title={
-                dateGroupAvailable
-                  ? chosen.group === "date"
-                    ? "Turn off date grouping"
-                    : "Group by date"
-                  : DATE_GROUP_REASON
-              }
-              onClick={() => {
-                if (!dateGroupAvailable) return;
-                choose({ group: chosen.group === "date" ? null : "date" });
-              }}
-            >
-              By date
-            </button>
-            <button
-              type="button"
-              className="library-group-switch-button"
-              aria-pressed={chosen.group === "project"}
-              title={chosen.group === "project" ? "Turn off Project grouping" : "Group by Project"}
-              onClick={() => choose({ group: chosen.group === "project" ? null : "project" })}
-            >
-              By Project
-            </button>
+        </>
+      )}
+      <div className={`library-controls${loose ? " library-controls-plain" : ""}`}>
+        {!loose && (
+          <div className="library-tabs">
+            <div className="library-tabs-primary" role="group" aria-label="Show">
+              {onHome && (
+                <button
+                  type="button"
+                  className="library-tab"
+                  aria-pressed={overview}
+                  onClick={() => {
+                    if (!overview) onHome();
+                  }}
+                >
+                  Home
+                </button>
+              )}
+              {!overview && (
+                <button
+                  type="button"
+                  className="library-tab"
+                  aria-pressed={chosen.access !== "shared"}
+                  onClick={() => {
+                    // At /, the plain view is Home, so everything is at /pages.
+                    // A search goes along.
+                    if (home && onShowAll)
+                      onShowAll(chosen.query ? { query: chosen.query } : undefined);
+                    else choose({ access: null, projectId: null });
+                  }}
+                >
+                  {ALL_PAGES_TAB}
+                </button>
+              )}
+              <button
+                type="button"
+                className="library-tab"
+                aria-pressed={chosen.access === "shared"}
+                onClick={() => choose({ access: "shared", projectId: null })}
+              >
+                Shared with you
+              </button>
+            </div>
+            {onTrash && (
+              <>
+                <span className="library-tabs-sep" aria-hidden="true" />
+                <button type="button" className="library-tab library-tab-trash" onClick={onTrash}>
+                  <Trash2 size={15} aria-hidden="true" /> Trash
+                </button>
+              </>
+            )}
           </div>
-          <ChoiceMenu
-            label="Sort"
-            icon={ArrowDownUp}
-            choices={LIBRARY_SORTS}
-            value={chosen.sort}
-            onChoose={(sort) => choose({ sort })}
-          />
-          <DisplayToggle mode={display} onChange={chooseDisplay} />
-        </div>
+        )}
+        {overview ? (
+          <div className="library-home-actions">
+            <Button
+              type="button"
+              className="library-create-button"
+              onClick={() => onCreate?.()}
+              disabled={creating}
+            >
+              <Plus size={18} aria-hidden="true" />
+              <span className="library-create-label">New Page</span>
+            </Button>
+          </div>
+        ) : (
+          list && (
+            <list.LibraryOptions
+              chosen={chosen}
+              dateGroupAvailable={dateGroupAvailable}
+              onChoose={choose}
+              display={display}
+              onDisplay={chooseDisplay}
+              sortOnly={loose}
+            />
+          )
+        )}
         <span className="library-progress" data-active={pending} aria-hidden="true" />
       </div>
       {notice && (
@@ -890,51 +975,14 @@ export function Library({
             </button>
           </p>
         )}
-        {matchingProjects.length > 0 && (
-          <section className="library-matching-projects" aria-labelledby={projectsHeadingId}>
-            <h2 className="library-text-heading" id={projectsHeadingId}>
-              Projects
-            </h2>
-            <ul className="library-matching-projects-list" aria-labelledby={projectsHeadingId}>
-              {matchingProjects.map((project) => {
-                const title = project.title || "Untitled";
-                const accent = groupAccent({ key: `project:${project.project_id}` }).accent;
-                return (
-                  <li
-                    key={project.project_id}
-                    className="library-matching-project"
-                    data-accent={accent}
-                  >
-                    <Boxes className="library-matching-project-icon" size={18} aria-hidden="true" />
-                    <div className="library-matching-project-main">
-                      {onOpenProject ? (
-                        <a
-                          className="library-matching-project-link"
-                          href={projectPath(project.project_id)}
-                          onClick={follow(() => onOpenProject(project.project_id))}
-                        >
-                          {title}
-                        </a>
-                      ) : (
-                        <span className="library-matching-project-link">{title}</span>
-                      )}
-                      {project.description && (
-                        <span className="library-matching-project-desc">{project.description}</span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className="subtle-button library-matching-project-filter"
-                      aria-label={`Filter Pages in ${title}`}
-                      onClick={() => choose({ projectId: project.project_id })}
-                    >
-                      Filter Pages
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
+        {matchingProjects.length > 0 && list && (
+          <>
+            <list.MatchingProjects
+              projects={matchingProjects}
+              onOpenProject={onOpenProject}
+              onFilter={(projectId) => choose({ projectId })}
+            />
+          </>
         )}
         {/* Matches in Page text, above the title matches. */}
         {textSection && textModule && (
@@ -948,12 +996,15 @@ export function Library({
         {/* Only over an empty body: above rows (pending copies on this
             device) it would push them down when the first page lands. The
             bar along the control row still runs. */}
-        {view.loading && rows.length === 0 && (
-          <ListSkeleton
-            variant={display === "grid" ? "grid" : "list"}
-            className="index-status library-state"
-          />
-        )}
+        {((view.loading && rows.length === 0) || homeRowsStale) &&
+          (overview ? (
+            <LibraryHomeSkeleton className="library-state" />
+          ) : (
+            <ListSkeleton
+              variant={shownDisplay === "grid" ? "grid" : "list"}
+              className="index-status library-state"
+            />
+          ))}
         {view.failed && !unknownProject && (
           <p className="index-status library-state">
             <button
@@ -980,35 +1031,76 @@ export function Library({
         !view.canLoadMore &&
         !drafts?.length ? (
           <Suspense fallback={null}>
-            <StarterCards fallback={emptyState} onChoose={onStarter} disabled={creating} />
+            <GetStarted
+              fallback={emptyState}
+              onCopy={onStarter}
+              onBlank={onCreate}
+              disabled={creating}
+              account={viewerProfile}
+            />
           </Suspense>
         ) : (
-          emptyState
+          !showHome && emptyState
         )}
-        {visibleRows.length > 0 && (
+        {showHome && homeView && (
+          <LibraryHome
+            sections={homeView}
+            now={now}
+            busy={view.searching || view.refreshing}
+            cards={cards}
+            shrink={shrink}
+            backfill={backfill}
+            onOpen={onOpen}
+            onOpenProject={onOpenProject}
+            onWarm={onWarm}
+            onCreateProject={onCreateProject}
+            onShowProjects={onShowProjects}
+            onShowAll={onShowAll}
+          />
+        )}
+        {!overview && listState.name === "failed" && (
+          <p className="index-status library-state" role="alert">
+            This list didn’t load.{" "}
+            <Button type="button" variant="outline" size="sm" onClick={listChunk.request}>
+              Try again
+            </Button>
+          </p>
+        )}
+        {!overview && visibleRows.length > 0 && (
           <section aria-labelledby={showTitlesHeading ? titlesHeadingId : undefined}>
             {showTitlesHeading && (
               <h2 id={titlesHeadingId} className="library-text-heading library-titles-heading">
                 In titles
               </h2>
             )}
-            <Rows
-              sections={sections}
-              grouping={shownGroup}
-              folded={folded}
-              onToggle={toggleGroup}
-              busy={view.searching || view.refreshing}
-              now={now}
-              onOpen={onOpen}
-              onOpenProject={onOpenProject}
-              onWarm={onWarm}
-              cards={cards}
-              shrink={shrink}
-              backfill={backfill}
-            />
+            {list ? (
+              <list.LibraryRows
+                display={shownDisplay}
+                aged={loose}
+                sections={sections}
+                grouping={shownGroup}
+                folded={folded}
+                onToggle={toggleGroup}
+                busy={view.searching || view.refreshing}
+                now={now}
+                onOpen={onOpen}
+                onOpenProject={onOpenProject}
+                onWarm={onWarm}
+                cards={cards}
+                shrink={shrink}
+                backfill={backfill}
+                eager={FIRST_SCREEN_CARDS}
+              />
+            ) : listState.name === "failed" ? null : (
+              <ListSkeleton
+                variant={shownDisplay === "grid" ? "grid" : "list"}
+                className="index-status library-state"
+              />
+            )}
           </section>
         )}
-        {!view.failed && (
+        {/* Without the list's chunk there are no rows for more to join. */}
+        {!overview && !view.failed && list && (
           <ListingFooter view={view} listing={listing} label="Pages" onRetry={onRetry} />
         )}
       </div>
@@ -1056,463 +1148,5 @@ export function InboxLink({
         </span>
       )}
     </a>
-  );
-}
-
-/**
- * Grid or list, remembered for this browser.
- */
-function DisplayToggle({
-  mode,
-  onChange,
-}: {
-  mode: DisplayMode;
-  onChange: (mode: DisplayMode) => void;
-}) {
-  return (
-    <div className="index-display" role="group" aria-label="Display">
-      {DISPLAY_CHOICES.map(({ value, label, Icon }) => (
-        <button
-          key={value}
-          type="button"
-          className="icon-button index-display-button"
-          aria-label={label}
-          aria-pressed={mode === value}
-          onClick={() => onChange(value)}
-        >
-          <Icon aria-hidden="true" />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-const DISPLAY_CHOICES: readonly {
-  value: DisplayMode;
-  label: string;
-  Icon: import("lucide-react").LucideIcon;
-}[] = Object.freeze([
-  { value: "grid", label: "Grid view", Icon: LayoutGrid },
-  { value: "list", label: "List view", Icon: List },
-]);
-
-/**
- * The icon beside a group's label, by its accent (groupAccent).
- */
-const GROUP_ICONS: Readonly<Record<string, import("lucide-react").LucideIcon>> = Object.freeze({
-  shared: Users,
-  device: HardDrive,
-  items: UserRound,
-  date: CalendarDays,
-});
-
-/**
- * A group's heading: a disclosure button that folds the group's rows, with
- * its label and how many of its rows have loaded, which stay when folded. A
- * Project group links to its Project beside the button. The accent (a bar,
- * a tint and the label's color) helps the eye; the label names the group.
- */
-function GroupHeading({
-  labelId,
-  listId,
-  section,
-  folded,
-  onToggle,
-  onOpenProject,
-}: {
-  labelId: string;
-  listId: string;
-  section: LibrarySection;
-  folded: boolean;
-  onToggle: (key: string) => void;
-  onOpenProject: (projectId: string) => void;
-}) {
-  const count = section.rows.length;
-  const { accent, recency } = groupAccent(section);
-  const Icon = GROUP_ICONS[accent] ?? Boxes;
-  return (
-    <h2 className="library-group-heading" data-accent={accent} data-recency={recency ?? undefined}>
-      <button
-        type="button"
-        className="library-group-toggle"
-        aria-expanded={!folded}
-        aria-controls={listId}
-        onClick={() => onToggle(section.key)}
-      >
-        <ChevronRight className="library-group-chevron" size={16} aria-hidden="true" />
-        <Icon className="library-group-icon" size={14} aria-hidden="true" />
-        <span className="library-group-label" id={labelId}>
-          {section.label}
-        </span>
-        <span className="library-group-count">
-          <span aria-hidden="true">{count}</span>
-          <span className="sr-only">
-            {count} {count === 1 ? "Page" : "Pages"}
-          </span>
-        </span>
-      </button>
-      {section.href && section.projectId && (
-        <a
-          className="icon-button library-group-open"
-          href={section.href}
-          aria-label={`Open Project ${section.label}`}
-          title="Open Project"
-          onClick={follow(() => {
-            if (section.projectId) onOpenProject(section.projectId);
-          })}
-        >
-          <ArrowUpRight size={16} aria-hidden="true" />
-        </a>
-      )}
-    </h2>
-  );
-}
-
-/**
- * One section per group, or one unlabeled list. Each list is named for its
- * group, or "Pages". `children(section, name, list)` draws a section's list;
- * `list` holds its `id` and whether it is `folded`, when it draws nothing
- * but the empty, hidden list its heading controls.
- */
-function Sections({
-  sections,
-  folded,
-  onToggle,
-  onOpenProject,
-  children,
-}: {
-  sections: readonly LibrarySection[];
-  folded: readonly string[];
-  onToggle: (key: string) => void;
-  onOpenProject: (projectId: string) => void;
-  children: (
-    section: LibrarySection,
-    name: string,
-    list: LibraryListInfo,
-  ) => import("react").ReactNode;
-}) {
-  const prefix = useId();
-  return sections.map((section, index) => {
-    if (section.label === null)
-      return (
-        <div key={section.key}>{children(section, "Pages", { id: undefined, folded: false })}</div>
-      );
-    const shut = folded.includes(section.key);
-    const list = { id: `${prefix}-list-${index}`, folded: shut };
-    return (
-      <section
-        key={section.key}
-        className="library-group"
-        data-folded={shut}
-        aria-labelledby={`${prefix}-label-${index}`}
-      >
-        <GroupHeading
-          labelId={`${prefix}-label-${index}`}
-          listId={list.id}
-          section={section}
-          folded={shut}
-          onToggle={onToggle}
-          onOpenProject={onOpenProject}
-        />
-        {children(section, section.label, list)}
-      </section>
-    );
-  });
-}
-
-/**
- * Where a row comes from, in the Source column. A row only this browser
- * holds says "On this device", unless its group heading already does.
- */
-function Source({
-  row,
-  grouping,
-  onOpenProject,
-}: {
-  row: LibraryRow;
-  grouping: LibraryGroup;
-  onOpenProject: (projectId: string) => void;
-}) {
-  if (row.local && grouping)
-    return (
-      <span className="index-row-none" aria-hidden="true">
-        —
-      </span>
-    );
-  if (row.local)
-    return (
-      <Badge variant="secondary" className="index-row-local font-normal whitespace-nowrap">
-        {DEVICE_GROUP.label}
-      </Badge>
-    );
-  const project = row.project;
-  if (project)
-    return (
-      <a
-        className="index-row-project"
-        href={project.href}
-        aria-label={`Project ${project.title}`}
-        onClick={follow(() => onOpenProject(project.id))}
-      >
-        <Boxes size={13} aria-hidden="true" />
-        <span>{project.title}</span>
-      </a>
-    );
-  if (row.shared) return <span className="index-row-shared">Shared</span>;
-  return (
-    <span className="index-row-none" aria-hidden="true">
-      —
-    </span>
-  );
-}
-
-/**
- * List mode: Name, Source and Last activity columns. The column labels are
- * visual only; each cell names itself to assistive tech. The Name link covers
- * the row; the Project label sits above it as its own target. Grouped by
- * Project, the group heading names each row's source, so the Source column
- * goes.
- */
-function PageList({
-  sections,
-  grouping,
-  folded,
-  onToggle,
-  busy,
-  now,
-  onOpen,
-  onOpenProject,
-  onWarm,
-}: LibraryRowsProps) {
-  const source = grouping !== "project";
-  return (
-    <div
-      className={`index-table library-results${source ? "" : " index-table-no-source"}`}
-      aria-busy={busy}
-    >
-      <div className="index-columns" aria-hidden="true">
-        <span className="index-column-name">Name</span>
-        {source && <span className="index-column-source">Source</span>}
-        <span className="index-column-updated">Last activity</span>
-      </div>
-      <Sections
-        sections={sections}
-        folded={folded}
-        onToggle={onToggle}
-        onOpenProject={onOpenProject}
-      >
-        {(section, name, list) => (
-          <ul
-            className="index-list index-page-list"
-            aria-label={name}
-            id={list.id}
-            hidden={list.folded}
-          >
-            {(list.folded ? EMPTY : section.rows).map((row) =>
-              row.held ? (
-                <HeldRow key={row.id} source={source} />
-              ) : (
-                <li className="index-row index-page-row" key={row.id}>
-                  <div className="index-cell-name">
-                    <FileText className="index-row-icon" size={19} aria-hidden="true" />
-                    <a
-                      className="index-row-link"
-                      href={row.href}
-                      data-warm-page={row.shared || row.local ? undefined : row.id}
-                      onPointerDown={onWarm}
-                      onClick={follow(() => onOpen(row.id, { slug: row.slug }))}
-                    >
-                      {row.title}
-                    </a>
-                  </div>
-                  {source && (
-                    <div className="index-cell-source">
-                      <Source row={row} grouping={grouping} onOpenProject={onOpenProject} />
-                    </div>
-                  )}
-                  <div className="index-cell-updated">
-                    <ActivityTime value={row.activityAt} now={now} />
-                  </div>
-                </li>
-              ),
-            )}
-          </ul>
-        )}
-      </Sections>
-    </div>
-  );
-}
-
-/**
- * A shared row's place from the device cache (pageRow `held`): the shape
- * of a row with nothing in it, hidden from assistive tech, until the server
- * lists the row again or drops it. It names nothing and opens nothing.
- */
-function HeldRow({ source }: { source: boolean }) {
-  return (
-    <li className="index-row index-page-row index-row-held" aria-hidden="true">
-      <div className="index-cell-name">
-        <FileText className="index-row-icon" size={19} aria-hidden="true" />
-        <span className="index-row-link">{" "}</span>
-      </div>
-      {source && <div className="index-cell-source" />}
-      <div className="index-cell-updated" />
-    </li>
-  );
-}
-
-/** Grid mode: each card is one link to its Page, so it carries no Project
- * label (a link inside a link). */
-// The grid cards whose images load eagerly at high priority. The grid is at
-// most 1200px wide with 200px columns and 1rem gaps (style.css, .index-grid),
-// so its widest layout has 5 columns: this is its first row. The largest
-// paint is the first card image to finish, and
-// scripts/library-lcp-benchmark.mjs on Fast 4G over HTTP/2 measured the same
-// LCP with 5, 10 or 20 eager images (2.40, 2.38 and 2.39 s, 24 captured cards
-// at 1440x900). With nothing to gain from more, the first row keeps the
-// fewest images ahead of everything else on the link. Measure before raising.
-function PageGrid({
-  sections,
-  folded,
-  onToggle,
-  busy,
-  onOpen,
-  onOpenProject,
-  onWarm,
-  cards,
-  shrink,
-  backfill,
-}: LibraryRowsProps) {
-  const ordered = useMemo(
-    () => sections.flatMap((section) => (folded.includes(section.key) ? [] : section.rows)),
-    [sections, folded],
-  );
-  // Restored shared rows wait for list_pages. Neither observers nor
-  // top-ups should race that answer with another access check.
-  useEffect(
-    () => cards.arrange(busy ? ordered.filter((row) => !row.shared) : ordered),
-    [cards, ordered, busy],
-  );
-  // A held slot has no image, so it takes no place among eager cards.
-  const first = useMemo(
-    () =>
-      new Set(
-        ordered
-          .filter((row) => !row.held)
-          .slice(0, FIRST_SCREEN_CARDS)
-          .map((row) => row.id),
-      ),
-    [ordered],
-  );
-  return (
-    <div className="library-results" aria-busy={busy}>
-      <Sections
-        sections={sections}
-        folded={folded}
-        onToggle={onToggle}
-        onOpenProject={onOpenProject}
-      >
-        {(section, name, list) => (
-          <ul className="index-grid" aria-label={name} id={list.id} hidden={list.folded}>
-            {(list.folded ? EMPTY : section.rows).map((row) => (
-              <GridCard
-                key={row.id}
-                row={row}
-                cards={cards}
-                shrink={shrink}
-                backfill={backfill}
-                onOpen={onOpen}
-                onWarm={onWarm}
-                priority={first.has(row.id)}
-                defer={busy && row.shared}
-              />
-            ))}
-          </ul>
-        )}
-      </Sections>
-    </div>
-  );
-}
-
-/**
- * One grid card. A row the server listed asks for its card once it nears
- * the viewport; a row only this browser holds has none to ask for. A listed
- * row of the account's own Page offers its loaded card images to the shrink
- * pass, and a rich card with no picture to the backfill pass; the Page host
- * still decides whether either may upload.
- */
-function GridCard({
-  row,
-  cards,
-  shrink,
-  backfill,
-  onOpen,
-  onWarm,
-  priority,
-  defer,
-}: {
-  row: LibraryRow;
-  cards: PageCards;
-  shrink?: CardShrinkOffers | null;
-  backfill?: CardBackfillOffers | null;
-  onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
-  onWarm?: () => void;
-  priority: boolean;
-  defer: boolean;
-}) {
-  const element: import("react").RefObject<HTMLLIElement | null> = useRef(null);
-  const cardRow = row;
-  const key = cardKeyOf(cardRow);
-  const listed = !defer && !row.local && !row.held;
-  const owned = listed && !row.shared;
-  const onImageLoaded = useMemo(
-    () =>
-      owned && shrink
-        ? (image: CardImageRef, width: number, height: number) =>
-            shrink.offer(row.id, image, width, height)
-        : undefined,
-    [owned, shrink, row.id],
-  );
-  useEffect(
-    () => (listed ? cards.observe(element.current, cardRow) : undefined),
-    // `row` is read when the key changes; its other fields don't change the ask.
-    [cards, key, listed],
-  );
-  const state = useStore(cards.store, (current) => current.get(key) ?? IDLE_CARD);
-  const card = drawnCard(state) as PageCardData | null;
-  useEffect(() => {
-    if (owned && backfill) backfill.offer(row.id, card);
-  }, [owned, backfill, row.id, card]);
-  // A held shared slot: the card's shape, no title, link or preview.
-  if (row.held)
-    return (
-      <li className="index-card index-card-held" ref={element} aria-hidden="true">
-        <div className="index-card-link">
-          <span className="index-card-header">
-            <FileText className="index-card-icon" size={16} aria-hidden="true" />
-            <span className="index-card-title">{" "}</span>
-          </span>
-          <PageCardPreview card={null} />
-        </div>
-      </li>
-    );
-  return (
-    <li className="index-card" ref={element}>
-      <a
-        className="index-card-link"
-        href={row.href}
-        data-warm-page={row.shared || row.local ? undefined : row.id}
-        onPointerDown={onWarm}
-        onClick={follow(() => onOpen(row.id, { slug: row.slug }))}
-      >
-        <span className="index-card-header">
-          <FileText className="index-card-icon" size={16} aria-hidden="true" />
-          <span className="index-card-title" title={row.title}>
-            {row.title}
-          </span>
-        </span>
-        <PageCardPreview card={card} priority={priority} onImageLoaded={onImageLoaded} />
-      </a>
-    </li>
   );
 }

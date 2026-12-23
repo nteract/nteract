@@ -166,7 +166,7 @@ test("view demand is shared by placements, follows updates and releases on remov
     revision: "2",
     spec: {
       module: { source_id: "renderer" },
-      files: { rows: { source_id: "usage" } },
+      data: { rows: { source_id: "usage" } },
     },
   };
   state$.next({ status: "ready", view: widget });
@@ -187,7 +187,7 @@ test("view demand is shared by placements, follows updates and releases on remov
       revision: "3",
       spec: {
         ...widget.spec,
-        files: { rows: { source_id: "usage", revision: "1" } },
+        data: { rows: { source_id: "usage", revision: "1" } },
       },
     },
   });
@@ -256,11 +256,11 @@ test("retains placement identity, named inputs and pins; incomplete views aren't
           spec: {
             module: { source_id: "renderer" },
             stylesheet: { source_id: "styles" },
-            files: { rows: { source_id: "usage" } },
+            data: { rows: { source_id: "usage" } },
             models: {
               child: {
                 module: { source_id: "renderer", revision: "1" },
-                files: { rows: { source_id: "usage", revision: "1" } },
+                data: { rows: { source_id: "usage", revision: "1" } },
               },
             },
           },

@@ -84,7 +84,7 @@ const signIn = (email, viewport = { width: 1280, height: 900 }, options = {}) =>
   });
 
 async function openGrid(page) {
-  await page.goto(`${origin}/?grid=1`);
+  await page.goto(`${origin}/pages?grid=1`);
   await page.evaluate(() => {
     localStorage.setItem("nteract.pages.view", "grid");
   });

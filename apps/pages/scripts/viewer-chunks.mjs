@@ -211,12 +211,13 @@ const BODY_SEARCH_ENTRY_INPUT = /(?:^|\/)viewer\/body-search-chunk\.ts$/;
  * The ceiling on the home route's critical path: app.js plus every chunk it
  * imports statically, in raw (uncompressed) bytes. The library at / can't
  * draw until all of it has downloaded and run. The shell holds React, RxJS,
- * routing, the Pages mark, header omni search, the Project filter bar and
- * popover (ProjectFilterBar.tsx), the library's device cache, Inbox count and
- * read-mark sender, profile pictures, and boot preview. The editor, body
- * search, Inbox, NextWaiting, StarterCards, TrashView, AccountDialogs,
- * PagePicker, and off-happy-path StateScreens all load dynamically. Raise the
- * ceiling only in a change that says why.
+ * routing, the Pages mark, header omni search, Home (LibraryHome.tsx), the
+ * library's device cache, Inbox count and read-mark sender, profile pictures,
+ * and boot preview. The editor, body search, the library's list
+ * (LibraryList.tsx: the Project filter bar, the sort, grouping and display
+ * controls, and the rows), Inbox, NextWaiting, GetStarted, TrashView,
+ * AccountDialogs, PagePicker, and off-happy-path StateScreens all load
+ * dynamically. Raise the ceiling only in a change that says why.
  */
 // The first grid response can carry images. The decoder, cancellation and
 // account-scoped reuse checks (including the IndexedDB lookup that prevents

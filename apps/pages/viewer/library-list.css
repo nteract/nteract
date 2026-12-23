@@ -1,0 +1,404 @@
+/* The library's list (LibraryList.tsx): group headings and folds, the
+   grouping switch, the display toggle, the Project filter's banner and the
+   Projects a search matches. Injected by that chunk
+   (scripts/browser-lazy-styles.mjs), after app.css. */
+.index-display {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--card);
+}
+.index-display .index-display-button {
+  width: 32px;
+  height: 30px;
+  border: 0;
+  border-radius: 0.35rem;
+  color: var(--muted-foreground);
+}
+.index-display .index-display-button:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--foreground);
+}
+.index-display .index-display-button[aria-pressed="true"],
+.index-display .index-display-button[aria-pressed="true"]:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.index-display .index-display-button:focus-visible {
+  outline-offset: 1px;
+}
+@media (max-width: 640px) {
+  .index-display .index-display-button {
+    width: 44px;
+    height: 44px;
+  }
+}
+.library-project-banner {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  margin: 0 0 0.9rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--project-accent) 38%, var(--border));
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--project-accent) 7%, var(--background));
+  font-size: 0.875rem;
+}
+/* The Loose Pages view's head: the count sits beside the name, small. */
+.library-loose-heading {
+  margin-bottom: 1rem;
+}
+.library-loose-count {
+  margin-inline-start: 0.65rem;
+  color: var(--muted-foreground);
+  font-size: 0.9375rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+/* Its cards carry the Page's age at the end of the title row. */
+.index-card-header .index-time {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.6;
+}
+/* Its controls hold Sort alone, at the end. */
+.library-controls-plain {
+  justify-content: flex-end;
+  border-bottom: 0;
+}
+.library-project-banner-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.library-project-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.library-project-banner-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.library-project-banner-desc {
+  color: var(--muted-foreground);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.library-project-banner-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.library-matching-projects {
+  margin: 0 0 1.25rem;
+}
+.library-matching-projects-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.library-matching-project {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+.library-matching-project-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--project-accent, var(--muted-foreground));
+}
+.library-matching-project-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.library-matching-project-link {
+  color: inherit;
+  font-weight: 500;
+  line-height: 1.35;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+a.library-matching-project-link:hover {
+  text-decoration: underline;
+}
+.library-matching-project-desc {
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.library-matching-project-filter {
+  flex: none;
+  min-height: 32px;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.library-matching-project-filter:hover {
+  color: var(--foreground);
+}
+.library-group-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--card);
+}
+.library-group-switch-button {
+  min-height: 30px;
+  padding: 0 0.65rem;
+  border: 0;
+  border-radius: 0.35rem;
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.library-group-switch-button:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.library-group-switch-button[aria-pressed="true"],
+.library-group-switch-button[aria-pressed="true"]:hover:not([aria-disabled="true"]) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.library-group-switch-button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+/* Group sections: a heading row per group, then its rows. On desktop the
+   heading sticks under the app header while its rows scroll past. The
+   heading is a disclosure button (the chevron turns when open) with the
+   group's accent: a bar at its start, a faint tint and the label's color.
+   Folded, a group shows its heading and count only. */
+.library-group + .library-group {
+  margin-top: 1.25rem;
+}
+.library-group[data-folded="true"] + .library-group {
+  margin-top: 0.4rem;
+}
+.library-group-heading {
+  --group-accent: var(--foreground);
+  --group-bar: var(--muted-foreground);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 0.35rem 0 0.4rem;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklab, var(--group-bar) 6%, var(--background));
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.library-group-heading::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--group-bar);
+}
+.library-group-heading:is(
+  [data-accent="1"],
+  [data-accent="2"],
+  [data-accent="3"],
+  [data-accent="4"],
+  [data-accent="5"],
+  [data-accent="6"],
+  [data-accent="shared"],
+  [data-accent="device"]
+) {
+  --group-bar: var(--group-accent);
+}
+.library-group-heading[data-accent="1"] {
+  --group-accent: var(--chart-1);
+}
+.library-group-heading[data-accent="2"] {
+  --group-accent: var(--chart-2);
+}
+.library-group-heading[data-accent="3"] {
+  --group-accent: var(--chart-3);
+}
+.library-group-heading[data-accent="4"] {
+  --group-accent: var(--chart-4);
+}
+.library-group-heading[data-accent="5"] {
+  --group-accent: var(--chart-5);
+}
+.library-group-heading[data-accent="6"] {
+  --group-accent: var(--chart-6);
+}
+.library-group-heading[data-accent="shared"] {
+  --group-accent: var(--group-shared);
+}
+.library-group-heading[data-accent="device"] {
+  --group-accent: var(--group-device);
+}
+/* Date groups: one neutral accent whose bar fades with age, Today darkest. */
+.library-group-heading[data-recency="0"] {
+  --group-bar: var(--foreground);
+}
+.library-group-heading[data-recency="1"] {
+  --group-bar: color-mix(in oklab, var(--foreground) 78%, var(--background));
+}
+.library-group-heading[data-recency="2"] {
+  --group-bar: color-mix(in oklab, var(--foreground) 60%, var(--background));
+}
+.library-group-heading[data-recency="3"] {
+  --group-bar: color-mix(in oklab, var(--foreground) 46%, var(--background));
+}
+.library-group-heading[data-recency="4"] {
+  --group-bar: color-mix(in oklab, var(--foreground) 34%, var(--background));
+}
+.library-group-heading[data-recency="5"] {
+  --group-bar: color-mix(in oklab, var(--foreground) 24%, var(--background));
+}
+.library-group-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 0.5rem 0 0.5rem;
+  border: 0;
+  border-radius: 0.4rem;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+}
+.library-group-toggle:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--group-bar) 8%, transparent);
+}
+.library-group-toggle:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+.library-group-chevron {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  transition: transform 150ms ease;
+}
+.library-group-toggle[aria-expanded="true"] .library-group-chevron {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-group-chevron {
+    transition: none;
+  }
+}
+.library-group-icon {
+  flex-shrink: 0;
+  color: var(--group-accent);
+}
+.library-group-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--group-accent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.library-group-count {
+  flex-shrink: 0;
+  padding: 0 0.45rem;
+  border-radius: 1rem;
+  background: var(--accent);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.library-group-open {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  color: var(--muted-foreground);
+}
+.library-group-open:hover {
+  color: var(--foreground);
+}
+.library-group-open:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+@media (min-width: 901px) {
+  .library-group-heading {
+    position: sticky;
+    top: var(--page-header-height);
+    z-index: 2;
+  }
+}
+@media (max-width: 640px) {
+  .library-group-switch {
+    flex: 1 1 100%;
+  }
+  .library-group-switch-button {
+    flex: 1 1 0;
+    min-height: 40px;
+  }
+  .library-project-banner {
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+  .library-project-banner-info {
+    flex: 1 1 100%;
+  }
+  .library-project-banner-actions {
+    flex-wrap: wrap;
+  }
+  .library-project-banner-actions .library-project-add,
+  .library-project-banner-actions .library-project-open {
+    min-height: 40px;
+  }
+  .library-project-clear {
+    width: 40px;
+    height: 40px;
+  }
+  .index-display .index-display-button {
+    width: 44px;
+    height: 44px;
+  }
+  .library-group-heading,
+  .library-group-toggle {
+    min-height: 44px;
+  }
+  .library-group-open {
+    width: 44px;
+    height: 44px;
+  }
+}

@@ -42,25 +42,20 @@ test("Project links resolve and stay distinct from Page links", () => {
   assert.deepEqual(calls, [`/project/${projectId}`]);
 });
 
-test("Project IDs from before the rename open on /project/, while /s/ links are missing", () => {
+test("legacy sp_ Project IDs and /s/ links are rejected as missing", () => {
   const legacyId = "sp_1a160b47-6df1-4983-81eb-489ca5a26812";
-  const expected = {
-    kind: "project",
-    projectId: legacyId,
-    path: `/project/${legacyId}`,
-    slug: null,
-  };
-  assert.deepEqual(readPageRoute(`/project/${legacyId}`), expected);
+  assert.equal(readPageRoute(`/project/${legacyId}`).kind, "missing");
   assert.equal(readPageRoute(`/s/${legacyId}`).kind, "missing");
   assert.equal(readPageRoute(`/s/${projectId}`).kind, "missing");
   assert.equal(readPageRoute(`/s/${page(1)}`).kind, "missing");
-  const calls = [];
-  writePageRoute(legacyId, {
-    history: { replaceState: (_, __, path) => calls.push(path) },
-    location: { pathname: `/project/${legacyId}/`, search: "", hash: "" },
-    replace: true,
-  });
-  assert.deepEqual(calls, [`/project/${legacyId}`]);
+  assert.throws(() => projectPath(legacyId), /Invalid Project/);
+  assert.throws(() =>
+    writePageRoute(legacyId, {
+      history: { replaceState: () => {} },
+      location: { pathname: `/project/${legacyId}/`, search: "", hash: "" },
+      replace: true,
+    }),
+  );
 });
 
 test("a Project tree nests Pages by position, with missing parents at the top level", () => {

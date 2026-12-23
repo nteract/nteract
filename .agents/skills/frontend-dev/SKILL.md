@@ -109,7 +109,8 @@ utilities without preflight so Wordgard prose stays untouched) and shares
 - **Home-route budget:** `scripts/viewer-chunks.mjs` enforces the critical-path
   JS ceiling (`569.3 KiB`) and `scripts/build.test.mjs` enforces lazy chunk
   isolation. Modals and off-home-route screens (`DialogSurface`,
-  `AccountDialogs`, `TrashView`, `PagePicker`, `StateScreens`, `StarterCards`)
+  `AccountDialogs`, `LibraryList` (the full list and `TrashView`), `PagePicker`,
+  `StateScreens`, `GetStarted`)
   must stay dynamically imported behind `LazyDialogBoundary` / `Suspense`, and
   off-home-route stylesheets belong in `scripts/browser-lazy-styles.mjs` rather
   than inflating render-blocking `app.css`.
@@ -124,7 +125,7 @@ utilities without preflight so Wordgard prose stays untouched) and shares
   `<meta name="pages-brand">`, `empty-state-art.ts` for
   `PAGES_EMPTY_STATE_*_URL`, and `gateway.ts` for `PAGES_STARTERS`) rather than
   hardcoding deployment-specific chrome.
-- **Preserve personality:** keep Wordgard editor CSS, `StarterCards`, empty-state
+- **Preserve personality:** keep Wordgard editor CSS, empty-state
   artwork, `SessionGate`'s branded welcome, project color accents, and gliding
   agent carets distinct while standardizing structural chrome around them.
 

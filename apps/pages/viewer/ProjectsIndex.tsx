@@ -1,7 +1,17 @@
+// /projects: every Project of the account as the cover Home draws
+// (LibraryHome.tsx ProjectCover), last active first, with its description.
+//
+// The order comes from list_projects and one unfiltered list_pages request:
+// a Project's last activity is its newest Page's among the account's most
+// recently active Pages, or the Project record's own time. Each cover then
+// asks for its own Pages when it nears the viewport (project-covers.ts),
+// which fills its previews, its count and its age. An answer never moves a
+// cover: the order is settled before the grid shows.
 import { onListingReturn } from "./listing-return.ts";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Boxes, Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   useConnected,
   ListingFooter,
@@ -10,14 +20,53 @@ import {
   type ListingViewModel,
   type ListingControl,
 } from "./IndexViews.tsx";
-import { Listing, listingView, projectRow, projectsRequest } from "./listing.ts";
+import {
+  Listing,
+  listingView,
+  pageRow,
+  pagesRequest,
+  projectsRequest,
+  type ListingPageItem,
+  type ListingProjectItem,
+  type ListingToolResult,
+} from "./listing.ts";
 import { useStore } from "./store.ts";
 import { LazyDialogBoundary } from "./LazyDialogBoundary.tsx";
-import { ListSkeleton } from "./ListSkeleton.tsx";
+import { ProjectCover, type HomeProject, type HomeRow } from "./LibraryHome.tsx";
+import { CardBackfillOffers } from "./card-backfill-offers.ts";
+import { CardShrinkOffers } from "./card-shrink-offers.ts";
+import { Clock } from "./clock.ts";
+import { projectCovers } from "./library-home.ts";
+import { PageCards } from "./page-cards.ts";
+import { COVER_PAGES, ProjectCovers, answeredCover } from "./project-covers.ts";
 
 import { ProjectCreator } from "./ProjectCreator.tsx";
 
-export type ProjectIndexRow = { id: string; href: string; title: string; description?: string };
+/** Cover placeholders while the first Projects load. */
+const SKELETON_COVERS = 4;
+
+function CoverSkeleton() {
+  return (
+    <div role="status">
+      <span className="sr-only">Loading…</span>
+      <div className="home-projects" aria-hidden="true">
+        {Array.from({ length: SKELETON_COVERS }, (_, index) => (
+          <div key={index} className="home-project home-skeleton-card">
+            <Skeleton
+              className="home-skeleton-cover"
+              style={{ animationDelay: `${index * 60}ms` }}
+            />
+            <div className="home-project-text">
+              <Skeleton style={{ height: "0.9rem", width: `${[52, 66, 44, 58][index]}%` }} />
+              <Skeleton style={{ height: "0.7rem", width: "6rem", marginTop: "0.5rem" }} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Loading, failure and empty states for /projects.
  */
@@ -32,7 +81,7 @@ function ListingStatus({
   onRetry: (retry: () => void) => void;
   listing: ListingControl;
 }) {
-  if (view.loading) return <ListSkeleton variant="list" count={4} />;
+  if (view.loading) return <CoverSkeleton />;
   if (view.failed)
     return (
       <p className="index-status">
@@ -50,12 +99,27 @@ function ListingStatus({
   return null;
 }
 
+/** A cover that asks for its Project's Pages when it nears the viewport. */
+function IndexCover({
+  project,
+  covers,
+  ...rest
+}: Omit<React.ComponentProps<typeof ProjectCover>, "element"> & {
+  covers: ProjectCovers<HomeRow>;
+}) {
+  const element = useRef<HTMLLIElement>(null);
+  useEffect(() => covers.observe(element.current, project.id), [covers, project.id]);
+  return <ProjectCover project={project} element={element} {...rest} />;
+}
+
 /**
  * `requestProjects()`, when given, answers the first page: the shell's
- * shared list_projects request (project-list.ts).
+ * shared list_projects request (project-list.ts). `principal` is the account
+ * the index lists for: an answer that names another is dropped.
  */
 export function ProjectsIndex({
   tool,
+  principal = null,
   requestProjects,
   onNavigate,
   onOpenProject,
@@ -63,7 +127,12 @@ export function ProjectsIndex({
   onError,
   onRetry,
 }: {
-  tool: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
+  tool: (
+    name: string,
+    args?: Record<string, unknown>,
+    options?: { signal?: AbortSignal },
+  ) => Promise<unknown>;
+  principal?: string | null;
   requestProjects?: () => Promise<unknown>;
   onNavigate: (kind: IndexKind) => void;
   onOpenProject: (projectId: string) => void;
@@ -79,15 +148,79 @@ export function ProjectsIndex({
     return new Listing({
       fetch: projectsRequest(tool, requestOptions),
       report: (message: string = "") => onError(message),
-      idOf: (project: { project_id: string }) => project.project_id,
+      idOf: (project: ListingProjectItem) => project.project_id,
     });
   });
-  useEffect(() => void listing.load(), [listing]);
-  useEffect(() => onListingReturn(() => listing.refresh()), [listing]);
+  // The account's most recently active Pages, for the order only. A failure
+  // says nothing: the order falls back to each Project record's own time.
+  const recent = useConnected(
+    () =>
+      new Listing({
+        fetch: pagesRequest(tool),
+        report: () => {},
+        idOf: (page: ListingPageItem) => page.page_id,
+      }),
+  );
+  const covers = useConnected(
+    () =>
+      new ProjectCovers<HomeRow>({
+        fetch: async (projectId, signal) => {
+          const result = (await tool(
+            "list_pages",
+            { project_id: projectId, limit: COVER_PAGES },
+            { signal },
+          )) as ListingToolResult;
+          if (principal && typeof result.principal === "string" && result.principal !== principal)
+            throw new Error("Answer for another account");
+          return {
+            rows: (result.pages ?? []).map((page) => pageRow(page)),
+            more: typeof result.next_cursor === "string" && result.next_cursor !== "",
+          };
+        },
+      }),
+  );
+  const cards = useConnected(
+    () => new PageCards({ tool: tool as import("./page-cards.ts").PageCardsTool, principal }),
+  );
+  const shrink = useConnected(() => new CardShrinkOffers());
+  const backfill = useConnected(() => new CardBackfillOffers({ principal }));
+  const clock = useConnected(() => new Clock());
+  const now = useStore(clock.store);
+  useEffect(() => {
+    void listing.load();
+    void recent.load();
+  }, [listing, recent]);
+  useEffect(
+    () =>
+      onListingReturn(() => {
+        listing.refresh();
+        recent.refresh();
+      }),
+    [listing, recent],
+  );
   const snapshot = useStore(listing.store);
   const view = listingView(snapshot);
+  const recentSnapshot = useStore(recent.store);
+  // The grid waits for the order: a cover never moves once it shows.
+  const ordering = listingView(recentSnapshot).loading;
+  const answers = useStore(covers.store);
 
-  const rows: ProjectIndexRow[] = useMemo(() => snapshot.items.map(projectRow), [snapshot.items]);
+  const ordered = useMemo(() => {
+    const descriptions = new Map(
+      snapshot.items.map((project) => [project.project_id, (project.description ?? "").trim()]),
+    );
+    return projectCovers(
+      recentSnapshot.items.map((page) => pageRow(page)),
+      snapshot.items,
+    ).map(
+      (cover): HomeProject => ({ ...cover, description: descriptions.get(cover.id) || undefined }),
+    );
+  }, [snapshot.items, recentSnapshot.items]);
+  const shown = useMemo(
+    () => ordered.map((cover) => answeredCover(cover, answers.get(cover.id))),
+    [ordered, answers],
+  );
+  useEffect(() => cards.arrange(shown.flatMap((cover) => cover.previews)), [cards, shown]);
 
   const onCreated = useCallback(
     (receipt: unknown) => {
@@ -97,12 +230,13 @@ export function ProjectsIndex({
     },
     [onProjectCreated],
   );
+  const loading = view.loading || (ordering && !view.failed && !view.empty);
 
   return (
     <main className="page-library index-view projects-view">
       {onNavigate && (
         <a href="/" className="index-back-link" onClick={follow(() => onNavigate("pages"))}>
-          <ArrowLeft size={15} aria-hidden="true" /> Pages
+          <ArrowLeft size={15} aria-hidden="true" /> Home
         </a>
       )}
       <div className="library-heading">
@@ -112,29 +246,29 @@ export function ProjectsIndex({
         </Button>
       </div>
       <ListingStatus
-        view={view}
+        view={{ ...view, loading }}
         listing={listing}
         onRetry={onRetry}
         empty="No Projects yet. Create one with New Project, or ask an agent to."
       />
-      {!view.failed && rows.length > 0 && (
-        <ul className="index-list" aria-label="Projects">
-          {rows.map((row) => (
-            <li className="index-row" key={row.id}>
-              <Boxes className="index-row-icon" size={19} aria-hidden="true" />
-              <div className="index-row-body">
-                <a
-                  className="index-row-link"
-                  href={row.href}
-                  onClick={follow(() => onOpenProject(row.id))}
-                >
-                  {row.title}
-                </a>
-                {row.description && <p className="index-row-detail">{row.description}</p>}
-              </div>
-            </li>
-          ))}
-        </ul>
+      {!view.failed && !loading && shown.length > 0 && (
+        <div className="home">
+          <ul className="home-projects" aria-label="Projects">
+            {shown.map((project) => (
+              <IndexCover
+                key={project.id}
+                project={project}
+                covers={covers}
+                now={now}
+                onOpenProject={onOpenProject}
+                cards={cards}
+                shrink={shrink}
+                backfill={backfill}
+                busy={false}
+              />
+            ))}
+          </ul>
+        </div>
       )}
       <ListingFooter view={view} listing={listing} label="Projects" onRetry={onRetry} />
       {creating && (

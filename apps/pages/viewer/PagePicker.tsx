@@ -1,5 +1,6 @@
 import { matchingPages } from "./page-list.ts";
 import {
+  PAGES_PATH,
   PROJECTS_PATH,
   anchorFragment,
   pageLinkPath,
@@ -339,7 +340,7 @@ export function PagePicker({
     label: string;
     Icon: import("lucide-react").LucideIcon;
   }> = [
-    { kind: "pages", href: "/", label: "All Pages", Icon: Files },
+    { kind: "pages", href: PAGES_PATH, label: "All Pages", Icon: Files },
     { kind: "projects", href: PROJECTS_PATH, label: "All Projects", Icon: Boxes },
   ];
   // On a wide window Go to's field covers the header's (go-to.css), so the

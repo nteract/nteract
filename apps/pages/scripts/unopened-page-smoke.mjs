@@ -118,7 +118,8 @@ const libraryRows = (page, pageId) =>
 /** Load the library and wait for the server's row of `keptId`, so the rows
  * this browser adds beside the server's have had their turn. */
 async function library(page, keptId) {
-  await page.goto(`${origin}/`);
+  // The full list shows each Page once; Home (/) can show one twice.
+  await page.goto(`${origin}/pages`);
   await expect(libraryRows(page, keptId)).toHaveCount(1, { timeout: 30000 });
 }
 const MESSAGE = "This Page is stored in a format this version of Pages doesn't open.";

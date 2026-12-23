@@ -754,9 +754,9 @@ test("every Project refusal answers the same 404, and malformed IDs never reach 
     ["a non-member", "stranger", p.projectId],
     ["a revoked member", "member", p.projectId],
     ["a missing Project", "owner", `prj_${uuid}`],
-    ["a missing older Project", "owner", `sp_${uuid}`],
   ];
   const malformed = [
+    ["a legacy sp_ Project ID", "owner", `sp_${uuid}`],
     ["a Page ID", "owner", p.documentId],
     ["an uppercase prefix", "owner", `PRJ_${uuid}`],
     ["an uppercase UUID", "owner", `prj_${uuid.toUpperCase()}`],
@@ -781,7 +781,7 @@ test("every Project refusal answers the same 404, and malformed IDs never reach 
     }
   assert.deepEqual(
     [...new Set(reached)].sort(),
-    [p.projectId, `prj_${uuid}`, `sp_${uuid}`].sort(),
+    [p.projectId, `prj_${uuid}`].sort(),
     "malformed IDs answer before any Project host",
   );
   // A host that fails or doesn't answer in time is refused the same way.

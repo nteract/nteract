@@ -9,7 +9,7 @@ import {
 } from "../shared/grant-generation.ts";
 
 const a = "prj_00000000-0000-4000-8000-000000000001";
-const b = "sp_00000000-0000-4000-8000-000000000002";
+const b = "prj_00000000-0000-4000-8000-000000000002";
 const pageA = "00000000-0000-4000-8000-000000000011";
 const pageB = "00000000-0000-4000-8000-000000000012";
 test("grant grammar preserves direct numbers and validates canonical Project and ancestor counter tuples", () => {
@@ -44,6 +44,7 @@ test("grant grammar preserves direct numbers and validates canonical Project and
     `project:${a}:1:1e3`,
     `project:${a}:1:0:extra`,
     "project:prj_invalid:1:0",
+    "project:sp_00000000-0000-4000-8000-000000000002:1:0",
     `ancestor:${pageA}:-1:0`,
     `ancestor:${pageA}:01:0`,
     `ancestor:${a}:1:0`,
