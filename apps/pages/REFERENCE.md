@@ -361,7 +361,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     `HTTPS://Host:443/p/<id>` and relative `/p/<id>`, rejecting look-alike
     hosts, userinfo, trailing dots, and other deployments), then
     `readPageRoute` for a Page (`/p/<uuid>`, optional slug) or Project
-    (`/project/<id>`, with a `prj_` or `sp_` ID, optional slug).
+    (`/project/<id>`, with a `prj_` ID, optional slug).
     `linkTarget` names either kind; `linkedTarget` excludes self-links (the open
     Page, whose links are section links, and on a Project's route, that Project
     itself; a Project link inside an ordinary Page of that Project still
@@ -4387,7 +4387,7 @@ this origin's viewer; they're not tools and aren't in `/llms.txt`.
   card.
 
 Only these four paths, with a lowercase version 4 UUID for a Page and a
-`prj_` or older `sp_` ID for a Project, and only GET and HEAD (other methods
+`prj_` ID for a Project, and only GET and HEAD (other methods
 get 405). The caller authenticates as on other gateway routes: the
 session cookie, or an Anaconda API key as a bearer; an MCP OAuth token and an
 upload capability are refused. No credential is the same 401 for every ID. A
@@ -5098,8 +5098,7 @@ intents and receipts, and the D1 `pages_catalog_spaces` table and `space_id` col
 storage's: it maps `project_id` and the Project tools in, and `space_id` out.
 `create_space`, `list_spaces`, `get_space` and `update_space` answer
 `tool_renamed`, and a `space_id` argument answers `argument_renamed`, before
-anything runs. Projects created before the rename keep their `sp_<uuid>` IDs on
-`/project/<id>`. See
+anything runs. Projects use `prj_<uuid>` IDs on `/project/<id>`. See
 [DEPLOYMENT.md](DEPLOYMENT.md#projects-and-their-storage-identity).
 
 The owner shares a Project in the browser, or through an agent they granted `pages:share` with `manage_access` (`project_id`; internal host operation `manage_project_access`). Members inherit access

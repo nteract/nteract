@@ -18,7 +18,7 @@
 //   `https://someone@pages.example/p/<id>`, which nothing in Pages writes.
 // - readPageRoute reads its path as a Page (`/p/<uuid>`, or
 //   `/p/<uuid>/<slug>`, which names the same Page) or a Project
-//   (`/project/<id>`, with a `prj_` or `sp_` ID). Anything else after the
+//   (`/project/<id>`, with a `prj_` ID). Anything else after the
 //   route, such as `/p/<id>/meta.json` or `/project/<id>/meta.json`, reads as
 //   missing.
 //

@@ -798,7 +798,7 @@ test("a Page and a Project never share a ref, and share one pool", async () => {
   l.calls[3].reject(l.error(404, "page_unavailable"));
   await l.settle();
   assert.equal(l.refs.ref(other, "meta").name, "failed");
-  const third = projectTarget("sp_5e160b47-6df1-4983-81eb-489ca5a26812");
+  const third = projectTarget("prj_5e160b47-6df1-4983-81eb-489ca5a26812");
   l.refs.want(third, ["meta"]);
   l.calls[4].reject(l.error(404, "project_unavailable"));
   await l.settle();

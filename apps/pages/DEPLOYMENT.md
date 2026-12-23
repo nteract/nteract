@@ -604,8 +604,8 @@ and a Durable Object that stores one value showed:
 - Renaming only the binding (`SPACES` to `PROJECTS`, `class_name: "Space"`)
   reads the existing value back.
 
-New Projects get `prj_` IDs; `sp_` IDs stay valid. IDs aren't key names, so a
-`prj_` Project is stored under `space/prj_<uuid>` like any other.
+Projects use `prj_` IDs. IDs aren't key names, so a `prj_` Project is stored
+under `space/prj_<uuid>`.
 
 Stored intents keep the Space names. A `create_space` interrupted before its
 content document finishes when retried as `create_project` with the same key

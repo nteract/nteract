@@ -180,9 +180,8 @@ export const pageThreadUrl = (
   threadId: string,
 ): string => `${pageUrl(origin, page)}?thread=${encodeURIComponent(threadId)}`;
 
-// New Projects get prj_ IDs; sp_ IDs predate the Project name and stay valid.
 export const projectIdPattern =
-  /^(prj|sp)_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  /^prj_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export const isProjectId = (id: unknown): id is string =>
   typeof id === "string" && projectIdPattern.test(id);

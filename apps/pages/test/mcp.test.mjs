@@ -410,7 +410,7 @@ test("Project tools describe document_id and project_id content addressing, neve
   assert.doesNotMatch(JSON.stringify(tools), /home/i);
 });
 
-test("MCP tools omit regex patterns on Project IDs so clients pass prj_ and sp_ IDs intact", () => {
+test("MCP tools omit regex patterns on Project IDs so clients pass prj_ IDs intact", () => {
   const projectTools = tools.filter(({ inputSchema }) => inputSchema.properties.project_id);
   for (const name of ["create_page", "move_page"])
     assert.ok(

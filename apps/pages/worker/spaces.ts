@@ -1,7 +1,7 @@
 /**
  * Spaces: containers for Pages.
  *
- * A Space has its own prefixed ID (`sp_<uuid>`), title, description, owner,
+ * A Project has its own prefixed ID (`prj_<uuid>`), title, description, owner,
  * a members ACL with a revision, and one content document created with it
  * (`document_id`, an ordinary Page document outside the Page tree). The Space
  * Durable Object is the authority for that record. Members inherit content
@@ -157,9 +157,8 @@ const indexedAction = (action: unknown): boolean =>
   action === "invite" || action === "revoke_invite";
 
 /**
- * New Projects get `prj_` IDs. `sp_` IDs were minted before Projects had
- * their name and stay valid. IDs are not storage keys' names, so either shape
- * is stored under `space/<id>`.
+ * Projects use `prj_<uuid>` IDs. IDs are not storage keys' names, so each
+ * Project is stored under `space/<id>`.
  */
 export const validSpaceId = (id: unknown): id is string =>
   typeof id === "string" && projectIdPattern.test(id);

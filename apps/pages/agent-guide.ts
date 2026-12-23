@@ -1102,8 +1102,7 @@ function projectsGuide({ origin }: GuideContext) {
 
 ## Projects
 
-A Project has editable content and a hierarchy of Pages, with its own ID starting with prj_
-(older Projects keep IDs that start with sp_). Page IDs are bare UUIDs. Passing one where the other belongs returns code
+A Project has editable content and a hierarchy of Pages, with its own ID starting with prj_. Page IDs are bare UUIDs. Passing one where the other belongs returns code
 project_id_as_page_id or page_id_as_project_id, naming the right tool and argument.
 
 - manage_project (action: "create"): title, optional description and nonce. Keep the title

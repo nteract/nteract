@@ -71,7 +71,7 @@ test("a slug after a Page id opens the same Page and stays out of its canonical 
   // The old Page forms are unchanged and carry none.
   assert.deepEqual(readPageRoute(`/?page=${id}`), page(null));
   assert.deepEqual(readPageRoute(`/p/${id}`), page(null));
-  assert.equal(readPageRoute(`/project/sp_${id}`).kind, "project");
+  assert.equal(readPageRoute(`/project/sp_${id}`).kind, "missing");
   assert.equal(readPageRoute(`/s/sp_${id}`).kind, "missing");
 });
 test("a slug outside the grammar, or a reserved one, is not a Page route", () => {

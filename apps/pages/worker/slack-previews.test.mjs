@@ -155,10 +155,7 @@ test("slackTarget resolves Pages and Projects (including slugs) and rejects /s/ 
     kind: "project",
     projectId,
   });
-  assert.deepEqual(slackTarget(`${origin}/project/${legacyProjectId}`, origin), {
-    kind: "project",
-    projectId: legacyProjectId,
-  });
+  assert.equal(slackTarget(`${origin}/project/${legacyProjectId}`, origin), null);
   assert.deepEqual(slackTarget(`${origin}/project/${projectId}/Launch-Plan`, origin), {
     kind: "project",
     projectId,

@@ -160,9 +160,8 @@ const PROJECT_ROWS = [
   [`https://page12.runtimed.run/project/${project}`, projectAt(project)],
   [`HTTPS://PAGE12.RUNTIMED.RUN:443/project/${project}`, projectAt(project)],
   [`//page12.runtimed.run/project/${project}`, projectAt(project)],
-  // Projects minted before the Project name keep their sp_ IDs on /project/.
-  [`/project/${legacy}`, projectAt(legacy)],
-  // /s/ paths are not Project routes.
+  // Legacy sp_ IDs and /s/ paths are not Project routes.
+  [`/project/${legacy}`, null],
   [`/s/${project}`, null],
   [`/s/${project}/My-Project`, null],
   [`/s/${legacy}`, null],

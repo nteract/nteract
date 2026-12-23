@@ -102,16 +102,16 @@ test("only known operations and real Page and Project ids reach the record", () 
   // An email-shaped display name is a profile without a name: never logged.
   assert.equal(record.display_name, undefined);
   assert.doesNotMatch(JSON.stringify(record), /example\.com|secret/);
-  for (const projectId of [
-    "prj_11111111-1111-4111-8111-111111111111",
-    "sp_11111111-1111-4111-8111-111111111111",
-  ])
-    assert.equal(usageEvent({ action: "page.create", projectId }).project_id, projectId);
+  const validProjectId = "prj_11111111-1111-4111-8111-111111111111";
   assert.equal(
-    usageEvent({ action: "page.create", projectId: "prj_11111111-1111-1111-8111-111111111111" })
-      .project_id,
-    undefined,
+    usageEvent({ action: "page.create", projectId: validProjectId }).project_id,
+    validProjectId,
   );
+  for (const projectId of [
+    "sp_11111111-1111-4111-8111-111111111111",
+    "prj_11111111-1111-1111-8111-111111111111",
+  ])
+    assert.equal(usageEvent({ action: "page.create", projectId }).project_id, undefined, projectId);
   assert.equal(usageEvent({ action: "sync.open" }).operation, undefined);
 });
 
