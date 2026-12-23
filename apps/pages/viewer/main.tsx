@@ -1299,8 +1299,8 @@ function App() {
     // A tool call refused as signed out, or answered for another account
     // (signed-out-recovery.ts): after a refusal, what this tab remembers for
     // the account goes at once. Either way the session check decides who is
-    // signed in now. When it answers with the same account, the account's
-    // Projects are asked for again. One check runs at a time, a refusal or
+    // signed in now, and whichever account it names has its Projects asked
+    // for. One check runs at a time, a refusal or
     // another account's answer during it runs it once more, and reruns are
     // capped, so a server that keeps refusing tool calls, or keeps answering
     // for someone else, can't loop the tab. When it ends, a Browse picker
@@ -1310,21 +1310,25 @@ function App() {
     const recovery = new SignedOutRecovery({
       forget: forgetRefusedAccountData,
       // Rejects only when the session check didn't answer: the Projects
-      // request after it doesn't change who is signed in.
+      // request after it doesn't change who is signed in. The same account's
+      // are asked for afresh. Another account's join the request its first
+      // screen made; over an open Page, which stays on screen for its own
+      // account, this is the only one.
       check: async () => {
         const before = authentication.current?.identity?.principal ?? null;
         await maintenance.refresh();
         const now = authentication.current?.identity?.principal ?? null;
-        if (alive && now && now === before)
-          await projectList.request(now, { fresh: true }).catch(() => {});
+        if (alive && now) await projectList.request(now, { fresh: now === before }).catch(() => {});
       },
       done: ({ generation, outcome }) => {
         if (!alive) return;
         const principal = authentication.current?.identity?.principal ?? null;
         picker.settled({ principal, outcome, generation });
         projectWalk.settled({ principal, outcome, generation });
-        // The session check didn't answer, or the last one's Projects were
-        // refused too: nothing else asks for them.
+        // Every check that hears who is signed in asks for their Projects. The
+        // list is still idle only when a refusal forgot them and the session
+        // check didn't answer, or a refusal came as the last check ran.
+        // Nothing else asks for them then.
         if (principal) projectList.abandon(principal);
       },
     });
@@ -1419,9 +1423,10 @@ function App() {
     return dashboard.current?.stop;
   }, [isLibraryScreen, account?.principal, localListing, editorModule]);
   // The library's skeleton waits on the account's Projects, so while it shows
-  // with nothing asked, ask. Most navigations already have (refresh); the same
-  // account signing back in, or All Pages opened from a Page after the account
-  // changed, has not. A recovery asks, or gives up, by itself.
+  // with nothing asked, ask. Most navigations already have (refresh). The same
+  // account signing back in has not, nor has All Pages opened from a Page
+  // after a routine session check changed the account. While a recovery runs
+  // it asks, or gives up, by itself.
   useEffect(() => {
     if (
       isLibraryScreen &&

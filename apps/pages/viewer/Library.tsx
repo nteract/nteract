@@ -871,7 +871,9 @@ export function Library({
   return (
     <main className={`page-library index-view library-view${overview ? " library-home" : ""}`}>
       {overview ? (
-        <h1 className="sr-only">Home</h1>
+        <h1 className="sr-only" ref={headingRef} tabIndex={-1}>
+          Home
+        </h1>
       ) : list ? (
         <list.ListHeader
           title={heading.title}
@@ -891,7 +893,9 @@ export function Library({
           <a href="/" className="index-back-link" onClick={onHome && follow(onHome)}>
             Home
           </a>
-          <h1 className="sr-only">{heading.title}</h1>
+          <h1 className="sr-only" ref={headingRef} tabIndex={-1}>
+            {heading.title}
+          </h1>
         </>
       )}
       {!overview && !searchBridge && (
@@ -1059,7 +1063,11 @@ export function Library({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => onRetry(() => onRefreshProjects?.())}
+              onClick={() => {
+                // This button leaves with the failure; the heading stays.
+                headingRef.current?.focus();
+                onRetry(() => onRefreshProjects?.());
+              }}
             >
               Try again
             </Button>

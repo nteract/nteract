@@ -4427,14 +4427,18 @@ for (const [screen, base] of [
     assert.deepEqual(parts(), { ...none, skeleton: true });
     await app.rerender(show({ projectsStatus: "failed" }));
     assert.deepEqual(parts(), { ...none, failed: true });
+    button(host, "Try again").focus();
     await click(button(host, "Try again"));
     assert.deepEqual(asked, [{}]);
     await app.rerender(show({ projectsStatus: "loading" }));
     assert.deepEqual(parts(), { ...none, skeleton: true }, "the retry is in flight");
+    const focused = () => document.activeElement?.tagName;
+    assert.equal(focused(), "H1", "focus moves to the heading");
     await app.rerender(show({ onStarter: async () => {} }));
     await settle();
     assert.equal(parts().started, true);
     assert.equal(parts().line, false);
+    assert.equal(focused(), "H1", "and stays there through the answer");
     await app.unmount();
   });
 }

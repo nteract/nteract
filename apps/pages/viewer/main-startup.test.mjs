@@ -4238,3 +4238,76 @@ test("a refusal whose session check goes unanswered offers the Projects again", 
   assert.equal(failed(), false);
   assert.equal(waitingOnProjects(), false);
 });
+
+/** An empty library whose answers and session name `who.current`; its
+ * Projects name `owner()`, when given. */
+const bootEmptyAs = (who, owner = () => who.current) =>
+  boot(accountSession(who), {
+    ...EMPTY_LIBRARY,
+    list_pages: () => ({ pages: [], next_cursor: null, principal: who.current }),
+    list_projects: () => ({ projects: [], next_cursor: null, principal: owner() }),
+  });
+const projectsFailed = () => /Your Projects didn’t load\./.test(document.body.textContent);
+/** Back to the tab: what it lists is asked for again. */
+const returnToTab = async () => {
+  await act(() => window.dispatchEvent(new window.Event("blur")));
+  await act(() => window.dispatchEvent(new window.Event("focus")));
+  for (let i = 0; i < 4; i++) await settle();
+};
+
+test("an account change found by a recovery under the library lists the new account's Projects", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/pages");
+  const who = { current: "one" };
+  const app = await bootEmptyAs(who);
+  await settle();
+  const sessions = sessionRequests(app);
+  const projects = toolCalls(app, "list_projects");
+  // Bob signs in from another window; the library's next answer names him.
+  who.current = "bob";
+  await returnToTab();
+  assert.ok(sessionRequests(app) > sessions, "the answer started a recovery");
+  assert.ok(toolCalls(app, "list_projects") > projects, "Bob's Projects were asked for");
+  assert.equal(projectsFailed(), false);
+  assert.equal(waitingOnProjects(), false);
+});
+
+test("an account change found by a recovery under an open Page leaves the new account's Projects listed", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  const who = { current: "one" };
+  const app = await bootEmptyAs(who);
+  await settle();
+  const projects = toolCalls(app, "list_projects");
+  const goTo = () => click(document.querySelector("button.pages-trigger.document-switcher"));
+  // Bob signs in from another window; Go to's walk names him.
+  who.current = "bob";
+  await goTo();
+  for (let i = 0; i < 4; i++) await settle();
+  if (!document.querySelector('.picker-index a[href="/pages"]')) await goTo();
+  await click(document.querySelector('.picker-index a[href="/pages"]'));
+  await settle();
+  assert.ok(markup(".library-view"), "All Pages shows");
+  assert.equal(projectsFailed(), false, "no failure for Projects nobody asked for");
+  assert.equal(waitingOnProjects(), false);
+  assert.equal(toolCalls(app, "list_projects"), projects + 1, "the recovery asks for Bob");
+});
+
+test("Projects that keep naming someone else after an account change stop at the cap", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/pages");
+  const who = { current: "one" };
+  const app = await bootEmptyAs(who, () => (who.current === "one" ? "one" : "carol"));
+  await settle();
+  const projects = toolCalls(app, "list_projects");
+  who.current = "bob";
+  await returnToTab();
+  const asked = toolCalls(app, "list_projects");
+  // Bob's first screen asks, then each check does.
+  assert.ok(asked - projects <= 2 + RECOVERY_RERUNS, `${asked - projects} asks`);
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(toolCalls(app, "list_projects"), asked, "and then it stops");
+  assert.equal(projectsFailed(), true, "Try again is what is left");
+});
