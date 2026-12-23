@@ -750,7 +750,7 @@ export function listingView({ state, items }: { state: ListingState; items: read
     kept: state.name === "kept",
     // The server's code for a failed first page, or null.
     failureCode: state.name === "failed" || state.name === "kept" ? state.code : null,
-    empty: state.name === "ready" && items.length === 0,
+    empty: (state.name === "ready" || state.name === "rechecking") && items.length === 0,
     canLoadMore: state.name === "ready" && state.cursor !== null,
     loadingMore: state.name === "more",
     stalled: state.name === "stalled",

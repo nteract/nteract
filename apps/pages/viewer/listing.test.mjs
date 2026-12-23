@@ -141,6 +141,21 @@ test("a return refresh that goes unanswered keeps the rows and their cursor", as
   assert.equal(requests[4].cursor, "c2", "Load more continues where the rows ended");
 });
 
+test("a return refresh on an empty listing stays empty while the recheck is in flight", async () => {
+  const { listing, requests, view } = harness();
+  listing.load();
+  requests[0].resolve({ items: [], cursor: null });
+  await settle();
+  assert.equal(view().empty, true);
+  listing.refresh();
+  assert.equal(view().refreshing, true);
+  assert.equal(view().empty, true, "an empty listing stays empty during a background recheck");
+  requests[1].resolve({ items: [], cursor: null });
+  await settle();
+  assert.equal(view().empty, true);
+  assert.equal(view().refreshing, false);
+});
+
 test("a return refresh the server answers with an error lists nothing", async () => {
   const { listing, requests, view, ids } = harness();
   listing.load({ projectId });

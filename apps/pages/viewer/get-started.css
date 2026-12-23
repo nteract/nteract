@@ -298,14 +298,12 @@
 
 /* On a phone the screen starts right under the list's name, so the top of
    the example shows before any scrolling. "Blank Page" does New Page's job
-   here, and an empty listing has nothing to group or sort. */
+   here. */
 @media (max-width: 640px) {
-  body:has(.get-started) .library-list-heading > button,
-  body:has(.get-started) .library-options {
+  body:has(.get-started) .library-list-heading > button {
     display: none;
   }
-  body:has(.get-started) .library-list-heading,
-  body:has(.get-started) .library-controls-plain {
+  body:has(.get-started) .library-list-heading {
     margin-bottom: 0;
   }
   .get-started {

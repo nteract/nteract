@@ -4306,3 +4306,50 @@ test("Home takes the Loose Pages count only from its own account's answer", asyn
   assert.match(own.host.querySelector(".home-loose .home-meta").textContent, /^212 Pages/);
   await own.unmount();
 });
+
+test("All Pages omits group, sort and display controls while Get started is shown", async () => {
+  let holdRecheck = false;
+  let pendingRecheck = null;
+  const tool = async (name) => {
+    if (name === "search_pages") return noBodySearch();
+    if (name === "page_cards") return { cards: {} };
+    if (name === "list_pages" && holdRecheck) {
+      holdRecheck = false;
+      return new Promise((resolve) => {
+        pendingRecheck = resolve;
+      });
+    }
+    return { pages: [], next_cursor: null, principal: "user:alice" };
+  };
+  const base = libraryProps({ tool, onStarter: async () => {} });
+  const app = await mount(createElement(Library, base));
+  assert.equal(
+    app.host.querySelector(".library-options"),
+    null,
+    "no filter/sort/display controls over Get started",
+  );
+  // A tab-return recheck keeps Get started steady and never flashes controls.
+  holdRecheck = true;
+  await act(async () => {
+    window.dispatchEvent(new window.Event("blur"));
+    window.dispatchEvent(new window.Event("focus"));
+  });
+  await settle();
+  assert.ok(pendingRecheck, "blur+focus triggers a background recheck");
+  assert.equal(
+    app.host.querySelector(".library-options"),
+    null,
+    "controls stay absent during background recheck",
+  );
+  pendingRecheck({ pages: [], next_cursor: null, principal: "user:alice" });
+  await settle();
+  // A search leaves Get started and restores the list's sort/display controls.
+  await app.rerender(createElement(Library, { ...base, view: { query: "notes" } }));
+  await settle();
+  assert.ok(app.host.querySelector(".library-options"), "controls return during search");
+  // Clearing search returns to Get started and removes the controls again.
+  await app.rerender(createElement(Library, base));
+  await settle();
+  assert.equal(app.host.querySelector(".library-options"), null, "controls vanish again");
+  await app.unmount();
+});

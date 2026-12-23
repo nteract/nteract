@@ -17,6 +17,7 @@ try {
   const preview = screen.locator(".get-started-preview");
   await expect(tabs).toHaveCount(starterIds.length);
   await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+  await expect(owner.locator(".library-options")).toHaveCount(0);
   await expect(screen.getByText(`“${starterContent.weekly.prompt}”`)).toBeVisible();
   await expect(screen.getByText(`Reads ${starterContent.weekly.reads}`)).toBeVisible();
   // The preview is the starter's real content: its chart and its table.
@@ -66,6 +67,7 @@ try {
     await expect(owner.locator("html")).toHaveClass(new RegExp(scheme));
     for (const [name, viewport] of widths) {
       await owner.setViewportSize(viewport);
+      await expect(owner.locator(".library-options")).toHaveCount(0);
       await tabs.first().click();
       await expect(drawnChart(preview)).toContainText("Week 7", { timeout: 30000 });
       // The chart redraws at its new width a moment after the resize.

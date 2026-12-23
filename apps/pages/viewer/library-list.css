@@ -94,6 +94,9 @@
   justify-content: flex-end;
   border-bottom: 0;
 }
+.library-controls-plain:not(:has(.library-options)) {
+  margin-bottom: 0;
+}
 .library-project-banner-info {
   display: flex;
   flex-direction: column;
