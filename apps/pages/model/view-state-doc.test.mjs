@@ -6,6 +6,7 @@ import {
   STATE_LIMITS,
   applyPreparedStateMutation,
   channelStateKey,
+  channelTypeRules,
   checkStateValue,
   computeStateSince,
   effectiveViewModelState,
@@ -40,6 +41,7 @@ test("stateGenesis is deterministic for a derived state UUID", async () => {
   const b = stateGenesis(uuid);
   assert.deepEqual(A.save(a), A.save(b));
   assert.equal(a.format, 1);
+  assert.equal(a.seq, 0);
   assert.deepEqual(a.values, {});
 });
 
@@ -248,4 +250,115 @@ test("prepareStateMutation enforces patch byte cap (4 KiB) and per-view byte cap
     () => prepareStateMutation(doc, { view_id: "explorer", patch: { k9: chunk } }, vm),
     (err) => err.code === "state_too_large" && err.status === 413,
   );
+});
+
+test("applyPreparedStateMutation advances seq once per mutation and not at all for a no-op", async () => {
+  const vm = meta();
+  let doc = stateGenesis(await stateDocUuid(PAGE_ID));
+  const apply = (request) => {
+    const prepared = prepareStateMutation(doc, { view_id: "explorer", ...request }, vm);
+    doc = A.change(doc, (d) => applyPreparedStateMutation(d, prepared));
+    return doc.seq;
+  };
+  assert.equal(apply({ patch: { threshold: 0.8, selectedRun: "r1" } }), 1);
+  const heads = A.getHeads(doc);
+  assert.equal(apply({ patch: { threshold: 0.8 } }), 1);
+  assert.deepEqual(A.getHeads(doc), heads, "a no-op writes no change");
+  assert.equal(apply({ reset: ["threshold"] }), 2);
+});
+
+test("a key in both patch and reset is refused", async () => {
+  const doc = stateGenesis(await stateDocUuid(PAGE_ID));
+  const refused = (key) => (error) =>
+    error.code === "invalid_state" &&
+    error.status === 400 &&
+    error.message === `Key "${key}" cannot appear in both patch and reset.`;
+  assert.throws(
+    () =>
+      prepareStateMutation(
+        doc,
+        { view_id: "explorer", patch: { threshold: 0.9 }, reset: ["selectedRun", "threshold"] },
+        meta(),
+      ),
+    refused("threshold"),
+  );
+  for (const request of [
+    { patch: { value: "r1" }, reset: ["value"] },
+    { patch: { value: "r1" }, reset: true },
+    { value: "r1", reset: ["value"] },
+  ])
+    assert.throws(
+      () => prepareStateMutation(doc, { channel: "selection.run", ...request }),
+      refused("value"),
+    );
+  // Different keys may share a request.
+  const mixed = prepareStateMutation(
+    doc,
+    { view_id: "explorer", patch: { threshold: 0.9 }, reset: ["selectedRun"] },
+    meta(),
+  );
+  assert.equal(mixed.changed, true);
+});
+
+test("expected fences a view-scoped reset against the live value, or the default without one", async () => {
+  const vm = meta();
+  let doc = stateGenesis(await stateDocUuid(PAGE_ID));
+  const prepare = (request) => prepareStateMutation(doc, { view_id: "explorer", ...request }, vm);
+  const conflict = (key, current) => (error) =>
+    error.code === "state_conflict" &&
+    error.status === 409 &&
+    error.key === key &&
+    error.current === current;
+
+  assert.throws(
+    () => prepare({ reset: ["threshold"], expected: { threshold: 0.8 } }),
+    conflict("threshold", 0.5),
+  );
+  const write = prepare({ patch: { threshold: 0.9, selectedRun: "r2" } });
+  doc = A.change(doc, (d) => applyPreparedStateMutation(d, write));
+  assert.throws(
+    () => prepare({ reset: ["threshold"], expected: { threshold: 0.8 } }),
+    conflict("threshold", 0.9),
+  );
+  assert.throws(
+    () => prepare({ reset: ["selectedRun"], expected: { selectedRun: null } }),
+    conflict("selectedRun", "r2"),
+  );
+  assert.deepEqual(prepare({ reset: ["threshold"], expected: { threshold: 0.9 } }).deletes, [
+    viewStateKey("explorer", "root", "threshold", 1),
+  ]);
+});
+
+test("a direct channel write must satisfy every type the Page's views declare for it", async () => {
+  const doc = stateGenesis(await stateDocUuid(PAGE_ID));
+  const link = (view_id, value, rule) => ({
+    view_id,
+    state: { run: value },
+    persistence: { run: { scope: "channel", name: "selection.run", ...rule } },
+    state_since: { run: 1 },
+  });
+  const write = (views, value) =>
+    prepareStateMutation(
+      doc,
+      { channel: "selection.run", patch: { value } },
+      undefined,
+      channelTypeRules(views, "selection.run"),
+    );
+  const refused = (error) => error.code === "invalid_state" && error.status === 400;
+
+  const nullable = link("scatter", null, { type: "string" });
+  assert.equal(write([nullable], "r1").changed, true);
+  assert.equal(write([nullable], null).changed, true);
+  assert.throws(() => write([nullable], 7), /view "scatter" key "run"\) must be string/);
+
+  const required = link("summary", "r0", { type: "string", mode: "read" });
+  assert.throws(() => write([nullable, required], null), refused);
+
+  // Untyped links, other channels and shared keys constrain nothing.
+  const untyped = link("notes", "", {});
+  const other = link("other", 0, { type: "number", name: "selection.other" });
+  assert.deepEqual(channelTypeRules([untyped, other, meta()], "selection.run"), [
+    { view_id: "explorer", key: "selectedRun", type: "string", allowNull: true },
+  ]);
+  assert.equal(write([untyped, other], 7).changed, true);
 });

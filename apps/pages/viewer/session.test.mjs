@@ -959,3 +959,21 @@ test("session tracks thread activity stale/expiry transitions and browser commen
   t.mock.timers.tick(255_000);
   assert.equal(session.threadActivity.size, 0, "5m expiry clears thread activity");
 });
+
+test("saveViewState passes the host's live state and its seq on", async (t) => {
+  const session = new PageSession("fixture");
+  session.canWrite = true;
+  const live_state = { shared: { threshold: 0.8 }, channels: {} };
+  const sent = [];
+  let answer = { ok: true, changed: true, state_seq: 3, live_state };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    sent.push([String(url), JSON.parse(init.body)]);
+    return Response.json(answer);
+  });
+  const write = { view_id: "chart", view_revision: "2", patch: { threshold: 0.8 } };
+  assert.deepEqual(await session.saveViewState(write), { status: "ok", live_state, state_seq: 3 });
+  assert.deepEqual(sent, [["/api/pages/fixture/view-state", write]]);
+  // A host that doesn't number its state leaves the field out.
+  answer = { ok: true, changed: true, live_state };
+  assert.deepEqual(await session.saveViewState(write), { status: "ok", live_state });
+});

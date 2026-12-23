@@ -1011,8 +1011,15 @@ export class PageSession {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(patchRequest),
         ...(options?.keepalive ? { keepalive: true } : {}),
-      })) as { live_state?: import("../shared/view-state.ts").LiveViewState } | null;
-      return { status: "ok", ...(body?.live_state ? { live_state: body.live_state } : {}) };
+      })) as {
+        live_state?: import("../shared/view-state.ts").LiveViewState;
+        state_seq?: number;
+      } | null;
+      return {
+        status: "ok",
+        ...(body?.live_state ? { live_state: body.live_state } : {}),
+        ...(typeof body?.state_seq === "number" ? { state_seq: body.state_seq } : {}),
+      };
     } catch (error) {
       const status = (error as { status?: number } | null)?.status;
       // Network errors (no HTTP status), 429, and 5xx are transient/retryable;

@@ -89,8 +89,8 @@ export function useModelState<T = unknown>(
 
 /**
  * Subscribe to a view-local model key (e.g. hover, tooltip, temporary UI) and
- * return `[value, setValue]`. Never calls `save_changes()`, so updates stay
- * strictly local to this browser tab.
+ * return `[value, setValue]`. Never calls `save_changes()` and never marks the
+ * key changed, so a later save of another key doesn't carry it either.
  */
 export function useLocalState<T = unknown>(
   key: string,
@@ -108,7 +108,8 @@ export function useLocalState<T = unknown>(
     (next: T | ((previous: T) => T)) => {
       const resolved =
         typeof next === "function" ? (next as (previous: T) => T)(model.get(key) as T) : next;
-      model.set(key, resolved);
+      if (model.setLocal) model.setLocal(key, resolved);
+      else model.set(key, resolved);
     },
     [model, key],
   );

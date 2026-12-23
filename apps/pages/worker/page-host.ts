@@ -80,6 +80,7 @@ import {
 import { StateRateLimiter } from "./state-rate-limiter.ts";
 import {
   applyPreparedStateMutation,
+  channelTypeRules,
   prepareStateMutation,
   readViewLiveState,
   viewStateMetaFromRecord,
@@ -1675,7 +1676,9 @@ export class Page {
   }
 
   /** Load `pages.state` on boot if its marker key is stored, recovering any
-   * pending journaled `set_view_state` mutations. */
+   * pending journaled `set_view_state` mutations. An unsupported format is
+   * skipped on boot so the Page itself still opens; `ensureStateDocument()`
+   * refuses to overwrite it. */
   async loadStateIfStored() {
     const marker = await this.ctx.storage.get<{ format?: number }>("host/state");
     if (!marker || marker.format !== WRITTEN_FORMATS[STATE_MODULE.type]) return;
@@ -1696,11 +1699,22 @@ export class Page {
     }
   }
 
-  /** Create and persist `pages.state` on demand (e.g. first persisted view or write). */
+  /** Create and persist `pages.state` on demand (e.g. first persisted view or write).
+   * `stateHandle` is set only once the marker is durable: a boot loads the
+   * document from the marker alone, so state served without one would be lost.
+   * A failed attempt starts over on the next call. */
   async ensureStateDocument() {
     if (this.stateHandle) return this.stateHandle;
+    const existing = await this.ctx.storage.get<{ format?: number }>("host/state");
+    if (existing && existing.format !== WRITTEN_FORMATS[STATE_MODULE.type]) {
+      throw new HttpError(
+        409,
+        `Unsupported pages.state format ${existing.format}`,
+        "unsupported_state_format",
+      );
+    }
     const docId = await this.stateDocumentId();
-    this.stateHandle = await this.importDerived(
+    const handle = await this.importDerived(
       STATE_MODULE,
       loadedPageValue(this.stateUuid, "state ID"),
     );
@@ -1708,12 +1722,29 @@ export class Page {
     await loadedPageValue(this.plain, "sync host").flush([docId]);
     await this.ctx.storage.put("host/state", { format: WRITTEN_FORMATS[STATE_MODULE.type] });
     await this.ctx.storage.sync();
-    return this.stateHandle;
+    this.stateHandle = handle;
+    return handle;
   }
 
   /** Forget the shared state document when the Page is purged or dropped. */
   dropState() {
     this.stateHandle = undefined;
+  }
+
+  /** The types this Page's views declare for channel `name`. A view whose
+   * record can't be read draws nothing, so it constrains nothing. */
+  channelTypeRules(name: string) {
+    return channelTypeRules(
+      this.servedViews().flatMap(([viewId]) => {
+        try {
+          const view = readView(this.viewDoc(viewId), viewId);
+          return view ? [viewStateMetaFromRecord(view)] : [];
+        } catch {
+          return [];
+        }
+      }),
+      name,
+    );
   }
 
   /**
@@ -1731,10 +1762,20 @@ export class Page {
       request.view_id !== undefined
         ? readView(this.viewDoc(request.view_id), request.view_id)
         : undefined;
+    // A mount keeps writing until it is torn down, which can be after a newer
+    // revision of its view landed with new types or generations.
+    if (
+      request.view_revision !== undefined &&
+      viewRecord &&
+      request.view_revision !== viewRecord.revision
+    )
+      throw new HttpError(409, "View changed before this state update.", "state_stale_view");
     const viewMeta = viewRecord ? viewStateMetaFromRecord(viewRecord) : undefined;
+    const channelRules =
+      request.channel !== undefined ? this.channelTypeRules(request.channel) : undefined;
     let prepared;
     try {
-      prepared = prepareStateMutation(this.stateDoc(), request, viewMeta);
+      prepared = prepareStateMutation(this.stateDoc(), request, viewMeta, channelRules);
     } catch (error) {
       const e = error as { status?: number; code?: string; message?: string };
       throw new HttpError(
@@ -1756,6 +1797,7 @@ export class Page {
     return {
       ok: true,
       changed: prepared.changed,
+      state_seq: this.stateDoc()?.seq ?? 0,
       ...(live_state ? { live_state } : {}),
     };
   }

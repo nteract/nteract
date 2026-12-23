@@ -29,6 +29,7 @@ import {
   prepareStateMutation,
   readViewLiveState,
   viewStateMetaFromRecord,
+  type ChannelTypeRule,
   type StatePatchRequest,
   type ViewStateDoc,
 } from "../model/view-state-doc.ts";
@@ -87,6 +88,7 @@ export interface PageToolsHost {
   stateDoc(): ViewStateDoc | undefined;
   ensureStateDocument(): Promise<HostHandle>;
   chargeStateRate(principal: string, target: string): void;
+  channelTypeRules(name: string): ChannelTypeRule[];
   pageEditable(): boolean;
   identify(request: Request): Promise<PageIdentity>;
   sourceBytesCache(): SourceBytesCache | null;
@@ -814,6 +816,7 @@ export async function writeViewState(
   const viewRecord =
     typeof req.view_id === "string" ? readView(host.viewDoc(req.view_id), req.view_id) : undefined;
   const viewMeta = viewRecord ? viewStateMetaFromRecord(viewRecord) : undefined;
+  const channelRules = req.channel !== undefined ? host.channelTypeRules(req.channel) : undefined;
   const agent = agentFromProvenance(
     "clientProvenance" in identity ? identity.clientProvenance : undefined,
   );
@@ -844,7 +847,7 @@ export async function writeViewState(
       requireSupportedSchema(loadedPageValue(host.handle, "document handle").doc());
       host.chargeStateRate(identity.principal, req.view_id ?? req.channel ?? "page");
       try {
-        prepareStateMutation(host.stateDoc(), req, viewMeta);
+        prepareStateMutation(host.stateDoc(), req, viewMeta, channelRules);
       } catch (error) {
         const e = error as { status?: number; code?: string; message?: string };
         throw new HttpError(
@@ -858,7 +861,12 @@ export async function writeViewState(
     schemaDoc: () => loadedPageValue(host.handle, "document handle").doc(),
     pageHeads: () => A.getHeads(loadedPageValue(host.handle, "document handle").doc()),
     apply: (draft) => {
-      const checked = prepareStateMutation(draft as unknown as ViewStateDoc, req, viewMeta);
+      const checked = prepareStateMutation(
+        draft as unknown as ViewStateDoc,
+        req,
+        viewMeta,
+        channelRules,
+      );
       applyPreparedStateMutation(draft as unknown as ViewStateDoc, checked);
       const live_state = viewMeta
         ? readViewLiveState(draft as unknown as ViewStateDoc, viewMeta)

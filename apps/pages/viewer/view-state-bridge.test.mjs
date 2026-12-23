@@ -158,12 +158,13 @@ test("createViewStateBridge debounces with RxJS virtual time and skips writes wh
     persistence: PERSISTENCE,
     canWrite: false,
     scheduler,
-    send: async (patch) => {
-      sent.push(patch);
+    send: async (write) => {
+      sent.push(write);
       return "ok";
     },
   });
   ro.propose({ threshold: 0.9 });
+  ro.reset(["threshold"]);
   scheduler.flush();
   assert.deepEqual(sent, []);
 
@@ -172,8 +173,8 @@ test("createViewStateBridge debounces with RxJS virtual time and skips writes wh
     canWrite: true,
     debounceMs: 80,
     scheduler,
-    send: async (patch) => {
-      sent.push(patch);
+    send: async (write) => {
+      sent.push(write);
       return "ok";
     },
   });
@@ -181,6 +182,195 @@ test("createViewStateBridge debounces with RxJS virtual time and skips writes wh
   bridge.propose({ threshold: 0.75 });
   scheduler.flush();
   await Promise.resolve();
-  assert.deepEqual(sent, [{ threshold: 0.75 }]);
+  assert.deepEqual(sent, [{ patch: { threshold: 0.75 } }]);
   bridge.close();
+});
+
+const bridgeState = (fields) => ({ ...INITIAL_BRIDGE_STATE, ...fields });
+const step = (state, event) => stateBridgeTransition(bridgeState(state), event);
+const reset = { type: "reset", keys: ["threshold"] };
+
+test("a reset with nothing in flight drops the edits it covers and goes out at once", () => {
+  assert.deepEqual(step({}, reset), {
+    state: bridgeState({ status: "in_flight", inFlightReset: ["threshold"] }),
+    effects: [{ type: "cancel_timers" }, { type: "send", reset: ["threshold"] }],
+  });
+
+  // The other key's edit is kept, and follows the reset's answer.
+  const buffering = step(
+    { status: "buffering", pending: { threshold: 0.9, selectedRun: "r1" } },
+    reset,
+  );
+  assert.deepEqual(buffering, {
+    state: bridgeState({
+      status: "in_flight",
+      pending: { selectedRun: "r1" },
+      inFlightReset: ["threshold"],
+    }),
+    effects: [{ type: "cancel_timers" }, { type: "send", reset: ["threshold"] }],
+  });
+  const acked = stateBridgeTransition(buffering.state, { type: "ack" });
+  assert.deepEqual(acked.effects, [{ type: "send", patch: { selectedRun: "r1" } }]);
+  assert.equal(acked.state.inFlightReset, null);
+});
+
+test("a reset waits for the save in flight, whatever its answer, and runs last", () => {
+  const queued = step(
+    { status: "in_flight", inFlight: { threshold: 0.8 }, pending: { threshold: 0.9 } },
+    reset,
+  );
+  assert.deepEqual(queued.effects, [], "nothing is sent beside the save in flight");
+  assert.equal(queued.state.pending, null);
+  assert.deepEqual(queued.state.pendingReset, ["threshold"]);
+
+  for (const type of ["ack", "refused"]) {
+    const next = stateBridgeTransition(queued.state, { type });
+    assert.deepEqual(next.effects, [{ type: "send", reset: ["threshold"] }], type);
+    assert.deepEqual(next.state.inFlightReset, ["threshold"], type);
+  }
+
+  // A save to retry is older than the reset, so its key isn't sent again.
+  const throttled = stateBridgeTransition(queued.state, { type: "retryable" });
+  assert.equal(throttled.state.status, "throttled");
+  assert.equal(throttled.state.pending, null);
+  assert.deepEqual(stateBridgeTransition(throttled.state, { type: "retry_timer" }).effects, [
+    { type: "send", reset: ["threshold"] },
+  ]);
+
+  // Pressed while throttled, it also takes the retry's place.
+  const pressed = step({ status: "throttled", pending: { threshold: 0.8 }, failures: 1 }, reset);
+  assert.deepEqual(pressed.effects, []);
+  assert.deepEqual(stateBridgeTransition(pressed.state, { type: "retry_timer" }).effects, [
+    { type: "send", reset: ["threshold"] },
+  ]);
+});
+
+test("an edit made after a reset wins over it", () => {
+  const edit = { type: "patch", patch: { threshold: 0.3 } };
+  // Still queued: the edit replaces it.
+  const queued = step(
+    { status: "in_flight", inFlight: { threshold: 0.8 }, pendingReset: ["threshold"] },
+    edit,
+  );
+  assert.equal(queued.state.pendingReset, null);
+  assert.deepEqual(stateBridgeTransition(queued.state, { type: "ack" }).effects, [
+    { type: "send", patch: { threshold: 0.3 } },
+  ]);
+  // Already sent and then failed: only the edit is retried.
+  const sent = step({ status: "in_flight", inFlightReset: ["threshold"] }, edit);
+  const failed = stateBridgeTransition(sent.state, { type: "retryable" });
+  assert.equal(failed.state.pendingReset, null);
+  assert.deepEqual(failed.state.pending, { threshold: 0.3 });
+  // With no later edit, the reset itself is retried.
+  assert.deepEqual(
+    step({ status: "in_flight", inFlightReset: ["threshold"] }, { type: "retryable" }).state
+      .pendingReset,
+    ["threshold"],
+  );
+});
+
+test("a reset pressed during the cooldown is sent when it ends", () => {
+  const suspended = step({ status: "suspended", failures: 3 }, reset);
+  assert.equal(suspended.state.status, "suspended");
+  assert.deepEqual(suspended.effects, []);
+  const resumed = stateBridgeTransition(suspended.state, { type: "resume" });
+  assert.equal(resumed.state.failures, 0);
+  assert.deepEqual(resumed.effects, [{ type: "send", reset: ["threshold"] }]);
+});
+
+test("no event leaves a key in both the queued patch and the queued reset", () => {
+  const statuses = ["idle", "buffering", "in_flight", "throttled", "suspended", "closed"];
+  const events = [
+    { type: "patch", patch: { threshold: 1 } },
+    reset,
+    ...["debounce_fired", "flush_now", "ack", "retryable", "refused", "retry_timer"].map(
+      (type) => ({ type }),
+    ),
+    { type: "resume" },
+    { type: "close" },
+  ];
+  const queues = [
+    {},
+    { pending: { threshold: 0.9 } },
+    { pendingReset: ["threshold"] },
+    { pending: { selectedRun: "r1" }, pendingReset: ["threshold"] },
+  ];
+  const flights = [{}, { inFlight: { threshold: 0.8 } }, { inFlightReset: ["threshold"] }];
+  for (const status of statuses)
+    for (const queue of queues)
+      for (const flight of flights)
+        for (const event of events) {
+          const { state, effects } = step({ status, ...queue, ...flight }, event);
+          const at = JSON.stringify({ status, queue, flight, event });
+          for (const key of state.pendingReset ?? [])
+            assert.ok(!Object.hasOwn(state.pending ?? {}, key), at);
+          for (const effect of effects)
+            for (const key of effect.reset ?? [])
+              assert.ok(!Object.hasOwn(effect.patch ?? {}, key), at);
+        }
+});
+
+/** A bridge whose requests the test answers one at a time. */
+function heldBridge() {
+  const scheduler = new TestScheduler((a, b) => assert.deepEqual(a, b));
+  const requests = [];
+  const settled = [];
+  const bridge = createViewStateBridge({
+    persistence: PERSISTENCE,
+    canWrite: true,
+    scheduler,
+    send: (write, options) =>
+      new Promise((answer) => requests.push({ write, answer, keepalive: options?.keepalive })),
+    onSettled: (...args) => settled.push(args),
+  });
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  return { bridge, scheduler, requests, settled, tick, writes: () => requests.map((r) => r.write) };
+}
+
+test("bridge.reset sends only writable keys, after the save in flight, and passes the ack's seq on", async () => {
+  const { bridge, scheduler, requests, settled, tick, writes } = heldBridge();
+  bridge.reset(["readonlyNote", "hoveredId"]);
+  assert.deepEqual(writes(), []);
+
+  bridge.propose({ threshold: 0.8 });
+  scheduler.flush();
+  bridge.propose({ threshold: 0.9 });
+  bridge.reset(["threshold", "readonlyNote"]);
+  await tick();
+  assert.deepEqual(writes(), [{ patch: { threshold: 0.8 } }]);
+  assert.equal(bridge.hasLocalKey("threshold"), true);
+
+  const live_state = { shared: { threshold: 0.8 }, channels: {} };
+  requests[0].answer({ status: "ok", live_state, state_seq: 3 });
+  await tick();
+  assert.deepEqual(settled, [["ack", live_state, 3]]);
+  assert.deepEqual(writes(), [{ patch: { threshold: 0.8 } }, { reset: ["threshold"] }]);
+  assert.equal(bridge.hasLocalKey("threshold"), true, "the reset is still unanswered");
+
+  requests[1].answer({ status: "ok", live_state: { shared: {}, channels: {} }, state_seq: 4 });
+  await tick();
+  assert.equal(bridge.status, "idle");
+  assert.equal(bridge.hasLocalKey("threshold"), false);
+  bridge.close();
+});
+
+test("a teardown flush waits for the save in flight; an unloading document can't", async () => {
+  for (const unloading of [false, true]) {
+    const { bridge, scheduler, requests, tick, writes } = heldBridge();
+    bridge.propose({ threshold: 0.8 });
+    scheduler.flush();
+    bridge.propose({ selectedRun: "r1" });
+    bridge.reset(["threshold"]);
+    bridge.flush({ unloading });
+    bridge.close();
+    await tick();
+    const last = { patch: { selectedRun: "r1" }, reset: ["threshold"] };
+    if (!unloading) {
+      assert.deepEqual(writes(), [{ patch: { threshold: 0.8 } }]);
+      requests[0].answer("ok");
+      await tick();
+    }
+    assert.deepEqual(writes(), [{ patch: { threshold: 0.8 } }, last]);
+    assert.equal(requests[1].keepalive, true);
+  }
 });

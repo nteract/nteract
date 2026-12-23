@@ -36,6 +36,7 @@ import {
 import {
   createViewStateBridge,
   writablePersistedKeys,
+  type BridgeWrite,
   type SavePatchOutcome,
 } from "./view-state-bridge.ts";
 import { createWideToggle } from "./wide-blocks.ts";
@@ -964,35 +965,68 @@ export function mount(
                             }
                             return persisted;
                           };
+                          const saveWrite = async (
+                            { patch = {}, reset = [] }: BridgeWrite,
+                            opts?: { keepalive?: boolean },
+                          ): Promise<SavePatchOutcome> => {
+                            if (!saveViewState) return { status: "refused" };
+                            const writes: { key: string; value?: unknown; reset: boolean }[] = [
+                              ...reset.map((key) => ({ key, reset: true })),
+                              ...Object.entries(patch).map(([key, value]) => ({
+                                key,
+                                value,
+                                reset: false,
+                              })),
+                            ];
+                            let last: SavePatchOutcome = { status: "ok" };
+                            for (let i = 0; i < writes.length; i += 16) {
+                              const chunk = writes.slice(i, i + 16);
+                              const sets = chunk.filter((write) => !write.reset);
+                              const resets = chunk.filter((write) => write.reset);
+                              // `latest$` holds the newest revision with this mount's code
+                              // and generations: a title change keeps the mount and its
+                              // right to write, a remount leaves it behind.
+                              last = await saveViewState(
+                                {
+                                  view_id: plan.view.view_id,
+                                  view_revision: latest$.value.view.revision,
+                                  ...(sets.length && {
+                                    patch: Object.fromEntries(
+                                      sets.map(({ key, value }) => [key, value]),
+                                    ),
+                                  }),
+                                  ...(resets.length && { reset: resets.map(({ key }) => key) }),
+                                },
+                                opts,
+                              );
+                              if (last.status !== "ok") return last;
+                            }
+                            return last;
+                          };
                           if (persistedKeys.length > 0 && saveViewState && !card) {
                             stateBridge = createViewStateBridge({
                               persistence: viewMeta.persistence,
                               canWrite: true,
-                              send: async (patch, opts) => {
-                                const entries = Object.entries(patch);
-                                let last: SavePatchOutcome = { status: "ok" };
-                                for (let i = 0; i < entries.length; i += 16) {
-                                  const chunk = Object.fromEntries(entries.slice(i, i + 16));
-                                  last = await saveViewState(
-                                    { view_id: plan.view.view_id, patch: chunk },
-                                    opts,
-                                  );
-                                  if (last.status !== "ok") return last;
-                                }
-                                return last;
-                              },
-                              onSettled: (reason, liveState) => {
+                              send: saveWrite,
+                              onSettled: (reason, liveState, ackSeq) => {
                                 if (reason === "ack") {
-                                  // Reconcile skipped keys from the host's authoritative post-write
-                                  // `live_state`, never from a potentially pre-ack WebSocket doc.
-                                  if (liveState)
-                                    pushPersisted(persistedFromLiveState(liveState), true);
+                                  // The answer and the synced document arrive in either
+                                  // order. Skipped keys take the newer of the two.
+                                  const latestStateSeq = latestStateDoc?.seq ?? 0;
+                                  const ackIsNewest =
+                                    liveState && ackSeq !== undefined && ackSeq >= latestStateSeq;
+                                  pushPersisted(
+                                    ackIsNewest
+                                      ? persistedFromLiveState(liveState)
+                                      : effectiveViewModelState(latestStateDoc, viewMeta).persisted,
+                                    true,
+                                  );
                                   return;
                                 }
                                 pushRemoteState(latestStateDoc);
                               },
                             });
-                            onPageHide = () => stateBridge?.flush();
+                            onPageHide = () => stateBridge?.flush({ unloading: true });
                             doc.defaultView?.addEventListener("pagehide", onPageHide);
                           }
                           let currentDirtyKeys = initialEffective?.dirtyKeys ?? [];
@@ -1003,16 +1037,24 @@ export function mount(
                           updateResetButton();
                           resetStateButton.onclick =
                             saveViewState && !card
-                              ? async () => {
-                                  const keys = [...currentDirtyKeys];
+                              ? () => {
+                                  // An edit still on its way isn't in the synced document,
+                                  // so its key isn't dirty there yet.
+                                  const keys = persistedKeys.filter(
+                                    (key) =>
+                                      currentDirtyKeys.includes(key) ||
+                                      stateBridge?.hasLocalKey(key),
+                                  );
                                   if (keys.length === 0) return;
-                                  for (let i = 0; i < keys.length; i += 16) {
-                                    const res = await saveViewState({
-                                      view_id: plan.view.view_id,
-                                      reset: keys.slice(i, i + 16),
-                                    });
-                                    if (res.status !== "ok") break;
+                                  if (!stateBridge) {
+                                    void saveWrite({ reset: keys });
+                                    return;
                                   }
+                                  // The frame still shows the edits this drops. The reset's
+                                  // answer puts the defaults back, even for a key the host
+                                  // never stored and so won't sync a change for.
+                                  for (const key of keys) skippedRemote.add(key);
+                                  stateBridge.reset(keys);
                                 }
                               : null;
                           // A card's frame mounts in the caller's own

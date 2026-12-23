@@ -29,6 +29,7 @@ export type LifecycleEvent = "fail" | "dispose" | "initialized" | "load" | "load
 export interface LocalModel {
   get(key: string): unknown;
   set(key: string, value: unknown): void;
+  setLocal?(key: string, value: unknown): void;
   on(event: string, fn: Listener): void;
   off(event?: string | null, fn?: Listener | null): void;
   listening(key: string): boolean;
@@ -39,6 +40,7 @@ export interface LocalModel {
 export interface ScopedModel {
   get(key: string): unknown;
   set(key: string, value: unknown): void;
+  setLocal?(key: string, value: unknown): void;
   on(event: string, callback: Listener): void;
   off(event?: string | null, callback?: Listener | null): void;
   save_changes(): void;
@@ -110,6 +112,15 @@ export function localModel(
       scheduleChange();
       emit(`change:${key}`);
     },
+    // A value that stays in this frame: the key's listeners fire, and no
+    // later save_changes() carries it, even if set() had marked it.
+    setLocal(key: string, value: unknown) {
+      dirty.delete(key);
+      if (Object.is(values.get(key), value) && values.has(key)) return;
+      values.set(key, value);
+      scheduleChange();
+      emit(`change:${key}`);
+    },
     applyRemote(patch: Record<string, unknown>) {
       for (const [key, next] of Object.entries(patch)) {
         const current = values.get(key);
@@ -160,6 +171,7 @@ export function scopedModel(model: LocalModel, signal: AbortSignal): ScopedModel
   const scoped: ScopedModel = {
     get: model.get,
     set: model.set,
+    ...(model.setLocal && { setLocal: model.setLocal }),
     save_changes: model.save_changes,
     send: model.send,
     on(event: string, callback: Listener) {

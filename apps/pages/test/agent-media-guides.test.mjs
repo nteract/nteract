@@ -751,3 +751,16 @@ test("first 3800 chars of /llms/views.txt are self-contained with balanced fence
   assert.match(views, /select\(el\)\.append\("svg"\)/);
   assert.match(mediaGuide("/llms/figures.txt", origin), /## Custom SVG with D3/);
 });
+
+test("the anywidget guide says what save_changes persists and why send does nothing", () => {
+  const guide = mediaGuide("/llms/anywidget.txt", origin);
+  assert.match(
+    guide,
+    /`save_changes\(\)` persists changed keys declared in `persistence` on the root/,
+  );
+  assert.match(
+    guide,
+    /`send\(\)` logs a warning and is a no-op, because Pages has no Python kernel/,
+  );
+  assert.doesNotMatch(guide, /`save_changes\(\)` and `send\(\)` are no-ops/);
+});

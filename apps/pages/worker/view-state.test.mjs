@@ -106,7 +106,7 @@ async function stateHost(t) {
     httpMetadata: { contentType: "text/javascript" },
     customMetadata: { page_id: pageId, hash: modHash },
   });
-  return { host, page, call, tool, edit, ownerToken, viewerToken, modHash };
+  return { host, storage, page, call, tool, edit, ownerToken, viewerToken, modHash };
 }
 
 test("set_view with persistence creates pages.state; /internal/view-state and set_view_state sync across views and restarts", async (t) => {
@@ -277,4 +277,117 @@ test("StateRateLimiter enforces per-view, per-principal, and per-Page bursts and
   assert.equal(limiter.charge("u1", "v1", 1000), null);
   assert.equal(limiter.charge("u1", "v1", 1000), "view");
   assert.equal(limiter.charge("u1", "v1", 1250), null);
+});
+
+/** Save view `view_id` over the fixture's module, creating the module's source first. */
+async function saveView(h, view_id, fields) {
+  if (!h.moduleSaved) {
+    const source = await h.edit(h.host, [
+      { op: "set_source", source_id: "mod", name: "mod.js", asset_id: h.modHash },
+    ]);
+    assert.equal(source.status, 200, JSON.stringify(source.body));
+    h.moduleSaved = true;
+  }
+  return h.edit(h.host, [
+    { op: "set_view", view_id, title: view_id, module: { source_id: "mod" }, ...fields },
+  ]);
+}
+
+const THRESHOLD = {
+  state: { threshold: 0.5 },
+  persistence: { threshold: { scope: "shared", type: "number" } },
+};
+
+test("each applied write answers with the state document's next seq", async (t) => {
+  const h = await stateHost(t);
+  assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
+  const write = (body) => h.call(h.host, "/internal/view-state", { view_id: "scatter", ...body });
+  const seq = async (body) => (await write(body)).body.state_seq;
+  assert.equal(await seq({ patch: { threshold: 0.8 } }), 1);
+  assert.equal(await seq({ patch: { threshold: 0.8 } }), 1, "a no-op keeps the seq");
+  const agent = await h.edit(h.host, [
+    { op: "set_view_state", view_id: "scatter", patch: { threshold: 0.9 } },
+  ]);
+  assert.equal(agent.status, 200, JSON.stringify(agent.body));
+  assert.equal(h.host.stateDoc().seq, 2, "an agent's write counts too");
+  assert.equal(await seq({ reset: ["threshold"] }), 3);
+});
+
+test("a write from a mount of an earlier view revision is refused before it changes anything", async (t) => {
+  const h = await stateHost(t);
+  assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
+  const write = (body) => h.call(h.host, "/internal/view-state", { view_id: "scatter", ...body });
+  assert.equal((await write({ view_revision: "1", patch: { threshold: 0.8 } })).status, 200);
+  const moved = await saveView(h, "scatter", {
+    ...THRESHOLD,
+    view_revision: "1",
+    reset_state: true,
+  });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+
+  const before = h.host.stateDoc().seq;
+  for (const body of [{ patch: { threshold: 0.9 } }, { reset: ["threshold"] }]) {
+    const stale = await write({ view_revision: "1", ...body });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.error, "View changed before this state update.");
+  }
+  assert.equal(h.host.stateDoc().seq, before);
+  assert.equal((await write({ view_revision: "2", patch: { threshold: 0.7 } })).status, 200);
+  // A writer that names no revision is not fenced.
+  assert.equal((await write({ patch: { threshold: 0.6 } })).status, 200);
+});
+
+test("direct channel writes are checked against the views that link the channel", async (t) => {
+  const h = await stateHost(t);
+  const saved = await saveView(h, "scatter", {
+    state: { run: null },
+    persistence: { run: { scope: "channel", name: "selection.run", type: "string" } },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const browser = (value) =>
+    h.call(h.host, "/internal/view-state", { channel: "selection.run", patch: { value } });
+  const agent = (value) =>
+    h.edit(h.host, [{ op: "set_view_state", channel: "selection.run", patch: { value } }]);
+  for (const write of [browser, agent]) {
+    const refused = await write(7);
+    assert.equal(refused.status, 400, JSON.stringify(refused.body));
+    assert.match(refused.body.error, /must be string, received number/);
+    const accepted = await write(`run-${write.name}`);
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  }
+});
+
+test("pages.state is served only once its marker is durable, and a failed create starts over", async (t) => {
+  const h = await stateHost(t);
+  const put = h.storage.put.bind(h.storage);
+  const sync = h.storage.sync;
+  let fail = "put";
+  h.storage.put = async (key, value) => {
+    if (key === "host/state" && fail === "put") throw Error("put failed");
+    return put(key, value);
+  };
+  h.storage.sync = async () => {
+    if (fail === "sync" && h.storage.values.has("host/state")) throw Error("sync failed");
+    return sync();
+  };
+  await assert.rejects(h.host.ensureStateDocument(), /put failed/);
+  assert.equal(h.host.stateHandle, undefined);
+  fail = "sync";
+  await assert.rejects(h.host.ensureStateDocument(), /sync failed/);
+  assert.equal(h.host.stateHandle, undefined);
+  fail = undefined;
+  const handle = await h.host.ensureStateDocument();
+  assert.equal(h.host.stateHandle, handle);
+  assert.deepEqual(await h.storage.get("host/state"), { format: 1 });
+});
+
+test("a stored pages.state in another format lets the Page open and refuses to overwrite it", async (t) => {
+  const h = await stateHost(t);
+  await h.storage.put("host/state", { format: 2 });
+  const restarted = h.page();
+  const read = await h.tool(restarted, "read_page", {});
+  assert.equal(read.status, 200);
+  assert.equal(restarted.stateHandle, undefined);
+  await assert.rejects(restarted.ensureStateDocument(), /Unsupported pages\.state format 2/);
+  assert.deepEqual(await h.storage.get("host/state"), { format: 2 });
 });

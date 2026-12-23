@@ -449,7 +449,7 @@ function stubModule(specifier) {
       "  const noop = () => {};",
       "  model.on('change:' + key, noop);",
       "  _ctx.cleanups.push(() => model.off('change:' + key, noop));",
-      "  return [model.get(key), (next) => { const v = typeof next === 'function' ? next(model.get(key)) : next; model.set(key, v); }];",
+      "  return [model.get(key), (next) => { const v = typeof next === 'function' ? next(model.get(key)) : next; if (model.setLocal) model.setLocal(key, v); else model.set(key, v); }];",
       "}",
       "export function useChannel(alias) { return useModelState(alias); }",
       "export function useData(key, format = 'auto') {",
@@ -1100,6 +1100,7 @@ function createLocalModel(initial, signal) {
         if (!signal.aborted) fn();
       }
     },
+    setLocal(key, value) { model.set(key, value); },
     on(event, fn) {
       if (signal.aborted) return;
       if (!listeners.has(event)) listeners.set(event, new Set());

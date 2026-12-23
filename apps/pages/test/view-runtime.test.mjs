@@ -305,3 +305,31 @@ test("useLocalState updates locally without calling save_changes(); useChannel c
   await waitFor(() => el.textContent === "", "unmount");
   await new Promise((resolve) => setTimeout(resolve, 10));
 });
+
+test("useLocalState leaves the key out of another key's save, and works on a model without setLocal", async (t) => {
+  const el = mountDom(t);
+  for (const withSetLocal of [true, false]) {
+    const saved = [];
+    const model = localModel({ hoveredId: null, cohort: "North" }, (patch) => saved.push(patch));
+    if (!withSetLocal) delete model.setLocal;
+    let setHovered;
+    let setCohort;
+    function Panel() {
+      const [hovered, _setHovered] = useLocalState("hoveredId");
+      const [cohort, _setCohort] = useModelState("cohort");
+      setHovered = _setHovered;
+      setCohort = _setCohort;
+      return h("p", null, `${cohort}:${hovered ?? "none"}`);
+    }
+    const cleanup = await createRender(Panel)({ model, el, signal: new AbortController().signal });
+    await waitFor(() => el.textContent === "North:none", "initial render");
+    setHovered("r1");
+    await waitFor(() => el.textContent === "North:r1", "local update");
+    setCohort("West");
+    await waitFor(() => el.textContent === "West:r1", "saved update");
+    if (withSetLocal) assert.deepEqual(saved, [{ cohort: "West" }]);
+    cleanup();
+    await waitFor(() => el.textContent === "", "unmount");
+  }
+  await new Promise((resolve) => setTimeout(resolve, 10));
+});

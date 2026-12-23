@@ -1130,7 +1130,7 @@ export default {
 ## Composition and lifecycle
 
 - **Exports**: default ESM export is an AFM object (\`{ initialize?, render }\`) or async factory, or a named \`render\` function. \`initialize\` runs once before \`render\`; returned cleanup functions run on disposal.
-- **Model events**: \`model.get/set/on/off\` operate locally. \`model.on("change:<key>", fn)\` fires synchronously on set; bare \`model.on("change", fn)\` fires once per microtask batch. \`save_changes()\` and \`send()\` are no-ops (\`send()\` logs a warning—Pages has no Python kernel).
+- **Model events**: \`model.get/set/on/off\` operate locally. \`model.on("change:<key>", fn)\` fires synchronously on set; bare \`model.on("change", fn)\` fires once per microtask batch. \`save_changes()\` persists changed keys declared in \`persistence\` on the root model; every other key, and every child model, stays local. \`send()\` logs a warning and is a no-op, because Pages has no Python kernel.
 - **Child widgets**: optional \`models\` maps child IDs to \`{ module, stylesheet?, state?, data? }\`. Reference them from \`state\` as \`"anywidget:<id>"\` and resolve them via \`host.getWidget(id)\` or \`host.getModel(id)\`.
 - **Imports and updates**: static imports follow the same catalog and \`imports\` rules as every view. A followed \`data\` source updating delivers a new value and fires \`change:<key>\` (and \`change\`) when the view listens; otherwise the view remounts.
 

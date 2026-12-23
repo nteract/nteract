@@ -285,11 +285,15 @@ export interface OutputHostContext {
   styles?: { variables?: Readonly<Record<string, string>> };
 }
 
-/** The AFM model API. Changes stay in the frame: save_changes publishes
- * nothing, and send warns once and delivers nothing. */
+/** The AFM model API. save_changes forwards the root model's changed
+ * `persistedKeys` to `onStateSave` when the embedder provides it, and is
+ * otherwise local. send warns once and delivers nothing. */
 export interface AnyModel<T extends Record<string, unknown> = Record<string, unknown>> {
   get<K extends keyof T>(key: K): T[K];
   set<K extends keyof T>(key: K, value: T[K]): void;
+  /** Set a key without marking it changed: listeners fire, and no later
+   * save_changes carries the value. Absent on other AFM hosts. */
+  setLocal?<K extends keyof T>(key: K, value: T[K]): void;
   on(event: `change:${string}`, callback: () => void): void;
   /** Fires once after any number of keys change together. */
   on(event: "change", callback: () => void): void;

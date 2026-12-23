@@ -9,6 +9,7 @@ import { preparePayload } from "@nteract/output-frame/payload";
 const {
   createWidgetSession,
   localModel,
+  scopedModel,
   WIDGET_STATES,
   widgetTransition,
   VIEW_STATES,
@@ -782,4 +783,30 @@ test("bare React component exports fail with createRender hint while unrelated T
     loadModule: async () => ({ default: { render: markedRender } }),
   });
   await assert.rejects(marked.session.render(marked.el), /reading 'useState'/);
+});
+
+test("setLocal fires listeners and keeps the key out of every later save", async () => {
+  const saved = [];
+  const events = [];
+  const model = localModel({ hovered: null, a: 1 }, (patch) => saved.push(patch));
+  // A view gets the scoped model, so setLocal has to reach through it.
+  const scoped = scopedModel(model, new AbortController().signal);
+  scoped.on("change:hovered", () => events.push("change:hovered"));
+  scoped.on("change", () => events.push("change"));
+
+  scoped.setLocal("hovered", "r1");
+  assert.equal(scoped.get("hovered"), "r1");
+  await Promise.resolve();
+  assert.deepEqual(events, ["change:hovered", "change"]);
+  scoped.setLocal("hovered", "r1");
+  assert.equal(events.length, 2, "the same value fires nothing");
+  scoped.save_changes();
+  assert.deepEqual(saved, []);
+
+  // A key set() marked is unmarked, even when the value doesn't move.
+  scoped.set("hovered", "r2");
+  scoped.setLocal("hovered", "r2");
+  scoped.set("a", 2);
+  scoped.save_changes();
+  assert.deepEqual(saved, [{ a: 2 }]);
 });
