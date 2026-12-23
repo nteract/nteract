@@ -330,30 +330,34 @@ const comparisonAdvice =
 // Keep the standalone example and the data-bound entry on the same recipe.
 function comparisonEntry(rowsExpr: string) {
   const needsData = rowsExpr.includes("useData");
-  return `import { createElement as h, useState } from "react";
+  return `import { useState } from "react";
 import { createRender${needsData ? ", useData" : ""} } from "@nteract/view";
 import * as Plot from "@observablehq/plot";
 import { Figure, FigureHeader, FigurePlot, FigureReadout } from "@/components/ui/figure";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 
-export function Compare({rows, highlight = rows.at(-1)?.run}) {
+export function Compare({ rows, highlight = rows.at(-1)?.run }) {
   const [metric, select] = useState("Tasks");
-  const label = d => d.run + " " + d[metric];
-  return h(Figure, null,
-    h(FigureHeader, {title:"Run comparison"}),
-    h(Select, {value:metric, onValueChange:select},
-      h(SelectTrigger, {"aria-label":"Plot metric"}, h(SelectValue)),
-      h(SelectContent, null, ["Tasks","Minutes"].map(m => h(SelectItem, {key:m, value:m}, m)))),
-    h(FigurePlot, {draw:width => Plot.plot({
-      width, height:132, marginLeft:80, x:{grid:true, label:null, ticks:4}, y:{domain:rows.map(d => d.run), label:null},
-      color:{type:"identity"}, marks:[
-        Plot.barX(rows, {y:"run", x:metric, fill:d => d.run === highlight ? "var(--figure-accent)" : "var(--figure-muted)"}),
-        Plot.tip(rows, Plot.pointerY({y:"run", x:metric, title:d => metric + " · " + label(d)}))
-      ]})}),
-    h(FigureReadout, {"aria-live":"polite"}, rows.map(d =>
-      d.run + ": " + d.Tasks + " tasks in " + d.Minutes + " minutes").join(" · ")));
+  const label = (d) => d.run + " " + d[metric];
+  return (
+    <Figure>
+      <FigureHeader title="Run comparison" />
+      <Select value={metric} onValueChange={select}>
+        <SelectTrigger aria-label="Plot metric"><SelectValue /></SelectTrigger>
+        <SelectContent>{["Tasks", "Minutes"].map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}</SelectContent>
+      </Select>
+      <FigurePlot draw={(width) => Plot.plot({
+        width, height: 132, marginLeft: 80, x: { grid: true, label: null, ticks: 4 }, y: { domain: rows.map((d) => d.run), label: null },
+        color: { type: "identity" }, marks: [
+          Plot.barX(rows, { y: "run", x: metric, fill: (d) => (d.run === highlight ? "var(--figure-accent)" : "var(--figure-muted)") }),
+          Plot.tip(rows, Plot.pointerY({ y: "run", x: metric, title: (d) => metric + " · " + label(d) })),
+        ],
+      })} />
+      <FigureReadout aria-live="polite">{rows.map((d) => d.run + ": " + d.Tasks + " tasks in " + d.Minutes + " minutes").join(" · ")}</FigureReadout>
+    </Figure>
+  );
 }
-export default { render: createRender(() => h(Compare, { rows: ${rowsExpr} })) };`;
+export default { render: createRender(() => <Compare rows={${rowsExpr}} />) };`;
 }
 
 const reuseComparison = `Copy the Project renderer \`team-figures\` and bind the Page’s \`scores\`. Substitute your IDs and the module’s \`source_revision\` for "1". Send each line alone in edit_page with the current revision and a fresh nonce.
@@ -385,7 +389,7 @@ Save the \`/llms/views.txt\` version on the Project. Supply run, Tasks and Minut
 
 ${reuseComparison}
 
-For custom layouts, add \`"imports":{"team-figures":{"source_id":"runs"}}\` to set_view, then \`import { Compare } from "team-figures"\` and call \`h(Compare, {rows, highlight:"Tuned"})\`. ${link(origin, "/llms/assets-and-sources.txt", "Update a Project copy")}.
+For custom layouts, add \`"imports":{"team-figures":{"source_id":"runs"}}\` to set_view, then \`import { Compare } from "team-figures"\` and render \`<Compare rows={rows} highlight="Tuned" />\`. ${link(origin, "/llms/assets-and-sources.txt", "Update a Project copy")}.
 
 ## Use color consistently
 
@@ -402,57 +406,56 @@ Override on Figure. Set Plot color:{type:"identity"} for CSS color accessors.
 D3 uses Plot’s scale for a shared cursor. Keep draw stable on hover. Label the lines directly. The slider supports touch and keyboard use.
 
 \`\`\`js
-import { createElement as h, useCallback, useLayoutEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useState } from "react";
 import { createRender } from "@nteract/view";
 import * as Plot from "@observablehq/plot";
 import { pointer, select } from "d3";
 import { Figure, FigureHeader, FigurePlot, FigureReadout } from "@/components/ui/figure";
 
-const months = ["Jan","Feb","Mar","Apr","May","Jun"];
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"];
 const series = [
-  {name:"East", color:"var(--figure-1)", values:[54,62,61,74,82,86]},
-  {name:"West", color:"var(--figure-2)", values:[66,68,65,70,72,73], dash:"4,3"}
+  { name: "East", color: "var(--figure-1)", values: [54, 62, 61, 74, 82, 86] },
+  { name: "West", color: "var(--figure-2)", values: [66, 68, 65, 70, 72, 73], dash: "4,3" },
 ];
 function Trend() {
-  const last = months.length-1;
+  const last = months.length - 1;
   const [i, choose] = useState(last);
   const [cursor, setCursor] = useState(null);
   useLayoutEffect(() => {
     if (!cursor) return;
     const x = cursor.scale.apply(i);
-    cursor.line.attr("x1",x).attr("x2",x);
-  }, [cursor,i]);
-  const draw = useCallback(width => {
+    cursor.line.attr("x1", x).attr("x2", x);
+  }, [cursor, i]);
+  const draw = useCallback((width) => {
     const svg = Plot.plot({
-      width, height:182, marginRight:48, style:{fontFamily:"inherit"},
-      x:{label:null,ticks:months.map((_,j)=>j),tickFormat:j=>months[j]},
-      y:{label:null,grid:true,ticks:4,tickFormat:n=>n+"%"},
-      marks:series.flatMap(s=>[
-        Plot.lineY(s.values,{stroke:s.color,strokeDasharray:s.dash}),
-        Plot.text([s.name],{x:last,y:s.values[last],text:d=>d,dx:8,textAnchor:"start",fill:s.color})
-      ])
+      width, height: 182, marginRight: 48, style: { fontFamily: "inherit" },
+      x: { label: null, ticks: months.map((_, j) => j), tickFormat: (j) => months[j] },
+      y: { label: null, grid: true, ticks: 4, tickFormat: (n) => n + "%" },
+      marks: series.flatMap((s) => [
+        Plot.lineY(s.values, { stroke: s.color, strokeDasharray: s.dash }),
+        Plot.text([s.name], { x: last, y: s.values[last], text: (d) => d, dx: 8, textAnchor: "start", fill: s.color }),
+      ]),
     });
-    const x = svg.scale("x");
-    const [a,b] = svg.scale("y").range;
-    const line = select(svg).append("line").attr("y1",a).attr("y2",b)
-      .attr("stroke","var(--figure-muted)").attr("pointer-events","none");
-    setCursor({line,scale:x});
-    select(svg).on("pointermove", e => {
-      const j = Math.round(x.invert(pointer(e,svg)[0]));
-      choose(Math.max(0,Math.min(last,j)));
-    });
+    const x = svg.scale("x"), [a, b] = svg.scale("y").range;
+    const line = select(svg).append("line").attr("y1", a).attr("y2", b).attr("stroke", "var(--figure-muted)").attr("pointer-events", "none");
+    setCursor({ line, scale: x });
+    select(svg).on("pointermove", (e) => choose(Math.max(0, Math.min(last, Math.round(x.invert(pointer(e, svg)[0]))))));
     return svg;
   }, [last]);
-  const label = months[i] + ", " + series.map(s=>s.name+" "+s.values[i]+"%").join(", ");
-  return h(Figure,null,
-    h(FigureHeader,{title:"On-time deliveries",meta:"Monthly share"}),
-    h(FigurePlot,{draw}),
-    h(FigureReadout,{style:{display:"flex",gap:18}},
-      h("span",{style:{width:"4ch"}},months[i]), ...series.map(s=>h("span",{key:s.name,style:{color:s.color}},
-        s.name+" ",h("strong",{style:{color:"var(--figure-ink)"}},s.values[i]+"%")))),
-    h("label",{style:{display:"grid",gridTemplateColumns:"max-content minmax(0,1fr)",gap:12,alignItems:"center",maxWidth:360}},"Month",
-      h("input",{type:"range",min:0,max:last,value:i,"aria-valuetext":label,
-        onChange:e=>choose(e.target.valueAsNumber)})));
+  const label = months[i] + ", " + series.map((s) => s.name + " " + s.values[i] + "%").join(", ");
+  return (
+    <Figure>
+      <FigureHeader title="On-time deliveries" meta="Monthly share" />
+      <FigurePlot draw={draw} />
+      <FigureReadout style={{ display: "flex", gap: 18 }}>
+        <span style={{ width: "4ch" }}>{months[i]}</span>
+        {series.map((s) => <span key={s.name} style={{ color: s.color }}>{s.name} <strong style={{ color: "var(--figure-ink)" }}>{s.values[i]}%</strong></span>)}
+      </FigureReadout>
+      <label style={{ display: "grid", gridTemplateColumns: "max-content minmax(0,1fr)", gap: 12, alignItems: "center", maxWidth: 360 }}>
+        Month <input type="range" min={0} max={last} value={i} aria-valuetext={label} onChange={(e) => choose(e.target.valueAsNumber)} />
+      </label>
+    </Figure>
+  );
 }
 export default { render: createRender(Trend) };
 \`\`\`
@@ -462,21 +465,22 @@ export default { render: createRender(Trend) };
 Prefer native axes. For custom ticks, reserve label width and use whiteSpace:"nowrap" so 90% stays on one line. Keep the same values available by pointer and keyboard. FigureReadout defaults to aria-live="off" for frequent pointer updates.
 
 \`\`\`js
-import { createElement as h, useState } from "react";
+import { useState } from "react";
 import { createRender } from "@nteract/view";
 import { LineChart } from "semiotic/xy";
 import { Figure, FigureHeader, FigureReadout } from "@/components/ui/figure";
 
 function Trace() {
-  const data = [32,48,43,58,65].map((score, step) => ({score, step}));
-  const [i, select] = useState(data.length-1);
-  return h(Figure, null,
-    h(FigureHeader, {title:"Validation score", meta:"Percent"}),
-    h(LineChart, { data, xAccessor:"step", yAccessor:"score", stroke:"var(--figure-accent)", responsiveWidth:true, height:180 }),
-    h("input", {type:"range", "aria-label":"Step", min:0, max:data.length-1, value:i,
-      "aria-valuetext":"Step " + i + " · " + data[i].score + "%",
-      onChange:e => select(e.target.valueAsNumber)}),
-    h(FigureReadout, null, "Step " + i + " · " + data[i].score + "%"));
+  const data = [32, 48, 43, 58, 65].map((score, step) => ({ score, step }));
+  const [i, select] = useState(data.length - 1);
+  return (
+    <Figure>
+      <FigureHeader title="Validation score" meta="Percent" />
+      <LineChart data={data} xAccessor="step" yAccessor="score" stroke="var(--figure-accent)" responsiveWidth height={180} />
+      <input type="range" aria-label="Step" min={0} max={data.length - 1} value={i} aria-valuetext={"Step " + i + " · " + data[i].score + "%"} onChange={(e) => select(e.target.valueAsNumber)} />
+      <FigureReadout>Step {i} · {data[i].score}%</FigureReadout>
+    </Figure>
+  );
 }
 export default { render: createRender(Trace) };
 \`\`\`
@@ -486,25 +490,26 @@ export default { render: createRender(Trace) };
 FigureKey takes a CSS color and a mark (square, hatched, dot, line or dashed).
 
 \`\`\`js
-import { createElement as h } from "react";
 import { createRender } from "@nteract/view";
 import * as Plot from "@observablehq/plot";
 import { Figure, FigureHeader, FigureLegend, FigureKey, FigurePlot } from "@/components/ui/figure";
 
 function Distribution() {
   const mixed = "var(--figure-1)", extreme = "var(--figure-2)";
-  const data = [18,14,13,19,36].map((count, i) => ({count, wins:String(i)}));
-  return h(Figure, null,
-    h(FigureHeader, {title:"Wins per task", meta:"Four attempts"}),
-    h(FigureLegend, null, h(FigureKey, {color:mixed}, "Mixed (1–3)"), h(FigureKey, {color:extreme}, "None or all (0, 4)")),
-    h(FigurePlot, {draw:width => Plot.plot({
-      width, height:180, marginBottom:40, color:{type:"identity"},
-      x:{label:"Wins", type:"band"}, y:{label:"Tasks", grid:true},
-      marks:[Plot.barY(data, {x:"wins", y:"count", tip:true,
-        ariaLabel:d => d.wins + " wins · " + d.count + " tasks",
-        fill:d => ["0","4"].includes(d.wins) ? extreme : mixed}),
-        Plot.text(data, {x:"wins", y:"count", text:"count", dy:-9})]
-    })}));
+  const data = [18, 14, 13, 19, 36].map((count, i) => ({ count, wins: String(i) }));
+  return (
+    <Figure>
+      <FigureHeader title="Wins per task" meta="Four attempts" />
+      <FigureLegend><FigureKey color={mixed}>Mixed (1–3)</FigureKey><FigureKey color={extreme}>None or all (0, 4)</FigureKey></FigureLegend>
+      <FigurePlot draw={(width) => Plot.plot({
+        width, height: 180, marginBottom: 40, color: { type: "identity" }, x: { label: "Wins", type: "band" }, y: { label: "Tasks", grid: true },
+        marks: [
+          Plot.barY(data, { x: "wins", y: "count", tip: true, ariaLabel: (d) => d.wins + " wins · " + d.count + " tasks", fill: (d) => (["0", "4"].includes(d.wins) ? extreme : mixed) }),
+          Plot.text(data, { x: "wins", y: "count", text: "count", dy: -9 }),
+        ],
+      })} />
+    </Figure>
+  );
 }
 export default { render: createRender(Distribution) };
 \`\`\``;
@@ -543,14 +548,16 @@ For grouped chart controls and a compact header, see ${link(origin, "/llms/figur
 Pair a Switch with a visible Label. Here the reader can change the scale while exploring a metric.
 
 \`\`\`js
-import { createElement as h } from "react";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 
 function ScaleControl({ logScale, onLogScaleChange }) {
-  return h("div", { style: { display: "inline-flex", alignItems: "center", gap: "6px" } },
-    h(Switch, { id: "log-scale", checked: logScale, onCheckedChange: onLogScaleChange }),
-    h(Label, { htmlFor: "log-scale" }, "Log scale"));
+  return (
+    <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+      <Switch id="log-scale" checked={logScale} onCheckedChange={onLogScaleChange} />
+      <Label htmlFor="log-scale">Log scale</Label>
+    </div>
+  );
 }
 \`\`\`
 
@@ -559,16 +566,16 @@ function ScaleControl({ logScale, onLogScaleChange }) {
 Use a single-thumb Slider for a numeric cutoff. Pass a one-element array as its value and unpack the array in onValueChange. For a category filter, give Checkbox a visible label and use onCheckedChange to update the selection. Filter the chart rows from the same React state.
 
 \`\`\`js
-// Inside a React component, with h = React.createElement:
 const [minimum, setMinimum] = useState(0);
 const [openOnly, setOpenOnly] = useState(false);
-const controls = h("div", null,
-  h(Slider, { "aria-label": "Minimum score", min: 0, max: 100,
-    value: [minimum], onValueChange: ([value]) => setMinimum(value) }),
-  h(Checkbox, { id: "open-only", checked: openOnly,
-    onCheckedChange: value => setOpenOnly(value === true) }),
-  h(Label, { htmlFor: "open-only" }, "Open weights only"));
-const visible = rows.filter(row => row.score >= minimum && (!openOnly || row.open));
+const controls = (
+  <div>
+    <Slider aria-label="Minimum score" min={0} max={100} value={[minimum]} onValueChange={([value]) => setMinimum(value)} />
+    <Checkbox id="open-only" checked={openOnly} onCheckedChange={(value) => setOpenOnly(value === true)} />
+    <Label htmlFor="open-only">Open weights only</Label>
+  </div>
+);
+const visible = rows.filter((row) => row.score >= minimum && (!openOnly || row.open));
 \`\`\`
 
 ## A searchable multi-select picker
@@ -583,28 +590,26 @@ When a view does use \`Popover\`, \`Select\`, \`DropdownMenu\`, or \`Dialog\`, g
 
 ## A bookmark button
 
-Save this browser-ready JavaScript as the entry source of a module view. Clicking the button updates its accessible pressed state, icon and label. Each reader starts with a fresh selection when the view mounts.
+Save this JavaScript (JSX compiles automatically) as the entry source of a module view. Clicking the button updates its accessible pressed state, icon and label. Each reader starts with a fresh selection when the view mounts.
 
 \`\`\`js
-import { createElement as h, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { useState } from "react";
+import { createRender } from "@nteract/view";
 import { Bookmark, BookmarkCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 function BookmarkButton() {
   const [saved, setSaved] = useState(false);
-  return h(Button, {
-    variant: "outline",
-    "aria-pressed": saved,
-    onClick: () => setSaved(value => !value),
-  }, h(saved ? BookmarkCheck : Bookmark, { "aria-hidden": true }), saved ? "Bookmarked" : "Bookmark");
+  const Icon = saved ? BookmarkCheck : Bookmark;
+  return (
+    <Button variant="outline" aria-pressed={saved} onClick={() => setSaved((value) => !value)}>
+      <Icon aria-hidden />
+      {saved ? "Bookmarked" : "Bookmark"}
+    </Button>
+  );
 }
 
-export function render({ el }) {
-  const root = createRoot(el);
-  root.render(h(BookmarkButton));
-  return () => root.unmount();
-}
+export default { render: createRender(BookmarkButton) };
 \`\`\`
 
 The controls load their styles in the frame and follow the Page theme. For custom layout, use CSS and the frame's semantic variables such as \`--border\` and \`--foreground\`. The catalog compiles the Tailwind utilities used by the shipped components. Chart libraries load independently of the controls and icons.
@@ -703,11 +708,42 @@ See ${link(origin, "/llms/components.txt", "View components and icons")} for the
 
 ## Create a JavaScript view
 
-Write the entry as a browser-ready text/javascript source: send its code in set_source as text, as below, or upload a file over ${INLINE_SOURCE_MAX_BYTES / 1024} KiB (${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}). Send \`module\` (with optional \`data\`, \`state\`, \`stylesheet\`, \`imports\`, and child \`models\`) for a JavaScript view, or \`spec\` for a declarative Vega-Lite chart.
+Write the entry as a \`text/javascript\` source: send its code in \`set_source\` as text, or upload a file over ${INLINE_SOURCE_MAX_BYTES / 1024} KiB (${link(origin, "/llms/assets-and-sources.txt", "Assets and sources")}). Send \`module\` (with optional \`data\`, \`state\`, \`stylesheet\`, \`imports\`, and child \`models\`) for a JavaScript view, or \`spec\` for a declarative Vega-Lite chart.
 
-For React views, import \`createRender\`, \`useData\`, and \`useModelState\` from \`@nteract/view\`: \`createRender(Component)\` mounts the component with a Suspense boundary and cleans up on abort (export as \`export default { render: createRender(App) }\` or \`export const render = createRender(App)\`); \`useData(name)\` subscribes to \`change:<name>\` and decodes Parquet or CSV rows, JSON, text, or value bindings (\`as: "json"\` / \`as: "bytes"\`) automatically (prefer \`useData(name)\` over \`model.get(name).json()\` on Parquet/CSV files, and never read \`model.data\`); \`useModelState(key)\` returns \`[value, setValue]\` backed by \`state\`. Both JSX (\`<div>...</div>\`) and \`createElement\` work in view modules (TypeScript syntax is not compiled).
+**React + JSX (recommended for interactive views):** JSX (\`<div>...</div>\`) compiles automatically with no \`import React\` needed (plain JavaScript only — TypeScript syntax is not compiled). Import \`createRender\`, \`useData\`, and \`useModelState\` from \`@nteract/view\`:
 
-For plain JavaScript or D3/Plot/Plotly views, export \`default { render({ model, el, signal, host }) }\` (or a named \`render\` function). render receives { model, el, signal, host }: the model, the element to draw in, an AbortSignal that aborts when the view is removed or mounted again, and host, described in Match the Page appearance below. Return a cleanup function if needed. See ${link(origin, "/llms/anywidget.txt", "Bringing an existing anywidget")} for \`state\`, \`stylesheet\`, \`as: "bytes"\` / \`as: "json"\`, and child \`models\`.
+- \`createRender(App)\` mounts \`<App />\` inside a Suspense boundary, waits for initial data to commit, and unmounts on abort. Export as \`export default { render: createRender(App) };\` (or \`export default createRender(App)\` / \`export const render = createRender(App)\`).
+- \`useData("name")\` subscribes to \`change:<name>\` and decodes Parquet rows, CSV rows, JSON, text, or value bindings (\`as: "json"\` / \`as: "bytes"\`) automatically. Always prefer \`useData("name")\` over calling \`.json()\` on Parquet/CSV files, and never read \`model.data\`. Guard empty initial rows (\`useData("name") ?? []\`) if needed.
+- \`useModelState("key", defaultValue)\` returns \`[value, setValue]\` backed by \`state\`.
+
+\`\`\`js
+import { useState } from "react";
+import { createRender, useData } from "@nteract/view";
+import * as Plot from "@observablehq/plot";
+import { Figure, FigureHeader, FigurePlot, FigureReadout } from "@/components/ui/figure";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+
+function ActivityExplorer() {
+  const rows = useData("activity") ?? [];
+  const groups = ["All", ...new Set(rows.map((r) => r.group))];
+  const [group, setGroup] = useState("All");
+  const visible = group === "All" ? rows : rows.filter((r) => r.group === group);
+  const total = visible.reduce((sum, r) => sum + Number(r.people || 0), 0);
+  return (
+    <Figure>
+      <FigureHeader title="Daily activity" meta={group + " · " + total + " people"} />
+      <ToggleGroup type="single" variant="outline" value={group} onValueChange={(v) => v && setGroup(v)}>
+        {groups.map((g) => <ToggleGroupItem key={g} value={g}>{g}</ToggleGroupItem>)}
+      </ToggleGroup>
+      <FigurePlot draw={(width) => Plot.plot({ width, height: 180, marks: [Plot.barY(visible, { x: "day", y: "people", tip: true })] })} />
+      <FigureReadout aria-live="polite">{visible.length} rows · total {total}</FigureReadout>
+    </Figure>
+  );
+}
+export default { render: createRender(ActivityExplorer) };
+\`\`\`
+
+**Plain JavaScript (D3 / Plot / Plotly / Canvas):** export \`default { render({ model, el, signal, host }) }\` (or a named \`render\` function). render receives { model, el, signal, host } and may return a cleanup function. See ${link(origin, "/llms/anywidget.txt", "Bringing an existing anywidget")} for \`state\`, \`stylesheet\`, \`as: "bytes"\` / \`as: "json"\`, and child \`models\`.
 
 Send JSON objects or lists as application/json text and a small table as text/csv text; upload larger tables, and Parquet, as files. ${DATA_FORMAT_ADVICE} Each name in data is a key on the model, and model.get(name) is a file: ask it with await for .parquet(), .csv(), .json(), .text() or .arrayBuffer(). .csv() gives an array of row objects with a columns list of the names, as Observable's FileAttachment.csv does, typed as a table's values are. A table has numRows, schema.fields, getChild(name).toArray() and toArray(), and Plot takes it directly. Listen for change:<name> to redraw in place; otherwise the view starts again with the new data. Forgetting await passes a promise to Plot, which then draws nothing.
 
@@ -756,18 +792,22 @@ Import \`katex\` to render math, for example \`import {render} from "katex"\` fo
 
 ## Semiotic charts
 
-Import the family you use: \`semiotic/network\` for flows and hierarchies, \`semiotic/xy\` for lines and scatterplots, or \`semiotic/ordinal\` for categorical charts. These are separate catalog entries. For an optional chart shown by a control, load its family inside the event handler with, for example, \`await import("semiotic/xy")\`.
+Import the family you use (these are separate catalog entries — use exact exported component names):
+- \`semiotic/network\`: \`SankeyDiagram\`, \`ForceDirectedGraph\`, \`ChordDiagram\`, \`TreeDiagram\`, \`Treemap\`, \`CirclePack\`
+- \`semiotic/xy\`: \`LineChart\`, \`AreaChart\`, \`Scatterplot\`, \`BubbleChart\`, \`Heatmap\`, \`WaterfallChart\`
+- \`semiotic/ordinal\`: \`BarChart\`, \`GroupedBarChart\`, \`StackedBarChart\`, \`BoxPlot\`, \`ViolinPlot\`, \`SwarmPlot\`, \`DotPlot\`, \`RidgelinePlot\`
+
+For an optional chart shown by a control, load its family inside the event handler with, for example, \`await import("semiotic/xy")\`.
 
 For a Sankey diagram, bind a JSON source under the data alias \`flows\` with content such as \`{"nodes":[{"id":"Draft"},{"id":"Published"}],"edges":[{"source":"Draft","target":"Published","value":8}]}\`. Use this module entry:
 
 \`\`\`js
-import { createElement as h } from "react";
 import { createRender, useData } from "@nteract/view";
 import { SankeyDiagram } from "semiotic/network";
 
 function Flows() {
-  const { nodes, edges } = useData("flows");
-  return h(SankeyDiagram, { nodes, edges, responsiveWidth: true, height: 260 });
+  const { nodes = [], edges = [] } = useData("flows") ?? {};
+  return <SankeyDiagram nodes={nodes} edges={edges} responsiveWidth height={260} />;
 }
 export default { render: createRender(Flows) };
 \`\`\`
