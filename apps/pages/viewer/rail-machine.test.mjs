@@ -8,6 +8,7 @@ import {
   initialRail,
   railHomeLevel,
   railRoom,
+  railHoldsProjectPages,
   railShown,
   railSteppedAside,
   railToggleShown,
@@ -159,6 +160,21 @@ test("what shows follows the choice, the docked panel and the room", () => {
     );
     // The button is there wherever the rail is.
     if (railShown(state)) assert.equal(railToggleShown(state), true, label);
+  }
+});
+
+test("a Project shows its Pages in the rail or in its Pages line, never neither", () => {
+  for (const state of STATES) {
+    const label = JSON.stringify(state);
+    const holds = railHoldsProjectPages(state);
+    // Only a Project has the line, and only a showing rail replaces it.
+    assert.equal(holds, state.context === "project" && shown(state), label);
+    if (state.context !== "project") continue;
+    const line = !holds;
+    assert.notEqual(line, railShown(state), `${label} exactly one`);
+    // Hidden, stepped aside for a docked panel, or no room: the line shows.
+    if (!state.open || railSteppedAside(state) || state.room === "none")
+      assert.equal(line, true, `${label} line`);
   }
 });
 

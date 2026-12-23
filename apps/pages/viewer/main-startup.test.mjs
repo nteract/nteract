@@ -2160,6 +2160,63 @@ test("a late document location cannot disclose a Project after an account change
   assert.doesNotMatch(document.body.textContent, /Private Project/);
 });
 
+test("a Project's Pages line gives way to the rail and returns when the rail hides", async (t) => {
+  cleanUp(t);
+  // A window wide enough for the rail; not a phone.
+  const narrow = globalThis.matchMedia;
+  globalThis.matchMedia = (query) => ({
+    matches: /min-width/.test(query),
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  t.after(() => {
+    globalThis.matchMedia = narrow;
+    localStorage.removeItem("nteract.pages.rail");
+  });
+  // The rail's own button, without its stylesheet.
+  const PageRail = ({ state, dispatch }) =>
+    createElement(
+      "button",
+      {
+        type: "button",
+        className: "page-rail-toggle",
+        "data-level": state.level,
+        onClick: () => dispatch({ type: "toggle" }),
+      },
+      "rail",
+    );
+  globalThis.__editor = { ...editorSurface, PageRail };
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Content");
+  history.replaceState(null, "", `/project/${PROJECT}`);
+  await boot(signedIn, {
+    ...catalog,
+    get_project: { project_id: PROJECT, document_id: ROADMAP, title: "Launch", role: "owner" },
+    read_page: { project_id: PROJECT, kind: "project", breadcrumbs: [] },
+    list_pages: {
+      principal: "one",
+      pages: [{ page_id: PLAN, project_id: PROJECT, parent_id: null, title: "Plan" }],
+      next_cursor: null,
+    },
+  });
+  const toggle = await until(() => document.querySelector(".page-rail-toggle"));
+  assert.ok(toggle, "the rail is offered on a Project");
+  await settle();
+  assert.equal(document.querySelector(".project-pages"), null, "the rail holds the Pages");
+  // Hidden: the line is the way to the Pages again, and focus stays put.
+  toggle.focus();
+  await click(toggle);
+  assert.ok(await until(() => document.querySelector(".project-pages a")), "the line returns");
+  assert.equal(localStorage.getItem("nteract.pages.rail"), "hidden");
+  assert.equal(document.activeElement, document.querySelector(".page-rail-toggle"));
+  // Shown from inside the line: the line goes and focus moves to the rail.
+  document.querySelector(".project-pages a").focus();
+  await click(document.querySelector(".page-rail-toggle"));
+  await settle();
+  assert.equal(document.querySelector(".project-pages"), null);
+  assert.equal(document.activeElement, document.querySelector(".page-rail-toggle"));
+  assert.notEqual(document.activeElement, document.body);
+});
+
 test("late Project tree rows never paint over the next document", async (t) => {
   cleanUp(t);
   globalThis.__editor = editorSurface;

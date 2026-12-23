@@ -3,7 +3,7 @@ import { MessageSquarePlus } from "lucide-react";
 import { PageBlocks } from "./BlockBoundary.tsx";
 import { Breadcrumbs, ProjectChip } from "./ProjectView.tsx";
 import { marginRequested } from "./feature-flags.ts";
-import { railShown, type RailContext } from "./rail-machine.ts";
+import { railHoldsProjectPages, railShown, type RailContext } from "./rail-machine.ts";
 import { usePageRail, useRailTreeWanted } from "./use-page-rail.ts";
 
 import type { InboxCount } from "./comment-inbox-count.ts";
@@ -174,6 +174,21 @@ export function PageWorkspace({
   });
   const railOn = railShown(rail.state);
   useRailTreeWanted(railOn && railContext === "page" && rail.state.level !== "outline", onRailTree);
+  // The Project's Pages line leaves the screen when the rail takes its
+  // place. Focus it held goes to the rail's first control; read before the
+  // commit removes the line.
+  const holdsPages = railHoldsProjectPages(rail.state);
+  const pagesLineLeaving = React.useRef(false);
+  pagesLineLeaving.current =
+    holdsPages &&
+    !!article.current?.querySelector(".project-pages")?.contains(document.activeElement);
+  React.useLayoutEffect(() => {
+    if (pagesLineLeaving.current)
+      document
+        .querySelector<HTMLElement>(".page-rail [data-rail-first], .page-rail-toggle")
+        ?.focus({ preventScroll: true });
+    pagesLineLeaving.current = false;
+  }, [holdsPages]);
   // One outline: the rail's outline level where the rail shows, else floating.
   const outline = editor.PageOutline && (!railOn || rail.state.level === "outline") && (
     <editor.PageOutline
@@ -269,18 +284,25 @@ export function PageWorkspace({
             onContinue={onContinueWriting}
             onError={onShowError}
           />
-          {editor.ProjectPages && placement?.project_id && placement.kind === "project" && (
-            <editor.ProjectPages
-              key={placement.project_id}
-              title={placementProject?.title}
-              pages={projectPagesShown ? projectPagesList : null}
-              onOpen={onOpenPage}
-              onCreate={
-                addsToProject ? () => onCreateIn({ project_id: placement.project_id! }) : undefined
-              }
-              creating={creating}
-            />
-          )}
+          {/* A Project's Pages line, wherever the rail does not hold the same
+              list (rail-machine.ts). */}
+          {editor.ProjectPages &&
+            placement?.project_id &&
+            placement.kind === "project" &&
+            !holdsPages && (
+              <editor.ProjectPages
+                key={placement.project_id}
+                title={placementProject?.title}
+                pages={projectPagesShown ? projectPagesList : null}
+                onOpen={onOpenPage}
+                onCreate={
+                  addsToProject
+                    ? () => onCreateIn({ project_id: placement.project_id! })
+                    : undefined
+                }
+                creating={creating}
+              />
+            )}
           {/* A Page's facts share one line under its title: its sources, then
               the Pages it holds. A Project's content keeps its own rows. */}
           {placement?.kind === "page" ? (

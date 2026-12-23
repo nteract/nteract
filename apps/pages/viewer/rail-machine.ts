@@ -81,6 +81,12 @@ export const railSteppedAside = (state: RailState) =>
 export const railShown = (state: RailState) =>
   state.context !== "none" && state.room !== "none" && state.open && !railSteppedAside(state);
 
+/** The rail stands in for a Project's own Pages line: its tree, filter and
+ * New Page hold the same list. Wherever this is false on a Project the line
+ * shows, so one of the two is always on screen. */
+export const railHoldsProjectPages = (state: RailState) =>
+  state.context === "project" && railShown(state);
+
 /** The show/hide button is on screen: wherever a rail could be. */
 export const railToggleShown = (state: RailState) =>
   state.context !== "none" && state.room !== "none";
