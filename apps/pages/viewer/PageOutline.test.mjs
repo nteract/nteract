@@ -142,8 +142,7 @@ test("keys that outrun React's scheduler don't add up to an update loop", async 
   // two keys, as when queued input holds the main thread. React stops at 50.
   for (let i = 0; i < 120; i++) {
     press("x");
-    null;
-    null;
+    await Promise.resolve();
   }
   await frame();
   assert.deepEqual(errors, []);
