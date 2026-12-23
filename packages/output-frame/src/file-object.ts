@@ -115,9 +115,24 @@ export function fileObject(name: string, descriptor: unknown, lifetime: AbortSig
       return promise;
     };
   };
+  const formatRefusal = (kind: "JSON" | "text") => {
+    if (mimeType === "application/vnd.apache.parquet")
+      return `${name} is Parquet (${mimeType}), not ${kind}. Use useData(${JSON.stringify(name)}) or await model.get(${JSON.stringify(name)}).parquet().`;
+    if (kind === "JSON" && (mimeType === "text/csv" || mimeType.startsWith("text/csv;")))
+      return `${name} is CSV (${mimeType}), not JSON. Use useData(${JSON.stringify(name)}) or await model.get(${JSON.stringify(name)}).csv().`;
+    return null;
+  };
   const whole = live(() => port.request({ kind: "bytes" }));
-  const text = live(() => whole().then(decode));
-  const json = live(() => text().then((value) => JSON.parse(value) as unknown));
+  const text = live(() => {
+    const refused = formatRefusal("text");
+    return refused ? Promise.reject(Error(refused)) : whole().then(decode);
+  });
+  const json = live(() => {
+    const refused = formatRefusal("JSON");
+    return refused
+      ? Promise.reject(Error(refused))
+      : text().then((value) => JSON.parse(value) as unknown);
+  });
   const table = live(() => port.request({ kind: "columns", format: "parquet" }).then(columnTable));
   const rows = live(() => port.request({ kind: "columns", format: "csv" }).then(columnRows));
   const range = (start?: number, end?: number): FileRange => {

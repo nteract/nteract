@@ -1,6 +1,7 @@
 import * as lucide from "lucide-react";
 import { maplibreExports, standardImports, viewComponents } from "./shared/widget-imports.ts";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
+import { JSX_TRANSFORM } from "./.output-dist/jsx-transform.mjs";
 
 /** Public route serving the standalone zero-dependency Node dry-runner for Pages views. */
 export const CHECK_VIEW_PATH = "/llms/check-view.mjs";
@@ -585,7 +586,15 @@ export async function load(url, context, nextLoad) {
   }
   if (cfg.userUrls.includes(url)) {
     const loaded = await nextLoad(url, { ...context, format: "module" });
-    return { ...loaded, format: "module" };
+    const text =
+      typeof loaded.source === "string"
+        ? loaded.source
+        : Buffer.from(loaded.source).toString("utf8");
+    try {
+      return { ...loaded, format: "module", source: __pagesJsx.transpileJsx(text) };
+    } catch {
+      return { ...loaded, format: "module" };
+    }
   }
   return nextLoad(url, context);
 }
@@ -594,7 +603,7 @@ export async function load(url, context, nextLoad) {
 export function checkViewScript() {
   const librariesJson = JSON.stringify([...standardImports]);
   const styleVarsJson = JSON.stringify([...OUTPUT_STYLE_VARIABLES]);
-  const loaderSourceJson = JSON.stringify(LOADER_HOOK_SOURCE);
+  const loaderSourceJson = JSON.stringify(`${JSX_TRANSFORM}\n${LOADER_HOOK_SOURCE}`);
   return `#!/usr/bin/env node
 // Standalone Pages view dry-runner (Node 20.6+, zero npm dependencies).
 // Exercises import-map rules, fileObject/model/host contracts, mount,
@@ -951,9 +960,18 @@ function createFileObject(alias, filePath, signal) {
       checkLive();
       return raw.slice().buffer;
     },
-    text: decodeText,
+    text() {
+      checkLive();
+      if (mimeType === "application/vnd.apache.parquet")
+        return Promise.reject(new Error(\`\${alias} is Parquet (\${mimeType}), not text. Use useData(\${JSON.stringify(alias)}) or await model.get(\${JSON.stringify(alias)}).parquet().\`));
+      return decodeText();
+    },
     json() {
       checkLive();
+      if (mimeType === "application/vnd.apache.parquet")
+        return Promise.reject(new Error(\`\${alias} is Parquet (\${mimeType}), not JSON. Use useData(\${JSON.stringify(alias)}) or await model.get(\${JSON.stringify(alias)}).parquet().\`));
+      if (mimeType === "text/csv" || mimeType.startsWith("text/csv;"))
+        return Promise.reject(new Error(\`\${alias} is CSV (\${mimeType}), not JSON. Use useData(\${JSON.stringify(alias)}) or await model.get(\${JSON.stringify(alias)}).csv().\`));
       jsonPromise ??= decodeText().then((s) => JSON.parse(s));
       return jsonPromise;
     },
@@ -1854,12 +1872,17 @@ async function main() {
 
   // 4. Import entry and validate export contract
   const exported = await withTimeout(import(entryUrl), opts.timeout, "Module import");
-  const widget =
-    !opts.anywidget && typeof exported.render === "function"
-      ? { render: exported.render }
-      : typeof exported.default === "function"
-        ? await withTimeout(exported.default(), opts.timeout, "Default factory")
-        : exported.default;
+  let widget;
+  if (!opts.anywidget && typeof exported.render === "function") {
+    widget = { render: exported.render };
+  } else if (typeof exported.default === "function") {
+    widget =
+      exported.default.length >= 1
+        ? { render: exported.default }
+        : await withTimeout(exported.default(), opts.timeout, "Default factory");
+  } else {
+    widget = exported.default;
+  }
   if (
     !widget ||
     (typeof widget.initialize !== "function" && typeof widget.render !== "function")

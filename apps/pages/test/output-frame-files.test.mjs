@@ -372,7 +372,7 @@ test("a data change aborts the old file object, sets a new one and fires change:
   const el = dom.window.document.querySelector("main");
   await session.render(el);
   assert.equal(el.textContent, "5");
-  const pending = old.text();
+  const pending = old.arrayBuffer();
   pending.catch(() => {});
   const send = () => assert.fail("a listened change is never answered");
   assert.equal(
@@ -610,4 +610,36 @@ test("the host sends {mimeType, size, port} per file and refuses whole reads pas
   // Host inputs of the wrong shape are refused.
   for (const bad of [text("x"), { byteLength: 1, read() {} }, { ...inputs["data/f1"], columns: 1 }])
     assert.throws(() => output.setData("data/f1", bad), /A data input is \{value\} or \{mimeType/);
+});
+
+test("calling json() or text() on a Parquet FileObject refuses with an explicit hint", async (t) => {
+  const lifetime = new AbortController();
+  t.after(() => lifetime.abort());
+  const raw = memoryFile(new Uint8Array([0x50, 0x41, 0x52, 0x31]), {
+    mimeType: "application/vnd.apache.parquet",
+  });
+  const file = fileObject("churn", exposed(raw.input, lifetime.signal).descriptor, lifetime.signal);
+  await assert.rejects(
+    file.json(),
+    /churn is Parquet \(application\/vnd\.apache\.parquet\), not JSON\. Use useData\("churn"\) or await model\.get\("churn"\)\.parquet\(\)\./,
+  );
+  await assert.rejects(
+    file.text(),
+    /churn is Parquet \(application\/vnd\.apache\.parquet\), not text\. Use useData\("churn"\) or await model\.get\("churn"\)\.parquet\(\)\./,
+  );
+  assert.equal(raw.served.bytes, 0, "refusal happens before fetching bytes");
+  assert.equal((await file.arrayBuffer()).byteLength, 4, "arrayBuffer() still works on Parquet");
+
+  const csvRaw = memoryFile(new TextEncoder().encode("a,b\n1,2\n"), { mimeType: "text/csv" });
+  const csvFile = fileObject(
+    "grid",
+    exposed(csvRaw.input, lifetime.signal).descriptor,
+    lifetime.signal,
+  );
+  await assert.rejects(
+    csvFile.json(),
+    /grid is CSV \(text\/csv\), not JSON\. Use useData\("grid"\) or await model\.get\("grid"\)\.csv\(\)\./,
+  );
+  assert.equal(csvRaw.served.bytes, 0, "CSV json() refusal happens before fetching bytes");
+  assert.equal(await csvFile.text(), "a,b\n1,2\n", "text() still works on CSV");
 });

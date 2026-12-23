@@ -10,6 +10,7 @@ import {
   bundleOutputWorker,
   frameRasterizerText,
   frameRuntimeText,
+  jsxTransformText,
   writeFrameHtml,
 } from "./build-output.mjs";
 import { BOOTSTRAP_HTML, BOOTSTRAP_SCRIPT, RUNTIME_ENTRY } from "@nteract/output-frame/bootstrap";
@@ -151,10 +152,23 @@ test("the frame runtime the viewer sends is one strict classic script with its s
   // An import map appended at mount applies only while no module has loaded,
   // so the runtime is never a module.
   assert.match(FRAME_RUNTIME, /^"use strict";/);
-  assert.doesNotMatch(FRAME_RUNTIME, /import\.meta|^\s*(import|export)\b/m);
+  assert.doesNotThrow(() => new Function(FRAME_RUNTIME), "runtime parses as a classic script");
   assert.match(FRAME_RUNTIME, /\bimport\(/, "dynamic import() stays a real dynamic import");
   assert.ok(FRAME_RUNTIME.includes(RUNTIME_ENTRY), "it defines the bootstrap's entry point");
   assert.ok(FRAME_RUNTIME.includes("--background"), "it carries styles.css");
+});
+
+test("the JSX transform embedded in check-view.mjs is a standalone classic IIFE", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pages-jsx-transform-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await writeFrameHtml(dir);
+  const { JSX_TRANSFORM } = await import(
+    pathToFileURL(path.join(dir, ".output-dist/jsx-transform.mjs")).href
+  );
+  assert.equal(JSX_TRANSFORM, await jsxTransformText());
+  const api = new Function(`${JSX_TRANSFORM}; return __pagesJsx;`)();
+  assert.equal(typeof api.transpileJsx, "function");
+  assert.match(api.transpileJsx("const el = <div />;"), /from "react\/jsx-runtime"/);
 });
 
 test("the frame rasterizer a card sends is one ES module with no imports", async (t) => {
