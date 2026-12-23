@@ -36,6 +36,7 @@ dom.window.Range.prototype.getClientRects = () => [];
 dom.window.Range.prototype.getBoundingClientRect = empty;
 
 const { Wordgard } = await import("wordgard/editor");
+const { CellSelection, tables } = await import("wordgard/table");
 const { GardSelection, GardState, Transaction } = await import("wordgard/state");
 const { schema, Strong } = await import("./wordgard-model.ts");
 const { createWordgardBinding } = await import("./wordgard-binding.ts");
@@ -65,7 +66,10 @@ function mount(t, source = "First.\n\nSecond.") {
   const wg = new Wordgard({
     state: GardState.create({
       doc: binding.current.doc,
-      config: schema.elements.map((e) => GardState.schemaElement.of(e)),
+      config: [
+        ...schema.elements.map((e) => GardState.schemaElement.of(e)),
+        tables({ cellContent: "inline", cellSpanning: false }),
+      ],
     }),
     parent: document.body,
   });
@@ -83,11 +87,13 @@ function mount(t, source = "First.\n\nSecond.") {
   wg.flush();
   return {
     wg,
-    /** The peer inserts `text` before `at`, or at the end of the block. */
-    peer(text, at) {
+    /** The peer inserts `text` before `at`, or at the end, over `remove` characters. */
+    peer(text, at, remove = 0) {
       const before = doc;
-      const index = at ? before.blocks.one.richText.indexOf(at) : before.blocks.one.richText.length;
-      doc = A.change(before, (d) => A.splice(d, PATH, index, 0, text));
+      const source = before.blocks.one.richText;
+      const index = at ? source.indexOf(at) : source.length;
+      assert.ok(index >= 0);
+      doc = A.change(before, (d) => A.splice(d, PATH, index, remove, text));
       const event = {
         remote: true,
         patches: A.diff(doc, A.getHeads(before), A.getHeads(doc)),
@@ -174,4 +180,34 @@ test("a selected node stays selected", (t) => {
   peer("Theirs. ", "First");
   assert.ok(wg.state.selection instanceof GardSelection.Node);
   assert.equal(wg.state.selection.from, rule + 8);
+});
+
+test("chosen marks stay when a peer replaces the text around the caret", (t) => {
+  const { wg, peer } = mount(t);
+  wg.dispatch({ selection: GardSelection.Text.create({ anchor: 12, marks: [Strong] }) });
+  peer("XY", "cond", 4);
+  assert.equal(wg.state.doc.textContent(), "First.\nSeXY.");
+  assert.deepEqual(wg.state.sel.activeMarks, [Strong]);
+});
+
+test("selected table cells stay selected when a peer rewrites one", (t) => {
+  const { wg, peer } = mount(t, "| Alpha | Beta |\n| --- | --- |\n| c | d |");
+  const cells = [];
+  wg.state.doc.iterate(0, wg.state.doc.length, (node, pos) => {
+    if (["Alpha", "Beta"].includes(node.isText ? "" : node.textContent())) cells.push(pos);
+  });
+  wg.dispatch({ selection: CellSelection.create(wg.state.doc, cells[0], cells[1]) });
+  peer("Gamma", "Beta", 4);
+  assert.ok(wg.state.selection instanceof CellSelection);
+  assert.equal(wg.state.selection.ranges.length, 2);
+});
+
+test("a peer's text lands even when the browser's selection can't be read", (t) => {
+  const { wg, peer, move } = mount(t);
+  move(1, 7);
+  wg.observer.pollSelection = () => {
+    throw new Error("unreadable");
+  };
+  peer("Theirs. ", "First");
+  assert.equal(wg.state.doc.textContent(), "Theirs. First.\nSecond.");
 });

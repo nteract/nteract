@@ -28,9 +28,13 @@ type SelectionReader = {
  */
 function readSelection(editor: Editor) {
   const { observer, viewState } = editor as unknown as SelectionReader;
-  if (editor.composing || viewState.pending.some((tr) => tr.selection)) return;
-  observer.readSelectionRange();
-  observer.pollSelection();
+  try {
+    if (editor.composing || viewState.pending.some((tr) => tr.selection)) return;
+    observer.readSelectionRange();
+    observer.pollSelection();
+  } catch {
+    /* The peer's text must still land; the caret stays where it was drawn. */
+  }
 }
 
 /**
@@ -43,10 +47,10 @@ export function dispatchPeerChange(
   path: readonly string[],
   spec: Pick<TransactionSpec, "effects" | "annotations"> = {},
 ) {
-  // Wordgard maps a selected node (an image, a dataframe, a rule). Rebuilding
-  // it as a text range would bring back text controls on peer edits.
+  // Wordgard maps a selected node (an image, a dataframe, a rule) and selected
+  // table cells. Rebuilding one as a text range would lose what is selected.
   const native = () =>
-    !(editor.state.selection instanceof GardSelection.Node) &&
+    editor.state.selection instanceof GardSelection.Text &&
     !!event.nativeBefore &&
     !!event.nativeAfter &&
     !event.changes.empty;
@@ -62,16 +66,17 @@ export function dispatchPeerChange(
   };
   const mapped = editor.state.update(change);
   if (native()) {
-    const { anchor, head } = editor.state.selection;
+    const { anchor, head, marks } = editor.state.selection as GardSelection.Text;
     const caret = anchor === head;
     let selection: GardSelection | null = null;
     try {
       const a = remoteEditorPosition(event, path, anchor, { caret }),
         h = caret ? a : remoteEditorPosition(event, path, head);
-      selection = GardSelection.range(
-        GardSelection.near(mapped.state, a).anchor,
-        GardSelection.near(mapped.state, h).head,
-      );
+      selection = GardSelection.Text.create({
+        anchor: GardSelection.near(mapped.state, a).anchor,
+        head: GardSelection.near(mapped.state, h).head,
+        marks,
+      });
     } catch {
       /* Wordgard's mapping stands. */
     }
