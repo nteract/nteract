@@ -322,6 +322,44 @@ export function createWidgetSession(
       return [id, record];
     }),
   );
+  const BARE_REACT_COMPONENT_HINT =
+    'React component exported directly. Export default { render: createRender(App) } from "@nteract/view" and read bindings with useData("alias"), not props.';
+
+  const CREATE_RENDER_MARK = Symbol.for("nteract.view.createRender");
+
+  const REACT_ELEMENT_TYPES = new Set<symbol>([
+    Symbol.for("react.element"),
+    Symbol.for("react.transitional.element"),
+  ]);
+
+  const REACT_HOOK_NAME =
+    "(?:use|useState|useEffect|useLayoutEffect|useInsertionEffect|useMemo|useCallback|useRef|useContext|useReducer|useId|useTransition|useDeferredValue|useSyncExternalStore|useImperativeHandle|useDebugValue|useActionState|useOptimistic|useFormStatus)";
+  const NULL_HOOK_ERROR = new RegExp(
+    `(?:Cannot read properties of null \\(reading ['"]${REACT_HOOK_NAME}['"]\\)|null is not an object \\(evaluating '[^']*\\.${REACT_HOOK_NAME}'\\)|can't access property ["']${REACT_HOOK_NAME}["'],[^\\n]*is null)`,
+  );
+
+  function isReactElement(value: unknown): boolean {
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      REACT_ELEMENT_TYPES.has((value as { $$typeof?: symbol }).$$typeof as symbol)
+    );
+  }
+
+  function isCreateRender(fn: unknown): boolean {
+    return (
+      typeof fn === "function" &&
+      Boolean((fn as unknown as Record<symbol, unknown>)[CREATE_RENDER_MARK])
+    );
+  }
+
+  function rethrowWithReactHint(error: unknown): never {
+    if (error instanceof TypeError && NULL_HOOK_ERROR.test(error.message)) {
+      throw new Error(BARE_REACT_COMPONENT_HINT, { cause: error });
+    }
+    throw error;
+  }
+
   const resolve = (ref: unknown): WidgetRecord => {
     if (typeof ref !== "string" || !ref.startsWith("anywidget:") || ref.length === 10)
       throw Error(`Invalid anywidget reference: ${String(ref).slice(0, 100)}`);
@@ -342,10 +380,15 @@ export function createWidgetSession(
           let widget: SessionAnywidget | undefined;
           if (exported.default !== undefined) {
             if (typeof exported.default === "function") {
-              widget =
-                exported.default.length >= 1
-                  ? { render: exported.default as unknown as SessionAnywidget["render"] }
-                  : await exported.default();
+              if (exported.default.length >= 1) {
+                widget = { render: exported.default as unknown as SessionAnywidget["render"] };
+              } else {
+                try {
+                  widget = await exported.default();
+                } catch (error) {
+                  rethrowWithReactHint(error);
+                }
+              }
             } else {
               widget = exported.default;
             }
@@ -353,6 +396,7 @@ export function createWidgetSession(
             widget = { initialize: exported.initialize, render: exported.render };
           }
           record.lifetime.signal.throwIfAborted();
+          if (isReactElement(widget)) throw Error(BARE_REACT_COMPONENT_HINT);
           if (
             !widget ||
             (typeof widget.initialize !== "function" && typeof widget.render !== "function")
@@ -490,12 +534,19 @@ export function createWidgetSession(
           });
         },
       });
-      const result = await record.widget.render({
-        model: modelFor(record),
-        el,
-        signal: lifetime.signal,
-        host,
-      });
+      let result: unknown;
+      try {
+        result = await record.widget.render({
+          model: modelFor(record),
+          el,
+          signal: lifetime.signal,
+          host,
+        });
+      } catch (error) {
+        if (!isCreateRender(record.widget.render)) rethrowWithReactHint(error);
+        throw error;
+      }
+      if (isReactElement(result)) throw Error(BARE_REACT_COMPONENT_HINT);
       cleanup(lifetime.signal, result, diagnostic);
       lifetime.signal.throwIfAborted();
       state = viewTransition(state, "rendered");

@@ -682,3 +682,79 @@ test("Page imports have independent buffers and share the widget byte budget", (
   const imports = Object.fromEntries(Array.from({ length: 6 }, (_, i) => ["module-" + i, large]));
   assert.throws(() => preparePayload({ ...widget, assets: { entry: large }, imports }), /32 MiB/);
 });
+
+test("bare React component exports fail with createRender hint while unrelated TypeErrors and createRender errors pass through", async (t) => {
+  const hintPattern = /React component exported directly.*createRender/;
+  const cases = [
+    ["0-arg react.element", () => ({ $$typeof: Symbol.for("react.element"), type: "div" })],
+    [
+      "1-arg react.transitional.element",
+      (props) => ({ $$typeof: Symbol.for("react.transitional.element"), type: "div", props }),
+    ],
+    [
+      "Chrome null useState",
+      () => {
+        throw new TypeError("Cannot read properties of null (reading 'useState')");
+      },
+    ],
+    [
+      "Chrome null React 19 use",
+      () => {
+        throw new TypeError("Cannot read properties of null (reading 'use')");
+      },
+    ],
+    [
+      "Safari null useEffect",
+      () => {
+        throw new TypeError("null is not an object (evaluating 'dispatcher.useEffect')");
+      },
+    ],
+    [
+      "Firefox null useMemo",
+      () => {
+        throw new TypeError('can\'t access property "useMemo", dispatcher is null');
+      },
+    ],
+  ];
+  for (const [label, defaultExport] of cases) {
+    const f = fixture(t, { loadModule: async () => ({ default: defaultExport }) });
+    await assert.rejects(f.session.render(f.el), hintPattern, label);
+    assert.ok(
+      f.errors.every((e) => e.message.length <= 200),
+      `${label} hint exceeds 200 chars`,
+    );
+  }
+
+  // Unrelated TypeErrors with "null" and "use*" must NOT be rewritten.
+  for (const [label, message] of [
+    ["config.useColors on null", "Cannot read properties of null (reading 'useColors')"],
+    [
+      "destructuring null useContext result",
+      "Cannot destructure property 'user' of 'useContext(...)' as it is null.",
+    ],
+  ]) {
+    const f = fixture(t, {
+      loadModule: async () => ({
+        default: {
+          render() {
+            throw new TypeError(message);
+          },
+        },
+      }),
+    });
+    await assert.rejects(f.session.render(f.el), (err) => {
+      assert.equal(err.message, message, label);
+      return true;
+    });
+  }
+
+  // A function marked by createRender must never be rewritten as a bare React export.
+  const markedRender = () => {
+    throw new TypeError("Cannot read properties of null (reading 'useState')");
+  };
+  markedRender[Symbol.for("nteract.view.createRender")] = true;
+  const marked = fixture(t, {
+    loadModule: async () => ({ default: { render: markedRender } }),
+  });
+  await assert.rejects(marked.session.render(marked.el), /reading 'useState'/);
+});

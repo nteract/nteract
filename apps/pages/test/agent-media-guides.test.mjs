@@ -16,6 +16,7 @@ import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 import { validateViewOperation } from "../model/view-doc.ts";
 import { validateEditFields, validateNodeInsertion } from "../model/page.ts";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
+import { transpileJsx } from "@nteract/output-frame/jsx";
 import { standardImports } from "../shared/widget-imports.ts";
 import { handleMcp, listedTools, tools } from "../mcp.ts";
 
@@ -699,4 +700,48 @@ test("the first views guide read shows how to copy, bind and place a Project ren
   assert.equal(bind.module.source_id, copy.source_id);
   assert.equal(bind.data.results.source_id, "scores");
   assert.equal(place.attrs.view_id, bind.view_id);
+});
+
+test("first 3800 chars of /llms/views.txt are self-contained with balanced fences", () => {
+  const views = mediaGuide("/llms/views.txt", origin);
+  const first = views.slice(0, 3800);
+  for (const token of [
+    'useData("results")',
+    "export default { render: createRender(App) };",
+    '"op":"set_source"',
+    '"op":"set_view"',
+    '"op":"insert_node"',
+    '"source_from"',
+    "project_sources",
+    "semiotic/network",
+    "semiotic/xy",
+    "semiotic/ordinal",
+    "SankeyDiagram",
+  ]) {
+    assert.ok(first.includes(token), `Missing ${token} in first 3800 chars of views.txt`);
+  }
+  for (const limit of [3800, 4000]) {
+    const fences = views.slice(0, limit).match(/^```/gm) ?? [];
+    assert.equal(fences.length % 2, 0, `Open code fence at char ${limit}`);
+  }
+  // Quick Start inline workflow operations must validate against current source/view/node schemas.
+  const qsOps = [...first.matchAll(/^[123]\. [^`]+`(\{"op":[^`]+\})`/gm)].map(([, raw]) =>
+    JSON.parse(raw),
+  );
+  assert.deepEqual(
+    qsOps.map((op) => op.op),
+    ["set_source", "set_view", "insert_node"],
+  );
+  validateSourceOperation(qsOps[0]);
+  validateViewOperation(qsOps[1]);
+  validateNodeInsertion(qsOps[2]);
+  // Every JS code block in views, figures, and components guides must transpile cleanly.
+  for (const path of ["/llms/views.txt", "/llms/figures.txt", "/llms/components.txt"]) {
+    const guide = mediaGuide(path, origin);
+    for (const [, code] of guide.matchAll(/```js\n([\s\S]*?)\n```/g)) {
+      assert.doesNotThrow(() => transpileJsx(code), `${path} JS block failed JSX transpilation`);
+    }
+  }
+  // useModelState takes only a key (no unsupported defaultValue argument).
+  assert.doesNotMatch(views, /useModelState\([^)]*,/);
 });

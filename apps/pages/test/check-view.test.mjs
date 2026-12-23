@@ -613,6 +613,86 @@ test("check-view.mjs runs an @nteract/view component with createRender, useData,
   const defRes = await runChecker(checker, [defaultEntry, "--json"]);
   assert.equal(defRes.code, 0, defRes.stderr + defRes.stdout);
   assert.equal(JSON.parse(defRes.stdout).ok, true);
+
+  // Bare React components (0-arg or 1-arg, with hooks or JSX return, default React import,
+  // React 19 use(), or under { render }) fail with an actionable <=200-char createRender hint.
+  for (const [name, src] of [
+    [
+      "bare-0arg-hook-only.js",
+      `import { useState } from "react";
+      export default function App() { const [x] = useState(0); return x; }`,
+    ],
+    [
+      "bare-0arg-use.js",
+      `import { use } from "react";
+      export default function App() { return use(null); }`,
+    ],
+    ["bare-0arg-jsx.js", `export default function App() { return <div>hello</div>; }`],
+    [
+      "bare-default-react-create-element.js",
+      `import React from "react";
+      export default function App() { return React.createElement("div", null, "hello"); }`,
+    ],
+    [
+      "bare-default-react-hook.js",
+      `import React from "react";
+      export default function App() { const [x] = React.useState(0); return x; }`,
+    ],
+    [
+      "bare-1arg-hook.js",
+      `import { useState } from "react";
+      export default function App({ data }) { const [x] = useState(data?.x ?? 0); return x; }`,
+    ],
+    [
+      "bare-1arg-jsx.js",
+      `export default function App({ model }) { return <div>{String(model)}</div>; }`,
+    ],
+    [
+      "bare-object-render.js",
+      `function App() { return <div>hello</div>; }
+      export default { render: App };`,
+    ],
+  ]) {
+    const p = path.join(dir, name);
+    writeFileSync(p, src);
+    const bad = await runChecker(checker, [p, "--json"]);
+    assert.notEqual(bad.code, 0, `${name} should fail`);
+    const rep = JSON.parse(bad.stdout);
+    assert.equal(rep.ok, false, name);
+    assert.match(rep.errors.join("\n"), /React component exported directly.*createRender/, name);
+    const hintLine = rep.errors.join("\n").split("\n")[0];
+    assert.ok(hintLine.length <= 200, `${name} hint length ${hintLine.length} > 200`);
+  }
+
+  // Unrelated TypeErrors (e.g. reading config.useColors on null) must NOT be rewritten.
+  const unrelated = path.join(dir, "unrelated-null.js");
+  writeFileSync(
+    unrelated,
+    `export default { render() { const config = null; return config.useColors; } };`,
+  );
+  const unrelatedRes = await runChecker(checker, [unrelated, "--json"]);
+  assert.notEqual(unrelatedRes.code, 0);
+  const unrelatedRep = JSON.parse(unrelatedRes.stdout);
+  assert.doesNotMatch(unrelatedRep.errors.join("\n"), /React component exported directly/);
+  assert.match(unrelatedRep.errors.join("\n"), /useColors/);
+
+  // createRender + useState returns initial state so stateful views pass offline checks.
+  const stateful = path.join(dir, "stateful-create-render.js");
+  writeFileSync(
+    stateful,
+    `import React, { useState } from "react";
+    import { createRender } from "@nteract/view";
+    function App() {
+      const [items] = useState([{ score: 42 }]);
+      const el = React.createElement("div", { id: "ok" }, String(items[0].score));
+      if (el.props.children !== "42") throw new Error("expected props.children");
+      return el;
+    }
+    export default { render: createRender(App) };`,
+  );
+  const statefulRes = await runChecker(checker, [stateful, "--json"]);
+  assert.equal(statefulRes.code, 0, statefulRes.stderr + statefulRes.stdout);
+  assert.equal(JSON.parse(statefulRes.stdout).ok, true);
 });
 
 test("check-view.mjs transpiles JSX view modules and surfaces export/Parquet hints", async (t) => {

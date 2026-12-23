@@ -260,5 +260,7 @@ export function createRender(Component: ComponentType<any>, options?: RenderOpti
       );
     });
   }
+  (render as typeof render & Record<symbol, unknown>)[Symbol.for("nteract.view.createRender")] =
+    true;
   return render;
 }
