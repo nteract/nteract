@@ -5208,7 +5208,9 @@ Home link, the list's name with a note beside it, and at most one button.
 answer carried no cursor. No list screen has tabs or a Project bar; Home is
 the way between them. `project=<id>` still lists one Project's Pages, headed
 Project Pages with a banner that names the Project, for links made before a
-Project opened at `/project/<id>`. Nothing in the viewer links to it.
+Project opened at `/project/<id>`. Nothing in the viewer links to it. Its Clear
+Project filter button returns to All Pages. `show=owned` alone lists the
+account's own Pages, headed Your Pages; nothing links to it either.
 
 `list_pages` says nothing about who shared a Page: a shared row carries its
 ID, title, times and `shared: true`. The host's access check knows the Page's
