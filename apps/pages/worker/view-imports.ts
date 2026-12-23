@@ -5,7 +5,7 @@ import {
   OUTPUT_MAX_BYTES,
   OUTPUT_MAX_TOTAL_BYTES,
   isExecutableView,
-} from "../shared/anywidget-view.ts";
+} from "../shared/output-view.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import { readSource } from "../model/sources-doc.ts";
 import { boundVersion } from "../model/view-doc.ts";
@@ -223,7 +223,7 @@ export async function viewImportCheck(
   const libraries = [...standardImports];
   const imports = Object.keys(op.spec.imports ?? {});
   // A key held as bytes or JSON is a value on the model, with no import.
-  const files = Object.entries(op.spec.files ?? {})
+  const files = Object.entries((op.spec.data ?? op.spec.files ?? {}) as Record<string, unknown>)
     .filter(([, input]) => !(input as { as?: unknown }).as)
     .map(([alias]) => alias);
 

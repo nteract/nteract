@@ -2388,7 +2388,7 @@ The default viewer policy and the output frame do not include this permission.
 
 Set `PAGES_OUTPUT_FRAME_URL` in the deployment's Worker environment to use your
 own output host, for example `https://widgets.example.net/frame/v2/`. Without
-it, Pages uses `OUTPUT_FRAME_URL` in `shared/anywidget-view.ts`. The URL must use
+it, Pages uses `OUTPUT_FRAME_URL` in `shared/output-view.ts`. The URL must use
 HTTPS on a separate origin from `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`, without
 credentials, query parameters or fragments. Use a separate registrable domain
 for untrusted widget code, and never put application cookies on that domain.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
-import { ESM_MEDIA_TYPE, WAV_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { ESM_MEDIA_TYPE, WAV_MEDIA_TYPE } from "../shared/output-view.ts";
 import { outputTransition, OUTPUT_STATES } from "@nteract/output-frame/lifecycle";
 import { inspectOutputAsset } from "../shared/output-assets.ts";
 import { fetchOutputAsset } from "../viewer/output-assets.ts";

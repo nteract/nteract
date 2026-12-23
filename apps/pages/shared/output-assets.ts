@@ -6,7 +6,7 @@ import {
   BINARY_MEDIA_TYPE,
   WAV_MEDIA_TYPE,
   OUTPUT_MAX_BYTES,
-} from "./anywidget-view.ts";
+} from "./output-view.ts";
 
 // Validation is container validation, never execution. ESM is served only
 // as an attachment; the opaque output frame is its sole execution surface.

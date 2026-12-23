@@ -1,4 +1,4 @@
-import { MODULE_MEDIA_TYPE } from "./anywidget-view.ts";
+import { MODULE_MEDIA_TYPE } from "./output-view.ts";
 // A Page's views: charts and JavaScript views stored each in its own `pages.view` document
 // (model/view-doc.ts), placed in the Page body by a `view` node. These are
 // the limits and names the host, the model, the tool schemas (mcp.ts) and

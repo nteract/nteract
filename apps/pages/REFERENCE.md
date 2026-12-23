@@ -2425,7 +2425,7 @@ bytes and sets that key, so the listener fires and local state is kept. A
 widget with no such listener is mounted again with the new bytes. A title change
 relabels the view in place, and a rewrite that changes only the view's
 revision or writer does nothing visible
-([viewer/anywidget-view.ts](viewer/anywidget-view.ts) `planChange`). A data
+([viewer/module-view.ts](viewer/module-view.ts) `planChange`). A data
 change that fails to load leaves the frame and its earlier data in place and
 says so beside the view. Local
 interactions are neither shared nor persisted; agents cannot observe them.

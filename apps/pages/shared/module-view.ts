@@ -8,7 +8,7 @@ import {
 } from "@nteract/output-frame/schema";
 import { bindingOf } from "./sources.ts";
 import { standardImports } from "./widget-imports.ts";
-import { CSS_MEDIA_TYPE, ESM_MEDIA_TYPE, JSON_MEDIA_TYPE } from "./anywidget-view.ts";
+import { CSS_MEDIA_TYPE, ESM_MEDIA_TYPE, JSON_MEDIA_TYPE } from "./output-view.ts";
 import { MAX_VIEW_DATA, validDataName } from "./views.ts";
 
 export type PagesSourceBinding = import("../types/pages.d.ts").PagesSourceBinding;
@@ -17,13 +17,14 @@ export type PagesViewDependency = import("../types/pages.d.ts").PagesViewDepende
 // A JavaScript view: an anywidget module and the model it starts with. Its
 // stored spec, as JSON:
 //
-//   { module, stylesheet?, state?, files?, imports?, models? }
+//   { module, stylesheet?, state?, data?, imports?, models? }
 //
 // `module`, `stylesheet` and each entry of `imports` bind a source. `state`
-// holds initial JSON values and `files` binds sources to model keys, so one
+// holds initial JSON values and `data` binds sources to model keys, so one
 // key is in at most one of them. `models` holds child models by id, each
-// { module, stylesheet?, state?, files? }. An agent writes and reads `files`
-// as `data` (storedModule, authoredModule).
+// { module, stylesheet?, state?, data? }. Older stored views may still use
+// `files` in place of `data`; `compileModuleView` and `authoredModule` read
+// either so stored documents continue opening without migration.
 
 /** What a data key holds: a file object without `as`, a DataView for "bytes"
  * and a parsed value for "json". */
@@ -37,7 +38,7 @@ export const MODULE_FIELDS = Object.freeze([
   "stylesheet",
   "models",
 ]);
-const MODEL_FIELDS = ["module", "stylesheet", "state", "files"];
+const MODEL_FIELDS = ["module", "stylesheet", "state", "data", "files"];
 const MAX_IMPORTS = 16;
 
 export type ModuleViewDefinition = Omit<ModelDefinition, "module"> & {
@@ -62,14 +63,7 @@ const renamed = (from: string, to: string) => (fields: Record<string, unknown>) 
     Object.entries(fields).map(([key, value]) => [key === from ? to : key, value]),
   );
 
-/** The stored spec for the fields an agent wrote. */
-export function storedModule(fields: Record<string, unknown>): Record<string, unknown> {
-  const rename = renamed("data", "files");
-  const spec = rename(fields);
-  return spec.models === undefined ? spec : { ...spec, models: mapModels(spec.models, rename) };
-}
-
-/** The fields an agent reads for a stored spec: the ones set_view takes. */
+/** Normalize a stored spec to the fields `set_view` takes (`files` -> `data` for older views). */
 export function authoredModule(spec: Record<string, unknown>): Record<string, unknown> {
   const rename = renamed("files", "data");
   const fields = rename(spec);
@@ -113,13 +107,18 @@ export function compileModuleView(spec: unknown): ModuleCheck {
       value.stylesheet === undefined
         ? undefined
         : bind(value.stylesheet, "stylesheet", `${at}stylesheet`, CSS_MEDIA_TYPE);
-    const { state, files = {} } = value;
+    const { state } = value;
+    check(
+      !(value.data !== undefined && value.files !== undefined),
+      `${at}data and ${at}files cannot both be set.`,
+    );
+    const bindings = value.data ?? value.files ?? {};
     check(
       state === undefined || (isObject(state) && Object.keys(state).every(validModelKey)),
       `${at}state must be a JSON object with one entry per model key.`,
     );
-    check(isObject(files), `${at}data must map model keys to sources.`);
-    for (const [key, input] of Object.entries(files)) {
+    check(isObject(bindings), `${at}data must map model keys to sources.`);
+    for (const [key, input] of Object.entries(bindings)) {
       const location = `${at}data.${key.slice(0, 64)}`;
       check(validDataName(key), `${location} isn't a data name: use letters, digits, _ and -.`);
       check(

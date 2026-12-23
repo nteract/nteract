@@ -6,7 +6,7 @@ import {
   BINARY_MEDIA_TYPE,
   WAV_MEDIA_TYPE,
   OUTPUT_ASSET_TYPES,
-} from "../shared/anywidget-view.ts";
+} from "../shared/output-view.ts";
 /**
  * Short-lived, Page-scoped upload capabilities (create_page_asset_upload).
  *

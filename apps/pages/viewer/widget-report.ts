@@ -91,7 +91,7 @@ const EMPTY_OUTPUT_FRAME = 'iframe[data-output-empty="true"]';
 const EMPTY_VIEW_MESSAGE = "View rendered empty (0px height).";
 
 /**
- * A live executable view (anywidget-view.ts outside card mode) draws a
+ * A live executable view (module-view.ts outside card mode) draws a
  * `figure.pages-anywidget-view` and says how far it got in
  * `data-output-state`: `ready` has drawn, `failed` and `unavailable` have
  * given up with a message, unless `data-output-pending` says its view is

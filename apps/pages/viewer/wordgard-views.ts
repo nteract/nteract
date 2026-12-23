@@ -42,7 +42,7 @@ export type ViewportObserve = import("./wordgard-dataframes.ts").ViewportObserve
 export type DataframeLifecycleHandle = import("./wordgard-dataframes.ts").DataframeLifecycleHandle;
 export type ViewOutputOptions = import("./view-output.ts").ViewOutputOptions;
 export type SnapshotRasterizer = import("./view-output.ts").SnapshotRasterizer;
-/** The theme an executable view's frame follows (anywidget-view.ts `theme`). */
+/** The theme an executable view's frame follows (module-view.ts `theme`). */
 export type ViewTheme = Pick<import("./theme.ts").ThemeStore, "getSnapshot" | "subscribe">;
 export type ViewReplicasLike = {
   hold(viewId: string): { view$: ViewProjectionStream; release(): void };

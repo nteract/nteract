@@ -19,7 +19,7 @@ import {
   take,
   timer,
 } from "rxjs";
-import { isExecutableView } from "../shared/anywidget-view.ts";
+import { isExecutableView } from "../shared/output-view.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import { MAX_SNAPSHOT_BYTES, viewFingerprint, type ViewSnapshot } from "../shared/view-snapshot.ts";
 import type { WordgardReplica } from "./WordgardEditor.tsx";
