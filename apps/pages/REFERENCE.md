@@ -5258,6 +5258,9 @@ What Home and `/pages` show when the plain view lists no Pages:
 | No Projects, and `/api/starters` failed | Get started, with Try again in place of the examples |
 | No Projects, and the deployment offers no starters | "No Pages yet. Start one with New Page." |
 | Projects | Home shows its Project covers; `/pages` shows the same line |
+| The account can't write | "No Pages yet. Pages shared with you appear under Shared with you." |
+
+No browser sign-in reaches the last row today: every cookie session can write.
 
 Every list screen has one head ([ListHeader.tsx](viewer/ListHeader.tsx)): a
 Home link, the list's name with a note beside it, and at most one button.

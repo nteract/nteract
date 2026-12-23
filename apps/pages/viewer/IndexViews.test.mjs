@@ -4443,6 +4443,21 @@ for (const [screen, base] of [
   });
 }
 
+// No browser sign-in lacks write; this keeps the text right for a credential
+// that does, if one reaches the library.
+test("a read-only account with nothing listed isn't asked to write", async () => {
+  for (const view of [{}, { access: "owned" }]) {
+    const app = await mount(
+      createElement(Library, libraryProps({ tool: async () => NONE, view, canWrite: false })),
+    );
+    assert.equal(
+      app.host.querySelector(".library-empty").textContent,
+      "No Pages yet. Pages shared with you appear under Shared with you.",
+    );
+    await app.unmount();
+  }
+});
+
 test("Get started counts the Pages in Trash from this account's own answer", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json([{ id: "weekly" }]));
   for (const [principal, line] of [
