@@ -157,6 +157,11 @@ function readFile(file: FileObject, format: DataFormat): unknown {
  * refreshes; value bindings (`as: "json"`, `as: "bytes"`) return immediately.
  */
 export function useData<T = unknown>(key: string, format: DataFormat = "auto"): T {
+  if (typeof key !== "string" || !key.trim()) {
+    throw new Error(
+      'useData(alias) requires a binding name string from set_view data, e.g. useData("sales").',
+    );
+  }
   const model = useModel();
   const subscribe = useCallback(
     (onChange: () => void) => {
