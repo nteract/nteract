@@ -1360,7 +1360,7 @@ test("alarmRetryDelay doubles from 2 s and stops at 60 s", () => {
   );
 });
 
-test("a socket whose joined documents outgrow its attachment keeps them in storage across eviction", async (t) => {
+test("a socket whose joined and awaited documents outgrow its attachment keeps them in storage across eviction", async (t) => {
   installHibernatingPair(t);
   const startMs = Date.UTC(2026, 11, 1, 12, 0, 0);
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: startMs });
@@ -1499,6 +1499,23 @@ test("a socket whose joined documents outgrow its attachment keeps them in stora
   assert.equal(serverSocket.attachment.v, ATTACHMENT_VERSION);
   assert.ok(serverSocket.attachment.joined.includes(docHex));
 
+  // It asks for the Page's sources document, which doesn't exist yet.
+  const sourcesHex = hostTreeOf(await page.sourcesDocumentId());
+  const about = (id) =>
+    clientSocket.sent
+      .map((sent) => decodeFrame(new Uint8Array(sent)))
+      .filter((frame) => frame.t === "sync" && frame.doc === id);
+  await page.webSocketMessage(
+    serverSocket,
+    encodeFrame({ t: "sync", doc: sourcesHex, m: null, r: 2 }),
+  );
+  await settle();
+  assert.deepEqual(
+    about(sourcesHex).map((frame) => frame.has),
+    [false],
+  );
+  assert.ok(serverSocket.attachment.joined.includes(sourcesHex), "the wait is kept");
+
   // Join documents until they no longer fit in the attachment.
   const entry = page.hibernated.get(serverSocket);
   const views = Array.from({ length: 40 }, (_, i) => i.toString(16).padStart(32, "0"));
@@ -1508,7 +1525,7 @@ test("a socket whose joined documents outgrow its attachment keeps them in stora
   assert.equal(clientSocket.closed, null, "the socket stays open instead of looping on 4503");
   assert.equal(serverSocket.attachment.v, ATTACHMENT_JOINED_STORED_VERSION);
   assert.deepEqual(serverSocket.attachment.joined, []);
-  assert.deepEqual(new Set(storage.values.get(key)), new Set([docHex, ...views]));
+  assert.deepEqual(new Set(storage.values.get(key)), new Set([docHex, sourcesHex, ...views]));
 
   // A later join updates the stored list, not the attachment.
   const late = "f".repeat(32);
@@ -1532,9 +1549,14 @@ test("a socket whose joined documents outgrow its attachment keeps them in stora
   assert.ok(clientSocket.sent.length > before, "the rehydrated socket replies to sync");
   const restored = page.hibernated.get(serverSocket);
   assert.equal(restored.joinedStored, true);
-  assert.deepEqual(restored.joined, new Set([docHex, ...views, late]));
+  assert.deepEqual(restored.joined, new Set([docHex, sourcesHex, ...views, late]));
   assert.equal(storage.values.has(socketJoinedKey("gone-sender")), false);
   assert.ok(storage.values.has(key));
+
+  // The Page's first source: the woken host sends the document it asked for.
+  await page.sourcesEvent({ type: "create", recorded: false });
+  await settle();
+  assert.equal(about(sourcesHex).at(-1).has, true);
 
   // Closing the socket deletes its list.
   await page.webSocketClose(serverSocket, 1000, "done");

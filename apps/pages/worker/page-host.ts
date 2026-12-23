@@ -813,7 +813,10 @@ export class Page {
     return pageHibernation.persistSocketAttachment(this, entry);
   }
 
-  recordSocketJoined(conn: PlainConnection, doc: import("../sync/host.ts").HostDocument) {
+  recordSocketJoined(
+    conn: PlainConnection,
+    doc: Pick<import("../sync/host.ts").HostDocument, "id">,
+  ) {
     return pageHibernation.recordSocketJoined(this, conn, doc);
   }
 
@@ -1538,7 +1541,6 @@ export class Page {
     if (result.rejected)
       throw Error(`The sources lifecycle refused ${event.type} in ${this.sourcesState?.name}`);
     this.sourcesState = result.state;
-    if (event.type === "recorded") this.announceSources();
     for (const effect of result.effects) {
       let done;
       try {
@@ -1548,30 +1550,6 @@ export class Page {
         throw error;
       }
       await this.sourcesEvent(done);
-    }
-  }
-
-  /** Tell every open socket that this Page now has a sources document, named
-   * as discovery (/api/connect) names it. Only a hint: a viewer that misses it
-   * finds the document by its look-again lookups or its next connection. */
-  announceSources() {
-    try {
-      const formats = loadedPageValue(
-        recordDocumentFormats(loadedPageValue(this.metadata, "metadata")),
-        "document formats",
-      );
-      loadedPageValue(this.handle, "document handle").broadcast({
-        kind: "documents",
-        documents: {
-          sources: {
-            id: derivedDocumentId(loadedPageValue(this.sourcesUuid, "sources ID")),
-            type: SOURCES_MODULE.type,
-            format: formats[SOURCES_MODULE.type],
-          },
-        },
-      });
-    } catch (error) {
-      logFailure(error, "sources-announcement");
     }
   }
 

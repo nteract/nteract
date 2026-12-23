@@ -1,18 +1,18 @@
 /**
- * Who holds one view replica, and whether it has one of the Page's slots, as
- * a state machine. view-replicas.ts runs one per view id and decides which
- * waiting view a free slot goes to; host-doc-open-machine.ts runs the
+ * Who holds one view replica, and whether it has a slot, as a state machine.
+ * view-replicas.ts runs one per view id and decides which waiting view is
+ * admitted; host-doc-open-machine.ts runs the
  * replica itself.
  *
  * States:
  * - closed: no replica. Nothing holds the view.
  * - waiting: `holders` hold the view, but every slot is taken. `rank` says
- *   why it waits: `fresh` (it hasn't had a slot) or `missing` (it gave its
- *   slot up because its document wasn't there). A fresh view may take the
- *   slot of a view whose document is missing; a missing one waits for a free
- *   slot. Its replica, if it had one, is closed.
- * - held: `holders` hold the view and it has a slot: its replica is open and
- *   asks for its document for as long as it is held.
+ *   why it waits: `fresh` (it hasn't had a slot) or `yielded` (it gave its
+ *   slot up, because its lookups failed or to look again on a new
+ *   connection). A fresh view goes first, and may take the slot of a view
+ *   whose lookups failed. Its replica, if it had one, is closed.
+ * - held: `holders` hold the view and it has a slot: its replica is open, and
+ *   looks its document up or waits for the host to create it.
  * - closing: the last holder let go; the replica keeps its slot until the
  *   close timer fires, so a holder that comes back at once (an embed the
  *   editor moved) keeps it. A waiting view may reclaim the slot first.
@@ -27,8 +27,8 @@
  * Effects:
  * - open: make the replica if there is none, and look its view up if a
  *   connection is up.
- * - demand / undemand: start or stop asking for the document. A held view
- *   asks once per look-again window (host-doc-replica.ts demand).
+ * - demand / undemand: start or stop asking for the document
+ *   (host-doc-replica.ts demand).
  * - arm / disarm: the close timer.
  * - shut: close the replica; an entry that is closed is dropped.
  * - closeReplica: close the replica and keep the entry for its holders; the
@@ -37,7 +37,7 @@
  */
 import { defineMachine, reject } from "../shared/machine.ts";
 
-export type ViewWaitRank = "fresh" | "missing";
+export type ViewWaitRank = "fresh" | "yielded";
 export type ViewHoldState =
   | { name: "closed" }
   | { name: "waiting"; holders: number; rank: ViewWaitRank }
@@ -64,7 +64,7 @@ export type ViewHoldEffectType =
   | "retireReplica";
 export type ViewHoldEffect = { type: ViewHoldEffectType };
 
-const RANKS = ["fresh", "missing"];
+const RANKS = ["fresh", "yielded"];
 
 const check = (condition: boolean, message: string) => {
   if (!condition) throw new Error(message);
@@ -83,7 +83,7 @@ const holders = (min: number) => (value: Record<string, unknown>) =>
   );
 
 const rank = (value: Record<string, unknown>) =>
-  check(typeof value.rank === "string" && RANKS.includes(value.rank), "rank is fresh or missing");
+  check(typeof value.rank === "string" && RANKS.includes(value.rank), "rank is fresh or yielded");
 
 const shape =
   (
@@ -179,7 +179,7 @@ function transition(
           ? ok({ name: "held", holders: state.holders - 1 })
           : ok({ name: "closing" }, "undemand", "arm");
       if (event.type === "evict")
-        return ok({ name: "waiting", holders: state.holders, rank: "missing" }, "undemand", "shut");
+        return ok({ name: "waiting", holders: state.holders, rank: "yielded" }, "undemand", "shut");
       if (event.type === "close") return ok(state, "closeReplica");
       if (event.type === "retire")
         return ok({ name: "retired", holders: state.holders }, "undemand", "retireReplica");

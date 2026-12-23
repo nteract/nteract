@@ -33,6 +33,15 @@ import { RECEIVE_LIMITS, RECEIVE_OPEN, receiveStep } from "./receive-queue.ts";
 // it skips the role gate, claims, policy.admit and the receive limits, and is
 // never closed.
 //
+// A sync frame for a document the connection can't read here, whether or not
+// the document exists, is answered `has: false`, and the host remembers that
+// the connection asked (`awaited`). When a document of that id is registered
+// and the connection may read it, the connection joins it as if it had asked
+// then, so the first commit reaches it by fan-out. One answer covers both
+// cases: a reader never learns that a document it can't read exists. A
+// connection that asks for more than `maxAwaited` documents awaits every one
+// (AWAITS_ANY), and ignores what it has no use for.
+//
 // Each browser connection has a receive queue bound (receive-queue.ts) and
 // an ephemeral payload cap; going over either refuses the frame and closes the
 // socket. Every preview the host doesn't adopt is freed, and so is the live
@@ -52,7 +61,7 @@ export type FrameEndpoint = import("./wire.ts").FrameEndpoint;
 export type WireTransport = import("./wire.ts").WireTransport;
 
 export type HostAutomergeDoc = A.Doc<Record<string, unknown>>;
-export type HostLimits = ReceiveLimits & { maxEphemeralBytes: number };
+export type HostLimits = ReceiveLimits & { maxEphemeralBytes: number; maxAwaited: number };
 export type RefusalClose = { code: number; reason: string };
 export type TrustedOrigin = "mutate" | "replay" | "retry" | "bridge";
 
@@ -115,6 +124,9 @@ export type HostConnection = HostConnectionIdentity & {
   transport: WireTransport;
   closed: boolean;
   receive: ReceiveState;
+  /** Documents it asked for that it couldn't read here, or AWAITS_ANY:
+   * SyncHost.register joins it to one it may read once that is served. */
+  awaited: Set<string>;
 };
 
 export type InternalTrustedActor = {
@@ -201,6 +213,7 @@ export type SyncHostPolicy = {
     claims: Map<string, ActorClaim>,
   ): void;
   joined(conn: HostConnection, doc: HostDocument): void;
+  awaited(conn: HostConnection, id: string): void;
   refused(conn: HostConnection, doc: HostDocument, error: Refusal): void;
   synced(conn: HostConnection, doc: HostDocument, round: SyncRoundMetrics): void;
   compactionFailed(doc: HostDocument, error: unknown, attempt: { failures: number }): void;
@@ -230,6 +243,9 @@ export const HOST_LIMITS: Readonly<HostLimits> = Object.freeze({
   // Presence (a selection) is a few hundred bytes; the host fans each
   // message out to every reader.
   maxEphemeralBytes: 64 * 1024,
+  // A reader usually waits for one or two documents. Past this many ids it
+  // waits for any (AWAITS_ANY).
+  maxAwaited: 64,
 });
 
 /**
@@ -252,6 +268,12 @@ export class Refusal extends Error {
     this.close = close;
   }
 }
+
+/** In a connection's `awaited`, in place of ids: it asked for more documents
+ * than the host remembers one by one, so it is joined to every new one it may
+ * read. A host serves few documents, so this costs less than the ids. No
+ * document has this id (wire.ts names them in hex). */
+export const AWAITS_ANY = "*";
 
 const ACTOR_PREFIX = "actor/";
 
@@ -317,6 +339,11 @@ export const defaultPolicy: SyncHostPolicy = {
   admitted() {},
   /** A connection's first frame for `doc`; from now on it receives fan-out. */
   joined() {},
+  /** A connection asked for document `id`, which it can't read here now. It
+   * is joined to the document if the host comes to serve it. AWAITS_ANY is
+   * reported once, when the connection passes the bound. Pass every id
+   * reported to `rejoin` to restore the waits. */
+  awaited() {},
   refused() {},
   /** A frame whose changes were stored and acked: `ms` from its arrival to
    * the ack, `waitMs` of that in the document's queue. */
@@ -415,6 +442,11 @@ export class SyncHost {
         compaction: COMPACTION_READY,
       };
       this.#docs.set(id, doc);
+      for (const conn of this.#conns)
+        if ((conn.awaited.has(id) || conn.awaited.has(AWAITS_ANY)) && this.#readable(conn, doc)) {
+          conn.awaited.delete(id);
+          this.#join(conn, doc);
+        }
     }
     return doc;
   }
@@ -657,12 +689,13 @@ export class SyncHost {
   accept<T extends HostConnectionIdentity = HostConnectionIdentity>(
     transport: WireTransport,
     identity: T,
-  ): T & { transport: WireTransport; closed: boolean; receive: ReceiveState } {
-    const conn: T & { transport: WireTransport; closed: boolean; receive: ReceiveState } = {
+  ): T & Pick<HostConnection, "transport" | "closed" | "receive" | "awaited"> {
+    const conn: T & Pick<HostConnection, "transport" | "closed" | "receive" | "awaited"> = {
       transport,
       ...identity,
       closed: false,
       receive: RECEIVE_OPEN,
+      awaited: new Set(),
     };
     this.#conns.add(conn);
     transport.onMessage((frame) => this.#onFrame(conn, frame));
@@ -677,14 +710,18 @@ export class SyncHost {
 
   /**
    * Re-attach a rehydrated hibernated connection to documents it had joined
-   *  before Durable Object eviction, with fresh Automerge sync state. When a
-   *  document is already loaded (e.g. after boot journal replay), kick off a
-   *  sync round immediately so idle tabs do not miss recovered edits.
+   *  or awaited before Durable Object eviction, with fresh Automerge sync
+   *  state. When a document is already loaded (e.g. after boot journal
+   *  replay), kick off a sync round immediately so idle tabs do not miss
+   *  recovered edits. One this host doesn't serve is awaited.
    */
   rejoin(conn: HostConnection, docIds: Iterable<string>) {
     for (const id of docIds) {
       const doc = this.#docs.get(id);
-      if (!doc || !(conn.trusted || this.policy.canRead(conn, doc))) continue;
+      if (!doc || !this.#readable(conn, doc)) {
+        this.#remember(conn, id);
+        continue;
+      }
       if (doc.conns.has(conn)) continue;
       const state = A.initSyncState();
       doc.conns.set(conn, state);
@@ -738,7 +775,8 @@ export class SyncHost {
 
   #onFrame(conn: HostConnection, frame: WireFrame) {
     const doc = this.#docs.get(frame.doc);
-    if (!doc || !(conn.trusted || this.policy.canRead(conn, doc))) {
+    if (!doc || !this.#readable(conn, doc)) {
+      if (frame.t === "sync") this.#await(conn, frame.doc);
       conn.transport.send({
         t: "sync",
         doc: frame.doc,
@@ -1209,6 +1247,32 @@ export class SyncHost {
           senderId: conn.senderId,
           firstSeen: this.now(),
         };
+  }
+
+  #readable(conn: HostConnection, doc: HostDocument): boolean {
+    return conn.trusted === true || this.policy.canRead(conn, doc);
+  }
+
+  /**
+   * Remember that `conn` asked for a document it can't read here. Returns
+   * what was added to `awaited`, or undefined when that already covers `id`.
+   */
+  #remember(conn: HostConnection, id: string): string | undefined {
+    if (conn.awaited.has(AWAITS_ANY) || conn.awaited.has(id)) return undefined;
+    const added = conn.awaited.size < this.limits.maxAwaited ? id : AWAITS_ANY;
+    if (added === AWAITS_ANY) conn.awaited.clear();
+    conn.awaited.add(added);
+    return added;
+  }
+
+  #await(conn: HostConnection, id: string) {
+    const added = this.#remember(conn, id);
+    if (added === undefined) return;
+    try {
+      this.policy.awaited(conn, added);
+    } catch {
+      /* Reporting must not stop the answer. */
+    }
   }
 
   #join(conn: HostConnection, doc: HostDocument) {
