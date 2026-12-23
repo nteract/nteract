@@ -197,9 +197,6 @@ a.library-matching-project-link:hover {
 .library-sort-switch[data-chosen="1"]::before {
   transform: translateX(calc(100% + 2px));
 }
-.library-sort-switch:dir(rtl)[data-chosen="1"]::before {
-  transform: translateX(calc(-100% - 2px));
-}
 .library-sort-switch .library-group-switch-button {
   position: relative;
 }
@@ -393,7 +390,7 @@ a.library-matching-project-link:hover {
     min-height: 40px;
   }
   /* Sort shares its row with Grid/List and takes what is left. */
-  .library-sort-switch {
+  .library-group-switch.library-sort-switch {
     flex: 1 1 0;
     min-width: 0;
   }

@@ -250,6 +250,11 @@ try {
         ["Last activity", "Title"].map((label) => segment(label).boundingBox()),
       );
       assert.equal(boxes[0]?.y, boxes[1]?.y, `Sort is one row: ${name} ${width}`);
+      // The thumb is half the switch, so the segments must be equal halves.
+      assert.ok(
+        Math.abs((boxes[0]?.width ?? 0) - (boxes[1]?.width ?? 1)) < 1,
+        `Sort's segments are equal: ${name} ${width}: ${boxes[0]?.width} ${boxes[1]?.width}`,
+      );
       const clipped = await view
         .locator(".library-sort-switch button")
         .evaluateAll((buttons) => buttons.filter((b) => b.scrollWidth > b.clientWidth).length);

@@ -316,10 +316,9 @@ export function Library({
   // One cache scope per mount: the account this library lists for.
   const scope = useMemo(() => cache?.scope(principal) ?? null, []);
   const [display, setDisplay] = useState(() => readDisplayMode(browser()));
-  // The Loose Pages view is one grid in the
-  // sort's order: no grouping, no list and none of the library's tabs. It
-  // follows the view the address asks for, so its chrome and its first
-  // request's cards don't wait for the listing to apply that view.
+  // The Loose Pages view is one grid in the sort's order: no grouping and no
+  // list. It follows the view the address asks for, so its chrome and its
+  // first request's cards don't wait for the listing to apply that view.
   const loose = normalizeLibraryView(shown).projectId === NO_PROJECT;
   const shownDisplay = loose ? "grid" : display;
   const displayNow = useRef(shownDisplay);
