@@ -72,6 +72,12 @@
  *   stored lookup is cancelled, and the repo's answer to it forgotten: it
  *   may hold an "unavailable" answer no event has reported yet, which a
  *   lookup on the live connection would read as the host's.
+ * - announced: the host told this connection it created the document, as
+ *   `id`. Whatever the replica was told before is out of date, so its misses
+ *   go and a new burst of lookups starts. The announcement can pass a "none"
+ *   answer already on its way (worker/plain-sync.ts `publish`), so the lookup
+ *   is `derived`: that late answer costs one retry, not a rest or `unserved`.
+ *   A closed replica has no connection; the next discovery names the document.
  * - wanted: something on the Page asks for the document, whose derived id is
  *   `id`. Only an absent document is looked up again.
  * - stored: something on the Page asks for the document, whose derived id is
@@ -141,6 +147,7 @@ export type DiscoveredEvent =
   | { type: "discovered"; answer: "none" | "unaware" | "unreadable" };
 export type HostDocOpenEvent =
   | DiscoveredEvent
+  | { type: "announced"; id: string }
   | { type: "wanted"; id: string }
   | { type: "stored"; id: string }
   | { type: "opened"; attempt: number }
@@ -311,6 +318,7 @@ export const hostDocOpenSpec = Object.freeze({
   states: STATES,
   events: [
     "discovered",
+    "announced",
     "wanted",
     "stored",
     "opened",
@@ -360,6 +368,7 @@ export const hostDocOpenSpec = Object.freeze({
     },
     events: {
       discovered: shape("type", ["answer", "id", "wait"], answer),
+      announced: shape("type", ["id"], id),
       wanted: shape("type", ["id"], id),
       stored: shape("type", ["id"], id),
       opened: settled,
@@ -524,6 +533,20 @@ function discovered(
 }
 
 /**
+ * The host created the document on this connection: every open or resting
+ * lookup starts over, without the misses it had.
+ */
+function announced(
+  state: HostDocOpenState,
+  event: { type: "announced"; id: string },
+): import("../shared/machine.ts").TransitionResult<HostDocOpenState, HostDocOpenEffect> {
+  if (state.name === "retired") return reject(state, REJECT.retired);
+  if (state.name === "closed") return reject(state, REJECT.closed);
+  if (state.name === "ready") return reject(state, REJECT.ready);
+  return start(state, event.id, "derived", leaveLookup(state));
+}
+
+/**
  * Something asks for the document while no connection is admitted: a
  * fresh closed replica reads this tab's stored bytes, once.
  */
@@ -643,6 +666,8 @@ function transition(
   switch (event.type) {
     case "discovered":
       return discovered(state, event);
+    case "announced":
+      return announced(state, event);
     case "wanted":
       return wanted(state, event);
     case "stored":

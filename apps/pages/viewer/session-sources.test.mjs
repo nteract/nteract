@@ -217,6 +217,39 @@ test("a table waiting for a Page's first source asks once per window until it st
   assert.equal(session.repo.calls.length, MISSING_ATTEMPTS + LOOK_AGAIN_MS.length);
 });
 
+test("the host's announcement opens a Page's first source without waiting out the window", async (t) => {
+  const scheduler = new VirtualTimeScheduler();
+  const { session, admit, pageId } = fixture(t, { scheduler });
+  admit({ ...withoutSources, serverSenderId: "host" });
+  const id = derivedDocumentId(await sourcesDocUuid(pageId));
+  session.pageSources.versions(["usage"]).subscribe(() => {});
+  // Miss the whole first burst, so the replica rests.
+  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
+    await until(() => session.repo.calls.length === attempt, { label: `lookup ${attempt}` });
+    session.repo.calls[attempt - 1].reject(Error(`Document ${id} is unavailable`));
+    await tick();
+    if (attempt < MISSING_ATTEMPTS) {
+      scheduler.maxFrames = scheduler.frame + retryDelay(attempt);
+      scheduler.flush();
+    }
+  }
+  assert.equal(session.sources.state$.snapshot().cooling, true);
+  const announce = (senderId, sources) =>
+    session.ephemeral({ senderId, message: { kind: "documents", documents: { sources } } });
+  // Only the host announces, and only a format this build reads.
+  announce("another-tab", { id, type: "pages.sources", format: 1 });
+  announce("host", { id, type: "pages.sources", format: 99 });
+  announce("host", null);
+  await tick();
+  assert.equal(session.repo.calls.length, MISSING_ATTEMPTS);
+  announce("host", { id, type: "pages.sources", format: 1 });
+  await until(() => session.repo.calls.length === MISSING_ATTEMPTS + 1, { label: "the lookup" });
+  assert.equal(session.repo.calls.at(-1).id, id);
+  session.repo.calls.at(-1).resolve({ doc: () => sourcesWith("a".repeat(64)), on() {}, off() {} });
+  await tick();
+  assert.equal(session.pageSources.snapshot().usage.asset_id, "a".repeat(64));
+});
+
 test("a hidden Page asks for no sources document", async (t) => {
   const { session, admit } = fixture(t);
   admit(withoutSources);

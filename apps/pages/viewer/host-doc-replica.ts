@@ -210,6 +210,16 @@ export class HostDocReplica {
     return result;
   }
 
+  /**
+   * The host announced on the live connection that it created the document,
+   *  in the same shape discovery names one. A descriptor this build doesn't
+   *  read is ignored: the next discovery reports it.
+   */
+  announced(message: Parameters<typeof discoveryEvent>[0]) {
+    const event = discoveryEvent(message, parseDocumentDescriptor);
+    if (event.answer === "named") this.step({ type: "announced", id: event.id });
+  }
+
   /** A connection was admitted, and this document is found by its derived
    * id: a view document, which discovery doesn't list. */
   connected() {

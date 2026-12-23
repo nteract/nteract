@@ -388,6 +388,9 @@ try {
     // The gap before the body follows the last row in the header.
     await expect(title).toHaveCSS("margin-bottom", "20px");
     await tab.screenshot({ path: `${output}/sources-zero.png` });
+    // Outlast the lookups a new connection starts with (1 s and 2 s apart), so
+    // only the host's announcement can beat the 10 s look-again window.
+    await tab.waitForTimeout(4000);
     await editOk(id, [
       {
         op: "set_source",
@@ -397,9 +400,9 @@ try {
         source_revision: null,
       },
     ]);
-    // Existing discovery retries an absent sources document while the title
-    // subscribes; no table/chart is needed to trigger the lookup.
-    await expect(line).toContainText("Usage", { timeout: 75000 });
+    // The host announces the Page's first source to open tabs; no table or
+    // chart is needed.
+    await expect(line).toContainText("Usage", { timeout: 4000 });
     await expect(title).toHaveCSS("margin-bottom", "0px");
     // The row the line shares with the Pages a Page holds carries the space
     // before the body.
