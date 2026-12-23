@@ -10,8 +10,9 @@
 // apart, only when the main thread is idle and the tab is visible, and at
 // most CARD_BACKFILL_PER_VISIT per visit. A turn opens the Page with a card
 // reader (page-reader.ts), mounts its first screen in both themes
-// (card-shell.ts), and uploads through the capture's route only when no
-// widget is still waiting and something other than a caption drew. Each
+// (card-shell.ts), and uploads through the capture's route only when the
+// first screen drew whole (the shell's `unfinishedFirstScreen`) and
+// something other than a caption drew. Each
 // turn's outcome is recorded per account (card-backfill-record.ts).
 //
 // The Page host decides every upload, as for a capture: the owner only, the
@@ -452,7 +453,9 @@ export class CardBackfill {
  * Whether a mounted first screen is worth storing: `true`, or the outcome
  * that ends the turn without an upload. A widget still waiting may finish
  * on a later visit; a screen where only captions drew, or nothing drew,
- * adds nothing to the JSON card.
+ * adds nothing to the JSON card. The shell declines a first screen with a
+ * view or table that failed before it asks (card-shell.ts `unfinishedFirstScreen`);
+ * that turn ends `failed`, which a later visit tries again.
  */
 export function acceptFirstScreen(
   report: readonly FirstScreenWidget[],
@@ -522,7 +525,7 @@ export async function backfillCard(
       const reason = (error as { name?: unknown; reason?: unknown } | null)?.reason;
       if (
         (error as Error)?.name === "CardDrawDeclined" &&
-        (reason === "waiting" || reason === "empty")
+        (reason === "waiting" || reason === "failed" || reason === "empty")
       )
         return reason;
       throw error;

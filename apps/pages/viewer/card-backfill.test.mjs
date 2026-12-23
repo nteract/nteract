@@ -279,10 +279,15 @@ test("only a first screen with nothing waiting and something besides captions is
     ...fields,
   });
   assert.equal(acceptFirstScreen([widget()]), true);
-  assert.equal(acceptFirstScreen([widget(), widget({ state: "failed" })]), true);
+  // The shell declines a failed view before it asks (card-shell.ts).
+  assert.equal(
+    acceptFirstScreen([widget(), widget({ kind: "image", renderer: "image", state: "failed" })]),
+    true,
+    "a broken image is drawn as the Page shows it",
+  );
   assert.equal(acceptFirstScreen([widget(), widget({ state: "waiting" })]), "waiting");
   assert.equal(acceptFirstScreen([widget({ renderer: "caption" })]), "empty");
-  assert.equal(acceptFirstScreen([widget({ state: "blocked" })]), "empty");
+  assert.equal(acceptFirstScreen([widget({ kind: "diagram", state: "failed" })]), "empty");
   assert.equal(acceptFirstScreen([]), "empty");
   assert.equal(
     acceptFirstScreen([widget({ kind: "diagram", renderer: "mermaid" })]),
@@ -356,7 +361,7 @@ test("a turn opens the Page at its listed hash, draws both themes and uploads th
 });
 
 test("a declined draw ends the turn without an upload and closes the reader", async () => {
-  for (const reason of ["waiting", "empty"]) {
+  for (const reason of ["waiting", "failed", "empty"]) {
     const { calls, options } = turnParts({
       draw: () => {
         throw Object.assign(Error("declined"), { name: "CardDrawDeclined", reason });

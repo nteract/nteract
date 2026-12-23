@@ -12,6 +12,7 @@ import {
   firstScreenSpans,
   renderCardImages,
   shellBlocks,
+  unfinishedFirstScreen,
   viewSettled,
 } from "./card-shell.ts";
 import { VIEW_EMBED_STATUS, VIEW_EMBED_UNAVAILABLE } from "./wordgard-views.ts";
@@ -142,6 +143,18 @@ test("the first-screen report names each widget's kind, state and renderer", () 
   add(embed({ state: "drawn", chart: "drawing" }), "slow");
   add(embed({ state: "blocked" }), "blocked");
   add(embed({ status: VIEW_EMBED_UNAVAILABLE }), "chunk");
+  // A chart that drew its error box, and a renderer that never loaded.
+  const broken = add(embed({ state: "drawn", chart: "error" }), "broken");
+  broken.querySelector(".pages-chart").append(
+    Object.assign(document.createElement("p"), {
+      className: "pages-chart-message",
+      textContent: "Failed to fetch dynamically imported module: blob:x",
+    }),
+  );
+  const unloaded = add(embed(), "unloaded");
+  Object.assign(unloaded.querySelector(".wordgard-view-canvas"), {
+    textContent: "This view couldn't be loaded.",
+  }).dataset.viewLoad = "failed";
   const widget = add(embed(), "widget");
   widget
     .querySelector(".wordgard-view-canvas")
@@ -168,6 +181,18 @@ test("the first-screen report names each widget's kind, state and renderer", () 
     '<div class="wordgard-dataframe-body"></div><div class="wordgard-dataframe-canvas">' +
     '<div class="sift-row" role="row"><div class="sift-cell">mcp</div></div></div>';
 
+  // Settled tables that hold no data cell: zero rows, a source the Page
+  // doesn't hold, and Sift's own error box.
+  for (const inner of [
+    '<div class="sift-empty-state"><div class="sift-empty-text">No matching rows</div></div>',
+    '<p class="wordgard-dataframe-missing">This source is not on this Page.</p>',
+    '<div class="sift-root" role="alert">Error: the file could not be read.</div>',
+  ]) {
+    const settled = shell.appendChild(document.createElement("div"));
+    settled.className = "wordgard-dataframe-table";
+    settled.innerHTML = `<div class="wordgard-dataframe-body"><p hidden></p></div><div class="wordgard-dataframe-canvas">${inner}</div>`;
+  }
+
   assert.deepEqual(
     firstScreenReport(shell).map(({ kind, id, state, renderer }) => [kind, id, state, renderer]),
     [
@@ -175,14 +200,54 @@ test("the first-screen report names each widget's kind, state and renderer", () 
       ["view", "slow", "waiting", "chart"],
       ["view", "blocked", "blocked", "chart"],
       ["view", "chunk", "failed", "chart"],
+      ["view", "broken", "failed", "chart"],
+      ["view", "unloaded", "failed", "chart"],
       ["view", "widget", "drawn", "caption"],
       ["diagram", "0", "drawn", "mermaid"],
       ["dataframe", "0", "failed", "sift"],
       ["dataframe", "1", "waiting", "sift"],
       ["dataframe", "2", "drawn", "sift"],
+      ["dataframe", "3", "drawn", "sift"],
+      ["dataframe", "4", "failed", "sift"],
+      ["dataframe", "5", "failed", "sift"],
     ],
   );
-  assert.equal(firstScreenReport(shell)[4].message, "Daily activity");
+  assert.equal(firstScreenReport(shell)[6].message, "Daily activity");
+  assert.equal(
+    firstScreenReport(shell)[4].message,
+    "Failed to fetch dynamically imported module: blob:x",
+  );
+  assert.equal(firstScreenReport(shell)[5].message, "This view couldn't be loaded.");
+  assert.equal(viewSettled(unloaded), true, "a renderer that didn't load has given up");
+});
+
+const view = (state, fields = {}) => ({
+  kind: "view",
+  id: "timings_chart",
+  state,
+  message: "",
+  renderer: "chart",
+  ...fields,
+});
+
+test("a first screen is stored only when every widget finished and every view drew", () => {
+  const prose = { kind: "image", id: "0", state: "drawn", message: "", renderer: "image" };
+  assert.equal(unfinishedFirstScreen([]), null, "prose alone is whole");
+  assert.equal(unfinishedFirstScreen([view("drawn"), prose]), null);
+  assert.equal(unfinishedFirstScreen([view("drawn", { renderer: "caption" })]), null);
+  assert.equal(unfinishedFirstScreen([prose, view("waiting")]), "waiting");
+  assert.equal(unfinishedFirstScreen([prose, view("failed")]), "failed");
+  assert.equal(unfinishedFirstScreen([prose, view("blocked")]), "failed");
+  assert.equal(unfinishedFirstScreen([view("failed"), view("waiting")]), "waiting");
+  // A table's error may be a failed fetch or sources that haven't arrived.
+  assert.equal(unfinishedFirstScreen([{ ...prose, kind: "dataframe", state: "failed" }]), "failed");
+  assert.equal(unfinishedFirstScreen([{ ...prose, kind: "dataframe", state: "drawn" }]), null);
+  // A diagram or image that gave up is drawn as the Page shows it.
+  for (const kind of ["diagram", "dataframe", "image"]) {
+    if (kind !== "dataframe")
+      assert.equal(unfinishedFirstScreen([{ ...prose, kind, state: "failed" }]), null, kind);
+    assert.equal(unfinishedFirstScreen([{ ...prose, kind, state: "waiting" }]), "waiting", kind);
+  }
 });
 
 test("a declined first screen stops before the raster with its reason and report", async () => {

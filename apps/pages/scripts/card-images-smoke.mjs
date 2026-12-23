@@ -438,6 +438,48 @@ try {
     });
     assert.equal(result.status, 200, JSON.stringify(result.body));
   }
+  // On the owner's first visit the chart's output frame answers with the
+  // bootstrap's failure message, so each chart shows its error at once. The
+  // capture mounts that first screen, reads its chart as failed, declines it
+  // (card-shell.ts `unfinishedFirstScreen`) and uploads nothing: a picture
+  // of the error would stand until the first screen changed.
+  {
+    const frameUrl = await owner.evaluate(
+      () => document.querySelector('meta[name="pages-output-frame-url"]')?.content,
+    );
+    assert.ok(frameUrl, "the fixture serves an output frame");
+    const frames = `${new URL(frameUrl, origin).origin}/**`;
+    const uploads = [];
+    const sawUpload = (request) => {
+      if (request.method() === "PUT" && request.url().includes("/card-image"))
+        uploads.push(request.url());
+    };
+    owner.on("request", sawUpload);
+    const declined = owner.waitForEvent("console", {
+      predicate: (message) => /Pages card image: The card wasn't drawn/.test(message.text()),
+      timeout: 60000,
+    });
+    await owner.route(frames, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><script>setInterval(() => parent.postMessage({ type: "nteract-output-boot-failed" }, "*"), 20)</script>',
+      }),
+    );
+    await owner.goto(`${origin}/p/${chartId}`);
+    await expect(
+      owner.locator('figure.pages-chart[data-chart-status="error"]').first(),
+    ).toBeVisible({ timeout: 30000 });
+    report.chartDeclined = (await declined).text();
+    assert.match(report.chartDeclined, /wasn't drawn: failed$/);
+    assert.deepEqual(uploads, [], "a chart that failed uploaded a card image");
+    const stored = await api(owner, `/api/pages/${chartId}/card-image`);
+    assert.equal(stored.body.card_hash, null, JSON.stringify(stored.body));
+    owner.off("request", sawUpload);
+    await owner.unroute(frames);
+  }
+  complete("A chart that failed in the owner's tab is not stored as the card image");
+
+  // A later healthy load of the same first screen draws it.
   await owner.evaluate(() => {
     window.__cardShellCharts = [];
     window.__cardShellDocs = new Set();

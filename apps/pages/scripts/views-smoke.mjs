@@ -735,7 +735,7 @@ try {
       .locator(".index-card-link")
       .filter({ has: grid.locator(`.index-card-title[title="Views qualification"]`) });
     const figures = card.locator(".page-card-preview [data-card-placeholder=view]");
-    await expect(figures.first()).toContainText(/follows|pinned/, { timeout: 30000 });
+    await expect(figures.first()).toContainText(/Chart follows|Pinned/, { timeout: 30000 });
     await expect(card.locator(".pages-chart, .wordgard-view-embed")).toHaveCount(0);
     const bodies = await Promise.all(chunks);
     assert.ok(bodies.length > 0, "the grid loads its chunks");
