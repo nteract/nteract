@@ -114,7 +114,7 @@ const embed = (id, inner) =>
 const placeholder = (state, sentence) =>
   `<figure class="pages-chart pages-view-placeholder" data-view-state="${state}"><figcaption class="pages-chart-header" hidden></figcaption><div class="pages-chart-frame"><p class="pages-chart-message">${sentence}</p></div></figure>`;
 
-test("a render page reads what a card's reading misses in a view", () => {
+test("a render page reads what a card's reading leaves waiting in a view", () => {
   const main = page(
     [
       embed(
@@ -145,11 +145,22 @@ test("a render page reads what a card's reading misses in a view", () => {
       ["pending", "waiting", ""],
     ],
   );
-  // The card's own reading of the same embeds is unchanged.
+  // A card reads a chart's error and an unloaded renderer as failed too, so
+  // it never stores a picture of either (card-shell.ts). The placeholder and
+  // unreachable data stay waiting for a card: both can still draw.
   const embeds = [...main.querySelectorAll(".wordgard-view-embed")];
   assert.deepEqual(
-    embeds.slice(0, 5).map((element) => viewWidget(element).state),
-    ["drawn", "waiting", "waiting", "waiting", "waiting"],
+    embeds.slice(0, 5).map((element) => {
+      const { state, message } = viewWidget(element);
+      return [state, message];
+    }),
+    [
+      ["failed", "Too many rows to draw."],
+      ["waiting", ""],
+      ["waiting", ""],
+      ["waiting", ""],
+      ["failed", "This view couldn't be loaded."],
+    ],
   );
 });
 
