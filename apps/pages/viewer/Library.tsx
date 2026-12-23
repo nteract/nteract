@@ -810,9 +810,13 @@ export function Library({
     !homeRowsStale &&
     (rows.length > 0 || (!view.loading && !view.failed && !!projects?.length));
   // An account with nothing in the default unfiltered view sees Get started,
-  // with no list options (group, sort, display) above it.
+  // with no list options (group, sort, display) above it. It draws at once, so
+  // both listings must have answered: a reload of an account that has Pages or
+  // Projects goes from the skeleton to them.
   const getStarted =
-    nothingYet && projectsStatus === "ready" && !view.canLoadMore ? onStarter : undefined;
+    nothingYet && projectsStatus === "ready" && !projects?.length && !view.canLoadMore
+      ? onStarter
+      : undefined;
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
   // The host allows only the Project owner and editors to add Pages to a Project.

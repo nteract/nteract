@@ -198,7 +198,6 @@ export default function GetStarted({
     [who?.displayName, principal],
   );
 
-  if (state.offers === "loading") return null;
   if (state.offers === "none") return fallback;
 
   const ids = state.starters.map((starter) => starter.id);
@@ -211,7 +210,7 @@ export default function GetStarted({
   const panelId = `${base}-panel`;
   const copying = state.copy === "copying";
   const waiting =
-    state.offers === "retrying" || (state.offers === "ready" && state.preview === "loading");
+    state.offers === "loading" || (state.offers === "ready" && state.preview === "loading");
 
   function onTabKey(event: KeyboardEvent<HTMLDivElement>) {
     const next = tabForKey(ids, selected, event.key);
@@ -260,7 +259,7 @@ export default function GetStarted({
             </p>
           )}
         </div>
-        <div className="get-started-examples" data-empty={selected ? undefined : "true"}>
+        <div className="get-started-examples" data-empty={selected ? undefined : state.offers}>
           {selected && (
             <div
               ref={tabs}

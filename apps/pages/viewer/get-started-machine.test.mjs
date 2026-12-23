@@ -21,10 +21,6 @@ const STATES = {
   "offers loading": [start().state, ["offersLoaded", "offersFailed"]],
   "no offers": [run(start().state, { type: "offersLoaded", starters: [] }).state, []],
   "offers failed": [run(start().state, { type: "offersFailed" }).state, ["retryOffers"]],
-  "offers retrying": [
-    run(start().state, { type: "offersFailed" }, { type: "retryOffers" }).state,
-    ["offersLoaded", "offersFailed"],
-  ],
   "preview loading": [ready().state, ["select", "previewDrawn", "previewFailed", "copy"]],
   "preview drawn": [ready(event("previewDrawn")).state, ["select", "copy"]],
   "preview failed": [ready(event("previewFailed")).state, ["select", "retryPreview", "copy"]],
@@ -69,7 +65,7 @@ test("an empty offer list ends the screen; a failed one can be asked for again",
   assert.equal(failed.state.offers, "failed");
   assert.deepEqual(failed.effects, []);
   const retry = transition(failed.state, { type: "retryOffers" });
-  assert.equal(retry.state.offers, "retrying");
+  assert.equal(retry.state.offers, "loading");
   assert.deepEqual(retry.effects, [{ type: "loadOffers" }]);
   assert.equal(transition(retry.state, { type: "offersFailed" }).state.offers, "failed");
   assert.equal(transition(retry.state, none).state.offers, "none");
