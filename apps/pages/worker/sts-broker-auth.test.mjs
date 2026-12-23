@@ -11,14 +11,14 @@ import { KiloUnavailable, mintServiceToken } from "./sts-tokens.ts";
 
 const KEY = `${"k".repeat(32)}-pages-dev-test-key`;
 const NOW = 1_700_000_000_000; // bucket 56666666
-// `v2.` + base64url(HMAC-SHA384(KEY, "v2\nSecretsBroker\n<method>\nproduction\npages-dev\n56666666")).
-const GET_BUNDLE_PROOF = "v2.2k4lw9U5_jj5ZCl93AFQi87SYlAY31pUzTL67I8yUmAxki2ZpdkGywMeDWznOGsz";
-const MINT_TOKENS_PROOF = "v2.bQK_F-7CCmeHFC2vr7nPTLCyh4HZOaArAbwcYJ3BEz5aSMTYEKQkVtV48zO81gSH";
 // `v2.` + base64url(HMAC-SHA384(KEY, "v2\nSecretsBroker\n<method>\nproduction\npages\n56666666")).
-const PAGES_GET_BUNDLE_PROOF =
-  "v2.V0V8w4044-uQPvK_2SKwY4JxnBf65UWl-g7Jv6N2LzbFI0Olos3zqCTsi9ihhlSS";
-const PAGES_MINT_TOKENS_PROOF =
-  "v2.lLzp9RaFZDggNk2tlGtCpEHlxjTbv6P-Hna5hJdmcJQlPFFTeQh1cUItO1suh13w";
+const GET_BUNDLE_PROOF = "v2.V0V8w4044-uQPvK_2SKwY4JxnBf65UWl-g7Jv6N2LzbFI0Olos3zqCTsi9ihhlSS";
+const MINT_TOKENS_PROOF = "v2.lLzp9RaFZDggNk2tlGtCpEHlxjTbv6P-Hna5hJdmcJQlPFFTeQh1cUItO1suh13w";
+// `v2.` + base64url(HMAC-SHA384(KEY, "v2\nSecretsBroker\n<method>\nproduction\npages-dev\n56666666")).
+const PAGES_DEV_GET_BUNDLE_PROOF =
+  "v2.2k4lw9U5_jj5ZCl93AFQi87SYlAY31pUzTL67I8yUmAxki2ZpdkGywMeDWznOGsz";
+const PAGES_DEV_MINT_TOKENS_PROOF =
+  "v2.bQK_F-7CCmeHFC2vr7nPTLCyh4HZOaArAbwcYJ3BEz5aSMTYEKQkVtV48zO81gSH";
 const KEYRING = JSON.stringify({ active: "k1", keys: { k1: "a".repeat(32) } });
 const TARGET = { audience: "web", scope: "web:pages-auth.exchange" };
 
@@ -38,7 +38,7 @@ function bundleBinding(calls) {
       calls.push(args);
       return {
         status: "ok",
-        workload: "pages-dev",
+        workload: "pages",
         environment: "production",
         etag: `"${"a".repeat(24)}"`,
         stale: false,
@@ -62,6 +62,14 @@ function mintBinding(calls) {
 test("the proof is the exact v2 HMAC-SHA384 vector for each method and bucket", async () => {
   assert.equal(await brokerCallerProof(KEY, "getBundle", NOW), GET_BUNDLE_PROOF);
   assert.equal(await brokerCallerProof(KEY, "mintTokens", NOW), MINT_TOKENS_PROOF);
+  assert.equal(
+    await brokerCallerProof(KEY, "getBundle", NOW, "pages-dev"),
+    PAGES_DEV_GET_BUNDLE_PROOF,
+  );
+  assert.equal(
+    await brokerCallerProof(KEY, "mintTokens", NOW, "pages-dev"),
+    PAGES_DEV_MINT_TOKENS_PROOF,
+  );
   const lastInBucket = NOW + 29_999 - (NOW % 30_000);
   assert.equal(await brokerCallerProof(KEY, "getBundle", lastInBucket), GET_BUNDLE_PROOF);
   assert.notEqual(await brokerCallerProof(KEY, "getBundle", NOW + 30_000), GET_BUNDLE_PROOF);
@@ -155,14 +163,17 @@ test("a malformed key refuses the mint before any RPC", async () => {
   assert.deepEqual(calls, []);
 });
 
-test("caller resolves STS_BROKER_CALLER, then PAGES_KILO_AUDIENCE, then pages-dev", async () => {
-  assert.equal(brokerCaller({}), "pages-dev");
-  assert.equal(brokerCaller({ PAGES_KILO_AUDIENCE: "pages" }), "pages");
+test("caller resolves STS_BROKER_CALLER, then PAGES_KILO_AUDIENCE, then pages", async () => {
+  assert.equal(brokerCaller({}), "pages");
+  assert.equal(brokerCaller({ PAGES_KILO_AUDIENCE: "pages-dev" }), "pages-dev");
   assert.equal(
-    brokerCaller({ PAGES_KILO_AUDIENCE: "pages-dev", STS_BROKER_CALLER: "pages" }),
-    "pages",
+    brokerCaller({ PAGES_KILO_AUDIENCE: "pages", STS_BROKER_CALLER: "pages-dev" }),
+    "pages-dev",
   );
-  assert.equal(brokerCaller({ PAGES_KILO_AUDIENCE: "pages", STS_BROKER_CALLER: "" }), "pages");
+  assert.equal(
+    brokerCaller({ PAGES_KILO_AUDIENCE: "pages-dev", STS_BROKER_CALLER: "" }),
+    "pages-dev",
+  );
   for (const bad of ["Pages", "pages_prod", "-pages", "a".repeat(64), 42]) {
     assert.throws(() => brokerCaller({ STS_BROKER_CALLER: bad }), /STS_BROKER_CALLER is malformed/);
   }
@@ -172,20 +183,20 @@ test("caller resolves STS_BROKER_CALLER, then PAGES_KILO_AUDIENCE, then pages-de
     await withPagesSecrets({
       STS: bundleBinding(bundleCalls),
       STS_BROKER_CALLER_HMAC_KEY: KEY,
-      PAGES_KILO_AUDIENCE: "pages",
+      PAGES_KILO_AUDIENCE: "pages-dev",
     });
-    assert.deepEqual(bundleCalls, [[{}, PAGES_GET_BUNDLE_PROOF]]);
+    assert.deepEqual(bundleCalls, [[{}, PAGES_DEV_GET_BUNDLE_PROOF]]);
 
     const mintCalls = [];
     await mintServiceToken(
       brokerMintBinding({
         STS: mintBinding(mintCalls),
         STS_BROKER_CALLER_HMAC_KEY: KEY,
-        PAGES_KILO_AUDIENCE: "pages",
+        PAGES_KILO_AUDIENCE: "pages-dev",
       }),
       TARGET,
     );
-    assert.deepEqual(mintCalls, [[{ tokens: [TARGET] }, PAGES_MINT_TOKENS_PROOF]]);
+    assert.deepEqual(mintCalls, [[{ tokens: [TARGET] }, PAGES_DEV_MINT_TOKENS_PROOF]]);
   });
 });
 
