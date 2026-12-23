@@ -457,8 +457,12 @@ function App() {
   const inbox = useStore(inboxCount.store);
   // The account's Projects, once list_projects answered for this account.
   const projectState = useStore(projectList.store);
-  const projectsReady =
-    !!account?.principal && projectState.principal === account.principal && projectState.ready;
+  const projectsStatus =
+    projectState.status === "ready" &&
+    (!account?.principal || projectState.principal !== account.principal)
+      ? "unknown"
+      : projectState.status;
+  const projectsReady = projectsStatus === "ready";
   const localPages = localListing?.pages ?? NO_LOCAL_PAGES;
   const projects = projectsReady ? projectState.projects : NO_PROJECTS;
   // The Browse picker: open while its machine is, for the signed-in account.
@@ -2672,7 +2676,8 @@ function App() {
               onShowAll={(view) => openIndex(readPageRoute(libraryPath(PAGES_PATH, view)))}
               onShowProjects={() => navigateIndex("projects")}
               projects={projects}
-              projectsReady={projectsReady}
+              projectsStatus={projectsStatus}
+              canWrite={authentication.current?.canWrite === true}
               drafts={localPages}
               notice={usage ?? undefined}
               creating={creating}

@@ -59,11 +59,23 @@ export type ProjectListAnswer = {
   projects?: readonly (import("./Library.tsx").LibraryProject & { role?: string })[];
   [key: string]: unknown;
 };
+/** What a screen can say about the account's Projects:
+ * - unknown: no answer, and no request in flight. The first request failed,
+ *   or none was made since the account's Projects were forgotten.
+ * - loading: the first request is in flight.
+ * - ready: `projects` holds the last answer, during a refresh too. */
+export type ProjectListStatus = "unknown" | "loading" | "ready";
 export type ProjectListSnapshot = Readonly<{
   principal: string | null;
   projects: readonly (import("./Library.tsx").LibraryProject & { role?: string })[];
-  ready: boolean;
+  status: ProjectListStatus;
 }>;
+const STATUS: Readonly<Record<ProjectListState["name"], ProjectListStatus>> = Object.freeze({
+  idle: "unknown",
+  loading: "loading",
+  ready: "ready",
+  refreshing: "ready",
+});
 
 const check = (condition: boolean, message: string) => {
   if (!condition) throw new Error(message);
@@ -180,12 +192,11 @@ export const projectListMachine = defineMachine({
 const EMPTY: ProjectListSnapshot = Object.freeze({
   principal: null,
   projects: Object.freeze([]),
-  ready: false,
+  status: "unknown",
 });
 
 /** Runs the machine against `call` (request.ts `tool`). The store holds
- * `{ principal, projects, ready }`; `ready` is false until `principal`'s
- * first answer. `onOtherAccount()` hears the current request answered for
+ * `{ principal, projects, status }`; `status` follows the machine's state. `onOtherAccount()` hears the current request answered for
  * another account; a superseded one's answer says nothing. */
 export class ProjectList {
   store: Store<ProjectListSnapshot> = new Store(EMPTY);
@@ -246,7 +257,7 @@ export class ProjectList {
     if (!projectId || typeof title !== "string") return false;
     let changed = false;
     this.store.update((snapshot) => {
-      if (!snapshot.ready) return snapshot;
+      if (snapshot.status !== "ready") return snapshot;
       const projects = snapshot.projects.map((project) => {
         if (project.project_id !== projectId || project.title === title) return project;
         changed = true;
@@ -266,6 +277,8 @@ export class ProjectList {
     if (result.rejected) return false;
     this.#state = result.state;
     for (const effect of result.effects) this.#run(effect);
+    const status = STATUS[this.#state.name];
+    this.store.update((current) => (current.status === status ? current : { ...current, status }));
     return true;
   }
 
@@ -279,7 +292,7 @@ export class ProjectList {
         const projects = Array.isArray(this.#answer?.projects) ? this.#answer.projects : [];
         this.#answer = null;
         const principal = this.#state.name === "idle" ? null : this.#state.principal;
-        this.store.update(() => ({ principal, projects, ready: true }));
+        this.store.update(() => ({ principal, projects, status: "ready" }));
         return;
       }
       case "fetch": {

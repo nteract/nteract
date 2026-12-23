@@ -82,6 +82,13 @@
 .get-started-actions a {
   text-decoration: none;
 }
+.get-started-trash {
+  margin: 16px 0 0;
+  font-size: 13px;
+}
+.get-started-trash a {
+  color: var(--muted-foreground);
+}
 
 .get-started-examples {
   flex: 0 1 640px;
