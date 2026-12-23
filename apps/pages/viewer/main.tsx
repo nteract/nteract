@@ -266,8 +266,9 @@ const warmEditor = () => editor.start();
 // walk and list_projects all report here, and the session's recovery
 // (signed-out-recovery.ts) rechecks who is signed in, bounded like a 401's.
 // `generation` is that recovery's session check generation. Set while the
-// App is mounted.
-const accountHooks = { otherAccount: () => {}, generation: () => 0 };
+// App is mounted. `recovering` says a recovery is running, which asks for the
+// account's Projects itself.
+const accountHooks = { otherAccount: () => {}, generation: () => 0, recovering: () => false };
 // The account's Projects, one list_projects request shared by the library's
 // Project filter, the Browse picker, Move to… and /projects.
 const projectList = new ProjectList({
@@ -457,8 +458,13 @@ function App() {
   const inbox = useStore(inboxCount.store);
   // The account's Projects, once list_projects answered for this account.
   const projectState = useStore(projectList.store);
-  const projectsReady =
-    !!account?.principal && projectState.principal === account.principal && projectState.ready;
+  // An answer or a failure for another account says nothing of this one.
+  const projectsStatus =
+    (projectState.status === "ready" || projectState.status === "failed") &&
+    projectState.principal !== account?.principal
+      ? "idle"
+      : projectState.status;
+  const projectsReady = projectsStatus === "ready";
   const localPages = localListing?.pages ?? NO_LOCAL_PAGES;
   const projects = projectsReady ? projectState.projects : NO_PROJECTS;
   // The Browse picker: open while its machine is, for the signed-in account.
@@ -1293,8 +1299,8 @@ function App() {
     // A tool call refused as signed out, or answered for another account
     // (signed-out-recovery.ts): after a refusal, what this tab remembers for
     // the account goes at once. Either way the session check decides who is
-    // signed in now. When it answers with the same account, the account's
-    // Projects are asked for again. One check runs at a time, a refusal or
+    // signed in now, and whichever account it names has its Projects asked
+    // for. One check runs at a time, a refusal or
     // another account's answer during it runs it once more, and reruns are
     // capped, so a server that keeps refusing tool calls, or keeps answering
     // for someone else, can't loop the tab. When it ends, a Browse picker
@@ -1304,19 +1310,26 @@ function App() {
     const recovery = new SignedOutRecovery({
       forget: forgetRefusedAccountData,
       // Rejects only when the session check didn't answer: the Projects
-      // request after it doesn't change who is signed in.
+      // request after it doesn't change who is signed in. The same account's
+      // are asked for afresh. Another account's join the request its first
+      // screen made; over an open Page, which stays on screen for its own
+      // account, this is the only one.
       check: async () => {
         const before = authentication.current?.identity?.principal ?? null;
         await maintenance.refresh();
         const now = authentication.current?.identity?.principal ?? null;
-        if (alive && now && now === before)
-          await projectList.request(now, { fresh: true }).catch(() => {});
+        if (alive && now) await projectList.request(now, { fresh: now === before }).catch(() => {});
       },
       done: ({ generation, outcome }) => {
         if (!alive) return;
         const principal = authentication.current?.identity?.principal ?? null;
         picker.settled({ principal, outcome, generation });
         projectWalk.settled({ principal, outcome, generation });
+        // Every check that hears who is signed in asks for their Projects. The
+        // list is still idle only when a refusal forgot them and the session
+        // check didn't answer, or a refusal came as the last check ran.
+        // Nothing else asks for them then.
+        if (principal) projectList.abandon(principal);
       },
     });
     const stopSignedOut = observeSignedOut(() => {
@@ -1326,6 +1339,7 @@ function App() {
       if (alive) recovery.otherAccount();
     };
     accountHooks.generation = () => recovery.generation;
+    accountHooks.recovering = () => recovery.state.name !== "idle";
     const onPopState = () => {
       if (authentication.current?.identity) followRoute();
       else home(null, { historyMode: "none", refreshCatalog: false });
@@ -1340,6 +1354,7 @@ function App() {
       stopSignedOut();
       accountHooks.otherAccount = () => {};
       accountHooks.generation = () => 0;
+      accountHooks.recovering = () => false;
       recovery.stop();
       maintenance.stop();
       window.removeEventListener("popstate", onPopState);
@@ -1407,6 +1422,21 @@ function App() {
     dashboard.current = editorModule?.watchDashboard(principal, (id) => eligible(id, principal));
     return dashboard.current?.stop;
   }, [isLibraryScreen, account?.principal, localListing, editorModule]);
+  // The library's skeleton waits on the account's Projects, so while it shows
+  // with nothing asked, ask. Most navigations already have (refresh). The same
+  // account signing back in has not, nor has All Pages opened from a Page
+  // after a routine session check changed the account. While a recovery runs
+  // it asks, or gives up, by itself.
+  useEffect(() => {
+    if (
+      isLibraryScreen &&
+      projectsStatus === "idle" &&
+      !!account?.principal &&
+      account.principal === authentication.current?.identity?.principal &&
+      !accountHooks.recovering()
+    )
+      void refresh().catch(() => {});
+  }, [isLibraryScreen, account?.principal, projectsStatus]);
   useEffect(() => {
     if (!isLibraryScreen) setDashboardQuery("");
   }, [isLibraryScreen, account?.principal]);
@@ -2672,7 +2702,8 @@ function App() {
               onShowAll={(view) => openIndex(readPageRoute(libraryPath(PAGES_PATH, view)))}
               onShowProjects={() => navigateIndex("projects")}
               projects={projects}
-              projectsReady={projectsReady}
+              projectsStatus={projectsStatus}
+              canWrite={authentication.current?.canWrite === true}
               drafts={localPages}
               notice={usage ?? undefined}
               creating={creating}

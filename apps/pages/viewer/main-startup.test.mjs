@@ -4177,3 +4177,137 @@ test("leaving a dashboard Page before adoption cancels discovery and ignores a l
   await settle();
   assert.equal(showing(), false);
 });
+
+const EMPTY_LIBRARY = {
+  ...catalog,
+  list_pages: { pages: [], next_cursor: null, principal: "one" },
+};
+const waitingOnProjects = () => !!document.querySelector(".library-body .nb-skeleton");
+
+test("the same account signing back in asks for its Projects again", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/pages");
+  let signedOut = false;
+  const app = await boot(
+    () => (signedOut ? Response.json({ error: "Sign in required" }, { status: 401 }) : signedIn()),
+    EMPTY_LIBRARY,
+  );
+  await settle();
+  assert.equal(waitingOnProjects(), false);
+  signedOut = true;
+  await sessionCheck();
+  assert.equal(markup(".library-view"), null, "signed out");
+  const projects = toolCalls(app, "list_projects");
+  signedOut = false;
+  await sessionCheck();
+  await settle();
+  assert.ok(document.querySelector(".library-view"));
+  assert.equal(toolCalls(app, "list_projects"), projects + 1);
+  assert.equal(waitingOnProjects(), false, "the skeleton gives way to the answer");
+});
+
+test("a refusal whose session check goes unanswered offers the Projects again", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/pages");
+  let refuse = true;
+  let down = false;
+  const app = await boot(
+    () => (down ? Response.json({ error: "Down" }, { status: 503 }) : signedIn()),
+    {
+      ...EMPTY_LIBRARY,
+      list_projects: () => {
+        if (!refuse) return catalog.list_projects;
+        // The session check that follows this refusal finds the host down.
+        down = true;
+        return Response.json(
+          { error: "Sign in required", code: "unauthenticated" },
+          { status: 401 },
+        );
+      },
+    },
+  );
+  const failed = () => /Your Projects didn’t load\./.test(document.body.textContent);
+  await until(failed);
+  assert.equal(failed(), true, "nothing else asks, so the screen says so");
+  assert.equal(waitingOnProjects(), false);
+  const projects = toolCalls(app, "list_projects");
+  refuse = false;
+  await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Try again"));
+  await settle();
+  assert.equal(toolCalls(app, "list_projects"), projects + 1);
+  assert.equal(failed(), false);
+  assert.equal(waitingOnProjects(), false);
+});
+
+/** An empty library whose answers and session name `who.current`; its
+ * Projects name `owner()`, when given. */
+const bootEmptyAs = (who, owner = () => who.current) =>
+  boot(accountSession(who), {
+    ...EMPTY_LIBRARY,
+    list_pages: () => ({ pages: [], next_cursor: null, principal: who.current }),
+    list_projects: () => ({ projects: [], next_cursor: null, principal: owner() }),
+  });
+const projectsFailed = () => /Your Projects didn’t load\./.test(document.body.textContent);
+/** Back to the tab: what it lists is asked for again. */
+const returnToTab = async () => {
+  await act(() => window.dispatchEvent(new window.Event("blur")));
+  await act(() => window.dispatchEvent(new window.Event("focus")));
+  for (let i = 0; i < 4; i++) await settle();
+};
+
+test("an account change found by a recovery under the library lists the new account's Projects", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/pages");
+  const who = { current: "one" };
+  const app = await bootEmptyAs(who);
+  await settle();
+  const sessions = sessionRequests(app);
+  const projects = toolCalls(app, "list_projects");
+  // Bob signs in from another window; the library's next answer names him.
+  who.current = "bob";
+  await returnToTab();
+  assert.ok(sessionRequests(app) > sessions, "the answer started a recovery");
+  assert.ok(toolCalls(app, "list_projects") > projects, "Bob's Projects were asked for");
+  assert.equal(projectsFailed(), false);
+  assert.equal(waitingOnProjects(), false);
+});
+
+test("an account change found by a recovery under an open Page leaves the new account's Projects listed", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Roadmap");
+  history.replaceState(null, "", `/p/${ROADMAP}`);
+  const who = { current: "one" };
+  const app = await bootEmptyAs(who);
+  await settle();
+  const projects = toolCalls(app, "list_projects");
+  const goTo = () => click(document.querySelector("button.pages-trigger.document-switcher"));
+  // Bob signs in from another window; Go to's walk names him.
+  who.current = "bob";
+  await goTo();
+  for (let i = 0; i < 4; i++) await settle();
+  if (!document.querySelector('.picker-index a[href="/pages"]')) await goTo();
+  await click(document.querySelector('.picker-index a[href="/pages"]'));
+  await settle();
+  assert.ok(markup(".library-view"), "All Pages shows");
+  assert.equal(projectsFailed(), false, "no failure for Projects nobody asked for");
+  assert.equal(waitingOnProjects(), false);
+  assert.equal(toolCalls(app, "list_projects"), projects + 1, "the recovery asks for Bob");
+});
+
+test("Projects that keep naming someone else after an account change stop at the cap", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/pages");
+  const who = { current: "one" };
+  const app = await bootEmptyAs(who, () => (who.current === "one" ? "one" : "carol"));
+  await settle();
+  const projects = toolCalls(app, "list_projects");
+  who.current = "bob";
+  await returnToTab();
+  const asked = toolCalls(app, "list_projects");
+  // Bob's first screen asks, then each check does.
+  assert.ok(asked - projects <= 2 + RECOVERY_RERUNS, `${asked - projects} asks`);
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(toolCalls(app, "list_projects"), asked, "and then it stops");
+  assert.equal(projectsFailed(), true, "Try again is what is left");
+});

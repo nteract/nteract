@@ -3,7 +3,9 @@
 // preview has drawn, and a copy in progress.
 //
 //   offers    loading ──offersLoaded (some)──▶ ready
-//                │  └────offersLoaded (none) / offersFailed──▶ none
+//                │  └────offersLoaded (none)──▶ none
+//                └──offersFailed──▶ failed ──retryOffers──▶ retrying
+//             (`retrying` answers as `loading` does)
 //   preview   loading ──previewDrawn──▶ drawn
 //                └──────previewFailed─▶ failed ──retryPreview──▶ loading
 //             (`select` returns it to loading for the new tab)
@@ -12,7 +14,9 @@
 //
 // One state object holds the three, because a tab change resets the preview
 // and clears a copy failure. `none` ends the screen: the library shows its
-// ordinary empty state instead.
+// ordinary empty state instead. `failed` keeps the screen, with a way to ask
+// again where the examples go; `retrying` is a state of its own so the screen
+// stays while it asks, where `loading` shows nothing yet.
 //
 // A copy is one request at a time. `copy` while `copying` changes nothing, so
 // a double click makes one Page. Tabs stay usable during a copy; the copy
@@ -27,7 +31,7 @@
 import type { StarterId, StarterOffer } from "../shared/starter-pages.ts";
 
 export type GetStartedState = {
-  offers: "loading" | "ready" | "none";
+  offers: "loading" | "ready" | "none" | "failed" | "retrying";
   starters: readonly StarterOffer[];
   selected: StarterId | null;
   preview: "loading" | "drawn" | "failed";
@@ -38,6 +42,7 @@ export type GetStartedState = {
 export type GetStartedEvent =
   | { type: "offersLoaded"; starters: readonly StarterOffer[] }
   | { type: "offersFailed" }
+  | { type: "retryOffers" }
   | { type: "select"; id: StarterId }
   | { type: "previewDrawn"; id: StarterId }
   | { type: "previewFailed"; id: StarterId }
@@ -51,6 +56,7 @@ type Result = { state: GetStartedState; effects: GetStartedEffect[] };
 export const EVENTS = Object.freeze([
   "offersLoaded",
   "offersFailed",
+  "retryOffers",
   "select",
   "previewDrawn",
   "previewFailed",
@@ -75,6 +81,10 @@ export function start(): Result {
   };
 }
 
+/** The offers are being asked for. */
+const asking = (state: GetStartedState) =>
+  state.offers === "loading" || state.offers === "retrying";
+
 const stay = (state: GetStartedState): Result => ({ state, effects: [] });
 
 /**
@@ -84,7 +94,7 @@ const stay = (state: GetStartedState): Result => ({ state, effects: [] });
 export function transition(state: GetStartedState, event: GetStartedEvent): Result {
   switch (event.type) {
     case "offersLoaded": {
-      if (state.offers !== "loading") return stay(state);
+      if (!asking(state)) return stay(state);
       const [first] = event.starters;
       if (!first) return { state: { ...state, offers: "none" }, effects: [] };
       return {
@@ -93,8 +103,11 @@ export function transition(state: GetStartedState, event: GetStartedEvent): Resu
       };
     }
     case "offersFailed":
-      if (state.offers !== "loading") return stay(state);
-      return { state: { ...state, offers: "none" }, effects: [] };
+      if (!asking(state)) return stay(state);
+      return { state: { ...state, offers: "failed" }, effects: [] };
+    case "retryOffers":
+      if (state.offers !== "failed") return stay(state);
+      return { state: { ...state, offers: "retrying" }, effects: [{ type: "loadOffers" }] };
     case "select":
       if (
         state.offers !== "ready" ||

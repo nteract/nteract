@@ -71,13 +71,14 @@ async function screen(t, { offers, account } = {}) {
       else delete globalThis[key];
     });
   }
-  const request = deferred(),
+  const requests = [],
     copies = [],
     asked = [];
   let blank = 0;
   t.mock.method(globalThis, "fetch", (url) => {
     asked.push(String(url));
-    return request.promise;
+    requests.push(deferred());
+    return requests.at(-1).promise;
   });
   const host = dom.window.document.querySelector("main"),
     root = createRoot(host);
@@ -100,7 +101,8 @@ async function screen(t, { offers, account } = {}) {
   await render();
   const ui = {
     host,
-    request,
+    request: requests[0],
+    requests,
     copies,
     asked,
     render,
@@ -120,7 +122,7 @@ async function screen(t, { offers, account } = {}) {
     },
   };
   if (offers) {
-    await act(() => request.resolve(Response.json(offers)));
+    await act(() => ui.request.resolve(Response.json(offers)));
     await settle();
   }
   return ui;
@@ -128,7 +130,6 @@ async function screen(t, { offers, account } = {}) {
 
 for (const [label, response] of [
   ["empty", () => Response.json([])],
-  ["unavailable", () => new Response(null, { status: 503 })],
   ["malformed", () => Response.json({ starters: ["weekly"] })],
 ]) {
   test(`an ${label} starter list waits, then shows the library's own empty state`, async (t) => {
@@ -144,6 +145,49 @@ for (const [label, response] of [
     }
   });
 }
+
+test("a starter list that fails keeps the screen and asks again on request", async (t) => {
+  const ui = await screen(t);
+  const retry = () =>
+    [...ui.host.querySelectorAll("button")].find((b) => b.textContent === "Try again");
+  try {
+    await act(() => ui.request.resolve(new Response(null, { status: 503 })));
+    await settle();
+    assert.equal(ui.host.querySelector(".fallback"), null);
+    assert.ok(ui.host.querySelector('a[href="/connect"]'));
+    assert.ok([...ui.host.querySelectorAll("button")].some((b) => b.textContent === "Blank Page"));
+    assert.equal(ui.host.querySelector('[role="alert"]').textContent, "The examples didn’t load.");
+    assert.equal(ui.tabs().length, 0);
+    assert.equal(ui.copy(), undefined);
+    await act(() => retry().click());
+    assert.equal(ui.asked.length, 2);
+    assert.equal(retry(), undefined);
+    const place = ui.host.querySelector(".get-started-preview");
+    assert.equal(place.getAttribute("aria-busy"), "true");
+    assert.equal(document.activeElement, place);
+    await act(() => ui.requests[1].reject(new TypeError("Failed to fetch")));
+    await settle();
+    await act(() => retry().click());
+    await act(() => ui.requests[2].resolve(Response.json([{ id: "weekly" }])));
+    await settle();
+    assert.equal(ui.tabs().length, 1);
+    assert.equal(globalThis.__previews[0].input.title, "Signups by week");
+    assert.equal(document.activeElement, place, "focus stays through the answer");
+  } finally {
+    await ui.close();
+  }
+});
+
+test("Pages in Trash get one line that links there", async (t) => {
+  const ui = await screen(t, { offers: [{ id: "weekly" }] });
+  try {
+    assert.equal(ui.host.querySelector('a[href="/trash"]'), null);
+    await ui.render({ trashed: 4 });
+    assert.equal(ui.host.querySelector('a[href="/trash"]').textContent, "4 in Trash");
+  } finally {
+    await ui.close();
+  }
+});
 
 test("the screen shows the steps, both actions, and one tab per offered starter", async (t) => {
   const ui = await screen(t, {

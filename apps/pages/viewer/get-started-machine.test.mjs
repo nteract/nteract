@@ -19,7 +19,12 @@ const event = (type) =>
 // return the same state object and no effects.
 const STATES = {
   "offers loading": [start().state, ["offersLoaded", "offersFailed"]],
-  "no offers": [run(start().state, { type: "offersFailed" }).state, []],
+  "no offers": [run(start().state, { type: "offersLoaded", starters: [] }).state, []],
+  "offers failed": [run(start().state, { type: "offersFailed" }).state, ["retryOffers"]],
+  "offers retrying": [
+    run(start().state, { type: "offersFailed" }, { type: "retryOffers" }).state,
+    ["offersLoaded", "offersFailed"],
+  ],
   "preview loading": [ready().state, ["select", "previewDrawn", "previewFailed", "copy"]],
   "preview drawn": [ready(event("previewDrawn")).state, ["select", "copy"]],
   "preview failed": [ready(event("previewFailed")).state, ["select", "retryPreview", "copy"]],
@@ -57,12 +62,19 @@ test("the screen starts by loading the offers, then selects the first starter", 
   assert.deepEqual(next.effects, []);
 });
 
-test("an empty or failed offer list ends the screen", () => {
-  for (const ending of [{ type: "offersLoaded", starters: [] }, { type: "offersFailed" }]) {
-    const next = transition(start().state, ending);
-    assert.equal(next.state.offers, "none");
-    assert.deepEqual(next.effects, []);
-  }
+test("an empty offer list ends the screen; a failed one can be asked for again", () => {
+  const none = { type: "offersLoaded", starters: [] };
+  assert.equal(transition(start().state, none).state.offers, "none");
+  const failed = transition(start().state, { type: "offersFailed" });
+  assert.equal(failed.state.offers, "failed");
+  assert.deepEqual(failed.effects, []);
+  const retry = transition(failed.state, { type: "retryOffers" });
+  assert.equal(retry.state.offers, "retrying");
+  assert.deepEqual(retry.effects, [{ type: "loadOffers" }]);
+  assert.equal(transition(retry.state, { type: "offersFailed" }).state.offers, "failed");
+  assert.equal(transition(retry.state, none).state.offers, "none");
+  const loaded = transition(retry.state, { type: "offersLoaded", starters: offers });
+  assert.deepEqual([loaded.state.offers, loaded.state.selected], ["ready", "weekly"]);
 });
 
 test("a tab change redraws the preview and ignores the old tab's answer", () => {

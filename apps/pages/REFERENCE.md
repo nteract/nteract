@@ -5246,8 +5246,19 @@ whether the account has a Project.
 Home has no Sort, display or grouping controls. Where a tab row would sit it
 links to the lists: All Pages (`/pages`), Shared with you (`/?show=shared`)
 and Trash (`/trash`). A search, or any `show`, `sort`, `project` or `group` in
-the address at `/`, shows the list there instead. An account with no Pages and
-no Projects sees the Get started screen.
+the address at `/`, shows the list there instead.
+
+What Home and `/pages` show when the plain view lists no Pages:
+
+| Case | What the person sees |
+| --- | --- |
+| `list_projects` is in flight | The loading skeleton |
+| `list_projects` failed | "Your Projects didn’t load." with Try again |
+| No Projects | Get started, with "N in Trash" when `quota.trash_count` is above zero |
+| No Projects, and `/api/starters` failed | Get started, with Try again in place of the examples |
+| No Projects, and the deployment offers no starters | "No Pages yet. Start one with New Page." |
+| Projects | Home shows its Project covers; `/pages` shows the same line |
+| The account can't write | "No Pages yet. Pages shared with you appear under Shared with you." |
 
 Every list screen has one head ([ListHeader.tsx](viewer/ListHeader.tsx)): a
 Home link, the list's name with a note beside it, and at most one button.

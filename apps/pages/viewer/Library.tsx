@@ -106,6 +106,7 @@ import {
 import { groupRows, ownerSections } from "./library-groups.ts";
 import { readFolds, toggleFold, writeFolds } from "./library-folds.ts";
 import { listingCache, thumbnailView } from "./listing-cache.ts";
+import { trashCount } from "./quota.ts";
 import { readDisplayMode, writeDisplayMode } from "./display-mode.ts";
 import { Clock } from "./clock.ts";
 import { FIRST_SCREEN_CARDS } from "../shared/card-stream.ts";
@@ -170,8 +171,11 @@ export type LibraryProps = {
   /** Go to /projects. */
   onShowProjects?: () => void;
   projects?: readonly LibraryProject[] | null;
-  /** list_projects has answered for this account. Home's shape waits on it. */
-  projectsReady?: boolean;
+  /** What is known of this account's Projects. Home's shape, and what an
+   * empty library says, wait on list_projects' answer. */
+  projectsStatus?: import("./project-list.ts").ProjectListStatus;
+  /** Whether this account may make Pages. */
+  canWrite?: boolean;
   drafts?: readonly LibraryPageItem[];
   notice?: string;
   creating?: boolean;
@@ -234,14 +238,15 @@ export const UNKNOWN_PROJECT_MESSAGE = "This Project isn't one you can open.";
 /**
  * What an empty listing says, for the view it listed.
  */
-export function emptyMessage(params: LibraryRequest): string {
+export function emptyMessage(params: LibraryRequest, canWrite = true): string {
   if (params.query) return `No Pages match “${params.query}”.`;
   if (params.projectId === NO_PROJECT)
     return "No Loose Pages. A Page you make here is in no Project.";
   if (params.projectId) return "No Pages in this Project.";
   if (params.access === "shared") return "Nothing is shared with you yet.";
+  if (!canWrite) return "No Pages yet. Pages shared with you appear under Shared with you.";
   if (params.access === "owned") return "You have no Pages yet. Start one with New Page.";
-  return "Start a page and write together.";
+  return "No Pages yet. Start one with New Page.";
 }
 
 /**
@@ -263,7 +268,8 @@ export function Library({
   onShowAll,
   onShowProjects,
   projects,
-  projectsReady = true,
+  projectsStatus = "ready",
+  canWrite = true,
   drafts = [],
   notice = "",
   creating = false,
@@ -295,7 +301,12 @@ export function Library({
   const [group, setGroup] = useState(start.group);
   // list_pages' `loose_count`, from the latest answer that carried one.
   const [looseTotal, setLooseTotal] = useState<number | null>(null);
-  useEffect(() => setLooseTotal(null), [principal]);
+  // How many Pages are in Trash, from the latest answer's quota.
+  const [trashed, setTrashed] = useState(0);
+  useEffect(() => {
+    setLooseTotal(null);
+    setTrashed(0);
+  }, [principal]);
   const clock = useConnected(() => givenClock ?? new Clock());
   const now = useStore(clock.store);
   // The owner's latest callbacks, for the listing's subscription and replies.
@@ -380,6 +391,7 @@ export function Library({
         // Another account's count is not this one's, however late it lands.
         if (looseCount !== undefined && answeredBy === latest.current.principal)
           setLooseTotal(looseCount);
+        if (answeredBy === latest.current.principal) setTrashed(trashCount(quota));
         if (listedCards) cardsRef.current?.accept(shownItems, listedCards, answeredBy);
         latest.current.onAnswer?.({ quota, principal: answeredBy });
       },
@@ -699,9 +711,13 @@ export function Library({
   const homeView = useMemo(
     () =>
       overview
-        ? homeSections(rows, projects, { complete, looseTotal, projectsKnown: projectsReady })
+        ? homeSections(rows, projects, {
+            complete,
+            looseTotal,
+            projectsKnown: projectsStatus === "ready",
+          })
         : null,
-    [overview, rows, projects, complete, looseTotal, projectsReady],
+    [overview, rows, projects, complete, looseTotal, projectsStatus],
   );
   // A `project` list_pages refused as one the account can't list. The
   // account's Projects can't decide it: they are list_projects' first page,
@@ -752,13 +768,30 @@ export function Library({
       : params.access === "shared"
         ? "shared"
         : null;
-  const emptyState = empty && (
+  // Nothing in the default unfiltered view. `empty` counts the copies on this
+  // device that the list shows (deviceRows). A copy it hides, such as a synced
+  // one of a Page in Trash, leaves the view empty.
+  const nothingYet =
+    empty &&
+    !params.query &&
+    !params.access &&
+    !params.projectId &&
+    !normalizedQuery &&
+    !chosen.access &&
+    !chosen.projectId;
+  // What an empty library says depends on whether the account has Projects:
+  // the skeleton holds until list_projects answers, and a request that failed
+  // offers another.
+  const awaitingProjects =
+    nothingYet && (projectsStatus === "idle" || projectsStatus === "loading");
+  const projectsFailed = nothingYet && projectsStatus === "failed";
+  const emptyState = empty && !awaitingProjects && !projectsFailed && (
     <ListingEmptyState
       state={view.canLoadMore || view.refreshing ? null : illustration}
       className="library-state"
       captionClassName="library-empty"
     >
-      {emptyMessage(params)}
+      {emptyMessage(params, canWrite)}
     </ListingEmptyState>
   );
   // Home draws once there is something to draw: a row, or a Project once the
@@ -775,17 +808,7 @@ export function Library({
   // An account with nothing in the default unfiltered view sees Get started,
   // with no list options (group, sort, display) above it.
   const getStarted =
-    empty &&
-    !params.query &&
-    !params.access &&
-    !params.projectId &&
-    !normalizedQuery &&
-    !chosen.access &&
-    !chosen.projectId &&
-    !view.canLoadMore &&
-    !drafts?.length
-      ? onStarter
-      : undefined;
+    nothingYet && projectsStatus === "ready" && !view.canLoadMore ? onStarter : undefined;
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
   // The host allows only the Project owner and editors to add Pages to a Project.
@@ -848,7 +871,9 @@ export function Library({
   return (
     <main className={`page-library index-view library-view${overview ? " library-home" : ""}`}>
       {overview ? (
-        <h1 className="sr-only">Home</h1>
+        <h1 className="sr-only" ref={headingRef} tabIndex={-1}>
+          Home
+        </h1>
       ) : list ? (
         <list.ListHeader
           title={heading.title}
@@ -868,7 +893,9 @@ export function Library({
           <a href="/" className="index-back-link" onClick={onHome && follow(onHome)}>
             Home
           </a>
-          <h1 className="sr-only">{heading.title}</h1>
+          <h1 className="sr-only" ref={headingRef} tabIndex={-1}>
+            {heading.title}
+          </h1>
         </>
       )}
       {!overview && !searchBridge && (
@@ -1005,7 +1032,7 @@ export function Library({
         {/* Only over an empty body: above rows (pending copies on this
             device) it would push them down when the first page lands. The
             bar along the control row still runs. */}
-        {((view.loading && rows.length === 0) || homeRowsStale) &&
+        {((view.loading && rows.length === 0) || homeRowsStale || awaitingProjects) &&
           (overview ? (
             <LibraryHomeSkeleton className="library-state" />
           ) : (
@@ -1029,6 +1056,23 @@ export function Library({
             </button>
           </p>
         )}
+        {projectsFailed && (
+          <p className="index-status library-state" role="alert">
+            Your Projects didn’t load.{" "}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                // This button leaves with the failure; the heading stays.
+                headingRef.current?.focus();
+                onRetry(() => onRefreshProjects?.());
+              }}
+            >
+              Try again
+            </Button>
+          </p>
+        )}
         {getStarted ? (
           <Suspense fallback={null}>
             <GetStarted
@@ -1037,6 +1081,8 @@ export function Library({
               onBlank={onCreate}
               disabled={creating}
               account={viewerProfile}
+              trashed={trashed}
+              onTrash={onTrash}
             />
           </Suspense>
         ) : (

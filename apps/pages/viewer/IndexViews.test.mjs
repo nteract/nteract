@@ -859,7 +859,7 @@ test("a listed Project that returns project_not_found asks to refresh Projects",
 
 test("an empty listing says why, for its tab, Project and search", async () => {
   for (const [view, message] of [
-    [{}, "Start a page and write together."],
+    [{}, "No Pages yet. Start one with New Page."],
     [{ access: "owned" }, "You have no Pages yet. Start one with New Page."],
     [{ access: "shared" }, "Nothing is shared with you yet."],
     [{ projectId }, "No Pages in this Project."],
@@ -4215,7 +4215,7 @@ test("Home with Pages and no Projects lists Loose Pages as its main list", async
   assert.deepEqual(went, [{ projectId: "none" }]);
 
   // Before list_projects answers, the shape is unknown: neither shows.
-  await app.rerender(createElement(Library, { ...props, projectsReady: false }));
+  await app.rerender(createElement(Library, { ...props, projectsStatus: "loading" }));
   await settle();
   assert.deepEqual(homeTitles(host, ".home h2"), ["Jump back in", "Also changed"]);
   await app.unmount();
@@ -4352,4 +4352,135 @@ test("All Pages omits group, sort and display controls while Get started is show
   await settle();
   assert.equal(app.host.querySelector(".library-options"), null, "controls vanish again");
   await app.unmount();
+});
+
+test("a local copy holds back Get started only when the list shows it", async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    asked.push(String(url));
+    return Response.json([{ id: "weekly" }]);
+  });
+  const synced = {
+    page_id: id(90),
+    title: "Trashed plan",
+    pending: false,
+    registered: true,
+    owned: true,
+  };
+  const revoked = { ...synced, title: "Their plan", pending: true, owned: false };
+  const draft = { ...synced, title: "Draft", pending: true, registered: false };
+  for (const [props, screen] of [
+    [homeProps, "Home"],
+    [libraryProps, "All Pages"],
+  ])
+    for (const [copy, shown] of [
+      [synced, false],
+      [revoked, false],
+      [draft, true],
+    ]) {
+      asked.length = 0;
+      const app = await mount(
+        createElement(
+          Library,
+          props({
+            tool: catalogTool([], []),
+            projects: [],
+            drafts: [copy],
+            onStarter: async () => {},
+          }),
+        ),
+      );
+      await settle();
+      const at = `${copy.title} on ${screen}`;
+      assert.equal(app.host.textContent.includes(copy.title), shown, at);
+      assert.equal(!!app.host.querySelector(".get-started"), !shown, at);
+      assert.equal(asked.includes("/api/starters"), !shown, at);
+      assert.equal(app.host.querySelector(".library-empty"), null, at);
+      await app.unmount();
+    }
+});
+
+const NONE = { pages: [], next_cursor: null, principal: "user:alice" };
+for (const [screen, base] of [
+  ["Home", (props) => homeProps({ projects: [], ...props })],
+  ["All Pages", libraryProps],
+]) {
+  test(`${screen}, empty, holds its skeleton until Projects answer and offers a failed request again`, async (t) => {
+    t.mock.method(globalThis, "fetch", async () => Response.json([{ id: "weekly" }]));
+    const asked = [];
+    const props = base({
+      tool: async () => NONE,
+      onRefreshProjects: (options) => asked.push(options ?? {}),
+    });
+    const show = (more) => createElement(Library, { ...props, ...more });
+    const app = await mount(show({ projectsStatus: "idle" }));
+    const { host } = app;
+    const parts = () => ({
+      skeleton: !!host.querySelector(".library-body .nb-skeleton"),
+      failed: /Your Projects didn’t load\./.test(host.textContent),
+      line: !!host.querySelector(".library-empty"),
+      started: !!host.querySelector(".get-started"),
+    });
+    const none = { skeleton: false, failed: false, line: false, started: false };
+    assert.deepEqual(parts(), { ...none, skeleton: true }, "nothing asked yet");
+    await app.rerender(show({ projectsStatus: "loading" }));
+    assert.deepEqual(parts(), { ...none, skeleton: true });
+    await app.rerender(show({ projectsStatus: "failed" }));
+    assert.deepEqual(parts(), { ...none, failed: true });
+    button(host, "Try again").focus();
+    await click(button(host, "Try again"));
+    assert.deepEqual(asked, [{}]);
+    await app.rerender(show({ projectsStatus: "loading" }));
+    assert.deepEqual(parts(), { ...none, skeleton: true }, "the retry is in flight");
+    const focused = () => document.activeElement?.tagName;
+    assert.equal(focused(), "H1", "focus moves to the heading");
+    await app.rerender(show({ onStarter: async () => {} }));
+    await settle();
+    assert.equal(parts().started, true);
+    assert.equal(parts().line, false);
+    assert.equal(focused(), "H1", "and stays there through the answer");
+    await app.unmount();
+  });
+}
+
+test("a read-only account with nothing listed isn't asked to write", async () => {
+  for (const view of [{}, { access: "owned" }]) {
+    const app = await mount(
+      createElement(Library, libraryProps({ tool: async () => NONE, view, canWrite: false })),
+    );
+    assert.equal(
+      app.host.querySelector(".library-empty").textContent,
+      "No Pages yet. Pages shared with you appear under Shared with you.",
+    );
+    await app.unmount();
+  }
+});
+
+test("Get started counts the Pages in Trash from this account's own answer", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json([{ id: "weekly" }]));
+  for (const [principal, line] of [
+    ["user:alice", "4 in Trash"],
+    ["user:mallory", undefined],
+  ]) {
+    let trash = 0;
+    const app = await mount(
+      createElement(
+        Library,
+        homeProps({
+          projects: [],
+          tool: async () => ({ ...NONE, principal, quota: { limit: 9, count: 0, trash_count: 4 } }),
+          onStarter: async () => {},
+          onTrash: () => trash++,
+        }),
+      ),
+    );
+    await settle();
+    const link = app.host.querySelector(".get-started-trash a");
+    assert.equal(link?.textContent, line);
+    if (link) {
+      await click(link);
+      assert.equal(trash, 1);
+    }
+    await app.unmount();
+  }
 });

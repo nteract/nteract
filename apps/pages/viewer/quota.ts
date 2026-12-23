@@ -5,6 +5,16 @@ const pages = (value: number): string =>
   `${value.toLocaleString("en-US")} ${value === 1 ? "Page" : "Pages"}`;
 
 /**
+ * How many of the caller's Pages are in Trash, from list_pages' `quota`
+ * (`trash_count`). A missing or malformed count is 0.
+ */
+export function trashCount(quota: unknown): number {
+  if (!quota || typeof quota !== "object" || !("trash_count" in quota)) return 0;
+  const { trash_count: count } = quota;
+  return typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
+/**
  * Home's usage note for list_pages' `quota` (`{ limit, count }`, the
  * caller's own active Pages), or null below 90% of the limit. A missing or
  * malformed quota, as from an earlier build, shows nothing.
