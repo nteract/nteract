@@ -77,15 +77,7 @@ export function LibraryOptions({
   /** The rows can sit in Projects, so By Project is offered. */
   projectGroup?: boolean;
 }) {
-  const sort = (
-    <ChoiceMenu
-      label="Sort"
-      icon={ArrowDownUp}
-      choices={LIBRARY_SORTS}
-      value={chosen.sort}
-      onChoose={(next) => onChoose({ sort: next })}
-    />
-  );
+  const sort = <SortSwitch value={chosen.sort} onChoose={(next) => onChoose({ sort: next })} />;
   if (sortOnly) return <div className="library-options">{sort}</div>;
   return (
     <div className="library-options">
@@ -251,6 +243,51 @@ export function MatchingProjects({
 /** The rows, as a grid of cards or a list, by the display mode. */
 export function LibraryRows({ display, ...props }: LibraryRowsProps & { display: DisplayMode }) {
   return display === "grid" ? <PageGrid {...props} /> : <PageList {...props} />;
+}
+
+/**
+ * The list's order. Two orders are two segments with a thumb under the
+ * chosen one, which slides when the choice changes. The thumb's two places
+ * are all the styles know, so any other number of LIBRARY_SORTS entries
+ * gets the menu.
+ */
+function SortSwitch({
+  value,
+  onChoose,
+}: {
+  value: LibraryView["sort"];
+  onChoose: (sort: LibraryView["sort"]) => void;
+}) {
+  if (LIBRARY_SORTS.length !== 2)
+    return (
+      <ChoiceMenu
+        label="Sort"
+        icon={ArrowDownUp}
+        choices={LIBRARY_SORTS}
+        value={value}
+        onChoose={onChoose}
+      />
+    );
+  return (
+    <div
+      className="library-group-switch library-sort-switch"
+      role="group"
+      aria-label="Sort"
+      data-chosen={LIBRARY_SORTS.findIndex((entry) => entry.value === value)}
+    >
+      {LIBRARY_SORTS.map((entry) => (
+        <button
+          key={entry.value}
+          type="button"
+          className="library-group-switch-button"
+          aria-pressed={entry.value === value}
+          onClick={() => entry.value !== value && onChoose(entry.value)}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /**

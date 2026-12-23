@@ -747,26 +747,24 @@ test("a library choice pushes the address at / and /pages, and Back restores the
   history.replaceState(null, "", "/pages");
   const pages = await boot(signedIn, listed);
   await settle();
-  await click(document.querySelector('button[aria-haspopup="menu"][aria-label^="Sort: "]'));
+  const sortPressed = () =>
+    document.querySelector('.library-sort-switch button[aria-pressed="true"]').textContent;
   await click(
-    [...document.querySelectorAll('[role="menuitemradio"]')].find((item) =>
-      item.textContent.includes("Title"),
+    [...document.querySelectorAll(".library-sort-switch button")].find(
+      (button) => button.textContent === "Title",
     ),
   );
   await settle();
+  assert.equal(sortPressed(), "Title");
   assert.equal(location.pathname + location.search, "/pages?sort=title");
   history.back();
   await settle();
   assert.equal(location.pathname + location.search, "/pages", "/pages: Back");
-  assert.match(
-    document
-      .querySelector('button[aria-haspopup="menu"][aria-label^="Sort: "]')
-      .getAttribute("aria-label"),
-    /Last activity/,
-  );
+  assert.equal(sortPressed(), "Last activity", "Back restores the order");
   history.forward();
   await settle();
   assert.equal(location.pathname + location.search, "/pages?sort=title", "/pages: Forward");
+  assert.equal(sortPressed(), "Title");
   assert.deepEqual(pages.banners(), []);
   history.replaceState(null, "", "/");
 });

@@ -414,11 +414,11 @@ try {
     await expect(main.getByRole("button", { name: "New Page", exact: true })).toHaveCount(1);
     await expect(main.locator(".index-card-link")).toHaveCount(count);
     await expect(main.locator(".index-card-link .index-time")).toHaveCount(count);
-    await expect(main.getByRole("button", { name: "Sort", exact: false }).first()).toBeVisible();
+    await expect(main.getByRole("group", { name: "Sort" }).getByRole("button")).toHaveCount(2);
     for (const gone of [
       ".library-tab",
       ".project-filter-bar",
-      ".library-group-switch",
+      '[aria-label="Group by"]',
       ".library-project-banner",
       ".index-row-link",
       ".library-group-heading",
@@ -464,8 +464,9 @@ try {
   await expect(home.locator(".home-loose")).toContainText("6 Pages · not in a Project");
   await expect(home.locator(".home-loose-pages > li")).toHaveCount(4);
   await expect(home.getByRole("heading", { name: "Also changed" })).toBeVisible();
-  for (const name of ["Sort", "Grid", "List", "By date", "By Project"])
+  for (const name of ["Grid", "List", "By date", "By Project", "Last activity", "Title"])
     await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Sort" })).toHaveCount(0);
   // Home reaches each list by a link; it has no tab row.
   const lists = home.getByRole("navigation", { name: "Lists" });
   for (const [name, href] of [
@@ -490,7 +491,7 @@ try {
     "href",
     "/",
   );
-  await expect(page.getByRole("button", { name: "Sort", exact: false }).first()).toBeVisible();
+  await expect(page.getByRole("group", { name: "Sort" })).toBeVisible();
   for (const gone of [".library-tab", ".project-filter-bar"])
     await expect(page.locator(gone)).toHaveCount(0);
   await page.waitForLoadState("networkidle");

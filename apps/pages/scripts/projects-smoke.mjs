@@ -1084,10 +1084,12 @@ try {
     alice.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) });
   const homeLink = alice.locator("main a.index-back-link");
   const aliceNewPage = alice.getByRole("button", { name: "New Page", exact: true });
-  const menu = (name) => alice.getByRole("button", { name: new RegExp(`^${name}: `) });
-  const choose = async (name, choice) => {
-    await menu(name).click();
-    await alice.getByRole("menuitemradio", { name: choice, exact: true }).click();
+  // Sort is two segments; the chosen one is pressed.
+  const sortSegment = (view, choice) =>
+    view.getByRole("group", { name: "Sort" }).getByRole("button", { name: choice, exact: true });
+  const sortBy = async (choice) => {
+    await sortSegment(alice, choice).click();
+    await expect(sortSegment(alice, choice)).toHaveAttribute("aria-pressed", "true");
   };
   // The full list is at /pages; / is Home.
   const at = (search) => `${origin}/pages${search}`;
@@ -1245,7 +1247,7 @@ try {
   await expect(rowLink("Roadmap")).toBeVisible({ timeout: 30000 });
   complete("A Project filter's address lists Your items in it, and Back restores it");
 
-  await choose("Sort", "Title");
+  await sortBy("Title");
   await expect(alice).toHaveURL(at("?sort=title"));
   await expect(rowLink("Zeta loose note")).toBeVisible();
   // The previous order shows, busy, until the title-sorted page lands.
@@ -1256,7 +1258,7 @@ try {
     `title order: ${titles}`,
   );
   await expect(groupControl("By date")).toHaveAttribute("aria-disabled", "true");
-  await choose("Sort", "Last activity");
+  await sortBy("Last activity");
   await expect(alice).toHaveURL(at(""));
   await expect(groupControl("By date")).toHaveAttribute("aria-pressed", "true");
   await groupControl("By Project").click();
@@ -1526,7 +1528,8 @@ try {
     `[projects-smoke] the Home link on a 390px phone is ${(await narrowHome.boundingBox()).height}px tall`,
   );
   for (const control of [
-    narrow.getByRole("button", { name: /^Sort: / }),
+    sortSegment(narrow, "Last activity"),
+    sortSegment(narrow, "Title"),
     narrow.getByRole("button", { name: "New Page", exact: true }),
     narrow.getByRole("button", { name: "Grid view", exact: true }),
     narrow.getByRole("button", { name: "List view", exact: true }),
@@ -1535,17 +1538,16 @@ try {
     assert.ok(box.height >= 44, `a phone control is ${box.height}px tall`);
   }
   const clipped = await narrow
-    .locator(".library-menu-value")
+    .locator(".library-sort-switch button")
     .evaluateAll((values) =>
       values.filter((value) => value.scrollWidth > value.clientWidth).map((v) => v.textContent),
     );
-  assert.deepEqual(clipped, [], "phone menus show their whole labels");
+  assert.deepEqual(clipped, [], "the phone's Sort segments show their whole labels");
   await still(narrow);
   await narrow.screenshot({ path: `${shots}/library-phone.png` });
-  await narrow.getByRole("button", { name: /^Sort: / }).tap();
-  await expect(narrow.getByRole("menu", { name: "Sort" })).toBeVisible();
-  await narrow.screenshot({ path: `${shots}/library-phone-sort-menu.png` });
-  await narrow.getByRole("menuitemradio", { name: "Title", exact: true }).tap();
+  await sortSegment(narrow, "Title").tap();
+  await expect(sortSegment(narrow, "Title")).toHaveAttribute("aria-pressed", "true");
+  await narrow.screenshot({ path: `${shots}/library-phone-sort-title.png` });
   await expect(narrow).toHaveURL(`${origin}/pages?sort=title&group=project`);
   const dashboardSearch = narrow.getByRole("searchbox", { name: "Search Pages" });
   await dashboardSearch.fill("Alpha survey");

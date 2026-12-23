@@ -53,7 +53,7 @@ document.addEventListener("click", (event) => event.preventDefault());
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts";',
+      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts"; export { ChoiceMenu } from "./ChoiceMenu.tsx";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -120,6 +120,7 @@ const {
   INBOX_CHANGED_MESSAGE,
   unlistedMessage,
   bodySearchChunk,
+  ChoiceMenu,
 } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
@@ -186,9 +187,18 @@ const menuButton = (host, label) =>
 const menuItems = (host) => [...host.querySelectorAll('[role="menuitemradio"]')];
 const menuItem = (host, label) =>
   menuItems(host).find((item) => item.querySelector(".library-menu-label").textContent === label);
+/** Sort's two segments. */
+const sortButtons = (host) => [
+  ...host.querySelectorAll('.library-sort-switch[role="group"][aria-label="Sort"] button'),
+];
+/** Chooses a Sort segment, or an item of the menu named `label`. */
 async function pick(host, label, choice) {
-  await click(menuButton(host, label));
-  await click(menuItem(host, choice));
+  if (label === "Sort") {
+    await click(sortButtons(host).find((button) => button.textContent === choice));
+  } else {
+    await click(menuButton(host, label));
+    await click(menuItem(host, choice));
+  }
   await settle();
 }
 /** A list's head: its name, the note beside it, and whether it has New Page. */
@@ -1042,9 +1052,64 @@ test("a new view keeps the results in place: no status line above them, and one 
   await app.unmount();
 });
 
+test("Sort is two segments: the chosen one is pressed, and a choice goes to the address", async () => {
+  const views = [];
+  const calls = [];
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: catalogTool(calls),
+        clock: fixedClock(),
+        onViewChange: (view, how) => views.push([view, how]),
+      }),
+    ),
+  );
+  const { host } = app;
+  const pressed = () => sortButtons(host).map((button) => button.getAttribute("aria-pressed"));
+  const chosen = () => host.querySelector(".library-sort-switch").dataset.chosen;
+  assert.equal(menuButton(host, "Sort"), null, "no Sort menu");
+  assert.deepEqual(
+    sortButtons(host).map((button) => button.textContent),
+    ["Last activity", "Title"],
+  );
+  assert.deepEqual(pressed(), ["true", "false"]);
+  assert.equal(chosen(), "0");
+  for (const button of sortButtons(host)) {
+    assert.equal(button.type, "button");
+    assert.notEqual(button.tabIndex, -1, "Tab reaches each segment");
+  }
+
+  await pick(host, "Sort", "Title");
+  assert.deepEqual(pressed(), ["false", "true"]);
+  assert.equal(chosen(), "1", "the thumb's place follows the choice");
+  assert.equal(calls.at(-1).sort, "title");
+  assert.equal(views.at(-1)[0].sort, "title");
+  assert.deepEqual(views.at(-1)[1], { replace: false }, "a choice is a history entry");
+
+  // The chosen segment again changes nothing.
+  const before = [calls.length, views.length];
+  await pick(host, "Sort", "Title");
+  assert.deepEqual([calls.length, views.length], before);
+
+  await pick(host, "Sort", "Last activity");
+  assert.deepEqual(pressed(), ["true", "false"]);
+  assert.equal(chosen(), "0");
+  assert.equal(views.at(-1)[0].sort, "activity");
+  await app.unmount();
+});
+
 test("the menus open from the keyboard, move with arrows, and Escape returns focus", async () => {
   const app = await mount(
-    createElement(Library, libraryProps({ tool: catalogTool(), clock: fixedClock() })),
+    createElement(ChoiceMenu, {
+      label: "Sort",
+      choices: [
+        { value: "activity", label: "Last activity" },
+        { value: "title", label: "Title" },
+      ],
+      value: "activity",
+      onChoose: () => {},
+    }),
   );
   const { host } = app;
   const sort = menuButton(host, "Sort");
@@ -4005,12 +4070,12 @@ test("the Loose Pages view lists project_id none as a grid under its own head", 
   for (const gone of [
     ".library-tab",
     ".home-lists",
-    ".library-group-switch",
+    '[aria-label="Group by"]',
     ".library-project-banner",
     ".library-display",
   ])
     assert.equal(host.querySelector(gone), null, gone);
-  assert.equal(host.querySelectorAll(".library-options button").length, 1, "Sort alone");
+  assert.deepEqual(text(host, ".library-options button"), ["Last activity", "Title"], "Sort alone");
   await click(host.querySelector(".index-back-link"));
   await click(host.querySelector(".library-list-heading button"));
   assert.deepEqual(went, ["home", "create"]);

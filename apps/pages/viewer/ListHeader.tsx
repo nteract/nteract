@@ -18,6 +18,7 @@ export function ListHeader({
 }: {
   title: string;
   note?: string | null;
+  /** Opens Home in place. Without it the link is a plain navigation to `/`. */
   onHome?: () => void;
   /** The heading, for a screen that moves focus to it. */
   headingRef?: import("react").Ref<HTMLHeadingElement>;

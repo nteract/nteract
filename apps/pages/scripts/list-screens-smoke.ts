@@ -11,7 +11,9 @@
 //   5. Trash opens from its address, survives a reload and Back leaves it.
 //   6. A Project filter (/pages?project=<id>) still opens from its address.
 //   7. An address that names nothing lands on Home with the notice.
-//   8. Nothing overflows sideways at 390px.
+//   8. Sort is two segments on All Pages, Shared with you, Loose Pages and a
+//      search: a choice is in the address and Back restores the other.
+//   9. Nothing overflows sideways at 390px.
 // It captures each screen in light and dark at 1280px and 390px.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -220,6 +222,78 @@ try {
     await trash(title);
   await screens("many", { mine: 6 + 1 + loose.length, shared: 6, trash: 5 });
   complete("Many Pages: each list holds them at both widths and in both schemes");
+
+  // Sort is two segments on every list that has an order. A choice is in
+  // the address, and Back restores the other.
+  const segment = (name: string) =>
+    view.getByRole("group", { name: "Sort" }).getByRole("button", { name, exact: true });
+  for (const [name, address, sorted] of [
+    ["all-pages", "/pages", "/pages?sort=title"],
+    ["shared", SHARED, "/?show=shared&sort=title"],
+    ["loose", LOOSE, `${LOOSE}&sort=title`],
+    ["search", "/pages?q=ledger", "/pages?q=ledger&sort=title"],
+  ]) {
+    for (const [width, scheme] of VIEWS) {
+      await view.setViewportSize({ width, height: width < 600 ? 844 : 900 });
+      await view.emulateMedia({ colorScheme: scheme });
+      await view.goto(`${origin}${address}`);
+      await expect(segment("Last activity")).toHaveAttribute("aria-pressed", "true");
+      await expect(segment("Title")).toHaveAttribute("aria-pressed", "false");
+      await expect(view.getByRole("button", { name: /^Sort: / })).toHaveCount(0);
+      await segment("Title").click();
+      await expect.poll(() => new URL(view.url()).searchParams.get("sort")).toBe("title");
+      assert.equal(new URL(view.url()).pathname, new URL(sorted, origin).pathname);
+      await expect(segment("Title")).toHaveAttribute("aria-pressed", "true");
+      await expect(segment("Last activity")).toHaveAttribute("aria-pressed", "false");
+      // Both segments are one row, and each shows its whole label.
+      const boxes = await Promise.all(
+        ["Last activity", "Title"].map((label) => segment(label).boundingBox()),
+      );
+      assert.equal(boxes[0]?.y, boxes[1]?.y, `Sort is one row: ${name} ${width}`);
+      const clipped = await view
+        .locator(".library-sort-switch button")
+        .evaluateAll((buttons) => buttons.filter((b) => b.scrollWidth > b.clientWidth).length);
+      assert.equal(clipped, 0, `Sort labels fit: ${name} ${width}`);
+      await view.waitForLoadState("networkidle");
+      assert.ok(await noSidewaysScroll(view), `no sideways overflow: sort ${name} ${width}`);
+      await capture(view, `sort-title-${name}-many-${width}-${scheme}`);
+      await view.goBack();
+      await expect(view).toHaveURL(`${origin}${address}`);
+      await expect(segment("Last activity")).toHaveAttribute("aria-pressed", "true");
+    }
+  }
+  // The keyboard reaches both segments, and the focus ring is 1px.
+  await view.setViewportSize({ width: 1280, height: 900 });
+  await view.emulateMedia({ colorScheme: "light" });
+  await view.goto(`${origin}/pages`);
+  await segment("Last activity").focus();
+  await view.keyboard.press("Tab");
+  await expect(segment("Title")).toBeFocused();
+  const ring = await segment("Title").evaluate((button) => {
+    const style = getComputedStyle(button);
+    return `${style.outlineWidth} ${style.outlineStyle} ${style.boxShadow}`;
+  });
+  assert.match(ring, /(^1px solid)|( 0px 0px 0px 1px)/, `Sort's focus ring: ${ring}`);
+  await view.keyboard.press("Enter");
+  await expect(view).toHaveURL(`${origin}/pages?sort=title`);
+  // With reduced motion the thumb moves at once.
+  await view.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(
+    await view
+      .locator(".library-sort-switch")
+      .evaluate((group) => getComputedStyle(group, "::before").transitionDuration),
+    "0s",
+  );
+  await view.emulateMedia({ reducedMotion: "no-preference" });
+  assert.notEqual(
+    await view
+      .locator(".library-sort-switch")
+      .evaluate((group) => getComputedStyle(group, "::before").transitionDuration),
+    "0s",
+  );
+  complete(
+    "Sort is two segments on each list: in the address, restored by Back, keyboard and motion",
+  );
 
   // Home's links and the lists' way back.
   const main = view.locator("main");

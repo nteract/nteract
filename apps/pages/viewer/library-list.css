@@ -177,6 +177,41 @@ a.library-matching-project-link:hover {
   background: var(--accent);
   color: var(--foreground);
 }
+/* Sort: two equal segments over one thumb. The thumb sits under the chosen
+   segment and slides to the other; the segments themselves stay clear. */
+.library-sort-switch {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+}
+.library-sort-switch::before {
+  content: "";
+  position: absolute;
+  inset-block: 2px;
+  inset-inline-start: 2px;
+  width: calc((100% - 6px) / 2);
+  border-radius: 0.35rem;
+  background: var(--accent);
+  transition: transform 160ms ease;
+}
+.library-sort-switch[data-chosen="1"]::before {
+  transform: translateX(calc(100% + 2px));
+}
+.library-sort-switch:dir(rtl)[data-chosen="1"]::before {
+  transform: translateX(calc(-100% - 2px));
+}
+.library-sort-switch .library-group-switch-button {
+  position: relative;
+}
+.library-sort-switch .library-group-switch-button[aria-pressed="true"],
+.library-sort-switch .library-group-switch-button[aria-pressed="true"]:hover {
+  background: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-sort-switch::before {
+    transition: none;
+  }
+}
 .library-group-switch-button[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
@@ -356,6 +391,14 @@ a.library-matching-project-link:hover {
   .library-group-switch-button {
     flex: 1 1 0;
     min-height: 40px;
+  }
+  /* Sort shares its row with Grid/List and takes what is left. */
+  .library-sort-switch {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .library-sort-switch .library-group-switch-button {
+    min-height: 44px;
   }
   .library-project-banner {
     flex-wrap: wrap;
