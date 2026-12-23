@@ -1486,16 +1486,21 @@ const gateway = {
       if (url.pathname === "/api/starters" && request.method === "GET") {
         // Only a refused credential means no session. Any other failure is
         // an error, so a signed-in account is never shown the bundled text
-        // in place of the deployment's.
-        const signedIn = await authenticate(request, env).then(
-          () => true,
-          (error) => {
-            if (error instanceof HttpError && (error.status === 401 || error.status === 403))
-              return false;
-            throw error;
-          },
-        );
-        return Response.json(starterOffers(env as Record<string, unknown>, signedIn), {
+        // in place of the deployment's. A deployment with no Markdown of its
+        // own answers everyone alike, so it doesn't wait on the session store.
+        const offersTo = (signedIn: boolean) =>
+          starterOffers(env as Record<string, unknown>, signedIn);
+        const signedIn =
+          !offersTo(true).some((offer) => offer.markdown !== undefined) ||
+          (await authenticate(request, env).then(
+            () => true,
+            (error) => {
+              if (error instanceof HttpError && (error.status === 401 || error.status === 403))
+                return false;
+              throw error;
+            },
+          ));
+        return Response.json(offersTo(signedIn), {
           headers: { "cache-control": "private, no-store" },
         });
       }

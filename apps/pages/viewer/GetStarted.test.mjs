@@ -132,10 +132,9 @@ for (const [label, response] of [
   ["empty", () => Response.json([])],
   ["malformed", () => Response.json({ starters: ["weekly"] })],
 ]) {
-  test(`an ${label} starter list waits, then shows the library's own empty state`, async (t) => {
+  test(`an ${label} starter list ends the screen with the library's own empty state`, async (t) => {
     const ui = await screen(t);
     try {
-      assert.equal(ui.host.childElementCount, 0);
       assert.deepEqual(ui.asked, ["/api/starters"]);
       await act(() => ui.request.resolve(response()));
       assert.equal(ui.host.querySelector(".fallback")?.textContent, "Start a page.");
@@ -145,6 +144,26 @@ for (const [label, response] of [
     }
   });
 }
+
+test("the steps and both actions show while the starter list loads", async (t) => {
+  const ui = await screen(t);
+  try {
+    assert.ok(ui.host.querySelector('a[href="/connect"]'));
+    assert.ok([...ui.host.querySelectorAll("button")].some((b) => b.textContent === "Blank Page"));
+    assert.equal(ui.host.querySelector(".fallback"), null);
+    assert.equal(ui.tabs().length, 0);
+    assert.equal(ui.copy(), undefined);
+    const place = ui.host.querySelector(".get-started-preview");
+    assert.equal(place.getAttribute("aria-busy"), "true");
+    assert.ok(place.querySelector(".nb-skeleton"));
+    await act(() => ui.request.resolve(Response.json([{ id: "weekly" }])));
+    await settle();
+    assert.equal(ui.tabs().length, 1);
+    assert.equal(ui.host.querySelector(".get-started-preview"), place, "one element throughout");
+  } finally {
+    await ui.close();
+  }
+});
 
 test("a starter list that fails keeps the screen and asks again on request", async (t) => {
   const ui = await screen(t);

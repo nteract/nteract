@@ -4443,6 +4443,56 @@ for (const [screen, base] of [
   });
 }
 
+// Get started draws as soon as its gate opens, so one early render would flash
+// it over a reload. The observer sees every commit, not just the settled ones.
+for (const [screen, base] of [
+  ["Home", homeProps],
+  ["All Pages", libraryProps],
+])
+  for (const [holds, pages, projects] of [
+    ["Projects and no Pages", [], PROJECTS],
+    ["Pages and no Projects", CATALOG, []],
+    ["both", CATALOG, PROJECTS],
+  ])
+    for (const first of ["list_pages", "list_projects"])
+      test(`reloading ${screen} with ${holds} never shows Get started when ${first} answers first`, async (t) => {
+        const asked = [];
+        t.mock.method(globalThis, "fetch", async (url) => {
+          asked.push(String(url));
+          return Response.json([{ id: "weekly" }]);
+        });
+        let answerPages;
+        const listed = new Promise((resolve) => (answerPages = resolve));
+        // The starter callback stays set throughout: the library's own gate
+        // holds even if the shell offers it too early.
+        const props = base({ tool: () => listed, onStarter: async () => {} });
+        const show = (more) => createElement(Library, { ...props, ...more });
+        const app = await mount(show({ projects: [], projectsStatus: "loading" }));
+        let flashed = !!app.host.querySelector(".get-started");
+        const observer = new window.MutationObserver((records) => {
+          for (const { addedNodes } of records)
+            for (const node of addedNodes)
+              if (node.matches?.(".get-started") || node.querySelector?.(".get-started"))
+                flashed = true;
+        });
+        observer.observe(app.host, { childList: true, subtree: true });
+        const steps = {
+          list_pages: () =>
+            act(() => answerPages({ pages, next_cursor: null, principal: "user:alice" })),
+          list_projects: () => app.rerender(show({ projects, projectsStatus: "ready" })),
+        };
+        const second = first === "list_pages" ? "list_projects" : "list_pages";
+        for (const step of [first, second]) {
+          await steps[step]();
+          await settle();
+        }
+        await settle();
+        observer.disconnect();
+        assert.equal(flashed, false);
+        assert.equal(asked.includes("/api/starters"), false, "nor asks for its examples");
+        await app.unmount();
+      });
+
 // No browser sign-in lacks write; this keeps the text right for a credential
 // that does, if one reaches the library.
 test("a read-only account with nothing listed isn't asked to write", async () => {

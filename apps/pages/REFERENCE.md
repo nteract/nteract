@@ -5255,6 +5255,7 @@ What Home and `/pages` show when the plain view lists no Pages:
 | `list_projects` is in flight | The loading skeleton |
 | `list_projects` failed | "Your Projects didn’t load." with Try again |
 | No Projects | Get started, with "N in Trash" when `quota.trash_count` is above zero |
+| No Projects, and `/api/starters` is in flight | Get started, with a skeleton in place of the examples |
 | No Projects, and `/api/starters` failed | Get started, with Try again in place of the examples |
 | No Projects, and the deployment offers no starters | "No Pages yet. Start one with New Page." |
 | Projects | Home shows its Project covers; `/pages` shows the same line |

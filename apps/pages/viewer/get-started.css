@@ -346,11 +346,11 @@
     margin-top: 12px;
     padding: 0;
   }
-  /* With no example to show, the panel is only as tall as its message needs. */
-  .get-started-examples[data-empty] .get-started-panel {
+  /* When the examples fail, the panel is only as tall as its message needs. */
+  .get-started-examples[data-empty="failed"] .get-started-panel {
     margin: 0;
   }
-  .get-started-examples[data-empty] .get-started-preview {
+  .get-started-examples[data-empty="failed"] .get-started-preview {
     height: 160px;
   }
 }

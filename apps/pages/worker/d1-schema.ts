@@ -21,21 +21,16 @@ export type MigrateSchemaOptions = {
 /**
  * Apply `migrations` in order, recording each version in `table`. Each
  * schema keeps its own version table, so its migrations number from 1.
+ *
+ * A schema that is current costs one read. The first request of every isolate
+ * makes this call, and D1 may be a continent away. A read can also be served
+ * by a D1 replica, where a `CREATE TABLE IF NOT EXISTS` goes to the primary.
  */
 export async function migrateSchema<S extends SchemaD1Statement>(
   db: SchemaD1Database<S>,
   { table, migrations, now = () => new Date().toISOString() }: MigrateSchemaOptions,
 ): Promise<number> {
   if (!/^[a-z_]+$/.test(table)) throw new TypeError("Invalid schema table name");
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS ${table} (
-        version INTEGER PRIMARY KEY,
-        name TEXT NOT NULL,
-        applied_at TEXT NOT NULL
-      )`,
-    )
-    .run();
   const current = async () => {
     const row = (await db.prepare(`SELECT max(version) AS version FROM ${table}`).first()) as
       | { version?: number | null }
@@ -43,7 +38,22 @@ export async function migrateSchema<S extends SchemaD1Statement>(
       | undefined;
     return row?.version ?? 0;
   };
-  let version = Number(await current());
+  let version: number;
+  try {
+    version = Number(await current());
+  } catch {
+    // A new database has no version table. Any other failure repeats here.
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS ${table} (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+      )`,
+      )
+      .run();
+    version = Number(await current());
+  }
   for (const migration of migrations) {
     if (migration.version <= version) continue;
     try {

@@ -169,6 +169,7 @@ const MIGRATIONS = Object.freeze([
   }),
 ]);
 const ready = isolateSetup(async (db: PagesD1Database) => {
+  // In this order: the second schema's first migration reads the legacy rows.
   await migrateSchema(db, { table: "kilo_membership_schema", migrations: LEGACY_MIGRATIONS });
   await migrateSchema(db, { table: "pages_organization_schema", migrations: MIGRATIONS });
 });

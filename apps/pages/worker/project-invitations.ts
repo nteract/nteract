@@ -1,5 +1,7 @@
 import { invitationMatches } from "./sharing.ts";
 import { HttpError } from "./auth.ts";
+import { migrateSchema } from "./d1-schema.ts";
+import { isolateSetup } from "./isolate-setup.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PagesD1Database = import("../types/pages.d.ts").PagesD1Database;
@@ -22,17 +24,29 @@ export type ProjectInvitationRow = {
 // proof verification in the established invitation matcher, including OIDC's
 // opaque binding. No email/principal directory is created or exposed.
 
+// `IF NOT EXISTS`: databases older than the version table already hold both.
+const MIGRATIONS = Object.freeze([
+  Object.freeze({
+    version: 1,
+    name: "project_invitations",
+    statements: Object.freeze([
+      `CREATE TABLE IF NOT EXISTS pages_project_invitations (
+        project_id TEXT NOT NULL, invite_id TEXT NOT NULL, email TEXT NOT NULL,
+        namespace TEXT NOT NULL, expires_at INTEGER NOT NULL,
+        PRIMARY KEY (project_id, invite_id))`,
+      `CREATE INDEX IF NOT EXISTS pages_project_invitation_namespace
+        ON pages_project_invitations(namespace, expires_at)`,
+    ]),
+  }),
+]);
+// Once per isolate: every list_projects reads this table.
+const ready = isolateSetup((db: PagesD1Database) =>
+  migrateSchema(db, { table: "pages_project_invitations_schema", migrations: MIGRATIONS }),
+);
+
 async function database(env: ProjectInvitationsEnv): Promise<PagesD1Database> {
   if (!env.DB) throw new HttpError(503, "Project invitation discovery unavailable");
-  await env.DB.prepare(
-    `CREATE TABLE IF NOT EXISTS pages_project_invitations (
-    project_id TEXT NOT NULL, invite_id TEXT NOT NULL, email TEXT NOT NULL,
-    namespace TEXT NOT NULL, expires_at INTEGER NOT NULL,
-    PRIMARY KEY (project_id, invite_id))`,
-  ).run();
-  await env.DB.prepare(
-    "CREATE INDEX IF NOT EXISTS pages_project_invitation_namespace ON pages_project_invitations(namespace, expires_at)",
-  ).run();
+  await ready(env.DB);
   return env.DB;
 }
 

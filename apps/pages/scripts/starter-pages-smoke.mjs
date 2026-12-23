@@ -11,6 +11,45 @@ const browser = await launchSmokeBrowser();
 try {
   const owner = await signIn(browser, origin, "dev@localhost");
   const other = await signIn(browser, origin, "bob@localhost");
+
+  // The steps and both actions show while the starter list is on its way, with
+  // a skeleton in the examples' place.
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await other.route("**/api/starters", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await other.goto(origin + "/pages");
+  const waiting = other.getByRole("region", { name: "Get started" });
+  await expect(waiting.getByRole("link", { name: "Connect your agent" })).toBeVisible();
+  await expect(waiting.getByRole("button", { name: "Blank Page" })).toBeEnabled();
+  await expect(waiting.locator(".get-started-preview .nb-skeleton").first()).toBeVisible();
+  await expect(waiting.getByRole("tab")).toHaveCount(0);
+  for (const scheme of ["light", "dark"]) {
+    await other.emulateMedia({ colorScheme: scheme });
+    await expect(other.locator("html")).toHaveClass(new RegExp(scheme));
+    for (const [name, viewport] of [
+      ["1440", { width: 1440, height: 900 }],
+      ["390", { width: 390, height: 844 }],
+    ]) {
+      await other.setViewportSize(viewport);
+      await other.screenshot({ path: `${output}/get-started-loading-${scheme}-${name}.png` });
+    }
+  }
+  // On a phone the example takes the place its skeleton held.
+  const place = waiting.locator(".get-started-examples");
+  const before = await place.boundingBox();
+  release();
+  await expect(waiting.getByRole("tab")).toHaveCount(starterIds.length);
+  const after = await place.boundingBox();
+  assert.ok(
+    before && after && Math.abs(before.height - after.height) <= 24,
+    `the examples keep their height: ${before?.height} then ${after?.height}`,
+  );
+  await other.unroute("**/api/starters");
+  await other.emulateMedia({ colorScheme: "light" });
+  await other.setViewportSize({ width: 1280, height: 800 });
   await owner.goto(origin + "/pages");
   const screen = owner.getByRole("region", { name: "Get started" });
   const tabs = screen.getByRole("tab");
@@ -168,6 +207,39 @@ try {
   await owner.goto(origin + "/pages");
   await expect(owner.getByText(starters.meeting.title, { exact: true }).first()).toBeVisible();
   await expect(screen).toHaveCount(0);
+
+  // Reloading an account that has Pages never draws Get started, even for one
+  // frame, whichever listing is slow.
+  await owner.addInitScript(() => {
+    globalThis.sawGetStarted = false;
+    new MutationObserver(() => {
+      if (document.querySelector(".get-started")) globalThis.sawGetStarted = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  for (const slow of ["list_pages", "list_projects"]) {
+    await owner.route("**/api/tools", async (route) => {
+      if (route.request().postDataJSON()?.operation === slow)
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.continue();
+    });
+    for (const address of ["/", "/pages"]) {
+      const answered = owner.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/tools") &&
+          response.request().postDataJSON()?.operation === slow,
+      );
+      await owner.goto(origin + address);
+      await answered;
+      await expect(owner.getByText(starters.meeting.title, { exact: true }).first()).toBeVisible();
+      await owner.waitForTimeout(500);
+      assert.equal(
+        await owner.evaluate(() => globalThis.sawGetStarted),
+        false,
+        `${address} with a slow ${slow}`,
+      );
+    }
+    await owner.unroute("**/api/tools");
+  }
 
   // A deployment's own list and text, named by the ids this set replaced.
   await restartCelld({

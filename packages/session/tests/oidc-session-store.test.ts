@@ -222,6 +222,32 @@ describe("server session store setup", () => {
     assert.equal(db.prepared, afterSchema);
   });
 
+  it("writes no schema to a database that has it, and completes a partial one", async () => {
+    const { db, env } = setup();
+    await oidcDatabase(env);
+    // Another binding over the same database stands for a new isolate.
+    const isolate = () => {
+      const sent: string[] = [];
+      const DB: SessionDatabase = {
+        prepare(sql) {
+          sent.push(sql);
+          return db.prepare(sql);
+        },
+      };
+      return { sent, env: { ...env, DB } };
+    };
+    const current = isolate();
+    await oidcDatabase(current.env);
+    assert.equal(current.sent.length, 1);
+    assert.match(current.sent[0]!, /^SELECT/);
+
+    db.sqlite.prepare("DROP INDEX oidc_session_expiry").run();
+    await oidcDatabase(isolate().env);
+    const again = isolate();
+    await oidcDatabase(again.env);
+    assert.equal(again.sent.length, 1, "the missing index is back");
+  });
+
   it("reads exactly one session cookie", () => {
     assert.equal(cookieValue(request("abc"), SERVER_SESSION_COOKIE), "abc");
     assert.equal(cookieValue(request(null), SERVER_SESSION_COOKIE), null);
