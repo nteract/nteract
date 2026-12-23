@@ -266,8 +266,9 @@ const warmEditor = () => editor.start();
 // walk and list_projects all report here, and the session's recovery
 // (signed-out-recovery.ts) rechecks who is signed in, bounded like a 401's.
 // `generation` is that recovery's session check generation. Set while the
-// App is mounted.
-const accountHooks = { otherAccount: () => {}, generation: () => 0 };
+// App is mounted. `recovering` says a recovery is running, which asks for the
+// account's Projects itself.
+const accountHooks = { otherAccount: () => {}, generation: () => 0, recovering: () => false };
 // The account's Projects, one list_projects request shared by the library's
 // Project filter, the Browse picker, Move to… and /projects.
 const projectList = new ProjectList({
@@ -457,10 +458,11 @@ function App() {
   const inbox = useStore(inboxCount.store);
   // The account's Projects, once list_projects answered for this account.
   const projectState = useStore(projectList.store);
+  // An answer or a failure for another account says nothing of this one.
   const projectsStatus =
-    projectState.status === "ready" &&
-    (!account?.principal || projectState.principal !== account.principal)
-      ? "unknown"
+    (projectState.status === "ready" || projectState.status === "failed") &&
+    projectState.principal !== account?.principal
+      ? "idle"
       : projectState.status;
   const projectsReady = projectsStatus === "ready";
   const localPages = localListing?.pages ?? NO_LOCAL_PAGES;
@@ -1321,6 +1323,9 @@ function App() {
         const principal = authentication.current?.identity?.principal ?? null;
         picker.settled({ principal, outcome, generation });
         projectWalk.settled({ principal, outcome, generation });
+        // The session check didn't answer, or the last one's Projects were
+        // refused too: nothing else asks for them.
+        if (principal) projectList.abandon(principal);
       },
     });
     const stopSignedOut = observeSignedOut(() => {
@@ -1330,6 +1335,7 @@ function App() {
       if (alive) recovery.otherAccount();
     };
     accountHooks.generation = () => recovery.generation;
+    accountHooks.recovering = () => recovery.state.name !== "idle";
     const onPopState = () => {
       if (authentication.current?.identity) followRoute();
       else home(null, { historyMode: "none", refreshCatalog: false });
@@ -1344,6 +1350,7 @@ function App() {
       stopSignedOut();
       accountHooks.otherAccount = () => {};
       accountHooks.generation = () => 0;
+      accountHooks.recovering = () => false;
       recovery.stop();
       maintenance.stop();
       window.removeEventListener("popstate", onPopState);
@@ -1411,6 +1418,20 @@ function App() {
     dashboard.current = editorModule?.watchDashboard(principal, (id) => eligible(id, principal));
     return dashboard.current?.stop;
   }, [isLibraryScreen, account?.principal, localListing, editorModule]);
+  // The library's skeleton waits on the account's Projects, so while it shows
+  // with nothing asked, ask. Most navigations already have (refresh); the same
+  // account signing back in, or All Pages opened from a Page after the account
+  // changed, has not. A recovery asks, or gives up, by itself.
+  useEffect(() => {
+    if (
+      isLibraryScreen &&
+      projectsStatus === "idle" &&
+      !!account?.principal &&
+      account.principal === authentication.current?.identity?.principal &&
+      !accountHooks.recovering()
+    )
+      void refresh().catch(() => {});
+  }, [isLibraryScreen, account?.principal, projectsStatus]);
   useEffect(() => {
     if (!isLibraryScreen) setDashboardQuery("");
   }, [isLibraryScreen, account?.principal]);

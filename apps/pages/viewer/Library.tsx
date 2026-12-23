@@ -782,9 +782,10 @@ export function Library({
   // What an empty library says depends on whether the account has Projects:
   // the skeleton holds until list_projects answers, and a request that failed
   // offers another.
-  const awaitingProjects = nothingYet && projectsStatus === "loading";
-  const projectsUnknown = nothingYet && projectsStatus === "unknown";
-  const emptyState = empty && !awaitingProjects && !projectsUnknown && (
+  const awaitingProjects =
+    nothingYet && (projectsStatus === "idle" || projectsStatus === "loading");
+  const projectsFailed = nothingYet && projectsStatus === "failed";
+  const emptyState = empty && !awaitingProjects && !projectsFailed && (
     <ListingEmptyState
       state={view.canLoadMore || view.refreshing ? null : illustration}
       className="library-state"
@@ -1051,7 +1052,7 @@ export function Library({
             </button>
           </p>
         )}
-        {projectsUnknown && (
+        {projectsFailed && (
           <p className="index-status library-state" role="alert">
             Your Projects didn’t load.{" "}
             <Button

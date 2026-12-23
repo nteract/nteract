@@ -260,7 +260,7 @@ export default function GetStarted({
             </p>
           )}
         </div>
-        <div className="get-started-examples">
+        <div className="get-started-examples" data-empty={selected ? undefined : "true"}>
           {selected && (
             <div
               ref={tabs}
@@ -312,7 +312,7 @@ export default function GetStarted({
               tabIndex={0}
             >
               {state.offers === "failed" ? (
-                <div className="get-started-preview-failed">
+                <div className="get-started-offers-failed">
                   <p role="alert">The examples didn’t load.</p>
                   <RetryButton onRetry={() => send({ type: "retryOffers" })} />
                 </div>

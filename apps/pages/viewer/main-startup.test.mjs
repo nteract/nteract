@@ -4177,3 +4177,64 @@ test("leaving a dashboard Page before adoption cancels discovery and ignores a l
   await settle();
   assert.equal(showing(), false);
 });
+
+const EMPTY_LIBRARY = {
+  ...catalog,
+  list_pages: { pages: [], next_cursor: null, principal: "one" },
+};
+const waitingOnProjects = () => !!document.querySelector(".library-body .nb-skeleton");
+
+test("the same account signing back in asks for its Projects again", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/pages");
+  let signedOut = false;
+  const app = await boot(
+    () => (signedOut ? Response.json({ error: "Sign in required" }, { status: 401 }) : signedIn()),
+    EMPTY_LIBRARY,
+  );
+  await settle();
+  assert.equal(waitingOnProjects(), false);
+  signedOut = true;
+  await sessionCheck();
+  assert.equal(markup(".library-view"), null, "signed out");
+  const projects = toolCalls(app, "list_projects");
+  signedOut = false;
+  await sessionCheck();
+  await settle();
+  assert.ok(document.querySelector(".library-view"));
+  assert.equal(toolCalls(app, "list_projects"), projects + 1);
+  assert.equal(waitingOnProjects(), false, "the skeleton gives way to the answer");
+});
+
+test("a refusal whose session check goes unanswered offers the Projects again", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/pages");
+  let refuse = true;
+  let down = false;
+  const app = await boot(
+    () => (down ? Response.json({ error: "Down" }, { status: 503 }) : signedIn()),
+    {
+      ...EMPTY_LIBRARY,
+      list_projects: () => {
+        if (!refuse) return catalog.list_projects;
+        // The session check that follows this refusal finds the host down.
+        down = true;
+        return Response.json(
+          { error: "Sign in required", code: "unauthenticated" },
+          { status: 401 },
+        );
+      },
+    },
+  );
+  const failed = () => /Your Projects didn’t load\./.test(document.body.textContent);
+  await until(failed);
+  assert.equal(failed(), true, "nothing else asks, so the screen says so");
+  assert.equal(waitingOnProjects(), false);
+  const projects = toolCalls(app, "list_projects");
+  refuse = false;
+  await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Try again"));
+  await settle();
+  assert.equal(toolCalls(app, "list_projects"), projects + 1);
+  assert.equal(failed(), false);
+  assert.equal(waitingOnProjects(), false);
+});

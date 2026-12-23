@@ -4413,7 +4413,7 @@ for (const [screen, base] of [
       onRefreshProjects: (options) => asked.push(options ?? {}),
     });
     const show = (more) => createElement(Library, { ...props, ...more });
-    const app = await mount(show({ projectsStatus: "loading" }));
+    const app = await mount(show({ projectsStatus: "idle" }));
     const { host } = app;
     const parts = () => ({
       skeleton: !!host.querySelector(".library-body .nb-skeleton"),
@@ -4422,11 +4422,15 @@ for (const [screen, base] of [
       started: !!host.querySelector(".get-started"),
     });
     const none = { skeleton: false, failed: false, line: false, started: false };
+    assert.deepEqual(parts(), { ...none, skeleton: true }, "nothing asked yet");
+    await app.rerender(show({ projectsStatus: "loading" }));
     assert.deepEqual(parts(), { ...none, skeleton: true });
-    await app.rerender(show({ projectsStatus: "unknown" }));
+    await app.rerender(show({ projectsStatus: "failed" }));
     assert.deepEqual(parts(), { ...none, failed: true });
     await click(button(host, "Try again"));
     assert.deepEqual(asked, [{}]);
+    await app.rerender(show({ projectsStatus: "loading" }));
+    assert.deepEqual(parts(), { ...none, skeleton: true }, "the retry is in flight");
     await app.rerender(show({ onStarter: async () => {} }));
     await settle();
     assert.equal(parts().started, true);
