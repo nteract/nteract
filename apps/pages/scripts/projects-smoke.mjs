@@ -711,11 +711,9 @@ try {
     await expect(owner.locator(".library-empty")).toHaveText("Nothing is shared with you yet.", {
       timeout: 30000,
     });
-    // Shared with you makes no Page, and has no By Project.
+    // Shared with you makes no Page and has no Group by switch.
     await expect(owner.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
-    await expect(
-      owner.getByRole("group", { name: "Group by" }).getByRole("button", { name: "By Project" }),
-    ).toHaveCount(0);
+    await expect(owner.getByRole("group", { name: "Group by" })).toHaveCount(0);
     await owner.evaluate(() => history.go(-2));
     await expect(owner).toHaveURL(`${origin}/pages`);
     await expect(listHeading("All Pages")).toBeVisible({ timeout: 30000 });
@@ -1227,19 +1225,18 @@ try {
       .getByRole("listitem")
       .filter({ has: alice.getByRole("link", { name: "Roadmap", exact: true }) })
       .locator(".index-row-shared"),
-  ).toHaveText("Shared");
+  ).toHaveText("Can edit");
   const groupControl = (label) =>
     alice
       .getByRole("group", { name: "Group by" })
       .getByRole("button", { name: label, exact: true });
-  // Shared with you names no Project to filter by, groups by date only, and
-  // makes no Page.
+  // Shared with you names no Project to filter by, groups by owner with no
+  // Group by switch, and makes no Page.
   await expect(listHeading("Shared with you").locator(".library-list-note")).toHaveText(
     /^\d+ Pages?$/,
   );
   await expect(alice.locator(".library-project-banner")).toHaveCount(0);
-  await expect(groupControl("By date")).toBeVisible();
-  await expect(groupControl("By Project")).toHaveCount(0);
+  await expect(alice.getByRole("group", { name: "Group by" })).toHaveCount(0);
   await expect(aliceNewPage).toHaveCount(0);
   await alice.goBack();
   await expect(alice).toHaveURL(`${origin}/`);
