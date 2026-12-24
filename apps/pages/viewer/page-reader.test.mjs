@@ -246,7 +246,12 @@ test("awaitState resolves once pages.state is open, or at once when there is non
   const named = await renderHost(t, { state: { [key]: JSON.stringify("North") } });
   const early = await named.connect();
   try {
-    assert.equal(current(early.stateDoc$), undefined, "without awaitState, lookup runs on");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(
+      current(early.stateDoc$),
+      undefined,
+      "without awaitState, pages.state is not read",
+    );
   } finally {
     early.close();
   }
@@ -262,6 +267,7 @@ test("awaitState resolves once pages.state is open, or at once when there is non
   } finally {
     waited.close();
   }
+  assert.equal(current(waited.stateDoc$), undefined, "close clears the hydrated state document");
   const none = await (await renderHost(t)).connect({ awaitState: true });
   try {
     assert.equal(current(none.stateDoc$), undefined, "a Page with no state answers at once");

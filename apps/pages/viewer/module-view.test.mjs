@@ -1642,4 +1642,10 @@ test("read-only mount hydrates channel state from stateDoc$ without write contro
   assert.equal(calls.mounts[0].options.onStateSave, undefined);
   assert.equal(calls.mounts[0].options.persistedKeys, undefined);
   assert.equal(root.querySelector(".pages-view-reset").hidden, true);
+  // Post-mount stateDoc$ emissions reach the read-only frame directly.
+  stateDoc$.next({
+    seq: 2,
+    values: { [channelStateKey("region")]: JSON.stringify("South") },
+  });
+  assert.deepEqual(calls.state.at(-1), { region: "South" });
 });

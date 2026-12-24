@@ -172,10 +172,11 @@ export async function openPageReader({
  * no longer `unknown` (page-source-store.ts `sourcesAnswer`): open, settled
  * as none, or unreachable. Discovery that names the document starts its
  * lookup; discovery that names none answers at once. With `awaitState`, it
- * waits the same way for `pages.state` when discovery advertises one. Nothing
- * but an abort bounds these waits: a lookup that keeps failing ends `failed`,
- * which reads as unreachable, and the caller's own deadline aborts one that
- * runs on.
+ * also discovers and waits the same way for `pages.state` when discovery
+ * advertises one; without `awaitState`, `pages.state` is not looked up.
+ * Nothing but an abort bounds these waits: a lookup that keeps failing ends
+ * `failed`, which reads as unreachable, and the caller's own deadline aborts
+ * one that runs on.
  */
 export async function connectPageReader({
   pageId,
@@ -289,11 +290,12 @@ export async function connectPageReader({
     const handle = await backend.find(answer.documentId, { signal });
     signal.throwIfAborted();
     sources.discovered(answer as Parameters<HostDocReplica["discovered"]>[0]);
-    viewState.discovered(
-      answer as Parameters<HostDocReplica["discovered"]>[0],
-      "state",
-      "pages.state",
-    );
+    if (awaitState)
+      viewState.discovered(
+        answer as Parameters<HostDocReplica["discovered"]>[0],
+        "state",
+        "pages.state",
+      );
     views.connected();
 
     const caughtUp = async () => {

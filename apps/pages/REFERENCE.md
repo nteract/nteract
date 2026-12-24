@@ -4598,8 +4598,9 @@ runs only when `PAGES_RENDER_LINKS` is `true`
 - **Reads.** `GET /render/<page_id>/connect` answers exactly `page_id`,
   `documentId`, `documents`, `recordStorage`, `serverSenderId`,
   `canWrite: false` and `access: { canRead: true, canWrite: false,
-  canComment: false }`. `documents` names the content, sources and view
-  documents, never the comments document. Nothing names the minter: no
+  canComment: false }`. `documents` names the content, sources, view and
+  (when present) shared view state (`pages.state`) documents, never the
+  comments document. Nothing names the minter: no
   identity, role or grant. `GET` and `HEAD /render/<page_id>/assets/<asset_id>`
   answer a private image as the asset route does, ranges included. Each
   request is admitted by the cookie alone. A bearer token or a viewer cookie
@@ -4617,10 +4618,11 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   must declare the Page document's format; it need not declare the
   comments format. The socket runs unqueued, as `/api/sync` does, after the
   host screens its session.
-  - It reads the Page document, the sources document and the view
-    documents. It is never served the comments document, whatever formats
-    it declares and whatever document id it asks for: the host answers such
-    a frame with no data.
+  - It reads the Page document, the sources document, the view documents
+    and `pages.state` (persisted shared and channel view-state values across
+    the Page, read-only). It is never served the comments document, whatever
+    formats it declares and whatever document id it asks for: the host
+    answers such a frame with no data.
   - It takes no part in presence. It is not in `peerProfiles` or an
     `identity-profiles` message, receives no ephemeral frame (host messages,
     activity, actor profiles or another reader's presence), and its own
@@ -4707,10 +4709,10 @@ editor's chunk and adds no hashed file. Its lifecycle is
   reader's socket half (`connectPageReader` in
   [`viewer/page-reader.ts`](viewer/page-reader.ts)) over
   `/render/<page_id>/sync`, with no `PageSession`. It draws once the Page is
-  read and its sources document is open, settled as none, or unreachable,
-  so a chart or table that reads a source draws from it. Only the load
-  deadline bounds that wait. A reader that can't open fails as
-  `reader_<reason>`.
+  read and its sources document and (when advertised) `pages.state` document
+  are open, settled as none, or unreachable, so charts, views and tables draw
+  with their data and persisted state. Only the load deadline bounds that
+  wait. A reader that can't open fails as `reader_<reason>`.
 - **Load deadline.** The exchange, the connect read, the socket and the
   draw share 20 seconds. Past that the page fails with `render_timeout` and
   aborts its requests and its reader.

@@ -77,10 +77,12 @@ export const pageNodes = () => [
  * The defaults draw a card. A render page passes `card: false`, so each view
  * mounts live in its sandboxed frame, as on an open Page; `eager`, so views
  * and images load at once; `assets` (render-assets.ts), the addresses its
- * images and pinned datasets load from; and `theme`, the fixed theme its
- * images' dark variants and executable views follow; and `sourcesAnswer$`,
+ * images and pinned datasets load from; `theme`, the fixed theme its
+ * images' dark variants and executable views follow; `sourcesAnswer$`,
  * what its reader knows about the sources document, so a view whose sources
- * document can't be read says so instead of drawing without its data.
+ * document can't be read says so instead of drawing without its data; and
+ * `stateDoc$`, the read-only `pages.state` stream so views with persistence
+ * hydrate their live shared and channel values.
  */
 export function readOnlyPageConfig({
   pageId,

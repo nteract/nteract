@@ -220,7 +220,6 @@ export function viewLifecycle({
           const held = views.hold(viewId);
 
           let chart: { destroy(): void };
-          const resolvedStateDoc$ = stateDoc$ ?? session?.viewState?.doc$ ?? null;
           try {
             chart = chunk.mount(canvas, {
               view$: held.view$,
@@ -230,11 +229,18 @@ export function viewLifecycle({
               ...(theme && { theme }),
               sources,
               ...(sourcesAnswer$ && { sourcesAnswer$ }),
-              ...(resolvedStateDoc$ && { stateDoc$: resolvedStateDoc$ }),
-              ...(session?.viewState && {
-                demandState: () => session.viewState!.demand(),
-              }),
-              ...(session?.saveViewState &&
+              // An explicit `stateDoc$` (used on read-only render pages) stays
+              // strictly read-only and never pairs with a session's demand/save.
+              ...(stateDoc$
+                ? { stateDoc$ }
+                : session?.viewState
+                  ? {
+                      stateDoc$: session.viewState.doc$,
+                      demandState: () => session.viewState!.demand(),
+                    }
+                  : {}),
+              ...(!stateDoc$ &&
+                session?.saveViewState &&
                 session.canWrite && {
                   saveViewState: (
                     req: import("../shared/view-state.ts").StatePatchRequest,
@@ -450,7 +456,9 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
  * `sources` its source store; without them every embed says its chart isn't
  * on this Page. `sourcesAnswer$` says what the Page knows about its sources
  * document (page-source-store.ts `sourcesAnswer$`), so a chart waits for a
- * source the store hasn't read yet rather than drawing without it. `eager` draws each chart at once rather than near the
+ * source the store hasn't read yet rather than drawing without it. `stateDoc$`
+ * supplies a read-only `pages.state` stream when no `session` is present,
+ * hydrating persisted view state without enabling writes. `eager` draws each chart at once rather than near the
  * viewport. `card` draws each view for a card picture, where an executable
  * view draws its title, unless `snapshotRasterizer` supplies the frame
  * rasterizer's text for a snapshot of its frame (view-output.ts). `heights`
