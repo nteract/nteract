@@ -16,6 +16,8 @@ import {
   catalogIndexDatabase,
   catalogIndexEpoch,
   catalogIndexTimeouts,
+  forgetIndexBookmark,
+  indexReader,
   markPagesForIndex,
   markSpaceIndexDirty,
   openCursor,
@@ -997,7 +999,7 @@ export async function listSpaces(
       ),
     );
   for (const spaceId of await timing.measure("invites", () =>
-    invitedProjects(host.env, identity),
+    invitedProjects(host.env, identity, timing),
   )) {
     // A read here may claim the invitation on the Project's side, so it
     // runs on every listing and is never answered from memory.
@@ -1032,9 +1034,15 @@ export async function listSpaces(
       await timing.measure("reconcile", () =>
         reconcileSpaceIndex({ db, storage, principal: identity.principal, epoch }),
       );
-      if (!hasHints) return spaceIndexSource(db, { principal: identity.principal });
+      if (!hasHints)
+        return spaceIndexSource(
+          await indexReader(db, storage, epoch),
+          { principal: identity.principal },
+          timing,
+        );
     } catch (error) {
       logFailure(error, "catalog-index");
+      await forgetIndexBookmark(storage);
     }
     return undefined;
   };
@@ -1167,6 +1175,7 @@ export async function listSpaces(
     } catch (error) {
       if (!(error instanceof CatalogIndexUnavailable)) throw error;
       logFailure(error, "catalog-index");
+      await forgetIndexBookmark(storage);
     }
   }
   found ??= await timing.measure("candidates", async () => scan(await spaceCatalogSource(storage)));

@@ -1163,7 +1163,7 @@ export class Catalog {
     if (!marks.length) return;
     const work = (async () => {
       try {
-        if (!(await indexOwnedEntries(this.env, this.ctx, principal, items))) return;
+        if (!(await indexOwnedEntries(this.env, this.ctx, this.storage, principal, items))) return;
       } catch (error) {
         logFailure(error, "catalog-index-write");
         return;

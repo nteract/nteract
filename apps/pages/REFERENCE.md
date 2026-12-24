@@ -1230,6 +1230,25 @@ updating member Catalog entries), cursors pin their source:
   page 1 and fails later pages. Each walk restarts at most once per cooldown;
   reconcile passes and Page marks pause until cooldown ends.
 
+With D1 read replication on, a listing's D1 reads can come from a replica that
+lags the primary ([Read replicas](DEPLOYMENT.md#read-replicas)). So the Catalog
+saves the D1 bookmark of the session that settled a mark
+(`host/index/bookmark`, `keepIndexBookmark`) before it clears that mark, and
+every index read starts from the saved bookmark (`indexReader`). A replica that
+hasn't reached it doesn't answer. A Page you just created is therefore in the
+next listing at any lag. Marks and reconcile passes run on the primary, and so
+does a listing with a `tags` filter, since tags carry no bookmark. After a failed
+D1 read the Catalog forgets the bookmark and its next read starts at the primary.
+
+Rows a Page host writes on its own carry no bookmark: a new title, a content
+time, a revoked reader. A replica can show those late. A revoked Page still never
+lists, because its host refuses it. Late rows also have an old place in the
+order, so a replica may answer a Page listing only when its first query returns
+every row (`nearestSource`). A listing that may need a second query or a cursor
+drops that answer and reads the primary from its first row to its last page.
+Project listings need no such rule: only the owner's Catalog writes their rows,
+under the same bookmark.
+
 Title and content updates to an existing entry don't mark the account: a stale
 title or time snapshot misorders a row but doesn't drop it from an unfiltered
 walk. A `query` search is different: D1 matches each principal's title
@@ -3687,7 +3706,8 @@ A matching rule replaces the default, so it can lower it. `0` pauses the
 account: it can't create or restore Pages, but it can still move them to Trash. A quota never deletes or hides existing Pages. Only server-verified email
 counts: an API key's whoami email, or the HMAC bindings a browser session or
 OAuth grant carries. Without email evidence, the account gets its principal rule or the default. Rules live in D1's `pages_quota_rules` table, which the gateway reads whole
-(at most 1,000 rows) once per isolate every five minutes. A failed or slow read
+(at most 1,000 rows) once per isolate every five minutes, from a D1 replica when
+one is nearer. A changed rule applies within five minutes plus the replica's lag. A failed or slow read
 gives every account the default for 30 seconds and logs the failure; it never
 lifts a limit.
 
