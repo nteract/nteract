@@ -241,6 +241,9 @@ export function createElectronHost(options: CreateElectronHostOptions): Notebook
       rotateInstallId: () => invoke("settings.rotateInstallId", undefined),
       onChanged: (cb) => onEvent("settings.changed", cb),
     },
+    conda: {
+      requestEnvironmentSetup: (request) => invoke("conda.requestEnvironmentSetup", request),
+    },
     commands,
     log,
   };

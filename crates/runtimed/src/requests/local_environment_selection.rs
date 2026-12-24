@@ -655,9 +655,12 @@ pub(crate) async fn apply(
             // Check before the old kernel stops: Automatic would park on an
             // untrusted project and leave the notebook without a kernel.
             let environment_mode = *room.identity.environment_mode.read().await;
-            if let Some(detected) =
-                automatic_project_file(path.as_deref(), environment_mode, runtime.as_deref())
-            {
+            if let Some(detected) = automatic_project_file(
+                path.as_deref(),
+                environment_mode,
+                runtime.as_deref(),
+                room.project_file_order(),
+            ) {
                 if crate::project_trust::evaluate_for_room(room, &detected).verdict
                     == crate::project_trust::ProjectTrustVerdict::NeedsApproval
                 {
@@ -766,11 +769,12 @@ fn automatic_project_file(
     path: Option<&std::path::Path>,
     mode: notebook_protocol::connection::CreateNotebookEnvironmentMode,
     runtime: Option<&str>,
+    order: crate::project_file::ProjectFileOrder,
 ) -> Option<crate::project_file::DetectedProjectFile> {
     if !mode.allows_project_files() || runtime == Some("deno") {
         return None;
     }
-    path.and_then(crate::project_file::detect_project_file)
+    path.and_then(|p| crate::project_file::detect_project_file_with_order(p, order))
 }
 
 fn rejected(error: String) -> NotebookResponse {
@@ -792,11 +796,16 @@ mod tests {
         )
         .unwrap();
         let path = temp.path().join("notebook.ipynb");
-        assert!(automatic_project_file(Some(&path), Mode::Auto, Some("python")).is_some());
-        assert!(automatic_project_file(Some(&path), Mode::Project, Some("python")).is_some());
-        assert!(automatic_project_file(Some(&path), Mode::Notebook, Some("python")).is_none());
-        assert!(automatic_project_file(Some(&path), Mode::Auto, Some("deno")).is_none());
-        assert!(automatic_project_file(Some(&path), Mode::Auto, None).is_some());
+        let order = crate::project_file::ProjectFileOrder::Default;
+        assert!(automatic_project_file(Some(&path), Mode::Auto, Some("python"), order).is_some());
+        assert!(
+            automatic_project_file(Some(&path), Mode::Project, Some("python"), order).is_some()
+        );
+        assert!(
+            automatic_project_file(Some(&path), Mode::Notebook, Some("python"), order).is_none()
+        );
+        assert!(automatic_project_file(Some(&path), Mode::Auto, Some("deno"), order).is_none());
+        assert!(automatic_project_file(Some(&path), Mode::Auto, None, order).is_some());
     }
 
     #[tokio::test]

@@ -237,6 +237,7 @@ pub(crate) fn reconcilable_trust_info(
     notebook_path: &Path,
     approved: Option<&DetectedProjectFile>,
     trust: &crate::notebook_sync_server::TrustState,
+    order: crate::project_file::ProjectFileOrder,
 ) -> Option<crate::trust::TrustInfo> {
     if !matches!(trust.status, crate::trust::TrustStatus::Untrusted)
         || !trust.pep723_dependencies.is_empty()
@@ -245,7 +246,7 @@ pub(crate) fn reconcilable_trust_info(
     }
     let detected = notebook_path
         .parent()
-        .and_then(crate::project_file::detect_project_file)?;
+        .and_then(|dir| crate::project_file::detect_project_file_with_order(dir, order))?;
     if let Some(approved) = approved {
         let same_file = match (
             std::fs::canonicalize(&detected.path),
@@ -1097,5 +1098,74 @@ dependencies:
             .iter()
             .any(|s| s.contains("--extra-index-url")));
         assert!(summary.environment_to_build.is_some());
+    }
+
+    #[test]
+    fn reconcilable_trust_info_honors_conda_first_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("proj");
+        write(
+            &dir,
+            "pyproject.toml",
+            "[project]\nname = \"demo\"\ndependencies = [\"scipy\"]\n",
+        );
+        let env_yml = write(
+            &dir,
+            "environment.yml",
+            "name: demo-conda\nchannels:\n  - conda-forge\ndependencies:\n  - numpy\n",
+        );
+        let nb_path = dir.join("analysis.ipynb");
+        std::fs::write(&nb_path, "{}").unwrap();
+
+        let store = store(temp.path());
+        let detected_yml = DetectedProjectFile {
+            path: env_yml,
+            kind: ProjectFileKind::EnvironmentYml,
+        };
+        store
+            .set_directory_decision(&dir, DirectoryDecision::Trusted, "test")
+            .unwrap();
+
+        let info = crate::trust::TrustInfo {
+            status: crate::trust::TrustStatus::Untrusted,
+            uv_dependencies: Vec::new(),
+            approved_uv_dependencies: Vec::new(),
+            conda_dependencies: vec!["numpy".to_string()],
+            approved_conda_dependencies: Vec::new(),
+            conda_channels: vec!["conda-forge".to_string()],
+            approved_conda_channels: Vec::new(),
+            pixi_dependencies: Vec::new(),
+            approved_pixi_dependencies: Vec::new(),
+            pixi_pypi_dependencies: Vec::new(),
+            approved_pixi_pypi_dependencies: Vec::new(),
+            pixi_channels: Vec::new(),
+            approved_pixi_channels: Vec::new(),
+        };
+        let trust = crate::notebook_sync_server::TrustState {
+            status: crate::trust::TrustStatus::Untrusted,
+            info,
+            pep723_dependencies: Vec::new(),
+        };
+
+        // Default order picks pyproject.toml, so reconciling against environment.yml misses.
+        assert!(reconcilable_trust_info(
+            &store,
+            &nb_path,
+            Some(&detected_yml),
+            &trust,
+            crate::project_file::ProjectFileOrder::Default,
+        )
+        .is_none());
+
+        // CondaFirst picks environment.yml and reconciles the conda dependencies.
+        let reconciled = reconcilable_trust_info(
+            &store,
+            &nb_path,
+            Some(&detected_yml),
+            &trust,
+            crate::project_file::ProjectFileOrder::CondaFirst,
+        )
+        .expect("CondaFirst must reconcile against environment.yml");
+        assert_eq!(reconciled.conda_dependencies, vec!["numpy".to_string()]);
     }
 }

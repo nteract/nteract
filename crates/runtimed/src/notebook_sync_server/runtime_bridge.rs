@@ -221,8 +221,11 @@ where
         notebook_protocol::protocol::KernelPorts,
     ) -> notebook_protocol::protocol::RuntimeAgentRequest,
 {
+    let effective_captured = captured
+        .filter(|c| !(room.is_conda_host_managed() && matches!(c, CapturedEnv::Conda { .. })))
+        .cloned();
     run_with_one_captured_env_repair(
-        captured.cloned(),
+        effective_captured,
         || send_runtime_agent_request_with_kernel_ports(room, &build_request),
         |captured| async move {
             rebuild_captured_environment(room, &captured)

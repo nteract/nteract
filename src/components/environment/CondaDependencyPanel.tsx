@@ -20,6 +20,7 @@ export interface CondaDependencyPanelProps {
   envSource?: string | null;
   variant?: DependencyPanelVariant;
   readOnly?: boolean;
+  hostManaged?: boolean;
   syncState: EnvironmentSyncState | null;
   onAdd: (pkg: string) => Promise<void>;
   onRemove: (pkg: string) => Promise<void>;
@@ -51,6 +52,7 @@ export function CondaDependencyPanel({
   envSource,
   variant = "header",
   readOnly = false,
+  hostManaged = false,
   syncState,
   onAdd,
   onRemove,
@@ -71,6 +73,7 @@ export function CondaDependencyPanel({
   const [newDep, setNewDep] = useState("");
   const [newChannel, setNewChannel] = useState("");
   const [showChannelInput, setShowChannelInput] = useState(false);
+  const effectiveReadOnly = readOnly || hostManaged;
   const isRail = variant === "rail";
   const isEnvironmentYmlMode = envSource === "conda:env_yml" || Boolean(environmentYmlInfo);
   const environmentYmlDependencyValues = environmentYmlDeps
@@ -161,6 +164,14 @@ export function CondaDependencyPanel({
             <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
               conda
             </span>
+            {hostManaged && (
+              <span
+                className="text-xs text-muted-foreground"
+                data-testid="conda-host-managed-notice"
+              >
+                Managed by Kilo Desktop
+              </span>
+            )}
           </div>
         </div>
 
@@ -196,13 +207,13 @@ export function CondaDependencyPanel({
                 <pre className="mt-1 whitespace-pre-wrap font-mono text-[10px] opacity-80 overflow-x-auto">
                   {envProgress.error}
                 </pre>
-                {!readOnly && (
+                {!effectiveReadOnly && (
                   <div className="mt-2 text-[11px] text-red-600/80 dark:text-red-400/80">
                     Fix channels or dependencies above, then retry.
                   </div>
                 )}
               </div>
-              {!readOnly && (
+              {!effectiveReadOnly && (
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
@@ -317,7 +328,7 @@ export function CondaDependencyPanel({
         )}
 
         {/* Environment drift notice - kernel restart needed */}
-        {!readOnly && syncState?.status === "dirty" && (
+        {!effectiveReadOnly && syncState?.status === "dirty" && (
           <div
             className={cn(
               "mb-3 rounded bg-amber-500/10 text-xs text-amber-700 dark:text-amber-400",
@@ -361,7 +372,7 @@ export function CondaDependencyPanel({
                     {isUsingDefault && (
                       <span className="text-[10px] text-muted-foreground ml-0.5">(default)</span>
                     )}
-                    {!readOnly && channels.length > 0 && (
+                    {!effectiveReadOnly && channels.length > 0 && (
                       <button
                         type="button"
                         onClick={() => handleRemoveChannel(channel)}
@@ -374,7 +385,7 @@ export function CondaDependencyPanel({
                     )}
                   </div>
                 ))}
-                {!readOnly && showChannelInput ? (
+                {!effectiveReadOnly && showChannelInput ? (
                   <div className="flex gap-1">
                     <input
                       type="text"
@@ -405,7 +416,7 @@ export function CondaDependencyPanel({
                       Add
                     </button>
                   </div>
-                ) : !readOnly ? (
+                ) : !effectiveReadOnly ? (
                   <button
                     type="button"
                     onClick={() => setShowChannelInput(true)}
@@ -420,7 +431,7 @@ export function CondaDependencyPanel({
             </div>
 
             {/* Python version */}
-            {readOnly ? (
+            {effectiveReadOnly ? (
               python ? (
                 <div className="mb-2 text-xs text-muted-foreground">
                   Python: <span className="font-mono">{python}</span>
@@ -455,9 +466,13 @@ export function CondaDependencyPanel({
               <PackageSpecList
                 values={dependencies}
                 tone="conda"
-                emptyLabel="No dependencies. Add conda packages to create an isolated environment."
+                emptyLabel={
+                  hostManaged
+                    ? "Conda environments and dependencies are managed by Kilo Desktop."
+                    : "No dependencies. Add conda packages to create an isolated environment."
+                }
                 loading={loading}
-                onRemove={readOnly ? undefined : onRemove}
+                onRemove={effectiveReadOnly ? undefined : onRemove}
                 className="mb-3"
               />
             ) : dependencies.length > 0 ? (
@@ -468,7 +483,7 @@ export function CondaDependencyPanel({
                     className="flex max-w-full items-center gap-1 rounded border bg-background px-2 py-1 text-xs"
                   >
                     <span className="min-w-0 truncate font-mono">{dep}</span>
-                    {!readOnly && (
+                    {!effectiveReadOnly && (
                       <button
                         type="button"
                         onClick={() => onRemove(dep)}
@@ -484,12 +499,14 @@ export function CondaDependencyPanel({
               </div>
             ) : (
               <div className="mb-3 text-xs text-muted-foreground">
-                No dependencies. Add conda packages to create an isolated environment.
+                {hostManaged
+                  ? "Conda environments and dependencies are managed by Kilo Desktop."
+                  : "No dependencies. Add conda packages to create an isolated environment."}
               </div>
             )}
 
             {/* Add dependency input */}
-            {!readOnly && (
+            {!effectiveReadOnly && (
               <div className="flex gap-2">
                 <input
                   type="text"

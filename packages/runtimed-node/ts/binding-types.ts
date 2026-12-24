@@ -3,7 +3,9 @@ import type { NativeRelaySession } from "./relay-session";
 import type { CellResult, NativeSessionHandle } from "./session";
 import type {
   CreateNotebookOptions,
+  EnvironmentHostRegistration,
   InitializeEnvironmentYmlOptions,
+  OpenEnvironmentHostRegistrationOptions,
   OpenNotebookOptions,
   OpenTelemetryRegistrationOptions,
   ParquetRowPage,
@@ -38,6 +40,9 @@ export interface NativeBinding extends NativeRelayBinding {
   openTelemetryRegistration(
     options: OpenTelemetryRegistrationOptions,
   ): Promise<TelemetryRegistration | null>;
+  openEnvironmentHostRegistration(
+    options: OpenEnvironmentHostRegistrationOptions,
+  ): Promise<EnvironmentHostRegistration | null>;
   initializeEnvironmentYml(options: InitializeEnvironmentYmlOptions): Promise<string>;
   getExecutionResult(executionId: string, options?: { socketPath?: string }): Promise<CellResult>;
   blobStorePath(socketPath?: string | null): string | null;

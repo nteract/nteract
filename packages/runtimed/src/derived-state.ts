@@ -233,6 +233,8 @@ export function deriveEnvManager(
     }
   }
 
+  if (state.host_managed) return "conda";
+
   return metadata.defaultPythonEnv ?? null;
 }
 

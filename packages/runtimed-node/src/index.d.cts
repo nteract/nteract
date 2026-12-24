@@ -23,6 +23,19 @@ export declare class TelemetryRegistration {
      */
     close(): Promise<void>;
 }
+export type EnvironmentHostCondaMode = "standalone" | "host_managed";
+export type EnvironmentHostProjectFileOrder = "default" | "conda_first";
+export interface OpenEnvironmentHostRegistrationOptions {
+    /** Explicit daemon endpoint. This API never starts a daemon. */
+    socketPath: string;
+    condaMode: EnvironmentHostCondaMode;
+    projectFileOrder: EnvironmentHostProjectFileOrder;
+}
+export declare class EnvironmentHostRegistration {
+    private constructor();
+    /** Close the host environment lease and await daemon disconnect acknowledgment. */
+    close(): Promise<void>;
+}
 export interface CreateNotebookOptions {
     runtime?: RuntimeKind;
     workingDir?: string;
@@ -90,6 +103,12 @@ export type CreateNotebookEnvironmentMode = CreateNotebookEnvironmentModeType;
  * Older native binaries omit this export; feature-detect it when supporting those binaries.
  */
 export declare const openTelemetryRegistration: (options: OpenTelemetryRegistrationOptions) => Promise<TelemetryRegistration | null>;
+/**
+ * Open a persistent in-memory `Handshake::EnvironmentHost` lease on `runtimed`.
+ * Dropping or closing the handle ends the lease so standalone `runtimed` falls back
+ * to `"standalone"` / `"default"`. Returns null if unsupported by the daemon.
+ */
+export declare const openEnvironmentHostRegistration: (options: OpenEnvironmentHostRegistrationOptions) => Promise<EnvironmentHostRegistration | null>;
 /**
  * Explicitly create environment.yml using the local host's filesystem authority.
  * Returns its filesystem-canonical absolute path. Rejects existing files/symlinks.

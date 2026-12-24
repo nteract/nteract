@@ -18,6 +18,32 @@ export interface ElectronHostUpdaterState {
   error: string | null;
 }
 
+export type CondaEnvironmentSetupReason =
+  | "CondaEnvYmlMissing"
+  | "HostCondaSetupRequired"
+  | "MissingIpykernel"
+  | "CondaHostManaged";
+
+export interface CondaEnvironmentSetupRequest {
+  reason: CondaEnvironmentSetupReason;
+  workingDirectory?: string;
+  ymlPath?: string;
+  /**
+   * Name to build the environment under. The daemon looks this name up on the
+   * next launch, so an `environment.yml` without `name:` or `prefix:` needs it.
+   */
+  envName?: string;
+  prefix?: string;
+  channels?: string[];
+  dependencies?: string[];
+  /** Python version constraint declared by the notebook or environment.yml. */
+  python?: string;
+}
+
+export interface CondaEnvironmentSetupResult {
+  accepted: boolean;
+}
+
 export interface ElectronHostMethodMap {
   "daemon.isConnected": { params: undefined; result: boolean };
   "daemon.reconnect": { params: { force?: boolean }; result: void };
@@ -47,6 +73,10 @@ export interface ElectronHostMethodMap {
   "settings.getSynced": { params: undefined; result: Record<string, unknown> };
   "settings.setSynced": { params: { key: string; value: unknown }; result: void };
   "settings.rotateInstallId": { params: undefined; result: string };
+  "conda.requestEnvironmentSetup": {
+    params: CondaEnvironmentSetupRequest;
+    result: CondaEnvironmentSetupResult;
+  };
 }
 
 export type ElectronHostMethod = keyof ElectronHostMethodMap;
@@ -80,6 +110,7 @@ export const ELECTRON_HOST_METHODS: readonly ElectronHostMethod[] = Object.freez
   "settings.getSynced",
   "settings.setSynced",
   "settings.rotateInstallId",
+  "conda.requestEnvironmentSetup",
 ]);
 
 export type ElectronHostMethodParams<M extends ElectronHostMethod> =

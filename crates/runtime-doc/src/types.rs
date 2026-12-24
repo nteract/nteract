@@ -282,6 +282,42 @@ pub enum KernelErrorReason {
     /// channel unreachable, dependency solve error). `error_details`
     /// carries the rattler/conda error message.
     CondaEnvBuildFailed,
+    /// Conda is managed by the hosting desktop application (e.g. Kilo Desktop)
+    /// and no project file or non-conda inline metadata exists; the host
+    /// should configure/create the default conda environment.
+    HostCondaSetupRequired,
+    /// Inline conda dependency operations were requested while conda is
+    /// managed by the hosting desktop application.
+    CondaHostManaged,
+}
+
+/// Structured handover metadata accompanying [`KernelErrorReason`] values
+/// when conda setup or package operations are handed over to a host
+/// desktop application.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KernelErrorPayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_directory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yml_path: Option<String>,
+    /// Name the daemon looks the environment up by on the next launch. Derived
+    /// from the file's location when `environment.yml` declares neither
+    /// `name:` nor `prefix:`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<Vec<String>>,
+    /// Python version constraint declared by the notebook or environment.yml
+    /// (for example `"3.11"`). Hosts need it to reproduce inline conda deps,
+    /// which have no file on disk to read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub python: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_source: Option<String>,
 }
 
 impl KernelErrorReason {
@@ -293,6 +329,8 @@ impl KernelErrorReason {
             Self::IpykernelSitePackagesMismatch => "ipykernel_site_packages_mismatch",
             Self::CondaEnvYmlMissing => "conda_env_yml_missing",
             Self::CondaEnvBuildFailed => "conda_env_build_failed",
+            Self::HostCondaSetupRequired => "host_conda_setup_required",
+            Self::CondaHostManaged => "conda_host_managed",
         }
     }
 
@@ -304,6 +342,8 @@ impl KernelErrorReason {
             "ipykernel_site_packages_mismatch" => Some(Self::IpykernelSitePackagesMismatch),
             "conda_env_yml_missing" => Some(Self::CondaEnvYmlMissing),
             "conda_env_build_failed" => Some(Self::CondaEnvBuildFailed),
+            "host_conda_setup_required" => Some(Self::HostCondaSetupRequired),
+            "conda_host_managed" => Some(Self::CondaHostManaged),
             _ => None,
         }
     }

@@ -632,6 +632,23 @@ pub(crate) fn build_launched_config(
     config
 }
 
+/// Drop declared packages the prefix doesn't have from a `conda:env_yml`
+/// launch baseline, so drift detection reports them as pending.
+///
+/// Host-managed launches use the prefix as the host left it. Nothing syncs
+/// the declared dependencies into it first, so declaring a package is no
+/// evidence that the kernel can import it.
+pub(crate) fn drop_missing_packages_from_baseline(config: &mut LaunchedEnvConfig) {
+    let Some(prefix) = config.venv_path.clone() else {
+        return;
+    };
+    let baselines = [&mut config.environment_yml_deps, &mut config.conda_deps];
+    for deps in baselines.into_iter().flatten() {
+        let missing = kernel_env::conda::unsatisfied_specs(&prefix, deps);
+        deps.retain(|dep| !missing.contains(dep));
+    }
+}
+
 /// Compute the difference between launched config and current metadata.
 /// Returns Some(diff) if there are differences, None if in sync.
 pub(crate) fn compute_env_sync_diff(
@@ -934,10 +951,13 @@ pub(crate) async fn check_and_broadcast_sync_state(room: &NotebookRoom) {
         EnvSource::parse(&kernel.env_source),
         EnvSource::Prewarmed(_)
     );
+    // The host can leave declared packages out of the prefix, so a
+    // host-managed launch tracks environment.yml as well as notebook metadata.
+    let tracks_env_yml = launched.environment_yml_deps.is_some() && room.is_conda_host_managed();
     let current_metadata = match current_metadata {
         Some(metadata) => metadata,
         // Clearing the last dependency section can remove the entire snapshot.
-        None if prewarmed => NotebookMetadataSnapshot::default(),
+        None if prewarmed || tracks_env_yml => NotebookMetadataSnapshot::default(),
         None => return,
     };
 
@@ -956,7 +976,8 @@ pub(crate) async fn check_and_broadcast_sync_state(room: &NotebookRoom) {
         || launched.conda_deps.is_some()
         || launched.pixi_deps.is_some()
         || launched.pixi_toml_deps.is_some()
-        || launched.deno_config.is_some();
+        || launched.deno_config.is_some()
+        || tracks_env_yml;
 
     if is_tracking {
         // Kernel launched with inline deps - compute drift
@@ -1904,6 +1925,9 @@ pub(crate) async fn rebuild_captured_environment(
             }
         }
         CapturedEnv::Conda { deps, env_id } => {
+            if room.is_conda_host_managed() {
+                anyhow::bail!("Conda environments are managed by Kilo Desktop");
+            }
             let rebuilt = kernel_env::conda::rebuild_environment_unified(
                 deps,
                 env_id,
@@ -2205,7 +2229,15 @@ pub(crate) async fn acquire_prewarmed_env_with_capture(
     );
     let runtime = match env_source {
         "uv:prewarmed" => CapturedEnvRuntime::Uv,
-        "conda:prewarmed" => CapturedEnvRuntime::Conda,
+        "conda:prewarmed" => {
+            if room.is_conda_host_managed() {
+                return Err(crate::daemon::EnvAcquireError::BuildFailed {
+                    env_type: crate::EnvType::Conda,
+                    reason: "Conda environments are managed by Kilo Desktop".to_string(),
+                });
+            }
+            CapturedEnvRuntime::Conda
+        }
         _ => {
             // Non-uv/conda prewarmed sources (e.g. pixi:prewarmed) skip
             // the capture/claim step. Take the env, set the runtime
@@ -2676,12 +2708,27 @@ pub(crate) fn publish_environment_launch_error(
     reason: Option<KernelErrorReason>,
     details: &str,
 ) {
+    publish_environment_launch_error_with_payload(room, env_source, reason, details, None);
+}
+
+pub(crate) fn publish_environment_launch_error_with_payload(
+    room: &NotebookRoom,
+    env_source: &str,
+    reason: Option<KernelErrorReason>,
+    details: &str,
+    payload: Option<&runtime_doc::KernelErrorPayload>,
+) {
     if room.local_environment_selection.is_preparing() {
         return;
     }
     let published = room.commit_unless_launch_cancelled(|| {
         room.state.with_doc(|sd| {
-            sd.set_lifecycle_with_error_details(&RuntimeLifecycle::Error, reason, Some(details))?;
+            sd.set_lifecycle_with_error_payload(
+                &RuntimeLifecycle::Error,
+                reason,
+                Some(details),
+                payload,
+            )?;
             sd.set_kernel_info("python", "python", env_source)?;
             sd.clear_env_progress()?;
             // This is the coordinator's terminal launch-error publish on the
@@ -2717,6 +2764,19 @@ pub(crate) async fn reset_and_publish_environment_launch_error(
     reason: Option<KernelErrorReason>,
     details: &str,
 ) {
+    reset_and_publish_environment_launch_error_with_payload(
+        room, env_source, reason, details, None,
+    )
+    .await;
+}
+
+pub(crate) async fn reset_and_publish_environment_launch_error_with_payload(
+    room: &NotebookRoom,
+    env_source: &str,
+    reason: Option<KernelErrorReason>,
+    details: &str,
+    payload: Option<&runtime_doc::KernelErrorPayload>,
+) {
     reset_starting_state(room, None).await;
     if !trust_allows_auto_launch_error_publish(room).await {
         info!(
@@ -2724,7 +2784,7 @@ pub(crate) async fn reset_and_publish_environment_launch_error(
         );
         return;
     }
-    publish_environment_launch_error(room, env_source, reason, details);
+    publish_environment_launch_error_with_payload(room, env_source, reason, details, payload);
 }
 
 async fn reset_auto_launch_error_with_trust_check(
@@ -3004,6 +3064,12 @@ pub(crate) async fn try_conda_pool_for_inline_deps(
                 "[notebook-sync] Inline Conda deps are additive to pool env, delta: {:?}",
                 delta
             );
+            // A host may have taken over since the env was taken. The caller
+            // hands the launch over when it sees the same lease.
+            if room.is_conda_host_managed() {
+                guard.release_and_delete().await;
+                return Err(());
+            }
             let conda_env = kernel_env::CondaEnvironment {
                 env_path: env.venv_path.clone(),
                 python_path: env.python_path.clone(),
@@ -3447,8 +3513,23 @@ async fn auto_launch_kernel_attempt(
     // back through the prewarmed capture path so the reopen cache-hit fires.
     // This overrides inline-deps detection because captured deps are
     // structurally indistinguishable from user-authored inline deps.
-    let (captured_override, captured_env_for_config) =
-        resolve_captured_env_override(metadata_snapshot.as_ref());
+    let host_managed = room.is_conda_host_managed();
+    let (captured_override, captured_env_for_config) = {
+        let (override_src, captured_cfg) =
+            resolve_captured_env_override(metadata_snapshot.as_ref());
+        if host_managed
+            && matches!(
+                override_src,
+                Some(notebook_protocol::connection::EnvSource::Prewarmed(
+                    notebook_protocol::connection::PackageManager::Conda
+                ))
+            )
+        {
+            (None, None)
+        } else {
+            (override_src, captured_cfg)
+        }
+    };
     if let Some(ref src) = captured_override {
         info!(
             "[notebook-sync] Auto-launch: captured env on disk -> {}",
@@ -3513,8 +3594,11 @@ async fn auto_launch_kernel_attempt(
     let detection_path = notebook_path_opt
         .as_ref()
         .or(working_dir_for_detection.as_ref());
+    let project_file_order = room.project_file_order();
     let detected_project_file = if environment_mode.allows_project_files() {
-        detection_path.and_then(|path| crate::project_file::detect_project_file(path))
+        detection_path.and_then(|path| {
+            crate::project_file::detect_project_file_with_order(path, project_file_order)
+        })
     } else {
         None
     };
@@ -3625,7 +3709,13 @@ async fn auto_launch_kernel_attempt(
                     PackageManager::Unknown(_) => None,
                     canonical => Some(canonical),
                 })
-                .unwrap_or_else(|| default_prewarmed_manager(default_python_env.clone()));
+                .unwrap_or_else(|| {
+                    if host_managed {
+                        PackageManager::Conda
+                    } else {
+                        default_prewarmed_manager(default_python_env.clone())
+                    }
+                });
             let fallback = EnvSource::Prewarmed(manager);
             let env_source = select_auto_python_env_source(
                 environment_mode,
@@ -3653,8 +3743,11 @@ async fn auto_launch_kernel_attempt(
                 // Default to Python. Auto keeps the legacy project-first
                 // policy. `notebook` is the explicit opt-out and
                 // suppresses project_source above.
-                let fallback =
-                    EnvSource::Prewarmed(default_prewarmed_manager(default_python_env.clone()));
+                let fallback = EnvSource::Prewarmed(if host_managed {
+                    PackageManager::Conda
+                } else {
+                    default_prewarmed_manager(default_python_env.clone())
+                });
                 let env_source = select_auto_python_env_source(
                     environment_mode,
                     inline_source.clone(),
@@ -3674,8 +3767,11 @@ async fn auto_launch_kernel_attempt(
                 "[notebook-sync] Unknown kernel type '{}', defaulting to Python",
                 other
             );
-            let prewarmed =
-                EnvSource::Prewarmed(default_prewarmed_manager(default_python_env.clone()));
+            let prewarmed = EnvSource::Prewarmed(if host_managed {
+                PackageManager::Conda
+            } else {
+                default_prewarmed_manager(default_python_env.clone())
+            });
             ("python", prewarmed)
         }
     };
@@ -3788,7 +3884,7 @@ async fn auto_launch_kernel_attempt(
             matches!(env_source, EnvSource::Prewarmed(PackageManager::Conda))
         }
     });
-    let launched_config = build_launched_config(
+    let mut launched_config = build_launched_config(
         kernel_type,
         env_source.as_str(),
         inline_deps.as_deref(),
@@ -3800,6 +3896,9 @@ async fn auto_launch_kernel_attempt(
         feature_flags,
         captured_for_config,
     );
+    if matches!(env_source, EnvSource::EnvYml) && room.is_conda_host_managed() {
+        drop_missing_packages_from_baseline(&mut launched_config);
+    }
 
     if attempt.is_cancelled() {
         debug!("[notebook-sync] Auto-launch cancelled before runtime agent spawn");
@@ -4523,6 +4622,12 @@ pub(crate) async fn handle_sync_environment(room: &NotebookRoom) -> NotebookResp
         .read(|sd| sd.read_state().kernel.env_source.clone())
         .unwrap_or_default();
     if env_source == "pixi:toml" || env_source == "uv:pyproject" || env_source == "conda:env_yml" {
+        if env_source == "conda:env_yml" && room.is_conda_host_managed() {
+            return NotebookResponse::SyncEnvironmentFailed {
+                error: "CondaHostManaged: Conda environments and dependencies are managed by Kilo Desktop.".to_string(),
+                needs_restart: false,
+            };
+        }
         match promote_inline_deps_to_project(room, &env_source, &launched).await {
             Ok(promoted) if promoted.is_empty() => {
                 return NotebookResponse::SyncEnvironmentComplete {
@@ -4634,6 +4739,15 @@ pub(crate) async fn handle_sync_environment(room: &NotebookRoom) -> NotebookResp
             }
         }
     };
+
+    if room.is_conda_host_managed()
+        && matches!(env_kind, notebook_protocol::protocol::EnvKind::Conda { .. })
+    {
+        return NotebookResponse::SyncEnvironmentFailed {
+            error: "CondaHostManaged: Conda dependencies are managed by Kilo Desktop.".to_string(),
+            needs_restart: false,
+        };
+    }
 
     if packages_to_install.is_empty() {
         return NotebookResponse::SyncEnvironmentComplete {

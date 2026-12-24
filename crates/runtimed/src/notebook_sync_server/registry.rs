@@ -64,11 +64,25 @@ impl Default for RegistryInner {
 #[derive(Default)]
 pub struct RoomRegistry {
     inner: Mutex<RegistryInner>,
+    host_environment: Arc<crate::host_environment::HostEnvironmentRegistry>,
 }
 
 impl RoomRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_host_environment(
+        host_environment: Arc<crate::host_environment::HostEnvironmentRegistry>,
+    ) -> Self {
+        Self {
+            inner: Mutex::new(RegistryInner::default()),
+            host_environment,
+        }
+    }
+
+    pub fn host_environment(&self) -> &Arc<crate::host_environment::HostEnvironmentRegistry> {
+        &self.host_environment
     }
 
     /// Look up a room by canonical path. On hit, hands the caller an

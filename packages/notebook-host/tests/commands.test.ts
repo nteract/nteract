@@ -11,6 +11,7 @@ describe("isNotebookCommand", () => {
     "notebook.runAll",
     "notebook.restartAndRunAll",
     "notebook.rail.close",
+    "kernel.start",
     "updater.check",
   ])("accepts existing undefined-payload command %s", (id) => {
     expect(isNotebookCommand({ id, payload: undefined })).toBe(true);

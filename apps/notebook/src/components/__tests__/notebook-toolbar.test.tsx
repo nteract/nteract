@@ -845,4 +845,93 @@ describe("connection/identity slot wiring", () => {
     expect(appSource).not.toMatch(/\[activeRailPanel, setActiveRailPanel\] = useState/);
     expect(appSource).not.toMatch(/\[railCollapsed, setRailCollapsed\] = useState/);
   });
+
+  it("suppresses duplicate conda handover notices when embedded in Kilo Desktop", () => {
+    render(
+      <NotebookToolbar
+        {...baseProps}
+        {...propsForStatus(KERNEL_STATUS.ERROR)}
+        lifecycle={{ lifecycle: "Error" }}
+        runtime="python"
+        errorReason={KERNEL_ERROR_REASON.CONDA_ENV_YML_MISSING}
+        kernelErrorMessage="Conda environment missing. Run: conda env create -f /tmp/environment.yml"
+        hostManaged
+        embeddedInKiloDesktop
+      />,
+    );
+
+    expect(screen.queryByTestId("conda-env-yml-missing-banner")).not.toBeInTheDocument();
+  });
+
+  it("restores CondaEnvYmlMissing and MissingIpykernel notices when condaHandoverDeclined is true", () => {
+    const { rerender } = render(
+      <NotebookToolbar
+        {...baseProps}
+        {...propsForStatus(KERNEL_STATUS.ERROR)}
+        lifecycle={{ lifecycle: "Error" }}
+        runtime="python"
+        errorReason={KERNEL_ERROR_REASON.CONDA_ENV_YML_MISSING}
+        kernelErrorMessage="Conda environment missing. Run: conda env create -f /tmp/environment.yml"
+        hostManaged
+        embeddedInKiloDesktop
+        condaHandoverDeclined
+      />,
+    );
+
+    expect(screen.getByTestId("conda-env-yml-missing-banner")).toBeInTheDocument();
+
+    rerender(
+      <NotebookToolbar
+        {...baseProps}
+        {...propsForStatus(KERNEL_STATUS.ERROR)}
+        lifecycle={{ lifecycle: "Error" }}
+        runtime="python"
+        envSource="conda:env_yml"
+        errorReason={KERNEL_ERROR_REASON.MISSING_IPYKERNEL}
+        kernelErrorMessage="ipykernel is not installed"
+        hostManaged
+        embeddedInKiloDesktop
+        condaHandoverDeclined
+      />,
+    );
+
+    expect(screen.getByTestId("ipykernel-error-notice")).toBeInTheDocument();
+  });
+
+  it("shows factual alternative_files notice outside embedded KD host", () => {
+    render(
+      <NotebookToolbar
+        {...baseProps}
+        projectAlternativeFiles={["pyproject.toml", "uv.lock"]}
+        projectContext={{
+          state: "Detected",
+          project_file: {
+            kind: "EnvironmentYml",
+            absolute_path: "/tmp/project/environment.yml",
+            relative_to_notebook: "environment.yml",
+          },
+          parsed: {
+            dependencies: ["python=3.11"],
+            dev_dependencies: [],
+            requires_python: null,
+            prerelease: null,
+            extras: {
+              kind: "EnvironmentYml",
+              channels: ["conda-forge"],
+              pip: [],
+              name: "demo",
+              prefix: null,
+            },
+          },
+          observed_at: "2026-12-14T00:00:00Z",
+        }}
+      />,
+    );
+
+    const notice = screen.getByTestId("conda-alternative-files-notice");
+    expect(notice).toHaveTextContent(
+      "Using Conda (environment.yml). Also found: pyproject.toml, uv.lock",
+    );
+    expect(notice.textContent).not.toMatch(/taking precedence/i);
+  });
 });

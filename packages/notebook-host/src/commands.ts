@@ -38,6 +38,9 @@ export interface CommandPayloads {
   "notebook.rail.open": { panelId: "outline" | "packages" };
   "notebook.rail.close": undefined;
 
+  // Kernel lifecycle commands sent by embedded hosts (e.g. Kilo Desktop).
+  "kernel.start": void;
+
   // Updater — triggers the app's auto-updater check flow.
   "updater.check": void;
 
@@ -82,6 +85,7 @@ export function isNotebookCommand(value: unknown): value is {
     case "notebook.runAll":
     case "notebook.restartAndRunAll":
     case "notebook.rail.close":
+    case "kernel.start":
     case "updater.check":
       return payload === undefined;
     default:

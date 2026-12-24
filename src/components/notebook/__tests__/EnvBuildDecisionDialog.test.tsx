@@ -103,4 +103,23 @@ describe("EnvBuildDecisionDialog", () => {
 
     expect(screen.getByTestId("env-build-copy-button")).toBeDisabled();
   });
+
+  it("hides CLI copy and rattler create controls when hostManaged is true", () => {
+    render(
+      <EnvBuildDecisionDialog
+        open
+        onOpenChange={() => {}}
+        errorDetails={DETAILS}
+        onCreate={() => {}}
+        hostManaged
+      />,
+    );
+
+    expect(screen.getByTestId("env-build-host-managed")).toHaveTextContent(
+      "Managed by Kilo Desktop",
+    );
+    expect(screen.queryByTestId("env-build-copy-button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("env-build-create-button")).not.toBeInTheDocument();
+    expect(screen.queryByText(/conda env create/)).not.toBeInTheDocument();
+  });
 });

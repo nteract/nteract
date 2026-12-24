@@ -7363,3 +7363,611 @@ async fn test_released_claim_reacquired_on_reconnect_and_held_under_peers() {
     drop(rejoined);
     stop_claiming_daemon(&socket_a, handle_a).await;
 }
+
+// ============================================================================
+// EnvironmentHost lease & HostManaged conda handover
+// ============================================================================
+
+#[tokio::test]
+async fn test_environment_host_lease_and_conda_first_precedence() {
+    use notebook_protocol::connection::{
+        EnvironmentHostCondaMode, EnvironmentHostProjectFileOrder,
+    };
+    use runtime_doc::{ProjectContext, ProjectFileKind};
+    use runtimed_client::environment_host::{EnvironmentHostOptions, EnvironmentHostRegistration};
+
+    let temp_dir = TempDir::new().unwrap();
+    let config = test_config(&temp_dir);
+    let socket_path = config.socket_path.clone();
+
+    let daemon = Daemon::new_for_test(config).unwrap();
+    let daemon_handle = tokio::spawn(async move {
+        daemon.run().await.ok();
+    });
+
+    let pool_client = PoolClient::new(socket_path.clone());
+    assert!(wait_for_daemon(&pool_client).await);
+
+    let project_dir = temp_dir.path().join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::write(
+        project_dir.join("pyproject.toml"),
+        "[project]\nname = \"demo\"\ndependencies = [\"numpy\"]\n",
+    )
+    .unwrap();
+    std::fs::write(project_dir.join("uv.lock"), "version = 1\n").unwrap();
+    std::fs::write(
+        project_dir.join("environment.yml"),
+        "name: demo-conda\nchannels:\n  - conda-forge\ndependencies:\n  - python=3.11\n",
+    )
+    .unwrap();
+    let nb_path = project_dir.join("analysis.ipynb");
+    write_test_ipynb(&nb_path, &[("c1", "code", "1 + 1", vec![])]);
+
+    let opened = connect::connect_open(socket_path.clone(), nb_path.clone(), "tester")
+        .await
+        .expect("open should succeed");
+    let handle = opened.handle;
+    assert!(wait_for_session_ready(&handle, SESSION_READY_TIMEOUT).await);
+
+    // Without a lease, Default order picks pyproject.toml and host_managed is false.
+    let initial = wait_for_runtime_state(&handle, |s| {
+        matches!(
+            s.project_context,
+            ProjectContext::Detected {
+                ref project_file,
+                ..
+            } if project_file.kind == ProjectFileKind::PyprojectToml
+        )
+    })
+    .await;
+    assert!(!initial.host_managed);
+    match &initial.project_context {
+        ProjectContext::Detected { project_file, .. } => {
+            assert_eq!(project_file.kind, ProjectFileKind::PyprojectToml);
+        }
+        other => panic!("expected Detected, got {other:?}"),
+    }
+    assert!(initial.project_alternative_files.is_empty());
+
+    // Open HostManaged + CondaFirst lease: host_managed flips true and environment.yml wins.
+    let lease = EnvironmentHostRegistration::open(
+        &socket_path,
+        EnvironmentHostOptions {
+            conda_mode: EnvironmentHostCondaMode::HostManaged,
+            project_file_order: EnvironmentHostProjectFileOrder::CondaFirst,
+        },
+    )
+    .await
+    .unwrap()
+    .expect("daemon must accept EnvironmentHost lease");
+
+    let managed = wait_for_runtime_state(&handle, |s| {
+        s.host_managed
+            && matches!(
+                s.project_context,
+                ProjectContext::Detected {
+                    ref project_file,
+                    ..
+                } if project_file.kind == ProjectFileKind::EnvironmentYml
+            )
+    })
+    .await;
+    assert!(managed.host_managed);
+    match &managed.project_context {
+        ProjectContext::Detected { project_file, .. } => {
+            assert_eq!(project_file.kind, ProjectFileKind::EnvironmentYml);
+        }
+        other => panic!("expected Detected EnvironmentYml, got {other:?}"),
+    }
+    assert_eq!(
+        managed.project_alternative_files,
+        vec!["pyproject.toml".to_string(), "uv.lock".to_string()]
+    );
+
+    // Closing the lease restores Standalone / Default.
+    lease.close().await.unwrap();
+    let restored = wait_for_runtime_state(&handle, |s| {
+        !s.host_managed
+            && matches!(
+                s.project_context,
+                ProjectContext::Detected {
+                    ref project_file,
+                    ..
+                } if project_file.kind == ProjectFileKind::PyprojectToml
+            )
+    })
+    .await;
+    assert!(!restored.host_managed);
+    assert!(restored.project_alternative_files.is_empty());
+
+    drop(handle);
+    pool_client.shutdown().await.ok();
+    let _ = tokio::time::timeout(Duration::from_secs(2), daemon_handle).await;
+}
+
+#[tokio::test]
+async fn test_host_managed_conda_handover_states_and_refusals() {
+    use notebook_protocol::connection::{
+        EnvironmentHostCondaMode, EnvironmentHostProjectFileOrder,
+    };
+    use runtime_doc::KernelErrorReason;
+    use runtimed_client::environment_host::{EnvironmentHostOptions, EnvironmentHostRegistration};
+
+    let temp_dir = TempDir::new().unwrap();
+    let config = test_config(&temp_dir);
+    let socket_path = config.socket_path.clone();
+
+    let daemon = Daemon::new_for_test(config).unwrap();
+    let daemon_handle = tokio::spawn(async move {
+        daemon.run().await.ok();
+    });
+
+    let pool_client = PoolClient::new(socket_path.clone());
+    assert!(wait_for_daemon(&pool_client).await);
+
+    let lease = EnvironmentHostRegistration::open(
+        &socket_path,
+        EnvironmentHostOptions {
+            conda_mode: EnvironmentHostCondaMode::HostManaged,
+            project_file_order: EnvironmentHostProjectFileOrder::CondaFirst,
+        },
+    )
+    .await
+    .unwrap()
+    .expect("daemon must accept EnvironmentHost lease");
+
+    // 1. Plain notebook with no project file and no inline metadata -> HostCondaSetupRequired.
+    let plain_dir = temp_dir.path().join("plain-workspace");
+    std::fs::create_dir_all(&plain_dir).unwrap();
+    let plain_nb = plain_dir.join("plain.ipynb");
+    write_test_ipynb(&plain_nb, &[("c1", "code", "x = 1", vec![])]);
+
+    let opened_plain = connect::connect_open(socket_path.clone(), plain_nb, "tester")
+        .await
+        .unwrap();
+    let plain_handle = opened_plain.handle;
+    assert!(wait_for_session_ready(&plain_handle, SESSION_READY_TIMEOUT).await);
+
+    let _ = plain_handle
+        .send_request(NotebookRequest::LaunchKernel {
+            kernel_type: "python".to_string(),
+            env_source: LaunchSpec::Auto,
+            notebook_path: None,
+        })
+        .await
+        .unwrap();
+
+    let plain_state = wait_for_runtime_state(&plain_handle, |s| {
+        s.kernel.lifecycle == RuntimeLifecycle::Error
+            && s.kernel.error_reason.as_deref()
+                == Some(KernelErrorReason::HostCondaSetupRequired.as_str())
+    })
+    .await;
+    assert_eq!(
+        plain_state.kernel.error_reason.as_deref(),
+        Some(KernelErrorReason::HostCondaSetupRequired.as_str())
+    );
+    let plain_payload = plain_state
+        .kernel
+        .error_payload
+        .expect("HostCondaSetupRequired must carry structured payload");
+    assert_eq!(
+        plain_payload
+            .working_directory
+            .as_deref()
+            .map(|p| std::fs::canonicalize(p).unwrap()),
+        Some(std::fs::canonicalize(&plain_dir).unwrap())
+    );
+    drop(plain_handle);
+
+    // An untitled notebook has no file, so its working directory is the target.
+    let untitled = connect::connect_create(
+        socket_path.clone(),
+        connect::CreateNotebookSpec {
+            working_dir: Some(plain_dir.clone()),
+            ..create_spec("tester")
+        },
+    )
+    .await
+    .unwrap()
+    .handle;
+    assert!(wait_for_session_ready(&untitled, SESSION_READY_TIMEOUT).await);
+    let _ = untitled
+        .send_request(NotebookRequest::LaunchKernel {
+            kernel_type: "python".to_string(),
+            env_source: LaunchSpec::Auto,
+            notebook_path: None,
+        })
+        .await
+        .unwrap();
+    let untitled_state =
+        wait_for_runtime_state(&untitled, |s| s.kernel.error_payload.is_some()).await;
+    assert_eq!(
+        untitled_state
+            .kernel
+            .error_payload
+            .and_then(|payload| payload.working_directory)
+            .map(|p| std::fs::canonicalize(p).unwrap()),
+        Some(std::fs::canonicalize(&plain_dir).unwrap())
+    );
+    drop(untitled);
+
+    // 2. Notebook with inline conda deps -> CondaHostManaged (and never invokes rattler).
+    let inline_dir = temp_dir.path().join("inline-conda");
+    std::fs::create_dir_all(&inline_dir).unwrap();
+    let inline_nb = inline_dir.join("inline.ipynb");
+    let inline_json = serde_json::json!({
+        "nbformat": 4,
+        "nbformat_minor": 5,
+        "metadata": {
+            "kernelspec": { "display_name": "Python 3", "language": "python", "name": "python3" },
+            "runt": {
+                "schema_version": "1",
+                "conda": { "dependencies": ["numpy"], "channels": ["conda-forge"], "python": "3.11" }
+            }
+        },
+        "cells": []
+    });
+    std::fs::write(
+        &inline_nb,
+        serde_json::to_string_pretty(&inline_json).unwrap(),
+    )
+    .unwrap();
+
+    let opened_inline = connect::connect_open(socket_path.clone(), inline_nb, "tester")
+        .await
+        .unwrap();
+    let inline_handle = opened_inline.handle;
+    assert!(wait_for_session_ready(&inline_handle, SESSION_READY_TIMEOUT).await);
+    let _ = inline_handle
+        .send_request(NotebookRequest::ApproveTrust {
+            observed_heads: None,
+            include_pep723: false,
+            reviewed_pep723_dependencies: None,
+        })
+        .await
+        .unwrap();
+
+    let _ = inline_handle
+        .send_request(NotebookRequest::LaunchKernel {
+            kernel_type: "python".to_string(),
+            env_source: LaunchSpec::Auto,
+            notebook_path: None,
+        })
+        .await
+        .unwrap();
+
+    let inline_state = wait_for_runtime_state(&inline_handle, |s| {
+        s.kernel.lifecycle == RuntimeLifecycle::Error
+            && s.kernel.error_reason.as_deref()
+                == Some(KernelErrorReason::CondaHostManaged.as_str())
+    })
+    .await;
+    assert_eq!(
+        inline_state.kernel.error_reason.as_deref(),
+        Some(KernelErrorReason::CondaHostManaged.as_str())
+    );
+    let inline_payload = inline_state.kernel.error_payload.unwrap();
+    assert_eq!(inline_payload.dependencies, Some(vec!["numpy".to_string()]));
+    assert_eq!(
+        inline_payload.channels,
+        Some(vec!["conda-forge".to_string()])
+    );
+    assert_eq!(inline_payload.python.as_deref(), Some("3.11"));
+    drop(inline_handle);
+
+    // 3. environment.yml with missing prefix -> CondaEnvYmlMissing with structured payload.
+    let yml_missing_dir = temp_dir.path().join("yml-missing");
+    std::fs::create_dir_all(&yml_missing_dir).unwrap();
+    let missing_prefix = yml_missing_dir.join("missing-prefix");
+    std::fs::write(
+        yml_missing_dir.join("environment.yml"),
+        format!(
+            "name: missing-env\nprefix: {}\nchannels:\n  - conda-forge\ndependencies:\n  - python=3.11\n  - pandas\n",
+            missing_prefix.display()
+        ),
+    )
+    .unwrap();
+    let yml_nb = yml_missing_dir.join("env.ipynb");
+    write_test_ipynb(&yml_nb, &[("c1", "code", "import pandas", vec![])]);
+
+    let opened_yml = connect::connect_open(socket_path.clone(), yml_nb, "tester")
+        .await
+        .unwrap();
+    let yml_handle = opened_yml.handle;
+    assert!(wait_for_session_ready(&yml_handle, SESSION_READY_TIMEOUT).await);
+    let _ = yml_handle
+        .send_request(NotebookRequest::ApproveProjectTrust {
+            directory: yml_missing_dir.display().to_string(),
+        })
+        .await
+        .unwrap();
+    let _ = yml_handle
+        .send_request(NotebookRequest::LaunchKernel {
+            kernel_type: "python".to_string(),
+            env_source: LaunchSpec::Auto,
+            notebook_path: None,
+        })
+        .await
+        .unwrap();
+
+    let yml_state = wait_for_runtime_state(&yml_handle, |s| {
+        s.kernel.lifecycle == RuntimeLifecycle::Error
+            && s.kernel.error_reason.as_deref()
+                == Some(KernelErrorReason::CondaEnvYmlMissing.as_str())
+    })
+    .await;
+    let yml_payload = yml_state
+        .kernel
+        .error_payload
+        .expect("CondaEnvYmlMissing must carry structured payload");
+    assert_eq!(yml_payload.env_name.as_deref(), Some("missing-env"));
+    assert!(yml_payload.yml_path.is_some());
+    assert!(yml_payload.prefix.is_some());
+    assert_eq!(yml_payload.channels, Some(vec!["conda-forge".to_string()]));
+    assert_eq!(
+        yml_payload.dependencies,
+        Some(vec!["python 3.11.*".to_string(), "pandas".to_string()])
+    );
+    drop(yml_handle);
+
+    // 4. environment.yml prefix exists on disk without ipykernel -> MissingIpykernel.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let ipy_dir = temp_dir.path().join("yml-no-ipykernel");
+        let fake_prefix = ipy_dir.join("conda-prefix");
+        std::fs::create_dir_all(fake_prefix.join("bin")).unwrap();
+        let fake_python = fake_prefix.join("bin").join("python");
+        std::fs::write(
+            &fake_python,
+            "#!/bin/sh\necho '{\"purelib\":\"/tmp/site-packages\",\"import_ok\":false,\"error\":\"ModuleNotFoundError: No module named ipykernel\"}'\n",
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&fake_python).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&fake_python, perms).unwrap();
+
+        std::fs::write(
+            ipy_dir.join("environment.yml"),
+            format!(
+                "name: no-ipy\nprefix: {}\nchannels:\n  - conda-forge\ndependencies:\n  - numpy\n",
+                fake_prefix.display()
+            ),
+        )
+        .unwrap();
+        let ipy_nb = ipy_dir.join("no_ipy.ipynb");
+        write_test_ipynb(&ipy_nb, &[("c1", "code", "1 + 1", vec![])]);
+
+        let opened_ipy = connect::connect_open(socket_path.clone(), ipy_nb, "tester")
+            .await
+            .unwrap();
+        let ipy_handle = opened_ipy.handle;
+        assert!(wait_for_session_ready(&ipy_handle, SESSION_READY_TIMEOUT).await);
+        let _ = ipy_handle
+            .send_request(NotebookRequest::ApproveProjectTrust {
+                directory: ipy_dir.display().to_string(),
+            })
+            .await
+            .unwrap();
+        let _ = ipy_handle
+            .send_request(NotebookRequest::LaunchKernel {
+                kernel_type: "python".to_string(),
+                env_source: LaunchSpec::Auto,
+                notebook_path: None,
+            })
+            .await
+            .unwrap();
+
+        let ipy_state = wait_for_runtime_state(&ipy_handle, |s| {
+            s.kernel.lifecycle == RuntimeLifecycle::Error
+                && s.kernel.error_reason.as_deref()
+                    == Some(KernelErrorReason::MissingIpykernel.as_str())
+        })
+        .await;
+        let ipy_payload = ipy_state
+            .kernel
+            .error_payload
+            .expect("MissingIpykernel must carry structured payload");
+        assert_eq!(ipy_payload.env_source.as_deref(), Some("conda:env_yml"));
+        assert!(ipy_payload.yml_path.is_some());
+        assert_eq!(
+            ipy_payload
+                .prefix
+                .as_deref()
+                .map(|p| std::fs::canonicalize(p).unwrap()),
+            Some(std::fs::canonicalize(&fake_prefix).unwrap())
+        );
+        drop(ipy_handle);
+    }
+
+    // 5. environment.yml env exists but its Python violates the pin -> the
+    //    host must rebuild, so hand over with CondaEnvYmlMissing instead of a
+    //    dead-end prepare failure the notebook cannot fix.
+    #[cfg(unix)]
+    {
+        let mismatch_dir = temp_dir.path().join("yml-python-mismatch");
+        let mismatch_prefix = mismatch_dir.join("conda-prefix");
+        std::fs::create_dir_all(mismatch_prefix.join("bin")).unwrap();
+        std::fs::create_dir_all(mismatch_prefix.join("conda-meta")).unwrap();
+        std::fs::write(mismatch_prefix.join("bin").join("python"), "#!/bin/sh\n").unwrap();
+        std::fs::write(
+            mismatch_prefix
+                .join("conda-meta")
+                .join("python-3.12.1-h0_0.json"),
+            "{}",
+        )
+        .unwrap();
+        std::fs::write(
+            mismatch_dir.join("environment.yml"),
+            format!(
+                "name: mismatch\nprefix: {}\nchannels:\n  - conda-forge\ndependencies:\n  - python=3.11\n",
+                mismatch_prefix.display()
+            ),
+        )
+        .unwrap();
+        let mismatch_nb = mismatch_dir.join("mismatch.ipynb");
+        write_test_ipynb(&mismatch_nb, &[("c1", "code", "1 + 1", vec![])]);
+
+        let opened_mismatch = connect::connect_open(socket_path.clone(), mismatch_nb, "tester")
+            .await
+            .unwrap();
+        let mismatch_handle = opened_mismatch.handle;
+        assert!(wait_for_session_ready(&mismatch_handle, SESSION_READY_TIMEOUT).await);
+        let _ = mismatch_handle
+            .send_request(NotebookRequest::ApproveProjectTrust {
+                directory: mismatch_dir.display().to_string(),
+            })
+            .await
+            .unwrap();
+        let _ = mismatch_handle
+            .send_request(NotebookRequest::LaunchKernel {
+                kernel_type: "python".to_string(),
+                env_source: LaunchSpec::Auto,
+                notebook_path: None,
+            })
+            .await
+            .unwrap();
+
+        let mismatch_state = wait_for_runtime_state(&mismatch_handle, |s| {
+            s.kernel.lifecycle == RuntimeLifecycle::Error
+                && s.kernel.error_reason.as_deref()
+                    == Some(KernelErrorReason::CondaEnvYmlMissing.as_str())
+        })
+        .await;
+        let mismatch_payload = mismatch_state
+            .kernel
+            .error_payload
+            .expect("python mismatch must carry structured payload");
+        assert_eq!(
+            mismatch_payload
+                .prefix
+                .as_deref()
+                .map(|p| std::fs::canonicalize(p).unwrap()),
+            Some(std::fs::canonicalize(&mismatch_prefix).unwrap())
+        );
+        assert_eq!(mismatch_payload.python.as_deref(), Some("3.11.*"));
+        drop(mismatch_handle);
+    }
+
+    lease.close().await.unwrap();
+    pool_client.shutdown().await.ok();
+    let _ = tokio::time::timeout(Duration::from_secs(2), daemon_handle).await;
+}
+
+#[tokio::test]
+async fn test_environment_host_grace_window_delays_conda_pool_warming() {
+    use notebook_protocol::connection::{
+        EnvironmentHostCondaMode, EnvironmentHostProjectFileOrder,
+    };
+    use runtimed_client::environment_host::{EnvironmentHostOptions, EnvironmentHostRegistration};
+
+    let temp_dir = TempDir::new().unwrap();
+    let mut config = test_config(&temp_dir);
+    config.conda_pool_size = 1;
+    // Long enough that a slow daemon start still leaves the window open.
+    config.environment_host_grace_secs = 60;
+    let socket_path = config.socket_path.clone();
+
+    let daemon = Daemon::new_for_test(config).unwrap();
+    let daemon_handle = tokio::spawn(async move {
+        daemon.run().await.ok();
+    });
+
+    let pool_client = PoolClient::new(socket_path.clone());
+    assert!(wait_for_daemon(&pool_client).await);
+
+    // Connect a HostManaged lease inside the grace window.
+    let lease = EnvironmentHostRegistration::open(
+        &socket_path,
+        EnvironmentHostOptions {
+            conda_mode: EnvironmentHostCondaMode::HostManaged,
+            project_file_order: EnvironmentHostProjectFileOrder::CondaFirst,
+        },
+    )
+    .await
+    .unwrap()
+    .expect("daemon must accept EnvironmentHost lease");
+
+    // Pool status must keep conda target/available at 0 even though conda_pool_size was 1.
+    let pool_state = pool_client.status().await.unwrap();
+    assert_eq!(pool_state.conda.pool_size, 0);
+    assert_eq!(pool_state.conda.available, 0);
+    assert_eq!(pool_state.conda.warming, 0);
+
+    lease.close().await.unwrap();
+    pool_client.shutdown().await.ok();
+    let _ = tokio::time::timeout(Duration::from_secs(2), daemon_handle).await;
+}
+
+#[tokio::test]
+async fn test_host_managed_auto_scoped_uv_does_not_route_to_conda() {
+    use notebook_protocol::connection::{
+        EnvironmentHostCondaMode, EnvironmentHostProjectFileOrder, PackageManager,
+    };
+    use runtime_doc::KernelErrorReason;
+    use runtimed_client::environment_host::{EnvironmentHostOptions, EnvironmentHostRegistration};
+
+    let temp_dir = TempDir::new().unwrap();
+    let config = test_config(&temp_dir);
+    let socket_path = config.socket_path.clone();
+
+    let daemon = Daemon::new_for_test(config).unwrap();
+    let daemon_handle = tokio::spawn(async move {
+        daemon.run().await.ok();
+    });
+
+    let pool_client = PoolClient::new(socket_path.clone());
+    assert!(wait_for_daemon(&pool_client).await);
+
+    let lease = EnvironmentHostRegistration::open(
+        &socket_path,
+        EnvironmentHostOptions {
+            conda_mode: EnvironmentHostCondaMode::HostManaged,
+            project_file_order: EnvironmentHostProjectFileOrder::CondaFirst,
+        },
+    )
+    .await
+    .unwrap()
+    .expect("daemon must accept EnvironmentHost lease");
+
+    let plain_dir = temp_dir.path().join("uv-scoped");
+    std::fs::create_dir_all(&plain_dir).unwrap();
+    let nb_path = plain_dir.join("uv.ipynb");
+    write_test_ipynb(&nb_path, &[("c1", "code", "1 + 1", vec![])]);
+
+    let opened = connect::connect_open(socket_path.clone(), nb_path, "tester")
+        .await
+        .unwrap();
+    let handle = opened.handle;
+    assert!(wait_for_session_ready(&handle, SESSION_READY_TIMEOUT).await);
+
+    let _ = handle
+        .send_request(NotebookRequest::LaunchKernel {
+            kernel_type: "python".to_string(),
+            env_source: LaunchSpec::AutoScoped(PackageManager::Uv),
+            notebook_path: None,
+        })
+        .await
+        .unwrap();
+
+    let state = wait_for_runtime_state(&handle, |s| {
+        matches!(
+            s.kernel.lifecycle,
+            RuntimeLifecycle::Running(_) | RuntimeLifecycle::Error
+        )
+    })
+    .await;
+    assert_ne!(
+        state.kernel.error_reason.as_deref(),
+        Some(KernelErrorReason::HostCondaSetupRequired.as_str())
+    );
+    assert_ne!(state.kernel.env_source, "conda:prewarmed");
+
+    drop(handle);
+    lease.close().await.unwrap();
+    pool_client.shutdown().await.ok();
+    let _ = tokio::time::timeout(Duration::from_secs(2), daemon_handle).await;
+}

@@ -95,6 +95,11 @@ enum Commands {
         /// Override canonical settings JSON path.
         #[arg(long, hide = true)]
         settings_json: Option<PathBuf>,
+
+        /// Grace window (in seconds) to wait for an EnvironmentHost lease before
+        /// starting conda pool warming (falls back to RUNTIMED_ENVIRONMENT_HOST_GRACE_SECS, default 0).
+        #[arg(long)]
+        environment_host_grace_secs: Option<u64>,
     },
 
     /// Install daemon as a system service
@@ -574,6 +579,7 @@ async fn daemon_main() -> anyhow::Result<()> {
                 conda_pool_size,
                 pixi_pool_size,
                 settings_json,
+                environment_host_grace_secs,
             ) = match cli.command {
                 Some(Commands::Run {
                     socket,
@@ -583,6 +589,7 @@ async fn daemon_main() -> anyhow::Result<()> {
                     conda_pool_size,
                     pixi_pool_size,
                     settings_json,
+                    environment_host_grace_secs,
                 }) => (
                     socket,
                     cache_dir,
@@ -591,6 +598,12 @@ async fn daemon_main() -> anyhow::Result<()> {
                     conda_pool_size,
                     pixi_pool_size,
                     settings_json,
+                    environment_host_grace_secs.unwrap_or_else(|| {
+                        std::env::var("RUNTIMED_ENVIRONMENT_HOST_GRACE_SECS")
+                            .ok()
+                            .and_then(|v| v.parse::<u64>().ok())
+                            .unwrap_or(0)
+                    }),
                 ),
                 _ => (
                     None,
@@ -600,6 +613,10 @@ async fn daemon_main() -> anyhow::Result<()> {
                     runtimed_client::settings_doc::DEFAULT_CONDA_POOL_SIZE as usize,
                     runtimed_client::settings_doc::DEFAULT_PIXI_POOL_SIZE as usize,
                     None,
+                    std::env::var("RUNTIMED_ENVIRONMENT_HOST_GRACE_SECS")
+                        .ok()
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or(0),
                 ),
             };
 
@@ -612,6 +629,7 @@ async fn daemon_main() -> anyhow::Result<()> {
                 conda_pool_size,
                 pixi_pool_size,
                 settings_json_path: settings_json,
+                environment_host_grace_secs,
                 ..Default::default()
             };
 

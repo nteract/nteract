@@ -73,13 +73,14 @@ pub async fn get_or_create_room_result(
 
     info!("[notebook-sync] Creating room for {}", uuid);
     let mut path_for_room = options.path.clone();
-    let room = Arc::new(NotebookRoom::new_fresh_with_trusted_packages(
+    let room = Arc::new(NotebookRoom::new_fresh_with_host_environment(
         uuid,
         path_for_room.clone(),
         options.docs_dir,
         options.blob_store,
         options.ephemeral,
         options.trusted_packages,
+        Arc::clone(rooms.host_environment()),
     )?);
     if path_for_room.is_none() {
         path_for_room = room.file_binding.path().await;
@@ -168,6 +169,9 @@ pub async fn get_or_create_room_result(
     // Side-effects only happen when we actually inserted a fresh room.
     // If we lost the race, the racing caller already ran them.
     if inserted_new {
+        // A lease change between construction and insertion missed this room,
+        // because the daemon only updates rooms in the registry.
+        room.publish_host_managed();
         // Transfer the pre-publication ownership claim into the source task
         // synchronously, before the first post-publication await below. If
         // room creation were cancelled before this transfer, dropping the

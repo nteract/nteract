@@ -146,13 +146,16 @@ async fn publish_context(
     anchor: &Path,
     generation: &Arc<()>,
     ctx: &ProjectContext,
+    alternative_files: &[String],
 ) -> bool {
     room.file_binding
         .with_project_file_anchor(anchor, || {
             room.file_binding
                 .project_file_watcher
                 .if_current(generation, || {
-                    if let Err(error) = room.state.with_doc(|sd| sd.set_project_context(ctx)) {
+                    if let Err(error) = room.state.with_doc(|sd| {
+                        sd.set_project_context_with_alternatives(ctx, alternative_files)
+                    }) {
                         warn!("[project-watch] Failed to write project_context: {error}");
                     }
                 })
@@ -263,11 +266,14 @@ async fn run_project_file_watcher(
         Ok(watcher) => watcher,
         Err(error) => {
             error!("[project-watch] Failed to create watcher: {error}");
-            publish_context(room, anchor, generation, &build_context(anchor)).await;
+            let order = room.project_file_order();
+            let (ctx, alternative_files) = build_context_with_order(anchor, order);
+            publish_context(room, anchor, generation, &ctx, &alternative_files).await;
             return;
         }
     };
 
+    let mut host_env_rx = room.host_environment.subscribe();
     let mut watched: Vec<PathBuf> = Vec::new();
     let mut ready = Some(ready_tx);
     loop {
@@ -298,14 +304,14 @@ async fn run_project_file_watcher(
             std::mem::take(&mut *invalidated)
         };
         update_watch_dirs(&mut watcher, &mut watched, &desired, removed);
-        let ctx = build_context(anchor);
+        let (ctx, alternative_files) = build_context_with_order(anchor, room.project_file_order());
         // The manifest boundary can itself change during subscription setup.
         // Expand/shrink coverage and rescan before advertising readiness.
         if daemon_project_file::project_watch_dirs(anchor) != desired {
             tokio::task::yield_now().await;
             continue;
         }
-        if !publish_context(room, anchor, generation, &ctx).await {
+        if !publish_context(room, anchor, generation, &ctx, &alternative_files).await {
             return;
         }
         if let Some(ready_tx) = ready.take() {
@@ -319,6 +325,12 @@ async fn run_project_file_watcher(
             biased;
             _ = &mut shutdown_rx => return,
             event = changed_rx.recv() => if event.is_none() { return; },
+            changed = host_env_rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                continue;
+            }
             // No subscription can report recreation when every desired path
             // is absent. Retry coverage without restarting healthy watches.
             _ = tokio::time::sleep(std::time::Duration::from_millis(500)),
@@ -356,50 +368,87 @@ fn relevant_project_event(event: &notify::Event) -> bool {
     ) {
         return true;
     }
+    // Only the presence of an alternative matters, not its content.
+    let presence_changed = matches!(
+        event.kind,
+        notify::EventKind::Create(_) | notify::EventKind::Remove(_)
+    );
     event.paths.iter().any(|path| {
-        path.file_name()
-            .is_some_and(daemon_project_file::is_project_file_name)
+        path.file_name().is_some_and(|name| {
+            daemon_project_file::is_project_file_name(name)
+                || (presence_changed && daemon_project_file::is_alternative_file_name(name))
+        })
     })
 }
 
 /// Detect + parse, translating the daemon's internal `DetectedProjectFile`
 /// into the `ProjectContext` shape consumers read.
+#[cfg_attr(not(test), allow(dead_code))]
 fn build_context(notebook_path: &Path) -> ProjectContext {
+    build_context_with_order(
+        notebook_path,
+        daemon_project_file::ProjectFileOrder::Default,
+    )
+    .0
+}
+
+fn build_context_with_order(
+    notebook_path: &Path,
+    order: daemon_project_file::ProjectFileOrder,
+) -> (ProjectContext, Vec<String>) {
     let observed_at = current_iso_timestamp();
 
-    let Some(detected) = daemon_project_file::detect_project_file(notebook_path) else {
-        return ProjectContext::NotFound { observed_at };
+    let Some(detected) = daemon_project_file::detect_project_file_with_order(notebook_path, order)
+    else {
+        return (ProjectContext::NotFound { observed_at }, Vec::new());
     };
 
     let kind = translate_kind(&detected.kind);
     let relative_to_notebook = relative_to_notebook(notebook_path, &detected.path);
+    // Only a Conda-first host overrides the other files' usual precedence, so
+    // only then does the reader need to know which ones were passed over.
+    let alternative_files = match order {
+        daemon_project_file::ProjectFileOrder::CondaFirst => {
+            daemon_project_file::detect_alternative_files(&detected)
+        }
+        daemon_project_file::ProjectFileOrder::Default => Vec::new(),
+    };
 
     let content = match std::fs::read_to_string(&detected.path) {
         Ok(s) => s,
         Err(e) => {
-            return ProjectContext::Unreadable {
-                path: detected.path.to_string_lossy().into_owned(),
-                reason: format!("read failed: {e}"),
-                observed_at,
-            };
+            return (
+                ProjectContext::Unreadable {
+                    path: detected.path.to_string_lossy().into_owned(),
+                    reason: format!("read failed: {e}"),
+                    observed_at,
+                },
+                Vec::new(),
+            );
         }
     };
 
     match parse_detected(&detected, &content) {
-        Ok(parsed) => ProjectContext::Detected {
-            project_file: ProjectFile {
-                kind,
-                absolute_path: detected.path.to_string_lossy().into_owned(),
-                relative_to_notebook,
+        Ok(parsed) => (
+            ProjectContext::Detected {
+                project_file: ProjectFile {
+                    kind,
+                    absolute_path: detected.path.to_string_lossy().into_owned(),
+                    relative_to_notebook,
+                },
+                parsed,
+                observed_at,
             },
-            parsed,
-            observed_at,
-        },
-        Err(reason) => ProjectContext::Unreadable {
-            path: detected.path.to_string_lossy().into_owned(),
-            reason,
-            observed_at,
-        },
+            alternative_files,
+        ),
+        Err(reason) => (
+            ProjectContext::Unreadable {
+                path: detected.path.to_string_lossy().into_owned(),
+                reason,
+                observed_at,
+            },
+            Vec::new(),
+        ),
     }
 }
 
@@ -725,6 +774,40 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use tempfile::TempDir;
+
+    #[test]
+    fn alternative_files_are_reported_only_for_a_conda_first_host() {
+        let temp = TempDir::new().unwrap();
+        std::fs::write(
+            temp.path().join("environment.yml"),
+            "name: demo\ndependencies:\n  - numpy\n",
+        )
+        .unwrap();
+        std::fs::write(temp.path().join("requirements.txt"), "numpy\n").unwrap();
+        let notebook = temp.path().join("demo.ipynb");
+
+        let (context, alternatives) =
+            build_context_with_order(&notebook, daemon_project_file::ProjectFileOrder::Default);
+        assert!(matches!(context, ProjectContext::Detected { .. }));
+        assert!(alternatives.is_empty());
+
+        let (_, alternatives) =
+            build_context_with_order(&notebook, daemon_project_file::ProjectFileOrder::CondaFirst);
+        assert_eq!(alternatives, vec!["requirements.txt".to_string()]);
+    }
+
+    #[test]
+    fn alternative_file_events_matter_only_when_presence_changes() {
+        use notify::event::{CreateKind, DataChange, ModifyKind, RemoveKind};
+        use notify::{Event, EventKind};
+        let relevant =
+            |kind| relevant_project_event(&Event::new(kind).add_path("requirements.txt".into()));
+        assert!(relevant(EventKind::Create(CreateKind::File)));
+        assert!(relevant(EventKind::Remove(RemoveKind::File)));
+        assert!(!relevant(EventKind::Modify(ModifyKind::Data(
+            DataChange::Any
+        ))));
+    }
 
     #[test]
     fn project_events_ignore_reads_but_keep_writes_and_rescans() {

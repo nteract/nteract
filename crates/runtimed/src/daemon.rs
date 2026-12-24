@@ -181,6 +181,10 @@ pub struct DaemonConfig {
     /// so a window reload does not bounce the claim. `None` uses
     /// `FILE_CLAIM_RELEASE_GRACE` (60s). Tests shrink it.
     pub file_claim_release_grace_ms: Option<u64>,
+    /// Seconds to wait for a `Handshake::EnvironmentHost` lease before
+    /// starting conda pool warming (configured via `--environment-host-grace-secs`
+    /// or `RUNTIMED_ENVIRONMENT_HOST_GRACE_SECS`).
+    pub environment_host_grace_secs: u64,
 }
 
 impl Default for DaemonConfig {
@@ -210,6 +214,7 @@ impl Default for DaemonConfig {
             runtime_agent_exe: None,
             file_claims_dir: None,
             file_claim_release_grace_ms: None,
+            environment_host_grace_secs: 0,
         }
     }
 }
@@ -1210,6 +1215,14 @@ impl Pool {
         self.warming += count;
     }
 
+    /// Give back warming slots reserved by [`Pool::mark_warming`] when the
+    /// warm attempt decides not to run. Without this, a policy change between
+    /// reservation and start (for example a host-managed conda lease arriving
+    /// mid-pass) leaves phantom warming that suppresses every later refill.
+    fn cancel_warming(&mut self, count: usize) {
+        self.warming = self.warming.saturating_sub(count);
+    }
+
     /// Claim one missing slot before starting a replacement in a detached task.
     /// Maintenance or another take may already have claimed the deficit while
     /// the caller was vendoring the acquired environment's launcher.
@@ -1700,6 +1713,8 @@ pub struct Daemon {
     pub(crate) shell_env_overlay: Arc<crate::shell_env_overlay::ShellEnvOverlay>,
     /// Shared on-demand Conda inventory; no scan is scheduled at startup.
     pub(crate) local_conda_environments: crate::local_conda_environments::LocalCondaEnvironments,
+    /// Active `Handshake::EnvironmentHost` leases from hosting desktop apps.
+    pub(crate) host_environment: Arc<crate::host_environment::HostEnvironmentRegistry>,
 }
 
 #[doc(hidden)]
@@ -2024,13 +2039,18 @@ impl Daemon {
             None => runt_workspace::file_claims::FileClaimRegistry::shared(),
         };
 
+        let host_environment = Arc::new(crate::host_environment::HostEnvironmentRegistry::new());
         let initial_pool_settings = settings.get_all();
         let initial_uv_pool_size =
             effective_pool_target(config.uv_pool_size, initial_pool_settings.uv_pool_size);
-        let initial_conda_pool_size = effective_pool_target(
-            config.conda_pool_size,
-            initial_pool_settings.conda_pool_size,
-        );
+        let initial_conda_pool_size = if config.environment_host_grace_secs > 0 {
+            0
+        } else {
+            effective_pool_target(
+                config.conda_pool_size,
+                initial_pool_settings.conda_pool_size,
+            )
+        };
         let initial_pixi_pool_size =
             effective_pool_target(config.pixi_pool_size, initial_pool_settings.pixi_pool_size);
 
@@ -2058,7 +2078,9 @@ impl Daemon {
             file_claims,
             blob_port: Mutex::new(None),
             started_at: chrono::Utc::now(),
-            notebook_rooms: Arc::new(RoomRegistry::new()),
+            notebook_rooms: Arc::new(RoomRegistry::with_host_environment(Arc::clone(
+                &host_environment,
+            ))),
             hosted_bridges: Mutex::new(HashMap::new()),
             rooms_ever_seen: std::sync::atomic::AtomicBool::new(false),
             uv_warming_respawns: std::sync::atomic::AtomicU32::new(0),
@@ -2066,7 +2088,70 @@ impl Daemon {
             pixi_warming_respawns: std::sync::atomic::AtomicU32::new(0),
             shell_env_overlay,
             local_conda_environments: Default::default(),
+            host_environment,
         }))
+    }
+
+    /// True while a hosting desktop app holds a `HostManaged` conda lease.
+    pub fn is_conda_host_managed(&self) -> bool {
+        self.host_environment.is_conda_host_managed()
+    }
+
+    async fn sync_host_managed_on_rooms(&self) {
+        for (_, room) in self.notebook_rooms.snapshot().await {
+            room.publish_host_managed();
+        }
+    }
+
+    async fn handle_environment_host_connection<S>(
+        self: &Arc<Self>,
+        mut stream: S,
+        conda_mode: notebook_protocol::connection::EnvironmentHostCondaMode,
+        project_file_order: notebook_protocol::connection::EnvironmentHostProjectFileOrder,
+    ) -> anyhow::Result<()>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send,
+    {
+        let guard = self
+            .host_environment
+            .register(conda_mode, project_file_order);
+        info!(
+            "[runtimed] EnvironmentHost lease registered (conda_mode={:?}, project_file_order={:?})",
+            conda_mode, project_file_order
+        );
+        if self.is_conda_host_managed() {
+            // The warming loop does this too, but not until a build it has
+            // already started finishes.
+            self.conda_pool.lock().await.set_target(0);
+            self.pool_ready_conda.notify_waiters();
+        }
+        self.sync_host_managed_on_rooms().await;
+
+        let ack = notebook_protocol::connection::EnvironmentHostAck { ok: true };
+        if let Err(error) = notebook_protocol::connection::send_json_frame(&mut stream, &ack).await
+        {
+            drop(guard);
+            self.sync_host_managed_on_rooms().await;
+            return Err(error);
+        }
+
+        // The lease ends on EOF, an error, or any byte. Windows named pipes have
+        // no half-close, so the client sends a byte to ask for release and then
+        // waits for this side to hang up.
+        let mut buf = [0u8; 1];
+        tokio::select! {
+            _ = self.shutdown_notify.notified() => {}
+            _ = tokio::io::AsyncReadExt::read(&mut stream, &mut buf) => {}
+        }
+
+        drop(guard);
+        info!(
+            "[runtimed] EnvironmentHost lease disconnected (conda_mode={:?}, project_file_order={:?})",
+            self.host_environment.effective_policy().conda_mode,
+            self.host_environment.effective_policy().project_file_order
+        );
+        self.sync_host_managed_on_rooms().await;
+        Ok(())
     }
 
     /// Trigger a graceful shutdown of the daemon.
@@ -3766,6 +3851,13 @@ impl Daemon {
                     }
                 }
             }
+            Handshake::EnvironmentHost {
+                conda_mode,
+                project_file_order,
+            } => {
+                self.handle_environment_host_connection(stream, conda_mode, project_file_order)
+                    .await
+            }
         }
     }
 
@@ -4588,7 +4680,11 @@ impl Daemon {
         // Get settings for sync and auto-launch (needed for both new and existing notebooks)
         let settings = self.settings.read().await.get_all();
         let default_runtime = settings.default_runtime;
-        let default_python_env = settings.default_python_env;
+        let default_python_env = if self.is_conda_host_managed() {
+            crate::settings_doc::PythonEnvType::Conda
+        } else {
+            settings.default_python_env
+        };
 
         // Check whether this connection needs to stream-load the notebook
         // from disk, or create a new empty notebook.
@@ -4843,7 +4939,11 @@ impl Daemon {
 
         // Get settings for default Python env preference
         let settings = self.settings.read().await.get_all();
-        let default_python_env = settings.default_python_env;
+        let default_python_env = if self.is_conda_host_managed() {
+            crate::settings_doc::PythonEnvType::Conda
+        } else {
+            settings.default_python_env
+        };
         let default_runtime = settings.default_runtime;
 
         // Use provided notebook_id (session restore) or generate a new UUID
@@ -5190,6 +5290,17 @@ impl Daemon {
             .await
     }
 
+    /// Why the daemon may not provide a `env_type` env while a host manages
+    /// Conda, or `None` when it may.
+    fn host_managed_refusal(&self, env_type: EnvType) -> Option<EnvAcquireError> {
+        (env_type == EnvType::Conda && self.is_conda_host_managed()).then(|| {
+            EnvAcquireError::BuildFailed {
+                env_type,
+                reason: "Conda environments are managed by Kilo Desktop".to_string(),
+            }
+        })
+    }
+
     /// Shared UV/Conda take loop. Each iteration observes the pool once and
     /// acts on [`decide_take`].
     async fn take_prewarmed_env(
@@ -5213,6 +5324,11 @@ impl Daemon {
         let mut retry_requested = false;
 
         loop {
+            // Checked on every pass: a host lease zeroes the pool target and
+            // wakes waiters, which must not turn into an on-demand build.
+            if let Some(refusal) = self.host_managed_refusal(env_type) {
+                return Err(refusal);
+            }
             // Register both wake-ups before observing the pool and the
             // shutdown flag. `notify_waiters` stores no permit, so a
             // notification between the snapshot and the wait below would
@@ -5397,6 +5513,12 @@ impl Daemon {
         if committed {
             guard.release_and_delete().await;
             return Err(EnvAcquireError::ShuttingDown);
+        }
+        // Last check before the build starts. The caller decided to build
+        // several awaits ago, and a lease may have arrived since.
+        if let Some(refusal) = self.host_managed_refusal(env_type) {
+            guard.release_and_delete().await;
+            return Err(refusal);
         }
 
         info!(
@@ -7552,7 +7674,27 @@ impl Daemon {
     /// Conda warming loop - maintains the Conda pool using rattler.
     async fn conda_warming_loop(self: &Arc<Self>) {
         info!("[runtimed] Starting conda warming loop");
+        let grace_secs = self.config.environment_host_grace_secs;
+        if grace_secs > 0 && !self.host_environment.has_seen_lease() {
+            info!(
+                "[runtimed] Delaying conda pool warming up to {}s for EnvironmentHost lease",
+                grace_secs
+            );
+            tokio::select! {
+                _ = self.host_environment.wait_for_first_lease() => {
+                    info!("[runtimed] EnvironmentHost lease connected during grace window");
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_secs(grace_secs)) => {
+                    info!("[runtimed] EnvironmentHost grace window expired");
+                }
+                _ = self.shutdown_notify.notified() => {
+                    return;
+                }
+            }
+        }
+
         let mut settings_rx = self.settings_changed.subscribe();
+        let mut host_env_rx = self.host_environment.subscribe();
         // Pool inputs from the previous pass. A change is a settings change
         // for this pool and clears its backoff or parked state.
         let mut last_inputs: Option<(usize, Vec<String>)> = None;
@@ -7563,11 +7705,15 @@ impl Daemon {
             }
 
             // Snapshot expected package list and target pool size (issue #1915).
+            let host_managed = self.is_conda_host_managed();
             let (target, expected_packages) = {
                 let settings = self.settings.read().await;
                 let synced = settings.get_all();
-                let target =
-                    effective_pool_target(self.config.conda_pool_size, synced.conda_pool_size);
+                let target = if host_managed {
+                    0
+                } else {
+                    effective_pool_target(self.config.conda_pool_size, synced.conda_pool_size)
+                };
                 let pkgs = conda_prewarmed_packages(
                     &synced.conda.default_packages,
                     synced.install_default_data_packages,
@@ -7679,6 +7825,8 @@ impl Daemon {
                         std::time::Duration::from_millis(500),
                     ).await;
                 }
+                _ = host_env_rx.changed() => {}
+                _ = self.shutdown_notify.notified() => break,
             }
         }
     }
@@ -7816,9 +7964,19 @@ impl Daemon {
 
     /// Create a single Conda environment via subprocess and add it to the pool.
     async fn create_conda_env(self: &Arc<Self>) {
+        let conda_install_packages = self.conda_pool_packages().await;
+        if self.is_conda_host_managed() {
+            // Every caller reserved one warming slot before calling us.
+            // Release it so a later standalone pass can refill the pool.
+            {
+                let mut pool = self.conda_pool.lock().await;
+                pool.cancel_warming(1);
+            }
+            self.update_pool_doc().await;
+            return;
+        }
         let temp_id = format!("{}{}", crate::POOL_PREFIX_CONDA, uuid::Uuid::new_v4());
         let env_path = self.config.cache_dir.join(&temp_id);
-        let conda_install_packages = self.conda_pool_packages().await;
 
         self.conda_pool
             .lock()
@@ -13034,6 +13192,88 @@ mod tests {
             })
         ));
         assert!(daemon.uv_pool.lock().await.tracked_paths().is_empty());
+    }
+
+    #[tokio::test]
+    async fn host_managed_conda_warm_releases_reserved_slot() {
+        let temp_dir = TempDir::new().unwrap();
+        let daemon = Arc::new(Daemon::new_for_test(lease_test_config(&temp_dir)).unwrap());
+        let _lease = daemon.host_environment.register(
+            notebook_protocol::connection::EnvironmentHostCondaMode::HostManaged,
+            notebook_protocol::connection::EnvironmentHostProjectFileOrder::Default,
+        );
+        {
+            let mut pool = daemon.conda_pool.lock().await;
+            pool.mark_warming(1);
+            assert_eq!(pool.stats(), (0, 1));
+        }
+
+        // The warm pass reserved a slot, then the lease arrived before the
+        // build started. The early return must give the slot back so a later
+        // standalone pass can still refill the pool.
+        daemon.create_conda_env().await;
+
+        let (available, warming) = daemon.conda_pool.lock().await.stats();
+        assert_eq!((available, warming), (0, 0));
+    }
+
+    /// A take that is already waiting for the pool must notice a new lease
+    /// instead of building on demand when the lease zeroes the target.
+    #[tokio::test]
+    async fn waiting_conda_take_stops_when_a_host_takes_over() {
+        let temp_dir = TempDir::new().unwrap();
+        let daemon = Daemon::new_for_test(lease_test_config(&temp_dir)).unwrap();
+        {
+            let mut pool = daemon.conda_pool.lock().await;
+            pool.set_target(1);
+            pool.mark_warming(1);
+        }
+        let waiting = tokio::spawn({
+            let daemon = daemon.clone();
+            async move { daemon.take_conda_env().await.map(|(env, _)| env.venv_path) }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished());
+
+        let _lease = daemon.host_environment.register(
+            notebook_protocol::connection::EnvironmentHostCondaMode::HostManaged,
+            notebook_protocol::connection::EnvironmentHostProjectFileOrder::Default,
+        );
+        daemon.conda_pool.lock().await.set_target(0);
+        daemon.pool_ready_conda.notify_waiters();
+
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+            .await
+            .expect("the take wakes up")
+            .unwrap();
+        assert!(
+            matches!(&result, Err(EnvAcquireError::BuildFailed { reason, .. })
+                if reason.contains("managed by")),
+            "{result:?}"
+        );
+    }
+
+    /// The decision to build can predate a lease, so the build itself refuses.
+    #[tokio::test]
+    async fn on_demand_conda_build_refuses_under_a_host_lease() {
+        let temp_dir = TempDir::new().unwrap();
+        let daemon = Daemon::new_for_test(lease_test_config(&temp_dir)).unwrap();
+        let _lease = daemon.host_environment.register(
+            notebook_protocol::connection::EnvironmentHostCondaMode::HostManaged,
+            notebook_protocol::connection::EnvironmentHostProjectFileOrder::Default,
+        );
+
+        let result = daemon
+            .build_on_demand_env(EnvType::Conda, None)
+            .await
+            .map(|(env, _)| env.venv_path);
+
+        assert!(
+            matches!(&result, Err(EnvAcquireError::BuildFailed { reason, .. })
+                if reason.contains("managed by")),
+            "{result:?}"
+        );
+        assert!(daemon.conda_pool.lock().await.tracked_paths().is_empty());
     }
 
     #[test]
