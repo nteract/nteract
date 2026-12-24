@@ -873,6 +873,11 @@ export function Library({
           ? OWNED_PAGES
           : ALL_PAGES;
   const searched = !!(params.query || normalizedQuery);
+  // Whether the rows that show are a search's matches. A new request keeps
+  // the rows of the one before it until it answers, so this follows the last
+  // answer, not the box or the request that is out.
+  const rowsSearched = useRef(false);
+  if (!pending) rowsSearched.current = !!params.query;
   const total = loose ? looseTotal : complete && !view.failed ? rows.length : null;
   const heading = {
     title: searched ? "Search results" : listName,
@@ -1182,7 +1187,7 @@ export function Library({
                 access={shared}
                 people={byPerson}
                 complete={complete}
-                matches={searched}
+                matches={rowsSearched.current}
                 nested={showTitlesHeading}
                 opened={openTables}
                 onOpenTable={openTable}
