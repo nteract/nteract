@@ -6,6 +6,7 @@ import { kiloPrincipalNamespace } from "./kilo-config.ts";
 import { tailscalePrincipalNamespace } from "./tailscale-config.ts";
 import { isolateSetup } from "./isolate-setup.ts";
 import { logAuthEvent } from "./auth-events.ts";
+import { validPageLimit } from "./quota-rule-match.ts";
 import { OAUTH_REFRESH_REUSE_SECONDS, OAUTH_REFRESH_SECONDS } from "../shared/oauth-grant.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
@@ -35,6 +36,7 @@ export type OAuthIdentitySnapshot = {
   namespace: string;
   displayName?: string;
   emailProof?: OAuthEmailProof;
+  entitledPageLimit?: number;
 };
 export type OAuthIdentityInput = {
   principal: string;
@@ -47,6 +49,7 @@ export type OAuthIdentityInput = {
     verifiedEmailBinding?: string;
     verifiedEmailDomainBinding?: string;
   };
+  entitledPageLimit?: number;
 };
 export type OAuthTokenResponse = {
   access_token: string;
@@ -303,6 +306,9 @@ function identitySnapshot(identity: OAuthIdentityInput | null | undefined): OAut
         verifiedEmailDomainBinding: boundedString(proof.verifiedEmailDomainBinding, 512),
       }),
     };
+  }
+  if (validPageLimit(identity?.entitledPageLimit)) {
+    snapshot.entitledPageLimit = identity!.entitledPageLimit as number;
   }
   return snapshot;
 }

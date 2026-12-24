@@ -15,6 +15,7 @@ import {
   SERVER_SESSION_COOKIE,
 } from "@nteract/session";
 import worker from "./index.ts";
+import { authenticate } from "./auth.ts";
 import { handleOAuth, mcpAuthChallenge } from "./oauth.ts";
 import { structuralConfig } from "../scripts/cloudflare-stage.mjs";
 import { metadataFetchTimeouts } from "./oauth-clients.ts";
@@ -117,6 +118,7 @@ async function session(
     principal = "user:anaconda:person",
     displayName = "Example Person",
     expiresAt = Math.floor(Date.now() / 1000) + 3600,
+    entitledPageLimit,
   } = {},
 ) {
   await oidcDatabase(env);
@@ -126,7 +128,15 @@ async function session(
   const context = serverSessionContext(env, env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN);
   const app = await createServerAppSession(
     env,
-    { principal, metadata: { provider: "oidc", principalNamespace: "user:anaconda", displayName } },
+    {
+      principal,
+      metadata: {
+        provider: "oidc",
+        principalNamespace: "user:anaconda",
+        displayName,
+        ...(entitledPageLimit !== undefined ? { entitledPageLimit } : {}),
+      },
+    },
     id,
     expiresAt,
     now,
@@ -1542,4 +1552,80 @@ test("refresh_token allows omitting resource while still enforcing explicit reso
   );
   assert.equal(narrowed.status, 200);
   assert.equal((await narrowed.json()).scope, "pages:read");
+});
+
+test("Pages-issued OAuth tokens preserve entitledPageLimit (elevated, 0, and absent)", async (t) => {
+  const env = fixture(t);
+  for (const expected of [1000, 0, undefined]) {
+    const user = await session(env, {
+      principal: `user:anaconda:entitled-${expected ?? "none"}`,
+      ...(expected !== undefined ? { entitledPageLimit: expected } : {}),
+    });
+    const screen = await handleOAuth(
+      get("/oauth/authorize?" + (await authorization(env)), user.cookie),
+      env,
+    );
+    assert.equal(screen.status, 200);
+    const body = await screen.text();
+    const consentId = /name="consent_id" value="([^"]+)"/.exec(body)[1];
+    const csrfToken = /name="csrf_token" value="([^"]+)"/.exec(body)[1];
+    const approved = await handleOAuth(
+      post(
+        "/oauth/authorize",
+        { consent_id: consentId, csrf_token: csrfToken, decision: "approve" },
+        { cookie: user.cookie, origin },
+      ),
+      env,
+    );
+    assert.equal(approved.status, 200);
+    const code = (await consentReturn(approved)).searchParams.get("code");
+    const exchanged = await handleOAuth(
+      post("/oauth/token", {
+        grant_type: "authorization_code",
+        client_id: "pages-chatgpt",
+        redirect_uri: callback,
+        resource: origin + "/mcp",
+        code,
+        code_verifier: verifier,
+      }),
+      env,
+    );
+    assert.equal(exchanged.status, 200);
+    const tokens = await exchanged.json();
+    const grant = await readAccessToken(env, tokens.access_token, { resource: origin + "/mcp" });
+    assert.equal(grant.identity.entitledPageLimit, expected);
+
+    const identity = await authenticate(
+      new Request(`${origin}/mcp`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tokens.access_token}` },
+      }),
+      env,
+    );
+    assert.equal(identity.credentialKind, "oauth");
+    assert.equal(identity.entitledPageLimit, expected);
+    if (expected === undefined) {
+      assert.equal("entitledPageLimit" in identity, false);
+    }
+
+    // Refresh rotation preserves entitledPageLimit too.
+    const refreshed = await handleOAuth(
+      post("/oauth/token", {
+        grant_type: "refresh_token",
+        client_id: "pages-chatgpt",
+        refresh_token: tokens.refresh_token,
+      }),
+      env,
+    );
+    assert.equal(refreshed.status, 200);
+    const rotated = await refreshed.json();
+    const refreshedIdentity = await authenticate(
+      new Request(`${origin}/mcp`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${rotated.access_token}` },
+      }),
+      env,
+    );
+    assert.equal(refreshedIdentity.entitledPageLimit, expected);
+  }
 });

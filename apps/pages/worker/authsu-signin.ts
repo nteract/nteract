@@ -52,9 +52,11 @@ import { migrateSchema } from "./catalog-index.ts";
 import { isolateSetup } from "./isolate-setup.ts";
 import {
   AUTHSU_CLIENT_PATH,
+  AUTHSU_PAGE_LIMIT_CLAIM,
   AUTHSU_SCOPE,
   authsuClientDocument,
   authsuIdentity,
+  authsuPageLimit,
   authsuSignIn,
 } from "./authsu-config.ts";
 import {
@@ -459,7 +461,7 @@ const MAX_PROFILE_LENGTH = 512;
 function profileOf(
   config: Pick<AuthsuSignInConfig, "issuer">,
   claims: Record<string, unknown>,
-): Record<string, string> {
+): Record<string, string | number> {
   const picture = issuerProfilePicture(config.issuer, claims.picture);
 
   const keep = (value: unknown) =>
@@ -467,12 +469,14 @@ function profileOf(
       ? value.trim().slice(0, MAX_PROFILE_LENGTH)
       : undefined;
   const organizationId = authsuOrganizationId(claims);
+  const pageLimit = authsuPageLimit(claims);
   const keptName = keep(claims.name);
   const keptEmail = keep(claims.email);
   return {
     // authsu's organization id for the account. It is fixed for the account's
     // life, so the copy kept at sign-in stays right across renewals.
     ...(organizationId && { [AUTHSU_ORGANIZATION_CLAIM]: organizationId }),
+    ...(pageLimit !== undefined && { [AUTHSU_PAGE_LIMIT_CLAIM]: pageLimit }),
     ...(picture && { picture }),
     ...(keptName && { name: keptName }),
     ...(keptEmail && { email: keptEmail }),
@@ -491,6 +495,7 @@ async function grantFrom(
   if (!tokens.id_token) throw new AuthsuProtocolError("missing ID token");
   const claims = await verifyOidcIdTokenClaims(config, tokens.id_token, {
     extensionClaims: [AUTHSU_ORGANIZATION_CLAIM],
+    numericExtensionClaims: [AUTHSU_PAGE_LIMIT_CLAIM],
     nonce,
   });
   const now = Math.floor(Date.now() / 1000);
@@ -896,6 +901,7 @@ export function authsuSessionProvider(
       const claims: AuthsuClaims = tokens.id_token
         ? ((await verifyOidcIdTokenClaims(config, tokens.id_token, {
             extensionClaims: [AUTHSU_ORGANIZATION_CLAIM],
+            numericExtensionClaims: [AUTHSU_PAGE_LIMIT_CLAIM],
             subject: bundle.subject,
             nonce: bundleNonce,
             allowMissingNonce: true,

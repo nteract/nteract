@@ -11,7 +11,8 @@
  * 1. a `principal` rule equal to the authenticated account ID;
  * 2. an `email` rule equal to the account's server-verified email;
  * 3. a `domain` rule equal to that email's domain, lowercased;
- * 4. the deploy target's default, `PAGES_DEFAULT_PAGE_QUOTA` (250 when unset).
+ * 4. an identity-provider `entitlement` (`entitledPageLimit`, when valid);
+ * 5. the deploy target's default, `PAGES_DEFAULT_PAGE_QUOTA` (250 when unset).
  *
  * A matching rule replaces the default, so it may be lower, including 0,
  * which pauses the account: it can't create or restore Pages, but it can still
@@ -68,6 +69,7 @@ export type QuotaEmailProof = {
 export type QuotaIdentity = PagesIdentity & {
   verifiedEmail?: string;
   emailProof?: Partial<Omit<QuotaEmailProof, "provider">> & { provider?: string };
+  entitledPageLimit?: number;
 };
 export type QuotaRuleSet = {
   principal: Map<string, number>;
@@ -76,7 +78,7 @@ export type QuotaRuleSet = {
 };
 export type ResolvedPageQuota = {
   limit: number;
-  source: "principal" | "email" | "domain" | "default";
+  source: "principal" | "email" | "domain" | "entitlement" | "default";
   fallbackLimit?: number;
 };
 export type QuotaSnapshot = {
@@ -190,6 +192,14 @@ const ready = isolateSetup((db: PagesD1Database) => migrateQuotaRules(db));
  * db → { rules, expiresAt, answers }. `rules` is null after a failed read.
  */
 const snapshots: WeakMap<PagesD1Database, QuotaSnapshot> = new WeakMap();
+/**
+ * db → monotonic invalidation generation. An in-flight read started before
+ * `invalidatePageQuotaCache(db)` discards its result instead of overwriting
+ * the cache with stale rules.
+ */
+const generations: WeakMap<PagesD1Database, number> = new WeakMap();
+
+const generationOf = (db: PagesD1Database): number => generations.get(db) ?? 0;
 
 async function readRules(db: PagesD1Database, timing: typeof NO_TIMING): Promise<QuotaRuleSet> {
   await ready(db);
@@ -218,6 +228,7 @@ async function snapshot(
   const cached = snapshots.get(db);
   if (cached && cached.expiresAt > now) return cached;
 
+  const gen = generationOf(db);
   let rules: QuotaRuleSet | null = null;
   try {
     rules = await withTimeout(
@@ -234,7 +245,7 @@ async function snapshot(
     expiresAt: now + (rules ? pageQuotaBounds.rulesMs : pageQuotaBounds.failureMs),
     answers: new Map(),
   };
-  snapshots.set(db, next);
+  if (generationOf(db) === gen) snapshots.set(db, next);
   return next;
 }
 
@@ -312,10 +323,14 @@ async function credentialQuota(
   identity: QuotaIdentity,
   current: QuotaSnapshot & { rules: QuotaRuleSet },
   fallback: ResolvedPageQuota,
+  errorFallback: ResolvedPageQuota,
 ): Promise<ResolvedPageQuota> {
   const evidence = quotaEvidence(identity);
   if (!evidence) return fallback;
-  const key = `${identity.principal}\u0000${evidence.key}`;
+  const entitlementKey = validPageLimit(identity.entitledPageLimit)
+    ? String(identity.entitledPageLimit)
+    : "";
+  const key = `${identity.principal}\u0000${evidence.key}\u0000${entitlementKey}`;
   const known = current.answers.get(key);
   if (known) return known;
   try {
@@ -325,7 +340,7 @@ async function credentialQuota(
     return answer;
   } catch (error) {
     logFailure(error, "page-quota");
-    return fallback;
+    return errorFallback;
   }
 }
 
@@ -342,18 +357,35 @@ export async function resolvePageQuota(
     timing = NO_TIMING,
   }: { includeFallback?: boolean; timing?: typeof NO_TIMING } = {},
 ): Promise<ResolvedPageQuota> {
-  const fallback: ResolvedPageQuota = { limit: defaultPageQuota(env), source: "default" };
+  const defaultLimit = defaultPageQuota(env);
+  const entitlement = validPageLimit(identity?.entitledPageLimit)
+    ? (identity!.entitledPageLimit as number)
+    : undefined;
+  const fallback: ResolvedPageQuota =
+    entitlement !== undefined
+      ? { limit: entitlement, source: "entitlement" }
+      : { limit: defaultLimit, source: "default" };
+  // When D1 is unavailable, never elevate above `defaultLimit` (an operator
+  // rule may have capped or frozen the account), while keeping any lower
+  // provider entitlement such as a 0 freeze.
+  const unavailableFallback: ResolvedPageQuota =
+    entitlement !== undefined && entitlement < defaultLimit
+      ? { limit: entitlement, source: "entitlement" }
+      : { limit: defaultLimit, source: "default" };
   const db = env?.DB as PagesD1Database | undefined;
-  if (!identity?.principal || !env || !db?.prepare) return fallback;
+  if (!identity?.principal || !env || !db?.prepare) return unavailableFallback;
   const current = await snapshot(db, now, timing);
-  if (!current.rules) return fallback;
+  if (!current.rules) return unavailableFallback;
   const loaded = current as QuotaSnapshot & { rules: QuotaRuleSet };
   const limit = loaded.rules.principal.get(identity.principal);
-  if (limit === undefined) return credentialQuota(env, identity, loaded, fallback);
+  if (limit === undefined)
+    return credentialQuota(env, identity, loaded, fallback, unavailableFallback);
 
   const quota: ResolvedPageQuota = { limit, source: "principal" };
   if (includeFallback)
-    quota.fallbackLimit = (await credentialQuota(env, identity, loaded, fallback)).limit;
+    quota.fallbackLimit = (
+      await credentialQuota(env, identity, loaded, fallback, unavailableFallback)
+    ).limit;
   return quota;
 }
 
@@ -399,8 +431,17 @@ export function quotaError(prefix: string, quota: { limit: number; count: number
 }
 
 /**
+ * Drop the isolate's cached rule snapshot so the next resolution reads fresh D1 rows.
+ */
+export function invalidatePageQuotaCache(db: PagesD1Database | null | undefined): void {
+  if (!db) return;
+  generations.set(db, generationOf(db) + 1);
+  snapshots.delete(db);
+}
+
+/**
  * Drop cached rule snapshots; tests call this between cases.
  */
 export function resetPageQuotaCache(db: PagesD1Database) {
-  snapshots.delete(db);
+  invalidatePageQuotaCache(db);
 }

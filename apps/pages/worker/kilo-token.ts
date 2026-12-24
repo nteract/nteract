@@ -61,6 +61,7 @@ export type KiloTokenAccount = Readonly<{
   id: string;
   name: string | null;
   verifiedEmail?: string;
+  pageLimit?: number;
   organizations: KiloOrganization[];
   memberSearchProof?: string;
   directoryCapabilities: string[];
@@ -262,6 +263,7 @@ export async function kiloTokenAccount(
       id: answer.id,
       name: answer.name,
       ...(answer.verifiedEmail && { verifiedEmail: answer.verifiedEmail }),
+      ...(answer.pageLimit !== undefined && { pageLimit: answer.pageLimit }),
       // What the exchange said about the account's organizations, and when
       // it was sent: the evidence auth.ts records (organization-memberships.ts).
       organizations: answer.organizations,

@@ -11,6 +11,7 @@ import {
   DEFAULT_PAGE_QUOTA,
   MAX_PAGE_QUOTA,
   defaultPageQuota,
+  invalidatePageQuotaCache,
   migrateQuotaRules,
   normalizeRuleMatch,
   pageQuotaBounds,
@@ -666,4 +667,229 @@ test("listAll reads past any page size", async () => {
   assert.equal((await listAll(raw, "page/")).size, 1234);
   assert.equal((await listAll(raw, "page/", 7)).size, 1234);
   assert.equal((await listAll(raw, "page/", 1234)).size, 1234);
+});
+
+test("identity entitlement sits below D1 rules and above the deployment default", async (t) => {
+  const db = await rulesDb(t, [
+    ["principal", "user:kilo:frozen", 0],
+    ["email", "capped@example.com", 10],
+    ["domain", "corp.example", 50],
+  ]);
+  const env = { DB: db, PAGES_DEFAULT_PAGE_QUOTA: "250" };
+
+  // Principal rule (including 0 abuse freeze) overrides entitlement.
+  assert.deepEqual(
+    await resolvePageQuota(
+      env,
+      { ...kiloTokenIdentity("free@other.example", "user:kilo:frozen"), entitledPageLimit: 1000 },
+      now,
+    ),
+    { limit: 0, source: "principal" },
+  );
+  // Email rule overrides entitlement.
+  assert.deepEqual(
+    await resolvePageQuota(
+      env,
+      { ...kiloTokenIdentity("capped@example.com", "user:kilo:u1"), entitledPageLimit: 1000 },
+      now,
+    ),
+    { limit: 10, source: "email" },
+  );
+  // Domain rule overrides entitlement.
+  assert.deepEqual(
+    await resolvePageQuota(
+      env,
+      { ...kiloTokenIdentity("member@corp.example", "user:kilo:u2"), entitledPageLimit: 1000 },
+      now,
+    ),
+    { limit: 50, source: "domain" },
+  );
+  // Entitlement applies when no D1 rule matches, including 0 and accounts with no verified email.
+  assert.deepEqual(
+    await resolvePageQuota(
+      env,
+      { ...kiloTokenIdentity("pro@other.example", "user:kilo:u3"), entitledPageLimit: 1000 },
+      now,
+    ),
+    { limit: 1000, source: "entitlement" },
+  );
+  assert.deepEqual(
+    await resolvePageQuota(
+      env,
+      { ...kiloTokenIdentity(undefined, "user:kilo:u4"), entitledPageLimit: 0 },
+      now,
+    ),
+    { limit: 0, source: "entitlement" },
+  );
+  // Invalid entitlements are ignored and fall through to default.
+  for (const invalid of [-1, MAX_PAGE_QUOTA + 1, 1.5, NaN, "500"]) {
+    assert.deepEqual(
+      await resolvePageQuota(
+        env,
+        { ...kiloTokenIdentity("x@other.example", "user:kilo:u5"), entitledPageLimit: invalid },
+        now,
+      ),
+      { limit: 250, source: "default" },
+    );
+  }
+});
+
+test("entitledPageLimit changes within the same snapshot never return a stale cached answer", async (t) => {
+  const db = await rulesDb(t, [["domain", "other.example", 500]]);
+  const env = { DB: db };
+  const base = kiloTokenIdentity("member@plan.example", "user:kilo:plan");
+
+  assert.deepEqual(await resolvePageQuota(env, { ...base, entitledPageLimit: 500 }, now), {
+    limit: 500,
+    source: "entitlement",
+  });
+  assert.deepEqual(await resolvePageQuota(env, { ...base, entitledPageLimit: 2000 }, now + 1), {
+    limit: 2000,
+    source: "entitlement",
+  });
+  assert.deepEqual(await resolvePageQuota(env, base, now + 2), {
+    limit: 250,
+    source: "default",
+  });
+});
+
+test("invalidatePageQuotaCache drops the isolate snapshot immediately", async (t) => {
+  const db = await rulesDb(t, [["principal", "user:kilo:live", 100]]);
+  const env = { DB: db };
+  const identity = kiloTokenIdentity(undefined, "user:kilo:live");
+
+  assert.deepEqual(await resolvePageQuota(env, identity, now), {
+    limit: 100,
+    source: "principal",
+  });
+  db.sqlite
+    .prepare("UPDATE pages_quota_rules SET page_limit = 900 WHERE match_value = ?")
+    .run("user:kilo:live");
+  // Still cached before invalidation.
+  assert.deepEqual(await resolvePageQuota(env, identity, now + 1), {
+    limit: 100,
+    source: "principal",
+  });
+  invalidatePageQuotaCache(db);
+  assert.deepEqual(await resolvePageQuota(env, identity, now + 2), {
+    limit: 900,
+    source: "principal",
+  });
+});
+
+test("when D1 is unavailable, entitlements never elevate above defaultLimit while 0 stays 0", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+  const db = await rulesDb(t, [["principal", "user:kilo:frozen", 0]]);
+  const env = { DB: db, PAGES_DEFAULT_PAGE_QUOTA: "300" };
+  const elevated = {
+    ...kiloTokenIdentity("pro@other.example", "user:kilo:pro"),
+    entitledPageLimit: 1000,
+  };
+  const lower = {
+    ...kiloTokenIdentity("starter@other.example", "user:kilo:starter"),
+    entitledPageLimit: 50,
+  };
+  const frozen = {
+    ...kiloTokenIdentity(undefined, "user:kilo:provider-frozen"),
+    entitledPageLimit: 0,
+  };
+
+  // Sanity check while D1 is healthy.
+  assert.deepEqual(await resolvePageQuota(env, elevated, Date.now()), {
+    limit: 1000,
+    source: "entitlement",
+  });
+  assert.deepEqual(await resolvePageQuota(env, frozen, Date.now()), {
+    limit: 0,
+    source: "entitlement",
+  });
+
+  // During a D1 failure, elevated entitlement is capped at defaultLimit; lower/0 stay intact.
+  resetPageQuotaCache(db);
+  db.mode = "fail";
+  assert.deepEqual(await advance(t, resolvePageQuota(env, elevated, Date.now())), {
+    limit: 300,
+    source: "default",
+  });
+  assert.deepEqual(await advance(t, resolvePageQuota(env, lower, Date.now())), {
+    limit: 50,
+    source: "entitlement",
+  });
+  assert.deepEqual(await advance(t, resolvePageQuota(env, frozen, Date.now())), {
+    limit: 0,
+    source: "entitlement",
+  });
+
+  // Missing DB binding behaves the same way.
+  assert.deepEqual(await resolvePageQuota({ PAGES_DEFAULT_PAGE_QUOTA: "300" }, elevated, now), {
+    limit: 300,
+    source: "default",
+  });
+  assert.deepEqual(await resolvePageQuota({ PAGES_DEFAULT_PAGE_QUOTA: "300" }, frozen, now), {
+    limit: 0,
+    source: "entitlement",
+  });
+});
+
+test("in-flight D1 read started before invalidatePageQuotaCache does not cache stale rules", async (t) => {
+  const db = await rulesDb(t, [["principal", "user:kilo:raced", 100]]);
+  // Warm schema setup so only the rules SELECT is intercepted.
+  assert.deepEqual(
+    await resolvePageQuota({ DB: db }, kiloTokenIdentity(undefined, "user:kilo:raced"), now),
+    { limit: 100, source: "principal" },
+  );
+  invalidatePageQuotaCache(db);
+
+  let releaseStaleRead;
+  let staleReadStarted;
+  const started = new Promise((resolve) => {
+    staleReadStarted = resolve;
+  });
+  const gate = new Promise((resolve) => {
+    releaseStaleRead = resolve;
+  });
+
+  const originalPrepare = db.prepare.bind(db);
+  let intercepted = false;
+  db.prepare = (sql) => {
+    const stmt = originalPrepare(sql);
+    if (!intercepted && sql.includes("FROM pages_quota_rules")) {
+      intercepted = true;
+      const originalBind = stmt.bind.bind(stmt);
+      stmt.bind = (...args) => {
+        const bound = originalBind(...args);
+        const originalAll = bound.all.bind(bound);
+        bound.all = async () => {
+          const result = await originalAll();
+          staleReadStarted();
+          await gate;
+          return result;
+        };
+        return bound;
+      };
+    }
+    return stmt;
+  };
+
+  const env = { DB: db };
+  const identity = kiloTokenIdentity(undefined, "user:kilo:raced");
+  const inflight = resolvePageQuota(env, identity, now + 1);
+  await started;
+
+  // Admin updates the rule and invalidates the cache while the old read is still in flight.
+  db.sqlite
+    .prepare("UPDATE pages_quota_rules SET page_limit = 900 WHERE match_value = ?")
+    .run("user:kilo:raced");
+  invalidatePageQuotaCache(db);
+
+  // Stale read settles after invalidation; its result must NOT populate the cache.
+  releaseStaleRead();
+  assert.deepEqual(await inflight, { limit: 100, source: "principal" });
+
+  // Next resolution reads the fresh D1 row instead of the stale snapshot.
+  assert.deepEqual(await resolvePageQuota(env, identity, now + 2), {
+    limit: 900,
+    source: "principal",
+  });
 });
