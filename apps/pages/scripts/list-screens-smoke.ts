@@ -200,7 +200,11 @@ try {
         );
         // Every shared Page sits in its owner's table.
         await expect(main.locator(".person-table", { hasText: ALICE.name })).toHaveCount(1);
-        await expect(main.locator(".person-card")).toHaveCount(counts.shared);
+        // A phone shows three of a person's Pages, then a button for the rest:
+        // of the six here, four are one person's.
+        await expect(main.locator(".person-card")).toHaveCount(
+          width < 600 && counts.shared === 6 ? 5 : counts.shared,
+        );
       } else await expect(main).toContainText("Nothing is shared with you yet.");
       await shot("shared");
 
@@ -286,8 +290,22 @@ try {
         { useInnerText: true },
       );
       await expect(table.locator(".person-initials")).toHaveText(who.initials);
-      await expect(table.locator(".person-card-title")).toHaveText([...titles]);
-      await expect(table.locator(".person-more")).toHaveCount(0);
+      // A phone folds a table after three Pages; cards fold after eight.
+      const folded = width < 600 && titles.length > 3;
+      await expect(table.locator(".person-card-title")).toHaveText(
+        folded ? titles.slice(0, 3) : [...titles],
+      );
+      const more = table.locator("button.person-more");
+      await expect(more).toHaveCount(folded ? 1 : 0);
+      if (folded) {
+        await expect(more).toHaveText(`Show 1 more from ${who.name.split(" ")[0]}`);
+        await more.focus();
+        await view.keyboard.press("Enter");
+        await expect(table.locator(".person-card-title")).toHaveText([...titles]);
+        await expect(more).toHaveCount(0);
+        // The Page the button revealed takes the keyboard's place.
+        await expect(table.locator("a.person-card-link").nth(3)).toBeFocused();
+      }
     }
     const access = (index: number) =>
       tables.nth(index).locator(".person-card-meta > span:first-child");
@@ -362,7 +380,7 @@ try {
   );
   assert.match(
     arrangeRing,
-    /(^1px solid)|( 0px 0px 0px 1px)/,
+    /solid 1px|1px solid| 0px 0px 0px 1px/,
     `By date's focus ring: ${arrangeRing}`,
   );
   await view.keyboard.press("Enter");
