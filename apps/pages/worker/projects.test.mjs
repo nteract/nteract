@@ -614,6 +614,13 @@ test("list_pages project_id none lists the Pages in no Project, and every listin
   assert.equal(inProject.body.loose_count, 3);
   assert.equal((await w.call("owner", "list_pages", { kind: "notebook" })).body.loose_count, 3);
 
+  // list_projects counts each owned Project's Pages, sub-pages included.
+  const counts = async (who) =>
+    (await w.call(who, "list_projects")).body.projects.map((entry) => entry.page_count);
+  assert.deepEqual(await counts("owner"), [1]);
+  await w.createPage({ title: "Milestones", parent_id: placed.page_id });
+  assert.deepEqual(await counts("owner"), [2]);
+
   // A move changes the count; Trash does not carry one.
   await w.call("owner", "move_page", {
     page_id: more.page_id,
@@ -621,6 +628,7 @@ test("list_pages project_id none lists the Pages in no Project, and every listin
     nonce: "move-more",
   });
   assert.equal((await w.call("owner", "list_pages", { project_id: "none" })).body.loose_count, 2);
+  assert.deepEqual(await counts("owner"), [3]);
   assert.equal(
     (await w.call("owner", "list_pages", { in_trash: true })).body.loose_count,
     undefined,

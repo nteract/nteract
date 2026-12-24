@@ -144,6 +144,33 @@ export function projectOf(entries: Map<string, LocationEntry>, pageId: string): 
   return entries.get(pageId)?.restore_space_id ?? null;
 }
 
+export type PlacedCounts = { loose: number; projects: ReadonlyMap<string, number> };
+
+// One tally for each held scan: a write that could change it drops the scan.
+const placed = new WeakMap<object, PlacedCounts>();
+
+/**
+ * How many of this account's active Pages are in each of its Projects, and
+ * how many are in none (`loose`), at any depth. `token` names the held scan
+ * `entries` came from (catalog-scan-memo.ts). Listings answer `loose` as
+ * list_pages' `loose_count` and `projects` as list_projects' `page_count`.
+ */
+export function placedCounts(token: object, entries: Map<string, LocationEntry>): PlacedCounts {
+  const kept = placed.get(token);
+  if (kept) return kept;
+  let loose = 0;
+  const projects = new Map<string, number>();
+  for (const [pageId, entry] of entries) {
+    if (entry.state !== "active") continue;
+    const project = projectOf(entries, pageId);
+    if (project === null) loose += 1;
+    else projects.set(project, (projects.get(project) ?? 0) + 1);
+  }
+  const counts = { loose, projects };
+  placed.set(token, counts);
+  return counts;
+}
+
 /**
  * What the internal location route answers for one Page or content
  * document: IDs only. `ancestors` is nearest first; `complete` says it

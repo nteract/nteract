@@ -33,10 +33,10 @@ export type ToolResponses = {
     [key: string]: unknown;
   };
   list_projects: {
-    projects?: readonly Pick<
+    projects?: readonly (Pick<
       Project,
       "project_id" | "title" | "description" | "document_id" | "role"
-    >[];
+    > & { page_count?: number })[];
     principal?: string;
     [key: string]: unknown;
   };

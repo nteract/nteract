@@ -177,7 +177,6 @@ export type LibraryProps = {
   /** Whether this account may make Pages. Every browser sign-in may (emptyMessage). */
   canWrite?: boolean;
   drafts?: readonly LibraryPageItem[];
-  notice?: string;
   creating?: boolean;
   onViewChange: (view: LibraryView, options?: LibraryViewChangeOptions) => void;
   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
@@ -275,7 +274,6 @@ export function Library({
   projectsStatus = "ready",
   canWrite = true,
   drafts = [],
-  notice = "",
   creating = false,
   onViewChange,
   onOpen,
@@ -1002,11 +1000,6 @@ export function Library({
         )}
         <span className="library-progress" data-active={pending} aria-hidden="true" />
       </div>
-      {notice && (
-        <p className="muted quota-notice" role="status">
-          {notice}
-        </p>
-      )}
       <div className="library-body" data-stale={view.searching}>
         {/* Announces a request over rows that still show; the bar above is
             its visible half. */}

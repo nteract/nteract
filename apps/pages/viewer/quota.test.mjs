@@ -1,21 +1,28 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { quotaNotice, trashCount } from "./quota.ts";
+import { quotaBanner, quotaUsage, trashCount, usageLabel } from "./quota.ts";
 
-test("Home shows usage only from 90% of the limit", () => {
-  assert.equal(quotaNotice({ limit: 250, count: 224 }), null);
+test("usage warns from 90% of the limit, and says when it is full or off", () => {
+  const level = (limit, count) => quotaUsage({ limit, count }).level;
+  assert.equal(level(250, 224), "ok");
+  assert.equal(level(250, 225), "near");
+  assert.equal(level(250, 250), "full");
+  assert.equal(level(250, 251), "full");
+  assert.equal(level(0, 4), "off");
+  assert.equal(usageLabel(quotaUsage({ limit: 1000, count: 818 })), "818 of 1,000 Pages");
+  assert.equal(usageLabel(quotaUsage({ limit: 1, count: 1 })), "1 of 1 Page");
+});
+
+test("the banner shows only once no new Page can be made", () => {
+  const banner = (limit, count) => quotaBanner(quotaUsage({ limit, count }));
+  assert.equal(banner(250, 100), null);
+  assert.equal(banner(250, 249), null);
   assert.equal(
-    quotaNotice({ limit: 250, count: 225 }),
-    "You're using 225 Pages of 250 Pages in this alpha release.",
+    banner(1000, 1000),
+    "You're using 1,000 of 1,000 Pages, the limit for this alpha release. Move Pages to Trash to make room for new ones.",
   );
-  assert.equal(
-    quotaNotice({ limit: 1000, count: 1000 }),
-    "You're using 1,000 Pages of 1,000 Pages, the limit for this alpha release. Move Pages to Trash to make room for new ones.",
-  );
-  assert.equal(
-    quotaNotice({ limit: 0, count: 4 }),
-    "Creating Pages is turned off for this account.",
-  );
+  assert.equal(banner(0, 4), "Creating Pages is turned off for this account.");
+  assert.equal(quotaBanner(null), null);
 });
 
 test("a missing or malformed quota shows nothing", () => {
@@ -28,7 +35,7 @@ test("a missing or malformed quota shows nothing", () => {
     { limit: -1, count: 0 },
     { limit: 250, count: 1.5 },
   ])
-    assert.equal(quotaNotice(quota), null, JSON.stringify(quota));
+    assert.equal(quotaUsage(quota), null, JSON.stringify(quota));
 });
 
 test("the Trash count is 0 unless the quota carries a whole number of Pages", () => {

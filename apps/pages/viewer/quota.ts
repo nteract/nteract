@@ -1,8 +1,7 @@
-/** Share of the Page limit at which Home starts showing usage. */
-export const QUOTA_NOTICE_SHARE = 0.9;
+/** Share of the Page limit at which the account menu starts warning. */
+export const QUOTA_NEAR_SHARE = 0.9;
 
-const pages = (value: number): string =>
-  `${value.toLocaleString("en-US")} ${value === 1 ? "Page" : "Pages"}`;
+const amount = (value: number): string => value.toLocaleString("en-US");
 
 /**
  * How many of the caller's Pages are in Trash, from list_pages' `quota`
@@ -15,11 +14,17 @@ export function trashCount(quota: unknown): number {
 }
 
 /**
- * Home's usage note for list_pages' `quota` (`{ limit, count }`, the
- * caller's own active Pages), or null below 90% of the limit. A missing or
- * malformed quota, as from an earlier build, shows nothing.
+ * How much of the Page limit an account uses. `near` starts at
+ * QUOTA_NEAR_SHARE of the limit, `full` is at or past it, and `off` is a
+ * limit of 0, which turns creating Pages off.
  */
-export function quotaNotice(quota: unknown): string | null {
+export type QuotaUsage = { count: number; limit: number; level: "ok" | "near" | "full" | "off" };
+
+/**
+ * list_pages' `quota` (`{ limit, count }`, the caller's own active Pages) as
+ * the account menu shows it, or null when it is missing or malformed.
+ */
+export function quotaUsage(quota: unknown): QuotaUsage | null {
   if (!quota || typeof quota !== "object" || !("limit" in quota) || !("count" in quota))
     return null;
   const { limit, count } = quota;
@@ -32,9 +37,25 @@ export function quotaNotice(quota: unknown): string | null {
     count < 0
   )
     return null;
-  if (limit === 0) return "Creating Pages is turned off for this account.";
-  if (count < limit * QUOTA_NOTICE_SHARE) return null;
-  if (count >= limit)
-    return `You're using ${pages(count)} of ${pages(limit)}, the limit for this alpha release. Move Pages to Trash to make room for new ones.`;
-  return `You're using ${pages(count)} of ${pages(limit)} in this alpha release.`;
+  const level =
+    limit === 0
+      ? "off"
+      : count >= limit
+        ? "full"
+        : count >= limit * QUOTA_NEAR_SHARE
+          ? "near"
+          : "ok";
+  return { count, limit, level };
+}
+
+/** "818 of 900 Pages". */
+export const usageLabel = ({ count, limit }: QuotaUsage): string =>
+  `${amount(count)} of ${amount(limit)} ${limit === 1 ? "Page" : "Pages"}`;
+
+/** What the library's banner says once no new Page can be made, or null. */
+export function quotaBanner(usage: QuotaUsage | null): string | null {
+  if (usage?.level === "off") return "Creating Pages is turned off for this account.";
+  if (usage?.level === "full")
+    return `You're using ${usageLabel(usage)}, the limit for this alpha release. Move Pages to Trash to make room for new ones.`;
+  return null;
 }

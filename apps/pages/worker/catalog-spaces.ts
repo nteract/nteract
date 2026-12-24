@@ -28,7 +28,8 @@ import {
   spaceIndexSource,
   withTimeout,
 } from "./catalog-index.ts";
-import { projectHoldsPages } from "./catalog-location.ts";
+import { placedCounts, projectHoldsPages } from "./catalog-location.ts";
+import type { locationScanMemo } from "./catalog-scan-memo.ts";
 import { catalogTitle, lifecycleIndexItem, projectLifecycle } from "./catalog.ts";
 import { forwarded } from "./gateway-forward.ts";
 import type { CatalogHostEnv } from "./host-env.ts";
@@ -85,6 +86,7 @@ export interface CatalogSpacesHost {
   env: CatalogHostEnv;
   readonly storage: ReturnType<typeof countedStorage<DurableObjectStorage>>;
   projectReads: ReturnType<typeof projectReads>;
+  scans: ReturnType<typeof locationScanMemo>;
   locationShape(): Promise<unknown>;
   requirePageRoom(limit: number): Promise<void>;
   indexInBackground(principal: string, items: OwnedIndexItem[], marks: PageIndexMark[]): void;
@@ -968,6 +970,24 @@ export async function getSpace(host: CatalogSpacesHost, request: Request, args: 
   return json(space);
 }
 
+/**
+ * `spaces` with `page_count` on each one this account owns: its active Pages
+ * at any depth, from this Catalog's own entries. A Project another account
+ * owns carries none, since only its owner's Catalog knows its Pages.
+ */
+async function withPageCounts<Space extends { space_id: string; owner?: unknown }>(
+  host: CatalogSpacesHost,
+  principal: string,
+  spaces: Space[],
+): Promise<(Space & { page_count?: number })[]> {
+  if (!spaces.some((space) => space.owner === principal)) return spaces;
+  const { scan, token } = await host.scans.read(host.storage);
+  const { projects } = placedCounts(token, scan.entries);
+  return spaces.map((space) =>
+    space.owner === principal ? { ...space, page_count: projects.get(space.space_id) ?? 0 } : space,
+  );
+}
+
 /** Spaces this account owns, newest change first. D1 rows choose
  * candidates; each must match this account's own `space/` entry, which
  * supplies what is returned. */
@@ -1112,7 +1132,7 @@ export async function listSpaces(
     const last = sorted[limit - 1];
     await prepareIndex();
     return json({
-      spaces: sorted.slice(0, limit),
+      spaces: await withPageCounts(host, identity.principal, sorted.slice(0, limit)),
       limit,
       next_cursor:
         sorted.length > limit
@@ -1181,7 +1201,11 @@ export async function listSpaces(
   found ??= await timing.measure("candidates", async () => scan(await spaceCatalogSource(storage)));
   const more = found.length > limit;
   return json({
-    spaces: found.slice(0, limit).map(({ space }) => space),
+    spaces: await withPageCounts(
+      host,
+      identity.principal,
+      found.slice(0, limit).map(({ space }) => space),
+    ),
     limit,
     next_cursor: more
       ? await sealCursor(host.env, context, {

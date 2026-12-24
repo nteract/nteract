@@ -167,6 +167,12 @@ test("an answer fills a cover's previews, count and age", () => {
     activityAt: "2026-03-01T00:00:00Z",
     previews: pages.slice(0, 2),
   });
+  // A count the record gave stands where one request can't reach the end.
+  const counted = { ...cover, count: 120, exact: true };
+  const partial = answeredCover(counted, { name: "shown", rows: pages, more: true });
+  assert.deepEqual([partial.count, partial.exact], [120, true]);
+  const whole = answeredCover(counted, { name: "shown", rows: pages, more: false });
+  assert.deepEqual([whole.count, whole.exact], [3, true]);
   // The Project record's own time stands when it is the later one.
   const empty = answeredCover(cover, { name: "shown", rows: [], more: true });
   assert.deepEqual([empty.count, empty.exact, empty.activityAt], [0, false, cover.activityAt]);

@@ -112,7 +112,9 @@ test("membership discovery, inherited Pages, revocation, and owner-only sharing 
     (await w.call("member", "get_project", { project_id: project.project_id })).body.role,
     "editor",
   );
-  assert.equal((await w.call("member", "list_projects")).body.projects.length, 1);
+  const [shared] = (await w.call("member", "list_projects")).body.projects;
+  assert.equal(shared.project_id, project.project_id);
+  assert.equal("page_count" in shared, false, "only the owner's listing counts its Pages");
   const pages = await w.call("member", "list_pages", { project_id: project.project_id });
   assert.equal(pages.status, 200, JSON.stringify(pages.body));
   assert.ok(pages.body.pages.some((page) => page.page_id === child.page_id));

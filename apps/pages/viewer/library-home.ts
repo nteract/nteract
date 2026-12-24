@@ -3,11 +3,12 @@
 // page), never a request of its own. Pure: the caller passes both, and says
 // whether the listing reached its end.
 //
-// A listed Project carries no Page count, no member count and no activity
-// time of its own. What Home says about a Project comes from the rows:
-// - Its Pages are the loaded rows placed in it. The count is exact once the
-//   listing has no more rows to load; before that it is a floor. For a
-//   Project another person owns it is always a floor.
+// A listed Project carries no member count and no activity time of its own.
+// What Home says about a Project:
+// - Its Page count is the record's `page_count`, which list_projects gives
+//   for a Project the account owns. Without one (another person's Project),
+//   the loaded rows count it once the listing has no more to load, and only
+//   for an owned Project. Otherwise the count is unknown, and Home shows none.
 // - Its last activity is its newest loaded row's (rows arrive most recently
 //   active first), or the Project record's own `updated_at` when that is
 //   later or no row of it has loaded.
@@ -37,6 +38,7 @@ export type HomeProjectInput = {
   description?: string | null;
   role?: unknown;
   updated_at?: unknown;
+  page_count?: unknown;
   [key: string]: unknown;
 };
 /** How many Pages a place holds, as far as the loaded rows tell. */
@@ -125,6 +127,13 @@ export function projectCovers<T extends HomeRow>(
       );
       const own = typeof project.updated_at === "string" ? project.updated_at : null;
       const shared = typeof project.role === "string" && project.role !== "owner";
+      const listed =
+        typeof project.page_count === "number" && Number.isSafeInteger(project.page_count)
+          ? project.page_count
+          : null;
+      // The unfiltered listing does not promise every Page of a Project
+      // someone else owns, so its rows never count one.
+      const exact = listed !== null || (complete && !shared);
       return {
         id: project.project_id,
         title: project.title || "Untitled",
@@ -132,10 +141,14 @@ export function projectCovers<T extends HomeRow>(
         accent: groupAccent({ key: `project:${project.project_id}` }).accent,
         activityAt: laterActivity(newest, own),
         shared,
-        count: pages.length,
-        // The unfiltered listing does not promise every Page of a Project
-        // someone else owns, so its count is a floor however much has loaded.
-        exact: complete && !shared,
+        // The two answers can be moments apart, so rows already loaded raise
+        // a listed count, and a finished listing replaces it.
+        count: !exact
+          ? 0
+          : complete && !shared
+            ? pages.length
+            : Math.max(listed ?? 0, pages.length),
+        exact,
         previews: pages.slice(0, HOME_COVER_PREVIEWS),
       };
     })
@@ -189,7 +202,7 @@ export function homeSections<T extends HomeRow>(
 }
 
 /**
- * "12 Pages", "1 Page", or "12+ Pages" while more rows could still load.
+ * "12 Pages", "1 Page", or "50+ Pages" for a floor (project-covers.ts).
  * Null when nothing is known: no row of the place has loaded and more could.
  */
 export function pageCountLabel({ count, exact }: HomeCount): string | null {
