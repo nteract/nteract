@@ -147,6 +147,27 @@ enable. State persists under `dist/.celld`. A Page records its storage
 mode at creation; changing a persistence flag doesn't migrate local documents.
 The notebook `cargo xtask dev` workflow doesn't start Pages.
 
+The local issuer signs a browser in as `dev@localhost` (Local Developer). It
+has more people to try sharing with: Alice, Bob, Dana, Priya, Sam and Ines,
+and `quietfox7`, whose name is a handle that Pages leaves unnamed. To sign in
+as one of them, open `http://localhost:9894/dev/oidc/accounts?next=/api/auth/login`
+and choose. The browser keeps the choice for later sign-ins. `pnpm run dev`
+prints the link.
+
+`pnpm run seed` fills the running server with demo data, with no browser. It
+signs in as those people and has them share Pages with `dev@localhost`:
+
+```sh
+pnpm run seed                          # every scenario
+pnpm run seed -- shared                # one scenario
+pnpm run seed -- --for alice@localhost # for another account
+pnpm run seed -- --origin http://localhost:9912
+```
+
+It reads `PAGES_PORT` like `pnpm run dev`, works on a loopback origin only,
+and makes nothing twice when run again. Scenarios are in
+`scripts/seed-demo-data.ts`; `shared` fills Shared with you.
+
 For a deployment with a passkey issuer, see [authsu passkey sign-in](DEPLOYMENT.md#authsu-passkey-sign-in).
 It covers the Pages and issuer settings, the optional sign-in redirect on the
 home URL, and connecting an MCP client with the same Pages account.

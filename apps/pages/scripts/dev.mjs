@@ -77,7 +77,9 @@ await writeFile(
 console.log(
   authsuUrl
     ? `Pages: ${origin}. Signs in with authsu at ${authsuUrl}. State persists under dist/.celld.`
-    : `Pages: ${origin}. Local OIDC signs in as dev@localhost. State persists under dist/.celld.`,
+    : `Pages: ${origin}. Local OIDC signs in as dev@localhost. State persists under dist/.celld.\n` +
+        `Sign in as someone else: ${origin}/dev/oidc/accounts?next=${encodeURIComponent("/api/auth/login")}\n` +
+        "Demo data: pnpm run seed",
 );
 const child = spawn(
   "celld",
