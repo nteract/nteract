@@ -7,10 +7,11 @@
 //! standalone `runtimed` falls back to `"standalone"` / `"default"`.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{watch, Notify};
 
 use crate::client::ClientError;
 use notebook_protocol::connection::{
@@ -25,8 +26,19 @@ pub struct EnvironmentHostOptions {
     pub project_file_order: EnvironmentHostProjectFileOrder,
 }
 
+/// How far the lease has got. Only the stream task moves it on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LeaseState {
+    Open,
+    /// The daemon hung up, which it does after it removes the lease.
+    Released,
+    /// The daemon didn't answer a close request in time.
+    TimedOut,
+}
+
 pub struct EnvironmentHostRegistration {
-    close_tx: mpsc::Sender<oneshot::Sender<Result<(), ClientError>>>,
+    close_requested: Arc<Notify>,
+    state: watch::Receiver<LeaseState>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -91,60 +103,67 @@ impl EnvironmentHostRegistration {
             return Ok(None);
         }
 
-        let (close_tx, mut close_rx) = mpsc::channel::<oneshot::Sender<Result<(), ClientError>>>(1);
-        let task = tokio::spawn(async move {
-            let mut buf = [0u8; 64];
-            let reply = tokio::select! {
-                biased;
-                reply = close_rx.recv() => reply,
-                // Wait for daemon EOF if the daemon closes first.
-                _ = async {
-                    loop {
-                        match stream.read(&mut buf).await {
-                            Ok(0) | Err(_) => break,
-                            Ok(_) => {}
-                        }
-                    }
-                } => None,
-            };
-
-            // Any byte asks the daemon to end the lease. `shutdown` alone is not
-            // enough: Windows named pipes have no half-close to signal EOF with.
-            let _ = stream.write_all(&[0]).await;
-            let _ = stream.shutdown().await;
-            // The daemon hangs up after it removes the lease.
-            let released = tokio::time::timeout(TIMEOUT, async {
-                loop {
-                    match stream.read(&mut buf).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {}
-                    }
-                }
-            })
-            .await;
-            drop(stream);
-
-            if let Some(reply) = reply {
-                let _ = reply.send(released.map_err(|_| ClientError::Timeout));
+        let close_requested = Arc::new(Notify::new());
+        let (state_tx, state) = watch::channel(LeaseState::Open);
+        let task = tokio::spawn({
+            let close_requested = close_requested.clone();
+            async move {
+                let daemon_closed_first = tokio::select! {
+                    biased;
+                    _ = close_requested.notified() => false,
+                    _ = read_to_eof(&mut stream) => true,
+                };
+                let released = daemon_closed_first
+                    || tokio::time::timeout(TIMEOUT, async {
+                        // Any byte asks the daemon to end the lease. `shutdown`
+                        // alone is not enough: Windows named pipes have no
+                        // half-close to signal EOF with.
+                        let _ = stream.write_all(&[0]).await;
+                        let _ = stream.shutdown().await;
+                        read_to_eof(&mut stream).await;
+                    })
+                    .await
+                    .is_ok();
+                drop(stream);
+                state_tx.send_replace(if released {
+                    LeaseState::Released
+                } else {
+                    LeaseState::TimedOut
+                });
             }
         });
 
-        Ok(Some(Self { close_tx, task }))
+        Ok(Some(Self {
+            close_requested,
+            state,
+            task,
+        }))
     }
 
     /// End the lease and wait for the daemon to release it.
     ///
     /// Returns [`ClientError::Timeout`] when the daemon doesn't confirm. The
     /// stream is gone by then, so the daemon still drops the lease once it
-    /// notices. Later and concurrent calls wait for the same close.
+    /// notices. Every call reports the outcome of the same close.
     pub async fn close(&self) -> Result<(), ClientError> {
-        let (tx, rx) = oneshot::channel();
-        if self.close_tx.send(tx).await.is_err() {
-            return Ok(());
+        self.close_requested.notify_one();
+        let mut state = self.state.clone();
+        let outcome = state
+            .wait_for(|state| *state != LeaseState::Open)
+            .await
+            .map(|state| *state);
+        match outcome {
+            Ok(LeaseState::TimedOut) => Err(ClientError::Timeout),
+            Ok(LeaseState::Released | LeaseState::Open) => Ok(()),
+            // The task stopped without an outcome.
+            Err(error) => Err(protocol_error(error)),
         }
-        // The task drops queued replies when it ends, which is after the close.
-        rx.await.unwrap_or(Ok(()))
     }
+}
+
+async fn read_to_eof(stream: &mut (impl AsyncRead + Unpin)) {
+    let mut buf = [0u8; 64];
+    while matches!(stream.read(&mut buf).await, Ok(read) if read > 0) {}
 }
 
 impl Drop for EnvironmentHostRegistration {
@@ -160,6 +179,7 @@ fn protocol_error(error: impl std::fmt::Display) -> ClientError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::oneshot;
 
     async fn open(client: tokio::io::DuplexStream) -> EnvironmentHostRegistration {
         EnvironmentHostRegistration::on_stream(client, EnvironmentHostOptions::default())
@@ -202,5 +222,28 @@ mod tests {
             close.await.unwrap().unwrap();
         }
         registration.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn every_caller_sees_a_close_the_daemon_never_confirms() {
+        let (client, mut server) = tokio::io::duplex(4096);
+        let (accepted_tx, accepted) = oneshot::channel();
+        let daemon = tokio::spawn(async move {
+            accept(&mut server).await;
+            accepted_tx.send(()).unwrap();
+            // Holds the stream open without answering.
+            std::future::pending::<()>().await;
+        });
+        let registration = open(client).await;
+        accepted.await.unwrap();
+
+        let (first, second) = tokio::join!(registration.close(), registration.close());
+        assert!(matches!(first, Err(ClientError::Timeout)));
+        assert!(matches!(second, Err(ClientError::Timeout)));
+        assert!(matches!(
+            registration.close().await,
+            Err(ClientError::Timeout)
+        ));
+        daemon.abort();
     }
 }

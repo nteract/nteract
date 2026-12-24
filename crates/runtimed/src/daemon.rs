@@ -5290,6 +5290,17 @@ impl Daemon {
             .await
     }
 
+    /// Why the daemon may not provide a `env_type` env while a host manages
+    /// Conda, or `None` when it may.
+    fn host_managed_refusal(&self, env_type: EnvType) -> Option<EnvAcquireError> {
+        (env_type == EnvType::Conda && self.is_conda_host_managed()).then(|| {
+            EnvAcquireError::BuildFailed {
+                env_type,
+                reason: "Conda environments are managed by Kilo Desktop".to_string(),
+            }
+        })
+    }
+
     /// Shared UV/Conda take loop. Each iteration observes the pool once and
     /// acts on [`decide_take`].
     async fn take_prewarmed_env(
@@ -5315,11 +5326,8 @@ impl Daemon {
         loop {
             // Checked on every pass: a host lease zeroes the pool target and
             // wakes waiters, which must not turn into an on-demand build.
-            if env_type == EnvType::Conda && self.is_conda_host_managed() {
-                return Err(EnvAcquireError::BuildFailed {
-                    env_type,
-                    reason: "Conda environments are managed by Kilo Desktop".to_string(),
-                });
+            if let Some(refusal) = self.host_managed_refusal(env_type) {
+                return Err(refusal);
             }
             // Register both wake-ups before observing the pool and the
             // shutdown flag. `notify_waiters` stores no permit, so a
@@ -5505,6 +5513,12 @@ impl Daemon {
         if committed {
             guard.release_and_delete().await;
             return Err(EnvAcquireError::ShuttingDown);
+        }
+        // Last check before the build starts. The caller decided to build
+        // several awaits ago, and a lease may have arrived since.
+        if let Some(refusal) = self.host_managed_refusal(env_type) {
+            guard.release_and_delete().await;
+            return Err(refusal);
         }
 
         info!(
@@ -7950,6 +7964,7 @@ impl Daemon {
 
     /// Create a single Conda environment via subprocess and add it to the pool.
     async fn create_conda_env(self: &Arc<Self>) {
+        let conda_install_packages = self.conda_pool_packages().await;
         if self.is_conda_host_managed() {
             // Every caller reserved one warming slot before calling us.
             // Release it so a later standalone pass can refill the pool.
@@ -7962,7 +7977,6 @@ impl Daemon {
         }
         let temp_id = format!("{}{}", crate::POOL_PREFIX_CONDA, uuid::Uuid::new_v4());
         let env_path = self.config.cache_dir.join(&temp_id);
-        let conda_install_packages = self.conda_pool_packages().await;
 
         self.conda_pool
             .lock()
@@ -13237,6 +13251,29 @@ mod tests {
                 if reason.contains("managed by")),
             "{result:?}"
         );
+    }
+
+    /// The decision to build can predate a lease, so the build itself refuses.
+    #[tokio::test]
+    async fn on_demand_conda_build_refuses_under_a_host_lease() {
+        let temp_dir = TempDir::new().unwrap();
+        let daemon = Daemon::new_for_test(lease_test_config(&temp_dir)).unwrap();
+        let _lease = daemon.host_environment.register(
+            notebook_protocol::connection::EnvironmentHostCondaMode::HostManaged,
+            notebook_protocol::connection::EnvironmentHostProjectFileOrder::Default,
+        );
+
+        let result = daemon
+            .build_on_demand_env(EnvType::Conda, None)
+            .await
+            .map(|(env, _)| env.venv_path);
+
+        assert!(
+            matches!(&result, Err(EnvAcquireError::BuildFailed { reason, .. })
+                if reason.contains("managed by")),
+            "{result:?}"
+        );
+        assert!(daemon.conda_pool.lock().await.tracked_paths().is_empty());
     }
 
     #[test]

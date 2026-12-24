@@ -3064,6 +3064,12 @@ pub(crate) async fn try_conda_pool_for_inline_deps(
                 "[notebook-sync] Inline Conda deps are additive to pool env, delta: {:?}",
                 delta
             );
+            // A host may have taken over since the env was taken. The caller
+            // hands the launch over when it sees the same lease.
+            if room.is_conda_host_managed() {
+                guard.release_and_delete().await;
+                return Err(());
+            }
             let conda_env = kernel_env::CondaEnvironment {
                 env_path: env.venv_path.clone(),
                 python_path: env.python_path.clone(),
