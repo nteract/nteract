@@ -894,6 +894,17 @@ and expires after 24 hours. Pagination is best-effort: a Page whose title or sha
 changes mid-traversal can move across the cursor, and so can a Page whose content
 changes under the activity sort.
 
+Home's listing, the first page of everything in activity order, answers from the
+account's own Catalog entries when it can, with no D1 round trip
+([catalog-home.ts](worker/catalog-home.ts)). It can when a comparison with D1 has
+succeeded under the current label and the whole list fits on that page. The
+Catalog never answers that an account has nothing: an empty list goes to D1,
+because a share can reach D1 and miss the Catalog. After answering, Home
+starts a comparison if the last attempt is more than a minute old. The
+comparison advances the reconcile pass, then adds an entry for any shared Page
+D1 lists and the Catalog lacks, once its Page host allows it, so that Page lists
+from the next Home on. An account with more than 100 shared Pages lists from D1.
+
 `project_id: "none"` lists the caller's Pages in no Project, at any depth under
 a top-level Page. It refuses `in_trash`, `access: "shared"` and `parent_id`.
 A listing outside Trash that the caller's own Catalog answers carries

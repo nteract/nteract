@@ -23,6 +23,7 @@ import {
   catalogIndexTimeouts,
   catalogSource,
   childIdSource,
+  compareActivity,
   coolIndex,
   forgetIndexBookmark,
   indexReader,
@@ -57,6 +58,13 @@ import {
   sharedPagesUnavailable,
   tagsUnavailable,
 } from "./host-support.ts";
+import {
+  compareHome,
+  fitsOnePage,
+  homeComparisonDue,
+  isHomeListing,
+  readHomeState,
+} from "./catalog-home.ts";
 import { deliverOffers, listingQuery, readMemberRows, type MemberRows } from "./member-listing.ts";
 import { attachOwners, listedOwnerName, listedRole, type Sharers } from "./listing-owners.ts";
 import { identityAudienceKeys } from "./organization-access.ts";
@@ -81,6 +89,8 @@ export interface CatalogListingHost {
   env: CatalogHostEnv;
   readonly storage: ReturnType<typeof countedStorage<DurableObjectStorage>>;
   scans: ReturnType<typeof locationScanMemo>;
+  /** Run `work` in this Catalog's queue once the current request has answered. */
+  afterAnswer(work: () => Promise<void>): void;
   verifyShared(
     request: Request,
     pageId: string,
@@ -328,12 +338,62 @@ export async function listPages(
   const epoch = catalogIndexEpoch(host.env);
   let db: D1Database | null = null;
   let source;
+  const fromEntries = () =>
+    timing.measure("candidates", async () =>
+      scanCandidates(
+        host,
+        request,
+        identity,
+        // Children of a shared parent are the IDs its owner's Catalog
+        // returned, whether or not this account has discovered them.
+        sharedChildren
+          ? childIdSource(sharedChildren, options.sort)
+          : await catalogSource(storage, {
+              inTrash: options.inTrash,
+              needle: options.needle,
+              sort: options.sort,
+              keep,
+              owned: options.access === "shared" ? () => false : (entry) => located(entry.page_id),
+              // Shared Pages are never in a Project here, and never under a
+              // parent this account owns.
+              shared:
+                options.access !== "owned" &&
+                !options.spaceId &&
+                !options.loose &&
+                options.parentId === undefined,
+            }),
+        options,
+        scope,
+        after,
+        null,
+      ),
+    );
+  let result;
+  // Home answers from the entries when catalog-home.ts says they may.
+  if (
+    epoch &&
+    isHomeListing(options) &&
+    (await fitsOnePage(host, counts["page/"], options.limit))
+  ) {
+    const home = await readHomeState(host, epoch);
+    if (home.name === "proven") {
+      const listed = await fromEntries();
+      // The whole list is here, so it orders by the times it shows.
+      if (listed.pages.length)
+        result = {
+          ...listed,
+          pages: listed.pages.sort(compareActivity),
+          source: "catalog" as const,
+        };
+    }
+    if (homeComparisonDue(host, home)) host.afterAnswer(() => compareHome(host, request, identity));
+  }
   // While D1 is cooling after failing a D1 walk, only that kind of walk
   // opens it, so a restart can't pin D1 again (opensIndex).
   const opens = opensIndex({ pinned, cooldown: await readIndexCooldown(storage) });
   // D1 rows don't carry the location derived from this account's entries,
   // so a listing filtered by Project or parent reads the entries.
-  if (epoch && !filtered && opens) {
+  if (!result && epoch && !filtered && opens) {
     try {
       db = await timing.measure("d1_open", () =>
         withTimeout(catalogIndexDatabase(host.env, host.ctx), catalogIndexTimeouts.read),
@@ -377,7 +437,6 @@ export async function listPages(
       await forgetIndexBookmark(storage);
     }
   }
-  let result;
   if (source) {
     try {
       result = {
@@ -408,35 +467,7 @@ export async function listPages(
     );
   }
   result ??= {
-    ...(await timing.measure("candidates", async () =>
-      scanCandidates(
-        host,
-        request,
-        identity,
-        // Children of a shared parent are the IDs its owner's Catalog
-        // returned, whether or not this account has discovered them.
-        sharedChildren
-          ? childIdSource(sharedChildren, options.sort)
-          : await catalogSource(storage, {
-              inTrash: options.inTrash,
-              needle: options.needle,
-              sort: options.sort,
-              keep,
-              owned: options.access === "shared" ? () => false : (entry) => located(entry.page_id),
-              // Shared Pages are never in a Project here, and never under a
-              // parent this account owns.
-              shared:
-                options.access !== "owned" &&
-                !options.spaceId &&
-                !options.loose &&
-                options.parentId === undefined,
-            }),
-        options,
-        scope,
-        after,
-        null,
-      ),
-    )),
+    ...(await fromEntries()),
     source: "catalog" as const,
   };
   // A move while the Page hosts were returning titles invalidates the

@@ -23,6 +23,10 @@ import {
   settlePageMark,
 } from "./catalog-index.ts";
 import { Storage, world } from "./projects-fixture.mjs";
+import { homeComparisonBounds } from "./catalog-home.ts";
+
+// These listings test D1. catalog-home.test.mjs tests Home's own answer.
+homeComparisonBounds.enabled = false;
 
 const TABLE = new URL("../test/fixtures/machines/account-index.json", import.meta.url);
 const MARK_TABLE = new URL("../test/fixtures/machines/page-index-mark.json", import.meta.url);

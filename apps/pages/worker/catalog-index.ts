@@ -2064,6 +2064,10 @@ const ORDERS: Record<ListSort, ListOrder> = {
 
 const listOrder = (sort: ListSort): ListOrder => ORDERS[sort] ?? ORDERS.activity;
 
+/** The activity order, for rows that are all in hand. */
+export const compareActivity = (a: ListingRow, b: ListingRow): number =>
+  ORDERS.activity.compare(a, b);
+
 /**
  * The position a Page listing in `sort` resumes from after `row`: a D1 row, a
  * Catalog fallback row or a child ID row. Activity, created and trashed
