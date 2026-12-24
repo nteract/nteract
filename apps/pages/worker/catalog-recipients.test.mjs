@@ -281,6 +281,62 @@ test("the open route creates the Catalog and is for hosts only", async (t) => {
   assert.deepEqual([...(await placedAccounts(f.env, [owner]))], []);
 });
 
+/** Accounts whose index D1 has brought up to date. */
+const synced = (db) =>
+  db.rows("SELECT principal FROM pages_catalog_accounts").map((row) => row.principal);
+
+test("signing in brings an empty account's index up to date before its first Home", async (t) => {
+  const f = await catalogFixture(t);
+  await openCatalog(f.env, member);
+  assert.deepEqual(synced(f.db), [member]);
+  const batch = t.mock.method(f.db, "batch");
+  const { source, body } = await f.list(member);
+  assert.equal(source, "index");
+  assert.deepEqual(body.pages, []);
+  const spaces = await f.ask(member, "list_spaces");
+  assert.equal(spaces.status, 200);
+  assert.deepEqual((await spaces.json()).spaces, []);
+  assert.equal(batch.mock.callCount(), 0, "neither listing has anything left to write");
+});
+
+test("a Page shared after sign-in prepared the index is on the first Home", async (t) => {
+  const f = await catalogFixture(t);
+  await openCatalog(f.env, member);
+  f.addPage(id(1), "Shared", viewerAcl).cacheTitle();
+  await f.settle();
+  assert.deepEqual(ids(await f.list(member)), [id(1)]);
+});
+
+test("signing in leaves the index of an account with Pages to its own listing", async (t) => {
+  const f = await catalogFixture(t);
+  f.addPage(id(1), "Shared", viewerAcl).cacheTitle();
+  await f.settle();
+  await openCatalog(f.env, member);
+  await f.catalog(owner).ctx.storage.put(`page/${id(2)}`, {
+    page_id: id(2),
+    title: "Owned",
+    created_at: at(1),
+    updated_at: at(1),
+  });
+  await openCatalog(f.env, owner);
+  assert.deepEqual(synced(f.db), []);
+  assert.deepEqual(ids(await f.list(member)), [id(1)]);
+});
+
+test("when sign-in can't prepare the index, the first Home still answers", async (t) => {
+  const f = await catalogFixture(t);
+  await f.arrive(member);
+  const logged = t.mock.method(console, "error", () => {});
+  const down = t.mock.method(f.db, "batch", async () => {
+    throw new Error("D1 is out");
+  });
+  await openCatalog(f.env, member);
+  assert.ok(logged.mock.callCount() > 0);
+  down.mock.restore();
+  assert.deepEqual((await f.list(member)).body.pages, []);
+  assert.deepEqual(synced(f.db), [member]);
+});
+
 test("search and comment pushes wait for a newcomer's Catalog", async (t) => {
   const f = await catalogFixture(t);
   const watched = watchCatalogs(t, f.env);

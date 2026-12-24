@@ -70,7 +70,12 @@ import { forwardedPageLimit, quotaError } from "./page-quota.ts";
 import { AfterQueue, serialQueue } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { INBOX_OPERATIONS, OPEN_CATALOG_PATH, catalogLane } from "./catalog-lanes.ts";
-import { catalogPlaced, placeCatalog, placementBounds } from "./catalog-recipients.ts";
+import {
+  catalogPlaced,
+  placeCatalog,
+  placementBounds,
+  prepareEmptyIndex,
+} from "./catalog-recipients.ts";
 import {
   adoptSearchEpoch,
   migrateSearchIndex,
@@ -614,8 +619,9 @@ export class Catalog {
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw new HttpError(403, "Host only");
         // Not `place`: a failure here leaves the first listing free to try again.
-        if (this.ctx.id.name)
-          await placeCatalog(this.env, this.storage, this.ctx.id.name, this.ctx);
+        const principal = this.ctx.id.name;
+        if (principal && (await placeCatalog(this.env, this.storage, principal, this.ctx)))
+          await prepareEmptyIndex(this.env, this.ctx, this.storage, principal);
         return json({ ok: true });
       }
       if (pathname === "/internal/project-discovery") {

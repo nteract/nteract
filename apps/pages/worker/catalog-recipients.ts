@@ -28,9 +28,12 @@
  */
 import { logFailure } from "./auth.ts";
 import {
+  catalogIndexDatabase,
   catalogIndexEpoch,
   catalogIndexTimeouts,
   migrateCatalogIndex,
+  reconcileAccountIndex,
+  reconcileSpaceIndex,
   withTimeout,
   type CatalogEnv,
   type D1Database,
@@ -38,7 +41,8 @@ import {
 import { catalogTitle } from "./catalog.ts";
 import { OPEN_CATALOG_PATH } from "./catalog-lanes.ts";
 import { migrateSchema } from "./d1-schema.ts";
-import { isolateSetup } from "./isolate-setup.ts";
+import { isolateSetup, type PagesD1Database } from "./isolate-setup.ts";
+import { invitationsReady } from "./project-invitations.ts";
 import type { WaitUntilContext } from "./request-hold.ts";
 import { recordOpenedProject, type PagesDurableObjectStorage } from "./project-opened.ts";
 import { validSpaceId } from "./spaces.ts";
@@ -291,6 +295,41 @@ export async function placeCatalog(
   } catch (error) {
     logFailure(error, "catalog-placement");
     return false;
+  }
+}
+
+/**
+ * Bring an account with no Pages up to date in D1, so its first Home doesn't
+ * wait for it: that listing always asks D1, for Pages shared with the account.
+ * Runs in the Catalog's queue, ahead of that listing. Any other account is left
+ * alone. Its Home can answer from the Catalog's own entries, and its shared
+ * Pages can be checked only on its own request. A failure leaves the work to
+ * the first listing.
+ */
+export async function prepareEmptyIndex(
+  env: RecipientEnv,
+  ctx: WaitUntilContext,
+  storage: PagesDurableObjectStorage,
+  principal: string,
+): Promise<void> {
+  const epoch = catalogIndexEpoch(env);
+  if (!epoch) return;
+  try {
+    for (const prefix of ["page/", "trash/", "shared/"])
+      if ((await storage.list({ prefix, limit: 1 })).size) return;
+    // Home lists Projects too, which reads this account's invitations.
+    const [db] = await withTimeout(
+      Promise.all([
+        catalogIndexDatabase(env, ctx),
+        invitationsReady(env.DB as PagesD1Database, ctx),
+      ]),
+      catalogIndexTimeouts.read,
+    );
+    const verify = async () => ({ status: "unavailable" as const });
+    await reconcileAccountIndex({ db, storage, principal, epoch, verify });
+    await reconcileSpaceIndex({ db, storage, principal, epoch });
+  } catch (error) {
+    logFailure(error, "catalog-index");
   }
 }
 
