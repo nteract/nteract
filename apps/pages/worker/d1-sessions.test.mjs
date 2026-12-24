@@ -7,6 +7,7 @@ import { at, catalogFixture, id, owner } from "./catalog-fixture.mjs";
 import {
   forgetIndexBookmark,
   indexReader,
+  indexSource,
   keepIndexBookmark,
   markPagesForIndex,
   markSpaceIndexDirty,
@@ -260,6 +261,33 @@ async function editedLibrary(t) {
   await reportContentActivity(l.f.env, {}, { pageId: id(1), contentUpdatedAt: at(10) });
   return l;
 }
+
+test("a bookmark that forces the primary needs no second candidate query", async (t) => {
+  const { create, list } = await library(t);
+  const index = await create(4);
+  await index();
+  const { result, by } = await list({ limit: 2 });
+  assert.equal(result.source, "index");
+  assert.ok(result.body.next_cursor);
+  assert.deepEqual(by, ["primary", "primary"], "account marker, then one candidate query");
+});
+
+test("without serving metadata only the binding itself proves a full batch came from the primary", async (t) => {
+  const { db } = await library(t);
+  const binding = db.primary;
+  const query = { principal: owner };
+  const before = binding.calls;
+  const rows = await indexSource(binding, query).next(null, 2);
+  assert.equal(rows.length, 2);
+  assert.equal(binding.calls - before, 1);
+
+  const { result, by } = await served(db, () =>
+    indexSource(db, query, NO_TIMING, binding).next(null, 2),
+  );
+  assert.deepEqual(result, rows);
+  assert.deepEqual(by, ["primary"]);
+  assert.equal(binding.calls - before, 3, "unidentified session, then the binding");
+});
 
 test("a walk never goes back to an older order", async (t) => {
   const { db, f } = await editedLibrary(t);

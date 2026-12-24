@@ -1244,8 +1244,9 @@ Rows a Page host writes on its own carry no bookmark: a new title, a content
 time, a revoked reader. A replica can show those late. A revoked Page still never
 lists, because its host refuses it. Late rows also have an old place in the
 order, so a replica may answer a Page listing only when its first query returns
-every row (`nearestSource`). A listing that may need a second query or a cursor
-drops that answer and reads the primary from its first row to its last page.
+every row (`queryCatalogIndex`). A full batch may need a cursor. Keep it if
+the primary answered, otherwise repeat the query on the primary. All subsequent
+batches and cursor pages read the primary directly.
 Project listings need no such rule: only the owner's Catalog writes their rows,
 under the same bookmark.
 

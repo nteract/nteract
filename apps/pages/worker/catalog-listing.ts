@@ -29,7 +29,6 @@ import {
   indexSource,
   listScope,
   markCatalogIndexDirty,
-  nearestSource,
   openListingCursor,
   parseListArguments,
   positionOf,
@@ -385,14 +384,10 @@ export async function listPages(
           sort: options.sort,
           tags: options.tags?.ast ?? null,
         };
-        source = indexSource(db, query, timing);
         // A tag filter reads `page_tags` in the same query. Tags carry no
         // bookmark, so that query stays on the primary.
-        if (!options.tags)
-          source = nearestSource(
-            indexSource(await indexReader(db, storage, epoch), query, timing),
-            source,
-          );
+        const first = options.tags || after ? db : await indexReader(db, storage, epoch);
+        source = indexSource(db, query, timing, first);
       }
     } catch (error) {
       // Listing degrades to the Catalog entries; editing never waits on D1.

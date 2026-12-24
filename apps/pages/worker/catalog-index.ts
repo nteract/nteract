@@ -745,7 +745,7 @@ export function catalogIndexDatabase(env: CatalogEnv, ctx: RequestContext): Prom
  * Rows a Page host wrote for itself (a new title, a content time, a revoked
  * reader) carry no bookmark here and can be missing for as long as the replica
  * lags. They misorder a row or list a candidate its Page host then refuses, and
- * `nearestSource` keeps them from breaking a walk of several pages.
+ * `queryCatalogIndex` keeps them from breaking a walk of several pages.
  *
  * A build that settles marks without saving a bookmark leaves the saved one too
  * old. Rolling forward from one needs a new epoch label (DEPLOYMENT.md, "Read
@@ -2246,14 +2246,28 @@ export async function queryCatalogIndex(
   db: D1Database,
   query: ListingQueryParams,
   timing = NO_TIMING,
+  first = db,
 ): Promise<CandidateRow[]> {
   const { sql, params } = listingQuery(query);
-  const result = await timeQuery(timing, () =>
-    db
-      .prepare(sql)
-      .bind(...params)
-      .all(),
-  );
+  const run = (from: D1Database) =>
+    read(
+      timeQuery(timing, () =>
+        from
+          .prepare(sql)
+          .bind(...params)
+          .all(),
+      ),
+    );
+  // Edits can reorder rows between copies. A full batch may need a cursor,
+  // so the entire walk must come from the primary, including its first row.
+  const from = query.after ? db : first;
+  let result = await run(from);
+  if (
+    from !== db &&
+    result.results?.length === query.count &&
+    result.meta?.served_by_primary !== true
+  )
+    result = await run(db);
   const needle = query.needle;
   const rows = (result.results ?? []) as IndexedCandidateRow[];
   return rows.map((row) => ({
@@ -2386,39 +2400,17 @@ export function indexSource(
   db: D1Database,
   query: ListingQueryParams,
   timing = NO_TIMING,
+  first = db,
 ): CandidateSource {
   return {
     next: async (after, count) => {
       // Outside the try: a malformed position is a bug, not an outage.
       requirePosition(query.sort ?? "activity", after);
       try {
-        return await read(queryCatalogIndex(db, { ...query, after, count }, timing));
+        return await queryCatalogIndex(db, { ...query, after, count }, timing, first);
       } catch (error) {
         throw new CatalogIndexUnavailable("Catalog index query failed", { cause: error });
       }
-    },
-  };
-}
-
-/**
- * `near`, a source a replica may answer, for a listing its first query
- * completes, and `primary` for any longer walk.
- *
- * Rows move: an edit or a new title changes a row's place in the order. Two
- * queries of one walk must therefore not see the database go back in time, or
- * catch up on edits from before the walk, or the walk repeats or skips a Page.
- * One query can do neither. So a full batch from `near`, which may have more
- * rows behind it, is dropped, and the walk starts on `primary`. Its cursor
- * continues there too.
- */
-export function nearestSource(near: CandidateSource, primary: CandidateSource): CandidateSource {
-  return {
-    next: async (after, count) => {
-      if (after === null) {
-        const rows = await near.next(after, count);
-        if (rows.length < count) return rows;
-      }
-      return primary.next(after, count);
     },
   };
 }
