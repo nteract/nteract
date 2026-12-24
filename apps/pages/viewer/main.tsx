@@ -1338,6 +1338,7 @@ function App() {
   const [compactDashboardNav, setCompactDashboardNav] = useState(
     () => matchMedia("(max-width: 1024px)").matches,
   );
+  const [homeGetStarted, setHomeGetStarted] = useState(false);
   const [, setAddressTick] = useState(0);
   useEffect(() => {
     const media = matchMedia(MOBILE_EDITOR_QUERY);
@@ -2473,7 +2474,8 @@ function App() {
           {isHomeOverview && (
             <Button
               type="button"
-              className="header-create-button"
+              variant={homeGetStarted ? "outline" : "default"}
+              className={homeGetStarted ? "header-create-button bg-card" : "header-create-button"}
               onClick={create}
               disabled={creating}
             >
@@ -2952,6 +2954,7 @@ function App() {
               onQuerySync={setDashboardQuery}
               headerNav={!compactDashboardNav}
               headerCreate
+              onGetStartedChange={setHomeGetStarted}
               onWarm={warmEditor}
               onError={index ? reportListing(index.visit, index.principal) : reportAddressListing}
               onRetry={retryListing}

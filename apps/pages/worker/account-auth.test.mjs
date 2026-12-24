@@ -16,7 +16,7 @@ import {
 import { captureConsole, secretLines } from "./auth-events-fixture.mjs";
 import worker from "./index.ts";
 import { handleOAuth } from "./oauth.ts";
-import { readAccessToken } from "./oauth-store.ts";
+import { readAccessToken, resolveEarlyGrant } from "./oauth-store.ts";
 
 class SqliteD1 {
   constructor() {
@@ -387,6 +387,119 @@ test("hasConnectedAgent handles fresh tables, legacy unbackfilled grants, bearer
   const degraded = await degradedRes.json();
   assert.equal(degraded.accountControls, true);
   assert.equal("hasConnectedAgent" in degraded, false);
+});
+
+test("hasConnectedAgent overlaps authenticate, bounds hung reads, and drops principal mismatches", async (t) => {
+  const env = fixture(t);
+  const login = await signIn(env);
+  await connectAgent(env, login);
+
+  // 1. Grant lookup starts before authenticate's session read completes (no extra serial D1 trip).
+  let authSessionReads = 0;
+  let sessionReadFinished = false;
+  let grantStartedBeforeSessionFinished = false;
+  let releaseSessionRead;
+  let sessionHeld;
+  const sessionReadStarted = new Promise((resolve) => {
+    sessionHeld = resolve;
+  });
+  let grantQuerySeen;
+  const grantStarted = new Promise((resolve) => {
+    grantQuerySeen = resolve;
+  });
+  const overlappingDb = {
+    ...env.DB,
+    prepare(sql) {
+      const prepared = env.DB.prepare(sql);
+      const wrap = (stmt) => ({
+        bind(...values) {
+          return wrap(stmt.bind(...values));
+        },
+        async first() {
+          // The first oidc_server_sessions SELECT is serverOidcSessionStatus;
+          // the second is authenticate's rememberedServerAppSession read.
+          if (sql.includes("FROM oidc_server_sessions") && !sql.includes("pages_oauth_grants")) {
+            authSessionReads++;
+            if (authSessionReads === 2) {
+              sessionHeld();
+              await new Promise((resolve) => {
+                releaseSessionRead = resolve;
+              });
+              sessionReadFinished = true;
+            }
+          }
+          if (sql.includes("pages_oauth_grants")) {
+            if (!sessionReadFinished) grantStartedBeforeSessionFinished = true;
+            grantQuerySeen();
+          }
+          return stmt.first();
+        },
+        all: () => stmt.all(),
+        run: () => stmt.run(),
+      });
+      return wrap(prepared);
+    },
+  };
+  const overlapPromise = call({ ...env, DB: overlappingDb }, "/api/auth/session", {
+    origin: null,
+    cookie: login.cookie,
+  });
+  await Promise.all([sessionReadStarted, grantStarted]);
+  assert.equal(
+    grantStartedBeforeSessionFinished,
+    true,
+    "grant lookup must start while authenticate's session read is still in flight",
+  );
+  releaseSessionRead();
+  const overlapAnswer = await (await overlapPromise).json();
+  assert.equal(overlapAnswer.hasConnectedAgent, true);
+
+  // 2. A hung grant query does not stall /api/auth/session; it times out cleanly and omits the hint.
+  const hangingDb = {
+    ...env.DB,
+    prepare(sql) {
+      if (sql.includes("pages_oauth_grants")) {
+        return {
+          bind() {
+            return {
+              first: () => new Promise(() => {}),
+            };
+          },
+        };
+      }
+      return env.DB.prepare(sql);
+    },
+  };
+  const startedAt = Date.now();
+  const hungRes = await call({ ...env, DB: hangingDb }, "/api/auth/session", {
+    origin: null,
+    cookie: login.cookie,
+  });
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(hungRes.status, 200);
+  assert.ok(
+    elapsedMs < 1500,
+    `hung grant lookup should not hold /api/auth/session (${elapsedMs}ms)`,
+  );
+  const hung = await hungRes.json();
+  assert.equal(hung.accountControls, true);
+  assert.equal("hasConnectedAgent" in hung, false);
+
+  // 3. A probe whose principal does not match the checked session is dropped.
+  assert.equal(
+    await resolveEarlyGrant(
+      Promise.resolve({ kind: "checked", principal: other, hasGrant: true }),
+      person,
+    ),
+    undefined,
+  );
+  assert.equal(
+    await resolveEarlyGrant(
+      Promise.resolve({ kind: "checked", principal: person, hasGrant: true }),
+      person,
+    ),
+    true,
+  );
 });
 
 test("sign out everywhere needs this origin and a browser session", async (t) => {

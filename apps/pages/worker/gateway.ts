@@ -54,7 +54,7 @@ import {
   localPictureOrigin,
 } from "./browser-account.ts";
 import { logAuthEvent, sessionRowPrincipal } from "./auth-events.ts";
-import { hasLiveGrantFor } from "./oauth-store.ts";
+import { earlyHasLiveGrant, resolveEarlyGrant, type EarlyGrantProbe } from "./oauth-store.ts";
 import { authsuProfilePictures } from "./authsu-profile-pictures.ts";
 import { checkInlineBatchSize } from "../model/sources-doc.ts";
 import { handleMcp } from "../mcp.ts";
@@ -1651,8 +1651,13 @@ const gateway = {
           if (!refreshed.ok) return refreshed;
         }
         let identity = null;
+        let earlyGrant: Promise<EarlyGrantProbe | undefined> | undefined;
         try {
-          identity = await authenticate(request, env);
+          identity = await authenticate(request, env, {
+            onSessionIds: (ids) => {
+              earlyGrant = earlyHasLiveGrant(env, ids);
+            },
+          });
         } catch (error) {
           if (!isMap(error) || error.status !== 401) throw error;
         }
@@ -1662,7 +1667,7 @@ const gateway = {
           const [accountMenu, hasConnectedAgent] = await Promise.all([
             browserAccountMenu(request, env, identity),
             accountControls
-              ? hasLiveGrantFor(env, identity.principal).catch(() => undefined)
+              ? resolveEarlyGrant(earlyGrant, identity.principal)
               : Promise.resolve(undefined),
           ]);
           sessionBody = {

@@ -1589,8 +1589,9 @@ rows; sessions are found through an expression index on the session's principal
 ([oidc-session-store.ts](../../packages/session/src/oidc-session-store.ts)).
 Grants issued before the column existed show no connection date. Last use is
 not recorded. `GET /api/auth/session` answers `accountControls: true` for a browser session
-(and `hasConnectedAgent` when D1 can report whether that principal has a live
-OAuth grant), and the viewer offers the dialog only then. If the list
+(and `hasConnectedAgent` from a read-only grant probe started in parallel with
+the session read under a short deadline, omitted if slow, unavailable, or
+mismatched), and the viewer offers the dialog only then. If the list
 answers 404 anyway, as an ingress without these routes does, the dialog says
 they aren't available here, shows no error, and the menu stops offering them.
 

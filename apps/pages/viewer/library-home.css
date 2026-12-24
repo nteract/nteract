@@ -451,10 +451,18 @@
 }
 
 /* Loading: the headings' and cards' places (LibraryHomeSkeleton). */
+.home.library-state {
+  display: block;
+  padding: 0;
+  text-align: start;
+}
 .home-skeleton-heading {
   width: 9rem;
-  height: 1.5rem;
+  height: 1.71875rem;
   margin: 0 0 0.75rem;
+}
+.home-head .home-skeleton-heading {
+  margin: 0;
 }
 .home-skeleton-heading-next {
   margin-top: 1.75rem;

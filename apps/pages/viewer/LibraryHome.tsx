@@ -405,14 +405,29 @@ function LoosePage({
 
 /**
  * Home's shape while its first rows load: the Jump back in cards and a row
- * of Project covers.
+ * of Project covers. When `listNav` is provided on compact viewports, it sits
+ * in the same `.home-recent-head` row as the loaded screen so the links stay
+ * fixed when rows arrive.
  */
-export function LibraryHomeSkeleton({ className = "" }: { className?: string }) {
+export function LibraryHomeSkeleton({
+  className = "",
+  listNav,
+}: {
+  className?: string;
+  listNav?: ReactNode;
+}) {
   return (
     <div role="status" className={`home ${className}`}>
       <span className="sr-only">Loading…</span>
+      {listNav ? (
+        <div className="home-head home-recent-head">
+          <Skeleton className="home-skeleton-heading" aria-hidden="true" />
+          <div className="home-head-end">{listNav}</div>
+        </div>
+      ) : (
+        <Skeleton className="home-skeleton-heading" aria-hidden="true" />
+      )}
       <div aria-hidden="true">
-        <Skeleton className="home-skeleton-heading" />
         <div className="home-recent">
           {Array.from({ length: HOME_RECENT }, (_, index) => (
             <div key={index} className="home-card home-skeleton-card">

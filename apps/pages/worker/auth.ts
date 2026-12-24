@@ -546,6 +546,10 @@ export type AuthenticateOptions = {
   /** Extra pathnames a `pages_*` OAuth MCP token may reach on this call
    * (used by `/api/tools` only for `report_comment_activity`). */
   oauthRoutes?: readonly (string | RegExp)[];
+  /** Runs with the derived OIDC session row ids right before D1 is read, so a
+   * caller can overlap an auxiliary read with `auth_session`. The ids are not
+   * yet known to name a live session. */
+  onSessionIds?: (ids: readonly string[]) => void;
 };
 
 /**
@@ -801,6 +805,7 @@ async function authenticateRequest(
     const session = await timing.measure("auth_session", () =>
       rememberedServerAppSession(env, request, undefined, (ids) => {
         early.evidence = earlyEvidence(env, ids);
+        options?.onSessionIds?.(ids);
       }),
     );
     // An expired, revoked or unrelated cookie: sign in again. The Origin check

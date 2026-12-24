@@ -1085,47 +1085,95 @@ export async function listGrantsFor(
   );
 }
 
+/** Maximum post-`authenticate` wait for the `/api/auth/session` grant probe.
+ * The probe starts in parallel with `auth_session`, so normal reads finish
+ * before `authenticate` does; this cap bounds a slow or hung D1 read. */
+export const EARLY_GRANT_TIMEOUT_MS = 150;
+
+export type EarlyGrantProbe =
+  | Readonly<{ kind: "checked"; principal: string; hasGrant: boolean }>
+  | Readonly<{ kind: "no_table" }>;
+
 /**
- * Whether `principal` has at least one live OAuth grant in this deployment.
- * Read-only: skips schema DDL and principal backfills so `/api/auth/session`
- * never writes to D1 primary. Returns `false` when the grants table does not
- * exist yet, and `undefined` when D1 is unavailable or fails unexpectedly so
- * callers can omit the hint rather than misreport connection state.
+ * Start a read-only check of whether the account named by one of `sessionIds`
+ * has at least one live OAuth grant in this deployment, before that session
+ * has finished checking. Mirrors `earlyEvidence` in `organization-memberships.ts`
+ * so `/api/auth/session` adds zero serial D1 round trips and never writes to D1.
+ *
+ * The answer is untrusted until `resolveEarlyGrant` checks it against the
+ * authenticated session's principal. Never rejects.
  */
-export async function hasLiveGrantFor(
+export async function earlyHasLiveGrant(
   env: PagesEnv,
-  principal: string,
+  sessionIds: readonly string[],
   { now }: { now?: number } = {},
-): Promise<boolean | undefined> {
+): Promise<EarlyGrantProbe | undefined> {
   const db = env.DB as PagesD1Database | undefined;
-  if (!db?.prepare) return undefined;
-  boundedString(principal, 512);
+  if (!db?.prepare || !sessionIds.length) return undefined;
   const at = seconds(now);
   const context = contextFor(env);
+  const placeholders = sessionIds.map(() => "?").join(", ");
   try {
-    // Two indexed branches (`principal = ?` first, then legacy unbackfilled
-    // `principal IS NULL` rows) short-circuit via LIMIT 1 without writing.
-    const row = await statement(
+    // Two indexed branches (`principal = s.principal` first, then legacy
+    // unbackfilled `principal IS NULL` rows) short-circuit via LIMIT 1.
+    const row = (await statement(
       db,
-      `SELECT 1 AS present FROM pages_oauth_grants
-      WHERE principal = ? AND context = ? AND revoked_at IS NULL AND expires_at > ?
-      UNION ALL
-      SELECT 1 AS present FROM pages_oauth_grants
-      WHERE principal IS NULL AND context = ? AND revoked_at IS NULL AND expires_at > ?
-        AND json_valid(identity_json) AND json_extract(identity_json, '$.principal') = ?
-      LIMIT 1`,
-      principal,
+      `SELECT
+        s.principal AS principal,
+        EXISTS (
+          SELECT 1 FROM pages_oauth_grants
+          WHERE principal = s.principal AND context = ? AND revoked_at IS NULL AND expires_at > ?
+          UNION ALL
+          SELECT 1 FROM pages_oauth_grants
+          WHERE principal IS NULL AND context = ? AND revoked_at IS NULL AND expires_at > ?
+            AND json_valid(identity_json) AND json_extract(identity_json, '$.principal') = s.principal
+          LIMIT 1
+        ) AS has_grant
+      FROM (
+        SELECT json_extract(session_json, '$.principal') AS principal
+        FROM oidc_server_sessions
+        WHERE id IN (${placeholders})
+        LIMIT 1
+      ) AS s
+      WHERE s.principal IS NOT NULL`,
       context,
       at,
       context,
       at,
-      principal,
-    ).first();
-    return Boolean(row);
+      ...sessionIds,
+    ).first()) as { principal?: unknown; has_grant?: unknown } | null;
+    if (!row || typeof row.principal !== "string" || !row.principal) return undefined;
+    return { kind: "checked", principal: row.principal, hasGrant: Boolean(row.has_grant) };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (/no such table/i.test(message)) return false;
+    if (/no such table:\s*pages_oauth_grants/i.test(message)) return { kind: "no_table" };
     return undefined;
+  }
+}
+
+/**
+ * Resolve an `EarlyGrantProbe` against the checked session's `principal`,
+ * omitting the hint if the probe times out, fails, or names another principal.
+ */
+export async function resolveEarlyGrant(
+  probe: Promise<EarlyGrantProbe | undefined> | undefined,
+  principal: string,
+  timeoutMs: number = EARLY_GRANT_TIMEOUT_MS,
+): Promise<boolean | undefined> {
+  if (!probe) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const settled = await Promise.race([
+      probe.catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]);
+    if (!settled) return undefined;
+    if (settled.kind === "no_table") return false;
+    return settled.principal === principal ? settled.hasGrant : undefined;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 

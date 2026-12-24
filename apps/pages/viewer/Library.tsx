@@ -210,6 +210,9 @@ export type LibraryProps = {
   headerNav?: boolean;
   /** The shell renders Home's New Page button in the header. */
   headerCreate?: boolean;
+  /** Notifies the shell when Home shows the Get started hero so the header
+   * New Page button softens to an outline beside Connect your agent. */
+  onGetStartedChange?: (active: boolean) => void;
 };
 export type LibraryRowsProps = {
   sections: readonly LibrarySection[];
@@ -318,6 +321,7 @@ export function Library({
   onQuerySync = null,
   headerNav = false,
   headerCreate = false,
+  onGetStartedChange,
 }: LibraryProps) {
   // The Get started screen names the account on its example's agent caret.
   const viewerProfile = useContext(ViewerProfile);
@@ -853,21 +857,6 @@ export function Library({
     overview &&
     !homeRowsStale &&
     (rows.length > 0 || (!view.loading && !view.failed && !!projects?.length));
-  // On compact viewports (when the shell moves list links out of the header)
-  // tuck them beside Jump back in instead of adding a standalone row above it.
-  // Standalone <Library home /> mounts without headerCreate keep their controls
-  // row intact.
-  const listNavInHome =
-    overview && headerCreate && !headerNav && showHome && !!homeView?.recent.length;
-  const homeNav =
-    overview && !headerNav ? (
-      <HomeListNav
-        onShowAll={onShowAll ? () => onShowAll() : undefined}
-        onShared={() => choose({ access: "shared", projectId: null })}
-        onTrash={onTrash}
-      />
-    ) : null;
-  const homeControlsEmpty = overview && headerCreate && (headerNav || listNavInHome);
   // An account with nothing in the default unfiltered view sees Get started,
   // with no list options (group, sort, display) above it. It draws at once, so
   // both listings must have answered: a reload of an account that has Pages or
@@ -886,8 +875,35 @@ export function Library({
     if (mayGetStarted && getStartedChunk.snapshot().name === "idle") getStartedChunk.request();
   }, [mayGetStarted]);
   const awaitingStarted = !!getStarted && !GetStarted && startedState.name !== "failed";
+  const showingGetStarted = Boolean(getStarted && GetStarted);
+  useEffect(() => {
+    onGetStartedChange?.(showingGetStarted);
+    return () => onGetStartedChange?.(false);
+  }, [showingGetStarted, onGetStartedChange]);
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
+  const showHomeSkeleton =
+    overview &&
+    ((pending && listRows.length === 0) || homeRowsStale || awaitingProjects || awaitingStarted);
+  // On compact viewports (when the shell moves list links out of the header)
+  // tuck them into the Jump back in heading row — both while the Home skeleton
+  // holds and once rows arrive — so the links stay fixed across loading.
+  // Standalone <Library home /> mounts without headerCreate keep their controls
+  // row intact.
+  const listNavInHome =
+    overview &&
+    headerCreate &&
+    !headerNav &&
+    (showHomeSkeleton || (showHome && !!homeView?.recent.length));
+  const homeNav =
+    overview && !headerNav ? (
+      <HomeListNav
+        onShowAll={onShowAll ? () => onShowAll() : undefined}
+        onShared={() => choose({ access: "shared", projectId: null })}
+        onTrash={onTrash}
+      />
+    ) : null;
+  const homeControlsEmpty = overview && headerCreate && (headerNav || listNavInHome);
   // The host allows only the Project owner and editors to add Pages to a Project.
   const canCreateInActiveProject =
     !!activeProject &&
@@ -1120,7 +1136,10 @@ export function Library({
           awaitingProjects ||
           awaitingStarted) &&
           (overview ? (
-            <LibraryHomeSkeleton className="library-state" />
+            <LibraryHomeSkeleton
+              className="library-state"
+              listNav={listNavInHome ? homeNav : undefined}
+            />
           ) : (
             <ListSkeleton
               variant={shownDisplay === "grid" ? "grid" : "list"}

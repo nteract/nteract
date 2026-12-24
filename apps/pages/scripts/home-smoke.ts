@@ -533,6 +533,57 @@ try {
   await expect(page).toHaveURL(/\/project\/prj_/);
   complete("All Projects opens /projects, which shows every Project as a cover");
 
+  // At 768px compact width, list links hold their exact position from Home's
+  // loading skeleton through loaded rows (no horizontal or vertical jump).
+  {
+    const steady = await open("dev@localhost", "light", 768);
+    await steady.evaluate(async () => {
+      localStorage.clear();
+      for (const db of (await indexedDB.databases?.()) ?? [])
+        if (db.name) indexedDB.deleteDatabase(db.name);
+    });
+    let releaseListing!: () => void;
+    let listingHeld!: () => void;
+    const held = new Promise<void>((resolve) => {
+      listingHeld = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseListing = resolve;
+    });
+    let intercepted = false;
+    await steady.route("**/api/tools", async (route) => {
+      const body = route.request().postData() ?? "";
+      if (!intercepted && body.includes('"list_pages"')) {
+        intercepted = true;
+        listingHeld();
+        await gate;
+      }
+      await route.continue();
+    });
+    const navDone = steady.goto(`${origin}/`);
+    await held;
+    await expect(steady.locator("main.library-home .home-skeleton-heading").first()).toBeVisible({
+      timeout: 10_000,
+    });
+    const nav = steady.locator("main.library-home .home-recent-head nav.home-lists");
+    await expect(nav).toBeVisible({ timeout: 10_000 });
+    const loadingBox = await nav.boundingBox();
+    assert.ok(loadingBox, "compact list nav renders in the Home skeleton heading row");
+    releaseListing();
+    await navDone;
+    await expect(steady.locator("main.library-home .home-recent > li")).toHaveCount(5, {
+      timeout: 30_000,
+    });
+    const loadedBox = await nav.boundingBox();
+    assert.ok(loadedBox, "compact list nav remains in the Jump back in heading row");
+    assert.ok(
+      Math.abs(loadingBox.x - loadedBox.x) <= 1 && Math.abs(loadingBox.y - loadedBox.y) <= 1,
+      `compact list nav jumped on load at 768px: loading=(${Math.round(loadingBox.x)},${Math.round(loadingBox.y)}) loaded=(${Math.round(loadedBox.x)},${Math.round(loadedBox.y)})`,
+    );
+    await steady.context().close();
+  }
+  complete("Compact Home list links stay fixed from skeleton to loaded at 768px");
+
   for (const [scheme, width] of [
     ["dark", 1280],
     ["light", 768],
