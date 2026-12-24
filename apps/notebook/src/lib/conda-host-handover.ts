@@ -39,6 +39,8 @@ export function resolveCondaHandoverReason(params: {
     case KERNEL_ERROR_REASON.DEPENDENCY_CACHE_MISSING_IPYKERNEL:
     case KERNEL_ERROR_REASON.IPYKERNEL_SITE_PACKAGES_MISMATCH: {
       const source = params.errorPayload?.env_source ?? params.envSource ?? "";
+      // A borrowed environment belongs to the user, so the host can't repair it.
+      if (source.startsWith("conda:existing")) return null;
       const isConda =
         source.startsWith("conda") ||
         Boolean(params.errorPayload?.yml_path) ||
@@ -57,8 +59,14 @@ export function buildCondaSetupHandoverRequest(params: {
   notebookPath?: string | null;
 }): CondaEnvironmentSetupRequest {
   const { reason, errorPayload, projectContext, notebookPath } = params;
+  // The project context names environment.yml even when the launch used another
+  // source, for example after the user declined the project's environment.
+  const failedOnYml =
+    reason === "CondaEnvYmlMissing" || errorPayload?.env_source === "conda:env_yml";
   const detectedYml =
-    projectContext?.state === "Detected" && projectContext.project_file.kind === "EnvironmentYml"
+    failedOnYml &&
+    projectContext?.state === "Detected" &&
+    projectContext.project_file.kind === "EnvironmentYml"
       ? projectContext
       : null;
 

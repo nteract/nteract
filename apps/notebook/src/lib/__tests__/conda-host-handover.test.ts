@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { KERNEL_ERROR_REASON } from "runtimed";
+import { KERNEL_ERROR_REASON, type ProjectContext } from "runtimed";
 import { buildCondaSetupHandoverRequest, resolveCondaHandoverReason } from "../conda-host-handover";
 
 describe("resolveCondaHandoverReason", () => {
@@ -41,6 +41,17 @@ describe("resolveCondaHandoverReason", () => {
     ).toBe("MissingIpykernel");
   });
 
+  it("leaves a borrowed environment's missing ipykernel to the user", () => {
+    expect(
+      resolveCondaHandoverReason({
+        hostManaged: true,
+        lifecycle: { lifecycle: "Error" },
+        errorReason: KERNEL_ERROR_REASON.MISSING_IPYKERNEL,
+        envSource: "conda:existing:local",
+      }),
+    ).toBeNull();
+  });
+
   it("ignores non-conda missing ipykernel errors (e.g. pixi) and standalone mode", () => {
     expect(
       resolveCondaHandoverReason({
@@ -63,6 +74,48 @@ describe("resolveCondaHandoverReason", () => {
 });
 
 describe("buildCondaSetupHandoverRequest", () => {
+  const projectContext: ProjectContext = {
+    state: "Detected",
+    project_file: {
+      kind: "EnvironmentYml",
+      absolute_path: "/repo/environment.yml",
+      relative_to_notebook: "environment.yml",
+    },
+    parsed: {
+      dependencies: ["pandas"],
+      dev_dependencies: [],
+      requires_python: null,
+      prerelease: null,
+      extras: {
+        kind: "EnvironmentYml",
+        channels: ["defaults"],
+        pip: [],
+        name: "demo",
+        prefix: null,
+      },
+    },
+    observed_at: "2026-12-23T00:00:00Z",
+  } as ProjectContext;
+
+  it("sends the detected environment.yml only when the launch failed on it", () => {
+    for (const [reason, env_source] of [
+      ["HostCondaSetupRequired", "conda:prewarmed"],
+      ["CondaHostManaged", "conda:inline"],
+    ] as const) {
+      expect(
+        buildCondaSetupHandoverRequest({
+          reason,
+          projectContext,
+          errorPayload: { working_directory: "/repo", env_source },
+        }),
+      ).toEqual({ reason, workingDirectory: "/repo" });
+    }
+
+    expect(
+      buildCondaSetupHandoverRequest({ reason: "CondaEnvYmlMissing", projectContext }),
+    ).toMatchObject({ ymlPath: "/repo/environment.yml", envName: "demo" });
+  });
+
   it("prefers error_payload fields and falls back to projectContext/notebookPath", () => {
     expect(
       buildCondaSetupHandoverRequest({

@@ -2119,6 +2119,12 @@ impl Daemon {
             "[runtimed] EnvironmentHost lease registered (conda_mode={:?}, project_file_order={:?})",
             conda_mode, project_file_order
         );
+        if self.is_conda_host_managed() {
+            // The warming loop does this too, but not until a build it has
+            // already started finishes.
+            self.conda_pool.lock().await.set_target(0);
+            self.pool_ready_conda.notify_waiters();
+        }
         self.sync_host_managed_on_rooms().await;
 
         let ack = notebook_protocol::connection::EnvironmentHostAck { ok: true };
@@ -2129,17 +2135,13 @@ impl Daemon {
             return Err(error);
         }
 
-        let mut buf = [0u8; 64];
-        loop {
-            tokio::select! {
-                _ = self.shutdown_notify.notified() => break,
-                read_res = tokio::io::AsyncReadExt::read(&mut stream, &mut buf) => {
-                    match read_res {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {}
-                    }
-                }
-            }
+        // The lease ends on EOF, an error, or any byte. Windows named pipes have
+        // no half-close, so the client sends a byte to ask for release and then
+        // waits for this side to hang up.
+        let mut buf = [0u8; 1];
+        tokio::select! {
+            _ = self.shutdown_notify.notified() => {}
+            _ = tokio::io::AsyncReadExt::read(&mut stream, &mut buf) => {}
         }
 
         drop(guard);
@@ -5295,12 +5297,6 @@ impl Daemon {
         env_type: EnvType,
         at_target_zero: AtTargetZero,
     ) -> Result<(PooledEnv, PoolLeaseGuard), EnvAcquireError> {
-        if env_type == EnvType::Conda && self.is_conda_host_managed() {
-            return Err(EnvAcquireError::BuildFailed {
-                env_type,
-                reason: "Conda environments are managed by Kilo Desktop".to_string(),
-            });
-        }
         const POOL_WAIT_SECS: u64 = 120;
         let (label, kind) = match env_type {
             EnvType::Uv => ("UV", PoolKind::Uv),
@@ -5317,6 +5313,14 @@ impl Daemon {
         let mut retry_requested = false;
 
         loop {
+            // Checked on every pass: a host lease zeroes the pool target and
+            // wakes waiters, which must not turn into an on-demand build.
+            if env_type == EnvType::Conda && self.is_conda_host_managed() {
+                return Err(EnvAcquireError::BuildFailed {
+                    env_type,
+                    reason: "Conda environments are managed by Kilo Desktop".to_string(),
+                });
+            }
             // Register both wake-ups before observing the pool and the
             // shutdown flag. `notify_waiters` stores no permit, so a
             // notification between the snapshot and the wait below would
@@ -13197,6 +13201,42 @@ mod tests {
 
         let (available, warming) = daemon.conda_pool.lock().await.stats();
         assert_eq!((available, warming), (0, 0));
+    }
+
+    /// A take that is already waiting for the pool must notice a new lease
+    /// instead of building on demand when the lease zeroes the target.
+    #[tokio::test]
+    async fn waiting_conda_take_stops_when_a_host_takes_over() {
+        let temp_dir = TempDir::new().unwrap();
+        let daemon = Daemon::new_for_test(lease_test_config(&temp_dir)).unwrap();
+        {
+            let mut pool = daemon.conda_pool.lock().await;
+            pool.set_target(1);
+            pool.mark_warming(1);
+        }
+        let waiting = tokio::spawn({
+            let daemon = daemon.clone();
+            async move { daemon.take_conda_env().await.map(|(env, _)| env.venv_path) }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished());
+
+        let _lease = daemon.host_environment.register(
+            notebook_protocol::connection::EnvironmentHostCondaMode::HostManaged,
+            notebook_protocol::connection::EnvironmentHostProjectFileOrder::Default,
+        );
+        daemon.conda_pool.lock().await.set_target(0);
+        daemon.pool_ready_conda.notify_waiters();
+
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+            .await
+            .expect("the take wakes up")
+            .unwrap();
+        assert!(
+            matches!(&result, Err(EnvAcquireError::BuildFailed { reason, .. })
+                if reason.contains("managed by")),
+            "{result:?}"
+        );
     }
 
     #[test]

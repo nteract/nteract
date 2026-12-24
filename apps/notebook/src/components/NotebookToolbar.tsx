@@ -179,7 +179,11 @@ export function NotebookToolbar({
   const showDenoInstallNotice =
     runtime === "deno" && kernelStatus === KERNEL_STATUS.ERROR && Boolean(kernelErrorMessage);
   const showIpykernelErrorNotice =
-    !(suppressEmbeddedCondaHandover && envSource?.startsWith("conda")) &&
+    !(
+      suppressEmbeddedCondaHandover &&
+      envSource?.startsWith("conda") &&
+      !envSource.startsWith("conda:existing")
+    ) &&
     runtime === "python" &&
     lifecycle.lifecycle === "Error" &&
     Boolean(envSource) &&

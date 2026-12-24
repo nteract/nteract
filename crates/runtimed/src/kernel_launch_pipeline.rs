@@ -148,7 +148,9 @@ async fn resolve_working_directory_for_room(
     room: &NotebookRoom,
     notebook_path: Option<&Path>,
 ) -> Option<String> {
-    if let Some(dir) = notebook_path.and_then(|p| p.parent()) {
+    // An untitled notebook's launch passes its working directory as the path.
+    let launch_dir = notebook_path.and_then(|p| if p.is_dir() { Some(p) } else { p.parent() });
+    if let Some(dir) = launch_dir {
         return Some(dir.to_string_lossy().into_owned());
     }
     if let Some(path) = room.file_binding.path().await {
@@ -162,6 +164,56 @@ async fn resolve_working_directory_for_room(
         .await
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Hand a launch that would need a daemon-built Conda env to the host.
+async fn fail_host_conda_setup_required(
+    trigger: LaunchTrigger,
+    room: &NotebookRoom,
+    env_source: &EnvSource,
+    notebook_path: Option<&Path>,
+) -> PrepareEnvFailure {
+    let payload = KernelErrorPayload {
+        working_directory: resolve_working_directory_for_room(room, notebook_path).await,
+        env_source: Some(env_source.as_str().to_string()),
+        ..Default::default()
+    };
+    fail_environment_launch_with_payload(
+        trigger,
+        room,
+        env_source,
+        Some(KernelErrorReason::HostCondaSetupRequired),
+        "Conda environment setup is managed by Kilo Desktop.",
+        Some(&payload),
+    )
+    .await
+}
+
+/// Hand a launch with inline Conda dependencies to the host.
+async fn fail_conda_host_managed(
+    trigger: LaunchTrigger,
+    room: &NotebookRoom,
+    env_source: &EnvSource,
+    metadata_snapshot: Option<&NotebookMetadataSnapshot>,
+    notebook_path: Option<&Path>,
+) -> PrepareEnvFailure {
+    let payload = KernelErrorPayload {
+        working_directory: resolve_working_directory_for_room(room, notebook_path).await,
+        channels: metadata_snapshot.map(get_inline_conda_channels),
+        dependencies: metadata_snapshot.and_then(get_inline_conda_deps),
+        python: metadata_snapshot.and_then(get_inline_conda_python),
+        env_source: Some(env_source.as_str().to_string()),
+        ..Default::default()
+    };
+    fail_environment_launch_with_payload(
+        trigger,
+        room,
+        env_source,
+        Some(KernelErrorReason::CondaHostManaged),
+        "Conda environments and dependencies are managed by Kilo Desktop.",
+        Some(&payload),
+    )
+    .await
 }
 
 /// Publish an environment preparation failure with trigger-appropriate trust
@@ -336,27 +388,12 @@ pub(crate) async fn prepare_environment(
         warn!("[runtime-state] {}", e);
     }
 
-    if room.is_conda_host_managed()
-        && matches!(
-            env_source,
-            EnvSource::Prewarmed(PackageManager::Conda) | EnvSource::Pep723(PackageManager::Conda)
-        )
-    {
-        let working_directory = resolve_working_directory_for_room(room, notebook_path).await;
-        let payload = KernelErrorPayload {
-            working_directory,
-            env_source: Some(env_source.as_str().to_string()),
-            ..Default::default()
-        };
-        return Err(fail_environment_launch_with_payload(
-            trigger,
-            room,
-            env_source,
-            Some(KernelErrorReason::HostCondaSetupRequired),
-            "Conda environment setup is managed by Kilo Desktop.",
-            Some(&payload),
-        )
-        .await);
+    let needs_daemon_conda_env = matches!(
+        env_source,
+        EnvSource::Prewarmed(PackageManager::Conda) | EnvSource::Pep723(PackageManager::Conda)
+    );
+    if needs_daemon_conda_env && room.is_conda_host_managed() {
+        return Err(fail_host_conda_setup_required(trigger, room, env_source, notebook_path).await);
     }
 
     // Acquire prewarmed pool environment when this source uses daemon pools.
@@ -397,6 +434,16 @@ pub(crate) async fn prepare_environment(
                 Some(env)
             }
             Ok(None) => None,
+            // The host took over while this launch waited for the pool.
+            Err(_) if needs_daemon_conda_env && room.is_conda_host_managed() => {
+                return Err(fail_host_conda_setup_required(
+                    trigger,
+                    room,
+                    env_source,
+                    notebook_path,
+                )
+                .await);
+            }
             Err(acquire_error) => {
                 let details = prewarmed_acquire_error_details(env_source.as_str(), &acquire_error);
                 error!("[notebook-sync] {}", details);
@@ -792,24 +839,12 @@ async fn prepare_conda_inline_env_for_launch(
     pooled_env: Option<crate::PooledEnv>,
 ) -> Result<(Option<crate::PooledEnv>, Option<Vec<String>>), PrepareEnvFailure> {
     if room.is_conda_host_managed() {
-        let working_directory = resolve_working_directory_for_room(room, notebook_path).await;
-        let deps = metadata_snapshot.and_then(get_inline_conda_deps);
-        let channels = metadata_snapshot.map(get_inline_conda_channels);
-        let payload = KernelErrorPayload {
-            working_directory,
-            channels,
-            dependencies: deps,
-            python: metadata_snapshot.and_then(get_inline_conda_python),
-            env_source: Some(env_source.as_str().to_string()),
-            ..Default::default()
-        };
-        return Err(fail_environment_launch_with_payload(
+        return Err(fail_conda_host_managed(
             trigger,
             room,
             env_source,
-            Some(KernelErrorReason::CondaHostManaged),
-            "Conda environments and dependencies are managed by Kilo Desktop.",
-            Some(&payload),
+            metadata_snapshot,
+            notebook_path,
         )
         .await);
     }
@@ -851,6 +886,18 @@ async fn prepare_conda_inline_env_for_launch(
     {
         pooled.prewarmed_packages = pool_pkgs;
         return Ok((Some(pooled), Some(deps)));
+    }
+
+    // The pool wait can last minutes, long enough for a host to take over.
+    if room.is_conda_host_managed() {
+        return Err(fail_conda_host_managed(
+            trigger,
+            room,
+            env_source,
+            metadata_snapshot,
+            notebook_path,
+        )
+        .await);
     }
 
     info!(
@@ -929,11 +976,7 @@ async fn prepare_conda_env_yml_for_launch(
     if room.is_conda_host_managed() {
         let mut payload_deps = Vec::new();
         if let Some(ref py) = env_config.python {
-            if py.starts_with(['=', '<', '>', '!']) {
-                payload_deps.push(format!("python{py}"));
-            } else {
-                payload_deps.push(format!("python={py}"));
-            }
+            payload_deps.push(format!("python {py}"));
         }
         payload_deps.extend(env_config.dependencies.iter().cloned());
 

@@ -74,7 +74,7 @@ impl HostEnvironmentRegistry {
             conda_mode,
             project_file_order,
         };
-        let (id, effective) = {
+        let id = {
             let mut state = self
                 .state
                 .lock()
@@ -83,17 +83,9 @@ impl HostEnvironmentRegistry {
             let id = state.next_id;
             state.leases.insert(id, policy);
             state.lease_seen = true;
-            let _ = state.recompute();
-            (id, state.effective)
+            self.recompute_and_publish(&mut state);
+            id
         };
-        self.changed_tx.send_if_modified(|current| {
-            if *current == effective {
-                false
-            } else {
-                *current = effective;
-                true
-            }
-        });
         self.lease_connected_notify.notify_waiters();
         EnvironmentHostLeaseGuard {
             registry: Arc::clone(self),
@@ -151,17 +143,20 @@ impl HostEnvironmentRegistry {
     }
 
     fn unregister(&self, id: u64) {
-        let (changed, effective) = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.leases.remove(&id);
-            let changed = state.recompute();
-            (changed, state.effective)
-        };
-        if changed {
-            let _ = self.changed_tx.send(effective);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.leases.remove(&id);
+        self.recompute_and_publish(&mut state);
+    }
+
+    /// Publishes while the caller holds the state lock, so subscribers see
+    /// policies in the order they took effect. A late publish could otherwise
+    /// leave the channel on an old value and hide the next real change.
+    fn recompute_and_publish(&self, state: &mut State) {
+        if state.recompute() {
+            self.changed_tx.send_replace(state.effective);
         }
     }
 }
@@ -190,6 +185,26 @@ mod tests {
             EnvironmentHostProjectFileOrder::Default
         );
         assert!(!registry.has_active_lease());
+    }
+
+    #[test]
+    fn subscribers_end_on_the_effective_policy_after_racing_leases() {
+        let registry = Arc::new(HostEnvironmentRegistry::new());
+        let changes = registry.subscribe();
+        for _ in 0..200 {
+            std::thread::scope(|scope| {
+                for mode in [
+                    EnvironmentHostCondaMode::HostManaged,
+                    EnvironmentHostCondaMode::Standalone,
+                ] {
+                    let registry = &registry;
+                    scope.spawn(move || {
+                        drop(registry.register(mode, EnvironmentHostProjectFileOrder::Default));
+                    });
+                }
+            });
+            assert_eq!(*changes.borrow(), registry.effective_policy());
+        }
     }
 
     #[test]

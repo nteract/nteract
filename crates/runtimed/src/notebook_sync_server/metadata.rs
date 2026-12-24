@@ -642,11 +642,10 @@ pub(crate) fn drop_missing_packages_from_baseline(config: &mut LaunchedEnvConfig
     let Some(prefix) = config.venv_path.clone() else {
         return;
     };
-    for baseline in [&mut config.environment_yml_deps, &mut config.conda_deps] {
-        if let Some(deps) = baseline {
-            let missing = kernel_env::conda::unsatisfied_specs(&prefix, deps);
-            deps.retain(|dep| !missing.contains(dep));
-        }
+    let baselines = [&mut config.environment_yml_deps, &mut config.conda_deps];
+    for deps in baselines.into_iter().flatten() {
+        let missing = kernel_env::conda::unsatisfied_specs(&prefix, deps);
+        deps.retain(|dep| !missing.contains(dep));
     }
 }
 

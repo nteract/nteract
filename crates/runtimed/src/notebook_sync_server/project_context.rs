@@ -368,9 +368,16 @@ fn relevant_project_event(event: &notify::Event) -> bool {
     ) {
         return true;
     }
+    // Only the presence of an alternative matters, not its content.
+    let presence_changed = matches!(
+        event.kind,
+        notify::EventKind::Create(_) | notify::EventKind::Remove(_)
+    );
     event.paths.iter().any(|path| {
-        path.file_name()
-            .is_some_and(daemon_project_file::is_project_file_name)
+        path.file_name().is_some_and(|name| {
+            daemon_project_file::is_project_file_name(name)
+                || (presence_changed && daemon_project_file::is_alternative_file_name(name))
+        })
     })
 }
 
@@ -787,6 +794,19 @@ mod tests {
         let (_, alternatives) =
             build_context_with_order(&notebook, daemon_project_file::ProjectFileOrder::CondaFirst);
         assert_eq!(alternatives, vec!["requirements.txt".to_string()]);
+    }
+
+    #[test]
+    fn alternative_file_events_matter_only_when_presence_changes() {
+        use notify::event::{CreateKind, DataChange, ModifyKind, RemoveKind};
+        use notify::{Event, EventKind};
+        let relevant =
+            |kind| relevant_project_event(&Event::new(kind).add_path("requirements.txt".into()));
+        assert!(relevant(EventKind::Create(CreateKind::File)));
+        assert!(relevant(EventKind::Remove(RemoveKind::File)));
+        assert!(!relevant(EventKind::Modify(ModifyKind::Data(
+            DataChange::Any
+        ))));
     }
 
     #[test]

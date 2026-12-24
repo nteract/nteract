@@ -1398,7 +1398,11 @@ pub fn unsatisfied_specs(prefix: &Path, requested: &[String]) -> Vec<String> {
     requested
         .iter()
         .filter(|requested| {
-            let Ok(spec) = crate::channels::parse_match_spec(requested) else {
+            // Notebook metadata may hold forms only the lenient parser takes,
+            // such as `numpy=1.26.*`.
+            let Ok(spec) = crate::channels::parse_match_spec(requested)
+                .or_else(|_| MatchSpec::from_str(requested, ParseStrictness::Lenient))
+            else {
                 return false;
             };
             let Some(name) = spec.name.as_exact() else {
@@ -2141,8 +2145,11 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(
-            unsatisfied_specs(dir.path(), &specs(&["pandas", "numpy >=2", "scikit"])),
-            specs(&["pandas", "numpy >=2", "scikit"])
+            unsatisfied_specs(
+                dir.path(),
+                &specs(&["pandas", "numpy >=2", "scikit", "numpy=1.25.*"])
+            ),
+            specs(&["pandas", "numpy >=2", "scikit", "numpy=1.25.*"])
         );
     }
 

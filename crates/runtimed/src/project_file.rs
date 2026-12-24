@@ -181,6 +181,13 @@ pub fn is_project_file_name(name: &std::ffi::OsStr) -> bool {
         .any(|(candidate, _)| std::ffi::OsStr::new(candidate) == name)
 }
 
+/// Whether adding or removing `name` changes [`detect_alternative_files`].
+pub fn is_alternative_file_name(name: &std::ffi::OsStr) -> bool {
+    ALTERNATIVE_CONDA_SIBLINGS
+        .iter()
+        .any(|sibling| std::ffi::OsStr::new(sibling) == name)
+}
+
 /// Directories whose direct children can change the result of
 /// [`detect_project_file`] for `start_path`.
 ///
@@ -505,8 +512,11 @@ fn parse_environment_yml_content(content: &str) -> Result<EnvironmentYmlConfig, 
         dependencies,
         channels,
         python,
-        name: env.name,
-        prefix: env.prefix,
+        // A blank value declares nothing.
+        name: env.name.filter(|name| !name.trim().is_empty()),
+        prefix: env
+            .prefix
+            .filter(|prefix| !prefix.to_string_lossy().trim().is_empty()),
     })
 }
 
@@ -866,6 +876,15 @@ mod tests {
         // Malformed YAML must return Err, not silently produce an empty config
         let content = "dependencies:\n  - numpy\n  invalid: [yaml: {{broken";
         assert!(parse_environment_yml_content(content).is_err());
+    }
+
+    #[test]
+    fn blank_name_and_prefix_count_as_undeclared() {
+        let config =
+            parse_environment_yml_content("name: ''\nprefix: ' '\ndependencies: [numpy]\n")
+                .unwrap();
+        assert_eq!(config.name, None);
+        assert_eq!(config.prefix, None);
     }
 
     #[test]

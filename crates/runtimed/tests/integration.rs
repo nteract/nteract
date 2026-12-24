@@ -7561,6 +7561,38 @@ async fn test_host_managed_conda_handover_states_and_refusals() {
     );
     drop(plain_handle);
 
+    // An untitled notebook has no file, so its working directory is the target.
+    let untitled = connect::connect_create(
+        socket_path.clone(),
+        connect::CreateNotebookSpec {
+            working_dir: Some(plain_dir.clone()),
+            ..create_spec("tester")
+        },
+    )
+    .await
+    .unwrap()
+    .handle;
+    assert!(wait_for_session_ready(&untitled, SESSION_READY_TIMEOUT).await);
+    let _ = untitled
+        .send_request(NotebookRequest::LaunchKernel {
+            kernel_type: "python".to_string(),
+            env_source: LaunchSpec::Auto,
+            notebook_path: None,
+        })
+        .await
+        .unwrap();
+    let untitled_state =
+        wait_for_runtime_state(&untitled, |s| s.kernel.error_payload.is_some()).await;
+    assert_eq!(
+        untitled_state
+            .kernel
+            .error_payload
+            .and_then(|payload| payload.working_directory)
+            .map(|p| std::fs::canonicalize(p).unwrap()),
+        Some(std::fs::canonicalize(&plain_dir).unwrap())
+    );
+    drop(untitled);
+
     // 2. Notebook with inline conda deps -> CondaHostManaged (and never invokes rattler).
     let inline_dir = temp_dir.path().join("inline-conda");
     std::fs::create_dir_all(&inline_dir).unwrap();
@@ -7676,7 +7708,7 @@ async fn test_host_managed_conda_handover_states_and_refusals() {
     assert_eq!(yml_payload.channels, Some(vec!["conda-forge".to_string()]));
     assert_eq!(
         yml_payload.dependencies,
-        Some(vec!["python=3.11.*".to_string(), "pandas".to_string()])
+        Some(vec!["python 3.11.*".to_string(), "pandas".to_string()])
     );
     drop(yml_handle);
 
@@ -7835,7 +7867,8 @@ async fn test_environment_host_grace_window_delays_conda_pool_warming() {
     let temp_dir = TempDir::new().unwrap();
     let mut config = test_config(&temp_dir);
     config.conda_pool_size = 1;
-    config.environment_host_grace_secs = 2;
+    // Long enough that a slow daemon start still leaves the window open.
+    config.environment_host_grace_secs = 60;
     let socket_path = config.socket_path.clone();
 
     let daemon = Daemon::new_for_test(config).unwrap();
@@ -7846,7 +7879,7 @@ async fn test_environment_host_grace_window_delays_conda_pool_warming() {
     let pool_client = PoolClient::new(socket_path.clone());
     assert!(wait_for_daemon(&pool_client).await);
 
-    // Connect a HostManaged lease inside the 2s grace window.
+    // Connect a HostManaged lease inside the grace window.
     let lease = EnvironmentHostRegistration::open(
         &socket_path,
         EnvironmentHostOptions {
@@ -7859,7 +7892,6 @@ async fn test_environment_host_grace_window_delays_conda_pool_warming() {
     .expect("daemon must accept EnvironmentHost lease");
 
     // Pool status must keep conda target/available at 0 even though conda_pool_size was 1.
-    sleep(Duration::from_millis(200)).await;
     let pool_state = pool_client.status().await.unwrap();
     assert_eq!(pool_state.conda.pool_size, 0);
     assert_eq!(pool_state.conda.available, 0);
