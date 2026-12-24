@@ -76,7 +76,8 @@ export function WaitingScreen({
       </p>
       {onReload && (
         <p className="session-gate-fallback">
-          Taking a while?{" "}
+          {/* One Text node before the link, matching index.html's static shell. */}
+          {"Taking a while? "}
           <a
             href={href}
             onClick={(event) => {

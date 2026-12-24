@@ -75,10 +75,25 @@ const waitingAt = (page) =>
     ["header .brand", ".session-gate-emblem", ".session-gate-status", ".session-gate-fallback"].map(
       (selector) => {
         const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
-        return [selector, x, y, width, height].join(" ");
+        return { selector, x, y, width, height };
       },
     ),
   );
+/** Allow sub-pixel LayoutUnit rounding (<= 0.5 px) while catching any real shift. */
+const assertSamePlace = (actual, expected, message) => {
+  assert.equal(actual.length, expected.length, message);
+  for (let i = 0; i < expected.length; i += 1) {
+    const a = actual[i];
+    const b = expected[i];
+    assert.equal(a.selector, b.selector, message);
+    for (const key of ["x", "y", "width", "height"]) {
+      assert.ok(
+        Math.abs(a[key] - b[key]) <= 0.5,
+        `${message}: ${a.selector} ${key} moved (${b[key]} -> ${a[key]})`,
+      );
+    }
+  }
+};
 const round = (value) => Math.round(value * 10) / 10;
 const preloadPriority = (page) =>
   page.evaluate(
@@ -284,7 +299,7 @@ try {
     await expect(page.getByRole("link", { name: "Reload this page" })).toBeVisible({
       timeout: 10_000,
     });
-    assert.deepEqual(await waitingAt(page), before);
+    assertSamePlace(await waitingAt(page), before, "the fallback link moves nothing");
     await page.screenshot({ path: path.join(output, `startup-bundle-failed-${name}.png`) });
     await page.unroute(/\/app-[A-Z2-7]{8}\.js$/);
 
@@ -306,7 +321,7 @@ try {
       1,
     );
     await expect(page.getByRole("status")).toHaveText("Opening…");
-    assert.deepEqual(await waitingAt(page), before, "the app draws the wait in the same place");
+    assertSamePlace(await waitingAt(page), before, "the app draws the wait in the same place");
     await expect(page).toHaveURL(address);
     await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
     const emblem = page.locator(".session-gate-emblem");
@@ -341,7 +356,7 @@ try {
     await page.route("**/api/auth/login*", (route) => route.fulfill({ status: 204 }));
     await page.getByRole("link", { name: "Sign in", exact: true }).click();
     await expect(page.getByRole("status")).toHaveText("Opening…");
-    assert.deepEqual(await waitingAt(page), before, "and so does a click on Sign in");
+    assertSamePlace(await waitingAt(page), before, "and so does a click on Sign in");
     await page.screenshot({ path: path.join(output, `signing-in-${name}.png`) });
     await page.context().close();
   }
