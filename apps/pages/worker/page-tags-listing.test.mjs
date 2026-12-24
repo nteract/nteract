@@ -13,6 +13,10 @@ import {
 } from "./catalog-index.ts";
 import { at, catalogFixture, id, member, owner } from "./catalog-fixture.mjs";
 import { PAGE_TAGS_MIGRATIONS, migratePageTags } from "./page-tags-store.ts";
+import { homeComparisonBounds } from "./catalog-home.ts";
+
+// These listings test D1. catalog-home.test.mjs tests Home's own answer.
+homeComparisonBounds.enabled = false;
 
 /** Pages the member owns (1 to 4) and one shared with them (100), with tags. */
 const TAGS = new Map([

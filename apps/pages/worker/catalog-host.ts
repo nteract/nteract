@@ -1634,6 +1634,14 @@ export class Catalog {
     await this.searchBackfill.alarm();
   }
 
+  /** Queue `work` for when the running request has answered. It holds the
+   * object open, so a context that can't be held, as unit tests build, runs
+   * nothing. */
+  afterAnswer(work: () => Promise<void>) {
+    if (typeof this.ctx.waitUntil !== "function") return;
+    this.queue(work).catch((error) => logFailure(error, "catalog-queue"));
+  }
+
   async listPages(
     request: Request,
     identity: AuthenticatedPagesIdentity,

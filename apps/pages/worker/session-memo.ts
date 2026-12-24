@@ -76,7 +76,10 @@ function memoFor(db: object): SessionMemoBucket {
  * The entry key for this request's cookie, or null when it has no
  * well-formed session token. Throws when the deployment has no keyring.
  */
-async function memoKey(env: PagesEnv, request: Request): Promise<string | null> {
+async function memoKey(
+  env: PagesEnv,
+  request: Request,
+): Promise<{ key: string; ids: readonly string[] } | null> {
   const token = cookieValue(request, SERVER_SESSION_COOKIE);
   if (!token || !TOKEN.test(token)) return null;
   const sessionEnv = env as unknown as ServerSessionEnvironment;
@@ -86,31 +89,36 @@ async function memoKey(env: PagesEnv, request: Request): Promise<string | null> 
       : "";
   const origin = configuredOrigin || new URL(request.url).origin;
   const context = serverSessionContext(sessionEnv, new URL(origin).origin);
-  return JSON.stringify([context, await serverSessionIds(sessionEnv, token)]);
+  const ids = await serverSessionIds(sessionEnv, token);
+  return { key: JSON.stringify([context, ids]), ids };
 }
 
 /**
  * `readServerAppSession` for this request's cookie, answered from this
  * isolate's memo when a read of the same session settled less than
  * `SESSION_MEMO_MS` ago and the session hasn't expired. `nowMs` is the
- * caller's clock in milliseconds.
+ * caller's clock in milliseconds. `onMiss` gets the session's row ids just
+ * before a D1 read, so a caller can start another read beside it. The ids are
+ * not yet known to name a live session.
  */
 export async function rememberedServerAppSession(
   env: PagesEnv,
   request: Request,
   nowMs: number = Date.now(),
+  onMiss?: (ids: readonly string[]) => void,
 ): Promise<CloudAppSession | null> {
   const nowSeconds = Math.floor(nowMs / 1000);
   const sessionEnv = env as unknown as ServerSessionEnvironment;
 
-  let key: string | null = null;
+  let found: Awaited<ReturnType<typeof memoKey>> = null;
   const db = env.DB && typeof env.DB === "object" ? env.DB : null;
   try {
-    if (db) key = await memoKey(env, request);
+    if (db) found = await memoKey(env, request);
   } catch {
     // The store reports a missing keyring itself, with its own error.
   }
-  if (key === null || !db) return readServerAppSession(sessionEnv, request, nowSeconds);
+  if (found === null || !db) return readServerAppSession(sessionEnv, request, nowSeconds);
+  const { key, ids } = found;
   const memo = memoFor(db);
   const entry = memo.entries.get(key);
   if (entry) {
@@ -118,6 +126,7 @@ export async function rememberedServerAppSession(
     memo.entries.delete(key);
   }
   const forgets = memo.forgets;
+  onMiss?.(ids);
   const session = await readServerAppSession(sessionEnv, request, nowSeconds);
   const until = Math.min(nowMs + SESSION_MEMO_MS, (session?.expiresAt ?? 0) * 1000);
   if (session && memo.forgets === forgets && nowMs < until) {
@@ -148,7 +157,7 @@ export async function forgetServerAppSession(env: PagesEnv, request: Request): P
 
   let key: string | null;
   try {
-    key = await memoKey(env, request);
+    key = (await memoKey(env, request))?.key ?? null;
   } catch {
     memo.entries.clear();
     return;

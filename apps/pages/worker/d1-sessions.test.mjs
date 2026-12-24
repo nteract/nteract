@@ -24,6 +24,10 @@ import { migratePageTags } from "./page-tags-store.ts";
 import { invitedProjects } from "./project-invitations.ts";
 import { Storage } from "./projects-fixture.mjs";
 import { NO_TIMING, createTiming } from "./server-timing.ts";
+import { homeComparisonBounds } from "./catalog-home.ts";
+
+// These listings test D1. catalog-home.test.mjs tests Home's own answer.
+homeComparisonBounds.enabled = false;
 
 const BOOKMARK = "host/index/bookmark";
 /** What `work` was served by, and its result. */

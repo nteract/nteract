@@ -906,6 +906,17 @@ and expires after 24 hours. Pagination is best-effort: a Page whose title or sha
 changes mid-traversal can move across the cursor, and so can a Page whose content
 changes under the activity sort.
 
+Home's listing, the first page of everything in activity order, answers from the
+account's own Catalog entries when it can, with no D1 round trip
+([catalog-home.ts](worker/catalog-home.ts)). It can when a comparison with D1 has
+succeeded under the current label and the whole list fits on that page. The
+Catalog never answers that an account has nothing: an empty list goes to D1,
+because a share can reach D1 and miss the Catalog. After answering, Home
+starts a comparison if the last attempt is more than a minute old. The
+comparison advances the reconcile pass, then adds an entry for any shared Page
+D1 lists and the Catalog lacks, once its Page host allows it, so that Page lists
+from the next Home on. An account with more than 100 shared Pages lists from D1.
+
 `project_id: "none"` lists the caller's Pages in no Project, at any depth under
 a top-level Page. It refuses `in_trash`, `access: "shared"` and `parent_id`.
 A listing outside Trash that the caller's own Catalog answers carries
@@ -1593,6 +1604,12 @@ them. Another isolate may accept it for up to 10 seconds after sign-out or
 sign out everywhere, and an open sync socket, which re-authenticates every
 15 seconds, may stay open up to 25 seconds after. OAuth access tokens, API
 keys and Kilo tokens are not remembered this way.
+
+A browser request that must ask D1 for its session reads the account's
+organization evidence at the same time, for whoever the session row names. The
+evidence counts only once the session has passed its checks, and only for that
+session's account
+([organization-memberships.ts](worker/organization-memberships.ts)).
 
 An hourly cron (`35 * * * *` UTC, [shared/schedule.ts](shared/schedule.ts))
 sweeps the auth database (worker/auth-maintenance.ts). It deletes expired
