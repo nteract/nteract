@@ -16,7 +16,7 @@ import {
   parseStoredJoined,
   socketJoinedKey,
 } from "./hibernation.ts";
-import { hibernatingSocketTransport } from "../sync/wire.ts";
+import { answerPeerClose, hibernatingSocketTransport } from "../sync/wire.ts";
 import { type PlainConnection, type PlainSync, transportReason, treeOf } from "./plain-sync.ts";
 import { organizationLeases } from "./organization-memberships.ts";
 import { PermissionDenied, leaseExpiryError, projectPolicyUnavailable } from "./policy.ts";
@@ -817,6 +817,8 @@ export async function webSocketClose(
   code: number,
   reason: string,
 ): Promise<void> {
+  // Before the boot, so a slow or failed one can't hold the peer's socket open.
+  answerPeerClose(ws, code, reason);
   await host.ready;
   const entry = host.hibernated.get(ws);
   if (entry) {

@@ -198,6 +198,16 @@ test("workstation events closes sockets when send fails", () => {
   assert.deepEqual(calls, ["close:1011"]);
 });
 
+test("workstation events answers a peer's close", () => {
+  const calls: string[] = [];
+  const socket = new FakeSocket({ calls });
+  const events = new WorkstationEvents(stateWithSockets([]), {} as Env);
+
+  events.webSocketClose(socket.asCloudflareWebSocket());
+
+  assert.deepEqual(calls, ["close:none"]);
+});
+
 function stateWithSockets(sockets: CloudflareWebSocket[]): DurableObjectState {
   return {
     id: { toString: () => "workstation-events-test" },
