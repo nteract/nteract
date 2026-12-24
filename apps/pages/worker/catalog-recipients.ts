@@ -39,6 +39,7 @@ import { catalogTitle } from "./catalog.ts";
 import { OPEN_CATALOG_PATH } from "./catalog-lanes.ts";
 import { migrateSchema } from "./d1-schema.ts";
 import { isolateSetup } from "./isolate-setup.ts";
+import type { WaitUntilContext } from "./request-hold.ts";
 import { recordOpenedProject, type PagesDurableObjectStorage } from "./project-opened.ts";
 import { validSpaceId } from "./spaces.ts";
 
@@ -192,6 +193,10 @@ export async function deliverProjectHint(
   return (await isPlaced(env, principal)) ? send() : true;
 }
 
+/** How long a Catalog waits after a failed placement before it tries again, so
+ * a D1 outage doesn't slow every request. Mutable so tests can shorten it. */
+export const placementBounds = { retryMs: 10_000 };
+
 /** Set once this Catalog has recorded itself and taken what was held. */
 const PLACED = "host/placed";
 
@@ -215,7 +220,9 @@ type SharedRow = {
 /**
  * Record that this account's own request reached its Catalog, and take the
  * shared Pages and Project hints that waited for it. Costs one D1 trip, or two
- * with holds, once per account. A failure leaves them for the next call. Runs in
+ * with holds, once per account. A failure leaves them for a later call, and the
+ * answer is then false. `ctx` is the Catalog's state: it holds a slow schema
+ * check open after this call stops waiting for it, so a later call finds it done. Runs in
  * the Catalog's queue, and adds only entries the Catalog lacks: one its Page
  * host delivered is at least as new. A row whose access has since gone is
  * dropped by the check every listing makes with the Page host.
@@ -224,11 +231,12 @@ export async function placeCatalog(
   env: RecipientEnv,
   storage: PagesDurableObjectStorage,
   principal: string,
-): Promise<void> {
-  if (await catalogPlaced(env, storage)) return;
+  ctx?: WaitUntilContext,
+): Promise<boolean> {
+  if (await catalogPlaced(env, storage)) return true;
   const db = env.DB as D1Database;
   try {
-    await ready(db);
+    await withTimeout(ready(db, ctx), catalogIndexTimeouts.read);
     // One batch is one transaction.
     const [, holds, shares] = (await withTimeout(
       db.batch([
@@ -279,8 +287,10 @@ export async function placeCatalog(
         catalogIndexTimeouts.write,
       );
     await storage.put(PLACED, true);
+    return true;
   } catch (error) {
     logFailure(error, "catalog-placement");
+    return false;
   }
 }
 

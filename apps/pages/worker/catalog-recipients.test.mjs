@@ -11,6 +11,7 @@ import {
   openCatalog,
   placeCatalog,
   placedAccounts,
+  placementBounds,
 } from "./catalog-recipients.ts";
 import { world } from "./projects-fixture.mjs";
 import { serialQueueBounds } from "./serial-queue.ts";
@@ -329,4 +330,73 @@ test("a search doesn't wait for a busy queue to place its account", async (t) =>
   await f.settle();
   assert.equal(await catalog.ctx.storage.get("host/placed"), true);
   assert.ok(await catalog.ctx.storage.get(`shared/${id(1)}`));
+});
+
+test("while D1 is out, requests try placement once per retry delay", async (t) => {
+  const f = await catalogFixture(t, { sql: true });
+  f.addPage(id(1), "Shared", viewerAcl).cacheTitle();
+  await f.settle();
+  t.mock.method(console, "error", () => {});
+  const batch = f.db.batch.bind(f.db);
+  let out = true;
+  let tries = 0;
+  t.mock.method(f.db, "batch", (statements) => {
+    if (!out) return batch(statements);
+    tries++;
+    return new Promise(() => {});
+  });
+  const { write } = catalogIndexTimeouts;
+  const { retryMs } = placementBounds;
+  catalogIndexTimeouts.write = 20;
+  t.after(() => {
+    catalogIndexTimeouts.write = write;
+    placementBounds.retryMs = retryMs;
+  });
+  const search = async () => {
+    const response = await f.ask(member, "search_pages", { query: "anything" }, "search");
+    assert.equal(response.status, 200, await response.text());
+  };
+  await Promise.all([search(), search(), search()]);
+  await f.settle();
+  await search();
+  assert.equal(tries, 1);
+  out = false;
+  catalogIndexTimeouts.write = write;
+  f.catalog(member).placeAfter = Date.now();
+  await search();
+  assert.ok(await f.catalog(member).ctx.storage.get(`shared/${id(1)}`));
+});
+
+test("a schema check that hangs doesn't hold a Catalog's queue", async (t) => {
+  const f = await catalogFixture(t);
+  t.mock.method(console, "error", () => {});
+  const { read } = catalogIndexTimeouts;
+  catalogIndexTimeouts.read = 20;
+  t.after(() => (catalogIndexTimeouts.read = read));
+  t.mock.method(f.db, "prepare", () => ({
+    bind() {
+      return this;
+    },
+    all: () => new Promise(() => {}),
+    first: () => new Promise(() => {}),
+    run: () => new Promise(() => {}),
+  }));
+  t.mock.method(f.db, "batch", () => new Promise(() => {}));
+  const { storage } = f.catalog(member).ctx;
+  const started = Date.now();
+  assert.equal(await placeCatalog(f.env, storage, member), false);
+  assert.ok(Date.now() - started < 2000);
+});
+
+test("a listing right after a sign-in whose placement failed tries again", async (t) => {
+  const f = await catalogFixture(t);
+  f.addPage(id(1), "Shared", viewerAcl).cacheTitle();
+  await f.settle();
+  t.mock.method(console, "error", () => {});
+  const down = t.mock.method(f.db, "batch", async () => {
+    throw new Error("D1 is out");
+  });
+  await openCatalog(f.env, member);
+  down.mock.restore();
+  assert.deepEqual(ids(await f.list(member)), [id(1)]);
 });

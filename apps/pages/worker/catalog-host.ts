@@ -70,7 +70,7 @@ import { forwardedPageLimit, quotaError } from "./page-quota.ts";
 import { AfterQueue, serialQueue } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { INBOX_OPERATIONS, OPEN_CATALOG_PATH, catalogLane } from "./catalog-lanes.ts";
-import { catalogPlaced, placeCatalog } from "./catalog-recipients.ts";
+import { catalogPlaced, placeCatalog, placementBounds } from "./catalog-recipients.ts";
 import {
   adoptSearchEpoch,
   migrateSearchIndex,
@@ -193,6 +193,8 @@ export class Catalog {
   declare counted?: ReturnType<typeof countedStorage<DurableObjectStorage>>;
   declare lifecycleReads?: Map<string, Promise<LifecycleSnapshot>>;
   declare backfill?: SearchBackfill;
+  /** When a failed placement may be tried again (`place`), in ms. */
+  declare placeAfter?: number;
 
   declare ctx: DurableObjectState;
   declare env: CatalogHostEnv;
@@ -539,16 +541,16 @@ export class Catalog {
    * that gets here, so the wait can't close a loop.
    */
   async place(principal: string, lane: string) {
-    if (lane === "queued") return placeCatalog(this.env, this.storage, principal);
-    if (await catalogPlaced(this.env, this.storage)) return;
-    try {
-      await withTimeout(
-        this.queue(() => placeCatalog(this.env, this.storage, principal)),
-        catalogIndexTimeouts.write,
-      );
-    } catch (error) {
-      logFailure(error, "catalog-placement");
-    }
+    const waiting = () => Date.now() < (this.placeAfter ?? 0);
+    if (waiting() || (await catalogPlaced(this.env, this.storage))) return;
+    const work = async () => {
+      // One queued before the last attempt failed waits like any other.
+      if (waiting()) return;
+      if (!(await placeCatalog(this.env, this.storage, principal, this.ctx)))
+        this.placeAfter = Date.now() + placementBounds.retryMs;
+    };
+    if (lane === "queued") return work();
+    await withTimeout(this.queue(work), catalogIndexTimeouts.write).catch(() => {});
   }
   /** One Catalog request. `lane` is `cards`, `search` or `inbox` for a
    * request that runs outside the serial queue (catalog-lanes.ts); a
@@ -607,7 +609,9 @@ export class Catalog {
       if (pathname === OPEN_CATALOG_PATH) {
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw new HttpError(403, "Host only");
-        if (this.ctx.id.name) await placeCatalog(this.env, this.storage, this.ctx.id.name);
+        // Not `place`: a failure here leaves the first listing free to try again.
+        if (this.ctx.id.name)
+          await placeCatalog(this.env, this.storage, this.ctx.id.name, this.ctx);
         return json({ ok: true });
       }
       if (pathname === "/internal/project-discovery") {
