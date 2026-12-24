@@ -8,12 +8,16 @@ import {
 } from "../shared/brand-mark.ts";
 import { readDeploymentBrand } from "./brand.ts";
 
+/** One object for every render: React writes the HTML again for a new one, which
+ * would start the cursors over. */
+const CURSORS = { __html: BRAND_MARK_DARK_SVG };
+
 /** The mark over a wait. `still` draws it without the moving cursors. */
 function WaitingMark({ still = false }: { still?: boolean }) {
   const brand = readDeploymentBrand();
   // Only the bundled SVG is inline. Deployment marks always stay images.
   return !still && brand.mark === BRAND_MARK_HREF && brand.markDark === BRAND_MARK_DARK_HREF ? (
-    <span className="session-cursors" dangerouslySetInnerHTML={{ __html: BRAND_MARK_DARK_SVG }} />
+    <span className="session-cursors" dangerouslySetInnerHTML={CURSORS} />
   ) : (
     <>
       <img
