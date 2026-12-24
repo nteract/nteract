@@ -12,6 +12,10 @@ import {
   sealPosition,
 } from "./catalog-index.ts";
 import { at, catalogFixture, id, member, viewerAcl } from "./catalog-fixture.mjs";
+import { homeComparisonBounds } from "./catalog-home.ts";
+
+// These listings test D1. catalog-home.test.mjs tests Home's own answer.
+homeComparisonBounds.enabled = false;
 
 const DIRTY = "host/index/dirty";
 /** Object state for direct index calls; the test awaits each one. */
