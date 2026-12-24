@@ -16,6 +16,7 @@ import { browserSessionOptions } from "./browser-account.ts";
 import { authsuLegacyGrantsEnabled } from "./authsu-config.ts";
 import { ADVERTISED_SCOPES, authsuResource } from "./authsu-resource.ts";
 import { logAuthEvent } from "./auth-events.ts";
+import { validPageLimit } from "./quota-rule-match.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { forgetServerAppSession } from "./session-memo.ts";
 import {
@@ -514,6 +515,9 @@ function consentIdentity(session: CloudAppSession): OAuthIdentityInput {
       verifiedEmailBinding: session.verifiedEmailBinding,
       verifiedEmailDomainBinding: session.verifiedEmailDomainBinding,
     },
+    ...(validPageLimit(session.entitledPageLimit) && {
+      entitledPageLimit: session.entitledPageLimit,
+    }),
   };
 }
 

@@ -49,6 +49,7 @@ export interface PagesCompactIdentity {
 export interface PagesIdentity extends PagesCompactIdentity {
   email?: string;
   avatarUrl?: string;
+  entitledPageLimit?: number;
   scopes?: readonly string[];
   [key: string]: unknown;
 }

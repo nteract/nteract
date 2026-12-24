@@ -874,3 +874,16 @@ test("Kilo comment-author-pictures serves cached pictures only for visible comme
     pictures: { "user:kilo:commenter": "https://avatars.example/commenter.png" },
   });
 });
+
+test("Kilo browser handoff preserves optional page_limit on the server session and identity", async (t) => {
+  const { env, kilo } = await fixture(t);
+  kilo.signIn({ ...user, pageLimit: 1200 });
+  const started = await begin(env);
+  const done = await callback(env, await throughKilo(started.enter), started.cookie);
+  assert.equal(done.status, 303);
+  const session = await sessionOf(env, done);
+  assert.equal(session?.entitledPageLimit, 1200);
+  const sessionCookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const identity = await authenticate(request("/whoami", { cookie: sessionCookie }), env);
+  assert.equal(identity.entitledPageLimit, 1200);
+});

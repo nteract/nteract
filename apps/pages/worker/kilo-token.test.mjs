@@ -829,3 +829,29 @@ test("a member of the organization a Page is shared with edits it through edit_p
   const withdrawn = await worker.fetch(toolCall(token, "read_page", { page_id: pageId }), env);
   assert.equal(withdrawn.status, 403);
 });
+
+test("Kilo agent tokens propagate optional page_limit to identity.entitledPageLimit", async (t) => {
+  const { env, kilo } = await fixture(t);
+  const pro = { ...person(), pageLimit: 1500 };
+  const paused = { ...person(), pageLimit: 0 };
+  const bad = { ...person(), pageLimit: "not-a-number" };
+  const plain = person();
+
+  const proId = await authenticate(request(kilo.mintToken(pro, { audience, ...unique() })), env);
+  assert.equal(proId.entitledPageLimit, 1500);
+
+  const pausedId = await authenticate(
+    request(kilo.mintToken(paused, { audience, ...unique() })),
+    env,
+  );
+  assert.equal(pausedId.entitledPageLimit, 0);
+
+  const badId = await authenticate(request(kilo.mintToken(bad, { audience, ...unique() })), env);
+  assert.equal("entitledPageLimit" in badId, false);
+
+  const plainId = await authenticate(
+    request(kilo.mintToken(plain, { audience, ...unique() })),
+    env,
+  );
+  assert.equal("entitledPageLimit" in plainId, false);
+});

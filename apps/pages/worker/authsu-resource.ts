@@ -47,9 +47,15 @@
  * for another audience, issuer or expiry is authsu failing the question, not a
  * good token. */
 
-import { authsuOAuthMode, authsuPrincipalNamespace, authsuSignIn } from "./authsu-config.ts";
+import {
+  AUTHSU_PAGE_LIMIT_CLAIM,
+  authsuOAuthMode,
+  authsuPrincipalNamespace,
+  authsuSignIn,
+} from "./authsu-config.ts";
 import { authsuOrganizationId } from "./authsu-directory.ts";
 import { authsuClientSecret, basicAuthorization } from "./authsu-http.ts";
+import { validPageLimit } from "./quota-rule-match.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 
@@ -72,6 +78,7 @@ export type AuthsuIntrospectionResult =
       clientId: string | null;
       scopes: Set<string>;
       expiresAt: number;
+      pageLimit?: number;
     };
 
 /** The tag authsu puts on an OAuth access token (`susu_at_<43 characters>`). */
@@ -330,6 +337,9 @@ export async function introspectAccessToken(
     actorId = actorSubject(answer.act);
     if (!actorId) throw new AuthsuActorInvalid();
   } else if (answer.act === null) throw new AuthsuActorInvalid();
+  const pageLimit = validPageLimit(answer[AUTHSU_PAGE_LIMIT_CLAIM])
+    ? (answer[AUTHSU_PAGE_LIMIT_CLAIM] as number)
+    : undefined;
   return {
     active: true,
     subject,
@@ -338,5 +348,6 @@ export async function introspectAccessToken(
     clientId: text(answer.client_id, 2048),
     scopes: appScopes(answer.scope),
     expiresAt,
+    ...(pageLimit !== undefined && { pageLimit }),
   };
 }

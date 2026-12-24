@@ -2116,3 +2116,46 @@ test("cancellation refuses unreadable or changed-deployment transactions", async
   }
   assert.equal(f.authsu.exchanges().length, 0);
 });
+
+test("authsu sign-in propagates optional pages_page_limit through sessions and renewals", async (t) => {
+  const f = await fixture(t);
+  f.authsu.claims((claims) => ({ ...claims, pages_page_limit: 750 }));
+  const started = await begin(f);
+  const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
+  assert.equal(done.status, 303);
+  const sessionCookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const session = await readServerAppSession(
+    f.env,
+    f.request("/", { cookie: sessionCookie }),
+    Math.floor(Date.now() / 1000),
+  );
+  assert.equal(session?.entitledPageLimit, 750);
+  const identity = await authenticate(f.request("/whoami", { cookie: sessionCookie }), f.env);
+  assert.equal(identity.entitledPageLimit, 750);
+
+  // Refresh without an ID token preserves the stored pages_page_limit from the sealed profile.
+  const [stored] = f.env.DB.sqlite
+    .prepare("SELECT id, context, sealed FROM oidc_server_sessions")
+    .all();
+  const bundle = await openServerSecret(
+    f.env,
+    stored.sealed,
+    `session:${stored.id}:${stored.context}`,
+  );
+  const provider = authsuSessionProvider(f.env, f.request("/api/auth/session"));
+  const renewed = await provider.refresh(bundle);
+  assert.equal(renewed.identity.metadata.entitledPageLimit, 750);
+
+  // Invalid pages_page_limit is silently ignored and never blocks sign-in.
+  const f2 = await fixture(t);
+  f2.authsu.claims((claims) => ({ ...claims, pages_page_limit: "invalid" }));
+  const started2 = await begin(f2);
+  const done2 = await callback(f2, await throughAuthsu(started2.authorize), started2.cookie);
+  assert.equal(done2.status, 303);
+  const session2 = await readServerAppSession(
+    f2.env,
+    f2.request("/", { cookie: setCookie(done2, SERVER_SESSION_COOKIE) }),
+    Math.floor(Date.now() / 1000),
+  );
+  assert.equal("entitledPageLimit" in session2, false);
+});

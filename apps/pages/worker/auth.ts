@@ -36,6 +36,7 @@ import { rememberedServerAppSession } from "./session-memo.ts";
 import { timingFor } from "./server-timing.ts";
 import { editRefusalFields } from "./edit-refusal.ts";
 import { BodyTooLargeError, readBoundedText } from "./http-safety.ts";
+import { validPageLimit } from "./quota-rule-match.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PagesIdentity = import("../types/pages.d.ts").PagesIdentity;
@@ -443,6 +444,7 @@ async function authenticateAuthsuToken(
       canShare,
       credentialKind: "oauth",
       namespace: authsu.namespace,
+      ...(answer.pageLimit !== undefined && { entitledPageLimit: answer.pageLimit }),
       expiresAt: answer.expiresAt,
     },
     env,
@@ -662,6 +664,9 @@ async function authenticateRequest(
           grantId: grant.grantId,
           namespace: grant.identity.namespace,
           emailProof: grant.identity.emailProof as EmailProofMetadata | undefined,
+          ...(validPageLimit(grant.identity.entitledPageLimit) && {
+            entitledPageLimit: grant.identity.entitledPageLimit as number,
+          }),
           expiresAt: grant.expiresAt * 1000,
         },
         env,
@@ -708,6 +713,9 @@ async function authenticateRequest(
           // (kilo-exchange.ts). Like an API key's, it lasts as long as this
           // identity does.
           verifiedEmail: metadata.emailVerified === true ? metadata.email : undefined,
+          ...(metadata.entitledPageLimit !== undefined && {
+            entitledPageLimit: metadata.entitledPageLimit,
+          }),
           expiresAt: account.until,
         },
         env,
@@ -809,6 +817,9 @@ async function authenticateRequest(
       credentialKind: "oidc",
       namespace: session.principalNamespace,
       emailProof,
+      ...(session.entitledPageLimit !== undefined && {
+        entitledPageLimit: session.entitledPageLimit,
+      }),
       expiresAt: session.expiresAt * 1000,
     },
     env,

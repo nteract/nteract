@@ -92,6 +92,7 @@ export interface CloudAppSession {
   sealedAccountEmail?: string;
   avatarUrl?: string;
   displayName?: string;
+  entitledPageLimit?: number;
   expiresAt: number;
   issuedAt: number;
   identityVerifiedAt?: number;
@@ -104,6 +105,7 @@ export interface CloudAppSession {
 
 interface CloudAppSessionPayload {
   display_name?: string;
+  entitled_page_limit?: number;
   exp: number;
   iat: number;
   identity_verified_at?: number;
@@ -139,6 +141,7 @@ export async function createCloudAppSessionCookie(
     throw new Error("app sessions require OIDC identity");
   }
   const displayName = appSessionDisplayName(identity.metadata.displayName);
+  const entitledPageLimit = appSessionEntitledPageLimit(identity.metadata.entitledPageLimit);
   const payload: CloudAppSessionPayload = {
     v: 1,
     provider: "oidc",
@@ -149,6 +152,7 @@ export async function createCloudAppSessionCookie(
     sid: crypto.randomUUID(),
     ...(await verifiedEmailProof(env, identity, nowSeconds)),
     ...(displayName ? { display_name: displayName } : {}),
+    ...(entitledPageLimit !== undefined ? { entitled_page_limit: entitledPageLimit } : {}),
   };
   const value = await signCloudAppSession(env, payload);
   return `${NOTEBOOK_CLOUD_APP_SESSION_COOKIE_NAME}=${value}; Path=/; Max-Age=${NOTEBOOK_CLOUD_APP_SESSION_MAX_AGE_SECONDS}; HttpOnly; Secure; SameSite=Lax`;
@@ -187,6 +191,9 @@ export async function appSessionRenewalCookie(
         }
       : {}),
     ...(session.displayName ? { display_name: session.displayName } : {}),
+    ...(appSessionEntitledPageLimit(session.entitledPageLimit) !== undefined
+      ? { entitled_page_limit: session.entitledPageLimit }
+      : {}),
   };
   const value = await signCloudAppSession(env, payload);
   return `${NOTEBOOK_CLOUD_APP_SESSION_COOKIE_NAME}=${value}; Path=/; Max-Age=${NOTEBOOK_CLOUD_APP_SESSION_MAX_AGE_SECONDS}; HttpOnly; Secure; SameSite=Lax`;
@@ -229,6 +236,9 @@ export async function readCloudAppSession(
         }
       : {}),
     ...(payload.display_name ? { displayName: payload.display_name } : {}),
+    ...(appSessionEntitledPageLimit(payload.entitled_page_limit) !== undefined
+      ? { entitledPageLimit: payload.entitled_page_limit }
+      : {}),
   };
 }
 
@@ -255,6 +265,7 @@ export async function createServerAppSession(
       ? httpsProfilePicture(identity.metadata.avatarUrl)
       : null;
   const proof = await verifiedEmailProof(env, identity, nowSeconds);
+  const entitledPageLimit = appSessionEntitledPageLimit(identity.metadata.entitledPageLimit);
   return {
     provider: "oidc",
     cacheKey,
@@ -275,6 +286,7 @@ export async function createServerAppSession(
     ...(identity.metadata.displayName
       ? { displayName: appSessionDisplayName(identity.metadata.displayName) }
       : {}),
+    ...(entitledPageLimit !== undefined ? { entitledPageLimit } : {}),
     ...(proof.identity_verified_at !== undefined
       ? {
           identityVerifiedAt: proof.identity_verified_at,
@@ -327,6 +339,9 @@ export function appSessionConnectionIdentity(
         : {}),
       ...(session.verifiedEmailBinding
         ? { verifiedEmailBinding: session.verifiedEmailBinding }
+        : {}),
+      ...(appSessionEntitledPageLimit(session.entitledPageLimit) !== undefined
+        ? { entitledPageLimit: session.entitledPageLimit }
         : {}),
     },
   };
@@ -630,6 +645,10 @@ function appSessionDisplayName(value: string | undefined): string | undefined {
   return value?.slice(0, NOTEBOOK_CLOUD_APP_SESSION_DISPLAY_NAME_MAX_LENGTH);
 }
 
+function appSessionEntitledPageLimit(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
 function cookieValue(header: string | null, name: string): string | null {
   if (!header) {
     return null;
@@ -656,7 +675,9 @@ function isCloudAppSessionPayload(value: unknown): value is CloudAppSessionPaylo
     Number.isFinite(payload.iat) &&
     Number.isFinite(payload.exp) &&
     (payload.sid === undefined || typeof payload.sid === "string") &&
-    (payload.display_name === undefined || typeof payload.display_name === "string")
+    (payload.display_name === undefined || typeof payload.display_name === "string") &&
+    (payload.entitled_page_limit === undefined ||
+      appSessionEntitledPageLimit(payload.entitled_page_limit) !== undefined)
   );
 }
 

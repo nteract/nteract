@@ -866,4 +866,42 @@ describe("session keyring", () => {
       /NOTEBOOK_CLOUD_APP_SESSION_KEYS is invalid/,
     );
   });
+
+  it("preserves optional entitledPageLimit (including 0) across server and cookie sessions", async () => {
+    const now = 60_000;
+    for (const limit of [0, 500]) {
+      const identity = oidcIdentity();
+      identity.metadata.entitledPageLimit = limit;
+      const serverSession = await createServerAppSession(
+        legacy,
+        identity,
+        "entitled-session",
+        now + 300,
+        now,
+      );
+      assert.equal(serverSession.entitledPageLimit, limit);
+      assert.equal(
+        appSessionConnectionIdentity(serverSession, "browser", "owner").metadata.entitledPageLimit,
+        limit,
+      );
+
+      const cookie = await createCloudAppSessionCookie(legacy, identity, now);
+      const parsed = await read(legacy, cookie, now);
+      assert.equal(parsed?.entitledPageLimit, limit);
+      const renewedAt = now + NOTEBOOK_CLOUD_APP_SESSION_MAX_AGE_SECONDS / 2 + 1;
+      const renewedCookie = await appSessionRenewalCookie(legacy, parsed, renewedAt);
+      assert.ok(renewedCookie);
+      const renewed = await read(legacy, renewedCookie.split(";", 1)[0]!, renewedAt);
+      assert.equal(renewed?.entitledPageLimit, limit);
+    }
+
+    const absent = await createServerAppSession(
+      legacy,
+      oidcIdentity(),
+      "plain-session",
+      now + 300,
+      now,
+    );
+    assert.equal("entitledPageLimit" in absent, false);
+  });
 });
