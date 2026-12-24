@@ -888,7 +888,7 @@ export class SyncClient {
 
   _broadcast(treeId: string, message: unknown) {
     if (!this.#conn || this.#closed) return;
-    const payload = new Uint8Array(cbor.encode(message));
+    const payload = cbor.encode(message);
     this.#conn.transport.send({
       t: "eph",
       doc: treeId,

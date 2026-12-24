@@ -316,7 +316,7 @@ export class HostHandle {
     this.repo.host.broadcast(this.tree, {
       messageId: crypto.randomUUID(),
       origin: { kind: "repo", id: this.repo.host.hostId },
-      payload: new Uint8Array(cbor.encode(message)),
+      payload: cbor.encode(message),
     });
   }
 

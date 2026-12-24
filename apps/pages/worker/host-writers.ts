@@ -82,7 +82,7 @@ export async function recordWriter(
   const id = await writerId(writer);
   const key = WRITER_PREFIX + id;
   const stored = (await storage.get(key)) as ArrayBuffer | Uint8Array | undefined;
-  if (stored === undefined) return { id, writes: { [key]: new Uint8Array(cbor.encode(writer)) } };
+  if (stored === undefined) return { id, writes: { [key]: cbor.encode(writer) } };
   if (canonical(cbor.decode(new Uint8Array(stored))) !== canonical(writer))
     throw Object.assign(new Error("A different writer is recorded under this id"), {
       status: 500,
