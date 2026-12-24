@@ -1,6 +1,6 @@
 // @ts-check
 // The part of the Wrangler configuration that the Worker's code decides. The
-// celld build (build.mjs) and the Cloudflare package (cloudflare-stage.mjs)
+// local build (build.mjs) and the Cloudflare package (cloudflare-stage.mjs)
 // both spread it, so a new Durable Object class, migration or cron reaches
 // both. What differs per runtime or deployment stays with each caller: the
 // Worker's name, the entry path, and which D1 databases, R2 bucket and

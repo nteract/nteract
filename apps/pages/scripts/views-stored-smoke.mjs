@@ -1,4 +1,4 @@
-// Local-only OIDC + real celld qualification for charts drawn from this tab's
+// Local-only OIDC + real workerd qualification for charts drawn from this tab's
 // stored documents. A Page with a chart is opened once, so its view and
 // sources documents land in the tab's replica database. On reload, with the
 // connection discovery (/api/connect) held back, the chart draws from those

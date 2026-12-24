@@ -1,5 +1,5 @@
 // Curated browser E2E runner: one build, then each suite against its own
-// loopback celld 0.6.3 with temporary state. Suites run one at a time.
+// loopback workerd with temporary state. Suites run one at a time.
 //
 //   node scripts/e2e.mjs                  # the default suites
 //   node scripts/e2e.mjs --shard 1/4      # one balanced shard of the default suites
@@ -9,15 +9,15 @@
 //
 // Two suite kinds:
 // - `script`: a smoke that expects a running local Wordgard fixture. The runner
-//   stages dist/ into a temporary runtime, starts `celld dev` with loopback OIDC
+//   stages dist/ into a temporary runtime, starts workerd with loopback OIDC
 //   and its persistence flags, and points PAGES_ORIGIN at it.
 // - `harness`: a self-hosting harness (local-sharing-e2e.mjs mode or
-//   local-oauth-e2e.mjs). It starts its own fixture Worker and celld; the runner
+//   local-oauth-e2e.mjs). It starts its own fixture Worker and workerd; the runner
 //   passes --skip-build and PAGES_E2E_OUTPUT.
 //
 // Artifacts for each suite land in test-results/e2e-<timestamp>/<suite>/:
-// output.log (suite stdout/stderr), celld.log, report.json, and the smoke's
-// screenshots (failure-*.png/html on failure). CELLD_BIN selects the runtime.
+// output.log (suite stdout/stderr), workerd.log, report.json, and the smoke's
+// screenshots (failure-*.png/html on failure).
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
@@ -26,7 +26,6 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CELLD_RELEASE, parseRuntimeVersion } from "./celld-release.mjs";
 import {
   orderForConcurrency,
   parseJobsSpec,
@@ -34,10 +33,10 @@ import {
   partitionSuites,
 } from "./e2e-shards.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
+import { localWorkerd, pagesReady } from "./local-workerd.mjs";
 import { WORKER_MODULES } from "./worker-modules.mjs";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const celld = process.env.CELLD_BIN || "celld";
 const minute = 60_000;
 
 // Each timeout bounds the whole suite, including fixture startup and cleanup.
@@ -156,7 +155,7 @@ const SUITES = Object.freeze([
     timeout: 2 * minute,
   },
   { name: "smoke", script: "scripts/smoke.mjs", timeout: 2 * minute },
-  // Draws viewer/vega-chart.ts from a fixture page; needs no celld.
+  // Draws viewer/vega-chart.ts from a fixture page; needs no server.
   { name: "chart", harness: ["scripts/chart-smoke.mjs"], timeout: 2 * minute },
   { name: "output-frame", harness: ["scripts/output-smoke.mjs"], timeout: 2 * minute },
   // Firefox applies an import map only while no module has loaded in the frame.
@@ -187,7 +186,7 @@ const SUITES = Object.freeze([
     harness: sharing("--domain-view"),
     timeout: 4 * minute,
   },
-  // Opt-in until a Page reopened after a celld restart reliably reaches Saved;
+  // Opt-in until a Page reopened after a host restart reliably reaches Saved;
   // under load it can stall at "The request timed out" (fix in progress on
   // fix/pages-restart-saved-stall). Its text order no longer flakes: #4547 was
   // a caret race in the smoke, and the editor side is #4552.
@@ -218,7 +217,7 @@ const SUITES = Object.freeze([
     timeout: 3 * minute,
     weight: 82,
   },
-  // Two celld restarts, for the backfill.
+  // Two host restarts, for the backfill.
   { name: "search", harness: sharing("--search"), timeout: 4 * minute, weight: 16 },
   { name: "cards", harness: sharing("--cards"), timeout: 4 * minute, weight: 79 },
   { name: "home-boot", harness: sharing("--home-boot"), timeout: 3 * minute },
@@ -278,25 +277,6 @@ if (!selected.length)
     shard ? `No suites selected for shard ${shard.index}/${shard.total}.` : "No suites selected.",
   );
 
-// Only these variables reach celld; fleet, object-store, and provider
-// credentials in the caller's shell stay out of the fixture.
-const hostEnv = Object.fromEntries(
-  ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT"]
-    .filter((key) => process.env[key] !== undefined)
-    .map((key) => [key, process.env[key]]),
-);
-
-const version = parseRuntimeVersion(
-  execFileSync(celld, ["--version"], {
-    encoding: "utf8",
-    timeout: 5000,
-    env: hostEnv,
-    stdio: ["ignore", "pipe", "pipe"],
-  }),
-);
-if (version !== CELLD_RELEASE.version)
-  throw new Error(`Pages E2E requires ${CELLD_RELEASE.version}; ${celld} is ${version}`);
-
 const runRoot = path.join(
   app,
   "test-results",
@@ -319,8 +299,8 @@ for (const signal of ["SIGINT", "SIGTERM"])
     for (const child of live) killGroup(child, "SIGTERM");
   });
 
-// Every child leads its own process group so a timeout also reaches celld's
-// local node and the smoke's Chromium.
+// Every child leads its own process group so a timeout also reaches a
+// harness's workerd and the smoke's Chromium.
 function launch(command, argv, { env, cwd = app, log }) {
   const child = spawn(command, argv, {
     cwd,
@@ -393,55 +373,51 @@ async function startServer(output, deadline) {
   const port = await freePort();
   const origin = `http://localhost:${port}`;
   const outputFrame = await startLocalOutputFrame(origin);
-  await writeFile(
-    path.join(runtime, ".dev.vars"),
-    [
-      `NOTEBOOK_CLOUD_APP_SESSION_SECRET=${randomBytes(32).toString("hex")}`,
-      "NOTEBOOK_CLOUD_LOCAL_OIDC=true",
-      "PAGES_CATALOG_INDEX=1",
-      "NOTEBOOK_CLOUD_OIDC_FLOW=server",
-      `NOTEBOOK_CLOUD_PUBLIC_ORIGIN=${origin}`,
-      `NOTEBOOK_CLOUD_OIDC_ISSUER=${origin}/dev/oidc`,
-      "NOTEBOOK_CLOUD_OIDC_CLIENT_ID=pages-e2e",
-      "NOTEBOOK_CLOUD_OIDC_AUDIENCE=pages-e2e",
-      "NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE=pages-e2e",
-      `PAGES_OUTPUT_FRAME_URL=${outputFrame.url}`,
-    ].join("\n") + "\n",
-    { mode: 0o600 },
-  );
-  const log = openLog(path.join(output, "celld.log"), false);
-  const host = launch(
-    celld,
-    ["dev", runtime, "--host", "127.0.0.1", "--port", String(port), "--no-watch", "--logs"],
-    { cwd: scratch, env: hostEnv, log },
-  );
+  const cleanUp = async () => {
+    await outputFrame.close();
+    await rm(scratch, { recursive: true, force: true });
+  };
+  const { command, args, env } = await localWorkerd({
+    project: runtime,
+    port,
+    vars: {
+      NOTEBOOK_CLOUD_APP_SESSION_SECRET: randomBytes(32).toString("hex"),
+      NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+      PAGES_CATALOG_INDEX: "1",
+      NOTEBOOK_CLOUD_OIDC_FLOW: "server",
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      NOTEBOOK_CLOUD_OIDC_ISSUER: `${origin}/dev/oidc`,
+      NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "pages-e2e",
+      NOTEBOOK_CLOUD_OIDC_AUDIENCE: "pages-e2e",
+      NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE: "pages-e2e",
+      PAGES_OUTPUT_FRAME_URL: outputFrame.url,
+    },
+  }).catch(async (error) => {
+    await cleanUp();
+    throw error;
+  });
+  const logPath = path.join(output, "workerd.log");
+  const log = openLog(logPath, false);
+  const host = launch(command, args, { cwd: scratch, env, log });
   const server = {
     origin,
     async close() {
       await stop(host);
-      await outputFrame.close();
       await closeLog(log);
-      await rm(scratch, { recursive: true, force: true });
+      await cleanUp();
     },
   };
-  const ready = Math.min(deadline, Date.now() + minute);
   try {
-    for (;;) {
-      if (interrupted) throw new Error("Interrupted");
-      if (host.exitCode !== null || host.signalCode)
-        throw new Error(`celld exited before it became ready; see ${output}/celld.log`);
-      try {
-        const response = await fetch(`${origin}/health`, {
-          signal: AbortSignal.timeout(1000),
-        });
-        if (response.ok && (await response.json()).prototype === "pages-celld-native") break;
-      } catch {
-        /* still starting */
-      }
-      if (Date.now() >= ready)
-        throw new Error(`celld did not become ready; see ${output}/celld.log`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    await pagesReady(origin, {
+      log: logPath,
+      deadline: Math.min(deadline, Date.now() + minute),
+      stopped: () =>
+        interrupted
+          ? "Interrupted"
+          : host.exitCode !== null || host.signalCode
+            ? "workerd exited"
+            : undefined,
+    });
   } catch (error) {
     await server.close();
     throw error;
@@ -465,7 +441,7 @@ async function runSuite(suite, attempt, mirror) {
   }, suite.timeout);
   try {
     let command;
-    let env = { ...process.env, CELLD_BIN: celld, ...suite.env };
+    let env = { ...process.env, ...suite.env };
     delete env.PAGES_E2E_SHARD;
     delete env.PAGES_E2E_JOBS;
     if (suite.harness) {

@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { outputStructuralConfig, stageWithConfig, structuralConfig } from "./cloudflare-stage.mjs";
 import { workerShape } from "./worker-shape.mjs";
+import { STATE_DIRECTORY } from "./local-workerd.mjs";
 import { OUTPUT_WORKER, releaseArtifacts, releaseFilesOf } from "./stage-artifacts.mjs";
 import { VIEWER_ASSETS, hashedAssetPath } from "./viewer-chunks.mjs";
 import {
@@ -48,8 +49,8 @@ test("Cloudflare staging separates native modules from browser assets and exclud
         : contents(file),
     );
   writeFileSync(path.join(dist, ".dev.vars"), "secret-that-must-stay-local");
-  mkdirSync(path.join(dist, ".celld"));
-  writeFileSync(path.join(dist, ".celld", "private.db"), "private");
+  mkdirSync(path.join(dist, STATE_DIRECTORY), { recursive: true });
+  writeFileSync(path.join(dist, STATE_DIRECTORY, "private.sqlite"), "private");
   const destination = path.join(dir, "release");
   const config = JSON.parse(readFileSync(stageWithConfig(dist, destination, structuralConfig())));
   assert.deepEqual(readdirSync(destination).sort(), [
@@ -102,7 +103,7 @@ test("the Cloudflare package carries public metadata fetching with its routing b
   const config = structuralConfig();
   assert.deepEqual(config.compatibility_flags, ["global_fetch_strictly_public"]);
   assert.equal(config.vars.PAGES_OAUTH_METADATA_EGRESS, "public-https");
-  // celld does not implement the Cloudflare boundary. Never give its build
+  // Local workerd does not implement the Cloudflare boundary. Never give its build
   // the assertion just because both runtimes share the Worker shape.
   assert.equal(workerShape().vars.PAGES_OAUTH_METADATA_EGRESS, undefined);
   assert.equal(workerShape().compatibility_flags, undefined);

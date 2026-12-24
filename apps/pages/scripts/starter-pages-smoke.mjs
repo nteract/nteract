@@ -1,10 +1,10 @@
-// Runs on the local OIDC fixture and its disposable celld storage.
+// Runs on the local OIDC fixture and its disposable local storage.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { starterIds, starters } from "../shared/starter-pages.ts";
 import { starterContent } from "../shared/starter-content.ts";
-import { api, launchSmokeBrowser, restartCelld, signIn, smokeEnv, tool } from "./smoke-harness.ts";
+import { api, launchSmokeBrowser, restartHost, signIn, smokeEnv, tool } from "./smoke-harness.ts";
 
 const { origin, output } = await smokeEnv({ requireOrigin: true });
 const browser = await launchSmokeBrowser();
@@ -242,7 +242,7 @@ try {
   }
 
   // A deployment's own list and text, named by the ids this set replaced.
-  await restartCelld({
+  await restartHost({
     vars: {
       PAGES_STARTERS: "design,focus,trip",
       PAGES_STARTER_FOCUS_MARKDOWN: "## My deployment focus",

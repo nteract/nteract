@@ -106,7 +106,7 @@ source changes. If `nteract-dev` is unavailable, use `cargo xtask`; do not
 substitute an installed notebook server. Full server details are in the scoped
 MCP rules.
 
-Pages is in the root pnpm workspace and runs on a local celld server. Follow its
+Pages is in the root pnpm workspace and runs on a local workerd server. Follow its
 scoped guide for setup and validation; `cargo xtask dev` starts the notebook app.
 
 For desktop source work, use `cargo xtask dev` for the worktree-local daemon

@@ -1,7 +1,7 @@
 # Pages deployment
 
 This guide covers a Pages deployment made from the
-[release package](#deployment-neutral-release-package), and the local celld
+[release package](#deployment-neutral-release-package), and the local workerd
 that development and the browser E2E harness run. A deployment made from the
 release package belongs to its operator: it can hold documents people use, so
 nothing here is permission to reset it.
@@ -189,8 +189,8 @@ the writes and the backfill.
 and writes a JSON file. It never writes to the deployment.
 
 ```bash
-# Local celld: reads a copy of the catalog D1 file.
-tsx --tsconfig tsconfig.runtime.json scripts/block-census.ts --celld <celld state dir>
+# Local: reads a copy of the catalog D1 file under dist.
+tsx --tsconfig tsconfig.runtime.json scripts/block-census.ts --local dist
 # Cloudflare: wrangler d1 execute --remote, under the login its environment selects.
 tsx --tsconfig tsconfig.runtime.json scripts/block-census.ts --wrangler <catalog database name> --config <wrangler file>
 ```
@@ -383,7 +383,7 @@ Worker can see `http:` in a request URL, so it reads the visitor's scheme from
 | absent or malformed | Served as-is, without HSTS |
 
 No route is exempt. A request without Cloudflare headers, such as one to
-`pnpm run dev` on localhost or to a local celld listener, is served as-is, and
+`pnpm run dev` on localhost or to a local workerd listener, is served as-is, and
 outside probes use `https://`. `X-Forwarded-Proto` is not read: the gateway
 treats it as untrusted client input.
 
@@ -407,13 +407,28 @@ Cloudflare's **Always Use HTTPS** zone setting redirects at the edge before a
 request reaches the Worker. It complements the Worker redirect. It is a zone
 setting an operator changes in the Cloudflare dashboard; no helper here sets it.
 
-## Celld binary verification and QA
+## Local runtime
 
-Local development, the browser E2E harness and CI run the official celld 0.6.3
-Linux x86_64 executable. `CELLD_RELEASE` in
-[celld-release.mjs](scripts/celld-release.mjs) pins its version and SHA-256: the
-E2E harness refuses another version, and CI checks the executable's SHA-256
-before it runs.
+Local development, the browser E2E harness and CI run Pages on
+[workerd](https://github.com/cloudflare/workerd), the runtime Cloudflare
+Workers use. `package.json` pins the exact version and `pnpm-lock.yaml` its
+hash. Cloudflare updates its own fleet, so the pin can trail production. To
+move it, change the version, then run the unit tests and the browser E2E.
+
+[local-workerd.mjs](scripts/local-workerd.mjs) compiles `dist/wrangler.json`
+with the local variables, adds the `internet` service in
+[local-internet.capnp](scripts/local-internet.capnp), and serves the result on
+127.0.0.1. That service lets the Worker fetch private addresses, which the
+loopback OIDC issuer needs and which a Wrangler config can't allow yet
+([cloudflare/workerd#9021](https://github.com/cloudflare/workerd/issues/9021)).
+It is for local development and tests only: never serve a deployment with it.
+D1, R2, crons and the Cache API need workerd's `--experimental` flag.
+
+workerd is not all of Cloudflare. Locally there is no edge, so nothing sets
+`CF-Visitor` or compresses static assets, and D1 has no read replicas. Check
+those on a deployment.
+
+## Deployment QA
 
 After a deploy, verify:
 

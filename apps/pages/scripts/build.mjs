@@ -1,6 +1,5 @@
 // @ts-check
 import { EMPTY_STATE_ART, emptyArtPath } from "../shared/empty-state-art.ts";
-import { celldCborPlugin } from "./celld-cbor.mjs";
 import { AUTH_D1, USAGE_D1 } from "./d1-databases.mjs";
 import { workerShape } from "./worker-shape.mjs";
 import { checkerDefines, workerWasmPlugin } from "./worker-modules.mjs";
@@ -219,7 +218,7 @@ await build({
     ...checkerDefines(),
     ...shellAssetDefine(Object.values(assets)),
   },
-  plugins: [celldCborPlugin(), workerWasmPlugin(dist)],
+  plugins: [workerWasmPlugin(dist)],
 });
 // The output Worker, with the same build id: the module the release package
 // ships as output/worker.js and wrangler.output.toml deploys.
@@ -274,7 +273,7 @@ await writeFile(
     [...viewerChunks, ...Object.values(assets)],
   ),
 );
-// Local celld runs dist as a Worker project with this file as its config. Its
+// Local workerd runs dist as a Worker project with this file as its config. Its
 // key order is part of the build output: scripts/build.test.mjs pins it.
 const { triggers, vars, ...shape } = workerShape();
 await writeFile(
@@ -286,7 +285,6 @@ await writeFile(
       ...shape,
       d1_databases: [AUTH_D1, USAGE_D1],
       triggers,
-      // celld scopes this bucket beneath the deployment's fleet prefix.
       r2_buckets: [{ binding: "PAGES_ASSETS", bucket_name: "pages-images" }],
       vars,
     },

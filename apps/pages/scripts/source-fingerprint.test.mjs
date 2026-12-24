@@ -84,7 +84,7 @@ test("fingerprint follows imported auth source and ignores output and unrelated 
     "test-results/out.txt",
     "upstream/packages/automerge-repo/src/index.ts",
     ".source-cache/README.md",
-    ".celld/state",
+    ".cloudflare/state",
     ".env",
     ".dev.vars",
   ])

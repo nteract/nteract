@@ -1,4 +1,4 @@
-// Shared Playwright + local-OIDC + JSON-RPC MCP + celld IPC helpers for
+// Shared Playwright + local-OIDC + JSON-RPC MCP + host-restart IPC helpers for
 // local-sharing-e2e smoke scripts.
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
@@ -245,22 +245,22 @@ export function createSharer(browser: Browser, origin: string, email = "dev@loca
 }
 
 /**
- * Ask the parent `local-sharing-e2e.mjs` harness to restart `celld` over IPC,
- * optionally swapping build id or `.dev.vars` overrides.
+ * Ask the parent `local-sharing-e2e.mjs` harness to restart workerd over IPC,
+ * optionally swapping build id or variable overrides.
  */
-export function restartCelld(
+export function restartHost(
   payload: { build?: string; vars?: Record<string, string> } = {},
 ): Promise<void> {
-  assert.equal(typeof process.send, "function", "restartCelld requires local-sharing-e2e IPC");
+  assert.equal(typeof process.send, "function", "restartHost requires local-sharing-e2e IPC");
   return new Promise((resolve, reject) => {
     const listener = (message: { type?: string; message?: string } | null) => {
-      if (message?.type === "celld-restarted") resolve();
-      else if (message?.type === "celld-restart-failed") reject(new Error(message.message));
+      if (message?.type === "host-restarted") resolve();
+      else if (message?.type === "host-restart-failed") reject(new Error(message.message));
       else return;
       process.off("message", listener);
     };
     process.on("message", listener);
-    process.send?.({ type: "restart-celld", ...payload });
+    process.send?.({ type: "restart-host", ...payload });
   });
 }
 

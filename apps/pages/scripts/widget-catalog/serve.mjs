@@ -1,4 +1,4 @@
-// The local output host for celld development: the frame bootstrap on a
+// The local output host for local development: the frame bootstrap on a
 // loopback origin of its own, with a frame CSP that also admits the local
 // Pages origin, where the page's library map points (local-frame-csp.mjs).
 // It also serves a catalog build at /catalog/<revision>/. Only the frame and
