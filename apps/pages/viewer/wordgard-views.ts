@@ -34,6 +34,9 @@ export type ViewProjectionStream = import("rxjs").Observable<
 export type SourcesAnswerStream = import("rxjs").Observable<
   import("./page-source-store.ts").SourcesAnswerState
 >;
+export type StateDocStream = import("rxjs").Observable<
+  import("../shared/view-state.ts").ViewStateDocShape | undefined
+>;
 export type SchedulerLike = import("rxjs").SchedulerLike;
 export type EmbedComments = import("./embed-discussion.ts").EmbedComments;
 export type PageSourceStore = import("./page-source-store.ts").PageSourceStore;
@@ -61,6 +64,7 @@ export type ViewEmbedValue = {
   views: ViewReplicasLike | null;
   sources: PageSourceStore | null;
   sourcesAnswer$: SourcesAnswerStream | null;
+  stateDoc$: StateDocStream | null;
   eager: boolean;
   card: boolean;
   snapshotRasterizer: SnapshotRasterizer | null;
@@ -157,6 +161,7 @@ export function viewLifecycle({
   views,
   sources,
   sourcesAnswer$ = null,
+  stateDoc$ = null,
   frame,
   load = VIEW_RENDERER,
   onUnavailable = reportRendererUnavailable,
@@ -171,6 +176,7 @@ export function viewLifecycle({
   views: ViewReplicasLike | null | undefined;
   sources: PageSourceStore | null | undefined;
   sourcesAnswer$?: SourcesAnswerStream | null;
+  stateDoc$?: StateDocStream | null;
   frame: ViewFrame;
   load?: () => Promise<ViewRendererModule>;
   onUnavailable?: (() => void) | null;
@@ -223,11 +229,18 @@ export function viewLifecycle({
               ...(theme && { theme }),
               sources,
               ...(sourcesAnswer$ && { sourcesAnswer$ }),
-              ...(session?.viewState && {
-                stateDoc$: session.viewState.doc$,
-                demandState: () => session.viewState!.demand(),
-              }),
-              ...(session?.saveViewState &&
+              // An explicit `stateDoc$` (used on read-only render pages) stays
+              // strictly read-only and never pairs with a session's demand/save.
+              ...(stateDoc$
+                ? { stateDoc$ }
+                : session?.viewState
+                  ? {
+                      stateDoc$: session.viewState.doc$,
+                      demandState: () => session.viewState!.demand(),
+                    }
+                  : {}),
+              ...(!stateDoc$ &&
+                session?.saveViewState &&
                 session.canWrite && {
                   saveViewState: (
                     req: import("../shared/view-state.ts").StatePatchRequest,
@@ -379,6 +392,7 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
     a.views === b.views &&
     a.sources === b.sources &&
     a.sourcesAnswer$ === b.sourcesAnswer$ &&
+    a.stateDoc$ === b.stateDoc$ &&
     a.eager === b.eager &&
     a.heights === b.heights &&
     a.comments === b.comments &&
@@ -399,6 +413,7 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
         views: attrs.views,
         sources: attrs.sources,
         sourcesAnswer$: attrs.sourcesAnswer$,
+        stateDoc$: attrs.stateDoc$,
         comments: attrs.comments,
         card: attrs.card,
         snapshotRasterizer: attrs.snapshotRasterizer,
@@ -441,7 +456,9 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
  * `sources` its source store; without them every embed says its chart isn't
  * on this Page. `sourcesAnswer$` says what the Page knows about its sources
  * document (page-source-store.ts `sourcesAnswer$`), so a chart waits for a
- * source the store hasn't read yet rather than drawing without it. `eager` draws each chart at once rather than near the
+ * source the store hasn't read yet rather than drawing without it. `stateDoc$`
+ * supplies a read-only `pages.state` stream when no `session` is present,
+ * hydrating persisted view state without enabling writes. `eager` draws each chart at once rather than near the
  * viewport. `card` draws each view for a card picture, where an executable
  * view draws its title, unless `snapshotRasterizer` supplies the frame
  * rasterizer's text for a snapshot of its frame (view-output.ts). `heights`
@@ -455,6 +472,7 @@ export function wordgardViews({
   views = null,
   sources = null,
   sourcesAnswer$ = null,
+  stateDoc$ = null,
   eager = false,
   card = false,
   snapshotRasterizer = null,
@@ -466,6 +484,7 @@ export function wordgardViews({
   views?: ViewReplicasLike | null;
   sources?: PageSourceStore | null;
   sourcesAnswer$?: SourcesAnswerStream | null;
+  stateDoc$?: StateDocStream | null;
   eager?: boolean;
   card?: boolean;
   snapshotRasterizer?: SnapshotRasterizer | null;
@@ -487,6 +506,7 @@ export function wordgardViews({
             views,
             sources,
             sourcesAnswer$,
+            stateDoc$,
             eager,
             card,
             snapshotRasterizer,

@@ -950,6 +950,75 @@ async function renderPageSteps(owner) {
   );
   complete("Updated unplaced view over MCP and opened the new preview.url: v2 replaced v1");
 
+  // Save a view with persisted channel state, update the channel over MCP
+  // `set_view_state`, and verify its one-time `/render/` link hydrates the
+  // live channel value instead of the stale default state.
+  await mcpEdit([
+    {
+      op: "set_source",
+      source_id: "state-view-code",
+      name: "state-view.js",
+      media_type: "text/javascript",
+      text: [
+        "export default {",
+        "  render({ model, el }) {",
+        "    const draw = () => {",
+        '      el.textContent = `Region: ${model.get("region")}`;',
+        "    };",
+        "    draw();",
+        '    model.on("change:region", draw);',
+        "  },",
+        "};",
+      ].join("\n"),
+      source_revision: null,
+    },
+  ]);
+  await mcpEdit([
+    {
+      op: "set_view",
+      view_id: "channel-view",
+      title: "Persisted channel view",
+      module: { source_id: "state-view-code" },
+      state: { region: "All" },
+      persistence: {
+        region: { scope: "channel", name: "region", mode: "read-write" },
+      },
+      view_revision: null,
+    },
+  ]);
+  await mcpEdit([{ op: "set_view_state", channel: "region", patch: { value: "North" } }]);
+  const stateLink = await callMcp("owner", "read_page", {
+    page_id: pageId,
+    view_id: "channel-view",
+    render: "link",
+  });
+  assert.equal(stateLink.isError, false, JSON.stringify(stateLink.body));
+  const stateContext = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+  const stateWatch = watchContext(stateContext);
+  const statePage = await stateContext.newPage();
+  statePage.on("pageerror", (error) => report.errors.push(`state render: ${error.stack}`));
+  await statePage.goto(stateLink.body.url);
+  await settled(statePage);
+  const stateReport = await readReport(statePage);
+  assert.equal(stateReport.state, "settled", JSON.stringify(stateReport));
+  assert.equal(stateReport.view_id, "channel-view");
+  assert.deepEqual(
+    widgetKeys(stateReport),
+    ["view:channel-view:drawn"],
+    JSON.stringify(stateReport),
+  );
+  const stateFrame = statePage.frameLocator(
+    '.wordgard-view-embed[data-view-id="channel-view"] iframe',
+  );
+  await expect(stateFrame.getByText("Region: North")).toBeVisible();
+  assert.equal(await stateFrame.getByText("Region: All").count(), 0);
+  checkRequests(stateWatch, "persisted state preview");
+  await noStorage(statePage);
+  await stateContext.close();
+  complete(
+    "One-time /render/ link hydrated live pages.state channel value (North) instead of default (All)",
+  );
+
   // The same link, fragment and all, in a second fresh browser: spent.
   const second = await browser.newContext();
   const lateWatch = watchContext(second);

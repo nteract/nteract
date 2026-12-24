@@ -34,7 +34,7 @@ import {
   json,
   withDomainAccess,
 } from "./auth.ts";
-import { PAGE_MODULE, SOURCES_MODULE, VIEW_MODULE } from "./document-modules.ts";
+import { PAGE_MODULE, SOURCES_MODULE, STATE_MODULE, VIEW_MODULE } from "./document-modules.ts";
 import type { HOST_SENDER_ID } from "./plain-sync.ts";
 import { DocumentPolicy } from "./policy.ts";
 import { pageState } from "./access.ts";
@@ -62,12 +62,13 @@ import {
   pageArguments,
 } from "./page-host-types.ts";
 
-/** What a render socket reads: the Page and its sources and views, never
- * its comments. */
+/** What a render socket reads: the Page and its sources, views, and shared
+ * view state, never its comments. */
 const RENDER_READABLE_KINDS: ReadonlySet<string> = new Set([
   PAGE_MODULE.kind,
   SOURCES_MODULE.kind,
   VIEW_MODULE.kind,
+  STATE_MODULE.kind,
 ]);
 
 export interface PageRenderHost {
@@ -82,6 +83,7 @@ export interface PageRenderHost {
   readonly contentActivity?: ContentActivity;
   readonly policy?: DocumentPolicy;
   readonly sourcesUuid?: string;
+  readonly stateUuid?: string;
   readonly serverSenderId?: typeof HOST_SENDER_ID;
   readonly renderSessionPins: WeakMap<Request, string>;
   linkIdentity(request: Request): ReturnType<typeof authenticate>;
@@ -103,6 +105,7 @@ export interface PageRenderHost {
   connect(request: Request, identity: PageIdentity, terms?: SocketTerms): Response;
   renderSocketTerms(request: Request): SocketTerms;
   sourcesView(): unknown;
+  stateDoc(): unknown;
   viewDocumentIds(): Record<string, string>;
   viewReads(): Parameters<typeof requireView>[0];
 }
@@ -321,6 +324,9 @@ export async function render(host: PageRenderHost, request: Request, identity: P
         ? derivedDocumentId(loadedPageValue(host.sourcesUuid, "sources UUID"))
         : undefined,
       host.viewDocumentIds(),
+      host.stateDoc()
+        ? derivedDocumentId(loadedPageValue(host.stateUuid, "state UUID"))
+        : undefined,
     ),
     recordStorage: "automerge",
     serverSenderId: host.serverSenderId,
@@ -330,12 +336,12 @@ export async function render(host: PageRenderHost, request: Request, identity: P
 }
 
 /**
- * A render socket reads the Page and its sources and views and never its
- * comments, writes nothing, takes no part in presence, and renews against
- * its session capability: the hop's own header, verified again with its
- * OAuth grant, never authenticate(). The rebuilt identity's leases are
- * derived again, so the socket ends at the capability's `exp` at the
- * latest.
+ * A render socket reads the Page and its sources, views, and shared view
+ * state and never its comments, writes nothing, takes no part in presence,
+ * and renews against its session capability: the hop's own header, verified
+ * again with its OAuth grant, never authenticate(). The rebuilt identity's
+ * leases are derived again, so the socket ends at the capability's `exp` at
+ * the latest.
  */
 export function renderSocketTerms(host: PageRenderHost, request: Request): SocketTerms {
   // Renewal accepts the admitted session and no other. The pin is its

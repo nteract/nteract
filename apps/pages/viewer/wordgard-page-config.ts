@@ -77,10 +77,12 @@ export const pageNodes = () => [
  * The defaults draw a card. A render page passes `card: false`, so each view
  * mounts live in its sandboxed frame, as on an open Page; `eager`, so views
  * and images load at once; `assets` (render-assets.ts), the addresses its
- * images and pinned datasets load from; and `theme`, the fixed theme its
- * images' dark variants and executable views follow; and `sourcesAnswer$`,
+ * images and pinned datasets load from; `theme`, the fixed theme its
+ * images' dark variants and executable views follow; `sourcesAnswer$`,
  * what its reader knows about the sources document, so a view whose sources
- * document can't be read says so instead of drawing without its data.
+ * document can't be read says so instead of drawing without its data; and
+ * `stateDoc$`, the read-only `pages.state` stream so views with persistence
+ * hydrate their live shared and channel values.
  */
 export function readOnlyPageConfig({
   pageId,
@@ -93,6 +95,7 @@ export function readOnlyPageConfig({
   assets = null,
   theme = null,
   sourcesAnswer$ = null,
+  stateDoc$ = null,
 }: {
   pageId: string;
   eagerDataframes?: boolean;
@@ -106,6 +109,7 @@ export function readOnlyPageConfig({
   sourcesAnswer$?:
     | import("rxjs").Observable<import("./page-source-store.ts").SourcesAnswerState>
     | null;
+  stateDoc$?: import("./wordgard-views.ts").StateDocStream | null;
 }) {
   const images =
     eager || assets || theme ? { eager, address: assets?.address ?? null, theme } : null;
@@ -124,7 +128,18 @@ export function readOnlyPageConfig({
       ...(assets && { request: assets.request }),
     }),
     ...(views && sources
-      ? [wordgardViews({ views, sources, sourcesAnswer$, card, snapshotRasterizer, eager, theme })]
+      ? [
+          wordgardViews({
+            views,
+            sources,
+            sourcesAnswer$,
+            stateDoc$,
+            card,
+            snapshotRasterizer,
+            eager,
+            theme,
+          }),
+        ]
       : []),
     wordgardImages({ loading: images }),
     wordgardCodeNewlines,

@@ -7,7 +7,12 @@ import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
 import { withModulePreloads } from "../scripts/viewer-chunks.mjs";
 import { BehaviorSubject, of } from "rxjs";
-import { readViewLiveState, viewStateKey, viewStateMetaFromRecord } from "../shared/view-state.ts";
+import {
+  channelStateKey,
+  readViewLiveState,
+  viewStateKey,
+  viewStateMetaFromRecord,
+} from "../shared/view-state.ts";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { readView, setView, viewGenesis } from "../model/view-doc.ts";
 import { imageAssetUrl } from "../shared/image-assets.ts";
@@ -1614,4 +1619,33 @@ test("a write names the revision its mount shows, and a torn-down mount keeps th
   assert.deepEqual(flushed.request.patch, { threshold: 0.9 });
   assert.equal(flushed.request.view_revision, "2");
   assert.equal(f.view$.value.view.revision, "3");
+});
+
+test("read-only mount hydrates channel state from stateDoc$ without write controls", async (t) => {
+  const stateDoc$ = new BehaviorSubject({
+    seq: 1,
+    values: { [channelStateKey("region")]: JSON.stringify("North") },
+  });
+  const mounted = mountModuleView(t, {
+    fields: {
+      state: { region: "All" },
+      persistence: {
+        region: { scope: "channel", name: "region", mode: "read-write" },
+      },
+    },
+    stateDoc$,
+    saveViewState: null,
+  });
+  const { calls, root } = mounted;
+  await until(() => calls.mounts.length === 1, "the view never mounted");
+  assert.deepEqual(calls.mounts[0].payload.state, { region: "North" });
+  assert.equal(calls.mounts[0].options.onStateSave, undefined);
+  assert.equal(calls.mounts[0].options.persistedKeys, undefined);
+  assert.equal(root.querySelector(".pages-view-reset").hidden, true);
+  // Post-mount stateDoc$ emissions reach the read-only frame directly.
+  stateDoc$.next({
+    seq: 2,
+    values: { [channelStateKey("region")]: JSON.stringify("South") },
+  });
+  assert.deepEqual(calls.state.at(-1), { region: "South" });
 });

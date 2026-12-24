@@ -271,3 +271,40 @@ test("a Page without views marks its sentence as one that stays", async () => {
   assert.match(frame.canvas.textContent, /isn't on this Page/);
   lifecycle.disconnect();
 });
+
+test("viewLifecycle forwards explicit stateDoc$ without session or write access", async () => {
+  const { BehaviorSubject, NEVER } = await import("rxjs");
+  const frame = viewFrame({ viewId: "view_region" });
+  const stateDoc$ = new BehaviorSubject({
+    seq: 1,
+    values: { "c:region": JSON.stringify("North") },
+  });
+  let received = null;
+  const lifecycle = viewLifecycle({
+    viewId: "view_region",
+    views: { hold: () => ({ view$: NEVER, release() {} }) },
+    sources: {},
+    stateDoc$,
+    frame,
+    delay: 0,
+    observe: (_element, near) => {
+      near(true);
+      return () => {};
+    },
+    load: async () => ({
+      mount: (_canvas, options) => {
+        received = options;
+        return { destroy() {} };
+      },
+    }),
+  });
+  lifecycle.connect();
+  const until = Date.now() + 2000;
+  while (lifecycle.state !== "mounted" && Date.now() < until)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(lifecycle.state, "mounted");
+  assert.equal(received.stateDoc$, stateDoc$);
+  assert.equal(received.demandState, undefined);
+  assert.equal(received.saveViewState, undefined);
+  lifecycle.disconnect();
+});
