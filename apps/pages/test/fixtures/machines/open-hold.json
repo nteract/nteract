@@ -1,0 +1,684 @@
+{
+  "machine": "open-hold",
+  "description": "Holding the screen being left while a Page or Project opens (viewer/open-hold-machine.ts).",
+  "states": [
+    "idle",
+    "starting",
+    "capturing",
+    "holding"
+  ],
+  "events": [
+    "asked",
+    "captured",
+    "started",
+    "drawn",
+    "expired",
+    "left"
+  ],
+  "unreachable": [
+    [
+      "idle",
+      "expired",
+      "Both ends disarm the deadline"
+    ],
+    [
+      "starting",
+      "expired",
+      "Nothing is held, so no deadline is armed"
+    ]
+  ],
+  "cases": {
+    "idle/asked": [
+      "hold",
+      "direct"
+    ],
+    "starting/started": [
+      "own",
+      "joined"
+    ],
+    "capturing/captured": [
+      "current",
+      "moved-on",
+      "given-up"
+    ],
+    "holding/drawn": [
+      "current",
+      "stale"
+    ]
+  },
+  "rows": [
+    {
+      "label": "a move worth holding takes the picture",
+      "case": "hold",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "asked",
+        "move": 1,
+        "visit": 1,
+        "hold": true
+      },
+      "expect": {
+        "state": {
+          "name": "capturing",
+          "picture": 1,
+          "move": 1,
+          "visit": 1
+        },
+        "effects": [
+          {
+            "type": "begin",
+            "picture": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "a move with nothing to hold runs at once",
+      "case": "direct",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "asked",
+        "move": 1,
+        "visit": 1,
+        "hold": false
+      },
+      "expect": {
+        "state": {
+          "name": "starting",
+          "move": 1
+        },
+        "effects": [
+          {
+            "type": "run",
+            "move": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "a skipped transition calls back late",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "captured",
+        "picture": 1,
+        "visit": 2
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "Nothing is held"
+      }
+    },
+    {
+      "label": "a move that ended its own hold",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "started",
+        "move": 1,
+        "visit": 2
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "Nothing is held"
+      }
+    },
+    {
+      "label": "every later draw is a no-op",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "drawn",
+        "visit": 1
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "Nothing is held"
+      }
+    },
+    {
+      "label": "going home with nothing opening",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "left"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "Nothing is held"
+      }
+    },
+    {
+      "label": "a move made by a move joins it",
+      "state": {
+        "name": "starting",
+        "move": 1
+      },
+      "event": {
+        "type": "asked",
+        "move": 2,
+        "visit": 1,
+        "hold": true
+      },
+      "expect": {
+        "state": {
+          "name": "starting",
+          "move": 1
+        },
+        "effects": [
+          {
+            "type": "run",
+            "move": 2
+          }
+        ]
+      }
+    },
+    {
+      "label": "a given-up picture calls back",
+      "state": {
+        "name": "starting",
+        "move": 1
+      },
+      "event": {
+        "type": "captured",
+        "picture": 1,
+        "visit": 1
+      },
+      "expect": {
+        "state": {
+          "name": "starting",
+          "move": 1
+        },
+        "effects": [],
+        "rejected": "A move is starting with nothing held"
+      }
+    },
+    {
+      "label": "the move ran",
+      "case": "own",
+      "state": {
+        "name": "starting",
+        "move": 1
+      },
+      "event": {
+        "type": "started",
+        "move": 1,
+        "visit": 2
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the joined move ran",
+      "case": "joined",
+      "state": {
+        "name": "starting",
+        "move": 1
+      },
+      "event": {
+        "type": "started",
+        "move": 2,
+        "visit": 2
+      },
+      "expect": {
+        "state": {
+          "name": "starting",
+          "move": 1
+        },
+        "effects": [],
+        "rejected": "The move that started it is still running"
+      }
+    },
+    {
+      "label": "a draw while it starts",
+      "state": {
+        "name": "starting",
+        "move": 1
+      },
+      "event": {
+        "type": "drawn",
+        "visit": 1
+      },
+      "expect": {
+        "state": {
+          "name": "starting",
+          "move": 1
+        },
+        "effects": [],
+        "rejected": "A move is starting with nothing held"
+      }
+    },
+    {
+      "label": "the move leaves for home",
+      "state": {
+        "name": "starting",
+        "move": 1
+      },
+      "event": {
+        "type": "left"
+      },
+      "expect": {
+        "state": {
+          "name": "starting",
+          "move": 1
+        },
+        "effects": [],
+        "rejected": "A move is starting with nothing held"
+      }
+    },
+    {
+      "label": "a second move before the picture replaces the first",
+      "state": {
+        "name": "capturing",
+        "picture": 1,
+        "move": 1,
+        "visit": 1
+      },
+      "event": {
+        "type": "asked",
+        "move": 2,
+        "visit": 2,
+        "hold": false
+      },
+      "expect": {
+        "state": {
+          "name": "capturing",
+          "picture": 1,
+          "move": 2,
+          "visit": 2
+        },
+        "effects": [
+          {
+            "type": "drop",
+            "move": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "the picture is taken",
+      "case": "current",
+      "state": {
+        "name": "capturing",
+        "picture": 1,
+        "move": 1,
+        "visit": 1
+      },
+      "event": {
+        "type": "captured",
+        "picture": 1,
+        "visit": 1
+      },
+      "expect": {
+        "state": {
+          "name": "holding",
+          "picture": 1,
+          "visit": 1
+        },
+        "effects": [
+          {
+            "type": "run",
+            "move": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "a navigation came before the picture",
+      "case": "moved-on",
+      "state": {
+        "name": "capturing",
+        "picture": 1,
+        "move": 1,
+        "visit": 1
+      },
+      "event": {
+        "type": "captured",
+        "picture": 1,
+        "visit": 2
+      },
+      "expect": {
+        "state": {
+          "name": "holding",
+          "picture": 1,
+          "visit": 2
+        },
+        "effects": [
+          {
+            "type": "drop",
+            "move": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "an earlier hold's transition calls back",
+      "case": "given-up",
+      "state": {
+        "name": "capturing",
+        "picture": 2,
+        "move": 2,
+        "visit": 2
+      },
+      "event": {
+        "type": "captured",
+        "picture": 1,
+        "visit": 2
+      },
+      "expect": {
+        "state": {
+          "name": "capturing",
+          "picture": 2,
+          "move": 2,
+          "visit": 2
+        },
+        "effects": [],
+        "rejected": "That picture was given up"
+      }
+    },
+    {
+      "label": "the old screen redraws before the picture",
+      "state": {
+        "name": "capturing",
+        "picture": 1,
+        "move": 1,
+        "visit": 1
+      },
+      "event": {
+        "type": "drawn",
+        "visit": 1
+      },
+      "expect": {
+        "state": {
+          "name": "capturing",
+          "picture": 1,
+          "move": 1,
+          "visit": 1
+        },
+        "effects": [],
+        "rejected": "The picture is still being taken"
+      }
+    },
+    {
+      "label": "no picture in time: the move runs anyway",
+      "state": {
+        "name": "capturing",
+        "picture": 1,
+        "move": 1,
+        "visit": 1
+      },
+      "event": {
+        "type": "expired"
+      },
+      "expect": {
+        "state": {
+          "name": "starting",
+          "move": 1
+        },
+        "effects": [
+          {
+            "type": "skip"
+          },
+          {
+            "type": "run",
+            "move": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "Back before the picture",
+      "state": {
+        "name": "capturing",
+        "picture": 1,
+        "move": 1,
+        "visit": 1
+      },
+      "event": {
+        "type": "left"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [
+          {
+            "type": "skip"
+          },
+          {
+            "type": "drop",
+            "move": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "a move that left, then asked for this one, finishes",
+      "state": {
+        "name": "capturing",
+        "picture": 2,
+        "move": 2,
+        "visit": 2
+      },
+      "event": {
+        "type": "started",
+        "move": 1,
+        "visit": 2
+      },
+      "expect": {
+        "state": {
+          "name": "capturing",
+          "picture": 2,
+          "move": 2,
+          "visit": 2
+        },
+        "effects": [],
+        "rejected": "The move waiting for its picture hasn't run"
+      }
+    },
+    {
+      "label": "a second move keeps the picture",
+      "state": {
+        "name": "holding",
+        "picture": 1,
+        "visit": 2
+      },
+      "event": {
+        "type": "asked",
+        "move": 2,
+        "visit": 2,
+        "hold": false
+      },
+      "expect": {
+        "state": {
+          "name": "holding",
+          "picture": 1,
+          "visit": 2
+        },
+        "effects": [
+          {
+            "type": "run",
+            "move": 2
+          }
+        ]
+      }
+    },
+    {
+      "label": "the hold follows the navigation the move made",
+      "state": {
+        "name": "holding",
+        "picture": 1,
+        "visit": 2
+      },
+      "event": {
+        "type": "started",
+        "move": 2,
+        "visit": 3
+      },
+      "expect": {
+        "state": {
+          "name": "holding",
+          "picture": 1,
+          "visit": 3
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "an earlier hold's transition calls back",
+      "state": {
+        "name": "holding",
+        "picture": 2,
+        "visit": 2
+      },
+      "event": {
+        "type": "captured",
+        "picture": 1,
+        "visit": 2
+      },
+      "expect": {
+        "state": {
+          "name": "holding",
+          "picture": 2,
+          "visit": 2
+        },
+        "effects": [],
+        "rejected": "That picture was given up"
+      }
+    },
+    {
+      "label": "the preview or editor drew",
+      "case": "current",
+      "state": {
+        "name": "holding",
+        "picture": 1,
+        "visit": 2
+      },
+      "event": {
+        "type": "drawn",
+        "visit": 2
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [
+          {
+            "type": "reveal"
+          }
+        ]
+      }
+    },
+    {
+      "label": "a newer navigation drew first",
+      "case": "current",
+      "state": {
+        "name": "holding",
+        "picture": 1,
+        "visit": 2
+      },
+      "event": {
+        "type": "drawn",
+        "visit": 3
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [
+          {
+            "type": "reveal"
+          }
+        ]
+      }
+    },
+    {
+      "label": "a late draw of the screen being left",
+      "case": "stale",
+      "state": {
+        "name": "holding",
+        "picture": 1,
+        "visit": 2
+      },
+      "event": {
+        "type": "drawn",
+        "visit": 1
+      },
+      "expect": {
+        "state": {
+          "name": "holding",
+          "picture": 1,
+          "visit": 2
+        },
+        "effects": [],
+        "rejected": "A newer navigation is opening"
+      }
+    },
+    {
+      "label": "a slow open shows its wait",
+      "state": {
+        "name": "holding",
+        "picture": 1,
+        "visit": 2
+      },
+      "event": {
+        "type": "expired"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [
+          {
+            "type": "reveal"
+          }
+        ]
+      }
+    },
+    {
+      "label": "Back while it opens",
+      "state": {
+        "name": "holding",
+        "picture": 1,
+        "visit": 2
+      },
+      "event": {
+        "type": "left"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [
+          {
+            "type": "skip"
+          }
+        ]
+      }
+    }
+  ]
+}

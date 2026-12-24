@@ -9,7 +9,13 @@
 // reload asks only for the address's heading, and the browser's own scroll
 // restoration (left on "auto") still covers every other screen.
 import { EMPTY, filter, fromEvent, merge, switchMap } from "rxjs";
-import { readPageRoute, savedScroll } from "../shared/routes.ts";
+import {
+  EXPANDED_STATE_KEY,
+  anchorFragment,
+  readPageRoute,
+  savedScroll,
+  writeRoute,
+} from "../shared/routes.ts";
 import {
   anchorFromHash,
   headingScrollActive,
@@ -136,6 +142,25 @@ export class HeadingScroll {
       routeId,
       target: anchor ? { kind: "anchor", anchor } : null,
     });
+  }
+
+  /**
+   * Show heading `anchor` of the open document and put it in the address.
+   * `routeId` names the document for an address that shows something else.
+   * The new entry is the reader's, never a maximized overlay's own.
+   */
+  showSection(anchor: string, routeId: string | null) {
+    const { href, pathname, search } = this.#location;
+    const { [EXPANDED_STATE_KEY]: _overlay, ...state } = (this.#history.state ?? {}) as Record<
+      string,
+      unknown
+    >;
+    writeRoute(`${pathname}${search}${anchorFragment(anchor)}`, {
+      state,
+      history: this.#history,
+      location: this.#location,
+    });
+    this.request(routeId ?? routeIdOf(href), anchor);
   }
 
   /** Page load: the address's heading. */

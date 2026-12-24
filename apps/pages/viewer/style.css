@@ -1231,6 +1231,23 @@ details.document-actions > div button {
 .writing-continuation:focus-visible .writing-continuation-label {
   opacity: 1;
 }
+/* The screen being left, held while a Page or Project opens (open-hold.ts),
+   then faded to the new one. The new screen takes clicks during the fade. */
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: 150ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none;
+  }
+}
 dialog {
   color: inherit;
 }

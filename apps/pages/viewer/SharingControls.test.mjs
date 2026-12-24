@@ -1423,7 +1423,7 @@ test("SharingControls shows inherited parent Pages to owners and parent-inherite
     /Inherited from Architecture Handbook \(anaconda\.com \(can view\) · 2 people\)/,
   );
   assert.equal(
-    f.container.querySelector(`a[href="/p/${parentId}"]`)?.textContent,
+    f.container.querySelector(`a[href="/p/${parentId}/Architecture-Handbook"]`)?.textContent,
     "Architecture Handbook",
   );
 

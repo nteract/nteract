@@ -8,6 +8,47 @@ import {
 } from "../shared/brand-mark.ts";
 import { readDeploymentBrand } from "./brand.ts";
 
+/** The mark over a wait. `still` draws it without the moving cursors. */
+function WaitingMark({ still = false }: { still?: boolean }) {
+  const brand = readDeploymentBrand();
+  // Only the bundled SVG is inline. Deployment marks always stay images.
+  return !still && brand.mark === BRAND_MARK_HREF && brand.markDark === BRAND_MARK_DARK_HREF ? (
+    <span className="session-cursors" dangerouslySetInnerHTML={{ __html: BRAND_MARK_DARK_SVG }} />
+  ) : (
+    <>
+      <img
+        className="brand-mark session-gate-mark"
+        src={brand.mark}
+        alt=""
+        width={56}
+        height={56}
+      />
+      <img
+        className="brand-mark brand-mark-dark session-gate-mark"
+        src={brand.markDark}
+        alt=""
+        width={56}
+        height={56}
+      />
+    </>
+  );
+}
+
+/** A Page or Project on its way with nothing of it to draw yet, laid out like
+ * the session check so the two waits read as one. */
+export function OpeningScreen() {
+  return (
+    <main className="welcome session-gate" data-state="pending">
+      <div className="session-gate-emblem" aria-hidden="true">
+        <WaitingMark />
+      </div>
+      <p className="session-gate-status" role="status">
+        Opening…
+      </p>
+    </main>
+  );
+}
+
 export type SessionGateProps = {
   errorMessage: string | null;
   href: string;
@@ -23,37 +64,11 @@ export type SessionGateProps = {
 export function SessionGate({ errorMessage, href, onReload }: SessionGateProps) {
   const failed = errorMessage !== null;
   const detail = errorMessage?.trim() ?? "";
-  const brand = readDeploymentBrand();
-  const showCursors =
-    !failed && brand.mark === BRAND_MARK_HREF && brand.markDark === BRAND_MARK_DARK_HREF;
 
   return (
     <main className="welcome session-gate" data-state={failed ? "failed" : "pending"}>
       <div className="session-gate-emblem" aria-hidden="true">
-        {showCursors ? (
-          // Only the bundled SVG is inline. Deployment marks always stay images.
-          <span
-            className="session-cursors"
-            dangerouslySetInnerHTML={{ __html: BRAND_MARK_DARK_SVG }}
-          />
-        ) : (
-          <>
-            <img
-              className="brand-mark session-gate-mark"
-              src={brand.mark}
-              alt=""
-              width={56}
-              height={56}
-            />
-            <img
-              className="brand-mark brand-mark-dark session-gate-mark"
-              src={brand.markDark}
-              alt=""
-              width={56}
-              height={56}
-            />
-          </>
-        )}
+        <WaitingMark still={failed} />
         {failed && (
           <span className="session-gate-badge">
             <Unplug size={14} aria-hidden="true" />

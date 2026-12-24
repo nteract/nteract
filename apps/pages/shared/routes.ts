@@ -1,4 +1,9 @@
 export const EXPANDED_STATE_KEY = "pagesExpanded";
+/** Fired on the window when a link within the open document is in the
+ * address. The embed of a view or image it names opens, and any other overlay
+ * closes (viewer/expanded-history.ts). History only gained an entry, so this
+ * is no popstate. */
+export const FOCUS_LINK_EVENT = "pages:focus-link";
 export type FocusKind = "view" | "image";
 export type FocusTarget = {
   readonly kind: FocusKind;

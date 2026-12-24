@@ -31,7 +31,7 @@ export type ImageMountState = {
   stopHistory: () => void;
   revisit: () => void;
   lifecycle: ReturnType<typeof imageLifecycle>;
-  viewer: { close(options?: { unmounting?: boolean }): void } | null;
+  viewer: import("./diagram-viewer.ts").DiagramViewerHandle | null;
   comment: HTMLButtonElement | null;
 };
 
@@ -128,7 +128,7 @@ const image: Widget.Type<ImageWidgetValue> = Widget.define({
       comment: null,
       stopHistory: () => {},
       revisit: () => {
-        if (wantsImage()) {
+        if (wantsImage() && (!state.viewer || state.viewer.state.name === "closed")) {
           if (lifecycle.image) open(expandButton, true);
           else {
             const img = slot.querySelector("img");

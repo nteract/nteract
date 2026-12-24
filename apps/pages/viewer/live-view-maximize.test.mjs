@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { FOCUS_LINK_EVENT } from "../shared/routes.ts";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { EXPANDED_STATE_KEY } from "./expanded-history.ts";
@@ -553,6 +554,29 @@ test("browser Back (popstate) closes the popover, removes popover attribute, and
     assert.equal(h.root.querySelectorAll(".live-view-zoom").length, 0);
     assert.equal(h.counts().backCalls, 0);
     assert.doesNotMatch(h.currentUrl(), /\?view=/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("a link to the view opens it, keeps an open one, and a link elsewhere closes it", async () => {
+  const h = createHarness();
+  const follow = async (query) => {
+    h.window.history.pushState({ pageId: PAGE_ID }, "", `/p/${PAGE_ID}${query}`);
+    h.window.dispatchEvent(new h.window.Event(FOCUS_LINK_EVENT));
+    await flushMicrotasks();
+  };
+  try {
+    await follow("?view=sales-chart");
+    assert.equal(h.isPopoverOpen(), true);
+    await follow("?thread=t1&view=sales-chart");
+    assert.equal(h.isPopoverOpen(), true, "the same view stays open");
+    assert.equal(h.root.querySelectorAll(".live-view-zoom").length, 1);
+    await follow("?view=other-chart");
+    h.flushPendingToggles();
+    assert.equal(h.isPopoverOpen(), false);
+    assert.match(h.currentUrl(), /\?view=other-chart$/);
+    assert.equal(h.counts().backCalls, 0);
   } finally {
     h.cleanup();
   }

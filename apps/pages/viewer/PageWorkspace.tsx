@@ -14,7 +14,6 @@ import type { HeadingScroll } from "./heading-scroll.ts";
 import type { PresenceParticipant } from "./PageActivity.tsx";
 import type { PagePlacement } from "./page-create-machine.ts";
 import type * as PageEditor from "./page-editor.ts";
-import type { PageLinkRoute } from "./PageLinkCard.tsx";
 import type { PageRailProps } from "./PageRail.tsx";
 import type { pageLocation } from "./projects.ts";
 import type { ProjectPageRow } from "./ProjectView.tsx";
@@ -48,7 +47,6 @@ export type PageWorkspaceProps = {
   onToggleFollow: (participant: PresenceParticipant) => void;
   projectOpen: string | null;
   headingScroll: HeadingScroll;
-  onOpenRoute: (route: PageLinkRoute & { slug?: string | null }, anchor?: string | null) => void;
   onError: (message: string) => void;
   onShowError: (error: unknown) => void;
   placement: Placement | null;
@@ -101,7 +99,6 @@ export function PageWorkspace({
   onToggleFollow,
   projectOpen,
   headingScroll,
-  onOpenRoute,
   onError,
   onShowError,
   placement,
@@ -258,7 +255,6 @@ export function PageWorkspace({
               session={session}
               projectId={projectOpen}
               scroll={headingScroll}
-              onOpenRoute={onOpenRoute}
               onError={onError}
             />
           )}

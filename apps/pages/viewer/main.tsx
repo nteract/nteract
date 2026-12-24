@@ -37,6 +37,7 @@ import { listLocalPages, markLocalPageTrashed, retireLocalPage } from "./local-c
 import { recoveryDownloadAction } from "./recovery-capture.ts";
 import type { PageMenuAction } from "./PageControls.tsx";
 import {
+  FOCUS_LINK_EVENT,
   INBOX_PATH,
   LIBRARY_DEFAULTS,
   PAGES_PATH,
@@ -53,6 +54,7 @@ import {
   readPageRoute,
   savedScroll,
   shownThread,
+  shownFocus,
   writePageRoute,
   writeRoute,
   isPlainNavigation,
@@ -64,7 +66,10 @@ import { earlyConnectAnswer, requestSession, startPageDiscovery } from "./early-
 import { PagePreview } from "./PagePreview.tsx";
 import { ScreenBoundary } from "./BlockBoundary.tsx";
 import { BootPreview, visiblePreview } from "./boot-preview.ts";
+import { followAppLinks } from "./app-links.ts";
+import type { AppLink } from "./app-links.ts";
 import { HeadingScroll } from "./heading-scroll.ts";
+import { OpenHold } from "./open-hold.ts";
 import { followTitleInAddress, sessionTitle } from "./address-slug.ts";
 import { editorFor } from "./editor-focus.ts";
 // The cold Page preview and the live editor share these prose rules.
@@ -97,7 +102,7 @@ import "./style.css";
 import "./card-image.css";
 import { BuildUpdate, BuildUpdateAction, buildMonitor, useBuildUpdate } from "./BuildUpdate.tsx";
 import { formatRefused, sessionFormatStopped, trashArguments } from "./unopened-page.ts";
-import { SessionGate } from "./SessionGate.tsx";
+import { OpeningScreen, SessionGate } from "./SessionGate.tsx";
 import { NO_ACCESS_INITIAL, noAccessRefusal, noAccessStep } from "./no-access.ts";
 import { reloadGate } from "./build-freshness.ts";
 import { EditorLoader } from "./editor-loader.ts";
@@ -148,7 +153,8 @@ type ProjectEvent =
   | { type: "load"; projectId: string }
   | { type: "loaded"; value: Project }
   | { type: "failed"; error: string };
-type Placement = Awaited<ReturnType<typeof pageLocation>>;
+/** Where Page `of` is. State outlives a session, so readers check `of`. */
+type Placement = Awaited<ReturnType<typeof pageLocation>> & { of: string };
 type Unopened = { pageId: string; principal: string };
 type BrowserAccount = { identity: Owner | null; canWrite?: boolean; accountControls?: boolean };
 
@@ -167,6 +173,7 @@ const LazyUnopenedPage = lazy(() =>
 const LazyNoAccess = lazy(() =>
   loadStateScreens().then((module) => ({ default: module.NoAccess })),
 );
+type FocusTarget = import("../shared/routes.ts").FocusTarget;
 type HistoryMode = "push" | "replace" | "none";
 type OpenOptions = {
   fromLibrary?: boolean;
@@ -178,6 +185,8 @@ type OpenOptions = {
   anchor?: string | null;
   slug?: string | null;
   thread?: string | null;
+  /** The view or image to open maximized, as ?view= and ?image= do. */
+  item?: FocusTarget | null;
 };
 
 // A push records where the Page is scrolled, which on a phone is its own
@@ -371,6 +380,8 @@ const NO_PROJECTS: readonly Project[] = Object.freeze([]);
 // The sessions this tab owns. The reload gate follows them from here.
 const host = new SessionHost<PageSession>();
 reloadGate.watch(host);
+// The screen being left, in view while a Page or Project opens (open-hold.ts).
+const openHold = new OpenHold({ document, visit: () => host.generation });
 const installedSession = (state: ReturnType<typeof host.store.snapshot>) => state.current;
 function projectDetailsTransition(state: ProjectState, event: ProjectEvent): ProjectState {
   if (event.type === "reset")
@@ -496,6 +507,8 @@ function App() {
     indexVisits = useRef(0),
     // What this render shows, for handlers bound at mount (popstate).
     screen = useRef<{
+      principal: string | undefined;
+      waiting: boolean;
       index: Visit | null;
       projectOpen: string | null;
       opening: boolean;
@@ -546,7 +559,6 @@ function App() {
     pageActionsTrigger,
     resetPanels,
   } = panels;
-  screen.current = { index, projectOpen, opening, placement, unopened, noAccess };
   // The block whose editor holds the Page's selection, read by returnFocus.
   activeBlock.current = active;
   // True while `revision` is the latest navigation and `principal` still the
@@ -631,9 +643,7 @@ function App() {
     const leaving = host.current;
     // A visit that skips refresh must not rely on a pre-edit catalog.
     if (leaving) catalogRevision.current++;
-    const leavingProjectId =
-      screen.current?.projectOpen ??
-      (screen.current?.placement?.kind === "project" ? screen.current.placement.project_id : null);
+    const leavingProjectId = screen.current?.projectOpen ?? contentProject();
     if (leaving?.hidden) listingCache.forget(leaving.pageId);
     else if (leaving?.doc) {
       listingCache.retitle(leaving.pageId, leaving.doc.title);
@@ -699,7 +709,7 @@ function App() {
       locate: () => pageLocation(tool, next.pageId),
       current,
       onFound: (value) => {
-        setPlacement((shown) => shown ?? value);
+        setPlacement((shown) => shown ?? { ...value, of: next.pageId });
         if (value.project_id && project?.project_id !== value.project_id)
           void loadProjectDetails(next, value.project_id);
         if (value.kind === "project" && value.project_id) {
@@ -709,6 +719,7 @@ function App() {
             replace: true,
             slug: pageTitleSlug(sessionTitle(next)) ?? pageTitleSlug(project?.title),
             thread: shownThread(next.pageId, location.href),
+            focus: shownFocus(next.pageId, location.href) ?? undefined,
           });
         }
       },
@@ -822,12 +833,39 @@ function App() {
       !localPages.some((row) => row.page_id === id)
     );
   }
+  /** Start `run`, a move to a Page or Project, with the screen showing now
+   * held in view until the new one draws. The session check, another
+   * account's screen and a wait already showing aren't worth holding. */
+  function holdScreen<T>(run: () => T | Promise<T>) {
+    const shown = screen.current;
+    return openHold.move(
+      run,
+      !!shown?.principal &&
+        shown.principal === authentication.current?.identity?.principal &&
+        !shown.waiting,
+    );
+  }
+  /** The reader's latest move stays in the shown document, so one still
+   * waiting for its picture is off. */
+  function stay() {
+    openHold.dispatch({ type: "left" });
+  }
+  /** Open a Page or Project content: openNow, behind the held screen. */
+  function open(id: string | null, options?: OpenOptions) {
+    // The picker leaves the held picture.
+    picker.close();
+    if (id && host.current?.pageId === id) {
+      stay();
+      return openNow(id, options);
+    }
+    return holdScreen(() => openNow(id, options));
+  }
   /** Open a Page. `nameIt` is for a Page just created: focus its title
    * rather than its empty body. `slug` is the Page's title slug when the
    * link that opened it knew the title, so the address shows it at once.
    * Project routes resolve their content document inside the same fenced
    * navigation, without rewriting the address. */
-  async function open(
+  async function openNow(
     id: string | null,
     {
       fromLibrary = false,
@@ -839,6 +877,7 @@ function App() {
       anchor = null,
       slug = null,
       thread = null,
+      item = null,
     }: OpenOptions = {},
   ) {
     // A thread to show once the Page's comments are in, as ?thread= does on
@@ -864,6 +903,7 @@ function App() {
         anchor,
         slug: slug ?? pageTitleSlug(initialProject?.title),
         thread,
+        focus: item ?? undefined,
       });
     headingScroll.navigated(projectId ?? id);
     previews.snapshot().dispatch({ type: "navigated", pageId: projectId ?? id });
@@ -873,15 +913,17 @@ function App() {
     dispatchNoAccess({ type: "cleared" });
     setProjectOpen(projectId);
     if (id && host.current?.pageId === id) {
-      const placed = screen.current?.placement;
-      if (placed?.kind === "project" && placed.project_id) {
-        setProjectOpen(placed.project_id);
-        writePageRoute(placed.project_id, {
+      const placed = contentProject();
+      if (placed) {
+        setProjectOpen(placed);
+        writePageRoute(placed, {
           replace: true,
           slug: pageTitleSlug(sessionTitle(host.current)),
           thread: thread ?? shownThread(id, location.href),
+          focus: item ?? shownFocus(id, location.href) ?? undefined,
         });
       }
+      if (historyMode === "push") linkFollowed();
       return;
     }
     const controller = new AbortController();
@@ -974,6 +1016,7 @@ function App() {
       event.preventDefault();
     }
     host.navigate();
+    openHold.dispatch({ type: "left" });
     headingScroll.navigated(null);
     previews.snapshot().dispatch({ type: "navigated", pageId: null });
     releaseCurrent();
@@ -1004,6 +1047,15 @@ function App() {
       canWrite: authentication.current?.canWrite === true,
     };
   }
+  /** The Project whose content the installed session is, or null. Handlers
+   * bound at mount ask too, so it reads the last render's placement, which
+   * can still be the previous session's just after an install. */
+  function contentProject(): string | null {
+    const placed = screen.current?.placement;
+    return placed?.kind === "project" && placed.of === host.current?.pageId
+      ? placed.project_id
+      : null;
+  }
   function openProject(
     projectId: string,
     {
@@ -1012,9 +1064,11 @@ function App() {
       project = null,
       slug = null,
       thread = null,
+      item = null,
     }: OpenOptions = {},
   ) {
-    if (host.current && placement?.kind === "project" && placement.project_id === projectId) {
+    if (contentProject() === projectId) {
+      stay();
       const linked = thread
         ? { projectId, id: thread, reveal: historyMode === "push" || savedScroll() === null }
         : { id: null };
@@ -1025,25 +1079,58 @@ function App() {
           anchor,
           slug: slug ?? pageTitleSlug(sessionTitle(host.current) ?? project?.title),
           thread,
+          focus: item ?? undefined,
         });
       headingScroll.navigated(projectId);
       setProjectOpen(projectId);
+      if (historyMode === "push") linkFollowed();
       return;
     }
-    return open(null, { projectId, project, historyMode, anchor, slug, thread });
+    return open(null, { projectId, project, historyMode, anchor, slug, thread, item });
   }
-  /** A link in Page content to another Page or Project (HeadingAnchors). */
+  /** A link within the open document is in the address: a view or image it
+   * names opens, and an overlay it doesn't name closes. */
+  function linkFollowed() {
+    window.dispatchEvent(new Event(FOCUS_LINK_EVENT));
+  }
+  /** A link to a Page or Project, from Page content or its hover card. */
   function openRoute(
     route: import("./PageLinkCard.tsx").PageLinkRoute & { slug?: string | null },
-    anchor?: string | null,
+    anchor: string | null = null,
+    { thread = null, item = null }: Pick<OpenOptions, "thread" | "item"> = {},
   ) {
+    const options = { anchor, slug: route.slug ?? null, thread, item };
     if (route.kind === "page") {
       headingScroll.request(route.pageId, anchor);
-      void open(route.pageId, { anchor, slug: route.slug ?? null });
+      void open(route.pageId, options);
     } else if (route.kind === "project") {
       headingScroll.request(route.projectId, anchor);
-      void openProject(route.projectId, { anchor, slug: route.slug ?? null });
+      void openProject(route.projectId, options);
     }
+  }
+  /** Follow a link to one of the app's screens (app-links.ts). */
+  function followLink(link: AppLink) {
+    // Signed out, the server decides what an address shows.
+    if (!authentication.current?.identity) return false;
+    if (link.kind === "index") {
+      if (link.route.kind === "home") home(null, { library: link.route.library });
+      else openIndex(link.route);
+      return true;
+    }
+    const open = host.current?.pageId ?? null;
+    if (link.kind === "document") {
+      const { route, anchor, thread, item } = link;
+      if (route.kind !== "page" || route.pageId !== open || thread || item) {
+        openRoute(route, anchor, { thread, item });
+        return true;
+      }
+    }
+    stay();
+    if (link.anchor) {
+      headingScroll.showSection(link.anchor, routedPreviewId() ?? open);
+      linkFollowed();
+    }
+    return true;
   }
   /** Show an index route (readPageRoute's `projects`, `pages`, `inbox` or
    * `trash`). */
@@ -1120,9 +1207,12 @@ function App() {
   }
   async function reopen(id: string, { restore = false } = {}) {
     // Access changed on the host; open a fresh session for the current grant.
+    // No screen is held: a held move can be dropped, and this one has to
+    // replace the session that has the old grant.
     host.navigate();
+    stay();
     releaseCurrent({ restore });
-    await open(id, { historyMode: "none" });
+    await openNow(id, { historyMode: "none" });
   }
   async function restoreCurrent() {
     const restoring = host.current;
@@ -1153,6 +1243,25 @@ function App() {
     );
   }
   function followRoute() {
+    const route = readPageRoute(location.href);
+    const opens =
+      route.kind === "page"
+        ? host.current?.pageId !== route.pageId
+        : route.kind === "project" && contentProject() !== route.projectId;
+    if (!opens) {
+      stay();
+      return followRouteNow();
+    }
+    // The browser scrolls to the entry's position after popstate, which would
+    // move the screen being left. HeadingScroll restores the new one's.
+    const top = window.scrollY;
+    void holdScreen(followRouteNow);
+    if (openHold.state.name === "capturing")
+      requestAnimationFrame(() => {
+        if (openHold.state.name === "capturing") window.scrollTo({ top, behavior: "instant" });
+      });
+  }
+  function followRouteNow() {
     const route = readPageRoute(location.href);
     // The stopped and No access screens belong to the address that showed
     // them; a route that still refuses shows its screen again from open().
@@ -1245,6 +1354,7 @@ function App() {
         const changed = authentication.current?.identity?.principal !== result.identity?.principal;
         if (changed) {
           host.navigate();
+          openHold.dispatch({ type: "left" });
           // Attempts to replay belong to the account that made them.
           creations.account(result.identity?.principal ?? null);
           // The stopped and No access screens answered for the account that
@@ -1371,6 +1481,7 @@ function App() {
       catalogRevision.current++;
       placementWatch.current?.stop();
       host.navigate();
+      openHold.dispatch({ type: "left" });
       void host.close(host.current);
     };
   }, []);
@@ -1534,6 +1645,27 @@ function App() {
         },
         prepared,
       );
+  // Opening with nothing of the new document to draw yet.
+  const waiting =
+    opening && !shownPreview && !session?.hidden && !(hasDocument(session) && page && editorModule);
+  screen.current = {
+    principal: account?.principal,
+    waiting,
+    index,
+    projectOpen,
+    opening,
+    placement,
+    unopened,
+    noAccess,
+  };
+  // After every commit, once the editor below has drawn its blocks.
+  const visit = host.generation;
+  useEffect(() => {
+    if (!waiting) openHold.dispatch({ type: "drawn", visit });
+  });
+  const linkHandler = useRef(followLink);
+  linkHandler.current = followLink;
+  useEffect(() => followAppLinks((link) => linkHandler.current(link)), []);
   // The screen's one banner region (screenBanners). The sign-in prompt,
   // access notice beside the Page, and the initial session gate show their own
   // messages with their actions.
@@ -1715,7 +1847,7 @@ function App() {
     }
     if (!where) {
       try {
-        where = await pageLocation(tool, moving.pageId);
+        where = { ...(await pageLocation(tool, moving.pageId)), of: moving.pageId };
       } catch (error) {
         showError(error);
         return;
@@ -1767,7 +1899,7 @@ function App() {
     if (current && current.pageId === receipt.page_id)
       void pageLocation(tool, current.pageId).then(
         (value) => {
-          if (host.current === current) setPlacement(value);
+          if (host.current === current) setPlacement({ ...value, of: current.pageId });
         },
         () => {},
       );
@@ -2545,7 +2677,6 @@ function App() {
               onToggleFollow={toggleFollow}
               projectOpen={projectOpen}
               headingScroll={headingScroll}
-              onOpenRoute={openRoute}
               onError={setError}
               onShowError={showError}
               placement={placement}
@@ -2607,9 +2738,7 @@ function App() {
                 projectId={currentProjectId}
               />
             ) : (
-              <main className="welcome">
-                <p role="status">Opening…</p>
-              </main>
+              <OpeningScreen />
             )
           ) : unopened && unopened.principal === account.principal ? (
             <Suspense
@@ -2661,16 +2790,7 @@ function App() {
               >
                 Retry opening Project
               </button>
-              <a
-                href={PROJECTS_PATH}
-                onClick={(event) => {
-                  if (!isPlainNavigation(event)) return;
-                  event.preventDefault();
-                  navigateIndex("projects");
-                }}
-              >
-                Back to Projects
-              </a>
+              <a href={PROJECTS_PATH}>Back to Projects</a>
             </main>
           ) : index?.kind === "projects" ? (
             <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>

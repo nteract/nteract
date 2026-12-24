@@ -3,9 +3,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
+import { FOCUS_LINK_EVENT } from "../shared/routes.ts";
 
 // Wordgard mounts real DOM: give it a jsdom window. jsdom has no layout.
-const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
+const dom = new JSDOM("<!doctype html><body></body>", {
+  url: "https://pages.example/p/11111111-1111-4111-8111-111111111111",
+  pretendToBeVisual: true,
+});
 for (const name of [
   "window",
   "document",
@@ -41,12 +45,12 @@ const { schema, Paragraph, PagesImage } = await import("./wordgard-model.ts");
 const { COMMENT_ACCESS_EVENT } = await import("./embed-discussion.ts");
 const { wordgardImages } = await import("./wordgard-images.ts");
 
-function mount({ editable = true, ...options } = {}) {
+function mount({ editable = true, src = "https://example.com/cat.png", ...options } = {}) {
   const doc = schema.doc([
     Paragraph.create([Leaf.text("Intro")]),
     Paragraph.create([
       Leaf.text("Before "),
-      PagesImage.of({ src: "https://example.com/cat.png", alt: "A cat" }),
+      PagesImage.of({ src, alt: "A cat" }),
       Leaf.text(" after"),
     ]),
   ]);
@@ -132,6 +136,30 @@ test("editing, a click selects the image and a double-click expands it", () => {
     const viewer = document.querySelector(".diagram-viewer");
     assert.ok(viewer);
     viewer.querySelector(".diagram-viewer-close").click();
+  } finally {
+    editor.dom.remove();
+  }
+});
+
+test("a link to the image opens its viewer once and leaves an open one alone", async () => {
+  const page = dom.window.location.pathname;
+  const asset = "a".repeat(64);
+  const { editor, img } = mount({ expand: true, src: `/api/pages/x/assets/${asset}` });
+  const follow = async (query) => {
+    dom.window.history.pushState({}, "", `${page}${query}`);
+    dom.window.dispatchEvent(new dom.window.Event(FOCUS_LINK_EVENT));
+    await Promise.resolve();
+  };
+  try {
+    load(img());
+    await follow(`?image=${asset}`);
+    const viewer = document.querySelector(".diagram-viewer");
+    assert.ok(viewer);
+    await follow(`?thread=t1&image=${asset}`);
+    assert.equal(document.querySelector(".diagram-viewer"), viewer, "the same viewer");
+    await follow("?view=sales");
+    assert.equal(document.querySelector(".diagram-viewer"), null);
+    assert.equal(dom.window.location.search, "?view=sales");
   } finally {
     editor.dom.remove();
   }

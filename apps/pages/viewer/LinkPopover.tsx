@@ -38,7 +38,7 @@ export function LinkPopover({
   const initialPosition: PopoverPosition = { left: 12, top: 12, visibility: "hidden" };
   const [position, setPosition] = useState(initialPosition);
   const destination = linkDestination(target.attrs.href, location.href);
-  // A link to this app opens in place (HeadingAnchors follows the click);
+  // A link to this app opens in place (app-links.ts follows the click);
   // one to a heading on this Page reads as going there.
   const inApp = destination ? inAppLink(destination, location.href) : null;
   const toSection = !!inApp?.samePage && !!inApp.anchor;
