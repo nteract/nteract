@@ -3,6 +3,7 @@ import { HttpError } from "./auth.ts";
 import { migrateSchema } from "./d1-schema.ts";
 import { readReplica, timeQuery } from "./d1-sessions.ts";
 import { isolateSetup } from "./isolate-setup.ts";
+import type { WaitUntilContext } from "./request-hold.ts";
 import { NO_TIMING } from "./server-timing.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
@@ -45,6 +46,10 @@ const MIGRATIONS = Object.freeze([
 const ready = isolateSetup((db: PagesD1Database) =>
   migrateSchema(db, { table: "pages_project_invitations_schema", migrations: MIGRATIONS }),
 );
+
+/** Check the invitations schema now, so this isolate's next listing needn't. */
+export const invitationsReady = (db: PagesD1Database, ctx?: WaitUntilContext): Promise<void> =>
+  ready(db, ctx);
 
 async function database(env: ProjectInvitationsEnv): Promise<PagesD1Database> {
   if (!env.DB) throw new HttpError(503, "Project invitation discovery unavailable");
