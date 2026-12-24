@@ -473,6 +473,33 @@ record storage](#rollback-and-page-record-storage).
   access writes apply only from a revision at least as new as the row's, so a
   delayed trash retirement cannot undo a restore.
 
+## Read replicas
+
+D1 keeps one primary. With
+[read replication](https://developers.cloudflare.com/d1/best-practices/read-replication/)
+on, it also keeps read-only copies in other regions, and they can lag. Pages is
+safe to run with it on or off: without it, the primary answers everything. Turn it
+on for the `DB` database with Cloudflare's tools; Pages has no setting for it.
+Turning it off can take up to 24 hours to reach every replica.
+
+[worker/d1-sessions.ts](worker/d1-sessions.ts) decides which copy may answer:
+
+| Read | Copy | Why |
+| --- | --- | --- |
+| Schema versions | Replica, if it says the schema is current | Versions only grow. Otherwise the primary decides |
+| Project invitations | Any | Candidates only: the Project host checks and claims the invitation. A new one can appear late |
+| Quota rules | Any | Already cached for five minutes |
+| Listing index | Any copy that has reached the account's saved bookmark | A new Page must list at once ([Catalog index](REFERENCE.md#catalog-index)) |
+| Tags, and listings with a `tags` filter | Primary | Tag writes don't save a bookmark |
+| Sessions, organization memberships, OAuth grants | Primary | A stale answer could keep access that was taken away, and refill a cache with it |
+
+Every write goes to the primary. A replica that fails is not an outage: the
+primary answers, or the listing reads the Catalog.
+
+When you point `DB` at a different database, change `PAGES_CATALOG_INDEX` in the
+same deploy. Bookmarks belong to one database, and the new label discards the
+saved ones.
+
 ## Trash and Project rollback rules
 
 **Trash behavior on older builds.** Trashed Pages keep `deleted: true` in the
@@ -1695,6 +1722,12 @@ hash or error text. It is never sent on `/mcp`, public routes or a refusal
 before authentication, and no `Timing-Allow-Origin` is sent.
 [worker/server-timing.ts](worker/server-timing.ts) defines the recorder and
 explains why a phase of pure CPU work reads as zero on Workers.
+
+The D1 reads that may use a replica are also timed by the copy that answered:
+`d1_primary_<region>` or `d1_replica_<region>`, such as `d1_replica_weur` or
+`cat_d1_primary_enam`. Each is how long the caller waited, added up over `n`
+queries. Reads that always use the primary aren't counted here. A runtime that
+doesn't report the copy, such as celld, sends none of these.
 
 Set the plain variable `PAGES_SERVER_TIMING=off` to stop sending it. It is a
 deployment setting, not a structural field of the release package.

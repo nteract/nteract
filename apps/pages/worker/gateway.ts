@@ -350,7 +350,7 @@ async function quotaFields(
   if (!QUOTA_OPERATIONS.has(operation)) return {};
   const listing = operation === "list_pages";
   const quota = await timing.measure("quota", () =>
-    resolvePageQuota(env, identity, Date.now(), { includeFallback: listing }),
+    resolvePageQuota(env, identity, Date.now(), { includeFallback: listing, timing }),
   );
   return {
     page_limit: quota.limit,

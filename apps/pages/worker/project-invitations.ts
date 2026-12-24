@@ -1,7 +1,9 @@
 import { invitationMatches } from "./sharing.ts";
 import { HttpError } from "./auth.ts";
 import { migrateSchema } from "./d1-schema.ts";
+import { readReplica, timeQuery } from "./d1-sessions.ts";
 import { isolateSetup } from "./isolate-setup.ts";
+import { NO_TIMING } from "./server-timing.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PagesD1Database = import("../types/pages.d.ts").PagesD1Database;
@@ -114,27 +116,44 @@ export async function deleteExpiredProjectInvitations(
   return typeof result.meta?.changes === "number" ? result.meta.changes : 0;
 }
 
+/**
+ * Projects whose invitations `identity` may hold. A replica may answer: these
+ * are candidates, and the Project host checks and claims the invitation itself.
+ * A new one can be missing until the replica has it, and the next listing finds
+ * it.
+ */
 export async function invitedProjects(
   env: ProjectInvitationsEnv,
   identity: SharingIdentity,
+  timing = NO_TIMING,
 ): Promise<string[]> {
   if (!identity.namespace || (!identity.verifiedEmail && !identity.emailProof)) return [];
   const db = await database(env);
+  return readReplica(db, (from) => findInvitations(from, env, identity, timing));
+}
 
+async function findInvitations(
+  db: PagesD1Database,
+  env: ProjectInvitationsEnv,
+  identity: SharingIdentity,
+  timing: typeof NO_TIMING,
+): Promise<string[]> {
   const found: Set<string> = new Set();
   let after = "";
   for (;;) {
     const rows: ProjectInvitationRow[] =
       ((
-        await db
-          .prepare(
-            `SELECT project_id, invite_id, email, namespace, expires_at
+        await timeQuery(timing, () =>
+          db
+            .prepare(
+              `SELECT project_id, invite_id, email, namespace, expires_at
       FROM pages_project_invitations WHERE namespace = ? AND expires_at > ?
       AND (project_id || ':' || invite_id) > ?
       ORDER BY project_id || ':' || invite_id LIMIT 100`,
-          )
-          .bind(identity.namespace, Date.now(), after)
-          .all()
+            )
+            .bind(identity.namespace, Date.now(), after)
+            .all(),
+        )
       ).results as ProjectInvitationRow[] | undefined) ?? [];
     for (const row of rows) {
       if (

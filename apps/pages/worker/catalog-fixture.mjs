@@ -49,11 +49,14 @@ export class SqlStorage extends Storage {
   }
 }
 
-/** With `sql`, each Catalog's storage is a SqlStorage. */
-export async function catalogFixture(t, { index = "1", sql = false } = {}) {
+/** With `sql`, each Catalog's storage is a SqlStorage. `db` replaces the D1
+ * binding. */
+export async function catalogFixture(
+  t,
+  { index = "1", sql = false, db = sqliteD1(t).open() } = {},
+) {
   const auth = await createAuthFixture();
   t.mock.method(globalThis, "fetch", auth.fetch);
-  const db = sqliteD1(t).open();
   const pages = new Map();
   const catalogs = new Map();
   const jobs = [];

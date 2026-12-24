@@ -55,10 +55,12 @@ import { HttpError } from "./auth.ts";
 import { catalogTitle, listAll, trashTime } from "./catalog.ts";
 import { acceptedTime, validTime } from "./content-activity.ts";
 import { migrateSchema } from "./d1-schema.ts";
+import { bookmarkOf, openSession, timeQuery } from "./d1-sessions.ts";
 import { pageAudience } from "./organization-access.ts";
 import { validPageId } from "./registration.ts";
 import { TagError, parseTagExpression, tagPredicate } from "./page-tags.ts";
 import { holdUntilSettled } from "./request-hold.ts";
+import { NO_TIMING } from "./server-timing.ts";
 import { requirePageIdArgument, requireSpaceIdArgument, validSpaceId } from "./spaces.ts";
 
 export { migrateSchema };
@@ -66,7 +68,7 @@ export { migrateSchema };
 export type D1PreparedStatement = {
   bind(...values: unknown[]): D1PreparedStatement;
   first(): Promise<unknown>;
-  all(): Promise<{ results?: unknown[] }>;
+  all(): Promise<{ results?: unknown[]; meta?: Record<string, unknown> }>;
   run(): Promise<unknown>;
 };
 export type D1Database = {
@@ -360,6 +362,7 @@ export type ReconcileAccountOptions = {
   epoch: string;
   verify: VerifySharedFn;
   now?: number;
+  timing?: typeof NO_TIMING;
 };
 export type SettlePageMarksOptions = {
   db: D1Database;
@@ -368,6 +371,7 @@ export type SettlePageMarksOptions = {
   verify: VerifySharedFn;
   open: () => boolean;
   write: (statements: D1PreparedStatement[]) => Promise<unknown>;
+  landed: () => Promise<void>;
   now: number;
 };
 export type CatalogSpaceEntry = {
@@ -582,6 +586,9 @@ const PAGE_MARK = "host/index/page/";
  * (account-index-machine.ts `indexCooldownMachine`). */
 const UNAVAILABLE_UNTIL = "host/index/unavailable-until";
 const SPACES_DIRTY = "host/index/spaces-dirty";
+/** `{ epoch, bookmark }`: a version of D1 that holds every row this Catalog
+ * relies on (`indexReader`). */
+const BOOKMARK = "host/index/bookmark";
 /**
  * Per D1 binding: `SCHEMA_READY`, or the attempts running per calling
  * object (`catalogIndexDatabase`).
@@ -719,6 +726,88 @@ export function catalogIndexDatabase(env: CatalogEnv, ctx: RequestContext): Prom
   attempts.set(ctx, attempt);
   holdUntilSettled(ctx, attempt);
   return attempt;
+}
+
+/**
+ * A D1 session for reading this account's index, which a replica may answer.
+ *
+ * A listing reads D1 only while D1 holds every entry the Catalog has written
+ * (account-index-machine.ts). A lagging replica would break that promise, so
+ * whoever establishes it saves the bookmark of the session that did
+ * (`keepIndexBookmark`) before it clears a mark, and every read starts from the
+ * saved bookmark. A bookmark covers all writes before it, so one per account is
+ * enough. Without one under this epoch, the read starts at the primary.
+ *
+ * Open the reader after the check that says the index is ready. A write that
+ * settles during a listing clears its mark only after it saves its bookmark, so
+ * a reader opened after the check includes that write.
+ *
+ * Rows a Page host wrote for itself (a new title, a content time, a revoked
+ * reader) carry no bookmark here and can be missing for as long as the replica
+ * lags. They misorder a row or list a candidate its Page host then refuses.
+ */
+export async function indexReader(
+  db: D1Database,
+  storage: CatalogStorage,
+  epoch: string,
+): Promise<D1Database> {
+  return openSession(db, (await savedBookmark(storage, epoch)) ?? "first-primary");
+}
+
+type SavedBookmark = { epoch: string; bookmark: string };
+
+async function savedBookmark(storage: CatalogStorage, epoch: string): Promise<string | undefined> {
+  const saved = (await storage.get(BOOKMARK)) as Partial<SavedBookmark> | undefined;
+  return saved?.epoch === epoch ? saved.bookmark : undefined;
+}
+
+/**
+ * The newest bookmark each Catalog in this isolate has saved, or `failed` when
+ * a read from it failed. Saves run side by side, so this decides which one is
+ * stored last.
+ */
+const bookmarks: WeakMap<CatalogStorage, SavedBookmark & { failed?: boolean }> = new WeakMap();
+
+/**
+ * Save the version `session` has seen, unless a newer one is saved. Bookmarks
+ * sort oldest to newest. Call it before clearing a mark `session`'s query
+ * settled. Without sessions there is nothing to save.
+ *
+ * An older bookmark than one that failed is never saved: marks may have been
+ * cleared on the strength of the failed one. Reads stay on the primary until a
+ * session has seen as much.
+ */
+export async function keepIndexBookmark(
+  storage: CatalogStorage,
+  session: D1Database,
+  epoch: string,
+): Promise<void> {
+  const seen = bookmarkOf(session);
+  if (!seen) return;
+  const saved = await savedBookmark(storage, epoch);
+  // No I/O from here to the put.
+  const latest = bookmarks.get(storage);
+  const known = latest?.epoch === epoch ? latest : undefined;
+  if (known?.failed && seen < known.bookmark) return;
+  const bookmark = [seen, saved, known?.bookmark].reduce<string>(
+    (newest, other) => (other && other > newest ? other : newest),
+    seen,
+  );
+  if (bookmark === saved) return;
+  bookmarks.set(storage, { epoch, bookmark });
+  await storage.put(BOOKMARK, { epoch, bookmark });
+}
+
+/**
+ * Forget the bookmark after a read failed, so the next one starts at the
+ * primary. A bookmark D1 can't reach, such as one from a database this binding
+ * no longer names, would otherwise fail every read.
+ */
+export async function forgetIndexBookmark(storage: CatalogStorage): Promise<void> {
+  const saved = (await storage.get(BOOKMARK)) as SavedBookmark | undefined;
+  if (!saved) return;
+  bookmarks.set(storage, { ...(bookmarks.get(storage) ?? saved), failed: true });
+  await storage.delete(BOOKMARK);
 }
 
 /**
@@ -2151,12 +2240,15 @@ function trashQuery({
 export async function queryCatalogIndex(
   db: D1Database,
   query: ListingQueryParams,
+  timing = NO_TIMING,
 ): Promise<CandidateRow[]> {
   const { sql, params } = listingQuery(query);
-  const result = await db
-    .prepare(sql)
-    .bind(...params)
-    .all();
+  const result = await timeQuery(timing, () =>
+    db
+      .prepare(sql)
+      .bind(...params)
+      .all(),
+  );
   const needle = query.needle;
   const rows = (result.results ?? []) as IndexedCandidateRow[];
   return rows.map((row) => ({
@@ -2285,13 +2377,17 @@ export class CatalogIndexUnavailable extends Error {}
  * Candidate source over D1. Its errors are marked so the listing can fall
  * back to the Catalog entries instead of failing.
  */
-export function indexSource(db: D1Database, query: ListingQueryParams): CandidateSource {
+export function indexSource(
+  db: D1Database,
+  query: ListingQueryParams,
+  timing = NO_TIMING,
+): CandidateSource {
   return {
     next: async (after, count) => {
       // Outside the try: a malformed position is a bug, not an outage.
       requirePosition(query.sort ?? "activity", after);
       try {
-        return await read(queryCatalogIndex(db, { ...query, after, count }));
+        return await read(queryCatalogIndex(db, { ...query, after, count }, timing));
       } catch (error) {
         throw new CatalogIndexUnavailable("Catalog index query failed", { cause: error });
       }
@@ -2405,22 +2501,29 @@ function ownedEntryStatements(
  * Bounded by the read and write timeouts. Returns true when D1 holds the
  * rows, false when the index is off, and rejects when the write fails. The
  * caller marked the Pages first (`markPagesForIndex`) and settles the marks
- * only on true; a mark left behind is settled by the next listing.
+ * only on true, once `storage` has the write's bookmark; a mark left behind is
+ * settled by the next listing.
  */
 export async function indexOwnedEntries(
   env: CatalogEnv,
   ctx: RequestContext,
+  storage: CatalogStorage,
   principal: string,
   items: readonly OwnedIndexItem[],
 ): Promise<boolean> {
-  if (!catalogIndexEpoch(env) || typeof principal !== "string") return false;
-  const db = await withTimeout(catalogIndexDatabase(env, ctx), catalogIndexTimeouts.read);
+  const epoch = catalogIndexEpoch(env);
+  if (!epoch || typeof principal !== "string") return false;
+  const db = openSession(
+    await withTimeout(catalogIndexDatabase(env, ctx), catalogIndexTimeouts.read),
+    "first-primary",
+  );
   const statements = items.flatMap(({ entry, state }) =>
     state === "deleted"
       ? tombstoneStatements(db, entry.page_id, principal, entry.lifecycle_revision ?? 0)
       : ownedEntryStatements(db, principal, entry, state),
   );
   if (statements.length) await withTimeout(db.batch(statements), catalogIndexTimeouts.write);
+  await keepIndexBookmark(storage, db, epoch);
   return true;
 }
 
@@ -2455,23 +2558,37 @@ const isReconcilePass = (value: unknown): value is ReconcilePass =>
  * account index is `ready` (account-index-machine.ts) when this call returns.
  * A pass still running, or one that started before the Catalog's latest write,
  * leaves it `unsynced` or `behind`, and the listing reads the Catalog entries.
+ *
+ * Only the account marker is read from `indexReader`, so a listing with nothing
+ * to repair can stay on a replica. Marks and passes use their own session from
+ * the primary, and save its bookmark before they clear anything.
  */
 export async function reconcileAccountIndex({
-  db,
+  db: binding,
   storage,
   principal,
   epoch,
   verify,
   now = Date.now(),
+  timing = NO_TIMING,
 }: ReconcileAccountOptions): Promise<boolean> {
   const deadline = Date.now() + catalogIndexTimeouts.reconcile;
   const open = () => Date.now() < deadline;
-  const marker = (await read(
-    db
-      .prepare("SELECT epoch, synced_at FROM pages_catalog_accounts WHERE principal = ?")
-      .bind(principal)
-      .first(),
-  )) as { epoch?: string; synced_at?: string } | null;
+  const reader = await indexReader(binding, storage, epoch);
+  const { results: markers = [] } = await read(
+    timeQuery(timing, () =>
+      reader
+        .prepare("SELECT epoch, synced_at FROM pages_catalog_accounts WHERE principal = ?")
+        .bind(principal)
+        .all(),
+    ),
+  );
+  const marker = markers[0] as { epoch?: string; synced_at?: string } | undefined;
+  // With no bookmark this read came from the primary, so its own covers every
+  // mark already cleared.
+  if (!(await savedBookmark(storage, epoch))) await keepIndexBookmark(storage, reader, epoch);
+  const db = openSession(binding, "first-primary");
+  const landed = () => keepIndexBookmark(storage, db, epoch);
   const current = marker?.epoch === epoch;
   const dirty = await storage.get(DIRTY);
   const state = accountIndexState({ current, dirty });
@@ -2482,7 +2599,16 @@ export async function reconcileAccountIndex({
     statements.length
       ? withTimeout(db.batch(statements), catalogIndexTimeouts.write)
       : Promise.resolve();
-  verifications += await settlePageMarks({ db, storage, principal, verify, open, write, now });
+  verifications += await settlePageMarks({
+    db,
+    storage,
+    principal,
+    verify,
+    open,
+    write,
+    landed,
+    now,
+  });
   const rawPass = await storage.get(SYNC);
 
   let storedPass: ReconcilePass | undefined =
@@ -2698,6 +2824,7 @@ export async function reconcileAccountIndex({
             .bind(principal, epoch, new Date(now).toISOString())
             .run(),
         );
+      await landed();
       // Read after the marker lands: a write that arrived while the pass ran,
       // or during the marker write, leaves the account behind.
       const unchanged = (await storage.get(DIRTY)) === (pass.dirty ?? undefined);
@@ -2719,7 +2846,8 @@ export async function reconcileAccountIndex({
  * shared entry is settled when D1 already holds this account's active row
  * (its host's report landed); otherwise its host is checked, within the
  * verification budget, and an answer is written as a pass writes it. A Page
- * with no entry has nothing to list. Every write lands before a mark clears.
+ * with no entry has nothing to list. Every write lands, and `landed` saves its
+ * bookmark, before a mark clears.
  * Returns the Page checks it spent.
  */
 async function settlePageMarks({
@@ -2729,6 +2857,7 @@ async function settlePageMarks({
   verify,
   open,
   write,
+  landed,
   now,
 }: SettlePageMarksOptions): Promise<number> {
   const marks: PageIndexMark[] = [
@@ -2826,6 +2955,8 @@ async function settlePageMarks({
     if (!open()) return checks;
     await write(statements);
   }
+  // Also after a read alone: a row found on the primary may not be on a replica.
+  await landed();
   for (const mark of indexed) await settlePageMark(storage, mark, "indexed");
   for (const mark of refused) await settlePageMark(storage, mark, "refused");
   return checks;
@@ -2898,7 +3029,7 @@ function spaceUpsert(db: D1Database, owner: string, entry: CatalogSpaceEntry): D
  * show one.
  */
 export async function reconcileSpaceIndex({
-  db,
+  db: binding,
   storage,
   principal,
   epoch,
@@ -2908,6 +3039,7 @@ export async function reconcileSpaceIndex({
   const entries = [
     ...(await storage.list({ prefix: "space/", limit: SPACE_RECONCILE_LIMIT })).values(),
   ].filter(listedSpace);
+  const db = openSession(binding, "first-primary");
   await withTimeout(
     db.batch([
       ...entries.map((entry) => spaceUpsert(db, principal, entry)),
@@ -2920,6 +3052,7 @@ export async function reconcileSpaceIndex({
     ]),
     catalogIndexTimeouts.write,
   );
+  await keepIndexBookmark(storage, db, epoch);
   await storage.put(SPACES_SYNCED, epoch);
   if ((await storage.get(SPACES_DIRTY)) === dirty) await storage.delete(SPACES_DIRTY);
 }
@@ -2931,28 +3064,31 @@ export async function reconcileSpaceIndex({
 export function spaceIndexSource(
   db: D1Database,
   { principal }: { principal: string },
+  timing = NO_TIMING,
 ): SpaceCandidateSource {
   return {
     next: async (after, count) => {
       try {
         const result = await read(
-          db
-            .prepare(
-              `SELECT space_id, updated_at FROM pages_catalog_spaces
+          timeQuery(timing, () =>
+            db
+              .prepare(
+                `SELECT space_id, updated_at FROM pages_catalog_spaces
               WHERE owner = ?
                 AND (? IS NULL OR updated_at < ? OR (updated_at = ? AND space_id < ?))
               ORDER BY updated_at DESC, space_id DESC
               LIMIT ?`,
-            )
-            .bind(
-              principal,
-              after?.updated_at ?? null,
-              after?.updated_at ?? null,
-              after?.updated_at ?? null,
-              after?.page_id ?? null,
-              count,
-            )
-            .all(),
+              )
+              .bind(
+                principal,
+                after?.updated_at ?? null,
+                after?.updated_at ?? null,
+                after?.updated_at ?? null,
+                after?.page_id ?? null,
+                count,
+              )
+              .all(),
+          ),
         );
         const rows = (result.results ?? []) as { space_id: string; updated_at: string }[];
         return rows.map((row) => ({
