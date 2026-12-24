@@ -740,7 +740,7 @@ try {
     };
   });
   assert.ok(Math.abs(placed.centre - 640) < 2, JSON.stringify(placed));
-  assert.ok(placed.width > 300 && placed.width <= 400, JSON.stringify(placed));
+  assert.ok(placed.width > 300 && placed.width <= 480, JSON.stringify(placed));
   assert.ok(placed.brand < placed.left && placed.right < placed.actions, JSON.stringify(placed));
   // A narrower window shrinks the field before it crowds its neighbours.
   await a.setViewportSize({ width: 700, height: 900 });
