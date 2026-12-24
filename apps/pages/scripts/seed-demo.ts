@@ -121,22 +121,47 @@ async function sharePage(
   page: DemoPage,
   existing: Map<string, string>,
 ): Promise<boolean> {
-  const key = `seed:${scenario}:${owner.email}:${page.title}`.slice(0, 128);
+  const key = `seed:${scenario}:${owner.email}:${page.title}`;
+  // A nonce is at most 128 characters; the suffix is what tells two apart.
+  const nonce = (suffix = "") => key.slice(0, 128 - suffix.length) + suffix;
   let pageId = existing.get(page.title);
   const made = !pageId;
-  if (!pageId) {
-    const created = await owner.tool("create_page", {
-      title: page.title,
-      markdown: page.markdown,
-      nonce: key,
-    });
-    if (created.status !== 200)
-      throw new Error(`${owner.email} create "${page.title}": ${JSON.stringify(created.body)}`);
-    pageId = created.body.page_id as string;
+  let access: Answer | undefined;
+  // A nonce replays its first receipt for good. When the Page it made is in
+  // Trash the receipt still names it: restore it. When that Page is gone, or
+  // the scenario's text changed since, the nonce is spent: use the next one.
+  for (let attempt = 1; !access; attempt += 1) {
+    if (!pageId) {
+      const created = await owner.tool("create_page", {
+        title: page.title,
+        markdown: page.markdown,
+        nonce: nonce(attempt > 1 ? `:${attempt}` : ""),
+      });
+      if (created.status === 409 && created.body?.code === "nonce_conflict" && attempt < 20)
+        continue;
+      if (created.status !== 200)
+        throw new Error(`${owner.email} create "${page.title}": ${JSON.stringify(created.body)}`);
+      pageId = created.body.page_id as string;
+    }
+    const read = await owner.tool("get_page_access", { page_id: pageId });
+    if ((read.status === 404 || read.status === 410) && made && attempt < 20) {
+      pageId = undefined;
+      continue;
+    }
+    if (read.status !== 200)
+      throw new Error(`${owner.email} access "${page.title}": ${JSON.stringify(read.body)}`);
+    if (read.body.access?.trashed ?? read.body.trashed) {
+      const restored = await owner.tool("restore_page", {
+        page_id: pageId,
+        nonce: `seed-restore:${pageId}:${Date.now()}`,
+      });
+      if (restored.status !== 200)
+        throw new Error(`${owner.email} restore "${page.title}": ${JSON.stringify(restored.body)}`);
+      attempt -= 1;
+      continue;
+    }
+    access = read;
   }
-  const access = await owner.tool("get_page_access", { page_id: pageId });
-  if (access.status !== 200)
-    throw new Error(`${owner.email} access "${page.title}": ${JSON.stringify(access.body)}`);
   const members: any[] = Array.isArray(access.body.members)
     ? access.body.members
     : Object.entries(access.body.members ?? {}).map(([principal, member]) => ({
@@ -145,13 +170,16 @@ async function sharePage(
       }));
   if (members.some((member) => member.principal === viewer.principal && member.role === page.role))
     return made;
+  const revision = access.body.access?.revision ?? 0;
   const granted = await owner.tool("manage_page_access", {
     page_id: pageId,
     action: "set_role",
     principal: viewer.principal,
     role: page.role,
-    expected_revision: access.body.revision ?? access.body.access_revision ?? 0,
-    nonce: `${key}:share:${viewer.email}`.slice(0, 128),
+    expected_revision: revision,
+    // The role and the revision are part of the request, so they are part
+    // of its nonce: a changed role is a new request.
+    nonce: nonce(`:share:${viewer.email}:${page.role}:${revision}`),
   });
   if (granted.status !== 200)
     throw new Error(`${owner.email} share "${page.title}": ${JSON.stringify(granted.body)}`);

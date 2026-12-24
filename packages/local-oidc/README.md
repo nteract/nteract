@@ -42,7 +42,7 @@ directly, and `jwks()` returns the public key set for verification.
 The authorize endpoint grants the first configured user. A request's
 `login_hint=<email>` picks another, which is how scripts sign in as someone.
 A person picks one at `<mount>/accounts`: the page lists the users, and
-choosing one stores it in a `local_oidc_account` cookie that later authorize
+choosing one stores it in a `local_oidc_account_<port>` cookie that later authorize
 requests from that browser use. A `login_hint` wins over the cookie. Pass
 `?next=<path>` to go somewhere after the choice, such as the path that starts
 the host's sign-in; only a path on the same origin is followed.

@@ -692,7 +692,7 @@ describe("createLocalOidcIssuer", () => {
       expect(chosen.status).toBe(302);
       expect(chosen.headers.get("location")).toBe("/api/auth/login");
       const cookie = (chosen.headers.get("set-cookie") ?? "").split(";")[0];
-      expect(cookie).toBe("local_oidc_account=second%40localhost");
+      expect(cookie).toBe("local_oidc_account_9911=second%40localhost");
 
       expect(await grantedEmail(issuer, new Request(authorize()))).toBe("first@localhost");
       const withCookie = { headers: { cookie: `other=1; ${cookie}` } };
@@ -726,8 +726,33 @@ describe("createLocalOidcIssuer", () => {
         );
         expect(chosen.headers.get("location")).toBe("../accounts");
       }
+      // A request a page on another site made chooses nothing.
+      for (const site of ["cross-site", "same-site", "none"]) {
+        const foreign = expectResponse(
+          await issuer.handle(
+            new Request(`${ISSUER_URL}/accounts/choose?email=second@localhost`, {
+              headers: { "sec-fetch-site": site },
+            }),
+          ),
+        );
+        expect(foreign.status).toBe(403);
+        expect(foreign.headers.get("set-cookie")).toBeNull();
+      }
+      const own = expectResponse(
+        await issuer.handle(
+          new Request(`${ISSUER_URL}/accounts/choose?email=second@localhost`, {
+            headers: { "sec-fetch-site": "same-origin" },
+          }),
+        ),
+      );
+      expect(own.status).toBe(302);
+      // A choice made on another port's server is not this server's.
+      const otherPort = { headers: { cookie: "local_oidc_account_9894=second%40localhost" } };
+      expect(await grantedEmail(issuer, new Request(authorize(), otherPort))).toBe(
+        "first@localhost",
+      );
       // A cookie that names nobody falls back to the default user.
-      const stale = { headers: { cookie: "local_oidc_account=gone%40localhost" } };
+      const stale = { headers: { cookie: "local_oidc_account_9911=gone%40localhost" } };
       expect(await grantedEmail(issuer, new Request(authorize(), stale))).toBe("first@localhost");
     });
   });

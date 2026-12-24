@@ -475,7 +475,13 @@ export function createLocalOidcIssuer(options: LocalOidcOptions): LocalOidcIssue
   // to the accounts page. Links and the way back are relative, and the
   // cookie is for the whole origin: a host may mount the issuer under a
   // public path that differs from the issuer URL's.
-  function handleChooseAccount(url: URL): Response {
+  function handleChooseAccount(request: Request, url: URL): Response {
+    // Only the accounts page, or a request no browser made, may choose: a
+    // page on another site must not change who this browser signs in as.
+    const site = request.headers.get("sec-fetch-site");
+    if (site !== null && site !== "same-origin") {
+      return errorResponse("access_denied", "choose an account from the accounts page", 403);
+    }
     const email = url.searchParams.get("email");
     const user = users.find((entry) => entry.email.toLowerCase() === email?.toLowerCase());
     if (!user) {
@@ -485,7 +491,7 @@ export function createLocalOidcIssuer(options: LocalOidcOptions): LocalOidcIssue
       status: 302,
       headers: {
         location: localPath(url.searchParams.get("next")) ?? "../accounts",
-        "set-cookie": `${ACCOUNT_COOKIE}=${encodeURIComponent(user.email)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`,
+        "set-cookie": `${accountCookie(url)}=${encodeURIComponent(user.email)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`,
         "cache-control": "no-store",
       },
     });
@@ -510,7 +516,7 @@ export function createLocalOidcIssuer(options: LocalOidcOptions): LocalOidcIssue
       case "/accounts":
         return handleAccounts(request, url);
       case "/accounts/choose":
-        return handleChooseAccount(url);
+        return handleChooseAccount(request, url);
       case "/token":
         return handleToken(request);
       case "/userinfo":
@@ -594,14 +600,20 @@ function normalizeUser(user: LocalOidcUser): LocalOidcUser {
   return { ...user, sub: user.sub ?? user.email, name };
 }
 
-/** The cookie that holds the dev user a browser chose on the accounts page. */
-const ACCOUNT_COOKIE = "local_oidc_account";
+/**
+ * The cookie that holds the dev user a browser chose on the accounts page.
+ * Cookies ignore the port, so the name carries it: each local server on a
+ * host keeps its own choice.
+ */
+const accountCookie = (url: URL): string =>
+  `local_oidc_account_${url.port || (url.protocol === "https:" ? "443" : "80")}`;
 
 /** The email in a request's account cookie, or null. */
 function chosenAccount(request: Request): string | null {
+  const name = accountCookie(new URL(request.url));
   for (const part of (request.headers.get("cookie") ?? "").split(";")) {
     const at = part.indexOf("=");
-    if (at < 0 || part.slice(0, at).trim() !== ACCOUNT_COOKIE) continue;
+    if (at < 0 || part.slice(0, at).trim() !== name) continue;
     try {
       return decodeURIComponent(part.slice(at + 1).trim()) || null;
     } catch {
