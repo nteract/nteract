@@ -657,13 +657,15 @@ export function Library({
     [textSection],
   );
   // While a request for Shared with you is out, the listing still holds the
-  // rows of the view it replaces. Those are not shared Pages: left in, the
-  // account's own Pages would sit under an owner who shared them. Only
-  // shared rows show here, and the skeleton stands in until some arrive.
+  // rows of the view it replaces (`view.searching`). Those may not be shared
+  // Pages: left in, the account's own Pages would sit under an owner who
+  // shared them. Of rows held over, only shared ones show, and the skeleton
+  // stands in when none do. Rows this list's own answer brought all show.
   const shared = view.params.access === "shared";
+  const heldOver = shared && view.searching;
   const listRows = useMemo(
-    () => (shared ? rows.filter((row) => row.shared) : rows),
-    [shared, rows],
+    () => (heldOver ? rows.filter((row) => row.shared) : rows),
+    [heldOver, rows],
   );
   const visibleRows = useMemo(
     () => (textHitIds ? listRows.filter((row) => row.local || !textHitIds.has(row.id)) : listRows),
