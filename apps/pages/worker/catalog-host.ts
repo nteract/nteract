@@ -550,7 +550,11 @@ export class Catalog {
         this.placeAfter = Date.now() + placementBounds.retryMs;
     };
     if (lane === "queued") return work();
-    await withTimeout(this.queue(work), catalogIndexTimeouts.write).catch(() => {});
+    try {
+      await withTimeout(this.queue(work), catalogIndexTimeouts.write);
+    } catch (error) {
+      logFailure(error, "catalog-placement");
+    }
   }
   /** One Catalog request. `lane` is `cards`, `search` or `inbox` for a
    * request that runs outside the serial queue (catalog-lanes.ts); a

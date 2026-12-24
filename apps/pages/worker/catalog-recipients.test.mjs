@@ -11,7 +11,6 @@ import {
   openCatalog,
   placeCatalog,
   placedAccounts,
-  placementBounds,
 } from "./catalog-recipients.ts";
 import { world } from "./projects-fixture.mjs";
 import { serialQueueBounds } from "./serial-queue.ts";
@@ -346,12 +345,8 @@ test("while D1 is out, requests try placement once per retry delay", async (t) =
     return new Promise(() => {});
   });
   const { write } = catalogIndexTimeouts;
-  const { retryMs } = placementBounds;
   catalogIndexTimeouts.write = 20;
-  t.after(() => {
-    catalogIndexTimeouts.write = write;
-    placementBounds.retryMs = retryMs;
-  });
+  t.after(() => (catalogIndexTimeouts.write = write));
   const search = async () => {
     const response = await f.ask(member, "search_pages", { query: "anything" }, "search");
     assert.equal(response.status, 200, await response.text());
@@ -367,7 +362,7 @@ test("while D1 is out, requests try placement once per retry delay", async (t) =
   assert.ok(await f.catalog(member).ctx.storage.get(`shared/${id(1)}`));
 });
 
-test("a schema check that hangs doesn't hold a Catalog's queue", async (t) => {
+test("placement gives up on a schema check that hangs", async (t) => {
   const f = await catalogFixture(t);
   t.mock.method(console, "error", () => {});
   const { read } = catalogIndexTimeouts;
@@ -399,4 +394,15 @@ test("a listing right after a sign-in whose placement failed tries again", async
   await openCatalog(f.env, member);
   down.mock.restore();
   assert.deepEqual(ids(await f.list(member)), [id(1)]);
+});
+
+test("a search still answers when its Catalog's queue refuses placement", async (t) => {
+  const f = await catalogFixture(t, { sql: true });
+  const logged = t.mock.method(console, "error", () => {});
+  t.mock.method(f.catalog(member), "queue", () => {
+    throw new Error("The queue was reset");
+  });
+  const response = await f.ask(member, "search_pages", { query: "anything" }, "search");
+  assert.equal(response.status, 200, await response.text());
+  assert.equal(logged.mock.callCount(), 1);
 });
