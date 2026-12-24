@@ -11,12 +11,13 @@
 //   5. Trash opens from its address, survives a reload and Back leaves it.
 //   6. A Project filter (/pages?project=<id>) still opens from its address.
 //   7. An address that names nothing lands on Home with the notice.
-//   8. Sort is two segments on All Pages, Shared with you, Loose Pages and a
-//      search: a choice is in the address and Back restores the other.
+//   8. Sort is two segments on All Pages, Loose Pages and a search: a choice
+//      is in the address and Back restores the other.
 //   9. Nothing overflows sideways at 390px.
-//  10. Shared with you groups its Pages by owner: two local accounts share
-//      with a third, which sees a group for each with their name, initials
-//      and "shared N Pages", and its access on every card and row.
+//  10. Shared with you shows its Pages by person: two local accounts share
+//      with a third, which sees a table for each with their name, initials
+//      and count, and its access on every card and row. By date is one list,
+//      newest change first, kept in the address.
 // It captures each screen in light and dark at 1280px and 390px.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -194,12 +195,16 @@ try {
       await expect(view.getByRole("button", { name: "By Project" })).toHaveCount(0);
       await expect(view.getByRole("group", { name: "Group by" })).toHaveCount(0);
       if (counts.shared) {
-        await expect(main.locator(".library-list-note")).toHaveText(pages(counts.shared));
-        // Every shared Page sits under its owner.
-        await expect(
-          main.locator('.library-group-heading[data-accent="owner"]', { hasText: ALICE.name }),
-        ).toHaveCount(1);
-        await expect(main.locator(".index-card-access")).toHaveCount(counts.shared);
+        await expect(main.locator(".library-list-note")).toHaveText(
+          new RegExp(`^${pages(counts.shared)} · \\d (person|people)$`),
+        );
+        // Every shared Page sits in its owner's table.
+        await expect(main.locator(".person-table", { hasText: ALICE.name })).toHaveCount(1);
+        // A phone shows three of a person's Pages, then a button for the rest:
+        // of the six here, four are one person's.
+        await expect(main.locator(".person-card")).toHaveCount(
+          width < 600 && counts.shared === 6 ? 5 : counts.shared,
+        );
       } else await expect(main).toContainText("Nothing is shared with you yet.");
       await shot("shared");
 
@@ -255,37 +260,57 @@ try {
   await screens("many", { mine: 6 + 1 + loose.length, shared: 6, trash: 5 });
   complete("Many Pages: each list holds them at both widths and in both schemes");
 
-  // Shared with you: a group for each owner, most recently changed first.
+  // Shared with you: a table for each owner, most recently changed first.
+  const arrange = (name: string) =>
+    view.getByRole("group", { name: "Arrange" }).getByRole("button", { name, exact: true });
   for (const [width, scheme] of VIEWS) {
     await view.setViewportSize({ width, height: width < 600 ? 844 : 900 });
     await view.emulateMedia({ colorScheme: scheme });
     await view.goto(`${origin}${SHARED}`);
-    const groups = view.locator("main .library-group");
-    await expect(groups).toHaveCount(2);
+    await expect(view.locator("main .library-list-note")).toHaveText("6 Pages · 2 people");
+    // Shared with you has no sort: By person or By date, then the display.
+    await expect(view.getByRole("group", { name: "Sort" })).toHaveCount(0);
+    await expect(arrange("By person")).toHaveAttribute("aria-pressed", "true");
+    const tables = view.locator("main .person-table");
+    await expect(tables).toHaveCount(2);
     for (const [index, who, count, titles] of [
-      [0, DEV, "shared 2 Pages", ["Tower key holders", "Bell ringing rota"]],
+      [0, DEV, "2 Pages", ["Tower key holders", "Bell ringing rota"]],
       [
         1,
         ALICE,
-        "shared 4 Pages",
+        "4 Pages",
         ["Choir bass line", "Choir tenor line", "Choir soprano line", "Choir alto line"],
       ],
     ] as const) {
-      const group = groups.nth(index);
-      const heading = group.locator(".library-group-heading");
-      await expect(heading).toHaveAttribute("data-accent", "owner");
-      await expect(heading.locator(".library-group-label")).toHaveText(who.name);
-      await expect(heading.locator(".library-owner-count")).toHaveText(count);
-      await expect(heading.locator(".library-owner-initials")).toHaveText(who.initials);
-      await expect(group.locator(".index-card-title")).toHaveText([...titles]);
+      const table = tables.nth(index);
+      await expect(table.getByRole("heading", { level: 2 })).toHaveText(who.name);
+      // A phone shows the count alone.
+      await expect(table.locator(".person-count")).toHaveText(
+        width < 600 ? count : `shared ${count} with you`,
+        { useInnerText: true },
+      );
+      await expect(table.locator(".person-initials")).toHaveText(who.initials);
+      // A phone folds a table after three Pages; cards fold after eight.
+      const folded = width < 600 && titles.length > 3;
+      await expect(table.locator(".person-card-title")).toHaveText(
+        folded ? titles.slice(0, 3) : [...titles],
+      );
+      const more = table.locator("button.person-more");
+      await expect(more).toHaveCount(folded ? 1 : 0);
+      if (folded) {
+        await expect(more).toHaveText(`Show 1 more from ${who.name.split(" ")[0]}`);
+        await more.focus();
+        await view.keyboard.press("Enter");
+        await expect(table.locator(".person-card-title")).toHaveText([...titles]);
+        await expect(more).toHaveCount(0);
+        // The Page the button revealed takes the keyboard's place.
+        await expect(table.locator("a.person-card-link").nth(3)).toBeFocused();
+      }
     }
-    await expect(groups.nth(0).locator(".index-card-access")).toHaveText(["Can edit", "Can view"]);
-    await expect(groups.nth(1).locator(".index-card-access")).toHaveText([
-      "Can comment",
-      "Can view",
-      "Can comment",
-      "Can edit",
-    ]);
+    const access = (index: number) =>
+      tables.nth(index).locator(".person-card-meta > span:first-child");
+    await expect(access(0)).toHaveText(["Can edit", "Can view"]);
+    await expect(access(1)).toHaveText(["Can comment", "Can view", "Can comment", "Can edit"]);
     // No owner's address is on the screen or in the listing it drew from.
     const shown = await view.locator("main").innerText();
     const listed = JSON.stringify((await mcp("list_pages", { access: "shared" })).pages);
@@ -298,42 +323,46 @@ try {
     assert.ok(await noSidewaysScroll(view), `no sideways overflow: owners ${width}`);
     await capture(view, `shared-owners-many-${width}-${scheme}`);
 
-    // By title: the same groups in the same order, each sorted by title.
-    await view
-      .getByRole("group", { name: "Sort" })
-      .getByRole("button", { name: "Title", exact: true })
-      .click();
-    await expect(groups.nth(0).locator(".library-group-label")).toHaveText(DEV.name);
-    await expect(groups.nth(0).locator(".index-card-title")).toHaveText([
-      "Bell ringing rota",
+    // By date: one grid, newest change first, kept in the address.
+    await arrange("By date").click();
+    await expect(view).toHaveURL(`${origin}${SHARED}&group=none`);
+    await expect(tables).toHaveCount(0);
+    await expect(view.locator("main .index-card-title")).toHaveText([
       "Tower key holders",
-    ]);
-    await expect(groups.nth(1).locator(".index-card-title")).toHaveText([
-      "Choir alto line",
+      "Bell ringing rota",
       "Choir bass line",
-      "Choir soprano line",
       "Choir tenor line",
+      "Choir soprano line",
+      "Choir alto line",
     ]);
+    await expect(view.locator("main .index-card-access")).toHaveCount(6);
+    // The thumb has finished sliding to By date.
+    await view.waitForTimeout(300);
+    assert.ok(await noSidewaysScroll(view), `no sideways overflow: shared by date ${width}`);
+    await capture(view, `shared-by-date-many-${width}-${scheme}`);
+    await view.goBack();
+    await expect(view).toHaveURL(`${origin}${SHARED}`);
+    await expect(tables).toHaveCount(2);
 
-    // The list keeps the groups, and its third column is the access.
+    // The list groups by owner too, and its third column is the access.
     await view
       .getByRole("group", { name: "Display" })
       .getByRole("button", { name: "List" })
       .click();
+    const groups = view.locator("main .library-group");
     await expect(groups).toHaveCount(2);
+    await expect(groups.nth(0).locator(".library-owner-count")).toHaveText("shared 2 Pages");
     // A phone's list has no third column: the access sits beside the time.
     const accessCells = groups
       .nth(0)
       .locator(width < 600 ? ".index-row-access" : ".index-cell-source");
-    await expect(accessCells).toHaveText(["Can view", "Can edit"]);
+    await expect(accessCells).toHaveText(["Can edit", "Can view"]);
     for (const cell of await accessCells.all()) await expect(cell).toBeVisible();
     if (width >= 600) {
       await expect(view.locator("main .index-column-source")).toBeVisible();
       await expect(view.locator("main .index-column-source")).toHaveText("Access");
     }
     await view.waitForLoadState("networkidle");
-    // Sort's thumb has finished sliding to Title.
-    await view.waitForTimeout(300);
     assert.ok(await noSidewaysScroll(view), `no sideways overflow: owners list ${width}`);
     await capture(view, `shared-owners-list-many-${width}-${scheme}`);
     await view
@@ -343,27 +372,29 @@ try {
   }
   await view.setViewportSize({ width: 1280, height: 900 });
   await view.emulateMedia({ colorScheme: "light" });
-  // A group folds to its heading, and its focus ring is 1px.
+  // By person and By date take the keyboard, with a 1px focus ring.
   await view.goto(`${origin}${SHARED}`);
-  const fold = view.locator("main .library-group-toggle").first();
-  await fold.focus();
-  const foldRing = await fold.evaluate((button) => getComputedStyle(button).outline);
-  assert.match(foldRing, /1px/, `an owner group's focus ring: ${foldRing}`);
+  await arrange("By date").focus();
+  const arrangeRing = await arrange("By date").evaluate(
+    (button) => `${getComputedStyle(button).outline} ${getComputedStyle(button).boxShadow}`,
+  );
+  assert.match(
+    arrangeRing,
+    /solid 1px|1px solid| 0px 0px 0px 1px/,
+    `By date's focus ring: ${arrangeRing}`,
+  );
   await view.keyboard.press("Enter");
-  await expect(fold).toHaveAttribute("aria-expanded", "false");
-  await expect(view.locator("main .library-group").first().locator(".index-card")).toHaveCount(0);
-  await expect(view.locator("main .library-owner-count").first()).toHaveText("shared 2 Pages");
-  await view.keyboard.press("Enter");
-  await expect(fold).toHaveAttribute("aria-expanded", "true");
-  complete("Shared with you groups Pages by owner, with each Page's access, in every sort");
-
+  await expect(arrange("By date")).toHaveAttribute("aria-pressed", "true");
+  await expect(view.locator("main .person-table")).toHaveCount(0);
+  await arrange("By person").click();
+  await expect(view.locator("main .person-table")).toHaveCount(2);
+  complete("Shared with you shows Pages by person or by date, with each Page's access");
   // Sort is two segments on every list that has an order. A choice is in
   // the address, and Back restores the other.
   const segment = (name: string) =>
     view.getByRole("group", { name: "Sort" }).getByRole("button", { name, exact: true });
   for (const [name, address, sorted] of [
     ["all-pages", "/pages", "/pages?sort=title"],
-    ["shared", SHARED, "/?show=shared&sort=title"],
     ["loose", LOOSE, `${LOOSE}&sort=title`],
     ["search", "/pages?q=ledger", "/pages?q=ledger&sort=title"],
   ]) {

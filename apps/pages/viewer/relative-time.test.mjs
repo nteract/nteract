@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compactAge, NO_TIME, NO_TIME_SPOKEN, timeCell, toDate } from "./relative-time.ts";
+import {
+  compactAge,
+  NO_TIME,
+  NO_TIME_SPOKEN,
+  relativeAge,
+  timeCell,
+  toDate,
+} from "./relative-time.ts";
 
 const now = Date.parse("2026-11-03T18:00:00.000Z");
 const ago = (ms) => new Date(now - ms).toISOString();
@@ -91,4 +98,17 @@ test("the spoken form follows the browser's locale", () => {
   const cell = timeCell(ago(2 * d), now, { locale: "de-DE", timeZone: "UTC" });
   assert.equal(cell.label, "2d", "the compact label is the same everywhere");
   assert.match(cell.spoken, /^Last active vor 2 Tagen, /);
+});
+
+test("a relative age reads in words, and is null for no time", () => {
+  const at = Date.parse("2026-11-03T15:00:00.000Z");
+  const en = { locale: "en-US" };
+  assert.equal(relativeAge("2026-11-03T14:59:30.000Z", at, en), "just now");
+  assert.equal(relativeAge("2026-11-03T16:00:00.000Z", at, en), "just now", "clock skew");
+  assert.equal(relativeAge("2026-11-03T14:20:00.000Z", at, en), "40 minutes ago");
+  assert.equal(relativeAge("2026-11-03T12:00:00.000Z", at, en), "3 hours ago");
+  assert.equal(relativeAge("2026-11-02T12:00:00.000Z", at, en), "1 day ago");
+  assert.equal(relativeAge("2026-10-20T12:00:00.000Z", at, en), "2 weeks ago");
+  assert.equal(relativeAge(Date.parse("2026-11-03T14:20:00.000Z"), at, en), "40 minutes ago");
+  for (const none of [null, undefined, "", "not a time"]) assert.equal(relativeAge(none, at), null);
 });

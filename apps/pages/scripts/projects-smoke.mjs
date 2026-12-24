@@ -1230,10 +1230,10 @@ try {
     alice
       .getByRole("group", { name: "Group by" })
       .getByRole("button", { name: label, exact: true });
-  // Shared with you names no Project to filter by, groups by owner with no
+  // Shared with you names no Project to filter by, shows by person with no
   // Group by switch, and makes no Page.
   await expect(listHeading("Shared with you").locator(".library-list-note")).toHaveText(
-    /^\d+ Pages?$/,
+    /^\d+ Pages? · \d+ (person|people)$/,
   );
   await expect(alice.locator(".library-project-banner")).toHaveCount(0);
   await expect(alice.getByRole("group", { name: "Group by" })).toHaveCount(0);
