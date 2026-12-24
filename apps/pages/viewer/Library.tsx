@@ -225,6 +225,13 @@ export type LibraryRowsProps = {
   people?: boolean;
   /** Every row has loaded, so a person's count is their whole count. */
   complete?: boolean;
+  /** The rows are a search's matches, not all a person shared. */
+  matches?: boolean;
+  /** The rows sit under a heading of their own ("In titles"). */
+  nested?: boolean;
+  /** The people's tables opened past their fold, by section key. */
+  opened?: readonly string[];
+  onOpenTable?: (key: string) => void;
 };
 
 /** The list of every Page the account can open, at /pages. */
@@ -649,9 +656,18 @@ export function Library({
         : null,
     [textSection],
   );
+  // While a request for Shared with you is out, the listing still holds the
+  // rows of the view it replaces. Those are not shared Pages: left in, the
+  // account's own Pages would sit under an owner who shared them. Only
+  // shared rows show here, and the skeleton stands in until some arrive.
+  const shared = view.params.access === "shared";
+  const listRows = useMemo(
+    () => (shared ? rows.filter((row) => row.shared) : rows),
+    [shared, rows],
+  );
   const visibleRows = useMemo(
-    () => (textHitIds ? rows.filter((row) => row.local || !textHitIds.has(row.id)) : rows),
-    [rows, textHitIds],
+    () => (textHitIds ? listRows.filter((row) => row.local || !textHitIds.has(row.id)) : listRows),
+    [listRows, textHitIds],
   );
   const titlesHeadingId = useId();
   const showTitlesHeading = !!textSection?.results.length;
@@ -659,14 +675,23 @@ export function Library({
   // Project groupings belong to the other lists. Its address keeps the choice
   // as the grouping: `group=none` is the list by date, and anything else is by
   // person. A sort with no dates (an older link's `sort=title`) is by person.
-  const shared = params.access === "shared";
   const byPerson = shared && personView(group, params.sort);
   const shownGroup = !loose && !shared && groupApplies(group, params.sort) ? group : null;
   const sections = useMemo(
     () => (byPerson ? ownerSections(visibleRows) : groupRows(visibleRows, shownGroup, { now })),
     [byPerson, visibleRows, shownGroup, now],
   );
-  const people = useMemo(() => (shared ? peopleCount(ownerSections(rows)) : 0), [shared, rows]);
+  const people = useMemo(
+    () => (shared ? peopleCount(ownerSections(listRows)) : 0),
+    [shared, listRows],
+  );
+  // The people's tables a "Show all" opened, for this visit: they stay open
+  // through By date, the list display and back.
+  const [openTables, setOpenTables] = useState<readonly string[]>(EMPTY);
+  const openTable = useCallback(
+    (key: string) => setOpenTables((keys) => (keys.includes(key) ? keys : [...keys, key])),
+    [],
+  );
   // Folds for the grouping that shows. The account this library listed for
   // owns them; one it doesn't know folds for this visit only. An owner's
   // group folds for this visit only.
@@ -1061,7 +1086,7 @@ export function Library({
         {/* Only over an empty body: above rows (pending copies on this
             device) it would push them down when the first page lands. The
             bar along the control row still runs. */}
-        {((view.loading && rows.length === 0) || homeRowsStale || awaitingProjects) &&
+        {((pending && listRows.length === 0) || homeRowsStale || awaitingProjects) &&
           (overview ? (
             <LibraryHomeSkeleton className="library-state" />
           ) : (
@@ -1155,6 +1180,10 @@ export function Library({
                 access={shared}
                 people={byPerson}
                 complete={complete}
+                matches={searched}
+                nested={showTitlesHeading}
+                opened={openTables}
+                onOpenTable={openTable}
                 sections={sections}
                 grouping={shownGroup}
                 folded={folded}

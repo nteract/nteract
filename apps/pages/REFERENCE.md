@@ -5300,7 +5300,7 @@ and a shared link reproduce it
 | `show` | `owned`, `shared` | `access`. `shared` is Shared with you; `owned` is reached by address or with `project` |
 | `sort` | `title` | `sort: "title"`; omitted is Last activity |
 | `project` | a Project ID, or `none` | `project_id`; implies `show=owned`, dropped with `show=shared` (which `list_pages` refuses). `none` is the Loose Pages view: the Pages in no Project as a grid of Page cards under its own head (Home, the name and count, New Page), with Sort and no grouping or display toggle; text search there covers every owned Page |
-| `group` | `none`, `project`, `date` | group sections over the loaded rows; omitted is `date` under Last activity (`none` under Title), `date` needs Last activity, and returning from Title to Last activity restores `date`. On Shared with you, `none` is By date and anything else is By person |
+| `group` | `none`, `project`, `date` | group sections over the loaded rows; omitted is `date` under Last activity (`none` under Title), `date` needs Last activity, and returning from Title to Last activity restores `date`. On Shared with you, `none` under Last activity is By date and anything else is By person, `none` under `sort=title` included |
 
 Library navigation, grouping, drafts, and view modes:
 
@@ -5323,13 +5323,20 @@ Library navigation, grouping, drafts, and view modes:
   `PersonTables`):** its head holds two segments, By person and By date, and
   the display toggle; it has no sort control. By person (the default) draws a
   bordered table for each owner: their picture or initials, their name,
-  "shared N Pages with you" ("at least N" until the last answer carried no
-  cursor) and "Newest change <relative time>", then their Pages as cover
+  "shared N Pages with you" and "Newest change <relative time>", then their Pages as cover
   cards, four a row, each with the account's access ("Can view", "Can
   comment", "Can edit") and the Page's age. Owners order by their most
   recently changed Page. A table shows two rows of cards, then a "Show all N
-  from <first name>" button that opens it in place for the visit and moves
-  focus to the first card it revealed. Under 901px the owner heads the table
+  from <first name>" button that opens it in place and moves focus to the
+  first card it revealed. The library holds which tables are open, so one
+  stays open for the visit, through By date or the list display and back.
+  Until the last answer carried no cursor a count is a floor at every width
+  ("shared at least N Pages with you", "at least N Pages" on a phone) and the
+  button counts what it shows ("Show N more from <first name>"). Under a
+  search the rows are matches, with text hits shown above left out, so a
+  table says "N matches" and claims nothing about sharing; with text hits
+  shown, the names are `h3` under "In titles". While the request for this
+  list is out, rows another list left do not show: the skeleton stands in. Under 901px the owner heads the table
   over three cards a row; at 640px and under each Page is a row with a small
   cover, three show, and the button reads "Show N more from <first name>".
   Rows with no `owner` share one table named "Someone" with a neutral "?"
@@ -5337,7 +5344,8 @@ Library navigation, grouping, drafts, and view modes:
   apart, and the head counts them as one person. By date (`group=none`) is
   one list in the default order, newest change first. An older link's
   `sort=title` still orders each owner's Pages by title. With the list
-  display, By person keeps a folding heading per owner ("shared N Pages").
+  display, By person keeps a folding heading per owner ("shared N Pages", "N
+  matches" under a search).
   Its list's third column is Access; a phone's list has no third column, so the
   access sits beside the time. An owner's list group folds for the visit only. `groupAccent`
   assigns headings a bar, tint, and label color (one of six hashed by Project

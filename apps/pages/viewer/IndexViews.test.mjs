@@ -197,6 +197,12 @@ const DISPLAY_KEY = "nteract.pages.view";
 const arrangeButtons = (host) => [
   ...host.querySelectorAll('.library-sort-switch[role="group"][aria-label="Arrange"] button'),
 ];
+/** A matchMedia for a window `width` px wide, answering each max-width query. */
+const mediaAt = (width) => (query) => ({
+  matches: width <= Number(/max-width: (\d+)px/.exec(query)[1]),
+  addEventListener() {},
+  removeEventListener() {},
+});
 /** Chooses a Sort segment, or an item of the menu named `label`. */
 async function pick(host, label, choice) {
   if (label === "Sort") {
@@ -725,15 +731,12 @@ test("a long table shows two rows of cards, then a button that opens the rest in
   storage.setItem(DISPLAY_KEY, "grid");
   const matchMedia = globalThis.matchMedia;
   try {
-    for (const [phone, shown, label] of [
-      [false, 8, "Show all 11 from Sol"],
-      [true, 3, "Show 8 more from Sol"],
+    for (const [width, shown, label] of [
+      [1280, 8, "Show all 11 from Sol"],
+      [820, 6, "Show all 11 from Sol"],
+      [390, 3, "Show 8 more from Sol"],
     ]) {
-      globalThis.matchMedia = () => ({
-        matches: phone,
-        addEventListener() {},
-        removeEventListener() {},
-      });
+      globalThis.matchMedia = mediaAt(width);
       const app = await mount(
         createElement(
           Library,
@@ -768,28 +771,188 @@ test("a long table shows two rows of cards, then a button that opens the rest in
   }
 });
 
-test("a person's count is a floor while more Pages are still to load", async () => {
+test("while more Pages are still to load, a person's count and the fold's button are floors", async () => {
   window.localStorage.setItem(DISPLAY_KEY, "grid");
+  const matchMedia = globalThis.matchMedia;
+  const many = Array.from({ length: 11 }, (_, index) => ({
+    page_id: id(60 + index),
+    title: `Report ${index + 1}`,
+    shared: true,
+    owner: SOL,
+    role: "viewer",
+    updated_at: ago((index + 1) * HOUR),
+  }));
   try {
+    for (const [width, label] of [
+      [1280, "Show 3 more from Sol"],
+      [390, "Show 8 more from Sol"],
+    ]) {
+      globalThis.matchMedia = mediaAt(width);
+      const app = await mount(
+        createElement(
+          Library,
+          libraryProps({
+            tool: async () => ({ pages: [...many, SHARED[1]], next_cursor: "more" }),
+            clock: fixedClock(),
+            view: { access: "shared" },
+          }),
+        ),
+      );
+      assert.equal(head(app.host).note, null, "no total until every row has loaded");
+      assert.deepEqual(text(app.host, ".person-count"), [
+        "shared at least 11 Pages with you",
+        "shared at least 1 Page with you",
+      ]);
+      // A phone hides the words around the count (library-list.css
+      // .person-count-words); the floor is outside them, so it still shows
+      // and is still read.
+      for (const count of app.host.querySelectorAll(".person-count")) {
+        const kept = [...count.childNodes]
+          .filter((node) => !node.classList?.contains("person-count-words"))
+          .map((node) => node.textContent)
+          .join("");
+        assert.match(kept, /^at least \d+ Pages?$/);
+      }
+      // "Show all 11" would call a floor the whole.
+      assert.equal(app.host.querySelector("button.person-more").textContent, label);
+      await app.unmount();
+    }
+  } finally {
+    globalThis.matchMedia = matchMedia;
+    window.localStorage.removeItem(DISPLAY_KEY);
+  }
+});
+
+test("Shared with you never draws another list's rows under a person while its own load", async () => {
+  for (const display of ["grid", "list"]) {
+    window.localStorage.setItem(DISPLAY_KEY, display);
+    const answer = deferred();
+    const tool = async (name, args) => {
+      if (name === "search_pages") return noBodySearch();
+      if (args.access === "shared") return answer.promise;
+      return { pages: CATALOG.filter((page) => !page.shared), next_cursor: null };
+    };
+    const props = libraryProps({ tool, projects: PROJECTS, clock: fixedClock() });
+    const app = await mount(createElement(Library, props));
+    const { host } = app;
+    const rowsShown = () =>
+      host.querySelectorAll(".library-results .index-card, .library-results .index-page-row")
+        .length;
+    const mine = rowsShown();
+    assert.ok(mine > 1, "the account's own Pages show on All Pages");
+
+    // Shared with you is asked for, and its answer is slow.
+    await app.rerender(createElement(Library, { ...props, view: { access: "shared" } }));
+    await settle();
+    assert.equal(head(host).title, "Shared with you");
+    assert.equal(host.querySelector(".person-table"), null, display);
+    assert.equal(host.querySelector(".library-group"), null, display);
+    assert.equal(rowsShown(), 0, display);
+    assert.doesNotMatch(host.querySelector("main").textContent, /Someone|shared at least/);
+    assert.ok(host.querySelector(".library-body .nb-skeleton"), "the skeleton stands in");
+
+    await act(async () => {
+      answer.resolve({ pages: SHARED, next_cursor: null });
+      await answer.promise;
+    });
+    await settle();
+    assert.equal(host.querySelector(".library-body .nb-skeleton"), null);
+    assert.deepEqual(text(host, display === "grid" ? ".person-name" : ".library-group-label"), [
+      "Sol Marek",
+      "Rin Okafor",
+      "Someone",
+    ]);
+    await app.unmount();
+  }
+  window.localStorage.removeItem(DISPLAY_KEY);
+});
+
+test("under a search a person's count is their matches, and claims nothing about sharing", async () => {
+  // "Budget" is also a hit in the text, so it shows above and not in a table.
+  const tool = async (name, args) => {
+    if (name === "search_pages")
+      return bodyAnswer([bodyHit(22, { title: "Budget", source: "shared" })]);
+    return {
+      pages: SHARED.filter((page) => !args.query || /[ub]/i.test(page.title)),
+      next_cursor: null,
+      principal: "user:alice",
+    };
+  };
+  for (const display of ["grid", "list"]) {
+    window.localStorage.setItem(DISPLAY_KEY, display);
     const app = await mount(
       createElement(
         Library,
-        libraryProps({
-          tool: async () => ({ pages: SHARED.slice(0, 3), next_cursor: "more" }),
-          clock: fixedClock(),
-          view: { access: "shared" },
-        }),
+        libraryProps({ tool, clock: fixedClock(), view: { access: "shared" } }),
       ),
     );
-    assert.equal(head(app.host).note, null, "no total until every row has loaded");
-    assert.deepEqual(text(app.host, ".person-count"), [
-      "shared at least 2 Pages with you",
-      "shared at least 1 Page with you",
-    ]);
+    const { host } = app;
+    const counts = () => text(host, display === "grid" ? ".person-count" : ".library-owner-count");
+    assert.deepEqual(
+      counts(),
+      display === "grid"
+        ? ["shared 2 Pages with you", "shared 2 Pages with you", "shared 1 Page with you"]
+        : ["shared 2 Pages", "shared 2 Pages", "shared 1 Page"],
+    );
+    await searchFor(host, "u");
+    assert.deepEqual(text(host, ".library-text-title"), ["Budget"]);
+    // Rin shared two Pages; one matches and is not already shown above.
+    assert.deepEqual(counts(), ["1 match", "1 match"]);
+    assert.doesNotMatch(counts().join(" "), /shared|with you/);
+    if (display === "grid") {
+      // The names sit a level under "In titles".
+      assert.equal(host.querySelector(".library-titles-heading").tagName, "H2");
+      assert.deepEqual(
+        [...host.querySelectorAll(".person-name")].map((name) => name.tagName),
+        ["H3", "H3"],
+      );
+    }
     await app.unmount();
-  } finally {
-    window.localStorage.removeItem(DISPLAY_KEY);
   }
+  window.localStorage.removeItem(DISPLAY_KEY);
+});
+
+test("an opened table stays open through By date, the list display and back", async () => {
+  const many = Array.from({ length: 11 }, (_, index) => ({
+    page_id: id(80 + index),
+    title: `Report ${index + 1}`,
+    shared: true,
+    owner: SOL,
+    role: "viewer",
+    updated_at: ago((index + 1) * HOUR),
+  }));
+  window.localStorage.setItem(DISPLAY_KEY, "grid");
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: catalogTool([], many),
+        clock: fixedClock(),
+        view: { access: "shared" },
+      }),
+    ),
+  );
+  const { host } = app;
+  const cards = () => host.querySelectorAll(".person-card").length;
+  assert.equal(cards(), 8);
+  await click(host.querySelector("button.person-more"));
+  await settle();
+  assert.equal(cards(), 11);
+  await click(arrangeButtons(host)[1]);
+  await settle();
+  assert.equal(host.querySelector(".person-table"), null);
+  await click(arrangeButtons(host)[0]);
+  await settle();
+  assert.equal(cards(), 11, "open after By date and back");
+  await click(button(host, "List view"));
+  await settle();
+  assert.equal(host.querySelector(".person-table"), null);
+  await click(button(host, "Grid view"));
+  await settle();
+  assert.equal(cards(), 11, "open after the list display and back");
+  assert.equal(host.querySelector(".person-more"), null);
+  await app.unmount();
+  window.localStorage.removeItem(DISPLAY_KEY);
 });
 
 test("All Pages still says Shared for a shared row, whatever its role", async () => {
@@ -1304,7 +1467,8 @@ test("each group heading wears its accent: Projects by ID, fixed groups, and dat
 
 test("a new view keeps the results in place: no status line above them, and one box for loading and empty", async () => {
   // Nothing is shared with this account. While `held`, each list_pages waits
-  // for its answer.
+  // for its answer. The account's own rows are not shared Pages, so Shared
+  // with you holds a skeleton in the same body and never lists them.
   const own = catalogTool(
     [],
     CATALOG.filter((page) => !page.shared),
@@ -1340,10 +1504,11 @@ test("a new view keeps the results in place: no status line above them, and one 
     "the rows that still show are not the new list's count",
   );
   assert.equal(progress.dataset.active, "true", "the bar runs");
-  assert.equal(body.dataset.stale, "true", "the rows it replaces dim");
+  assert.equal(body.dataset.stale, "true");
   assert.equal(host.querySelector(".index-searching"), null, "no line pushed above the rows");
   assert.equal(body.querySelector(".sr-only[role=status]").textContent, "Loading…");
-  assert.ok(body.querySelector(".library-results"), "the previous rows still show");
+  assert.equal(body.querySelector(".library-results"), null, "own Pages are not listed as shared");
+  assert.ok(body.querySelector(".nb-skeleton"), "a skeleton holds their place");
   assert.equal(body.previousElementSibling, controls);
 
   await release();

@@ -18,6 +18,7 @@ import {
   ownerSections,
   peopleCount,
   personAccent,
+  personCount,
   personFold,
   projectGroup,
   sharedNote,
@@ -253,6 +254,28 @@ test("a person's table folds after two rows of cards, or three rows on a phone",
   assert.equal(personFold(4, "phone", dana).more, "Show 1 more from Dana");
   assert.equal(personFold(9, "wide", { name: null }).more, "Show all 9 from Someone");
   assert.equal(personFold(9, "wide").more, "Show all 9 from Someone");
+  // With more rows to load the total is a floor, so nothing says "all".
+  const partial = { ...dana, complete: false };
+  assert.equal(personFold(17, "wide", partial).more, "Show 9 more from Dana");
+  assert.equal(personFold(7, "medium", partial).more, "Show 1 more from Dana");
+  assert.equal(personFold(5, "phone", partial).more, "Show 2 more from Dana");
+  assert.deepEqual(personFold(8, "wide", partial), { shown: 8, more: null });
+});
+
+test("a person's count says what was shared, a floor while loading, and only matches under a search", () => {
+  const said = (count, options) => Object.values(personCount(count, options)).join("");
+  assert.equal(said(3), "shared 3 Pages with you");
+  assert.equal(said(1), "shared 1 Page with you");
+  assert.equal(said(3, { floor: true }), "shared at least 3 Pages with you");
+  assert.equal(said(3, { matches: true }), "3 matches");
+  assert.equal(said(1, { matches: true }), "1 match");
+  assert.equal(said(2, { matches: true, floor: true }), "at least 2 matches");
+  // The floor is in the count, which a phone keeps, never in the words it drops.
+  assert.deepEqual(personCount(3, { floor: true }), {
+    lead: "shared ",
+    count: "at least 3 Pages",
+    tail: " with you",
+  });
 });
 
 test("a person's first name is their first word, and Someone without one", () => {

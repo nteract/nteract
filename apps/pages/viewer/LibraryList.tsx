@@ -26,7 +26,14 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LIBRARY_DEFAULTS, LIBRARY_SORTS, projectPath } from "../shared/routes.ts";
-import { DEVICE_GROUP, SOMEONE, groupAccent, personAccent, personFold } from "./library-groups.ts";
+import {
+  DEVICE_GROUP,
+  SOMEONE,
+  groupAccent,
+  personAccent,
+  personCount,
+  personFold,
+} from "./library-groups.ts";
 import { relativeAge } from "./relative-time.ts";
 import { initials } from "./initials.ts";
 import { ProfilePicture } from "./ProfilePicture.tsx";
@@ -401,13 +408,14 @@ const GROUP_ICONS: Readonly<Record<string, import("lucide-react").LucideIcon>> =
  * a tint and the label's color) helps the eye; the label names the group.
  * An owner's group leads with their picture, or their initials ("?" for an
  * owner the host did not name), and says how many of their Pages have loaded
- * in words: "shared 3 Pages".
+ * in words: "shared 3 Pages", or "3 matches" under a search.
  */
 function GroupHeading({
   labelId,
   listId,
   section,
   folded,
+  matches,
   onToggle,
   onOpenProject,
 }: {
@@ -415,10 +423,14 @@ function GroupHeading({
   listId: string;
   section: LibrarySection;
   folded: boolean;
+  /** The rows are a search's matches: an owner's count says so. */
+  matches: boolean;
   onToggle: (key: string) => void;
   onOpenProject: (projectId: string) => void;
 }) {
   const count = section.rows.length;
+  const words = personCount(count, { matches });
+  const ownerCount = `${words.lead}${words.count}`;
   const { accent, recency } = groupAccent(section);
   const Icon = GROUP_ICONS[accent] ?? Boxes;
   return (
@@ -448,9 +460,7 @@ function GroupHeading({
           {section.label}
         </span>
         {section.owner ? (
-          <span className="library-owner-count">
-            shared {count} {count === 1 ? "Page" : "Pages"}
-          </span>
+          <span className="library-owner-count">{ownerCount}</span>
         ) : (
           <span className="library-group-count">
             <span aria-hidden="true">{count}</span>
@@ -486,12 +496,14 @@ function GroupHeading({
 function Sections({
   sections,
   folded,
+  matches = false,
   onToggle,
   onOpenProject,
   children,
 }: {
   sections: readonly LibrarySection[];
   folded: readonly string[];
+  matches?: boolean;
   onToggle: (key: string) => void;
   onOpenProject: (projectId: string) => void;
   children: (
@@ -520,6 +532,7 @@ function Sections({
           listId={list.id}
           section={section}
           folded={shut}
+          matches={matches}
           onToggle={onToggle}
           onOpenProject={onOpenProject}
         />
@@ -598,6 +611,7 @@ function PageList({
   onOpenProject,
   onWarm,
   access = false,
+  matches = false,
 }: LibraryRowsProps) {
   const source = grouping !== "project";
   return (
@@ -613,6 +627,7 @@ function PageList({
       <Sections
         sections={sections}
         folded={folded}
+        matches={matches}
         onToggle={onToggle}
         onOpenProject={onOpenProject}
       >
@@ -869,9 +884,11 @@ function usePersonLayout(): PersonLayout {
  * their Pages as cover cards, each with the account's access and the Page's
  * age. A long table shows its first Pages (personFold) and a button for the
  * rest; the cards that button reveals take the keyboard's place when it
- * goes. Which tables are open is this visit's. Held slots lead under no
- * person. `complete` is whether every row has loaded: until then a person's
- * count is a floor.
+ * goes. Which tables are open is the library's (`opened`), so a table stays
+ * open through another arrangement or display and back. Held slots lead
+ * under no person. `complete` is whether every row has loaded: until then a
+ * person's count is a floor and the button counts what it will show.
+ * `matches` is a search, whose rows say nothing of how much a person shared.
  */
 function PersonTables({
   sections,
@@ -884,10 +901,13 @@ function PersonTables({
   backfill,
   eager,
   complete = false,
+  matches = false,
+  nested = false,
+  opened: open = EMPTY,
+  onOpenTable,
 }: LibraryRowsProps) {
   const layout = usePersonLayout();
   const prefix = useId();
-  const [open, setOpen] = useState<readonly string[]>(EMPTY);
   const tables = useMemo(
     () =>
       sections.map((section) => ({
@@ -895,9 +915,10 @@ function PersonTables({
         fold: personFold(section.rows.length, layout, {
           expanded: !section.owner || open.includes(section.key),
           name: section.owner?.name,
+          complete,
         }),
       })),
-    [sections, layout, open],
+    [sections, layout, open, complete],
   );
   const ordered = useMemo(
     () => tables.flatMap(({ section, fold }) => section.rows.slice(0, fold.shown)),
@@ -926,6 +947,8 @@ function PersonTables({
     if (id) document.getElementById(id)?.focus();
   }, [open]);
   const sources = { cards, shrink, backfill, onOpen, onWarm, now };
+  // Under "In titles" a person's name is a level below that heading.
+  const Name = nested ? "h3" : "h2";
   return (
     <div className="library-results person-tables" aria-busy={busy}>
       {tables.map(({ section, fold }, index) => {
@@ -947,7 +970,7 @@ function PersonTables({
             </ul>
           );
         const name = section.owner.name ?? SOMEONE;
-        const count = section.rows.length;
+        const count = personCount(section.rows.length, { matches, floor: !complete });
         const newest = relativeAge(section.newest, now);
         const labelId = `${prefix}-person-${index}`;
         return (
@@ -966,13 +989,13 @@ function PersonTables({
                   </span>
                 }
               />
-              <h2 className="person-name" id={labelId}>
+              <Name className="person-name" id={labelId}>
                 {name}
-              </h2>
+              </Name>
               <p className="person-count">
-                <span className="person-count-words">shared {complete ? "" : "at least "}</span>
-                {count} {count === 1 ? "Page" : "Pages"}
-                <span className="person-count-words"> with you</span>
+                <span className="person-count-words">{count.lead}</span>
+                {count.count}
+                <span className="person-count-words">{count.tail}</span>
               </p>
               {newest && <p className="person-newest">Newest change {newest}</p>}
             </div>
@@ -987,7 +1010,7 @@ function PersonTables({
                   onClick={() => {
                     const next = section.rows[fold.shown];
                     revealed.current = next ? `${prefix}-${next.id}` : null;
-                    setOpen((keys) => [...keys, section.key]);
+                    onOpenTable?.(section.key);
                   }}
                 >
                   {fold.more}

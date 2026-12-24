@@ -286,6 +286,27 @@ export const peopleCount = (sections: readonly { owner?: unknown }[]): number =>
 export const sharedNote = (pages: number, people: number): string =>
   `${pages} ${pages === 1 ? "Page" : "Pages"} · ${people} ${people === 1 ? "person" : "people"}`;
 
+/**
+ * What a person's table or list group says of its `count` loaded Pages.
+ * `matches` is a search: the rows are the matches the list shows, not all
+ * the person shared, so it claims nothing about sharing. `floor` is a list
+ * with more rows to load: the count is "at least". `lead` and `tail` are the
+ * words a phone's table leaves out; the floor is in neither.
+ */
+export function personCount(
+  count: number,
+  { matches = false, floor = false }: { matches?: boolean; floor?: boolean } = {},
+): { lead: string; count: string; tail: string } {
+  const least = floor ? "at least " : "";
+  if (matches)
+    return { lead: "", count: `${least}${count} ${count === 1 ? "match" : "matches"}`, tail: "" };
+  return {
+    lead: "shared ",
+    count: `${least}${count} ${count === 1 ? "Page" : "Pages"}`,
+    tail: " with you",
+  };
+}
+
 /** What a person's table calls them in its controls: their first name. */
 export const firstName = (name: string | null | undefined): string =>
   name?.trim().split(/\s+/u)[0] || SOMEONE;
@@ -305,21 +326,29 @@ export const PERSON_FOLD: Readonly<Record<PersonLayout, number>> = Object.freeze
 });
 
 /**
- * A person's table over `total` Pages: how many show, and what the control
- * that shows the rest says, or null when every Page shows. A phone counts
- * what is hidden ("Show 2 more from Dana"); cards count the whole table
- * ("Show all 17 from Dana").
+ * A person's table over `total` loaded Pages: how many show, and what the
+ * control that shows the rest says, or null when every Page shows. A phone
+ * counts what is hidden ("Show 2 more from Dana"); cards count the whole
+ * table ("Show all 17 from Dana"). Until the list is `complete`, `total` is
+ * a floor, so every layout counts what is hidden and none says "all".
  */
 export function personFold(
   total: number,
   layout: PersonLayout,
-  { expanded = false, name = null }: { expanded?: boolean; name?: string | null } = {},
+  {
+    expanded = false,
+    name = null,
+    complete = true,
+  }: { expanded?: boolean; name?: string | null; complete?: boolean } = {},
 ): { shown: number; more: string | null } {
   const limit = PERSON_FOLD[layout];
   if (expanded || total <= limit) return { shown: total, more: null };
   const from = `from ${firstName(name)}`;
   return {
     shown: limit,
-    more: layout === "phone" ? `Show ${total - limit} more ${from}` : `Show all ${total} ${from}`,
+    more:
+      layout === "phone" || !complete
+        ? `Show ${total - limit} more ${from}`
+        : `Show all ${total} ${from}`,
   };
 }

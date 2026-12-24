@@ -730,7 +730,8 @@ a.person-card-link:hover {
   }
 }
 /* A phone: no table border, the person's row over a rule, and each Page a
-   row with a small cover. The count is the number alone. */
+   row with a small cover. The count drops "shared" and "with you" and keeps
+   its number, with "at least" while more rows are to load. */
 @media (max-width: 640px) {
   .library-options-shared {
     flex: 1 1 100%;
