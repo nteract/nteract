@@ -94,6 +94,16 @@ async function memoKey(
 }
 
 /**
+ * The ids this request's cookie may have in the session store, one per session
+ * key. Empty without a well-formed cookie or a keyring. They aren't known to
+ * name a live session.
+ */
+export const cookieSessionIds = async (
+  env: PagesEnv,
+  request: Request,
+): Promise<readonly string[]> => (await memoKey(env, request).catch(() => null))?.ids ?? [];
+
+/**
  * `readServerAppSession` for this request's cookie, answered from this
  * isolate's memo when a read of the same session settled less than
  * `SESSION_MEMO_MS` ago and the session hasn't expired. `nowMs` is the
