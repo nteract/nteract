@@ -69,6 +69,16 @@ const appEntry = (page) =>
         .find((entry) => /\/app-[A-Z2-7]{8}\.js$/.test(entry.name))
         ?.toJSON() ?? null,
   );
+/** Where the waiting screen draws its brand, mark and words. */
+const waitingAt = (page) =>
+  page.evaluate(() =>
+    ["header .brand", ".session-gate-emblem", ".session-gate-status", ".session-gate-fallback"].map(
+      (selector) => {
+        const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
+        return [selector, x, y, width, height].join(" ");
+      },
+    ),
+  );
 const round = (value) => Math.round(value * 10) / 10;
 const preloadPriority = (page) =>
   page.evaluate(
@@ -267,8 +277,14 @@ try {
     // requested Page. No account or editor is needed for this recovery.
     await page.route(/\/app-[A-Z2-7]{8}\.js$/, (route) => route.abort());
     await page.goto(address, { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("status")).toHaveText("Loading Pages…");
-    await expect(page.getByRole("link", { name: "Reload this page" })).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText("Opening…");
+    await expect(page.getByRole("link", { name: "Reload this page" })).toHaveCount(0);
+    const before = await waitingAt(page);
+    // The way out shows once the wait is a long one, and moves nothing.
+    await expect(page.getByRole("link", { name: "Reload this page" })).toBeVisible({
+      timeout: 10_000,
+    });
+    assert.deepEqual(await waitingAt(page), before);
     await page.screenshot({ path: path.join(output, `startup-bundle-failed-${name}.png`) });
     await page.unroute(/\/app-[A-Z2-7]{8}\.js$/);
 
@@ -286,7 +302,11 @@ try {
       }
     });
     await page.getByRole("link", { name: "Reload this page" }).click();
-    await expect(page.getByRole("status")).toHaveText("Checking your session…");
+    await expect(page.locator(".session-gate-fallback a:not([data-startup-reload])")).toHaveCount(
+      1,
+    );
+    await expect(page.getByRole("status")).toHaveText("Opening…");
+    assert.deepEqual(await waitingAt(page), before, "the app draws the wait in the same place");
     await expect(page).toHaveURL(address);
     await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
     const emblem = page.locator(".session-gate-emblem");
@@ -317,6 +337,12 @@ try {
     await page.getByRole("button", { name: "Reload this page" }).click();
     await expect(page.getByRole("heading", { name: "Sign in to open this Page." })).toBeVisible();
     await expect(page).toHaveURL(address);
+    // "No content" leaves the browser on this page, as it is until sign-in answers.
+    await page.route("**/api/auth/login*", (route) => route.fulfill({ status: 204 }));
+    await page.getByRole("link", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("status")).toHaveText("Opening…");
+    assert.deepEqual(await waitingAt(page), before, "and so does a click on Sign in");
+    await page.screenshot({ path: path.join(output, `signing-in-${name}.png`) });
     await page.context().close();
   }
   for (const [name, viewport] of [

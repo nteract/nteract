@@ -863,6 +863,13 @@ details.document-actions > div button {
 .session-gate p.session-gate-fallback {
   margin: 0;
   font-size: 0.9375rem;
+  /* A quick wait never shows it. Its room is kept, so nothing moves. */
+  animation: session-gate-late 0s 4s backwards;
+}
+@keyframes session-gate-late {
+  from {
+    visibility: hidden;
+  }
 }
 .library-heading {
   display: flex;

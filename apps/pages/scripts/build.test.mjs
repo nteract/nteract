@@ -40,10 +40,12 @@ import {
   withInlineFavicon,
   withModulePreloads,
   withProductName,
+  withWaitingMark,
 } from "./viewer-chunks.mjs";
 import {
   BRAND_MARK_DARK_SVG,
   BRAND_MARK_HTML,
+  WAITING_MARK_HTML,
   BRAND_MARK_SVG,
   FAVICON_HREF,
   FAVICON_LINK,
@@ -1059,6 +1061,12 @@ test("index.html names the product in its tab title and header brand", () => {
   assert.ok(built.includes("<title>Pages</title>"));
   assert.ok(built.includes(`class="brand">${BRAND_MARK_HTML}Pages</a>`));
   assert.throws(() => withProductName("<p>no shell</p>"), /one <title> and one brand link/);
+});
+
+test("index.html shows the waiting mark", () => {
+  const html = withWaitingMark(readFileSync(path.join(app, "viewer/index.html"), "utf8"));
+  assert.equal(html.split(WAITING_MARK_HTML).length, 2);
+  assert.throws(() => withWaitingMark(html), /one empty session-gate-emblem/);
 });
 
 test("_headers caches exactly the hashed files as immutable", () => {

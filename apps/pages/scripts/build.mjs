@@ -34,6 +34,7 @@ import {
   executableViewPreloads,
   withModulePreloads,
   withProductName,
+  withWaitingMark,
 } from "./viewer-chunks.mjs";
 import { build } from "esbuild";
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -250,14 +251,16 @@ await build({
 await writeFile(
   path.join(dist, "public/index.html"),
   withProductName(
-    withInlineFavicon(
-      withHashedAssets(
-        withModulePreloads(
-          await readFile(path.join(app, "viewer/index.html"), "utf8"),
-          preloads,
-          executableViewPreloads(viewer.metafile),
+    withWaitingMark(
+      withInlineFavicon(
+        withHashedAssets(
+          withModulePreloads(
+            await readFile(path.join(app, "viewer/index.html"), "utf8"),
+            preloads,
+            executableViewPreloads(viewer.metafile),
+          ),
+          assets,
         ),
-        assets,
       ),
     ),
   ),

@@ -16,7 +16,7 @@ import { browserMermaidPlugin } from "./browser-mermaid.mjs";
 import { SIFT_CSV_WASM_URL, SIFT_WASM_URL, browserSiftPlugin } from "./browser-sift.mjs";
 import { browserTailwindPlugin } from "./browser-tailwind.mjs";
 import { BROWSER_WASM_URLS, browserWasmPlugin, wasmUrlDefine } from "./browser-wasm.mjs";
-import { BRAND_MARK_HTML, FAVICON_LINK } from "../shared/brand-mark.ts";
+import { BRAND_MARK_HTML, FAVICON_LINK, WAITING_MARK_HTML } from "../shared/brand-mark.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 
 export const VIEWER_ENTRY = "public/app.js";
@@ -415,6 +415,17 @@ export function withProductName(html, name = PRODUCT_NAME) {
   if (!named.includes(`<title>${name}</title>`) || !named.includes(brand))
     throw new Error("index.html must have one <title> and one brand link");
   return named;
+}
+
+/** index.html with the mark its waiting screen shows, as SessionGate.tsx draws
+ * it (shared/brand-mark.ts). The source must hold the empty emblem exactly once.
+ * @param {string} html
+ */
+export function withWaitingMark(html) {
+  const emblem = '<div class="session-gate-emblem" aria-hidden="true">';
+  const parts = html.split(`${emblem}</div>`);
+  if (parts.length !== 2) throw new Error("index.html must have one empty session-gate-emblem");
+  return parts.join(`${emblem}${WAITING_MARK_HTML}</div>`);
 }
 
 /** Rules a _headers file may hold. Cloudflare static assets and celld both

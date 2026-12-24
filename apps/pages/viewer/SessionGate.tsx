@@ -1,4 +1,4 @@
-import React from "react";
+import { useLayoutEffect, useRef } from "react";
 import { ChevronDown, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,20 +34,67 @@ function WaitingMark({ still = false }: { still?: boolean }) {
   );
 }
 
-/** A Page or Project on its way with nothing of it to draw yet, laid out like
- * the session check so the two waits read as one. */
-export function OpeningScreen() {
+/** When the waiting screen in index.html began to move, read before React
+ * replaces it. Null once the app started without one on screen. */
+const shellStart =
+  globalThis.document
+    ?.querySelector?.("main.session-gate")
+    ?.getAnimations?.({ subtree: true })
+    .find((animation) => animation.startTime !== null)?.startTime ?? null;
+
+/**
+ * One wait, from a click on Sign in until there is something to draw. The page
+ * served before the app starts (index.html) holds the same markup, and Kilo's
+ * hand-off page copies it, so each replaces the last without a change on
+ * screen. Change them together.
+ *
+ * `onReload` adds the way out that a long wait shows. `continues` keeps
+ * index.html's motion, and the time that way out has left, from restarting.
+ */
+export function WaitingScreen({
+  href,
+  onReload,
+  continues = false,
+}: {
+  href?: string;
+  onReload?: () => void;
+  continues?: boolean;
+}) {
+  const screen = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!continues || shellStart === null) return;
+    for (const animation of screen.current?.getAnimations?.({ subtree: true }) ?? [])
+      animation.startTime = shellStart;
+  }, [continues]);
   return (
-    <main className="welcome session-gate" data-state="pending">
+    <main ref={screen} className="welcome session-gate" data-state="pending">
       <div className="session-gate-emblem" aria-hidden="true">
         <WaitingMark />
       </div>
       <p className="session-gate-status" role="status">
         Opening…
       </p>
+      {onReload && (
+        <p className="session-gate-fallback">
+          Taking a while?{" "}
+          <a
+            href={href}
+            onClick={(event) => {
+              event.preventDefault();
+              onReload();
+            }}
+          >
+            Reload this page
+          </a>
+          .
+        </p>
+      )}
     </main>
   );
 }
+
+/** A Page or Project on its way with nothing of it to draw yet. */
+export const OpeningScreen = () => <WaitingScreen continues />;
 
 export type SessionGateProps = {
   errorMessage: string | null;
@@ -62,59 +109,34 @@ export type SessionGateProps = {
  * error detail tucked into a native disclosure.
  */
 export function SessionGate({ errorMessage, href, onReload }: SessionGateProps) {
-  const failed = errorMessage !== null;
-  const detail = errorMessage?.trim() ?? "";
+  if (errorMessage === null) return <WaitingScreen continues href={href} onReload={onReload} />;
+  const detail = errorMessage.trim();
 
   return (
-    <main className="welcome session-gate" data-state={failed ? "failed" : "pending"}>
+    <main className="welcome session-gate" data-state="failed">
       <div className="session-gate-emblem" aria-hidden="true">
-        <WaitingMark still={failed} />
-        {failed && (
-          <span className="session-gate-badge">
-            <Unplug size={14} aria-hidden="true" />
-          </span>
-        )}
+        <WaitingMark still />
+        <span className="session-gate-badge">
+          <Unplug size={14} aria-hidden="true" />
+        </span>
       </div>
-      {failed ? (
-        <>
-          <div className="session-gate-copy" role="alert">
-            <h1>Couldn't check your session</h1>
-            <p>We haven’t confirmed who’s signed in yet. Give it another go.</p>
-          </div>
-          <div className="welcome-actions session-gate-actions">
-            <Button type="button" onClick={onReload}>
-              Reload this page
-            </Button>
-          </div>
-          {detail && (
-            <details className="session-gate-details">
-              <summary>
-                <ChevronDown size={14} aria-hidden="true" />
-                What happened?
-              </summary>
-              <p>{detail}</p>
-            </details>
-          )}
-        </>
-      ) : (
-        <>
-          <p className="session-gate-status" role="status">
-            Checking your session…
-          </p>
-          <p className="session-gate-fallback">
-            Taking a while?{" "}
-            <a
-              href={href}
-              onClick={(event) => {
-                event.preventDefault();
-                onReload();
-              }}
-            >
-              Reload this page
-            </a>
-            .
-          </p>
-        </>
+      <div className="session-gate-copy" role="alert">
+        <h1>Couldn't check your session</h1>
+        <p>We haven’t confirmed who’s signed in yet. Give it another go.</p>
+      </div>
+      <div className="welcome-actions session-gate-actions">
+        <Button type="button" onClick={onReload}>
+          Reload this page
+        </Button>
+      </div>
+      {detail && (
+        <details className="session-gate-details">
+          <summary>
+            <ChevronDown size={14} aria-hidden="true" />
+            What happened?
+          </summary>
+          <p>{detail}</p>
+        </details>
       )}
     </main>
   );

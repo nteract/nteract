@@ -22,9 +22,14 @@
         <header class="app-header">
           <div class="header-navigation"><a href="/" class="brand">nteract Pages</a></div>
         </header>
-        <main class="welcome">
-          <p role="status">Loading Pages…</p>
-          <p>Taking a while? <a href="" data-startup-reload>Reload this page</a>.</p>
+        <!-- The same screen as SessionGate.tsx draws while the session check runs,
+             so the app starting changes nothing. scripts/build.mjs fills the mark. -->
+        <main class="welcome session-gate" data-state="pending">
+          <div class="session-gate-emblem" aria-hidden="true"></div>
+          <p class="session-gate-status" role="status">Opening…</p>
+          <p class="session-gate-fallback">
+            Taking a while? <a href="" data-startup-reload>Reload this page</a>.
+          </p>
           <noscript>
             <p>Realtime documents for people and agents. Enable JavaScript to use the editor.</p>
             <!-- One build serves every deployment, and deployments differ in how

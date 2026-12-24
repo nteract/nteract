@@ -10,6 +10,7 @@ import {
   BRAND_MARK_HTML,
   BRAND_MARK_SVG,
   FAVICON_LINK,
+  WAITING_MARK_HTML,
 } from "../shared/brand-mark.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
 import { escapeHtml } from "./site-tags.ts";
@@ -255,6 +256,16 @@ export async function injectDeploymentBrand(
       () => `<a class="brand" href="/">${escapedName}</a>`,
     );
   }
+  // The waiting screen shows an operator's mark as the viewer does
+  // (viewer/SessionGate.tsx): an image, which doesn't move.
+  if (markHref && markDarkHref)
+    body = body.replace(
+      WAITING_MARK_HTML,
+      () =>
+        `<img class="brand-mark session-gate-mark" src="${escapeHtml(markHref)}" alt="" width="56" height="56">` +
+        `<img class="brand-mark brand-mark-dark session-gate-mark" src="${escapeHtml(markDarkHref)}" alt="" width="56" height="56">`,
+    );
+  else if (markBlocked) body = body.replace(WAITING_MARK_HTML, "");
   if (hasPayload && body.includes("</head>")) {
     const meta = `<meta name="pages-brand" content="${escapeHtml(JSON.stringify(payload))}">`;
     body = body.replace("</head>", () => `${meta}</head>`);
