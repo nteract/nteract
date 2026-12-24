@@ -101,7 +101,7 @@ import { SessionGate } from "./SessionGate.tsx";
 import { NO_ACCESS_INITIAL, noAccessRefusal, noAccessStep } from "./no-access.ts";
 import { reloadGate } from "./build-freshness.ts";
 import { EditorLoader } from "./editor-loader.ts";
-import { editorBoot, preloadWasm } from "./wasm-preload.ts";
+import { editorStart, preloadWasm } from "./wasm-preload.ts";
 import { SessionHost } from "./session-host.ts";
 import { Store, useStore } from "./store.ts";
 import { MOBILE_EDITOR_QUERY } from "./mobile-query.ts";
@@ -224,9 +224,10 @@ if (!render) {
 }
 
 // The editor, and the WASM runtime it waits for, load beside the shell from
-// boot on a Page, Project content and Home (/), Home at low priority; on the
-// index routes (/pages, /projects) the first Page open or creation starts it
-// (wasm-preload.ts editorBoot, which theme.js reads too). A Page session
+// boot on a Page and Project content. Home (/) warms them once the session
+// names an account; on the index routes (/pages, /projects) the first Page
+// open or creation starts them (wasm-preload.ts editorStart, which theme.js
+// reads too). A Page session
 // exists only once it has loaded, so code that holds a session reads
 // `editor.module` directly. A failed module or style import, or a Mermaid renderer that fails
 // to load later, asks the server for its build, except on a render page,
@@ -244,7 +245,14 @@ const editor = new EditorLoader({
   loadStyles: () => import("./wordgard.css"),
   checkBuild: () => render || buildMonitor.check(),
 });
-if (editorBoot(readPageRoute(location.href)).start) editor.start();
+const editorStarts = editorStart(readPageRoute(location.href));
+if (editorStarts === "boot") editor.start();
+/** Home's warm-up, on each session answer that names an account. */
+const warmForAccount = () => {
+  if (editorStarts !== "account" || editor.store.snapshot().name !== "idle") return;
+  preloadWasm(document, { priority: "low" });
+  editor.start();
+};
 // The routed Page's read-only preview from the head script's discovery
 // (boot-preview.ts). Read at boot, before a session can take that request.
 // The shell reports the session, navigation, failed opens and the live Page
@@ -1275,6 +1283,7 @@ function App() {
         // screen shows, so the inbox screen and the mark sender can report
         // to it before the library ever mounts.
         inboxCount.bind(result.identity?.principal ?? null);
+        if (result.identity) warmForAccount();
         setMenuAccount(result.identity && { ...result.identity, ...accountMenu });
         const live = host.current;
         if (!live) {

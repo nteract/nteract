@@ -1,6 +1,6 @@
-// When the editor starts at boot and at what priority (editorBoot), and where
-// the Automerge WASM preload goes: theme.js adds it where the editor starts at
-// boot; the editor loader adds it when it starts anywhere else.
+// When the editor starts (editorStart), and where the Automerge WASM preload
+// goes: theme.js adds it where the editor starts at boot; app.js adds it when
+// the editor starts anywhere else.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { BROWSER_WASM_URLS, wasmUrlDefine } from "../scripts/browser-wasm.mjs";
 import { readPageRoute } from "../shared/routes.ts";
-import { AUTOMERGE_WASM_URL, editorBoot, preloadWasm } from "./wasm-preload.ts";
+import { AUTOMERGE_WASM_URL, editorStart, preloadWasm } from "./wasm-preload.ts";
 
 const pageId = "1a160b47-6df1-4983-81eb-489ca5a26812";
 const projectId = "prj_2b160b47-6df1-4983-81eb-489ca5a26812";
@@ -38,14 +38,11 @@ const DOCUMENTS = [
 const HOMES = ["/", "/?show=shared&group=project"];
 const WAITING = ["/pages", "/projects", "/connect", "/oauth/authorize"];
 
-test("a document starts the editor at boot, Home at low priority, and nothing else", () => {
-  for (const path of DOCUMENTS)
-    assert.deepEqual(editorBoot(readPageRoute(path)), { start: true, priority: null }, path);
-  for (const path of HOMES)
-    assert.deepEqual(editorBoot(readPageRoute(path)), { start: true, priority: "low" }, path);
-  for (const path of WAITING)
-    assert.deepEqual(editorBoot(readPageRoute(path)), { start: false, priority: null }, path);
-  assert.deepEqual(editorBoot(null), { start: false, priority: null });
+test("a document starts the editor at boot, Home for an account, and nothing else", () => {
+  for (const path of DOCUMENTS) assert.equal(editorStart(readPageRoute(path)), "boot", path);
+  for (const path of HOMES) assert.equal(editorStart(readPageRoute(path)), "account", path);
+  for (const path of WAITING) assert.equal(editorStart(readPageRoute(path)), "open", path);
+  assert.equal(editorStart(null), "open");
 });
 
 test("the preload is the CORS fetch the editor chunk reuses, added once", () => {
@@ -102,18 +99,14 @@ function headAfterTheme(path) {
 }
 
 test("theme.js preloads the WASM in <head> where the editor starts at boot", () => {
-  for (const [paths, priority] of [
-    [DOCUMENTS, null],
-    [HOMES, "low"],
-  ])
-    for (const path of paths)
-      assert.deepEqual(
-        headAfterTheme(path),
-        [{ href: HASHED, as: "fetch", crossorigin: "anonymous", priority }],
-        path,
-      );
+  for (const path of DOCUMENTS)
+    assert.deepEqual(
+      headAfterTheme(path),
+      [{ href: HASHED, as: "fetch", crossorigin: "anonymous", priority: null }],
+      path,
+    );
 });
 
-test("theme.js leaves the WASM to the first open on the index routes and the Worker's pages", () => {
-  for (const path of WAITING) assert.deepEqual(headAfterTheme(path), [], path);
+test("theme.js leaves the WASM to app.js on Home, the index routes and the Worker's pages", () => {
+  for (const path of [...HOMES, ...WAITING]) assert.deepEqual(headAfterTheme(path), [], path);
 });
