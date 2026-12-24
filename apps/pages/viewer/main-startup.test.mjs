@@ -3084,6 +3084,7 @@ test("the header's Go to field names the Project and the Page, apart, and a Proj
   // The Project and the Page are separate parts, so a long Project name is
   // cut before the Page's title.
   assert.equal(field().querySelector(".go-to-field-project").textContent, "Search beta");
+  assert.match(field().querySelector(".go-to-field-dot")?.dataset.accent ?? "", /^[1-6]$/);
   assert.equal(field().querySelector(".go-to-field-label b").textContent, "Design Doc");
   assert.equal(field().getAttribute("aria-label"), "Go to, Search beta, Design Doc");
   assert.equal(field().querySelector(".go-to-field-label").getAttribute("aria-hidden"), "true");

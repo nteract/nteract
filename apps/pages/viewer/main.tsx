@@ -80,6 +80,7 @@ import "./wordgard-prose.css";
 import { moveOrigin } from "./container-dialog-machine.ts";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
 import { HomeListNav, InboxLink, Library } from "./Library.tsx";
+import { groupAccent } from "./library-groups.ts";
 import { InboxCount } from "./comment-inbox-count.ts";
 import { InboxMarks } from "./comment-inbox-marks.ts";
 import { listProjectPages, pageLocation, watchPageLocation } from "./projects.ts";
@@ -2332,6 +2333,10 @@ function App() {
   // The header's Go to field names the Project a Page is in. A Project's own
   // content is titled with the Project's name already.
   const fieldProject = (placement?.kind !== "project" && placementProject?.title) || "";
+  const fieldProjectAccent =
+    fieldProject && placement?.project_id
+      ? groupAccent({ key: `project:${placement.project_id}` }).accent
+      : null;
   const brand = readDeploymentBrand();
   const recoveryState = session?.recoveryCapture?.state;
   const openPicker = () => {
@@ -2407,6 +2412,13 @@ function App() {
                   <span className="go-to-field-label" aria-hidden="true">
                     {fieldProject && (
                       <>
+                        {fieldProjectAccent && (
+                          <span
+                            className="go-to-field-dot"
+                            data-accent={fieldProjectAccent}
+                            aria-hidden="true"
+                          />
+                        )}
                         <span className="go-to-field-project">{fieldProject}</span>
                         <span className="go-to-field-separator"> / </span>
                       </>

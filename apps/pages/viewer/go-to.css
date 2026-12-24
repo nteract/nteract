@@ -238,7 +238,7 @@
 @media (min-width: 600.01px) {
   .has-document .app-header:has(.document-switcher) {
     display: grid;
-    grid-template-columns: minmax(max-content, 1fr) minmax(0, 400px) minmax(max-content, 1fr);
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, 480px) minmax(max-content, 1fr);
   }
   /* The brand and the field are the header's own columns. */
   .has-document .app-header:has(.document-switcher) .header-navigation {
@@ -268,14 +268,41 @@
     display: block;
     flex-shrink: 0;
   }
-  /* Where you are: the Project, then the Page. */
+  /* Where you are: the Project (with its semantic accent dot), then the Page. */
   .has-document .document-switcher > .go-to-field-label {
     display: flex;
+    align-items: center;
     min-width: 0;
     white-space: nowrap;
   }
-  /* A long Project name gives way first, down to a few letters. The Page's
-     title is cut only when it does not fit on its own. */
+  .go-to-field-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    margin-inline-end: 0.4rem;
+    border-radius: 999px;
+    background: var(--project-accent, var(--muted-foreground));
+  }
+  .go-to-field-dot[data-accent="1"] {
+    --project-accent: var(--chart-1);
+  }
+  .go-to-field-dot[data-accent="2"] {
+    --project-accent: var(--chart-2);
+  }
+  .go-to-field-dot[data-accent="3"] {
+    --project-accent: var(--chart-3);
+  }
+  .go-to-field-dot[data-accent="4"] {
+    --project-accent: var(--chart-4);
+  }
+  .go-to-field-dot[data-accent="5"] {
+    --project-accent: var(--chart-5);
+  }
+  .go-to-field-dot[data-accent="6"] {
+    --project-accent: var(--chart-6);
+  }
+  /* A long Project name shrinks smoothly while keeping a readable floor so it
+     never collapses to two letters beside a long Page title. */
   .go-to-field-project,
   .go-to-field-label b {
     min-width: 0;
@@ -283,13 +310,14 @@
     text-overflow: ellipsis;
   }
   .go-to-field-project {
-    flex: 0 1000 auto;
-    min-width: 4ch;
-    max-width: 50%;
+    flex: 0 2 auto;
+    min-width: 0;
+    max-width: 55%;
   }
   .go-to-field-separator {
     flex: none;
     white-space: pre;
+    opacity: 0.55;
   }
   .go-to-field-label b {
     flex: 0 1 auto;

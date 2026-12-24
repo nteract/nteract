@@ -1808,11 +1808,15 @@ test("the grid needs no flag, remembers either display mode, and never nests lin
     const results = app.host.querySelector(".library-results");
     const cards = [...results.querySelectorAll(".index-card-link")];
     assert.deepEqual(
-      cards.map((card) => [card.textContent, card.getAttribute("href")]),
+      cards.map((card) => [
+        card.querySelector(".index-card-title")?.textContent,
+        card.querySelector(".index-card-place-name")?.textContent,
+        card.getAttribute("href"),
+      ]),
       [
-        ["Roadmap", `/p/${id(1)}/Roadmap`],
-        ["Launch", `/p/${id(2)}/Launch`],
-        ["Loose notes", `/p/${id(3)}/Loose-notes`],
+        ["Roadmap", "Launch", `/p/${id(1)}/Roadmap`],
+        ["Launch", "Launch", `/p/${id(2)}/Launch`],
+        ["Loose notes", "Loose Pages", `/p/${id(3)}/Loose-notes`],
       ],
     );
     assert.equal(results.querySelectorAll("a a").length, 0, "a card holds no link inside its link");
@@ -1925,7 +1929,11 @@ test("grid cards show each Page's card preview, inert, and keep the icon without
     assert.equal(preview.querySelector("pre").dataset.language, "mermaid");
     assert.equal(preview.querySelector("[data-card-placeholder=image]").textContent, "A chart");
     assert.equal(first.querySelectorAll("a, input, button, img").length, 0, "nothing interactive");
-    assert.equal(first.textContent.startsWith("Roadmap"), true);
+    assert.equal(first.querySelector(".index-card-title")?.textContent, "Roadmap");
+    assert.ok(
+      preview.compareDocumentPosition(first.querySelector(".index-card-body")) & 4,
+      "preview sits above the card footer, matching Home",
+    );
     assert.equal(second.querySelector(".page-card-preview"), null);
     assert.ok(second.querySelector(".index-card-placeholder"), "no card keeps the icon");
     await mounted.pop().unmount();
@@ -4605,7 +4613,7 @@ test("the Loose Pages view lists project_id none as a grid under its own head", 
     assert.equal(host.querySelector(gone), null, gone);
   assert.deepEqual(text(host, ".library-options button"), ["Last activity", "Title"], "Sort alone");
   await click(host.querySelector(".index-back-link"));
-  await click(host.querySelector(".library-list-heading button"));
+  await click(host.querySelector(".library-list-heading .library-list-create"));
   assert.deepEqual(went, ["home", "create"]);
   assert.deepEqual(views, [], "nothing here changes the view");
   await app.unmount();

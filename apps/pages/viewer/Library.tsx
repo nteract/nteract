@@ -226,8 +226,6 @@ export type LibraryRowsProps = {
   backfill: CardBackfillOffers;
   /** How many of the grid's first cards load their images eagerly. */
   eager: number;
-  /** Grid cards show each Page's age (the Loose Pages view). */
-  aged?: boolean;
   /** Shared rows say what the account may do with them (Shared with you). */
   access?: boolean;
   /** The sections are people (ownerSections): the grid is a table for each. */
@@ -965,21 +963,30 @@ export function Library({
           onHome={onHome}
           headingRef={headingRef}
         >
-          {heading.create && (
-            <Button type="button" onClick={() => onCreate?.()} disabled={creating}>
-              <Plus size={18} aria-hidden="true" /> New Page
-            </Button>
-          )}
-          {/* Shared with you makes no Page: its options take the button's place. */}
-          {shared && !getStarted && (
-            <list.LibraryOptions
-              chosen={chosen}
-              dateGroupAvailable={dateGroupAvailable}
-              onChoose={choose}
-              display={display}
-              onDisplay={chooseDisplay}
-              byPerson={personView(chosen.group, chosen.sort)}
-            />
+          {(!getStarted || heading.create) && (
+            <div className="library-list-actions">
+              {!getStarted && (
+                <list.LibraryOptions
+                  chosen={chosen}
+                  dateGroupAvailable={dateGroupAvailable}
+                  onChoose={choose}
+                  display={display}
+                  onDisplay={chooseDisplay}
+                  sortOnly={loose}
+                  byPerson={shared ? personView(chosen.group, chosen.sort) : null}
+                />
+              )}
+              {heading.create && (
+                <Button
+                  type="button"
+                  className="library-list-create"
+                  onClick={() => onCreate?.()}
+                  disabled={creating}
+                >
+                  <Plus size={18} aria-hidden="true" /> New Page
+                </Button>
+              )}
+            </div>
           )}
         </list.ListHeader>
       ) : (
@@ -1066,20 +1073,7 @@ export function Library({
               </div>
             )}
           </>
-        ) : (
-          list &&
-          !shared &&
-          !getStarted && (
-            <list.LibraryOptions
-              chosen={chosen}
-              dateGroupAvailable={dateGroupAvailable}
-              onChoose={choose}
-              display={display}
-              onDisplay={chooseDisplay}
-              sortOnly={loose}
-            />
-          )
-        )}
+        ) : null}
         <span className="library-progress" data-active={pending} aria-hidden="true" />
       </div>
       <div className="library-body" data-stale={view.searching}>
@@ -1207,7 +1201,6 @@ export function Library({
             {list ? (
               <list.LibraryRows
                 display={shownDisplay}
-                aged={loose}
                 access={shared}
                 people={byPerson}
                 complete={complete}

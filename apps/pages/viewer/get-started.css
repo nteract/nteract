@@ -335,6 +335,7 @@
    the example shows before any scrolling. "Blank Page" does New Page's job
    here. */
 @media (max-width: 640px) {
+  body:has(.get-started) .library-list-heading .library-list-create,
   body:has(.get-started) .library-list-heading > button {
     display: none;
   }
