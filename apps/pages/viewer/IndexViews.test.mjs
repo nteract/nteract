@@ -4817,6 +4817,35 @@ for (const [screen, base] of [
         await app.unmount();
       });
 
+// React holds a Suspense boundary's content for 300 ms after its fallback, so
+// the screen's chunk loads during the wait for Projects, behind the skeleton.
+for (const [screen, base] of [
+  ["Home", homeProps],
+  ["All Pages", libraryProps],
+])
+  test(`${screen} shows Get started in the commit that confirms an empty account`, async (t) => {
+    const asked = [];
+    t.mock.method(globalThis, "fetch", async (url) => {
+      asked.push(String(url));
+      return Response.json([{ id: "weekly" }]);
+    });
+    const props = base({ tool: async () => NONE, onStarter: async () => {} });
+    const show = (more) => createElement(Library, { ...props, ...more });
+    const app = await mount(show({ projects: [], projectsStatus: "loading" }));
+    await settle();
+    assert.equal(app.host.querySelector(".get-started"), null);
+    assert.ok(app.host.querySelector(".library-state .nb-skeleton"), "the skeleton holds");
+    assert.deepEqual(asked, [], "the examples wait for the confirmed answer");
+    // Checked before awaiting: `act` has flushed one render, and no timer ran.
+    const rendered = app.rerender(show({ projects: [], projectsStatus: "ready" }));
+    assert.ok(app.host.querySelector(".get-started"), "no commit between the two");
+    assert.equal(app.host.querySelector(".library-state .nb-skeleton"), null);
+    assert.ok(asked.includes("/api/starters"));
+    await rendered;
+    await settle();
+    await app.unmount();
+  });
+
 // No browser sign-in lacks write; this keeps the text right for a credential
 // that does, if one reaches the library.
 test("a read-only account with nothing listed isn't asked to write", async () => {
