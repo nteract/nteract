@@ -1,3 +1,4 @@
+import { placeCatalog } from "./catalog-recipients.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
@@ -999,6 +1000,7 @@ test("a restarted Page host with an unchanged title moves no updated_at and reor
     await t.test(index ? "index" : "catalog", async (t) => {
       const mode = index ? "index" : "catalog";
       const f = await catalogFixture(t, { index });
+      await placeCatalog(f.env, f.catalog(member).ctx.storage, member);
       const later = () => new Promise((resolve) => setTimeout(resolve, 5));
       const acl = { revision: 1, members: { [member]: { role: "viewer", generation: 1 } } };
       // Neither Page has a content time, so activity sorts by updated_at.
@@ -1142,6 +1144,7 @@ test("an ACL commit and a restore move updated_at, including through a retried p
     for (const failing of ["catalog", "d1"])
       await t.test(`${operation}, ${failing} write fails first`, async (t) => {
         const f = await catalogFixture(t);
+        await placeCatalog(f.env, f.catalog(member).ctx.storage, member);
         const acl = { revision: 1, members: { [member]: { role: "viewer", generation: 1 } } };
         const page = f.addPage(id(83), "Plan", acl);
         const ownerStorage = f.catalog(owner).ctx.storage;

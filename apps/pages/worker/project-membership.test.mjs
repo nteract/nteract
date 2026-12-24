@@ -232,6 +232,7 @@ test("failed membership durability is rechecked before policy reads and exact re
 
 test("stale discovery capacity is reclaimed before a new legitimate grant", async (t) => {
   const w = await world(t);
+  await w.arrive("member");
   const project = await w.createProject("Discoverable");
   const storage = w.catalogStorage(w.member);
   for (let i = 0; i < 500; i++) {
@@ -839,6 +840,7 @@ test("Space sharing mutations keep host/receipt/ keys bounded to 64 entries in b
 test("a failing Catalog discovery removal does not turn a committed member removal into a 500", async (t) => {
   for (const mode of ["throw", "status-500"]) {
     const w = await world(t);
+    await w.arrive("member");
     const project = await w.createProject(`Resilient ${mode}`);
     const granted = await w.call("owner", "manage_project_access", {
       project_id: project.project_id,

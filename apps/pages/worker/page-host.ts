@@ -134,6 +134,7 @@ import {
   retirePageIndex,
   withTimeout,
 } from "./catalog-index.ts";
+import { isPlaced, placedAccounts } from "./catalog-recipients.ts";
 import { validPageId } from "./registration.ts";
 import { deleteUploadedAssets } from "./image-assets.ts";
 import {
@@ -1236,11 +1237,7 @@ export class Page {
       },
       metadata: () => this.metadata ?? null,
       heads: () => (this.commentsHandle ? A.getHeads(this.commentsHandle.doc()) : null),
-      send: (principal, path, body) =>
-        this.catalogSend(principal, path, body, {
-          timeoutMs: commentInboxBounds.timeoutMs,
-          label: "Comment inbox push",
-        }),
+      send: (principal, path, body) => this.inboxSend(principal, path, body),
       hold: (work) => holdUntilSettled(this.ctx, work),
       onError: (error) => logFailure(error, "comment-inbox-push"),
     });
@@ -1253,11 +1250,32 @@ export class Page {
   }
 
   /** The search push writer's `send` (search-push-writer.ts): catalogSend
-   * under searchPushBounds.timeoutMs. */
-  searchSend(principal: string, path: string, body: unknown) {
+   * under searchPushBounds.timeoutMs. An account with no Catalog yet has no
+   * index to bring up to date. Once it has one, its search backfill asks this
+   * host for the Page (search-backfill.ts). */
+  async searchSend(principal: string, path: string, body: unknown) {
+    if (!(await this.reaches(principal))) return { applied: true };
     return this.catalogSend(principal, path, body, {
       timeoutMs: searchPushBounds.timeoutMs,
       label: "Search push",
+    });
+  }
+
+  /** Whether this host may call `principal`'s Catalog. The owner's exists:
+   * it made this Page. */
+  async reaches(principal: string) {
+    return principal === this.metadata?.owner || (await isPlaced(this.env, principal));
+  }
+
+  /** The comment inbox writer's `send`. An account with no Catalog yet holds
+   * no thread to remove. A push to it is not applied, so the writer keeps the
+   * threads and tries again on a later request. */
+  async inboxSend(principal: string, path: string, body: unknown) {
+    if (!(await this.reaches(principal)))
+      return { applied: path === "/internal/comment-inbox-remove" };
+    return this.catalogSend(principal, path, body, {
+      timeoutMs: commentInboxBounds.timeoutMs,
+      label: "Comment inbox push",
     });
   }
 
@@ -2297,24 +2315,42 @@ export class Page {
     // A failed delivery can resume from any caller, including a member's
     // Catalog check before this host can open the document format.
     const contentUpdatedAt = this.catalogContentTime();
-    const projections = recipients.map((principal) =>
-      withTimeout(
+    const { owner, pageId } = loadedPageValue(this.metadata, "metadata");
+    // An account with no Catalog yet finds this Page in D1 instead, from the
+    // report below (catalog-recipients.ts).
+    const others = recipients.filter((principal) => principal !== owner);
+    const placed = placedAccounts(this.env, others);
+    const deliver = (principal: string) => {
+      const body = JSON.stringify({
+        page_id: pageId,
+        title,
+        observed_at: observedAt,
+        ...(keepTime && { keep_time: true }),
+        ...(contentUpdatedAt && { content_updated_at: contentUpdatedAt }),
+        shared: principal !== owner,
+      });
+      return withTimeout(
         this.env.CATALOGS.getByName(principal).fetch(
-          new Request("https://pages.internal/internal/projection", {
-            method: "POST",
-            body: JSON.stringify({
-              page_id: loadedPageValue(this.metadata, "metadata").pageId,
-              title,
-              observed_at: observedAt,
-              ...(keepTime && { keep_time: true }),
-              ...(contentUpdatedAt && { content_updated_at: contentUpdatedAt }),
-              shared: principal !== loadedPageValue(this.metadata, "metadata").owner,
-            }),
-          }),
+          new Request("https://pages.internal/internal/projection", { method: "POST", body }),
         ),
         serialQueueBounds.projectionMs,
         "Catalog projection timed out",
-      ),
+      );
+    };
+    // `reported`: whether D1 took the row. If not, a Catalog far from its
+    // owner beats a share they never see. If so, an account placed meanwhile
+    // may have read D1 before the row landed, so it is told after all.
+    const deliverHeld = async (reported: boolean) => {
+      const known = await placed;
+      const held = others.filter((principal) => !known.has(principal));
+      if (!held.length) return;
+      const due = reported ? await placedAccounts(this.env, held) : new Set(held);
+      await Promise.allSettled([...due].map(deliver));
+    };
+    const projections = recipients.map((principal) =>
+      principal === owner
+        ? deliver(principal)
+        : placed.then((known) => (known.has(principal) ? deliver(principal) : { ok: true })),
     );
     this.ctx.waitUntil(
       Promise.allSettled(projections).then((results) => {
@@ -2355,11 +2391,15 @@ export class Page {
             readerOnly: !fanout,
             contentUpdatedAt,
             keepTime,
-          }).catch((error) => {
-            logFailure(error, "catalog-index-report");
-            if (reader && readers.get(reader.principal) === contentUpdatedAt)
-              readers.delete(reader.principal);
-          }),
+          }).then(
+            () => deliverHeld(true),
+            async (error) => {
+              logFailure(error, "catalog-index-report");
+              if (reader && readers.get(reader.principal) === contentUpdatedAt)
+                readers.delete(reader.principal);
+              await deliverHeld(false);
+            },
+          ),
         );
       }
     }
@@ -2494,11 +2534,7 @@ export class Page {
     return removeDeletedInboxPage({
       storage: this.ctx.storage,
       metadata: loadedPageValue(this.metadata, "metadata"),
-      send: (principal, path, body) =>
-        this.catalogSend(principal, path, body, {
-          timeoutMs: commentInboxBounds.timeoutMs,
-          label: "Comment inbox push",
-        }),
+      send: (principal, path, body) => this.inboxSend(principal, path, body),
       onError: (error) => logFailure(error, "comment-inbox-remove"),
     });
   }

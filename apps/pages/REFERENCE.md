@@ -863,6 +863,18 @@ holds normative tables too, such as `page_tags`, which are the only copy of thei
 data and are never rebuilt or cleared by the index
 ([Where state lives](DEPLOYMENT.md#where-state-lives)).
 
+A Catalog is created near its first caller and never moves, so an account's own
+request has to make it ([catalog-recipients.ts](worker/catalog-recipients.ts)).
+Signing in does, after the answer. A Page or Project host calls another
+account's Catalog only once `pages_placed_catalogs` names that account. Until
+then a shared Page waits as its `pages_catalog_access` row and a shared Project
+as a row in `pages_project_holds`. The account's first request of any kind copies
+both into its Catalog, before it answers unless the Catalog's queue is busy. Accounts that had listed when this table was
+made are named from the start. A host delivers to everyone when the index is off
+or D1 fails. Arriving fills neither the search index nor the comment inbox: the
+first search asks each Page host for its text, and a Page host sends its threads
+again on a later request to that Page.
+
 Durable Objects in one isolate share module state but not I/O contexts. If the
 object that started a migration resets mid-flight, its D1 call and its expiry
 timer can be dropped, and a promise shared with other objects would never

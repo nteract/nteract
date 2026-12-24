@@ -54,6 +54,11 @@
  *   mark awaits nothing. The Catalog checks that a `/internal/catalog` request in this
  *   lane names one of INBOX_OPERATIONS and refuses anything else.
  *
+ * An account's own first request also records that its Catalog exists
+ * (`Catalog.place`). That writes Catalog keys, so from the `cards`, `search`
+ * and `inbox` lanes it goes through the queue, and the request waits for it
+ * only briefly.
+ *
  * The gateway builds every Catalog forward with `forwarded()`, which copies
  * only an allowlist of the caller's headers, so a client can't send
  * CATALOG_LANE_HEADER through it. Only the gateway's `allowedCards`,
@@ -65,6 +70,10 @@ export const CARDS_LANE_HEADER = CATALOG_LANE_HEADER;
 export const CARDS_LANE = "cards";
 export const SEARCH_LANE = "search";
 export const INBOX_LANE = "inbox";
+
+/** The host-only route that creates an account's Catalog
+ * (catalog-recipients.ts). It writes `shared/` entries, so it is `queued`. */
+export const OPEN_CATALOG_PATH = "/internal/open";
 
 /** The `/internal/catalog` operations of the `inbox` lane. */
 export const INBOX_OPERATIONS = Object.freeze(["list_comment_inbox", "mark_comment_inbox_read"]);
