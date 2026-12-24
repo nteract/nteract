@@ -75,7 +75,8 @@ const waitingAt = (page) =>
     ["header .brand", ".session-gate-emblem", ".session-gate-status", ".session-gate-fallback"].map(
       (selector) => {
         const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
-        return [selector, x, y, width, height].join(" ");
+        // Text widths vary by a fraction of a pixel with how the text is split.
+        return [selector, ...[x, y, width, height].map(Math.round)].join(" ");
       },
     ),
   );
@@ -301,12 +302,36 @@ try {
         await route.fulfill({ json: { identity: null, canWrite: false } });
       }
     });
+    // The app arrives once the HTML's own screen is moving.
+    await page.route(/\/app-[A-Z2-7]{8}\.js$/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await route.continue();
+    });
+    // When the HTML's own screen began to move, before the app replaces it.
+    await page.addInitScript(() => {
+      const look = () => {
+        const html = document.querySelector("[data-startup-reload]")?.closest("main");
+        const began = html?.getAnimations({ subtree: true })[0]?.startTime;
+        if (typeof began === "number") window.__waitBegan = began;
+        else requestAnimationFrame(look);
+      };
+      look();
+    });
     await page.getByRole("link", { name: "Reload this page" }).click();
     await expect(page.locator(".session-gate-fallback a:not([data-startup-reload])")).toHaveCount(
       1,
     );
     await expect(page.getByRole("status")).toHaveText("Opening…");
     assert.deepEqual(await waitingAt(page), before, "the app draws the wait in the same place");
+    const moving = await page.evaluate(() => [
+      window.__waitBegan,
+      ...document
+        .querySelector("main.session-gate")
+        .getAnimations({ subtree: true })
+        .map((animation) => animation.startTime),
+    ]);
+    assert.equal(typeof moving[0], "number", "the HTML's screen moved before the app started");
+    assert.deepEqual(moving, Array(5).fill(moving[0]), "and its motion carries on");
     await expect(page).toHaveURL(address);
     await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
     const emblem = page.locator(".session-gate-emblem");
