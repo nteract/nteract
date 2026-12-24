@@ -457,32 +457,44 @@ button.page-rail-twist:hover {
 }
 
 /* ===== The Page beside the rail =====
-   The text column stays centred on the window, not on the space the rail
-   leaves, so it narrows by the rail's width on both sides. The docked
-   Comments and Sources layout (style.css) reads --document-max-width too,
-   and keeps the Page clear of the rail on its left. These widths follow
-   RAIL_QUERY and RAIL_BESIDE_QUERY in rail-machine.ts. */
+   The Page stays centered on the window while the left gutter fits the rail,
+   then shifts right clear of the rail, and only narrows once the space the
+   rail leaves is smaller than --document-max-width (matching how docked
+   Comments shift the Page left in style.css). Wide blocks keep 32px from the
+   rail and expand into the remaining room. These widths follow RAIL_QUERY and
+   RAIL_BESIDE_QUERY in rail-machine.ts. */
 @media screen {
   .app:has(> .page-rail) {
     --rail-clear: calc(
       var(--rail-width) + var(--rail-gutter) - var(--document-outer-inset) - var(--article-inset)
     );
-    --document-max-width: min(1056px, 100vw - var(--rail-clear) * 2);
-  }
-
-  /* Wide blocks keep 32px from the rail, and the same on the right. */
-  .page-rail ~ .document {
-    --stage-max-width: clamp(
-      var(--document-max-width),
-      calc(
-        100% - (var(--rail-width) + 32px - var(--document-outer-inset) - var(--article-inset)) * 2
-      ),
-      1360px
+    --rail-wide-clear: calc(
+      var(--rail-width) + 32px - var(--document-outer-inset) - var(--article-inset)
     );
   }
 
+  .page-rail ~ .document:not(.with-comments) {
+    --rail-document-width: min(var(--document-max-width), 100% - var(--rail-clear));
+    width: var(--rail-document-width);
+    max-width: var(--rail-document-width);
+    margin-left: max(var(--rail-clear), calc((100% - var(--rail-document-width)) / 2));
+    margin-right: 0;
+  }
+
+  /* Wide blocks keep 32px from the rail and expand into the remaining room. */
+  .page-rail ~ .document:not(.with-comments):not(:has(> .comment-margin)):has([data-wide="true"]) {
+    --stage-max-width: clamp(
+      var(--document-max-width),
+      calc(100% - var(--rail-wide-clear)),
+      1360px
+    );
+    --rail-stage-width: min(var(--stage-max-width), 100% - var(--rail-wide-clear));
+    width: var(--rail-stage-width);
+    max-width: var(--rail-stage-width);
+    margin-left: max(var(--rail-wide-clear), calc((100% - var(--rail-stage-width)) / 2));
+  }
+
   .app:has(> .page-rail):has(> .document.with-comments) {
-    --document-max-width: 1056px;
     --document-width: min(
       var(--document-max-width),
       100% - var(--comments-reserve) - var(--rail-clear)

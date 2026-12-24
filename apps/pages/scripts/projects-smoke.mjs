@@ -306,6 +306,48 @@ try {
   await expect(rail).toContainText("Pages · 2");
   await expect(rail.locator(".page-rail-list a").first()).toBeVisible();
   await expect(projectNav).toHaveCount(0);
+  // Beside the open rail, the document expands to fill the remaining width
+  // rather than mirroring the rail's width as dead space on the right, and
+  // re-centers once the window has room on both sides.
+  const railLayout = async (width) => {
+    await owner.setViewportSize({ width, height: 900 });
+    await expect(rail).toBeVisible();
+    return owner.evaluate(() => {
+      const r = document.querySelector(".page-rail").getBoundingClientRect();
+      const d = document.querySelector("main.document").getBoundingClientRect();
+      const clientWidth = document.documentElement.clientWidth;
+      return {
+        clientWidth,
+        railRight: Math.round(r.right),
+        docLeft: Math.round(d.left),
+        docRight: Math.round(d.right),
+        docWidth: Math.round(d.width),
+      };
+    });
+  };
+  const at1120 = await railLayout(1120);
+  assert.ok(at1120.docLeft >= at1120.railRight, `clears rail at 1120px: ${JSON.stringify(at1120)}`);
+  assert.ok(
+    at1120.clientWidth - at1120.docRight <= 2,
+    `fills remaining space beside rail at 1120px: ${JSON.stringify(at1120)}`,
+  );
+  assert.ok(
+    at1120.docWidth >= 820,
+    `wide document beside rail at 1120px: ${JSON.stringify(at1120)}`,
+  );
+  await owner.screenshot({ path: `${output}/projects-rail-1120.png` });
+  await owner.emulateMedia({ colorScheme: "dark" });
+  await expect(owner.locator("html")).toHaveClass(/dark/);
+  await owner.screenshot({ path: `${output}/projects-rail-1120-dark.png` });
+  await owner.emulateMedia({ colorScheme: "light" });
+  await expect(owner.locator("html")).not.toHaveClass(/dark/);
+  const at1600 = await railLayout(1600);
+  assert.equal(at1600.docWidth, 1056, `full max-width at 1600px: ${JSON.stringify(at1600)}`);
+  assert.ok(
+    Math.abs((at1600.clientWidth - at1600.docWidth) / 2 - at1600.docLeft) <= 2,
+    `stays window-centered when both sides fit at 1600px: ${JSON.stringify(at1600)}`,
+  );
+  await owner.setViewportSize({ width: 1280, height: 900 });
   // Zoomed out to the Project list, the rail no longer holds the Pages: the
   // line shows beside it. The marked Project row zooms back in.
   await rail.locator(".page-rail-back").click();
