@@ -48,9 +48,14 @@ export function quotaUsage(quota: unknown): QuotaUsage | null {
   return { count, limit, level };
 }
 
+/** "818" and "of 900 Pages", for a label that weights the count. */
+export const usageParts = ({ count, limit }: QuotaUsage): [used: string, allowed: string] => [
+  amount(count),
+  `of ${amount(limit)} ${limit === 1 ? "Page" : "Pages"}`,
+];
+
 /** "818 of 900 Pages". */
-export const usageLabel = ({ count, limit }: QuotaUsage): string =>
-  `${amount(count)} of ${amount(limit)} ${limit === 1 ? "Page" : "Pages"}`;
+export const usageLabel = (usage: QuotaUsage): string => usageParts(usage).join(" ");
 
 /** What the library's banner says once no new Page can be made, or null. */
 export function quotaBanner(usage: QuotaUsage | null): string | null {

@@ -6,7 +6,7 @@ import { AppearanceControls } from "./AppearanceControls.tsx";
 import { follow } from "./IndexViews.tsx";
 import { LazyDialogBoundary } from "./LazyDialogBoundary.tsx";
 import { ProfilePicture } from "./ProfilePicture.tsx";
-import { usageLabel, type QuotaUsage } from "./quota.ts";
+import { usageLabel, usageParts, type QuotaUsage } from "./quota.ts";
 import { lazyDialog } from "./ShellDialogs.tsx";
 import { useDismissibleDisclosure } from "./use-dismissible-disclosure.ts";
 
@@ -68,6 +68,7 @@ export function AccountMenu({
   const shownAccountName = displayAccountName(account);
   const accountName = shownAccountName ?? "Your account";
   const warned = usage?.level === "near" || usage?.level === "full";
+  const [used, allowed] = usage ? usageParts(usage) : [];
   const summaryName = warned ? `Account, using ${usageLabel(usage)}` : "Account";
   const organizationNames = account?.organizations?.join(", ");
 
@@ -81,9 +82,7 @@ export function AccountMenu({
               className="account-avatar"
               fallback={<UserRound size={19} aria-hidden="true" />}
             />
-            {warned && (
-              <span className="account-usage-dot" data-level={usage.level} aria-hidden="true" />
-            )}
+            {warned && <span className="account-usage-dot" aria-hidden="true" />}
           </summary>
           <div className="menu-popover">
             <p className="account-name" title={organizationNames ? undefined : account.email}>
@@ -106,7 +105,9 @@ export function AccountMenu({
               >
                 <Files size={16} aria-hidden="true" />
                 <span className="account-usage-text">
-                  {usageLabel(usage)}
+                  <span className="account-usage-count">
+                    <strong>{used}</strong> {allowed}
+                  </span>
                   <span className="account-usage-meter" aria-hidden="true">
                     <span
                       style={{ width: `${Math.min(100, (usage.count / usage.limit) * 100)}%` }}
@@ -122,6 +123,7 @@ export function AccountMenu({
                 </span>
               </a>
             )}
+            {usage && usage.level !== "off" && <hr />}
             {accountLinks(account.links).map(({ label, href }) => (
               <a
                 key={href}

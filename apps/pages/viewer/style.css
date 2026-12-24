@@ -559,13 +559,27 @@ details.account-actions summary {
   border-radius: 50%;
   background: var(--sev-warn);
 }
-.account-usage-dot[data-level="full"] {
-  background: var(--sev-error);
+/* A menu row's icon and text start at the same place, link or button. */
+details.account-actions > div > a {
+  border: 1px solid transparent;
 }
-.account-usage svg {
+details.account-actions > div > :is(a, button) > svg {
   flex: none;
-  align-self: flex-start;
-  margin-top: 0.15rem;
+  width: 16px;
+  height: 16px;
+}
+details.account-actions > div > hr {
+  margin: 0.35rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+/* The icon centers on the first line, not on the whole row. */
+details.account-actions > div > .account-usage {
+  align-items: flex-start;
+  line-height: 1.4;
+}
+details.account-actions > div > .account-usage > svg {
+  height: 1.4em;
 }
 .account-usage-text {
   display: grid;
@@ -574,11 +588,18 @@ details.account-actions summary {
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
+.account-usage-count {
+  color: var(--muted-foreground);
+}
+.account-usage-count strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
 .account-usage-meter {
   height: 4px;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--muted);
+  background: color-mix(in oklab, var(--foreground) 12%, transparent);
 }
 .account-usage-meter > span {
   display: block;
@@ -586,15 +607,12 @@ details.account-actions summary {
   border-radius: inherit;
   background: var(--muted-foreground);
 }
-.account-usage[data-level="near"] .account-usage-meter > span {
+.account-usage:is([data-level="near"], [data-level="full"]) .account-usage-meter > span {
   background: var(--sev-warn);
-}
-.account-usage[data-level="full"] .account-usage-meter > span {
-  background: var(--sev-error);
 }
 .account-usage-hint {
   color: var(--muted-foreground);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
 }
 summary::-webkit-details-marker {
   display: none;
