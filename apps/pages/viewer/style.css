@@ -1857,8 +1857,9 @@ dialog::backdrop {
 }
 
 /* The Inbox control is an icon button with a superscript count badge when
-   threads are waiting on the person. */
-.library-inbox {
+   threads are waiting on the person. Qualified with `a.` so it cleanly
+   overrides `a.subtle-button`'s default padding, radius, and color. */
+a.library-inbox {
   position: relative;
   justify-content: center;
   width: 38px;
@@ -1870,11 +1871,11 @@ dialog::backdrop {
   color: var(--muted-foreground);
   text-decoration: none;
 }
-.library-inbox:hover {
+a.library-inbox:hover {
   background: var(--accent);
   color: var(--foreground);
 }
-.library-inbox[aria-current="page"] {
+a.library-inbox[aria-current="page"] {
   background: var(--accent);
   border-color: var(--border);
   color: var(--foreground);
@@ -3108,6 +3109,30 @@ p.library-state {
     padding-inline: 0;
   }
   .header-connect-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+@media (max-width: 360px) {
+  .app-header.dashboard-header {
+    padding-inline: 0.6rem;
+    gap: 0.45rem 0.5rem;
+  }
+  .app-header.dashboard-header .header-actions {
+    gap: 0.25rem;
+  }
+  .app-header.dashboard-header .header-create-button {
+    width: 44px;
+    padding-inline: 0;
+  }
+  .header-create-label {
     position: absolute;
     width: 1px;
     height: 1px;

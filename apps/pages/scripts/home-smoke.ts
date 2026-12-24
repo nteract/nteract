@@ -555,11 +555,16 @@ try {
       await expect(view.locator("header nav.home-lists")).toBeVisible();
     }
     await pictureChecks(view, scheme);
-    if (width === 390)
+    if (width === 390) {
       for (const name of ["New Page", "New Project"]) {
         const box = await view.getByRole("button", { name, exact: true }).boundingBox();
         assert.ok(box && box.height >= 44, `${name} is a 44px touch target on a phone`);
       }
+      // Verify ultra-narrow phones (320px) also fit the header without horizontal overflow.
+      await view.setViewportSize({ width: 320, height: 800 });
+      assert.ok(await noSidewaysScroll(view), `no sideways overflow at 320px ${scheme}`);
+      await view.setViewportSize({ width: 390, height: 800 });
+    }
     await capture(view, `home-${width}-${scheme}`);
     if (width === 390) {
       await view.goto(`${origin}/pages`);

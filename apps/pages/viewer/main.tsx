@@ -49,6 +49,7 @@ import {
   inboxPath,
   isIndexRoute,
   isLibraryRoute,
+  isPlainHomeLibrary,
   libraryBase,
   libraryPath,
   copyLinkPath,
@@ -1559,13 +1560,8 @@ function App() {
   const currentLibraryView = index?.library ?? libraryOf(currentLibraryRoute);
   const isHomeOverview =
     isLibraryScreen &&
-    (index?.kind ?? currentLibraryRoute.kind) === "home" &&
     !dashboardQuery.trim() &&
-    !currentLibraryView.query &&
-    currentLibraryView.access === null &&
-    currentLibraryView.projectId === null &&
-    currentLibraryView.sort === LIBRARY_DEFAULTS.sort &&
-    currentLibraryView.group === LIBRARY_DEFAULTS.group;
+    isPlainHomeLibrary(index?.kind ?? currentLibraryRoute.kind, currentLibraryView);
   const showConnectAgent =
     dashboardScreen &&
     authentication.current?.accountControls === true &&
@@ -2482,7 +2478,7 @@ function App() {
               disabled={creating}
             >
               <Plus size={16} aria-hidden="true" />
-              <span>
+              <span className="header-create-label">
                 New<span className="header-create-suffix"> Page</span>
               </span>
             </Button>

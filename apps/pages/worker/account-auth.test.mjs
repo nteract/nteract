@@ -327,6 +327,68 @@ test("the session answer holds who is signed in and what they can do, and nothin
   assert.deepEqual(signedOut, { identity: null, canWrite: false });
 });
 
+test("hasConnectedAgent handles fresh tables, legacy unbackfilled grants, bearer tokens, and D1 errors", async (t) => {
+  const env = fixture(t);
+  const login = await signIn(env);
+  const session = async (options, targetEnv = env) =>
+    call(targetEnv, "/api/auth/session", { origin: null, ...options });
+
+  // Fresh D1 before any OAuth table exists: read-only probe returns false without creating tables.
+  assert.equal(
+    env.DB.sqlite
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pages_oauth_grants'",
+      )
+      .get(),
+    undefined,
+  );
+  const fresh = await (await session({ cookie: login.cookie })).json();
+  assert.equal(fresh.hasConnectedAgent, false);
+  assert.equal(
+    env.DB.sqlite
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pages_oauth_grants'",
+      )
+      .get(),
+    undefined,
+    "/api/auth/session must not run DDL on D1",
+  );
+
+  // Connect an agent, then clear its backfilled principal column to simulate a legacy grant row.
+  const tokens = await connectAgent(env, login);
+  env.DB.sqlite.prepare("UPDATE pages_oauth_grants SET principal = NULL").run();
+  const legacy = await (await session({ cookie: login.cookie })).json();
+  assert.equal(legacy.hasConnectedAgent, true);
+
+  // An OAuth bearer token is refused on /api/auth/session and never receives hasConnectedAgent.
+  const bearerRes = await session({ headers: { Authorization: `Bearer ${tokens.access_token}` } });
+  assert.equal(bearerRes.status, 403);
+  const bearer = await bearerRes.json();
+  assert.equal("hasConnectedAgent" in bearer, false);
+
+  // Unbound DB or unexpected D1 failure omits hasConnectedAgent while keeping /api/auth/session 200.
+  const failingDb = {
+    ...env.DB,
+    prepare(sql) {
+      if (sql.includes("pages_oauth_grants")) {
+        return {
+          bind() {
+            return {
+              first: () => Promise.reject(new Error("D1 overloaded")),
+            };
+          },
+        };
+      }
+      return env.DB.prepare(sql);
+    },
+  };
+  const degradedRes = await session({ cookie: login.cookie }, { ...env, DB: failingDb });
+  assert.equal(degradedRes.status, 200);
+  const degraded = await degradedRes.json();
+  assert.equal(degraded.accountControls, true);
+  assert.equal("hasConnectedAgent" in degraded, false);
+});
+
 test("sign out everywhere needs this origin and a browser session", async (t) => {
   const env = fixture(t);
   const login = await signIn(env);

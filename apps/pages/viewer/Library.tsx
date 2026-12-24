@@ -85,6 +85,7 @@ import {
   TRASH_PATH,
   clampPagesQuery,
   groupApplies,
+  isPlainHomeLibrary,
   libraryRequest,
   libraryPath,
   normalizeLibraryView,
@@ -729,14 +730,7 @@ export function Library({
   const chosen = normalizeLibraryView({ ...params, query: text, group });
   // Home shows for the plain view at /: nothing searched, filtered,
   // re-sorted or regrouped. Its rows are the listing's, most recently active first.
-  const overview =
-    home &&
-    !chosen.query &&
-    !params.query &&
-    chosen.access === null &&
-    chosen.projectId === null &&
-    chosen.sort === LIBRARY_DEFAULTS.sort &&
-    chosen.group === LIBRARY_DEFAULTS.group;
+  const overview = !params.query && isPlainHomeLibrary(home ? "home" : "pages", chosen);
   overviewNow.current = overview;
   // The list's parts, once its chunk has loaded. Home needs none of them.
   const listState = useSyncExternalStore(listChunk.subscribe, listChunk.snapshot);

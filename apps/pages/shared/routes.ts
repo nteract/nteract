@@ -408,6 +408,23 @@ export function libraryPath(
 
 export const pagesPath = (query: string = ""): string => libraryPath(PAGES_PATH, { query });
 
+/**
+ * Whether `kind` and `view` show the plain Home overview at `/`: no active
+ * search, access filter, Project filter, or non-default sort/grouping. Shared
+ * by the app shell header (`main.tsx`) and `Library.tsx` so header chrome and
+ * Home body always stay in lockstep.
+ */
+export function isPlainHomeLibrary(kind: string | null | undefined, view: LibraryView): boolean {
+  return (
+    kind === "home" &&
+    !view.query &&
+    view.access === null &&
+    view.projectId === null &&
+    view.sort === LIBRARY_DEFAULTS.sort &&
+    view.group === LIBRARY_DEFAULTS.group
+  );
+}
+
 // The comment inbox (viewer/Inbox.tsx): the account's comment threads across
 // Pages. Its view is list_comment_inbox's `view`, kept in the address as
 // `view`; the default, waiting (the threads the library's Inbox badge
