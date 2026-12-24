@@ -1,8 +1,8 @@
 // When the Page editor starts, and the preload for Automerge's WASM, which
 // the editor chunk awaits before a Page opens (scripts/browser-wasm.mjs).
 // The shell doesn't name the WASM: theme.js adds the preload in <head>, beside
-// app.js, on a route whose editor starts at boot, so the download overlaps
-// the editor chunk's instead of following it.
+// app.js, on a route whose editor starts at boot. Anywhere else app.js adds it
+// when the editor starts. The download overlaps the editor chunk's either way.
 //
 // The preload must match the chunk's fetch(url): same URL, and crossorigin,
 // so the preload is a CORS same-origin-credentials request like fetch(url).
@@ -17,24 +17,23 @@ export const AUTOMERGE_WASM_URL =
     : "/automerge.wasm";
 
 /**
- * Whether the editor starts at boot on `route` (shared/routes.ts), and the
- * fetch priority of its downloads.
+ * When the editor starts on `route` (shared/routes.ts):
  *
- * - A Page or Project content opens a document, which waits on the editor:
- *   it starts at boot at the default priority (null).
- * - Home (/) lists, but a Page usually opens next: the editor starts at boot
- *   at low priority, so the first screen's card images keep the link.
- * - Anything else waits until a Page opens: the index routes (/pages,
+ * - `boot`: a Page or Project content opens a document, which waits on the
+ *   editor. It starts beside app.js, at the default priority.
+ * - `account`: Home (/) lists, but a Page usually opens next. The editor warms
+ *   once the session names an account, at low priority, so the first screen's
+ *   requests and card images keep the link. A visitor who isn't signed in
+ *   can't open a Page from Home, so nothing downloads for them.
+ * - `open`: anything else waits until a Page opens: the index routes (/pages,
  *   /projects), which only list, and a missing route, which also covers the
  *   Worker's own pages that load theme.js (/connect, OAuth).
  */
-export function editorBoot(route: { kind?: string } | null | undefined): {
-  start: boolean;
-  priority: "low" | null;
-} {
-  if (route?.kind === "page" || route?.kind === "project") return { start: true, priority: null };
-  if (route?.kind === "home") return { start: true, priority: "low" };
-  return { start: false, priority: null };
+export function editorStart(
+  route: { kind?: string } | null | undefined,
+): "boot" | "account" | "open" {
+  if (route?.kind === "page" || route?.kind === "project") return "boot";
+  return route?.kind === "home" ? "account" : "open";
 }
 
 /**

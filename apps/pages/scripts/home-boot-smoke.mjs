@@ -1,7 +1,7 @@
 // When the library and a Page load the editor, on a real local host
-// (viewer/wasm-preload.ts editorBoot). Home (/) starts the editor at boot,
-// with theme.js preloading Automerge's WASM at fetchpriority="low" beside
-// app.js. /pages lists from the shell alone: neither the editor chunk nor the
+// (viewer/wasm-preload.ts editorStart). Home (/) starts the editor once the
+// session names an account, preloading Automerge's WASM at
+// fetchpriority="low"; signed out, it loads neither. /pages lists from the shell alone: neither the editor chunk nor the
 // WASM loads until a Page opens, and a click on a row opens it. A direct Page
 // load preloads the WASM from theme.js at the default priority. Each WASM
 // downloads once. Each load is a fresh browser context, so nothing comes from
@@ -133,10 +133,12 @@ try {
     await firstStart(page, wasm);
     const found = await entries(page, wasm);
     assert.equal(found.length, 1, "the WASM downloads once: the editor reuses the preload");
-    assert.equal(found[0].initiatorType, "link", "theme.js preloaded it");
+    assert.equal(found[0].initiatorType, "link", "app.js preloaded it");
     assert.equal(await preloadPriority(page), "low", "Home asks for the WASM at low priority");
     const app = await appEntry(page);
-    assert.ok(found[0].startTime <= app.responseEnd, "the WASM starts before app.js finishes");
+    const [session] = await entries(page, "/api/auth/session");
+    assert.ok(found[0].startTime >= session.responseEnd, "the WASM waits for the session");
+    assert.ok(editorStart >= session.responseEnd, "and so does the editor");
     report.timings[`home_${name}`] = {
       app_response_end: round(app.responseEnd),
       editor_chunk_start: round(editorStart),
@@ -148,7 +150,20 @@ try {
     await page.screenshot({ path: path.join(output, `home-${name}.png`) });
     await page.context().close();
   }
-  complete("/ starts the editor at boot, with the WASM preloaded at low priority beside app.js");
+  complete("/ starts the editor for an account, with the WASM preloaded at low priority");
+
+  {
+    const page = await fresh(undefined, WIDE);
+    await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeVisible({
+      timeout: 30000,
+    });
+    await page.waitForTimeout(1000);
+    assert.deepEqual(await entries(page, editorChunk), [], "no editor for a signed-out visitor");
+    assert.deepEqual(await entries(page, wasm), [], "no WASM for a signed-out visitor");
+    await page.context().close();
+  }
+  complete("/ loads neither the editor nor the WASM for a signed-out visitor");
 
   {
     const page = await fresh(storageState, NARROW);
