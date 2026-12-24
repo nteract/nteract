@@ -107,6 +107,13 @@ export class WorkstationEvents {
 
   webSocketClose(socket: CloudflareWebSocket): void {
     this.logSocketClosed(socket, "closed");
+    // The runtime leaves the reply to a hibernatable socket's Close frame to
+    // the application. Without it the workstation's socket stays in CLOSING.
+    try {
+      socket.close();
+    } catch {
+      // Socket is already gone.
+    }
   }
 
   webSocketError(socket: CloudflareWebSocket): void {

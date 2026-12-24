@@ -27,6 +27,7 @@ import {
   ustarName,
   writeReleasePackage,
 } from "./release-package.mjs";
+import { STATE_DIRECTORY } from "./local-workerd.mjs";
 import { OUTPUT_WORKER, releaseArtifacts, releaseFilesOf } from "./stage-artifacts.mjs";
 import { VIEWER_ASSETS, hashedAssetPath } from "./viewer-chunks.mjs";
 import {
@@ -79,8 +80,9 @@ function fakeDist(dir) {
   mkdirSync(path.join(dist, "output"));
   writeFileSync(path.join(dist, OUTPUT_WORKER), OUTPUT_MODULE);
   writeFileSync(path.join(dist, ".dev.vars"), "secret-that-must-stay-local");
-  mkdirSync(path.join(dist, ".celld"));
-  writeFileSync(path.join(dist, ".celld", "private.db"), "private");
+  mkdirSync(path.join(dist, STATE_DIRECTORY), { recursive: true });
+  writeFileSync(path.join(dist, STATE_DIRECTORY, "private.sqlite"), "private");
+  writeFileSync(path.join(dist, "workerd.local.bin"), "secret-that-must-stay-local");
   return dist;
 }
 
@@ -168,7 +170,7 @@ test("the release package holds exactly the package entries, no symlinks, and a 
       manifest.entries.some((entry) => entry.path === file),
       file,
     );
-  assert.ok(files.every((file) => !file.includes(".dev.vars") && !file.includes(".celld")));
+  assert.ok(files.every((file) => !/\.dev\.vars|\.cloudflare|workerd\.local/.test(file)));
   // The library catalog travels under public/catalog/<revision>/.
   assert.deepEqual(
     files.filter((file) => file.startsWith("public/catalog/")),

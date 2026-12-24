@@ -1562,6 +1562,7 @@ test("a socket whose joined and awaited documents outgrow its attachment keeps t
   await page.webSocketClose(serverSocket, 1000, "done");
   await settle();
   assert.equal(storage.values.has(key), false);
+  assert.deepEqual(clientSocket.closed, { code: 1000, reason: "done" }, "the close is answered");
 
   // A socket whose stored list is missing can't restore its subscriptions:
   // it closes with a retryable code on wake, and the list key is swept.

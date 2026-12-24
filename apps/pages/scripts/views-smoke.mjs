@@ -1,4 +1,4 @@
-// Local-only OIDC + real celld qualification for view embeds: an agent
+// Local-only OIDC + real workerd qualification for view embeds: an agent
 // writes a source, a view and a view node through the real host, and the
 // browser draws the chart from the source's Parquet data. Also measures the
 // time from opening a Page to its first drawn chart, and the documents the

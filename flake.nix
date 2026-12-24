@@ -105,7 +105,7 @@
           # The Nix workflow updates this only after matching pnpmDeps.drvPath.
           # For a lockfile change, run `nix build .#pnpmDeps --no-link` and copy
           # that derivation's "got:" hash here; keep pnpm_11's hash unchanged.
-          hash = "sha256-D2AZOdIVR0mFSxmQthQ92Dpsi6rj4ac+yjqXwMA3Qfs=";
+          hash = "sha256-w87AtH0s1QB5zrANQNPn4QuQ0wEk+cRazshdjdbEVg8=";
         };
 
         jsBuild = pkgs.stdenv.mkDerivation {

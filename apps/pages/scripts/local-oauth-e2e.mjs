@@ -1,18 +1,17 @@
-// Bounded OAuth qualification against an isolated celld and local OIDC provider.
+// Bounded OAuth qualification against an isolated workerd and local OIDC provider.
 // No pre-existing server, provider account, credentials, or persistent dev state.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { celldCborPlugin } from "./celld-cbor.mjs";
 import { publicShellAssetDefine } from "./viewer-chunks.mjs";
-import { CELLD_RELEASE, parseRuntimeVersion } from "./celld-release.mjs";
 import { fixtureWhoamiUrl, generateFixtureKeys } from "./fixtures/local-api-keys.mjs";
+import { localWorkerd, pagesReady } from "./local-workerd.mjs";
 import { runOAuthSmoke } from "./oauth-smoke.mjs";
 import { WORKER_MODULES, checkerDefines, workerWasmPlugin } from "./worker-modules.mjs";
 
@@ -82,7 +81,7 @@ try {
     origin = `http://localhost:${port}`;
   const runtime = path.join(scratch, "runtime");
   await mkdir(runtime);
-  // Whitelist build outputs. Never copy .dev.vars, .celld, or a deployable receipt.
+  // Whitelist build outputs. Never copy .dev.vars, local state, or a deployable receipt.
   for (const name of ["public", ...WORKER_MODULES, "wrangler.json"])
     await cp(path.join(app, "dist", name), path.join(runtime, name), { recursive: true });
   const { keys, responses } = generateFixtureKeys();
@@ -102,73 +101,45 @@ try {
       PAGES_E2E_RESPONSES: JSON.stringify(responses),
       ...publicShellAssetDefine(path.join(runtime, "public")),
     },
-    plugins: [celldCborPlugin(), workerWasmPlugin(runtime)],
+    plugins: [workerWasmPlugin(runtime)],
   });
-  await writeFile(
-    path.join(runtime, ".dev.vars"),
-    Object.entries({
-      PAGES_E2E_ONLY: "true",
-      PAGES_OAUTH_METADATA_EGRESS: "public-https",
-      PAGES_CATALOG_INDEX: "1",
-      NOTEBOOK_CLOUD_APP_SESSION_SECRET: randomBytes(32).toString("hex"),
-      NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
-      NOTEBOOK_CLOUD_OIDC_FLOW: "server",
-      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
-      NOTEBOOK_CLOUD_OIDC_ISSUER: `${origin}/dev/oidc`,
-      NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "pages-e2e",
-      NOTEBOOK_CLOUD_OIDC_AUDIENCE: "pages-e2e",
-      NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE: "pages-e2e",
-      NOTEBOOK_CLOUD_ANACONDA_API_KEY_PRINCIPAL_NAMESPACE: "pages-e2e",
-      NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL: fixtureWhoamiUrl,
-    })
-      .map(([key, value]) => `${key}=${value}`)
-      .join("\n") + "\n",
-    { mode: 0o600 },
-  );
-  log = createWriteStream(path.join(output, "celld.log"));
-  // Do not inherit fleet, object-store, or provider credentials from the shell.
-  const hostEnv = Object.fromEntries(
-    ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT"]
-      .filter((key) => process.env[key] !== undefined)
-      .map((key) => [key, process.env[key]]),
-  );
-  const version = parseRuntimeVersion(
-    execFileSync(process.env.CELLD_BIN || "celld", ["--version"], {
-      encoding: "utf8",
-      timeout: 5000,
-      env: hostEnv,
-      stdio: ["ignore", "pipe", "pipe"],
-    }),
-  );
-  if (version !== CELLD_RELEASE.version)
-    throw new Error(`OAuth fixture requires ${CELLD_RELEASE.version}; found ${version}`);
+  const vars = {
+    PAGES_E2E_ONLY: "true",
+    PAGES_OAUTH_METADATA_EGRESS: "public-https",
+    PAGES_CATALOG_INDEX: "1",
+    NOTEBOOK_CLOUD_APP_SESSION_SECRET: randomBytes(32).toString("hex"),
+    NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+    NOTEBOOK_CLOUD_OIDC_FLOW: "server",
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    NOTEBOOK_CLOUD_OIDC_ISSUER: `${origin}/dev/oidc`,
+    NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "pages-e2e",
+    NOTEBOOK_CLOUD_OIDC_AUDIENCE: "pages-e2e",
+    NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE: "pages-e2e",
+    NOTEBOOK_CLOUD_ANACONDA_API_KEY_PRINCIPAL_NAMESPACE: "pages-e2e",
+    NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL: fixtureWhoamiUrl,
+  };
+  const hostLog = path.join(output, "workerd.log");
+  log = createWriteStream(hostLog);
   async function boot() {
-    host = start(
-      process.env.CELLD_BIN || "celld",
-      ["dev", runtime, "--host", "127.0.0.1", "--port", String(port), "--no-watch", "--logs"],
-      { cwd: scratch, env: hostEnv, stdio: ["ignore", "pipe", "pipe"] },
-    );
+    // Private R2, D1 and Durable Object storage in the runtime directory; no
+    // cloud credentials are used.
+    const { command, args, env } = await localWorkerd({ project: runtime, port, vars });
+    host = start(command, args, { cwd: scratch, env, stdio: ["ignore", "pipe", "pipe"] });
     host.stdout.pipe(log, { end: false });
     host.stderr.pipe(log, { end: false });
     let startupError;
     host.on("error", (error) => {
       startupError = error;
     });
-    const deadline = Date.now() + 60000;
-    for (;;) {
-      if (startupError) throw startupError;
-      if (canceled || host.exitCode !== null || host.signalCode)
-        throw new Error("Local celld stopped before qualification");
-      try {
-        const response = await fetch(`${origin}/health`, { signal: AbortSignal.timeout(1000) });
-        if (response.ok && (await response.json()).prototype === "pages-celld-native") break;
-      } catch {
-        /* wait for local runtime startup */
-      }
-      if (Date.now() >= deadline)
-        throw new Error(`Local celld did not become ready; see ${output}/celld.log`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    await pagesReady(origin, {
+      log: hostLog,
+      stopped: () =>
+        startupError
+          ? `workerd failed to start (${startupError.message})`
+          : canceled || host.exitCode !== null || host.signalCode
+            ? "workerd stopped"
+            : undefined,
+    });
   }
   await boot();
   const result = await runOAuthSmoke({

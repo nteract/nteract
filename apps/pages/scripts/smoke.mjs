@@ -1,4 +1,4 @@
-// Real local celld + OIDC exercise over plain Automerge sync. No production credentials.
+// Real local workerd + OIDC exercise over plain Automerge sync. No production credentials.
 import { localSmokeOrigin } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { readFile, writeFile, mkdir } from "node:fs/promises";

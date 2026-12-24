@@ -1,5 +1,5 @@
-// A loopback proxy in front of a local celld that compresses like the
-// Cloudflare edge (brotli for text and WASM), since celld dev serves static
+// A loopback proxy in front of a local host that compresses like the
+// Cloudflare edge (brotli for text and WASM), since workerd serves static
 // assets uncompressed and a throttled benchmark would otherwise measure bytes
 // no user downloads. Rewrites Origin, Referer and redirects so the Worker's
 // origin checks pass, and passes WebSocket upgrades through.

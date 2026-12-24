@@ -1,20 +1,20 @@
-// Reconnect and admission qualification against an isolated local celld.
+// Reconnect and admission qualification against an isolated local workerd.
 // Run through `node scripts/local-sharing-e2e.mjs --admission`, which owns the
-// celld process and restarts it on request over IPC.
+// workerd process and restarts it on request over IPC.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { eventually, plainPeer } from "./plain-peer.mjs";
 import {
   launchSmokeBrowser,
-  restartCelld,
+  restartHost,
   signIn as signInLocal,
   smokeEnv,
 } from "./smoke-harness.ts";
 import { BUILD_FORMATS } from "../model/document-types.ts";
 
 const { origin, output } = await smokeEnv({ defaultOutput: "/tmp/pages-admission-browser" });
-const celldLog = process.env.PAGES_CELLD_LOG;
+const hostLog = process.env.PAGES_HOST_LOG;
 assert.equal(typeof process.send, "function", "run through local-sharing-e2e.mjs --admission");
 
 const report = { completed: [], errors: [], closes: {} };
@@ -99,7 +99,7 @@ const signIn = (email) =>
   });
 
 async function admissionLogs() {
-  const text = celldLog ? await readFile(celldLog, "utf8") : "";
+  const text = hostLog ? await readFile(hostLog, "utf8") : "";
   return [
     ...text.matchAll(/\{"service":"nteract-pages-native","event":"admission\.denied"[^}]*\}/g),
   ].map(([line]) => JSON.parse(line));
@@ -258,7 +258,7 @@ try {
   await Promise.all(held.map(({ closed }) => closed));
   report.completed.push("Socket quota: over-quota upgrade closes 4503 temporarily_unavailable");
 
-  // Open session, restart celld, keep editing, and reach Saved again.
+  // Open session, restart the host, keep editing, and reach Saved again.
   const content = (page) => page.locator("wg-content");
   const saved = (page) => page.locator(".save-status--saved");
   await owner.goto(`${origin}/p/${pageId}`);
@@ -268,7 +268,7 @@ try {
   await owner.keyboard.insertText(" Before restart.");
   await expect(saved(owner)).toBeVisible({ timeout: 30000 });
   await clearBanners(owner);
-  const restarted = restartCelld();
+  const restarted = restartHost();
   await expect(owner.locator(".save-status--saved")).toHaveCount(0, {
     timeout: 30000,
   });
@@ -287,7 +287,7 @@ try {
     "restart produced no permanent admission refusal",
   );
   report.completed.push(
-    "Open session survives celld restart without a red banner; pending edit reaches Saved",
+    "Open session survives a host restart without a red banner; pending edit reaches Saved",
   );
 
   // Behind Cloudflare, a restarting origin answers HTTP with the gateway's
@@ -337,7 +337,7 @@ try {
     Array.isArray(heads) && heads.length,
     "the owner's tab saved after the gateway cleared",
   );
-  await restartCelld();
+  await restartHost();
   report.firstRequests = await owner.evaluate(
     ({ pageId, heads }) => {
       const status = (path, init = {}) =>

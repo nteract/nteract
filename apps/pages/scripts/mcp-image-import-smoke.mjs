@@ -1,4 +1,4 @@
-// Real local OIDC + OAuth + MCP + celld/R2 + browser image qualification.
+// Real local OIDC + OAuth + MCP + workerd/R2 + browser image qualification.
 // Only the external file download is synthetic: the test Worker forwards it to
 // a loopback image source this smoke owns, which counts every download.
 // This does not establish that ChatGPT forwards generated-image artifacts.

@@ -15,7 +15,7 @@ import { VIEWER_ASSETS, VIEWER_CHUNK, digestHash, viewerAsset } from "./viewer-c
 import { WORKER_MODULES } from "./worker-modules.mjs";
 
 // Keep this list aligned with build.mjs. Never archive a dev directory wholesale:
-// celld dev places .dev.vars and local account/document databases beside assets.
+// `pnpm run dev` places secrets and local account/document databases beside assets.
 // The viewer's hashed files come from the build receipt instead.
 export const releaseArtifacts = Object.freeze([
   "index.js",

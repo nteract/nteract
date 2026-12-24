@@ -1,5 +1,5 @@
 // Floating Table of Contents, clickable header presence avatars, and Follow
-// Mode in a real browser against local celld.
+// Mode in a real browser against a local host.
 //
 //   PAGES_ORIGIN=http://localhost:9894 node scripts/outline-follow-smoke.mjs
 import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";

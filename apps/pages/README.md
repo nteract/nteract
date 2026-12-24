@@ -36,8 +36,8 @@ tools.
 | Page document | Automerge | Title, a map of blocks keyed by ID, each with a fractional `position` and one rich-text object |
 | Comments document | Automerge | Threads and messages anchored by cursors into the Page document |
 | Wordgard tree | Memory only | `decode(spans)` of one block; the editor renders it, readers and export walk it |
-| Page host | celld Durable Object | Admission, authorization, persistence, durable receipts, plain Automerge sync |
-| Catalog | celld Durable Object (source of truth) + D1 projection | Per-account Page and Project entries, Trash, quotas. The D1 `pages_catalog_*` tables are a rebuildable index of them for listing and search |
+| Page host | Durable Object | Admission, authorization, persistence, durable receipts, plain Automerge sync |
+| Catalog | Durable Object (source of truth) + D1 projection | Per-account Page and Project entries, Trash, quotas. The D1 `pages_catalog_*` tables are a rebuildable index of them for listing and search |
 | Page tags | D1 table `page_tags` (source of truth, no Durable Object) | Each Page's tags. Not a projection and not in the document; searched with `list_pages tags` |
 | Agent edge | `/api/tools`, `/mcp` | Markdown and outline reads, node operations, idempotent receipts |
 
@@ -115,7 +115,7 @@ and Revisions, and search appears when a Page has multiple sources. Run
 
 ## Run locally
 
-Use Node 22.18 or newer, Git, pnpm, and `celld` 0.6.3 on `PATH`. Pages is a
+Use Node 22.18 or newer, Git and pnpm. Pages is a
 package in the root pnpm workspace, so install from the repository root, then
 work from `apps/pages`:
 
@@ -126,8 +126,9 @@ pnpm run build
 pnpm run dev
 ```
 
-`pnpm install` installs the locked dependencies; without the filter it installs
-the whole workspace. Rebuild after source changes. Dev
+`pnpm install` installs the locked dependencies, including the pinned `workerd`
+that dev and the browser E2E run Pages on; without the filter it installs
+the whole workspace. Rebuild and restart dev after source changes. Dev
 serves `http://localhost:9894`; `PAGES_PORT` picks another port.
 
 `PAGES_HOST=127.0.0.1` serves the same server as `http://127.0.0.1:9894`. Use
@@ -143,7 +144,9 @@ see [Outbound requests](DEPLOYMENT.md#outbound-requests). Fixed-client OAuth
 and local sign-in do not need metadata fetching.
 
 Local sign-in uses a loopback-only OIDC issuer that a public deployment can't
-enable. State persists under `dist/.celld`. A Page records its storage
+enable. State persists under `dist/.cloudflare/state` and starts empty: Pages
+saved by an earlier celld-based dev server stay in `dist/.celld`, which nothing
+reads. To start over, stop dev and delete `dist/.cloudflare/state`. A Page records its storage
 mode at creation; changing a persistence flag doesn't migrate local documents.
 The notebook `cargo xtask dev` workflow doesn't start Pages.
 
@@ -163,10 +166,10 @@ pnpm run e2e
 ```
 
 `pnpm run e2e` builds once, then runs each curated browser suite in turn against
-its own loopback celld 0.6.3 with temporary state and a per-suite timeout. Name
+its own loopback workerd with temporary state and a per-suite timeout. Name
 suites to run a subset (`pnpm run e2e -- wordgard sharing`);
 `pnpm run e2e -- --list` shows them, including opt-in suites that run only
-when named. Each suite's log, celld log, report, and screenshots (failure
+when named. Each suite's log, workerd log, report, and screenshots (failure
 screenshots and HTML included) land in `test-results/e2e-<timestamp>/<suite>/`.
 Any failure exits non-zero. `PAGES_E2E_RETRIES=1` reruns a failed suite once in
 a fresh fixture and reports a pass on retry as flaky; more flaky suites than
@@ -177,9 +180,8 @@ The Pages experiment workflow runs pnpm install, typecheck, the unit
 suite in shards, and the Pages build. One of its jobs builds and checks the
 release package without publishing it. The separate Pages browser E2E workflow
 runs on relevant pushes to `main`. Add the `ci:pages-e2e` label to run it on
-a PR and on subsequent pushes while labeled. It downloads the official
-celld 0.6.3 Linux x86_64 release, checks the archive hash and the executable
-hash in `CELLD_RELEASE`, installs Playwright's Chromium and Firefox with system
+a PR and on subsequent pushes while labeled. It installs the locked
+dependencies, which include workerd, installs Playwright's Chromium and Firefox with system
 dependencies (Firefox runs only the `output-frame-firefox` suite), runs
 `pnpm run e2e` with one retry and a flaky budget of one, and always uploads
 `test-results/`. Before promoting a build, confirm both workflows are green for
@@ -187,7 +189,7 @@ the exact source SHA. On a fresh Linux runner, install browser system
 dependencies with `pnpm exec playwright install --with-deps chromium firefox`.
 
 The sharing suite (also `pnpm run test:e2e:sharing`) builds Pages and starts an
-isolated celld process on an available loopback port. Three browser profiles use the real local OIDC
+isolated workerd process on an available loopback port. Three browser profiles use the real local OIDC
 code/PKCE flow to test invitations, viewer/editor roles, edits, promotion,
 downgrade, revocation, reload, and reconnect. Generated API keys exercise the
 normal validator, MCP, ACL, and sync paths through a test-only provider response.
@@ -195,8 +197,8 @@ That fixture rejects external fetches and is absent from the production entry;
 it does not qualify Anaconda's live provider or key issuance.
 
 E2E state and credentials are temporary; existing `dist/.dev.vars` and
-`dist/.celld` are not reused. Reports, screenshots, and logs remain under
-`test-results/sharing-<timestamp>`. `CELLD_BIN` selects the runtime,
+`dist/.cloudflare` are not reused. Reports, screenshots, and logs remain under
+`test-results/sharing-<timestamp>`.
 `PAGES_E2E_OUTPUT` selects the output directory, and `--skip-build` reuses a build.
 
 Run targeted browser checks from `apps/pages`. `pnpm run e2e` runs all of these except
@@ -209,7 +211,7 @@ build-update check.
 | Browser uploads and image permissions | `node scripts/local-sharing-e2e.mjs --images` | Starts an isolated fixture |
 | MCP file import, insertion, and retries | `node scripts/local-sharing-e2e.mjs --mcp-images` | Starts an isolated fixture |
 | Collaborative checkboxes | `node scripts/local-sharing-e2e.mjs --task-lists` | Starts an isolated fixture |
-| Admission codes, celld restart, and reconnect to Saved | `node scripts/local-sharing-e2e.mjs --admission` | Starts and restarts an isolated fixture |
+| Admission codes, host restart, and reconnect to Saved | `node scripts/local-sharing-e2e.mjs --admission` | Starts and restarts an isolated fixture |
 | Reload prompt after a deploy under an open tab | `node scripts/local-sharing-e2e.mjs --build-update` | Starts an isolated fixture and swaps its build |
 | Trash, restore, and permanent deletion | `node scripts/local-sharing-e2e.mjs --trash` | Starts an isolated fixture |
 | Removed access hides the local copy across a reload, with its download | `node scripts/local-sharing-e2e.mjs --revocation` | Starts an isolated fixture |
@@ -223,7 +225,7 @@ build-update check.
 | Library grid LCP on Fast 4G (24 Pages, card images, first-click editor open; non-gating; env: `PAGES_LCP_RUNS`, `PAGES_LCP_PAGES`, `PAGES_LCP_HTTP=1.1`, `PAGES_LCP_OPEN=page`) | `node scripts/local-sharing-e2e.mjs --library-lcp` | Starts an isolated fixture behind an HTTP/2 brotli proxy (needs `openssl`); writes `report.json` |
 | Click from the dashboard into 300 paragraphs with two independent module views (non-gating) | `PAGES_COLD_SCENARIOS=dashboard PAGES_COLD_THROTTLE=latency PAGES_COLD_IMAGES=0 PAGES_COLD_VIEWS=1 node scripts/local-sharing-e2e.mjs --cold-open` | 100 ms simulated latency, fresh context per run. Set `PAGES_COLD_VIEWS=plot` for two Plot charts. Compare `project-inline` with `project-shared` to use inline Plot code or a component copied from a Project. |
 | Cold first open of a 300-paragraph Page on Fast 3G and 4x CPU (non-gating) | `node scripts/local-sharing-e2e.mjs --cold-open` | Starts an isolated fixture behind a brotli proxy; writes `report.json` |
-| Standalone Vega-Lite chart renderer: CSP, tooltips, light/dark/phone, Maximize, `url()` blocking, hung-chart timeout, max-size timing (`PAGES_CHART_ENGINES=chromium,firefox,webkit`) | `node scripts/chart-smoke.mjs` | Builds and serves its own fixture page; no celld |
+| Standalone Vega-Lite chart renderer: CSP, tooltips, light/dark/phone, Maximize, `url()` blocking, hung-chart timeout, max-size timing (`PAGES_CHART_ENGINES=chromium,firefox,webkit`) | `node scripts/chart-smoke.mjs` | Builds and serves its own fixture page; no Pages server |
 | Rich comment tables and drafts | `PAGES_ORIGIN=http://localhost:9894 node scripts/rich-comments-smoke.mjs` | Uses the running Wordgard fixture |
 | Comments panel placement at 1920/1440/1100/800px | `PAGES_ORIGIN=http://localhost:9894 node scripts/comments-layout-smoke.mjs` | Uses the running Wordgard fixture |
 | Comment review mode at 1440/800px: `J` navigation, Resolve and next, scroll lock and restore | `PAGES_ORIGIN=http://localhost:9894 node scripts/comments-review-smoke.mjs` | Uses the running Wordgard fixture |

@@ -9,7 +9,7 @@
 // - Sharing with a second account makes the Page a `shared` result there;
 //   removing that account takes it away. Trash takes it from the owner's
 //   results and restore brings it back.
-// - Backfill: the harness restarts celld with search off
+// - Backfill: the harness restarts the host with search off
 //   (`PAGES_SEARCH_INDEX=false`), the owner creates two Pages, and the
 //   harness restarts it with search on under a new label, `2`. The label change marks every row the owner's index held
 //   incomplete, so the first search reports those Pages pending too, beside
@@ -23,7 +23,7 @@
 //   With search off, typing asks search_pages once for the tab and the
 //   library shows nothing of it.
 //
-// Run through `local-sharing-e2e.mjs --search`, which starts celld with
+// Run through `local-sharing-e2e.mjs --search`, which starts workerd with
 // PAGES_SEARCH_INDEX unset, so search is on as by default, and restarts it on
 // request.
 import assert from "node:assert/strict";
@@ -34,7 +34,7 @@ import {
   createSharer,
   createStepLogger,
   launchSmokeBrowser,
-  restartCelld as restartCelldIpc,
+  restartHost as restartHostIpc,
   signIn as signInLocal,
   smokeEnv,
   tool as browserTool,
@@ -54,7 +54,7 @@ const searchLatencies = [];
 const WIDE = { width: 1280, height: 900 };
 const NARROW = { width: 390, height: 844 };
 
-const restartCelld = (vars) => restartCelldIpc({ vars });
+const restartHost = (vars) => restartHostIpc({ vars });
 
 /** One /api/tools call as `who`: `{ status, body }`. */
 async function tool(who, operation, args = {}) {
@@ -295,7 +295,7 @@ try {
   complete("a completed search with no match shows its illustration and a single caption");
 
   // Backfill: Pages made while search is off.
-  await restartCelld({ PAGES_SEARCH_INDEX: "false" });
+  await restartHost({ PAGES_SEARCH_INDEX: "false" });
   const off = await tool("owner", "search_pages", { query: "osprey" });
   assert.equal(off.status, 404, JSON.stringify(off.body));
   assert.equal(off.body.code, "search_unavailable");
@@ -325,7 +325,7 @@ try {
   complete("with search set to false, the library asks search_pages once and shows nothing of it");
   // Back on under a new label: every Page the owner's index already held is
   // asked again, beside the two it never had.
-  await restartCelld({ PAGES_SEARCH_INDEX: "2" });
+  await restartHost({ PAGES_SEARCH_INDEX: "2" });
   const first = await search("owner", "osprey");
   assert.ok(first.indexing?.pending > unindexed.length, JSON.stringify(first));
   const started = Date.now();

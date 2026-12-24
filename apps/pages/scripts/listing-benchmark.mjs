@@ -1,19 +1,19 @@
 // list_pages timing for an account whose library is all shared Pages, with
-// the Page hosts cold (right after a celld restart) and warm. Records timings;
+// the Page hosts cold (right after a host restart) and warm. Records timings;
 // gates on nothing.
 //
 // Run through the isolated fixture:
 //   node scripts/local-sharing-e2e.mjs --listing-bench
 // Options (environment):
 //   PAGES_LISTING_SHARED     shared Pages to seed (default 50)
-//   PAGES_LISTING_COLD_RUNS  celld restarts, one cold listing each (default 6)
+//   PAGES_LISTING_COLD_RUNS  host restarts, one cold listing each (default 6)
 //   PAGES_LISTING_WARM_RUNS  warm listings (default 20)
 //   PAGES_LISTING_LIMIT      list_pages limit (default 100)
 //
 // One account owns the Pages and invites a second by email; the second claims
 // each invitation by reading the Page once. Every shared row in the second
 // account's listing is then checked by its Page host. A cold sample restarts
-// celld on the same data directory, so every Page host starts again and the
+// workerd on the same data directory, so every Page host starts again and the
 // first listing after the restart pays for each host's startup. The second
 // listing after a restart shows the warm cost on the same instances.
 //
@@ -44,17 +44,17 @@ const browser = await chromium.launch({
   ],
 });
 
-/** Ask the harness to restart celld over the same data directory. */
-function restartCelld() {
+/** Ask the harness to restart the host over the same data directory. */
+function restartHost() {
   return new Promise((resolve, reject) => {
     const listener = (message) => {
-      if (message?.type === "celld-restarted") resolve();
-      else if (message?.type === "celld-restart-failed") reject(new Error(message.message));
+      if (message?.type === "host-restarted") resolve();
+      else if (message?.type === "host-restart-failed") reject(new Error(message.message));
       else return;
       process.off("message", listener);
     };
     process.on("message", listener);
-    process.send({ type: "restart-celld" });
+    process.send({ type: "restart-host" });
   });
 }
 
@@ -206,7 +206,7 @@ try {
   const cold = [];
   const afterCold = [];
   for (let run = 0; run < COLD_RUNS; run++) {
-    await restartCelld();
+    await restartHost();
     await refreshCookie(owner);
     await refreshCookie(reader);
     cold.push(await tool(reader, "list_pages", { limit: LIMIT }));
