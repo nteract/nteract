@@ -13,7 +13,7 @@ export const PROFILE_PICTURE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 // Kilo owns each account's profile picture. D1 caches Pages' latest observed
 // HTTPS image URL from Kilo sign-in exchanges and organization member grants
 // for PROFILE_PICTURE_TTL_MS so active users stay fast while stale rows expire.
-const ready = isolateSetup((db: PagesD1Database) =>
+export const profilePicturesReady = isolateSetup((db: PagesD1Database) =>
   migrateSchema(db, {
     table: "pages_profile_pictures_schema",
     migrations: [
@@ -59,7 +59,7 @@ export async function recordProfilePicture(
   const valid = validProfilePictureUrl(imageUrl);
   if (!valid && imageUrl !== null) return;
   try {
-    await ready(db);
+    await profilePicturesReady(db);
     if (valid) {
       await db
         .prepare(
@@ -100,7 +100,7 @@ export async function lookupProfilePictures(
   if (!unique.length) return pictures;
   const minUpdatedAt = now - PROFILE_PICTURE_TTL_MS;
   try {
-    await ready(db);
+    await profilePicturesReady(db);
     for (let start = 0; start < unique.length; start += MAX_LOOKUP_BATCH) {
       const group = unique.slice(start, start + MAX_LOOKUP_BATCH);
       const { results } = await db
@@ -138,7 +138,7 @@ export async function deleteExpiredProfilePictures(
     throw new Error("Invalid profile picture cleanup limit");
   const db = env.DB as PagesD1Database | undefined;
   if (!db) throw new Error("Profile picture cleanup requires database storage");
-  await ready(db);
+  await profilePicturesReady(db);
   const cutoff = now - PROFILE_PICTURE_TTL_MS;
   const result = await db
     .prepare(

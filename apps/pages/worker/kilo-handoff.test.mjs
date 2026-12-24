@@ -268,6 +268,111 @@ test("a sign-in that starts and ends in one browser makes a session without an e
     assert.equal(logged.includes(value), false);
 });
 
+/** Records each D1 read or write as it starts and ends, taking `ms` each. */
+function traced(env, ms) {
+  const events = [];
+  const prepare = env.DB.prepare.bind(env.DB);
+  const wrap = (sql, statement) => ({
+    ...statement,
+    bind: (...values) => wrap(sql, statement.bind(...values)),
+    ...Object.fromEntries(
+      ["first", "all", "run"].map((method) => [
+        method,
+        async () => {
+          events.push({ at: "start", sql });
+          await new Promise((resolve) => setTimeout(resolve, ms));
+          try {
+            return await statement[method]();
+          } finally {
+            events.push({ at: "end", sql });
+          }
+        },
+      ]),
+    ),
+  });
+  env.DB.prepare = (sql) => wrap(sql, prepare(sql));
+  return events;
+}
+const STORE_SCHEMAS =
+  /FROM (kilo_membership_schema|pages_organization_schema|pages_profile_pictures_schema)/;
+
+test("the stores' schema checks run while Kilo's answer is out", async (t) => {
+  const { env } = await fixture(t);
+  // One sign-in writes the schemas; a new binding then checks them again.
+  const first = await begin(env);
+  await callback(env, await throughKilo(first.enter), first.cookie);
+  const { sqlite } = env.DB;
+  env.DB = Object.assign(new SqliteD1(), { sqlite });
+  const started = await begin(env);
+  const address = await throughKilo(started.enter);
+  const trace = traced(env, 2);
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (...args) => {
+    trace.push({ at: "asked" });
+    const answer = await real(...args);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    trace.push({ at: "answered" });
+    return answer;
+  });
+  const signedIn = await callback(env, address, started.cookie);
+  const events = [...trace];
+  assert.equal(signedIn.status, 303);
+  assert.ok(await sessionOf(env, signedIn));
+  const answered = events.findIndex(({ at }) => at === "answered");
+  const checks = events.flatMap(({ at, sql }, i) =>
+    at === "end" && STORE_SCHEMAS.test(sql) ? [i] : [],
+  );
+  assert.equal(checks.length, 3, "two membership schemas and the pictures'");
+  assert.ok(Math.max(...checks) < answered, "none is left for after the answer");
+  const after = events.slice(answered).filter(({ at }) => at === "start");
+  assert.equal(after.filter(({ sql }) => /pages_organization_memberships/.test(sql)).length, 1);
+  assert.match(after.at(-1).sql, /INSERT/, "the session is written last");
+  assert.equal(
+    events.filter(({ at }) => at === "start").length,
+    events.filter(({ at }) => at === "end").length,
+  );
+});
+
+test("a refused callback waits for the schema checks it started", async (t) => {
+  const { env, kilo } = await fixture(t);
+  const started = await begin(env);
+  const address = await throughKilo(started.enter);
+  kilo.respond((_req, res) => res.writeHead(410).end("gone"));
+  const events = traced(env, 40);
+  const refused = await callback(env, address, started.cookie);
+  assert.equal(refused.status, 400);
+  assert.equal(refused.headers.get("server-timing"), null, "a refusal carries no timings");
+  assert.ok(events.some(({ sql }) => STORE_SCHEMAS.test(sql)));
+  const count = (name) => events.filter(({ at }) => at === name).length;
+  assert.equal(count("start"), count("end"), "no check is still running");
+});
+
+test("a finished sign-in reports its phases, unless the deployment turns timings off", async (t) => {
+  for (const off of [false, true]) {
+    const { env } = await fixture(t, off ? { PAGES_SERVER_TIMING: "off" } : {});
+    const started = await begin(env);
+    const signedIn = await callback(env, await throughKilo(started.enter), started.cookie);
+    assert.equal(signedIn.status, 303);
+    const names = signedIn.headers
+      .get("server-timing")
+      ?.split(", ")
+      .map((metric) => metric.split(";")[0]);
+    assert.deepEqual(
+      names?.sort(),
+      off
+        ? undefined
+        : [
+            "signin_account",
+            "signin_exchange",
+            "signin_handoff",
+            "signin_schema",
+            "signin_session",
+            "total",
+          ],
+    );
+  }
+});
+
 test("a callback that reaches another browser signs nobody in and ends that sign-in", async (t) => {
   const { env, kilo, lines } = await fixture(t);
   const other = await begin(env);

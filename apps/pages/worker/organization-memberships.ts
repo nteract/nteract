@@ -168,7 +168,8 @@ const MIGRATIONS = Object.freeze([
     ]),
   }),
 ]);
-const ready = isolateSetup(async (db: PagesD1Database) => {
+/** The schema check every read and write here waits for. Sign-in starts it early. */
+export const membershipsReady = isolateSetup(async (db: PagesD1Database) => {
   // In this order: the second schema's first migration reads the legacy rows.
   await migrateSchema(db, { table: "kilo_membership_schema", migrations: LEGACY_MIGRATIONS });
   await migrateSchema(db, { table: "pages_organization_schema", migrations: MIGRATIONS });
@@ -327,7 +328,7 @@ export async function membershipRecord(
   const hit = cached(principal, now, directory);
   if (hit) return hit.record;
   const writesBefore = writes;
-  await ready(env.DB as PagesD1Database);
+  await membershipsReady(env.DB as PagesD1Database);
   const record = parseRecord(await evidenceRow(env, principal, directory), directory);
   if (writes === writesBefore) remember(principal, record, now);
   return record;
@@ -403,7 +404,7 @@ async function write(
   { credential, capabilities }: { credential: string | null; capabilities: string },
 ) {
   const db = env.DB as PagesD1Database;
-  await ready(db);
+  await membershipsReady(db);
   const stored = storedOrganizations(organizations);
   const table = "pages_organization_memberships";
   await db
@@ -483,7 +484,7 @@ export async function directoryAccess(
 ): Promise<{ credential: string | null; capabilities: DirectoryCapability[] } | null> {
   const directory = directoryAccount(env, identity, now);
   if (!directory || !identity) return null;
-  await ready(env.DB as PagesD1Database);
+  await membershipsReady(env.DB as PagesD1Database);
   const row = await evidenceRow(env, identity.principal, directory);
   if (
     !row ||
