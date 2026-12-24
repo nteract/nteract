@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
-import { focusUrl, readFocusParam, shownFocus, writePageRoute } from "../shared/routes.ts";
+import {
+  FOCUS_LINK_EVENT,
+  focusUrl,
+  readFocusParam,
+  shownFocus,
+  writePageRoute,
+} from "../shared/routes.ts";
 import {
   EXPANDED_STATE_KEY,
   matchesCurrentFocus,
@@ -20,6 +26,9 @@ function createFakeWindow(initialUrl) {
   let pushCalls = 0;
   let replaceCalls = 0;
   const listeners = new Set();
+  const linkListeners = new Set();
+  const listenersOf = (type) =>
+    type === "popstate" ? listeners : type === FOCUS_LINK_EVENT ? linkListeners : new Set();
 
   const resolve = (url) => new URL(url ?? stack[index].url, stack[index].url).href;
   const emitPop = () => {
@@ -53,10 +62,15 @@ function createFakeWindow(initialUrl) {
       },
     },
     addEventListener(type, listener) {
-      if (type === "popstate") listeners.add(listener);
+      listenersOf(type).add(listener);
     },
     removeEventListener(type, listener) {
-      if (type === "popstate") listeners.delete(listener);
+      listenersOf(type).delete(listener);
+    },
+    /** A link in the open document: its own entry, then the shell's event. */
+    followLink(url) {
+      win.history.pushState({ pageId: PAGE_ID }, "", url);
+      for (const listener of Array.from(linkListeners)) listener();
     },
     simulateBack() {
       if (index > 0) {
@@ -255,4 +269,48 @@ test("openImageViewer and openDiagramViewer integrate with browser URL and popst
   assert.equal(dom.window.history.state[EXPANDED_STATE_KEY], true);
   diagram.close({ unmounting: true });
   assert.equal(diagram.state.name, "closed");
+});
+
+test("a link to the item an overlay shows keeps it open, and it closes from the link's entry", async () => {
+  const win = createFakeWindow(`https://pages.invalid/p/${PAGE_ID}/Demo`);
+  let closed = 0;
+  const handle = openExpandedHistory({
+    focus: { kind: "view", id: "revenue" },
+    onClose: () => closed++,
+    win,
+  });
+  win.followLink("?thread=t1&view=revenue");
+  assert.equal(closed, 0);
+  // Back to the entry the overlay pushed still names it.
+  win.simulateBack();
+  assert.equal(closed, 0);
+  win.followLink("?thread=t1&view=revenue");
+  handle.close();
+  await Promise.resolve();
+  assert.equal(win.counts().backCalls, 0, "the link's entry isn't the overlay's to leave");
+  assert.equal(win.location.href, `https://pages.invalid/p/${PAGE_ID}/Demo?thread=t1`);
+});
+
+test("a link to another item closes the overlay without moving history", async () => {
+  for (const focus of [{ kind: "view", id: "revenue" }, null]) {
+    const win = createFakeWindow(`https://pages.invalid/p/${PAGE_ID}/Demo`);
+    let closed = 0;
+    const handle = openExpandedHistory({
+      focus,
+      onClose: () => {
+        closed++;
+        handle.close();
+      },
+      win,
+    });
+    const { replaceCalls } = win.counts();
+    win.followLink("?view=forecast");
+    await Promise.resolve();
+    assert.equal(closed, 1);
+    assert.equal(win.location.href, `https://pages.invalid/p/${PAGE_ID}/Demo?view=forecast`);
+    assert.equal(win.counts().backCalls, 0);
+    assert.equal(win.counts().replaceCalls, replaceCalls);
+    win.simulateBack();
+    assert.equal(closed, 1, "it stopped listening");
+  }
 });

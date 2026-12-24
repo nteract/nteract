@@ -29,6 +29,7 @@ import { createPortal } from "react-dom";
 import { Boxes, ExternalLink, FileText, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isPlainNavigation } from "../shared/routes.ts";
+import { linkQuery } from "./app-links.ts";
 import { takesFocus } from "./editor-focus.ts";
 import { openInNewTab } from "./link-destination.ts";
 import { PAGE_LINK_CARD_CLASS, PageLinkCards } from "./page-link-card.ts";
@@ -78,7 +79,11 @@ export type PageLinkCardProps = {
   refs: PageRefs;
   currentPageId?: string | null;
   currentProjectId?: string | null;
-  onOpenRoute: (route: PageLinkRoute, anchor: string | null) => void;
+  onOpenRoute: (
+    route: PageLinkRoute,
+    anchor: string | null,
+    query: ReturnType<typeof linkQuery>,
+  ) => void;
 };
 
 /**
@@ -144,8 +149,9 @@ export const targetRoute = (target: { kind: "page" | "project"; id: string }): P
  * - `currentPageId`: the Page open now, whose links are section links.
  * - `currentProjectId`: the Project whose content is open now, whose own
  *   links get no card.
- * - `onOpenRoute(route, anchor)`: open a Page or a Project in place, as an
- *   in-app link does (main.tsx openRoute).
+ * - `onOpenRoute(route, anchor, query)`: open a Page or a Project in place,
+ *   with the thread, view or image its link names, as an in-app link does
+ *   (main.tsx openRoute).
  */
 export function PageLinkCard({
   refs,
@@ -175,7 +181,11 @@ export function PageLinkCard({
       target={target}
       onOpen={() => {
         cards.acted();
-        latest.current.onOpenRoute(targetRoute(target), target.anchor);
+        latest.current.onOpenRoute(
+          targetRoute(target),
+          target.anchor,
+          linkQuery(new URL(target.href)),
+        );
       }}
     />
   );

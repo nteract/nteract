@@ -110,8 +110,8 @@ function GoToOutline({
                     ? `${item.text}, with ${peers.map((peer) => peer.name).join(", ")}`
                     : undefined
                 }
-                // HeadingAnchors follows the click: it scrolls to the
-                // heading, also one the address already names.
+                // The shell follows the link (app-links.ts): it scrolls to
+                // the heading, also one the address already names.
                 onClick={() => {
                   onNavigate();
                   onClose();
@@ -200,8 +200,8 @@ export function GoToPage({
                 onClick={(event) => {
                   onNavigate();
                   onClose();
-                  // HeadingAnchors follows a heading's link. Text before the
-                  // first heading has no anchor: it is at the top.
+                  // The shell follows a heading's link (app-links.ts). Text
+                  // before the first heading has no anchor: it is at the top.
                   if (match.heading) return;
                   event.preventDefault();
                   scrollPageTo(0);

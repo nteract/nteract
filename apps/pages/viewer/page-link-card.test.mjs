@@ -1003,10 +1003,11 @@ test("the card's face follows its refs", () => {
   assert.equal(editedLabel("2026-11-04T12:00:00Z", now, "en"), "Edited 2 days ago");
 });
 
-async function mountCard({ parent } = {}) {
+async function mountCard({ parent, query = "" } = {}) {
   document.body.replaceChildren();
   const scope = parent?.() ?? document.body;
   const a = link(other, { parent: scope });
+  if (query) a.href += query;
   const scheduler = new VirtualTimeScheduler();
   const pendingAnswers = [];
   const refs = new PageRefs({
@@ -1023,7 +1024,7 @@ async function mountCard({ parent } = {}) {
       createElement(PageLinkCard, {
         refs,
         currentPageId: here,
-        onOpenRoute: (route, anchor) => opened.push({ route, anchor }),
+        onOpenRoute: (route, anchor, query) => opened.push({ route, anchor, query }),
       }),
     ),
   );
@@ -1082,7 +1083,13 @@ test("the card draws loading, readable, unavailable and failed faces", async () 
       new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
     ),
   );
-  assert.deepEqual(m.opened, [{ route: { kind: "page", pageId: other }, anchor: null }]);
+  assert.deepEqual(m.opened, [
+    {
+      route: { kind: "page", pageId: other },
+      anchor: null,
+      query: { thread: null, item: null },
+    },
+  ]);
   assert.equal(m.card(), null);
   assert.equal(m.a.getAttribute("aria-describedby"), null, "removed with the card");
   await act(async () => m.root.unmount());
@@ -1658,6 +1665,34 @@ const PROJECT_META = {
   description: "Ship link previews.\nThen chits.",
   role: "viewer",
 };
+
+test("Open keeps the thread and view its link names", async () => {
+  const m = await mountCard({ query: "?thread=t1&view=sales#goals" });
+  await m.answer("meta", {
+    v: 1,
+    page_id: other,
+    title: "Plan",
+    state: "active",
+    role: "viewer",
+    content_updated_at: new Date().toISOString(),
+  });
+  await act(async () =>
+    m
+      .card()
+      .querySelector(".page-link-card-actions a")
+      .dispatchEvent(
+        new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
+      ),
+  );
+  assert.deepEqual(m.opened, [
+    {
+      route: { kind: "page", pageId: other },
+      anchor: "goals",
+      query: { thread: "t1", item: { kind: "view", id: "sales" } },
+    },
+  ]);
+  await act(async () => m.root.unmount());
+});
 
 test("a Project card draws its label, title, description, first screen and actions", async () => {
   const m = await mountProjectCard();

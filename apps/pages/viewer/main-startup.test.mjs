@@ -13,7 +13,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { PAGE_RECONNECTING, SERVER_UNREACHABLE_ACTION, SESSION_ENDED } from "./alerts.ts";
 import { store as localCatalog } from "./local-catalog.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
-import { readPageRoute } from "../shared/routes.ts";
+import { EXPANDED_STATE_KEY, FOCUS_LINK_EVENT, readPageRoute } from "../shared/routes.ts";
 import { safeReturnTo } from "../worker/http-safety.ts";
 
 // Sign-out leaves for / through location.href, a navigation jsdom can't
@@ -2125,7 +2125,7 @@ test("retrying Project access updates only the installed content document's shar
   globalThis.__openPage = async (id) => fakeSession(id, "one", "Project content");
   history.replaceState(null, "", `/p/${ROADMAP}`);
   let fail = true;
-  await boot(signedIn, {
+  const app = await boot(signedIn, {
     ...catalog,
     read_page: { page_id: ROADMAP, kind: "project", project_id: PROJECT, breadcrumbs: [] },
     get_project: () =>
@@ -4373,4 +4373,302 @@ test("Projects that keep naming someone else after an account change stop at the
   for (let i = 0; i < 4; i++) await settle();
   assert.equal(toolCalls(app, "list_projects"), asked, "and then it stops");
   assert.equal(projectsFailed(), true, "Try again is what is left");
+});
+
+/** View transitions as the browser runs them: the update waits for a frame,
+ * which the test takes. */
+function viewTransitions(t) {
+  const views = [];
+  document.startViewTransition = (update) => {
+    const view = { released: false, frame: null };
+    let ran = null;
+    view.frame = () => act(async () => void (ran ??= update().then(() => (view.released = true))));
+    views.push(view);
+    return {
+      skipTransition: () => queueMicrotask(() => (ran ??= update())),
+      ready: Promise.resolve(),
+      finished: Promise.resolve(),
+    };
+  };
+  t.after(() => delete document.startViewTransition);
+  return views;
+}
+
+test("opening a Page keeps the library until it is pictured, then holds it for the preview", async (t) => {
+  cleanUp(t);
+  t.mock.method(localCatalog, "list", async () => []);
+  history.replaceState(null, "", "/");
+  globalThis.__openPage = () => new Promise(() => {});
+  const answer = deferredAnswer();
+  await boot(signedIn, previewCatalog, { connect: () => answer.promise });
+  await settle();
+  const views = viewTransitions(t);
+  await click(pageLinks().find((link) => linkTitle(link) === "Private plan"));
+  assert.equal(views.length, 1);
+  assert.equal(location.pathname, "/", "nothing moves before the picture");
+  assert.ok(document.querySelector(".library-view"));
+  await views[0].frame();
+  assert.equal(shownPagePath(), `/p/${PREVIEW_PAGE}`);
+  assert.equal(views[0].released, false, "the picture covers the bare wait");
+  answer.resolve(previewAnswer("one"));
+  await settle();
+  assert.equal(showing(), true);
+  assert.equal(views[0].released, true, "the preview draws, so the picture goes");
+});
+
+test("a refused open ends the hold on its own screen, and Back ends it on the library", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", "/");
+  let refuse;
+  globalThis.__openPage = () => new Promise((_, reject) => (refuse = reject));
+  await boot(signedIn, previewCatalog);
+  await settle();
+  const views = viewTransitions(t);
+  const row = () => pageLinks().find((link) => linkTitle(link) === "Private plan");
+  await click(row());
+  await views[0].frame();
+  assert.ok(await until(() => refuse));
+  assert.equal(views[0].released, false);
+  await act(async () =>
+    refuse(Object.assign(new Error("No access"), { status: 403, code: "access_denied" })),
+  );
+  assert.ok(await until(() => views[0].released));
+  assert.equal(document.querySelector("main.session-gate"), null);
+
+  await act(async () => {
+    history.pushState(null, "", "/");
+    window.dispatchEvent(new window.PopStateEvent("popstate"));
+  });
+  await settle();
+  await click(row());
+  await views[1].frame();
+  assert.equal(shownPagePath(), `/p/${PREVIEW_PAGE}`);
+  await act(async () => {
+    history.pushState(null, "", "/");
+    window.dispatchEvent(new window.PopStateEvent("popstate"));
+  });
+  await settle();
+  assert.equal(views[1].released, true);
+  assert.ok(document.querySelector(".library-view"));
+  assert.equal(document.documentElement.hasAttribute("aria-busy"), false);
+});
+
+test("a link in the loading preview opens its Page in place", async (t) => {
+  t.after(() => delete globalThis.__openPage);
+  const answer = deferredAnswer();
+  await bootPreview({ current: "one" }, answer);
+  const response = await previewAnswer("one").json();
+  response.preview.blocks[0].content = [
+    ["p", {}, ["a", { href: `/p/${ROADMAP}?thread=t1` }, "Next"]],
+  ];
+  answer.resolve(Response.json(response));
+  await settle();
+  const link = document.querySelector(".page-preview a");
+  const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+  await act(async () => void link.dispatchEvent(event));
+  await settle();
+  assert.equal(event.defaultPrevented, true, "no document load");
+  assert.equal(`${location.pathname}${location.search}`, `/p/${ROADMAP}?thread=t1`);
+});
+
+test("a slow open draws the session check's mark over its status", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", `/p/${PREVIEW_PAGE}`);
+  globalThis.__openPage = () => new Promise(() => {});
+  await boot(signedIn, catalog);
+  await settle();
+  const screen = document.querySelector("main.session-gate");
+  assert.equal(screen?.querySelector('[role="status"]')?.textContent, "Opening…");
+  assert.ok(screen.querySelector(".session-gate-emblem[aria-hidden] .session-cursors svg"));
+});
+
+test("Back within an open Project, and links to its own views, keep its session", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  windowEvents(t);
+  const opened = [];
+  globalThis.__openPage = async (id) => {
+    opened.push(id);
+    return fakeSession(id, "one", "Launch");
+  };
+  history.replaceState(null, "", `/project/${PROJECT}`);
+  const app = await boot(signedIn, {
+    ...catalog,
+    read_page: { page_id: ROADMAP, kind: "project", project_id: PROJECT, breadcrumbs: [] },
+    get_project: { project_id: PROJECT, document_id: ROADMAP, role: "owner" },
+  });
+  assert.ok(await until(() => pageAction("Copy link")));
+  await settle();
+  const heard = [];
+  const listen = (event) => heard.push(`${event.type} ${location.search}`);
+  for (const type of ["popstate", FOCUS_LINK_EVENT]) {
+    window.addEventListener(type, listen);
+    t.after(() => window.removeEventListener(type, listen));
+  }
+  const listed = app.requests.length;
+  const link = document.createElement("a");
+  link.href = `/project/${PROJECT}?view=sales#goals`;
+  document.body.append(link);
+  t.after(() => link.remove());
+  await click(link);
+  await settle();
+  assert.equal(location.search, "?view=sales");
+  assert.equal(location.hash, "#goals");
+  // The shell's Back handling and HeadingScroll both run on popstate alone.
+  assert.deepEqual(heard, [`${FOCUS_LINK_EVENT} ?view=sales`]);
+  assert.equal(app.requests.length, listed, "the shell doesn't follow its own address again");
+  await act(async () => history.back());
+  await settle();
+  assert.equal(location.search, "");
+  assert.deepEqual(opened, [ROADMAP]);
+});
+
+const popTo = (path) =>
+  act(async () => {
+    history.pushState(null, "", path);
+    window.dispatchEvent(new window.PopStateEvent("popstate"));
+  });
+/** Follow a link to `href` from the open screen. */
+const followHref = async (t, href) => {
+  const link = document.createElement("a");
+  link.href = href;
+  document.body.append(link);
+  t.after(() => link.remove());
+  await click(link);
+};
+/** The shell's own events have to be the document's kind. */
+const windowEvents = (t) => {
+  const { Event } = globalThis;
+  globalThis.Event = window.Event;
+  t.after(() => (globalThis.Event = Event));
+};
+
+for (const [name, move] of [
+  ["Back", () => popTo(`/p/${PLAN}#h1`)],
+  ["a heading link", (t) => followHref(t, "#h1")],
+  ["a thread link", (t) => followHref(t, `/p/${PLAN}?thread=t1`)],
+])
+  test(`${name} within the Page calls off an open still waiting for its picture`, async (t) => {
+    cleanUp(t);
+    windowEvents(t);
+    globalThis.__editor = editorSurface;
+    const opened = [];
+    globalThis.__openPage = async (id) => {
+      opened.push(id);
+      return fakeSession(id, "one", "Plan");
+    };
+    history.replaceState(null, "", `/p/${PLAN}#h2`);
+    await boot(signedIn, {
+      ...catalog,
+      read_page: { page_id: PLAN, kind: "page", breadcrumbs: [] },
+    });
+    assert.ok(await until(() => pageAction("Copy link")));
+    const views = viewTransitions(t);
+    await followHref(t, `/p/${ROADMAP}`);
+    assert.equal(views.length, 1);
+    await move(t);
+    const shown = location.href;
+    await views[0].frame();
+    await settle();
+    assert.equal(location.href, shown);
+    assert.equal(readPageRoute(shown).pageId, PLAN);
+    assert.deepEqual(opened, [PLAN]);
+    assert.equal(document.documentElement.hasAttribute("aria-busy"), false);
+  });
+
+test("Restore replaces the trashed session at once, so going Home can't drop it", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  const left = [];
+  let opens = 0;
+  globalThis.__openPage = (id) => {
+    if (++opens > 1) return new Promise(() => {});
+    const session = fakeSession(id, "one", "Plan");
+    const { leave } = session;
+    return Promise.resolve(
+      Object.assign(session, {
+        canRestore: true,
+        leave: () => (left.push("leave"), leave()),
+        restore: () => (left.push("restore"), leave()),
+      }),
+    );
+  };
+  history.replaceState(null, "", `/p/${PLAN}`);
+  await boot(signedIn, {
+    ...catalog,
+    read_page: { page_id: PLAN, kind: "page", breadcrumbs: [] },
+    restore_page: { page_id: PLAN, applied: true },
+  });
+  const restore = await until(() => pageAction("Restore from Trash"));
+  assert.ok(restore);
+  const views = viewTransitions(t);
+  await click(restore);
+  assert.ok(await until(() => opens === 2));
+  assert.equal(views.length, 0, "the same Page isn't a screen to hold");
+  await popTo("/");
+  await settle();
+  assert.deepEqual(left, ["restore"]);
+  assert.ok(document.querySelector(".library-view"));
+});
+
+test("Back to a Project just as another Page installs opens the Project", async (t) => {
+  cleanUp(t);
+  globalThis.__editor = editorSurface;
+  const opened = [];
+  globalThis.__openPage = async (id) => {
+    opened.push(id);
+    const session = fakeSession(id, "one", id === ROADMAP ? "Launch" : "Plan");
+    if (id !== PLAN) return session;
+    // The shell subscribes while it installs, before its render commits.
+    const { subscribe } = session;
+    session.subscribe = (listener) => {
+      session.subscribe = subscribe;
+      history.pushState(null, "", `/project/${PROJECT}`);
+      window.dispatchEvent(new window.PopStateEvent("popstate"));
+      return subscribe(listener);
+    };
+    return session;
+  };
+  history.replaceState(null, "", `/project/${PROJECT}`);
+  await boot(signedIn, {
+    ...catalog,
+    read_page: ({ page_id }) =>
+      page_id === ROADMAP
+        ? { page_id, kind: "project", project_id: PROJECT, breadcrumbs: [] }
+        : { page_id, kind: "page", breadcrumbs: [] },
+    get_project: { project_id: PROJECT, document_id: ROADMAP, role: "owner" },
+  });
+  assert.ok(await until(() => pageAction("Copy link")));
+  await settle();
+  await popTo(`/p/${PLAN}`);
+  await until(() => opened.length === 3);
+  await settle();
+  assert.deepEqual(opened, [ROADMAP, PLAN, ROADMAP]);
+  assert.equal(document.querySelector(".document-print-title")?.textContent, "Launch");
+});
+
+test("every link followed within the open Page tells its overlays", async (t) => {
+  cleanUp(t);
+  windowEvents(t);
+  globalThis.__editor = editorSurface;
+  globalThis.__openPage = async (id) => fakeSession(id, "one", "Plan");
+  history.replaceState(null, "", `/p/${PLAN}`);
+  await boot(signedIn, {
+    ...catalog,
+    read_page: { page_id: PLAN, kind: "page", breadcrumbs: [] },
+  });
+  assert.ok(await until(() => pageAction("Copy link")));
+  await settle();
+  const heard = [];
+  const listen = () => heard.push(`${location.search}${location.hash}`);
+  window.addEventListener(FOCUS_LINK_EVENT, listen);
+  t.after(() => window.removeEventListener(FOCUS_LINK_EVENT, listen));
+  // A maximized table's own entry.
+  history.pushState({ pageId: PLAN, [EXPANDED_STATE_KEY]: true }, "", location.href);
+  await followHref(t, "#goals");
+  assert.equal(EXPANDED_STATE_KEY in history.state, false, "the heading's entry is no overlay's");
+  await followHref(t, `/p/${PLAN}?thread=t1`);
+  assert.deepEqual(heard, ["#goals", "?thread=t1"]);
+  await popTo(`/p/${PLAN}`);
+  assert.equal(heard.length, 2, "Back is a popstate, which overlays hear themselves");
 });

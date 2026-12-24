@@ -121,7 +121,6 @@ async function mount(props = {}) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const opened = [];
   const notices = [];
   await act(async () =>
     root.render(
@@ -129,14 +128,13 @@ async function mount(props = {}) {
         article: { current: article },
         session,
         projectId: null,
-        onOpenRoute: (route, anchor) => opened.push({ route, anchor }),
         onError: (message) => notices.push(message),
         ...props,
         scroll,
       }),
     ),
   );
-  return { article, root, opened, notices, scroll };
+  return { article, root, notices, scroll };
 }
 
 test("a fragment in the address scrolls to its heading once the editor draws it", async () => {
@@ -217,52 +215,19 @@ test("scrolling records the position in the history entry showing the Page", asy
   scroll.stop();
 });
 
-test("a read-only link to a heading scrolls in place and puts it in the address", async () => {
-  history.replaceState(null, "", `/p/${pageId}`);
+test("showing a section scrolls to it and puts it in the address", async () => {
+  history.replaceState(null, "", `/p/${pageId}?thread=t1`);
   scrolled.length = 0;
-  const { article, root, opened } = await mount();
-  const one = drawBlock(
-    article,
-    "one",
-    `<h1>Overview</h1><a href="http://localhost/p/${pageId}#getting-lean-automerge" target="_blank">Getting lean</a>`,
-  );
+  const { article, root, scroll } = await mount();
   drawBlock(article, "two", "<h2>Plan</h2><h2>Getting lean: Automerge</h2>");
-  const click = new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
-  await act(async () => one.querySelector("a").dispatchEvent(click));
+  await act(async () => scroll.showSection("getting-lean-automerge", pageId));
   await frames();
-  assert.equal(click.defaultPrevented, true, "no new tab");
-  assert.equal(location.hash, "#getting-lean-automerge");
-  assert.deepEqual(scrolled, ["Getting lean: Automerge"]);
-  assert.deepEqual(opened, []);
-  // Another Page's heading opens that Page with its anchor.
-  const link = document.createElement("a");
-  link.href = `/p/${otherId}#intro`;
-  one.append(link);
-  await act(async () =>
-    link.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })),
+  assert.equal(
+    `${location.search}${location.hash}`,
+    "?thread=t1#getting-lean-automerge",
+    "the address keeps its search",
   );
-  assert.deepEqual(opened, [
-    {
-      route: { kind: "page", pageId: otherId, path: `/p/${otherId}`, slug: null },
-      anchor: "intro",
-    },
-  ]);
-  // A modified click keeps the browser's new tab; an outside link is left alone.
-  const modified = new window.MouseEvent("click", {
-    bubbles: true,
-    cancelable: true,
-    metaKey: true,
-  });
-  await act(async () => one.querySelector("a").dispatchEvent(modified));
-  assert.equal(modified.defaultPrevented, false);
-  const outside = document.createElement("a");
-  outside.href = "https://example.com/#plan";
-  one.append(outside);
-  const away = new window.MouseEvent("click", { bubbles: true, cancelable: true });
-  // jsdom doesn't navigate; only whether the click was taken matters.
-  outside.addEventListener("click", (event) => event.preventDefault(), { once: true });
-  await act(async () => outside.dispatchEvent(away));
-  assert.equal(opened.length, 1);
+  assert.deepEqual(scrolled, ["Getting lean: Automerge"]);
   await act(async () => root.unmount());
 });
 

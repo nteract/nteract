@@ -1,8 +1,7 @@
 // Links to a Page's headings: the "#" beside a heading under the pointer
 // copies its link, a fragment in the address scrolls to its heading once the
 // Page has synced and drawn it, Back and Forward return to the entry's
-// scroll position, and links in Page content to this app's
-// Pages open in place instead of in a new tab.
+// scroll position. app-links.ts follows links to headings.
 //
 // Anchors are computed from the document (model/heading-anchors.ts). The
 // editor owns its DOM, so nothing here writes ids into it: a heading is
@@ -23,13 +22,7 @@ import {
 } from "rxjs";
 import { Hash } from "lucide-react";
 import { pageHeadingAnchors } from "../model/heading-anchors.ts";
-import {
-  anchorFragment,
-  isPlainNavigation,
-  readPageRoute,
-  rememberScroll,
-  writeRoute,
-} from "../shared/routes.ts";
+import { readPageRoute, rememberScroll } from "../shared/routes.ts";
 import {
   SEEK_MS,
   SETTLE_MS,
@@ -37,7 +30,6 @@ import {
   headingForAnchor,
   headingPosition,
   headingScrollActive,
-  inAppLink,
 } from "./heading-links.ts";
 import { routeIdOf } from "./heading-scroll.ts";
 import { pageScrollRange, pageScrollTop, scrollPageTo } from "./page-scroller.ts";
@@ -46,10 +38,6 @@ import { useStore } from "./store.ts";
 export type HeadingScroll = import("./heading-scroll.ts").HeadingScroll;
 export type HeadingScrollTarget = import("./heading-scroll.ts").HeadingScrollTarget;
 export type HeadingScrollEvent = import("./heading-scroll.ts").HeadingScrollEvent;
-export type InAppTargetRoute = Extract<
-  import("../shared/routes.ts").PageRoute,
-  { kind: "page" | "project" }
->;
 export type HoveredHeading = { anchor: string; text: string; top: number; left: number };
 export type HeadingAnchorsSession = {
   pageId?: string | null;
@@ -60,7 +48,6 @@ export type HeadingAnchorsProps = {
   session?: HeadingAnchorsSession | null;
   projectId?: string | null;
   scroll: HeadingScroll;
-  onOpenRoute: (route: InAppTargetRoute, anchor: string | null) => void;
   onError?: (message: string) => void;
 };
 
@@ -93,22 +80,19 @@ const reachable = (y: number): boolean => y <= 0 || pageScrollRange() >= y;
 /**
  * `session` is the open Page's session; `projectId` the Project whose route
  * shows it, if any. `scroll` is the shell's HeadingScroll (heading-scroll.ts):
- * this reports its target drawn and runs its scrolls. `onOpenRoute(route,
- * anchor)` opens another Page or Project (readPageRoute's answer) with a
- * heading to show.
+ * this reports its target drawn and runs its scrolls.
  */
 export function HeadingAnchors({
   article,
   session,
   projectId,
   scroll: scroller,
-  onOpenRoute,
   onError,
 }: HeadingAnchorsProps) {
   const scroll = useStore(scroller.store);
   const [hovered, setHovered] = useState(null as HoveredHeading | null);
-  const latest = useRef({ session, projectId, onOpenRoute, onError });
-  latest.current = { session, projectId, onOpenRoute, onError };
+  const latest = useRef({ session, projectId, onError });
+  latest.current = { session, projectId, onError };
   const pageId = session?.pageId ?? null;
 
   const anchorsNow = () => {
@@ -196,42 +180,6 @@ export function HeadingAnchors({
       .pipe(auditTime(SCROLL_RECORD_MS))
       .subscribe(remember);
     return () => subscription.unsubscribe();
-  }, []);
-
-  /**
-   * Show heading `anchor` of the open Page and put it in the address.
-   */
-  function showHere(anchor: string) {
-    const routeId = shownRouteId() ?? latest.current.session?.pageId ?? null;
-    const state = history.state as Record<string, unknown> | null;
-    writeRoute(`${location.pathname}${location.search}${anchorFragment(anchor)}`, {
-      state,
-    });
-    scroller.request(routeId, anchor);
-  }
-
-  // Links in Page content to this app's Pages open here. The editor handles
-  // a click on a link it edits (its link menu); a read-only Page's links and
-  // the menu's Open link come here.
-  useEffect(() => {
-    const click = (event: MouseEvent) => {
-      if (!isPlainNavigation(event)) return;
-      const targetEl = event.target as Element | null;
-      const link = targetEl?.closest?.("a[href]");
-      if (!link || link.hasAttribute("download") || link.closest(".wordgard-widget")) return;
-      if (!link.closest("[data-block-id], .link-popover, .page-outline, .go-to-page")) return;
-      const target = inAppLink(link.getAttribute("href"), location.href);
-      if (!target) return;
-      event.preventDefault();
-      const here =
-        target.samePage ||
-        (target.route.kind === "page" && target.route.pageId === latest.current.session?.pageId);
-      if (here) {
-        if (target.anchor) showHere(target.anchor);
-      } else latest.current.onOpenRoute(target.route, target.anchor);
-    };
-    document.addEventListener("click", click);
-    return () => document.removeEventListener("click", click);
   }, []);
 
   // The "#" beside the heading under the pointer. A heading's row reaches
@@ -385,7 +333,7 @@ export function HeadingAnchors({
   // section's link. Only a failed copy reports.
 
   async function copy(anchor: string) {
-    showHere(anchor);
+    scroller.showSection(anchor, shownRouteId() ?? latest.current.session?.pageId ?? null);
     try {
       await navigator.clipboard.writeText(location.href);
     } catch {

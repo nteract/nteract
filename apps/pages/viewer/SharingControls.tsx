@@ -16,7 +16,7 @@ import {
   linkAccessProjection,
 } from "./sharing-projection.ts";
 import { LinkAccess } from "./LinkAccess.tsx";
-import { copyLinkPath, readPageRoute } from "../shared/routes.ts";
+import { copyLinkPath, pageLinkPath, readPageRoute } from "../shared/routes.ts";
 import { sessionTitle } from "./address-slug.ts";
 
 import { FigurePreviewAction, PreviewEntry } from "./PreviewEntry.tsx";
@@ -683,10 +683,7 @@ function PageSharing({
                 const detail = inheritedSourceSummary(source);
                 return (
                   <p key={source.page_id} className="page-sharing-note">
-                    Inherited from{" "}
-                    <a href={`/p/${encodeURIComponent(source.page_id)}`}>
-                      {source.title || "Untitled"}
-                    </a>
+                    Inherited from <a href={pageLinkPath(source)}>{source.title || "Untitled"}</a>
                     {detail ? ` (${detail})` : ""}. Manage access on that Page.
                   </p>
                 );

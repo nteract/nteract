@@ -9,10 +9,19 @@
 // - Landing directly on a deeplink (`?view=<id>` or `?image=<id>`) auto-opens
 //   once without pushing; closing clears the query param via `replaceState` so
 //   it never kicks the reader off the Page.
+// - A link followed while an overlay is open adds an entry of its own. An
+//   overlay the link names stays open and closes from the new entry; any other
+//   closes and leaves history alone.
 // - Unmounting (`close({ unmounting: true })`) only removes listeners and never
 //   mutates history.
 
-import { EXPANDED_STATE_KEY, focusUrl, readFocusParam, focusDocumentId } from "../shared/routes.ts";
+import {
+  EXPANDED_STATE_KEY,
+  FOCUS_LINK_EVENT,
+  focusUrl,
+  readFocusParam,
+  focusDocumentId,
+} from "../shared/routes.ts";
 import type { FocusTarget } from "../shared/routes.ts";
 
 export { EXPANDED_STATE_KEY };
@@ -29,8 +38,8 @@ type WindowLike = {
     back(): void;
   };
   readonly location?: { readonly href: string };
-  addEventListener(type: "popstate", listener: () => void): void;
-  removeEventListener(type: "popstate", listener: () => void): void;
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
 };
 
 const pendingBack = new WeakMap<WindowLike, () => void>();
@@ -71,17 +80,23 @@ export function matchesCurrentFocus(
   return sameFocus(readFocusParam(win.location.href), target);
 }
 
-/** Follow Forward within the same document while an embed is still mounted. */
+/** Follow Forward, or a link to the embed, within the same document while the
+ * embed is still mounted. */
 export function watchFocusHistory(node: Element | Text, revisit: () => void) {
   const win = node.ownerDocument.defaultView;
   if (!canUseHistory(win)) return () => {};
   const owner = focusDocumentId(win.location.href);
-  const onPop = () =>
+  // A microtask later, so an overlay this replaces has closed.
+  const onMove = () =>
     queueMicrotask(() => {
       if (node.isConnected && owner && focusDocumentId(win.location.href) === owner) revisit();
     });
-  win.addEventListener("popstate", onPop);
-  return () => win.removeEventListener("popstate", onPop);
+  win.addEventListener("popstate", onMove);
+  win.addEventListener(FOCUS_LINK_EVENT, onMove);
+  return () => {
+    win.removeEventListener("popstate", onMove);
+    win.removeEventListener(FOCUS_LINK_EVENT, onMove);
+  };
 }
 
 /**
@@ -102,9 +117,12 @@ export function openExpandedHistory({
 
   pendingBack.delete(win);
   let ended = false;
-  let closedByPop = false;
-  const pushed = !fromUrl;
-  const ownsEntry = pushed || isExpandedState(win.history.state);
+  let closedByMove = false;
+  // Whether the overlay lives only on the entry it pushed. One a link names
+  // lives on every entry that names it.
+  let pushed = !fromUrl;
+  // Whether the current entry is an overlay's own, which closing goes back from.
+  let ownsEntry = pushed || isExpandedState(win.history.state);
 
   if (pushed) {
     const nextUrl = focusUrl(win.location.href, focus);
@@ -118,27 +136,41 @@ export function openExpandedHistory({
     }
   }
 
+  const named = () => !!focus && sameFocus(readFocusParam(win.location.href), focus);
+  const stop = () => {
+    win.removeEventListener("popstate", onPopState);
+    win.removeEventListener(FOCUS_LINK_EVENT, onFocusLink);
+  };
+  const leave = () => {
+    closedByMove = true;
+    ended = true;
+    stop();
+    onClose();
+  };
   const onPopState = () => {
     if (ended) return;
     const stillMatches = pushed
-      ? isExpandedState(win.history.state) &&
-        (!focus || sameFocus(readFocusParam(win.location.href), focus))
-      : !!focus && sameFocus(readFocusParam(win.location.href), focus);
-    if (stillMatches) return;
-    closedByPop = true;
-    ended = true;
-    win.removeEventListener("popstate", onPopState);
-    onClose();
+      ? isExpandedState(win.history.state) && (!focus || named())
+      : named();
+    if (!stillMatches) return leave();
+    ownsEntry = isExpandedState(win.history.state);
+  };
+  const onFocusLink = () => {
+    if (ended) return;
+    if (!named()) return leave();
+    pushed = false;
+    ownsEntry = isExpandedState(win.history.state);
   };
 
   win.addEventListener("popstate", onPopState);
+  win.addEventListener(FOCUS_LINK_EVENT, onFocusLink);
 
   return {
     close({ unmounting = false } = {}) {
       if (ended) return;
       ended = true;
-      win.removeEventListener("popstate", onPopState);
-      if (unmounting || closedByPop) return;
+      stop();
+      if (unmounting || closedByMove) return;
       try {
         if (ownsEntry) {
           if (isExpandedState(win.history.state)) {
