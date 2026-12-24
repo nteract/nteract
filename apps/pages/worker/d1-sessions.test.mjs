@@ -7,11 +7,13 @@ import { at, catalogFixture, id, owner } from "./catalog-fixture.mjs";
 import {
   forgetIndexBookmark,
   indexReader,
+  indexSource,
   keepIndexBookmark,
   markPagesForIndex,
   markSpaceIndexDirty,
   reportContentActivity,
   migrateCatalogIndex,
+  positionOf,
   reconcileSpaceIndex,
   spaceIndexSource,
 } from "./catalog-index.ts";
@@ -260,6 +262,48 @@ async function editedLibrary(t) {
   await reportContentActivity(l.f.env, {}, { pageId: id(1), contentUpdatedAt: at(10) });
   return l;
 }
+
+test("a bookmark that forces the primary needs no second candidate query", async (t) => {
+  const { create, list } = await library(t);
+  const index = await create(4);
+  await index();
+  const { result, by } = await list({ limit: 2 });
+  assert.equal(result.source, "index");
+  assert.ok(result.body.next_cursor);
+  assert.deepEqual(by, ["primary", "primary"], "account marker, then one candidate query");
+});
+
+test("without serving metadata only the binding itself proves a full batch came from the primary", async (t) => {
+  const { db } = await library(t);
+  const binding = db.primary;
+  const query = { principal: owner };
+  const before = binding.calls;
+  const rows = await indexSource(binding, query).next(null, 2);
+  assert.equal(rows.length, 2);
+  assert.equal(binding.calls - before, 1);
+
+  const { result, by } = await served(db, () =>
+    indexSource(db, query, NO_TIMING, binding).next(null, 2),
+  );
+  assert.deepEqual(result, rows);
+  assert.deepEqual(by, ["primary"]);
+  assert.equal(binding.calls - before, 3, "unidentified session, then the binding");
+});
+
+test("a scan that restarted on the primary stays there for its next batch", async (t) => {
+  const { db, storage } = await editedLibrary(t);
+  const reader = await indexReader(db, storage, "1");
+  const source = indexSource(db, { principal: owner }, NO_TIMING, reader);
+  const pageIds = (rows) => rows.map((row) => row.page_id);
+  const first = await served(db, () => source.next(null, 2));
+  assert.deepEqual(first.by, ["replica", "primary"], "a full batch from the replica is reread");
+  assert.deepEqual(pageIds(first.result), [id(1), id(3)]);
+  // The replica still puts Page 1 last, so its next batch would repeat it.
+  const after = positionOf("activity", first.result.at(-1));
+  const next = await served(db, () => source.next(after, 2));
+  assert.deepEqual(next.by, ["primary"]);
+  assert.deepEqual(pageIds(next.result), [id(2)]);
+});
 
 test("a walk never goes back to an older order", async (t) => {
   const { db, f } = await editedLibrary(t);
