@@ -263,9 +263,31 @@ a.subtle-button:hover {
 }
 .app-header.dashboard-header .header-navigation {
   justify-self: start;
+  gap: 0.5rem;
 }
 .app-header.dashboard-header .header-actions {
   justify-self: end;
+}
+.app-header.dashboard-header .header-home-lists {
+  margin-inline-start: 0.5rem;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 1px solid var(--border);
+  gap: 0.1rem;
+}
+.app-header.dashboard-header .header-home-lists a {
+  min-height: 34px;
+  padding: 0 0.55rem;
+  font-size: 0.875rem;
+}
+.app-header.dashboard-header .header-home-lists a:hover {
+  background: var(--accent);
+}
+.header-connect-link {
+  text-decoration: none;
+}
+.header-connect-link,
+.header-create-button {
+  flex-shrink: 0;
 }
 .header-search {
   width: 100%;
@@ -1834,37 +1856,47 @@ dialog::backdrop {
   margin-top: 1.1rem;
 }
 
-/* The Inbox control is a link drawn as the buttons beside it, with the
-   unread count as a pill. */
-.library-inbox {
-  min-height: 40px;
-  padding: 0.45rem 0.7rem;
+/* The Inbox control is an icon button with a superscript count badge when
+   threads are waiting on the person. Qualified with `a.` so it cleanly
+   overrides `a.subtle-button`'s default padding, radius, and color. */
+a.library-inbox {
+  position: relative;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
   border: 1px solid transparent;
-  border-radius: 0.5rem;
-  color: inherit;
-  font-size: 0.9rem;
-  font-weight: 500;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
   text-decoration: none;
-  white-space: nowrap;
 }
-.library-inbox:hover {
+a.library-inbox:hover {
   background: var(--accent);
+  color: var(--foreground);
 }
-.library-inbox[aria-current="page"] {
+a.library-inbox[aria-current="page"] {
   background: var(--accent);
   border-color: var(--border);
+  color: var(--foreground);
 }
 .library-inbox-count {
-  min-width: 1.25rem;
-  padding: 0.05rem 0.4rem;
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 1.05rem;
+  height: 1.05rem;
+  padding: 0 0.28rem;
   border-radius: 999px;
   background: var(--comment-anchor-line);
   color: var(--background);
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1.3;
+  font-size: 0.64rem;
+  font-weight: 700;
+  line-height: 1.05rem;
   text-align: center;
   font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px var(--background);
+  pointer-events: none;
 }
 .index-back-link {
   display: inline-flex;
@@ -2677,6 +2709,13 @@ html:has(main.workspace.document) {
   margin: 0 0 0.75rem;
   border-bottom: 1px solid var(--border);
 }
+.library-controls-empty {
+  margin: 0;
+  border-bottom: 0;
+}
+.library-controls-home {
+  border-bottom: 0;
+}
 /* Home's links to the lists (All Pages, Shared with you, Trash), where a
    tab row would sit. Too many to fit (a narrow phone) scroll sideways. */
 .home-lists {
@@ -2958,6 +2997,24 @@ p.library-state {
   border: 1px solid var(--border);
   color: var(--foreground);
 }
+@media (max-width: 1160px) {
+  .header-connect-suffix {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+@media (max-width: 1024px) {
+  .app-header.dashboard-header {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+}
 @media (max-width: 960px) and (min-width: 641px) {
   .library-controls {
     flex-direction: column;
@@ -2974,6 +3031,19 @@ p.library-state {
 @media (max-width: 900px) {
   .library-search-key {
     display: none;
+  }
+}
+@media (max-width: 760px) {
+  .header-create-suffix {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 }
 /* Phones: the "In the text" chip and time wrap under the title, and each
@@ -3013,10 +3083,68 @@ p.library-state {
   }
   .app-header.dashboard-header .header-actions {
     grid-area: actions;
+    gap: 0.35rem;
   }
   .app-header.dashboard-header .header-search {
     grid-area: search;
   }
+  .app-header.dashboard-header .header-create-button {
+    min-height: 2.75rem;
+    padding-inline: 0.7rem;
+  }
+  .app-header.dashboard-header .header-connect-link {
+    min-height: 2.5rem;
+    padding-inline: 0.6rem;
+  }
+  .app-header.dashboard-header .library-inbox {
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+  }
+}
+@media (max-width: 480px) {
+  .app-header.dashboard-header .header-connect-link {
+    width: 40px;
+    min-height: 40px;
+    padding-inline: 0;
+  }
+  .header-connect-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+@media (max-width: 360px) {
+  .app-header.dashboard-header {
+    padding-inline: 0.6rem;
+    gap: 0.45rem 0.5rem;
+  }
+  .app-header.dashboard-header .header-actions {
+    gap: 0.25rem;
+  }
+  .app-header.dashboard-header .header-create-button {
+    width: 44px;
+    padding-inline: 0;
+  }
+  .header-create-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+@media (max-width: 640px) {
   .page-library.index-view,
   .page-library.trash-view {
     padding: 1.25rem 1rem 3rem;

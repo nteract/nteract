@@ -85,6 +85,7 @@ import {
   TRASH_PATH,
   clampPagesQuery,
   groupApplies,
+  isPlainHomeLibrary,
   libraryRequest,
   libraryPath,
   normalizeLibraryView,
@@ -198,9 +199,17 @@ export type LibraryProps = {
   clock?: Clock;
   inboxCount?: InboxCount | null;
   searchBridge?: {
-    current: { change: (raw: string) => void; submit: (raw: string) => void } | null;
+    current: {
+      change: (raw: string) => void;
+      submit: (raw: string) => void;
+      showShared: () => void;
+    } | null;
   } | null;
   onQuerySync?: ((query: string) => void) | null;
+  /** The shell renders Home's list links in the header on wide viewports. */
+  headerNav?: boolean;
+  /** The shell renders Home's New Page button in the header. */
+  headerCreate?: boolean;
 };
 export type LibraryRowsProps = {
   sections: readonly LibrarySection[];
@@ -307,6 +316,8 @@ export function Library({
   inboxCount = null,
   searchBridge = null,
   onQuerySync = null,
+  headerNav = false,
+  headerCreate = false,
 }: LibraryProps) {
   // The Get started screen names the account on its example's agent caret.
   const viewerProfile = useContext(ViewerProfile);
@@ -492,6 +503,10 @@ export function Library({
         listing.load(next);
         bodySearch.show(next);
       },
+
+      showShared() {
+        chooseRef.current?.({ access: "shared", projectId: null });
+      },
     };
     return () => {
       searchBridge.current = null;
@@ -562,6 +577,8 @@ export function Library({
       if (view.failed) bodySearch.show(next);
     }
   };
+  const chooseRef = useRef(choose);
+  chooseRef.current = choose;
 
   // Card previews for grid mode and Home, one loader per mount. List mode
   // never asks, and neither does a grid that doesn't know its account.
@@ -713,14 +730,7 @@ export function Library({
   const chosen = normalizeLibraryView({ ...params, query: text, group });
   // Home shows for the plain view at /: nothing searched, filtered,
   // re-sorted or regrouped. Its rows are the listing's, most recently active first.
-  const overview =
-    home &&
-    !chosen.query &&
-    !params.query &&
-    chosen.access === null &&
-    chosen.projectId === null &&
-    chosen.sort === LIBRARY_DEFAULTS.sort &&
-    chosen.group === LIBRARY_DEFAULTS.group;
+  const overview = !params.query && isPlainHomeLibrary(home ? "home" : "pages", chosen);
   overviewNow.current = overview;
   // The list's parts, once its chunk has loaded. Home needs none of them.
   const listState = useSyncExternalStore(listChunk.subscribe, listChunk.snapshot);
@@ -843,6 +853,21 @@ export function Library({
     overview &&
     !homeRowsStale &&
     (rows.length > 0 || (!view.loading && !view.failed && !!projects?.length));
+  // On compact viewports (when the shell moves list links out of the header)
+  // tuck them beside Jump back in instead of adding a standalone row above it.
+  // Standalone <Library home /> mounts without headerCreate keep their controls
+  // row intact.
+  const listNavInHome =
+    overview && headerCreate && !headerNav && showHome && !!homeView?.recent.length;
+  const homeNav =
+    overview && !headerNav ? (
+      <HomeListNav
+        onShowAll={onShowAll ? () => onShowAll() : undefined}
+        onShared={() => choose({ access: "shared", projectId: null })}
+        onTrash={onTrash}
+      />
+    ) : null;
+  const homeControlsEmpty = overview && headerCreate && (headerNav || listNavInHome);
   // An account with nothing in the default unfiltered view sees Get started,
   // with no list options (group, sort, display) above it. It draws at once, so
   // both listings must have answered: a reload of an account that has Pages or
@@ -1015,38 +1040,31 @@ export function Library({
           onClear={() => choose({ access: null, projectId: null })}
         />
       )}
-      <div className={`library-controls${overview ? "" : " library-controls-plain"}`}>
+      <div
+        className={`library-controls${
+          overview
+            ? homeControlsEmpty
+              ? " library-controls-empty"
+              : " library-controls-home"
+            : " library-controls-plain"
+        }`}
+      >
         {overview ? (
           <>
-            {/* Home reaches each list from here; a list goes back by its
-                Home link. */}
-            <nav className="home-lists" aria-label="Lists">
-              <a href={PAGES_PATH} onClick={onShowAll && follow(() => onShowAll())}>
-                All Pages
-              </a>
-              <a
-                href={libraryPath("/", { access: "shared" })}
-                onClick={follow(() => choose({ access: "shared", projectId: null }))}
-              >
-                Shared with you
-              </a>
-              {onTrash && (
-                <a href={TRASH_PATH} onClick={follow(onTrash)}>
-                  <Trash2 size={15} aria-hidden="true" /> Trash
-                </a>
-              )}
-            </nav>
-            <div className="library-home-actions">
-              <Button
-                type="button"
-                className="library-create-button"
-                onClick={() => onCreate?.()}
-                disabled={creating}
-              >
-                <Plus size={18} aria-hidden="true" />
-                <span className="library-create-label">New Page</span>
-              </Button>
-            </div>
+            {!listNavInHome && homeNav}
+            {!headerCreate && (
+              <div className="library-home-actions">
+                <Button
+                  type="button"
+                  className="library-create-button"
+                  onClick={() => onCreate?.()}
+                  disabled={creating}
+                >
+                  <Plus size={18} aria-hidden="true" />
+                  <span className="library-create-label">New Page</span>
+                </Button>
+              </div>
+            )}
           </>
         ) : (
           list &&
@@ -1168,6 +1186,7 @@ export function Library({
             onCreateProject={onCreateProject}
             onShowProjects={onShowProjects}
             onShowAll={onShowAll}
+            listNav={listNavInHome ? homeNav : undefined}
           />
         )}
         {!overview && listState.name === "failed" && (
@@ -1246,9 +1265,51 @@ const NO_TEXT_SEARCH = new Store(NO_TEXT_SEARCH_STATE);
 const browser = () => (typeof window === "undefined" ? undefined : window);
 
 /**
- * The Inbox control: a link to /inbox with the count of threads waiting on
- * the person beside it. A count of zero, or one not known yet, shows no
- * number.
+ * Home's navigation links to each list screen (All Pages, Shared with you,
+ * Trash). Wide viewports render this compactly in the dashboard header beside
+ * the brand; narrower viewports render it beside Jump back in so half-width
+ * windows keep the header spacious.
+ */
+export function HomeListNav({
+  className = "",
+  compact = false,
+  onShowAll,
+  onShared,
+  onTrash,
+}: {
+  className?: string;
+  compact?: boolean;
+  onShowAll?: () => void;
+  onShared?: () => void;
+  onTrash?: () => void;
+}) {
+  return (
+    <nav className={`home-lists${className ? ` ${className}` : ""}`} aria-label="Lists">
+      <a href={PAGES_PATH} onClick={onShowAll && follow(onShowAll)}>
+        All Pages
+      </a>
+      <a href={libraryPath("/", { access: "shared" })} onClick={onShared && follow(onShared)}>
+        {compact ? (
+          <>
+            Shared<span className="sr-only"> with you</span>
+          </>
+        ) : (
+          "Shared with you"
+        )}
+      </a>
+      {onTrash && (
+        <a href={TRASH_PATH} onClick={follow(onTrash)}>
+          {!compact && <Trash2 size={15} aria-hidden="true" />} Trash
+        </a>
+      )}
+    </nav>
+  );
+}
+
+/**
+ * The Inbox control: an icon link to /inbox with a superscript badge showing
+ * the count of threads waiting on the person. A count of zero, or one not
+ * known yet, shows no badge.
  */
 export function InboxLink({
   waiting,
@@ -1263,11 +1324,12 @@ export function InboxLink({
     <a
       className="subtle-button library-inbox"
       href={INBOX_PATH}
+      title={waiting > 0 ? `Inbox (${waiting} waiting on you)` : "Inbox"}
       aria-current={active ? "page" : undefined}
       aria-label={waiting > 0 ? `Inbox, ${waiting} waiting on you` : "Inbox"}
       onClick={follow(() => onOpen?.())}
     >
-      <InboxIcon size={16} aria-hidden="true" /> Inbox
+      <InboxIcon size={18} aria-hidden="true" />
       {waiting > 0 && (
         <span className="library-inbox-count" aria-hidden="true">
           {waiting > 99 ? "99+" : waiting}

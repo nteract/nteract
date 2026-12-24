@@ -471,12 +471,25 @@
   border-radius: 0;
 }
 
-/* Home's control row: the links to the lists, then New Page at the end. */
+/* Home's control row: standalone Library mounts keep New Page at the end;
+   compact viewports tuck the list links beside Jump back in. */
 .library-home-actions {
   display: flex;
   align-items: center;
   margin-inline-start: auto;
   padding-bottom: 0.4rem;
+}
+.home-recent-head .home-lists {
+  margin-inline-start: 0;
+  gap: 0.1rem;
+}
+.home-recent-head .home-lists a {
+  min-height: 34px;
+  padding: 0 0.5rem;
+  font-size: 0.85rem;
+}
+.home-recent-head .home-lists a:hover {
+  background: var(--accent);
 }
 
 /* A phone's touch target for Home's two buttons. */
@@ -484,6 +497,18 @@
   .library-home-actions .library-create-button,
   .home-new-project {
     min-height: 2.75rem;
+  }
+  .home-recent-head .home-head-end {
+    width: 100%;
+    margin-inline-start: 0;
+  }
+  .home-recent-head .home-lists {
+    contain: none;
+    width: 100%;
+    margin-inline-start: -0.5rem;
+  }
+  .home-recent-head .home-lists a {
+    min-height: 44px;
   }
 }
 

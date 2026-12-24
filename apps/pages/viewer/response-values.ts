@@ -35,7 +35,9 @@ function isBrowserSession(value: unknown): value is BrowserSessionValue {
   if (
     !isResponseObject(value) ||
     !(value.identity === null || publicIdentity(value.identity)) ||
-    !optionalFlag(value.canWrite)
+    !optionalFlag(value.canWrite) ||
+    !optionalFlag(value.accountControls) ||
+    !optionalFlag(value.hasConnectedAgent)
   )
     return false;
   const menu = value.accountMenu;

@@ -474,14 +474,17 @@ try {
   for (const name of ["Grid", "List", "By date", "By Project", "Last activity", "Title"])
     await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Sort" })).toHaveCount(0);
-  // Home reaches each list by a link; it has no tab row.
-  const lists = home.getByRole("navigation", { name: "Lists" });
+  // Home reaches each list by a link in the header at desktop width; no tab row.
+  const lists = page.locator("header").getByRole("navigation", { name: "Lists" });
   for (const [name, href] of [
     ["All Pages", "/pages"],
     ["Shared with you", "/?show=shared"],
     ["Trash", "/trash"],
   ])
     await expect(lists.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
+  await expect(
+    page.locator("header").getByRole("button", { name: "New Page", exact: true }),
+  ).toBeVisible();
   await expect(page.locator(".library-tab")).toHaveCount(0);
   // Let the card previews land before the capture.
   await expect(home.locator(".home-recent .page-card-preview")).toHaveCount(5, { timeout: 30_000 });
@@ -532,6 +535,8 @@ try {
 
   for (const [scheme, width] of [
     ["dark", 1280],
+    ["light", 768],
+    ["dark", 768],
     ["light", 390],
     ["dark", 390],
   ] as const) {
@@ -543,12 +548,23 @@ try {
     });
     await view.waitForLoadState("networkidle");
     assert.ok(await noSidewaysScroll(view), `no sideways overflow at ${width}px ${scheme}`);
+    if (width <= 1024) {
+      await expect(view.locator("header nav.home-lists")).toHaveCount(0);
+      await expect(main.locator(".home-recent-head nav.home-lists")).toBeVisible();
+    } else {
+      await expect(view.locator("header nav.home-lists")).toBeVisible();
+    }
     await pictureChecks(view, scheme);
-    if (width === 390)
+    if (width === 390) {
       for (const name of ["New Page", "New Project"]) {
         const box = await view.getByRole("button", { name, exact: true }).boundingBox();
         assert.ok(box && box.height >= 44, `${name} is a 44px touch target on a phone`);
       }
+      // Verify ultra-narrow phones (320px) also fit the header without horizontal overflow.
+      await view.setViewportSize({ width: 320, height: 800 });
+      assert.ok(await noSidewaysScroll(view), `no sideways overflow at 320px ${scheme}`);
+      await view.setViewportSize({ width: 390, height: 800 });
+    }
     await capture(view, `home-${width}-${scheme}`);
     if (width === 390) {
       await view.goto(`${origin}/pages`);
@@ -559,7 +575,7 @@ try {
       assert.ok(await noSidewaysScroll(view), `no sideways overflow on /pages at ${width}px`);
       await capture(view, `all-pages-${width}-${scheme}`);
     }
-    await projectsScreen(view, `projects-${width}-${scheme}`, 11, "Choir Parts");
+    if (width !== 768) await projectsScreen(view, `projects-${width}-${scheme}`, 11, "Choir Parts");
     await view.context().close();
   }
   complete("Home and /projects stack at 390px and read in dark");

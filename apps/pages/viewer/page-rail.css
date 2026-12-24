@@ -9,8 +9,7 @@
 }
 
 .page-rail {
-  /* The back line against the level's label ("Outline", "Pages · N"). Tune
-     the two here: every level reads them. */
+  /* The back line against the outline's label ("Outline"). */
   --rail-back-top: 12px;
   --rail-back-height: 26px;
   --rail-back-size: 0.7875rem;
@@ -217,23 +216,31 @@ button.page-rail-twist:hover {
   outline-offset: 0;
 }
 
-/* ===== Filter and the level's label ===== */
-.page-rail-filter {
+/* ===== Filter bar and inline action ===== */
+.page-rail-bar {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 8px 6px 10px;
+}
+
+.page-rail-home + .page-rail-bar {
+  margin-top: 9px;
+}
+
+.page-rail-filter {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 7px;
   height: 30px;
-  margin: 6px 10px 3px;
   padding: 0 9px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md, 6px);
   color: var(--muted-foreground);
   font-size: 0.8rem;
-}
-
-.page-rail-home + .page-rail-filter {
-  margin-top: 9px;
 }
 
 .page-rail-filter:focus-within {
@@ -256,7 +263,6 @@ button.page-rail-twist:hover {
   color: var(--muted-foreground);
 }
 
-.page-rail-caption,
 .page-rail .page-outline-header {
   flex: none;
   display: flex;
@@ -272,10 +278,11 @@ button.page-rail-twist:hover {
 }
 
 .page-rail-add {
+  flex: none;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-md, 6px);
