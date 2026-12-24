@@ -54,6 +54,11 @@
  *   mark awaits nothing. The Catalog checks that a `/internal/catalog` request in this
  *   lane names one of INBOX_OPERATIONS and refuses anything else.
  *
+ * An account's own first request also records that its Catalog exists
+ * (`Catalog.place`). That writes Catalog keys, so from the `cards`, `search`
+ * and `inbox` lanes it goes through the queue, and the request waits for it
+ * only briefly.
+ *
  * The gateway builds every Catalog forward with `forwarded()`, which copies
  * only an allowlist of the caller's headers, so a client can't send
  * CATALOG_LANE_HEADER through it. Only the gateway's `allowedCards`,

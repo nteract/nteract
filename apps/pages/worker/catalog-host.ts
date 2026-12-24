@@ -70,7 +70,7 @@ import { forwardedPageLimit, quotaError } from "./page-quota.ts";
 import { AfterQueue, serialQueue } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { INBOX_OPERATIONS, OPEN_CATALOG_PATH, catalogLane } from "./catalog-lanes.ts";
-import { placeCatalog } from "./catalog-recipients.ts";
+import { catalogPlaced, placeCatalog } from "./catalog-recipients.ts";
 import {
   adoptSearchEpoch,
   migrateSearchIndex,
@@ -531,6 +531,25 @@ export class Catalog {
   async locationShape() {
     return migrateLocationShape(this.storage);
   }
+  /**
+   * placeCatalog for the account's own request, whichever lane it came in: an
+   * agent may only ever search. Placement writes `shared/` entries, so for
+   * another lane it runs in the queue. That request waits briefly, never for a
+   * busy queue; placement then finishes behind it. No host awaits a request
+   * that gets here, so the wait can't close a loop.
+   */
+  async place(principal: string, lane: string) {
+    if (lane === "queued") return placeCatalog(this.env, this.storage, principal);
+    if (await catalogPlaced(this.env, this.storage)) return;
+    try {
+      await withTimeout(
+        this.queue(() => placeCatalog(this.env, this.storage, principal)),
+        catalogIndexTimeouts.write,
+      );
+    } catch (error) {
+      logFailure(error, "catalog-placement");
+    }
+  }
   /** One Catalog request. `lane` is `cards`, `search` or `inbox` for a
    * request that runs outside the serial queue (catalog-lanes.ts); a
    * `cards` request may only name `page_cards`, a `search` one only
@@ -762,8 +781,8 @@ export class Catalog {
       if (this.ctx.id.name && this.ctx.id.name !== identity.principal)
         throw new HttpError(403, "Account access denied");
       // A Catalog that no sign-in has opened takes what was held for it now,
-      // before it answers. The other lanes write no Catalog key.
-      if (lane === "queued") await placeCatalog(this.env, this.storage, identity.principal);
+      // before it answers.
+      await this.place(identity.principal, lane);
       const body = catalogFields(await readJson(request));
       // Only page_cards, search_pages and the comment inbox's operations
       // write no Catalog key, so only they may run outside the queue, each

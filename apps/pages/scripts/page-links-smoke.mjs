@@ -21,7 +21,7 @@
 import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
-import { pageAddress } from "./page-address.mjs";
+import { pageAddress, projectAddress } from "./page-address.mjs";
 
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const output = await smokeOutput("/tmp/pages-page-links");
@@ -559,7 +559,7 @@ try {
   await expect(projectLink(page, project.project_id)).toBeVisible({ timeout: 30000 });
   await hover(page, projectLink(page, project.project_id), "readable");
   await card(page).getByRole("link", { name: "Open", exact: true }).click();
-  await expect(page).toHaveURL(`${origin}/project/${project.project_id}`, { timeout: 15000 });
+  await expect(page).toHaveURL(projectAddress(origin, project.project_id), { timeout: 15000 });
   await expect(page.locator("wg-content").first()).toContainText("Ship the hover card", {
     timeout: 30000,
   });

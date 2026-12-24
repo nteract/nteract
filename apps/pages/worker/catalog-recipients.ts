@@ -194,6 +194,13 @@ export async function deliverProjectHint(
 
 /** Set once this Catalog has recorded itself and taken what was held. */
 const PLACED = "host/placed";
+
+/** Whether `placeCatalog` has nothing left to do for this Catalog. */
+export const catalogPlaced = async (
+  env: RecipientEnv,
+  storage: PagesDurableObjectStorage,
+): Promise<boolean> => !catalogIndexEpoch(env) || !!(await storage.get(PLACED));
+
 /** The most shared Pages copied, newest first. D1 lists any others. */
 const MAX_SHARED = 1000;
 
@@ -218,7 +225,7 @@ export async function placeCatalog(
   storage: PagesDurableObjectStorage,
   principal: string,
 ): Promise<void> {
-  if (!catalogIndexEpoch(env) || (await storage.get(PLACED))) return;
+  if (await catalogPlaced(env, storage)) return;
   const db = env.DB as D1Database;
   try {
     await ready(db);

@@ -251,6 +251,14 @@ test("a Page shared before someone's first visit is found once they search", asy
   assert.deepEqual(await w.found("member", "sanderling"), [pageId]);
 });
 
+test("an account that only ever searches finds a Page shared with it later", async (t) => {
+  const w = await searchWorld(t, { newcomer: true });
+  assert.deepEqual(await w.found("member", "turnstone"), []);
+  const { page_id: pageId } = await w.create("Iota ledger", "The turnstone flips a shell.");
+  await w.setRole(pageId, "viewer");
+  assert.deepEqual(await w.found("member", "turnstone"), [pageId]);
+});
+
 test("an owner finds a Page by body and title; sharing, revoking, Trash and restore move it", async (t) => {
   const w = await searchWorld(t);
   const { page_id: pageId } = await w.create(

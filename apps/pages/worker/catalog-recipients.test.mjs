@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { at, catalogFixture, id, member, owner, viewerAcl } from "./catalog-fixture.mjs";
+import { catalogIndexTimeouts } from "./catalog-index.ts";
 import {
   deliverProjectHint,
   forgetPlacedAccounts,
@@ -289,4 +290,43 @@ test("search and comment pushes wait for a newcomer's Catalog", async (t) => {
   assert.deepEqual(await push("inboxSend", "/internal/comment-inbox-push"), { applied: false });
   assert.deepEqual(await push("inboxSend", "/internal/comment-inbox-remove"), { applied: true });
   assert.deepEqual(watched.calls, []);
+});
+
+const LANES = [
+  ["search", "search_pages", { query: "anything" }],
+  ["cards", "page_cards", { page_ids: [id(1)] }],
+  ["inbox", "list_comment_inbox", {}],
+];
+
+for (const [lane, operation, args] of LANES)
+  test(`a first request in the ${lane} lane takes what waited`, async (t) => {
+    const f = await catalogFixture(t, { sql: true });
+    f.addPage(id(1), "Shared", viewerAcl).cacheTitle();
+    await f.settle();
+    const response = await f.ask(member, operation, args, lane);
+    assert.equal(response.status, 200, await response.text());
+    assert.ok(await f.catalog(member).ctx.storage.get(`shared/${id(1)}`));
+    assert.deepEqual([...(await placedAccounts(f.env, [member]))], [member]);
+  });
+
+test("a search doesn't wait for a busy queue to place its account", async (t) => {
+  const f = await catalogFixture(t, { sql: true });
+  f.addPage(id(1), "Shared", viewerAcl).cacheTitle();
+  await f.settle();
+  t.mock.method(console, "error", () => {});
+  const write = catalogIndexTimeouts.write;
+  catalogIndexTimeouts.write = 20;
+  t.after(() => (catalogIndexTimeouts.write = write));
+  const catalog = f.catalog(member);
+  let free;
+  const busy = catalog.queue(() => new Promise((resolve) => (free = resolve)));
+  const response = await f.ask(member, "search_pages", { query: "anything" }, "search");
+  assert.equal(response.status, 200, await response.text());
+  assert.equal(await catalog.ctx.storage.get("host/placed"), undefined);
+  catalogIndexTimeouts.write = write;
+  free();
+  await busy;
+  await f.settle();
+  assert.equal(await catalog.ctx.storage.get("host/placed"), true);
+  assert.ok(await catalog.ctx.storage.get(`shared/${id(1)}`));
 });
