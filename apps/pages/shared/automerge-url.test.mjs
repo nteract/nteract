@@ -45,3 +45,17 @@ test("cbor encodes Uint8Arrays without CBOR tags and round-trips frames", () => 
   assert.equal(decoded.r, 7);
   assert.deepEqual(new Uint8Array(decoded.m), payload);
 });
+
+test("cbor.encode returns plain bytes that own exactly their buffer", () => {
+  const values = [{ seq: 1, heads: ["a".repeat(64)] }, "", new Uint8Array(100_000).fill(7)];
+  const encoded = values.map((value) => cbor.encode(value));
+  for (const bytes of encoded) {
+    assert.equal(bytes.constructor, Uint8Array);
+    assert.equal(bytes.byteOffset, 0);
+    assert.equal(bytes.buffer.byteLength, bytes.byteLength);
+  }
+  // Later encodes leave earlier results alone.
+  assert.deepEqual(cbor.decode(encoded[0]), values[0]);
+  assert.equal(cbor.decode(encoded[1]), values[1]);
+  assert.deepEqual(new Uint8Array(cbor.decode(encoded[2])), values[2]);
+});

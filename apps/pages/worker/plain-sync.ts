@@ -998,7 +998,7 @@ export class PlainSync {
     this.host.broadcast(doc.id, {
       messageId: crypto.randomUUID(),
       origin: { kind: "repo", id: HOST_SENDER_ID },
-      payload: new Uint8Array(cbor.encode(message)),
+      payload: cbor.encode(message),
     });
   }
 

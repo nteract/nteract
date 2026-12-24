@@ -125,7 +125,7 @@ export const MAX_FRAME_BYTES = 32 * 1024 * 1024;
 const DOC = /^(?:[0-9a-f]{32}|[0-9a-f]{64})$/;
 
 export const encodeFrame = (frame: WireFrame | Record<string, unknown>): Uint8Array<ArrayBuffer> =>
-  new Uint8Array(cbor.encode(frame));
+  cbor.encode(frame);
 
 const bytes = (value: unknown): Uint8Array | null =>
   value instanceof Uint8Array
