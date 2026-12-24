@@ -1602,6 +1602,7 @@ dialog::backdrop {
   }
   .has-document .document-meta {
     flex: 1;
+    min-width: 0;
   }
   .header-actions,
   .document-meta,
@@ -1630,7 +1631,18 @@ dialog::backdrop {
     font-size: 0.75rem;
   }
   .document-status .save-status {
+    min-width: 0;
+    overflow: hidden;
     white-space: nowrap;
+  }
+  .document-status .save-status-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .document-status button,
+  .document-controls {
+    flex-shrink: 0;
   }
   .peer-avatars .avatar ~ .avatar {
     display: none;

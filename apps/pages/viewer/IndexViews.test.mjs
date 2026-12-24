@@ -4903,6 +4903,59 @@ test("Get started counts the Pages in Trash from this account's own answer", asy
   }
 });
 
+test("ProjectsIndex omits the count note while paginated, loading more, or stalled", async () => {
+  const firstId = `prj_${crypto.randomUUID()}`;
+  const secondId = `prj_${crypto.randomUUID()}`;
+  const more = deferred();
+  let failSecond = true;
+  const tool = async (name, args) => {
+    if (name === "list_projects") {
+      if (!args?.cursor)
+        return {
+          projects: [{ project_id: firstId, title: "Alpha", updated_at: "2026-03-02T00:00:00Z" }],
+          next_cursor: "page-2",
+        };
+      if (failSecond) {
+        failSecond = false;
+        return more.promise;
+      }
+      return {
+        projects: [{ project_id: secondId, title: "Beta", updated_at: "2026-03-01T00:00:00Z" }],
+        next_cursor: null,
+      };
+    }
+    if (name === "list_pages") return { pages: [], next_cursor: null };
+    if (name === "page_cards") return { cards: {} };
+    return {};
+  };
+  const { host, unmount } = await mount(
+    createElement(ProjectsIndex, {
+      tool,
+      onNavigate: () => {},
+      onOpenProject: () => {},
+      onError: () => {},
+      onRetry: (retry) => retry(),
+    }),
+  );
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(host.querySelector("h1 .library-list-note"), null, "no count while cursor remains");
+
+  // Loading more (state = more): still no partial count.
+  await click(button(host, "Load more Projects"));
+  assert.equal(host.querySelector("h1 .library-list-note"), null, "no count during loadingMore");
+
+  // Stalled pagination (state = stalled): still no partial count.
+  more.reject(new Error("offline"));
+  await settle();
+  assert.equal(host.querySelector("h1 .library-list-note"), null, "no count while stalled");
+
+  // Retry finishes with cursor = null: exact count appears.
+  await click(button(host, "Try again"));
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(host.querySelector("h1 .library-list-note")?.textContent, "2 Projects");
+  await unmount();
+});
+
 test("Trash, mobile save status, and phone Project cover stylesheets keep their layout contracts", async () => {
   const { readFileSync } = await import("node:fs");
   const styleCss = readFileSync(new URL("./style.css", import.meta.url), "utf8");

@@ -231,8 +231,11 @@ export function ProjectsIndex({
     [onProjectCreated],
   );
   const loading = view.loading || (ordering && !view.failed && !view.empty);
+  const complete =
+    (snapshot.state.name === "ready" || snapshot.state.name === "rechecking") &&
+    snapshot.state.cursor === null;
   const projectCount =
-    !loading && !view.failed && !view.canLoadMore && snapshot.items.length > 0
+    !loading && complete && snapshot.items.length > 0
       ? `${snapshot.items.length} ${snapshot.items.length === 1 ? "Project" : "Projects"}`
       : null;
 

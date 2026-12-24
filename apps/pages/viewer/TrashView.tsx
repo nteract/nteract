@@ -239,7 +239,9 @@ export function TrashView({
             >
               <FileText size={17} aria-hidden="true" />
               <span className="trash-row-text">
-                <span className="page-card-title trash-row-title">{page.title || "Untitled"}</span>
+                <span id={`trash-page-${page.page_id}`} className="trash-row-title">
+                  {page.title || "Untitled"}
+                </span>
                 <span className="trash-row-meta">Trashed {trashedDate(page.trashed_at ?? "")}</span>
               </span>
             </a>
@@ -249,6 +251,7 @@ export function TrashView({
                 variant="ghost"
                 size="sm"
                 className="trash-restore"
+                aria-describedby={`trash-page-${page.page_id}`}
                 disabled={busy === page.page_id || emptyPages !== null}
                 onClick={() => restore(page)}
               >
@@ -260,6 +263,7 @@ export function TrashView({
                 size="sm"
                 className="trash-delete text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 title="Delete permanently"
+                aria-describedby={`trash-page-${page.page_id}`}
                 disabled={busy === page.page_id || emptyPages !== null}
                 onClick={(event) => review(page, event.currentTarget)}
               >

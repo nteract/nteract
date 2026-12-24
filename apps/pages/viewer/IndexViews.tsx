@@ -1,4 +1,6 @@
-// Listing controls and navigation shared by the Library and Projects views.
+// Listing controls, navigation, and shared ListHeader used across the index
+// screens (All Pages, Shared with you, Loose Pages, Search, Trash, Projects,
+// and Inbox).
 import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";

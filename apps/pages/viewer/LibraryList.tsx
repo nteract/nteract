@@ -3,10 +3,10 @@
 // which Library.tsx loads the first time it shows the list; Home (/) never
 // needs it, so none of this is on the home route's critical path.
 //
-// Trash (TrashView.tsx) rides in the same chunk: it draws the same head. A
-// deployment's _headers file holds at most 100 rules
-// (scripts/viewer-chunks.mjs HEADER_RULE_LIMIT), one per hashed file, so the
-// two screens share one file rather than each taking its own.
+// Trash (TrashView.tsx) rides in the same chunk: a deployment's _headers file
+// holds at most 100 rules (scripts/viewer-chunks.mjs HEADER_RULE_LIMIT), one
+// per hashed file, so the two screens share one chunk rather than each taking
+// its own.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowDownUp,

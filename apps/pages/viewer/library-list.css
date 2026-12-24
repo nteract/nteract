@@ -910,14 +910,14 @@ a.person-card-link:hover {
     font-size: 0.78rem;
   }
   .trash-restore {
-    min-height: 36px;
-    padding-inline: 0.55rem;
+    min-height: 44px;
+    padding-inline: 0.65rem;
     border: 1px solid var(--border);
     background: var(--card);
   }
   .trash-delete {
-    min-width: 36px;
-    min-height: 36px;
+    min-width: 44px;
+    min-height: 44px;
     padding-inline: 0;
   }
   .trash-delete-label {
