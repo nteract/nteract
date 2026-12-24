@@ -2329,8 +2329,12 @@ export class Page {
         ...(contentUpdatedAt && { content_updated_at: contentUpdatedAt }),
         shared: principal !== owner,
       });
-      return this.env.CATALOGS.getByName(principal).fetch(
-        new Request("https://pages.internal/internal/projection", { method: "POST", body }),
+      return withTimeout(
+        this.env.CATALOGS.getByName(principal).fetch(
+          new Request("https://pages.internal/internal/projection", { method: "POST", body }),
+        ),
+        serialQueueBounds.projectionMs,
+        "Catalog projection timed out",
       );
     };
     // `reported`: whether D1 took the row. If not, a Catalog far from its
@@ -2344,13 +2348,9 @@ export class Page {
       await Promise.allSettled([...due].map(deliver));
     };
     const projections = recipients.map((principal) =>
-      withTimeout(
-        principal === owner
-          ? deliver(principal)
-          : placed.then((known) => (known.has(principal) ? deliver(principal) : { ok: true })),
-        serialQueueBounds.projectionMs,
-        "Catalog projection timed out",
-      ),
+      principal === owner
+        ? deliver(principal)
+        : placed.then((known) => (known.has(principal) ? deliver(principal) : { ok: true })),
     );
     this.ctx.waitUntil(
       Promise.allSettled(projections).then((results) => {

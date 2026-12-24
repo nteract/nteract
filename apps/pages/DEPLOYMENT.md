@@ -477,6 +477,10 @@ record storage](#rollback-and-page-record-storage).
 - **Listing cursors.** Cursors are sealed with a key derived from the active
   session key, expire after 24 hours, and open under any key in the keyring
   ([Session key rotation](#session-key-rotation)).
+- **Projects held for newcomers.** A build without `pages_project_holds` never
+  reads it. A Project shared with someone who has not signed in yet stays off
+  their list until a build that reads the table runs again. Sharing it again from
+  the older build also lists it.
 - **`page_tags` isolation across rollbacks.** `page_tags` is normative with its
   own `page_tags_schema` version table, and its migration only adds
   (`CREATE ... IF NOT EXISTS`). Databases where a pre-release build recorded it

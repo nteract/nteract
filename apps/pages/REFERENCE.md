@@ -871,7 +871,9 @@ then a shared Page waits as its `pages_catalog_access` row and a shared Project
 as a row in `pages_project_holds`. The account's first queued request copies both
 into its Catalog before it answers. Accounts that had listed when this table was
 made are named from the start. A host delivers to everyone when the index is off
-or D1 fails. An account's comment inbox and search index fill after it arrives.
+or D1 fails. Arriving fills neither the search index nor the comment inbox: the
+first search asks each Page host for its text, and a Page host sends its threads
+again on a later request to that Page.
 
 Durable Objects in one isolate share module state but not I/O contexts. If the
 object that started a migration resets mid-flight, its D1 call and its expiry

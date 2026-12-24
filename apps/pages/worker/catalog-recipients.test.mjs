@@ -12,6 +12,7 @@ import {
   placedAccounts,
 } from "./catalog-recipients.ts";
 import { world } from "./projects-fixture.mjs";
+import { serialQueueBounds } from "./serial-queue.ts";
 
 const ids = ({ body }) => body.pages.map((page) => page.page_id);
 const OPEN = "https://pages.internal/internal/open";
@@ -103,6 +104,24 @@ test("a newcomer who arrives before the Page's report lands is told after it", a
   page.cacheTitle();
   await f.settle();
   assert.equal((await f.catalog(member).ctx.storage.get(`shared/${id(1)}`)).title, "Shared");
+});
+
+test("a late delivery to a Catalog that never answers ends", async (t) => {
+  const { projectionMs } = serialQueueBounds;
+  t.after(() => (serialQueueBounds.projectionMs = projectionMs));
+  serialQueueBounds.projectionMs = 20;
+  const f = await catalogFixture(t);
+  t.mock.method(console, "error", () => {});
+  const real = f.env.CATALOGS.getByName.bind(f.env.CATALOGS);
+  t.mock.method(f.env.CATALOGS, "getByName", (principal) =>
+    principal === member ? { fetch: () => new Promise(() => {}) } : real(principal),
+  );
+  const page = f.addPage(id(1), "Shared", viewerAcl);
+  page.reportIndex = async () => {
+    throw new Error("D1 is out");
+  };
+  page.cacheTitle();
+  await f.settle();
 });
 
 test("a share D1 didn't take goes to the Catalog after all", async (t) => {
