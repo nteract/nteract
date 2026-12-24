@@ -178,10 +178,18 @@ try {
       await shot("home");
 
       await view.goto(`${origin}/pages`);
-      await head("All Pages", true);
       const all = counts.mine + counts.shared;
+      // On a phone (<= 640px, matching get-started.css) the empty Get started
+      // screen hides the heading's New Page button so the preview starts above
+      // the fold; Blank Page takes its place.
+      const phoneGetStarted = !all && width <= 640;
       if (all) await expect(main.locator(".library-list-note")).toHaveText(pages(all));
-      else await expect(main).toContainText("Get started");
+      else {
+        await expect(main).toContainText("Get started");
+        if (phoneGetStarted)
+          await expect(main.getByRole("button", { name: "Blank Page" })).toBeVisible();
+      }
+      await head("All Pages", !phoneGetStarted);
       await shot("all-pages");
 
       await view.goto(`${origin}/pages?q=ledger`);
