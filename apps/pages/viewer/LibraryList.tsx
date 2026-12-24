@@ -7,7 +7,7 @@
 // deployment's _headers file holds at most 100 rules
 // (scripts/viewer-chunks.mjs HEADER_RULE_LIMIT), one per hashed file, so the
 // two screens share one file rather than each taking its own.
-import { useEffect, useId, useMemo } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowDownUp,
   ArrowUpRight,
@@ -25,8 +25,9 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { LIBRARY_SORTS, projectPath } from "../shared/routes.ts";
-import { DEVICE_GROUP, groupAccent } from "./library-groups.ts";
+import { LIBRARY_DEFAULTS, LIBRARY_SORTS, projectPath } from "../shared/routes.ts";
+import { DEVICE_GROUP, SOMEONE, groupAccent, personAccent, personFold } from "./library-groups.ts";
+import { relativeAge } from "./relative-time.ts";
 import { initials } from "./initials.ts";
 import { ProfilePicture } from "./ProfilePicture.tsx";
 import { ROLE_LABELS } from "./sharing-roles.ts";
@@ -40,6 +41,7 @@ export { ListHeader } from "./ListHeader.tsx";
 export { TrashView } from "./TrashView.tsx";
 
 type DisplayMode = import("./display-mode.ts").DisplayMode;
+type PersonLayout = import("./library-groups.ts").PersonLayout;
 type LibraryGroup = import("../shared/routes.ts").LibraryGroup;
 type LibraryView = import("../shared/routes.ts").LibraryView;
 type LibraryViewInput = import("../shared/routes.ts").LibraryViewInput;
@@ -68,7 +70,7 @@ export function LibraryOptions({
   display,
   onDisplay,
   sortOnly = false,
-  groupSwitch = true,
+  byPerson = null,
 }: {
   chosen: LibraryView;
   dateGroupAvailable: boolean;
@@ -77,18 +79,19 @@ export function LibraryOptions({
   onDisplay: (mode: DisplayMode) => void;
   /** The view has one shape: no grouping and no display to choose. */
   sortOnly?: boolean;
-  /** The view chooses its grouping. Shared with you has one: by owner. */
-  groupSwitch?: boolean;
+  /** Shared with you: whether its Pages show by person. It has that choice
+   * in place of the grouping and the sort; null on every other list. */
+  byPerson?: boolean | null;
 }) {
-  const sort = <SortSwitch value={chosen.sort} onChoose={(next) => onChoose({ sort: next })} />;
-  if (sortOnly) return <div className="library-options">{sort}</div>;
-  if (!groupSwitch)
+  if (byPerson !== null)
     return (
-      <div className="library-options">
-        {sort}
+      <div className="library-options library-options-shared">
+        <PersonSwitch byPerson={byPerson} onChoose={onChoose} />
         <DisplayToggle mode={display} onChange={onDisplay} />
       </div>
     );
+  const sort = <SortSwitch value={chosen.sort} onChoose={(next) => onChoose({ sort: next })} />;
+  if (sortOnly) return <div className="library-options">{sort}</div>;
   return (
     <div className="library-options">
       <div className="library-group-switch" role="group" aria-label="Group by">
@@ -248,9 +251,52 @@ export function MatchingProjects({
   );
 }
 
-/** The rows, as a grid of cards or a list, by the display mode. */
+/**
+ * The rows, as a grid of cards or a list, by the display mode. With
+ * `people`, the grid is one table per person (PersonTables).
+ */
 export function LibraryRows({ display, ...props }: LibraryRowsProps & { display: DisplayMode }) {
-  return display === "grid" ? <PageGrid {...props} /> : <PageList {...props} />;
+  if (display !== "grid") return <PageList {...props} />;
+  return props.people ? <PersonTables {...props} /> : <PageGrid {...props} />;
+}
+
+/**
+ * Shared with you's arrangement: by person, or one list by date. Two
+ * segments over the sort switch's thumb. By date is the plain list in the
+ * default order, newest change first; By person is the default grouping.
+ */
+function PersonSwitch({
+  byPerson,
+  onChoose,
+}: {
+  byPerson: boolean;
+  onChoose: (patch: LibraryViewInput) => void;
+}) {
+  return (
+    <div
+      className="library-group-switch library-sort-switch"
+      role="group"
+      aria-label="Arrange"
+      data-chosen={byPerson ? 0 : 1}
+    >
+      <button
+        type="button"
+        className="library-group-switch-button"
+        aria-pressed={byPerson}
+        onClick={() => byPerson || onChoose({ group: LIBRARY_DEFAULTS.group })}
+      >
+        By person
+      </button>
+      <button
+        type="button"
+        className="library-group-switch-button"
+        aria-pressed={!byPerson}
+        onClick={() => byPerson && onChoose({ group: null, sort: LIBRARY_DEFAULTS.sort })}
+      >
+        By date
+      </button>
+    </div>
+  );
 }
 
 /**
@@ -353,8 +399,9 @@ const GROUP_ICONS: Readonly<Record<string, import("lucide-react").LucideIcon>> =
  * its label and how many of its rows have loaded, which stay when folded. A
  * Project group links to its Project beside the button. The accent (a bar,
  * a tint and the label's color) helps the eye; the label names the group.
- * An owner's group leads with their picture, or their initials, and says how
- * many of their Pages have loaded in words: "shared 3 Pages".
+ * An owner's group leads with their picture, or their initials ("?" for an
+ * owner the host did not name), and says how many of their Pages have loaded
+ * in words: "shared 3 Pages".
  */
 function GroupHeading({
   labelId,
@@ -390,7 +437,7 @@ function GroupHeading({
             className="library-owner-avatar"
             fallback={
               <span className="library-owner-avatar library-owner-initials" aria-hidden="true">
-                {initials(section.owner.name)}
+                {section.owner.name ? initials(section.owner.name) : "?"}
               </span>
             }
           />
@@ -783,6 +830,251 @@ function GridCard({
           {role && <span className="index-card-access">{ROLE_LABELS[role]}</span>}
         </span>
         <PageCardPreview card={card} priority={priority} onImageLoaded={onImageLoaded} />
+      </a>
+    </li>
+  );
+}
+
+const MEDIUM_QUERY = "(max-width: 900px)";
+const PHONE_QUERY = "(max-width: 640px)";
+
+/** The layout a person's table has at this window's width (library-list.css). */
+function usePersonLayout(): PersonLayout {
+  const read = (): PersonLayout =>
+    typeof matchMedia !== "function"
+      ? "wide"
+      : matchMedia(PHONE_QUERY).matches
+        ? "phone"
+        : matchMedia(MEDIUM_QUERY).matches
+          ? "medium"
+          : "wide";
+  const [layout, setLayout] = useState(read);
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const queries = [matchMedia(PHONE_QUERY), matchMedia(MEDIUM_QUERY)];
+    const update = () => setLayout(read());
+    update();
+    for (const query of queries) query.addEventListener("change", update);
+    return () => {
+      for (const query of queries) query.removeEventListener("change", update);
+    };
+  }, []);
+  return layout;
+}
+
+/**
+ * Shared with you by person: one bordered table per person who shared Pages
+ * with the account. The person leads (their picture or initials, their name,
+ * how many of their Pages have loaded and when the newest changed), then
+ * their Pages as cover cards, each with the account's access and the Page's
+ * age. A long table shows its first Pages (personFold) and a button for the
+ * rest; the cards that button reveals take the keyboard's place when it
+ * goes. Which tables are open is this visit's. Held slots lead under no
+ * person. `complete` is whether every row has loaded: until then a person's
+ * count is a floor.
+ */
+function PersonTables({
+  sections,
+  busy,
+  now,
+  onOpen,
+  onWarm,
+  cards,
+  shrink,
+  backfill,
+  eager,
+  complete = false,
+}: LibraryRowsProps) {
+  const layout = usePersonLayout();
+  const prefix = useId();
+  const [open, setOpen] = useState<readonly string[]>(EMPTY);
+  const tables = useMemo(
+    () =>
+      sections.map((section) => ({
+        section,
+        fold: personFold(section.rows.length, layout, {
+          expanded: !section.owner || open.includes(section.key),
+          name: section.owner?.name,
+        }),
+      })),
+    [sections, layout, open],
+  );
+  const ordered = useMemo(
+    () => tables.flatMap(({ section, fold }) => section.rows.slice(0, fold.shown)),
+    [tables],
+  );
+  // Restored shared rows wait for list_pages, as in the plain grid.
+  useEffect(
+    () => cards.arrange(busy ? ordered.filter((row) => !row.shared) : ordered),
+    [cards, ordered, busy],
+  );
+  const first = useMemo(
+    () =>
+      new Set(
+        ordered
+          .filter((row) => !row.held)
+          .slice(0, eager)
+          .map((row) => row.id),
+      ),
+    [ordered, eager],
+  );
+  // The first card a table's button revealed: focus goes there once it draws.
+  const revealed = useRef<string | null>(null);
+  useEffect(() => {
+    const id = revealed.current;
+    revealed.current = null;
+    if (id) document.getElementById(id)?.focus();
+  }, [open]);
+  const sources = { cards, shrink, backfill, onOpen, onWarm, now };
+  return (
+    <div className="library-results person-tables" aria-busy={busy}>
+      {tables.map(({ section, fold }, index) => {
+        const shown = section.rows.slice(0, fold.shown);
+        const card = (row: LibraryRow) => (
+          <PersonCard
+            key={row.id}
+            linkId={`${prefix}-${row.id}`}
+            row={row}
+            priority={first.has(row.id)}
+            defer={busy && row.shared}
+            {...sources}
+          />
+        );
+        if (!section.owner)
+          return (
+            <ul key={section.key} className="person-grid person-held" aria-hidden="true">
+              {shown.map(card)}
+            </ul>
+          );
+        const name = section.owner.name ?? SOMEONE;
+        const count = section.rows.length;
+        const newest = relativeAge(section.newest, now);
+        const labelId = `${prefix}-person-${index}`;
+        return (
+          <section key={section.key} className="person-table" aria-labelledby={labelId}>
+            <div className="person-head">
+              <ProfilePicture
+                imageUrl={section.owner.picture}
+                className="person-avatar"
+                fallback={
+                  <span
+                    className="person-avatar person-initials"
+                    data-accent={personAccent(section) ?? undefined}
+                    aria-hidden="true"
+                  >
+                    {section.owner.name ? initials(section.owner.name) : "?"}
+                  </span>
+                }
+              />
+              <h2 className="person-name" id={labelId}>
+                {name}
+              </h2>
+              <p className="person-count">
+                <span className="person-count-words">shared {complete ? "" : "at least "}</span>
+                {count} {count === 1 ? "Page" : "Pages"}
+                <span className="person-count-words"> with you</span>
+              </p>
+              {newest && <p className="person-newest">Newest change {newest}</p>}
+            </div>
+            <div className="person-pages">
+              <ul className="person-grid" aria-label={`Pages from ${name}`}>
+                {shown.map(card)}
+              </ul>
+              {fold.more && (
+                <button
+                  type="button"
+                  className="person-more"
+                  onClick={() => {
+                    const next = section.rows[fold.shown];
+                    revealed.current = next ? `${prefix}-${next.id}` : null;
+                    setOpen((keys) => [...keys, section.key]);
+                  }}
+                >
+                  {fold.more}
+                </button>
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * One Page in a person's table: its cover, its title, then what the account
+ * may do with it and its age. One link. A held slot is the shape only.
+ */
+function PersonCard({
+  row,
+  linkId,
+  cards,
+  shrink,
+  backfill,
+  onOpen,
+  onWarm,
+  priority,
+  defer,
+  now,
+}: {
+  row: LibraryRow;
+  /** The link's id, for the focus a table's button hands on. */
+  linkId: string;
+  cards: PageCards;
+  shrink?: CardShrinkOffers | null;
+  backfill?: CardBackfillOffers | null;
+  onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
+  onWarm?: () => void;
+  priority: boolean;
+  defer: boolean;
+  now: number;
+}) {
+  const { element, card, onImageLoaded } = usePageCard<HTMLLIElement>({
+    row,
+    cards,
+    shrink,
+    backfill,
+    defer,
+  });
+  if (row.held)
+    return (
+      <li className="person-card person-card-held" ref={element}>
+        <div className="person-card-link">
+          <div className="person-card-cover">
+            <PageCardPreview card={null} />
+          </div>
+          <span className="person-card-text">
+            <span className="person-card-title"> </span>
+          </span>
+        </div>
+      </li>
+    );
+  return (
+    <li className="person-card" ref={element}>
+      <a
+        id={linkId}
+        className="person-card-link"
+        href={row.href}
+        onPointerDown={onWarm}
+        onClick={follow(() => onOpen(row.id, { slug: row.slug }))}
+      >
+        <div className="person-card-cover" aria-hidden="true">
+          <PageCardPreview card={card} priority={priority} onImageLoaded={onImageLoaded} />
+        </div>
+        <span className="person-card-text">
+          <span className="person-card-title" title={row.title}>
+            {row.title}
+          </span>
+          <span className="person-card-meta">
+            {row.role && (
+              <>
+                <span>{ROLE_LABELS[row.role]}</span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            <ActivityTime value={row.activityAt} now={now} />
+          </span>
+        </span>
       </a>
     </li>
   );

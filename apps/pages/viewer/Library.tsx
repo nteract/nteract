@@ -103,7 +103,7 @@ import {
   pagesRequest,
   projectTitles,
 } from "./listing.ts";
-import { groupRows, ownerSections } from "./library-groups.ts";
+import { groupRows, ownerSections, peopleCount, sharedNote } from "./library-groups.ts";
 import { readFolds, toggleFold, writeFolds } from "./library-folds.ts";
 import { listingCache, thumbnailView } from "./listing-cache.ts";
 import { trashCount } from "./quota.ts";
@@ -221,6 +221,10 @@ export type LibraryRowsProps = {
   aged?: boolean;
   /** Shared rows say what the account may do with them (Shared with you). */
   access?: boolean;
+  /** The sections are people (ownerSections): the grid is a table for each. */
+  people?: boolean;
+  /** Every row has loaded, so a person's count is their whole count. */
+  complete?: boolean;
 };
 
 /** The list of every Page the account can open, at /pages. */
@@ -651,23 +655,27 @@ export function Library({
   );
   const titlesHeadingId = useId();
   const showTitlesHeading = !!textSection?.results.length;
-  // Shared with you has one grouping, by each Page's owner, under every
-  // sort; the date and Project groupings belong to the other lists.
+  // Shared with you shows by person or as one list by date; the date and
+  // Project groupings belong to the other lists. Its address keeps the choice
+  // as the grouping: `group=none` is the list by date, and anything else is by
+  // person. A sort with no dates (an older link's `sort=title`) is by person.
   const shared = params.access === "shared";
+  const byPerson = shared && personView(group, params.sort);
   const shownGroup = !loose && !shared && groupApplies(group, params.sort) ? group : null;
   const sections = useMemo(
-    () => (shared ? ownerSections(visibleRows) : groupRows(visibleRows, shownGroup, { now })),
-    [shared, visibleRows, shownGroup, now],
+    () => (byPerson ? ownerSections(visibleRows) : groupRows(visibleRows, shownGroup, { now })),
+    [byPerson, visibleRows, shownGroup, now],
   );
+  const people = useMemo(() => (shared ? peopleCount(ownerSections(rows)) : 0), [shared, rows]);
   // Folds for the grouping that shows. The account this library listed for
   // owns them; one it doesn't know folds for this visit only. An owner's
   // group folds for this visit only.
   const [folds, setFolds] = useState(() => readFolds(browser(), principal));
   const [ownerFolds, setOwnerFolds] = useState<readonly string[]>(EMPTY);
-  const folded = shared ? ownerFolds : shownGroup ? (folds[shownGroup] ?? EMPTY) : EMPTY;
+  const folded = byPerson ? ownerFolds : shownGroup ? (folds[shownGroup] ?? EMPTY) : EMPTY;
 
   const changeFolds = (next: readonly string[]) => {
-    if (shared) return setOwnerFolds(next);
+    if (byPerson) return setOwnerFolds(next);
     if (!shownGroup) return;
     const kept = writeFolds(browser(), principal, shownGroup, next);
     if (kept) setFolds((current) => ({ ...current, [shownGroup]: kept }));
@@ -846,7 +854,9 @@ export function Library({
         ? null
         : `in ${listName === PROJECT_PAGES ? activeProject?.title || "a Project" : listName}`
       : total
-        ? `${total} ${total === 1 ? "Page" : "Pages"}`
+        ? shared
+          ? sharedNote(total, people)
+          : `${total} ${total === 1 ? "Page" : "Pages"}`
         : null,
     // New Page makes a Page in no Project: not one for a list of other
     // people's Pages, and a Project's list has Add Page of its own.
@@ -893,6 +903,17 @@ export function Library({
             <Button type="button" onClick={() => onCreate?.()} disabled={creating}>
               <Plus size={18} aria-hidden="true" /> New Page
             </Button>
+          )}
+          {/* Shared with you makes no Page: its options take the button's place. */}
+          {shared && !getStarted && (
+            <list.LibraryOptions
+              chosen={chosen}
+              dateGroupAvailable={dateGroupAvailable}
+              onChoose={choose}
+              display={display}
+              onDisplay={chooseDisplay}
+              byPerson={personView(chosen.group, chosen.sort)}
+            />
           )}
         </list.ListHeader>
       ) : (
@@ -988,6 +1009,7 @@ export function Library({
           </>
         ) : (
           list &&
+          !shared &&
           !getStarted && (
             <list.LibraryOptions
               chosen={chosen}
@@ -996,7 +1018,6 @@ export function Library({
               display={display}
               onDisplay={chooseDisplay}
               sortOnly={loose}
-              groupSwitch={!shared}
             />
           )
         )}
@@ -1132,6 +1153,8 @@ export function Library({
                 display={shownDisplay}
                 aged={loose}
                 access={shared}
+                people={byPerson}
+                complete={complete}
                 sections={sections}
                 grouping={shownGroup}
                 folded={folded}
@@ -1164,6 +1187,13 @@ export function Library({
 }
 
 const EMPTY: readonly never[] = Object.freeze([]);
+
+/**
+ * Whether Shared with you shows by person under `group` and `sort`: every
+ * grouping but none, and any sort the list by date can't follow.
+ */
+export const personView = (group: LibraryGroup, sort: LibrarySort): boolean =>
+  group !== null || !groupApplies("date", sort);
 
 const NO_BODY_SEARCH: Readonly<BodySearchView> = Object.freeze({ section: null, available: false });
 

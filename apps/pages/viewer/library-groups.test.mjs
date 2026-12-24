@@ -6,14 +6,21 @@ import {
   HELD_GROUP,
   ITEMS_GROUP,
   OTHER_OWNERS_GROUP,
+  PERSON_FOLD,
   SHARED_GROUP,
+  SOMEONE,
   PROJECT_ACCENTS,
   UNDATED_GROUP,
   dateGroup,
   groupAccent,
   groupRows,
+  firstName,
   ownerSections,
+  peopleCount,
+  personAccent,
+  personFold,
   projectGroup,
+  sharedNote,
 } from "./library-groups.ts";
 import { pageRow, projectTitles } from "./listing.ts";
 
@@ -173,7 +180,7 @@ test("a title sort keeps the owner groups in activity order and sorts within eac
   );
 });
 
-test("rows with no owner follow in Other Pages, held slots lead, and two owners with one name stay apart", () => {
+test("rows with no owner follow under Someone, held slots lead, and two owners with one name stay apart", () => {
   const twin = { key: "k-twin", name: "Rin Okafor" };
   const rows = [
     pageRow({ page_id: id(9), shared: true, held: true }),
@@ -188,9 +195,17 @@ test("rows with no owner follow in Other Pages, held slots lead, and two owners 
     [HELD_GROUP.key, null, [id(9)]],
     ["owner:k-rin", "Rin Okafor", [id(2), id(5)]],
     ["owner:k-twin", "Rin Okafor", [id(3)]],
-    [OTHER_OWNERS_GROUP.key, "Other Pages", [id(1), id(4)]],
+    [OTHER_OWNERS_GROUP.key, SOMEONE, [id(1), id(4)]],
   ]);
-  assert.equal(sections.at(-1).owner, undefined);
+  // The unnamed have no name or picture to show, and nothing else of theirs.
+  assert.deepEqual(sections.at(-1).owner, { name: null, picture: null });
+  assert.equal(sections.at(-1).newest, Date.parse("2026-11-03T12:00:00Z"));
+  assert.equal(personAccent(sections.at(-1)), null, "the unnamed get the neutral avatar");
+  assert.match(personAccent(sections[1]), /^[1-6]$/);
+  assert.doesNotMatch(JSON.stringify(sections.at(-1)), /@|principal|email/);
+  // Held slots are no one's; the unnamed count as one group of people.
+  assert.equal(sections[0].owner, undefined);
+  assert.equal(peopleCount(sections), 3);
   assert.equal(groupAccent(sections[1]).accent, "owner");
   assert.equal(groupAccent(sections.at(-1)).accent, "owner");
 });
@@ -204,6 +219,54 @@ test("an owner group shows the name and picture of its most recently changed row
   assert.equal(section.label, "Rin O.");
   assert.deepEqual(section.owner, { name: "Rin O.", picture: renamed.picture });
   assert.equal(section.rows.length, 2);
+});
+
+test("a person's section carries the time of its newest change, or null with none", () => {
+  const [first, second] = ownerSections([
+    theirs(1, sol, "2026-10-01T10:00:00Z"),
+    theirs(2, sol, "2026-01-01T10:00:00Z", { content_updated_at: "2026-11-02T10:00:00Z" }),
+    theirs(3, rin, undefined),
+  ]);
+  assert.equal(first.newest, Date.parse("2026-11-02T10:00:00Z"));
+  assert.equal(second.newest, null);
+});
+
+test("a person's table folds after two rows of cards, or three rows on a phone", () => {
+  assert.deepEqual(PERSON_FOLD, { wide: 8, medium: 6, phone: 3 });
+  const dana = { name: "Dana Okafor" };
+  for (const [layout, limit] of Object.entries(PERSON_FOLD)) {
+    for (const total of [0, 1, limit])
+      assert.deepEqual(
+        personFold(total, layout, dana),
+        { shown: total, more: null },
+        `${layout} shows ${total} whole`,
+      );
+    assert.equal(personFold(limit + 1, layout, dana).shown, limit);
+    assert.deepEqual(personFold(40, layout, { ...dana, expanded: true }), {
+      shown: 40,
+      more: null,
+    });
+  }
+  assert.equal(personFold(17, "wide", dana).more, "Show all 17 from Dana");
+  assert.equal(personFold(7, "medium", dana).more, "Show all 7 from Dana");
+  assert.equal(personFold(5, "phone", dana).more, "Show 2 more from Dana");
+  assert.equal(personFold(4, "phone", dana).more, "Show 1 more from Dana");
+  assert.equal(personFold(9, "wide", { name: null }).more, "Show all 9 from Someone");
+  assert.equal(personFold(9, "wide").more, "Show all 9 from Someone");
+});
+
+test("a person's first name is their first word, and Someone without one", () => {
+  assert.equal(firstName("Dana Okafor"), "Dana");
+  assert.equal(firstName("  Priya  Raman "), "Priya");
+  assert.equal(firstName("Sam"), "Sam");
+  for (const none of [null, undefined, "", "   "]) assert.equal(firstName(none), SOMEONE);
+});
+
+test("Shared with you's head counts Pages and people", () => {
+  assert.equal(sharedNote(9, 3), "9 Pages · 3 people");
+  assert.equal(sharedNote(1, 1), "1 Page · 1 person");
+  assert.equal(peopleCount(ownerSections([theirs(1, sol, "2026-10-01T10:00:00Z")])), 1);
+  assert.equal(peopleCount([]), 0);
 });
 
 test("rows a Load more appends join the groups they belong to", () => {

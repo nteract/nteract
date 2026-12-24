@@ -34,8 +34,12 @@ export type LibraryRowSection<T> = {
   rows: T[];
   projectId?: string;
   href?: string;
-  /** The person whose Pages these are (ownerSections). */
-  owner?: { name: string; picture: string | null };
+  /** The person whose Pages these are (ownerSections). A null name is an
+   * owner the host did not name. */
+  owner?: { name: string | null; picture: string | null };
+  /** When the section's most recently changed row changed, in epoch
+   * milliseconds, or null when no row has a readable time (ownerSections). */
+  newest?: number | null;
 };
 
 /** Rows only this browser holds (deviceRows) group on their own, first. */
@@ -44,8 +48,11 @@ export const DEVICE_GROUP = Object.freeze({ key: "device", label: "On this devic
 export const ITEMS_GROUP = Object.freeze({ key: "items", label: "Loose Pages" });
 /** Rows shared with the account. They never reveal a Project. */
 export const SHARED_GROUP = Object.freeze({ key: "shared", label: "Shared with you" });
-/** Shared rows whose owner the host did not name. */
-export const OTHER_OWNERS_GROUP = Object.freeze({ key: "owner", label: "Other Pages" });
+/** What an owner the host did not name is called. */
+export const SOMEONE = "Someone";
+/** Shared rows whose owner the host did not name. Such a row carries no owner
+ * key, so the rows of every unnamed owner share this one group. */
+export const OTHER_OWNERS_GROUP = Object.freeze({ key: "owner", label: SOMEONE });
 /** Held shared slots: places with nothing in them yet, under no heading. */
 export const HELD_GROUP = Object.freeze({ key: "held", label: null });
 /** Rows without a readable time. */
@@ -200,13 +207,14 @@ const timeOf = (value: TimeInput): number => toDate(value)?.getTime() ?? -Infini
 
 /**
  * Shared rows in one section per owner (`owner:<key>`), each with the
- * owner's name and picture. Rows keep the listing's order inside a section,
- * so the sort orders each owner's Pages. Sections order by their most
- * recently changed row, whatever the sort; owners that tie keep the order
- * their first rows came in. An owner's name and picture are those of their
- * most recently changed row. Rows with no named owner follow in one "Other
- * Pages" section, and held slots lead under no heading. Load more appends
- * rows, so a section's place can change as its rows arrive.
+ * owner's name and picture and the time of its newest change. Rows keep the
+ * listing's order inside a section, so the sort orders each owner's Pages.
+ * Sections order by their most recently changed row, whatever the sort;
+ * owners that tie keep the order their first rows came in. An owner's name
+ * and picture are those of their most recently changed row. Rows with no
+ * named owner follow in one "Someone" section with no name or picture, and
+ * held slots lead under no heading. Load more appends rows, so a section's
+ * place can change as its rows arrive.
  */
 export function ownerSections<T extends LibraryRowLike>(
   rows: readonly T[],
@@ -237,9 +245,81 @@ export function ownerSections<T extends LibraryRowLike>(
       }
     }
   }
+  const newest = (latest: number) => (Number.isFinite(latest) ? latest : null);
   return [
     ...(held.length ? [{ ...HELD_GROUP, rows: held }] : []),
-    ...[...owners.values()].sort((a, b) => b.latest - a.latest).map(({ section }) => section),
-    ...(others.length ? [{ ...OTHER_OWNERS_GROUP, rows: others }] : []),
+    ...[...owners.values()]
+      .sort((a, b) => b.latest - a.latest)
+      .map(({ section, latest }) => ({ ...section, newest: newest(latest) })),
+    ...(others.length
+      ? [
+          {
+            ...OTHER_OWNERS_GROUP,
+            rows: others,
+            owner: { name: null, picture: null },
+            newest: newest(Math.max(...others.map((row) => timeOf(row.activityAt)))),
+          },
+        ]
+      : []),
   ];
+}
+
+/**
+ * The accent a person's avatar wears when they have no picture: one of
+ * PROJECT_ACCENTS by their section's key, so a person keeps their color
+ * across visits. Null for the unnamed, who get a neutral avatar.
+ */
+export const personAccent = (section: {
+  key: string;
+  owner?: { name: string | null } | null;
+}): string | null =>
+  section.owner?.name ? String((fnv1a(section.key) % PROJECT_ACCENTS) + 1) : null;
+
+/**
+ * How many groups of people `sections` (ownerSections) holds: one for each
+ * named owner, and one for the unnamed, who can't be told apart.
+ */
+export const peopleCount = (sections: readonly { owner?: unknown }[]): number =>
+  sections.filter((section) => section.owner).length;
+
+/** What Shared with you's head says of a complete list: "9 Pages · 3 people". */
+export const sharedNote = (pages: number, people: number): string =>
+  `${pages} ${pages === 1 ? "Page" : "Pages"} · ${people} ${people === 1 ? "person" : "people"}`;
+
+/** What a person's table calls them in its controls: their first name. */
+export const firstName = (name: string | null | undefined): string =>
+  name?.trim().split(/\s+/u)[0] || SOMEONE;
+
+/**
+ * How a person's table lays out its Pages (LibraryList.tsx PersonTables):
+ * `wide` is four cards a row beside the person, `medium` three a row under
+ * them, `phone` one row a Page.
+ */
+export type PersonLayout = "wide" | "medium" | "phone";
+/** How many of a person's Pages show before the rest fold: two rows of
+ * cards, or three rows on a phone. */
+export const PERSON_FOLD: Readonly<Record<PersonLayout, number>> = Object.freeze({
+  wide: 8,
+  medium: 6,
+  phone: 3,
+});
+
+/**
+ * A person's table over `total` Pages: how many show, and what the control
+ * that shows the rest says, or null when every Page shows. A phone counts
+ * what is hidden ("Show 2 more from Dana"); cards count the whole table
+ * ("Show all 17 from Dana").
+ */
+export function personFold(
+  total: number,
+  layout: PersonLayout,
+  { expanded = false, name = null }: { expanded?: boolean; name?: string | null } = {},
+): { shown: number; more: string | null } {
+  const limit = PERSON_FOLD[layout];
+  if (expanded || total <= limit) return { shown: total, more: null };
+  const from = `from ${firstName(name)}`;
+  return {
+    shown: limit,
+    more: layout === "phone" ? `Show ${total - limit} more ${from}` : `Show all ${total} ${from}`,
+  };
 }

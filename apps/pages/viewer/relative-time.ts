@@ -69,6 +69,24 @@ export function compactAge(value: TimeInput, now: TimeInput = Date.now()): strin
 }
 
 /**
+ * How long before `now` the instant `value` was, in words: "40 minutes ago",
+ * "2 weeks ago", "just now" under a minute. Null for an unreadable time.
+ */
+export function relativeAge(
+  value: TimeInput,
+  now: TimeInput = Date.now(),
+  { locale }: TimeFormatOptions = {},
+): string | null {
+  const date = toDate(value);
+  const at = toDate(now);
+  if (!date || !at) return null;
+  const parts = age(date, at);
+  return parts
+    ? new Intl.RelativeTimeFormat(locale, { numeric: "always" }).format(-parts.value, parts.unit)
+    : "just now";
+}
+
+/**
  * Everything a Last activity cell needs: the compact label, the ISO dateTime,
  * and the spoken form. `locale` and `timeZone` default to the browser's.
  */

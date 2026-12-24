@@ -192,6 +192,11 @@ const menuItem = (host, label) =>
 const sortButtons = (host) => [
   ...host.querySelectorAll('.library-sort-switch[role="group"][aria-label="Sort"] button'),
 ];
+/** Shared with you's two segments: By person and By date. */
+const DISPLAY_KEY = "nteract.pages.view";
+const arrangeButtons = (host) => [
+  ...host.querySelectorAll('.library-sort-switch[role="group"][aria-label="Arrange"] button'),
+];
 /** Chooses a Sort segment, or an item of the menu named `label`. */
 async function pick(host, label, choice) {
   if (label === "Sort") {
@@ -469,22 +474,29 @@ test("each view lists its own Pages under its own head, with no tabs or Project 
   assert.deepEqual(text(host, ".index-row-link"), ["Their plan"]);
   assert.deepEqual(head(host), {
     title: "Shared with you",
-    note: "1 Page",
+    note: "1 Page · 1 person",
     create: false,
     home: "/",
   });
-  // Shared with you has one grouping, by owner, so it offers no choice of one.
+  // Shared with you shows by person or by date: no grouping menu and no sort.
   assert.equal(host.querySelector('[role="group"][aria-label="Group by"]'), null);
-  assert.equal(sortButtons(host).length, 2);
+  assert.equal(sortButtons(host).length, 0);
+  assert.deepEqual(
+    arrangeButtons(host).map((element) => [element.textContent, element.ariaPressed]),
+    [
+      ["By person", "true"],
+      ["By date", "false"],
+    ],
+  );
   assert.ok(button(host, "Grid view"));
-  assert.deepEqual(text(host, ".library-group-label"), ["Other Pages"]);
+  assert.deepEqual(text(host, ".library-group-label"), ["Someone"]);
 
   // The address can still ask for Project groups; the shared list has none.
   await app.rerender(
     createElement(Library, { ...props, view: { access: "shared", group: "project" } }),
   );
   await settle();
-  assert.deepEqual(text(host, ".library-group-label"), ["Other Pages"], "never by Project");
+  assert.deepEqual(text(host, ".library-group-label"), ["Someone"], "never by Project");
   assert.deepEqual(text(host, ".index-row-link"), ["Their plan"]);
 
   // No screen lists only the account's own Pages; the address still can.
@@ -542,41 +554,44 @@ const SHARED = [
 test("Shared with you groups Pages by owner, with their picture, a count and each Page's access", async () => {
   const calls = [];
   const opened = [];
+  const views = [];
   const props = libraryProps({
     tool: catalogTool(calls, SHARED),
     clock: fixedClock(),
     view: { access: "shared" },
     onOpen: (pageId) => opened.push(pageId),
+    onViewChange: (view) => views.push(view.group),
   });
   const app = await mount(createElement(Library, props));
   const { host } = app;
   const groups = () =>
     [...host.querySelectorAll(".library-group")].map((group) => [
       group.querySelector(".library-group-label").textContent,
-      (group.querySelector(".library-owner-count") ?? group.querySelector(".library-group-count"))
-        .textContent,
-      [...group.querySelectorAll(".index-row-link, .index-card-title")].map(
-        (node) => node.textContent,
-      ),
+      group.querySelector(".library-owner-count").textContent,
+      [...group.querySelectorAll(".index-row-link")].map((node) => node.textContent),
     ]);
-  assert.deepEqual(head(host).title, "Shared with you");
-  // Owners by their most recently changed Page; unnamed owners last.
+  assert.deepEqual(head(host), {
+    title: "Shared with you",
+    note: "5 Pages · 3 people",
+    create: false,
+    home: "/",
+  });
+  // Owners by their most recently changed Page; the unnamed last.
   assert.deepEqual(groups(), [
     ["Sol Marek", "shared 2 Pages", ["Zebra census", "Atlas"]],
     ["Rin Okafor", "shared 2 Pages", ["Budget", "Minutes"]],
-    ["Other Pages", "11 Page", ["Orphan"]],
+    ["Someone", "shared 1 Page", ["Orphan"]],
   ]);
   const [sol, rin, other] = host.querySelectorAll(".library-group-heading");
   for (const heading of [sol, rin, other]) assert.equal(heading.dataset.accent, "owner");
-  // A picture when the host sent one, initials when it didn't, an icon for nobody.
+  // A picture when the host sent one, initials when it didn't, "?" for the unnamed.
   const picture = rin.querySelector("img.library-owner-avatar");
   assert.equal(picture.getAttribute("src"), RIN.picture);
   assert.equal(picture.getAttribute("referrerpolicy"), "no-referrer");
   assert.equal(picture.getAttribute("alt"), "");
   assert.equal(sol.querySelector(".library-owner-initials").textContent, "SM");
   assert.equal(sol.querySelector("img"), null);
-  assert.equal(other.querySelector(".library-owner-avatar"), null);
-  assert.ok(other.querySelector("svg.library-group-icon"));
+  assert.equal(other.querySelector(".library-owner-initials").textContent, "?");
   // Each group is a named region whose list carries the owner's name.
   const region = host.querySelector(".library-group");
   assert.equal(
@@ -607,15 +622,6 @@ test("Shared with you groups Pages by owner, with their picture, a count and eac
   assert.equal(rin.querySelector("img"), null);
   assert.equal(rin.querySelector(".library-owner-initials").textContent, "RO");
 
-  // By title: the same groups in the same order, each sorted by title.
-  await pick(host, "Sort", "Title");
-  assert.deepEqual(calls.at(-1), { limit: 50, access: "shared", sort: "title" });
-  assert.deepEqual(groups(), [
-    ["Sol Marek", "shared 2 Pages", ["Atlas", "Zebra census"]],
-    ["Rin Okafor", "shared 2 Pages", ["Budget", "Minutes"]],
-    ["Other Pages", "11 Page", ["Orphan"]],
-  ]);
-
   // A group folds to its heading and keeps its count.
   await click(sol.querySelector(".library-group-toggle"));
   assert.deepEqual(groups()[0], ["Sol Marek", "shared 2 Pages", []]);
@@ -623,25 +629,167 @@ test("Shared with you groups Pages by owner, with their picture, a count and eac
   await click(host.querySelector(".library-group-toggle"));
   assert.equal(groups()[0][2].length, 2);
 
-  // The grid keeps the groups, and each card says its access.
+  // By date: one list, newest change first, with no request of its own. The
+  // address keeps the choice as `group=none`.
+  const asked = calls.length;
+  await click(arrangeButtons(host)[1]);
+  await settle();
+  assert.equal(calls.length, asked);
+  assert.deepEqual(views, [null]);
+  assert.equal(host.querySelector(".library-group"), null);
+  assert.deepEqual(text(host, ".index-row-link"), [
+    "Zebra census",
+    "Budget",
+    "Atlas",
+    "Orphan",
+    "Minutes",
+  ]);
+  assert.equal(head(host).note, "5 Pages · 3 people");
+  assert.equal(arrangeButtons(host)[1].ariaPressed, "true");
+  // By date as a grid is the plain grid, each card with its access.
   await click(button(host, "Grid view"));
   await settle();
-  assert.deepEqual(
-    groups().map(([label, count]) => [label, count]),
-    [
-      ["Sol Marek", "shared 2 Pages"],
-      ["Rin Okafor", "shared 2 Pages"],
-      ["Other Pages", "11 Page"],
-    ],
-  );
+  assert.equal(host.querySelector(".person-table"), null);
   assert.deepEqual(text(host, ".index-card-access"), [
-    "Can comment",
     "Can edit",
     "Can view",
+    "Can comment",
     "Can view",
     "Can view",
   ]);
+  await click(arrangeButtons(host)[0]);
+  await settle();
+  assert.deepEqual(views, [null, "date"]);
+
+  // By person as a grid: a table for each person.
+  const tables = () =>
+    [...host.querySelectorAll(".person-table")].map((table) => [
+      table.querySelector("h2").textContent,
+      table.querySelector(".person-count").textContent,
+      table.querySelector(".person-newest").textContent,
+      [...table.querySelectorAll(".person-card")].map((card) => [
+        card.querySelector(".person-card-title").textContent,
+        card.querySelector(".person-card-meta span").textContent,
+      ]),
+    ]);
+  assert.deepEqual(tables(), [
+    [
+      "Sol Marek",
+      "shared 2 Pages with you",
+      "Newest change 1 hour ago",
+      [
+        ["Zebra census", "Can edit"],
+        ["Atlas", "Can comment"],
+      ],
+    ],
+    [
+      "Rin Okafor",
+      "shared 2 Pages with you",
+      "Newest change 2 hours ago",
+      [
+        ["Budget", "Can view"],
+        ["Minutes", "Can view"],
+      ],
+    ],
+    ["Someone", "shared 1 Page with you", "Newest change 1 day ago", [["Orphan", "Can view"]]],
+  ]);
+  assert.equal(host.querySelector(".library-group-toggle"), null, "a table doesn't fold away");
+  assert.equal(host.querySelector(".person-more"), null, "short tables show whole");
+  const [solTable, , someone] = host.querySelectorAll(".person-table");
+  assert.equal(
+    host.ownerDocument.getElementById(solTable.getAttribute("aria-labelledby")).textContent,
+    "Sol Marek",
+  );
+  assert.equal(solTable.querySelector("ul").getAttribute("aria-label"), "Pages from Sol Marek");
+  assert.equal(solTable.querySelector(".person-initials").textContent, "SM");
+  assert.match(solTable.querySelector(".person-initials").dataset.accent, /^[1-6]$/);
+  // The unnamed: "Someone" and a neutral avatar, and nothing that names them.
+  assert.equal(someone.querySelector(".person-initials").textContent, "?");
+  assert.equal(someone.querySelector(".person-initials").dataset.accent, undefined);
+  assert.doesNotMatch(someone.querySelector(".person-head").textContent, /@|:/);
+  await click(solTable.querySelector("a.person-card-link"));
+  assert.deepEqual(opened, [id(21), id(21)]);
   await app.unmount();
+});
+
+test("a long table shows two rows of cards, then a button that opens the rest in place", async () => {
+  const many = Array.from({ length: 11 }, (_, index) => ({
+    page_id: id(40 + index),
+    title: `Report ${index + 1}`,
+    shared: true,
+    owner: SOL,
+    role: "viewer",
+    updated_at: ago((index + 1) * HOUR),
+  }));
+  const storage = window.localStorage;
+  storage.setItem(DISPLAY_KEY, "grid");
+  const matchMedia = globalThis.matchMedia;
+  try {
+    for (const [phone, shown, label] of [
+      [false, 8, "Show all 11 from Sol"],
+      [true, 3, "Show 8 more from Sol"],
+    ]) {
+      globalThis.matchMedia = () => ({
+        matches: phone,
+        addEventListener() {},
+        removeEventListener() {},
+      });
+      const app = await mount(
+        createElement(
+          Library,
+          libraryProps({
+            tool: catalogTool([], [...many, SHARED[1]]),
+            clock: fixedClock(),
+            view: { access: "shared" },
+          }),
+        ),
+      );
+      const { host } = app;
+      const [sol, rin] = host.querySelectorAll(".person-table");
+      assert.equal(sol.querySelector(".person-count").textContent, "shared 11 Pages with you");
+      assert.equal(sol.querySelectorAll(".person-card").length, shown);
+      const more = sol.querySelector("button.person-more");
+      assert.equal(more.textContent, label);
+      assert.equal(more.type, "button");
+      assert.equal(rin.querySelector(".person-more"), null);
+      await click(more);
+      await settle();
+      const links = [...sol.querySelectorAll("a.person-card-link")];
+      assert.equal(links.length, 11);
+      assert.equal(sol.querySelector(".person-more"), null);
+      // The first Page the button revealed takes the keyboard's place.
+      assert.equal(host.ownerDocument.activeElement, links[shown]);
+      assert.equal(rin.querySelectorAll(".person-card").length, 1, "other tables keep their fold");
+      await app.unmount();
+    }
+  } finally {
+    globalThis.matchMedia = matchMedia;
+    storage.removeItem(DISPLAY_KEY);
+  }
+});
+
+test("a person's count is a floor while more Pages are still to load", async () => {
+  window.localStorage.setItem(DISPLAY_KEY, "grid");
+  try {
+    const app = await mount(
+      createElement(
+        Library,
+        libraryProps({
+          tool: async () => ({ pages: SHARED.slice(0, 3), next_cursor: "more" }),
+          clock: fixedClock(),
+          view: { access: "shared" },
+        }),
+      ),
+    );
+    assert.equal(head(app.host).note, null, "no total until every row has loaded");
+    assert.deepEqual(text(app.host, ".person-count"), [
+      "shared at least 2 Pages with you",
+      "shared at least 1 Page with you",
+    ]);
+    await app.unmount();
+  } finally {
+    window.localStorage.removeItem(DISPLAY_KEY);
+  }
 });
 
 test("All Pages still says Shared for a shared row, whatever its role", async () => {
@@ -4159,7 +4307,7 @@ test("Home's list links open All Pages, Shared with you and Trash", async () => 
   assert.equal(host.querySelector("main.library-home"), null);
   assert.deepEqual(head(host), {
     title: "Shared with you",
-    note: "1 Page",
+    note: "1 Page · 1 person",
     create: false,
     home: "/",
   });
