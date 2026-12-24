@@ -171,6 +171,9 @@ test("an answer fills a cover's previews, count and age", () => {
   const counted = { ...cover, count: 120, exact: true };
   const partial = answeredCover(counted, { name: "shown", rows: pages, more: true });
   assert.deepEqual([partial.count, partial.exact], [120, true]);
+  // One below the rows that loaded is out of date: they are a floor.
+  const stale = answeredCover({ ...counted, count: 2 }, { name: "shown", rows: pages, more: true });
+  assert.deepEqual([stale.count, stale.exact], [3, false]);
   const whole = answeredCover(counted, { name: "shown", rows: pages, more: false });
   assert.deepEqual([whole.count, whole.exact], [3, true]);
   // The Project record's own time stands when it is the later one.

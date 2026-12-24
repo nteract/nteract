@@ -1121,7 +1121,8 @@ project_id_as_page_id or page_id_as_project_id, naming the right tool and argume
 - list_projects: optional cursor and limit to list your Projects, or pass
   project_id to read one Project. Returns project_id, title, description, revision,
   role (owner, editor, commenter or viewer), owner, url and document_id (the ID
-  of its content document).
+  of its content document). A list also gives page_count, the active Pages at any
+  depth, for each Project you own.
 - manage_project (action: "update"): project_id, title and/or description, expected_revision (the
   revision from list_projects; project_revision_conflict when stale) and nonce. A retry whose revision has passed returns superseded:true and
   applied:false with the current Project; read it before deciding what to do.

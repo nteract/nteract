@@ -124,9 +124,10 @@ test("an unfinished listing takes a Project's count from its record, and guesses
   assert.deepEqual(labels(counted), { [prj(1)]: "7 Pages", [prj(2)]: null, [prj(3)]: "7 Pages" });
   // A server that gives no counts: nothing is claimed from the loaded rows.
   assert.deepEqual(labels(projects), { [prj(1)]: null, [prj(2)]: null, [prj(3)]: null });
-  // Rows newer than the record's count raise it; a finished listing decides.
-  const stale = [{ ...projects[0], page_count: 0 }];
-  assert.deepEqual(labels(stale), { [prj(1)]: "1 Page" });
+  // A count below the rows already loaded is out of date, and a negative one
+  // is malformed: neither shows. A finished listing decides.
+  for (const page_count of [0, -5])
+    assert.deepEqual(labels([{ ...projects[0], page_count }]), { [prj(1)]: null });
   assert.deepEqual(labels([counted[0]], { complete: true }), { [prj(1)]: "1 Page" });
 });
 

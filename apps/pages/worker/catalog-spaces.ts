@@ -979,9 +979,10 @@ async function withPageCounts<Space extends { space_id: string; owner?: unknown 
   host: CatalogSpacesHost,
   principal: string,
   spaces: Space[],
+  timing: ReturnType<typeof timingFor>,
 ): Promise<(Space & { page_count?: number })[]> {
   if (!spaces.some((space) => space.owner === principal)) return spaces;
-  const { scan, token } = await host.scans.read(host.storage);
+  const { scan, token } = await timing.measure("scan", () => host.scans.read(host.storage));
   const { projects } = placedCounts(token, scan.entries);
   return spaces.map((space) =>
     space.owner === principal ? { ...space, page_count: projects.get(space.space_id) ?? 0 } : space,
@@ -1132,7 +1133,7 @@ export async function listSpaces(
     const last = sorted[limit - 1];
     await prepareIndex();
     return json({
-      spaces: await withPageCounts(host, identity.principal, sorted.slice(0, limit)),
+      spaces: await withPageCounts(host, identity.principal, sorted.slice(0, limit), timing),
       limit,
       next_cursor:
         sorted.length > limit
@@ -1205,6 +1206,7 @@ export async function listSpaces(
       host,
       identity.principal,
       found.slice(0, limit).map(({ space }) => space),
+      timing,
     ),
     limit,
     next_cursor: more

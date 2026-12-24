@@ -3112,6 +3112,33 @@ test("usage lives in the account menu, and warns on the avatar near the limit", 
   }
 });
 
+test("the limit banner is Home's and /pages', with no usage row when creating is off", async (t) => {
+  cleanUp(t);
+  const banner = () => document.querySelector(".quota-banner")?.textContent ?? null;
+  history.replaceState(null, "", "/");
+  await boot(signedIn, {
+    ...catalog,
+    list_projects: {
+      projects: [{ project_id: `prj_${ROADMAP}`, title: "Launch", role: "owner", page_count: 0 }],
+      principal: "one",
+    },
+    list_pages: {
+      pages: [{ page_id: ROADMAP, title: "Roadmap" }],
+      next_cursor: null,
+      quota: { limit: 0, count: 1, trash_count: 0 },
+      principal: "one",
+    },
+  });
+  await settle();
+  assert.match(banner() ?? "", /Creating Pages is turned off/);
+  assert.equal(document.querySelector(".account-usage"), null);
+  assert.equal(document.querySelector(".account-usage-dot"), null);
+  await click(document.querySelector('.home a[href="/projects"]'));
+  await settle();
+  assert.equal(location.pathname, "/projects");
+  assert.equal(banner(), null, "no New Page on /projects");
+});
+
 test("closing the switcher picker aborts its walk, whose late 401 starts no recovery", async (t) => {
   cleanUp(t);
   globalThis.__editor = editorSurface;

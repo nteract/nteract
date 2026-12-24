@@ -2024,7 +2024,8 @@ function App() {
       : null;
   const shownAccountName = displayAccountName(menuAccount);
   const usage = quotaUsage(quota);
-  // Only where New Page is the main action: a Page already open still saves.
+  // On Home and /pages, where New Page is the main action. A Page or Project
+  // already open still saves, so neither shows it.
   const libraryKind = page ? null : (index?.kind ?? readPageRoute(location.href).kind);
   const limitBanner = libraryKind === "home" || libraryKind === "pages" ? quotaBanner(usage) : null;
   const openComments = threads.filter((thread) => thread.state === "open").length;

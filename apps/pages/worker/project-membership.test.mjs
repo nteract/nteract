@@ -93,6 +93,26 @@ test("a lower revision in a newly resolved Project replaces the old placement", 
   assert.equal(page.projectAccess.revision, 0);
 });
 
+test("beside a shared Project, one of the caller's own still carries its count", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Shared");
+  const granted = await w.call("owner", "manage_project_access", {
+    project_id: project.project_id,
+    action: "set_role",
+    principal: w.member,
+    role: "editor",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(granted.status, 200, JSON.stringify(granted.body));
+  const own = (await w.call("member", "create_project", { title: "Mine", nonce: w.key() })).body;
+  const both = (await w.call("member", "list_projects")).body.projects;
+  assert.deepEqual(Object.fromEntries(both.map((entry) => [entry.project_id, entry.page_count])), {
+    [project.project_id]: undefined,
+    [own.project_id]: 0,
+  });
+});
+
 test("membership discovery, inherited Pages, revocation, and owner-only sharing and moves", async (t) => {
   const w = await world(t);
   const project = await w.createProject("Shared");

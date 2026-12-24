@@ -184,10 +184,10 @@ export function answeredCover<Row extends CoverRow, C extends Cover<Row>>(
   state: ProjectCoverState<Row> | undefined,
 ): C {
   if (state?.name !== "shown") return cover;
-  const listed = state.more && cover.exact;
+  const listed = state.more && cover.exact && cover.count >= state.rows.length;
   return {
     ...cover,
-    count: listed ? Math.max(cover.count, state.rows.length) : state.rows.length,
+    count: listed ? cover.count : state.rows.length,
     exact: listed || !state.more,
     previews: state.rows.slice(0, HOME_COVER_PREVIEWS),
     activityAt: state.rows.reduce<string | null>(

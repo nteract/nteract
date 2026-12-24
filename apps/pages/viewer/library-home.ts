@@ -127,13 +127,17 @@ export function projectCovers<T extends HomeRow>(
       );
       const own = typeof project.updated_at === "string" ? project.updated_at : null;
       const shared = typeof project.role === "string" && project.role !== "owner";
-      const listed =
-        typeof project.page_count === "number" && Number.isSafeInteger(project.page_count)
-          ? project.page_count
-          : null;
-      // The unfiltered listing does not promise every Page of a Project
-      // someone else owns, so its rows never count one.
-      const exact = listed !== null || (complete && !shared);
+      const listed = project.page_count;
+      // A finished listing counts an owned Project itself. It does not promise
+      // every Page of a Project someone else owns, so its rows never count one.
+      // The record's count can be older than the rows: fewer than have loaded
+      // is out of date, and the count is unknown until the next answer.
+      const count =
+        complete && !shared
+          ? pages.length
+          : typeof listed === "number" && Number.isSafeInteger(listed) && listed >= pages.length
+            ? listed
+            : null;
       return {
         id: project.project_id,
         title: project.title || "Untitled",
@@ -141,14 +145,8 @@ export function projectCovers<T extends HomeRow>(
         accent: groupAccent({ key: `project:${project.project_id}` }).accent,
         activityAt: laterActivity(newest, own),
         shared,
-        // The two answers can be moments apart, so rows already loaded raise
-        // a listed count, and a finished listing replaces it.
-        count: !exact
-          ? 0
-          : complete && !shared
-            ? pages.length
-            : Math.max(listed ?? 0, pages.length),
-        exact,
+        count: count ?? 0,
+        exact: count !== null,
         previews: pages.slice(0, HOME_COVER_PREVIEWS),
       };
     })
