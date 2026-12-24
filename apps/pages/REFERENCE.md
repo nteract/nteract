@@ -1590,7 +1590,9 @@ rows; sessions are found through an expression index on the session's principal
 Grants issued before the column existed show no connection date. Last use is
 not recorded. `GET /api/auth/session` answers `accountControls: true` for a browser session
 (and `hasConnectedAgent` when D1 can report whether that principal has a live
-OAuth grant), and the viewer offers the dialog only then. If the list
+OAuth grant), and the viewer offers the dialog only then. The grant lookup runs
+beside the session's own reads, finding the account through the cookie's session
+row, and is dropped if it isn't back 150 ms after them. If the list
 answers 404 anyway, as an ingress without these routes does, the dialog says
 they aren't available here, shows no error, and the menu stops offering them.
 

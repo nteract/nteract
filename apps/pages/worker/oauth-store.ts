@@ -1085,47 +1085,57 @@ export async function listGrantsFor(
   );
 }
 
+/** Whether an account has a live OAuth grant here. A null `principal` is an
+ * answer for every account: this deployment has issued no grant. */
+export type ConnectedAgent = { principal: string | null; connected: boolean };
+
 /**
- * Whether `principal` has at least one live OAuth grant in this deployment.
- * Read-only: skips schema DDL and principal backfills so `/api/auth/session`
- * never writes to D1 primary. Returns `false` when the grants table does not
- * exist yet, and `undefined` when D1 is unavailable or fails unexpectedly so
- * callers can omit the hint rather than misreport connection state.
+ * Whether the account that the browser session row in `sessionIds` names has a
+ * live OAuth grant in this deployment, read before that session is checked, so
+ * it can run beside the check. The ids are alternatives for one cookie, so at
+ * most one has a row. The session may be expired or revoked: use the answer
+ * only for a checked session with the same principal.
+ *
+ * Read-only: it skips the schema setup and principal backfill, so
+ * `/api/auth/session` writes nothing here. Settles null, never rejects, when
+ * there is no such row or D1 can't answer.
  */
-export async function hasLiveGrantFor(
+export async function connectedAgentOf(
   env: PagesEnv,
-  principal: string,
+  sessionIds: readonly string[],
   { now }: { now?: number } = {},
-): Promise<boolean | undefined> {
-  const db = env.DB as PagesD1Database | undefined;
-  if (!db?.prepare) return undefined;
-  boundedString(principal, 512);
-  const at = seconds(now);
-  const context = contextFor(env);
+): Promise<ConnectedAgent | null> {
   try {
-    // Two indexed branches (`principal = ?` first, then legacy unbackfilled
-    // `principal IS NULL` rows) short-circuit via LIMIT 1 without writing.
-    const row = await statement(
+    const db = env.DB as PagesD1Database | undefined;
+    if (!db?.prepare || !sessionIds.length) return null;
+    const live = [contextFor(env), seconds(now)];
+    // The second read finds grants that the backfill hasn't reached. `+` keeps
+    // it off the revoked_at index, which would read every live grant here, and
+    // on the principal one, where such rows are few.
+    const row = (await statement(
       db,
-      `SELECT 1 AS present FROM pages_oauth_grants
-      WHERE principal = ? AND context = ? AND revoked_at IS NULL AND expires_at > ?
-      UNION ALL
-      SELECT 1 AS present FROM pages_oauth_grants
-      WHERE principal IS NULL AND context = ? AND revoked_at IS NULL AND expires_at > ?
-        AND json_valid(identity_json) AND json_extract(identity_json, '$.principal') = ?
+      `SELECT person.principal AS principal,
+        EXISTS (SELECT 1 FROM pages_oauth_grants g WHERE g.principal = person.principal
+          AND g.context = ? AND g.revoked_at IS NULL AND g.expires_at > ?)
+        OR EXISTS (SELECT 1 FROM pages_oauth_grants g WHERE g.principal IS NULL
+          AND g.context = ? AND +g.revoked_at IS NULL AND g.expires_at > ?
+          AND json_valid(g.identity_json)
+          AND json_extract(g.identity_json, '$.principal') = person.principal) AS connected
+      FROM (SELECT json_extract(session_json, '$.principal') AS principal
+        FROM oidc_server_sessions WHERE id IN (${sessionIds.map(() => "?").join(", ")})) person
       LIMIT 1`,
-      principal,
-      context,
-      at,
-      context,
-      at,
-      principal,
-    ).first();
-    return Boolean(row);
+      ...live,
+      ...live,
+      ...sessionIds,
+    ).first()) as { principal: unknown; connected: unknown } | null;
+    return typeof row?.principal === "string"
+      ? { principal: row.principal, connected: Boolean(row.connected) }
+      : null;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (/no such table/i.test(message)) return false;
-    return undefined;
+    return /no such table: pages_oauth_grants/i.test(message)
+      ? { principal: null, connected: false }
+      : null;
   }
 }
 

@@ -54,7 +54,7 @@ import {
   localPictureOrigin,
 } from "./browser-account.ts";
 import { logAuthEvent, sessionRowPrincipal } from "./auth-events.ts";
-import { hasLiveGrantFor } from "./oauth-store.ts";
+import { connectedAgentOf } from "./oauth-store.ts";
 import { authsuProfilePictures } from "./authsu-profile-pictures.ts";
 import { checkInlineBatchSize } from "../model/sources-doc.ts";
 import { handleMcp } from "../mcp.ts";
@@ -87,7 +87,11 @@ import { connectAgentResponse } from "../connect-agent.ts";
 import { handleOAuth, mcpAuthChallenge, withAuthsuChallenge } from "./oauth.ts";
 import { handleAccountAuth } from "./account-auth.ts";
 import { openCatalog } from "./catalog-recipients.ts";
-import { forgetServerAppSession, rememberedServerAppSession } from "./session-memo.ts";
+import {
+  cookieSessionIds,
+  forgetServerAppSession,
+  rememberedServerAppSession,
+} from "./session-memo.ts";
 import {
   ASSET_UPLOAD_OPERATION,
   uploadSource,
@@ -177,7 +181,7 @@ import {
   withServerTiming,
 } from "./server-timing.ts";
 import { listArguments, tagFromSegment } from "./rest-api.ts";
-import { catalogIndexTimeouts } from "./catalog-index.ts";
+import { catalogIndexTimeouts, withTimeout } from "./catalog-index.ts";
 import { validPageId } from "./registration.ts";
 import { authenticateAssets, handleImageAssets, privateImageResponse } from "./image-assets.ts";
 import {
@@ -1501,6 +1505,10 @@ function privateHome(response: Response): Response {
   return new Response(response.body, { status: response.status, headers });
 }
 
+/** How long `/api/auth/session` waits for the connected-agent lookup once the
+ * rest of its answer is ready. Mutable so tests can shorten it. */
+export const connectedAgentBounds = { graceMs: 150 };
+
 const gateway = {
   async fetch(request: Request, env: GatewayEnv, ctx: Context): Promise<Response> {
     try {
@@ -1639,7 +1647,11 @@ const gateway = {
       if (account) return account;
       if (url.pathname === "/api/auth/session" && request.method === "GET") {
         let refreshed;
+        // For the header's Connect agent button. It starts with the first of
+        // the session's own reads, so the answer rarely waits for it.
+        let agent: ReturnType<typeof connectedAgentOf> | undefined;
         if (!request.headers.has("authorization")) {
+          agent = cookieSessionIds(env, request).then((ids) => connectedAgentOf(env, ids));
           refreshed = await serverOidcSessionStatus(request, env, noop, {
             ...browserSessionOptions(env),
             provider: browserSessionProvider(env, request),
@@ -1659,12 +1671,16 @@ const gateway = {
         let sessionBody: Record<string, unknown> = { identity: null, canWrite: false };
         if (identity) {
           const accountControls = identity.credentialKind === "oidc";
-          const [accountMenu, hasConnectedAgent] = await Promise.all([
-            browserAccountMenu(request, env, identity),
-            accountControls
-              ? hasLiveGrantFor(env, identity.principal).catch(() => undefined)
-              : Promise.resolve(undefined),
-          ]);
+          const accountMenu = await browserAccountMenu(request, env, identity);
+          // Without an answer the button stays hidden, so a slow one is dropped.
+          const known =
+            accountControls && agent
+              ? await withTimeout(agent, connectedAgentBounds.graceMs).catch(() => null)
+              : null;
+          const hasConnectedAgent =
+            known && (known.principal === null || known.principal === identity.principal)
+              ? known.connected
+              : undefined;
           sessionBody = {
             identity: publicIdentity(identity),
             ...accountMenu,
