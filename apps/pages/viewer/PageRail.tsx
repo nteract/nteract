@@ -113,24 +113,31 @@ function SkeletonRows() {
 
 function Filter({
   label,
+  placeholder,
   value,
   onChange,
+  action,
 }: {
   label: string;
+  placeholder?: string;
   value: string;
   onChange: (value: string) => void;
+  action?: React.ReactNode;
 }) {
   return (
-    <label className="page-rail-filter">
-      <Search size={14} aria-hidden="true" />
-      <input
-        type="search"
-        aria-label={label}
-        placeholder={`${label}…`}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
+    <div className="page-rail-bar">
+      <label className="page-rail-filter">
+        <Search size={14} aria-hidden="true" />
+        <input
+          type="search"
+          aria-label={label}
+          placeholder={placeholder ?? `${label}…`}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+      {action}
+    </div>
   );
 }
 
@@ -194,22 +201,28 @@ function TreeLevel({
           <span className="page-rail-name">{name}</span>
         </a>
       </div>
-      <Filter label="Filter Pages" value={query} onChange={setQuery} />
-      <div className="page-rail-caption">
-        <span>Pages{tree.pages ? ` · ${total}` : ""}</span>
-        {onCreate && (
-          <button
-            type="button"
-            className="page-rail-add"
-            aria-label={`New Page in ${name}`}
-            title="New Page"
-            disabled={creating}
-            onClick={onCreate}
-          >
-            <Plus size={15} aria-hidden="true" />
-          </button>
-        )}
-      </div>
+      <Filter
+        label="Filter Pages"
+        placeholder={
+          tree.pages ? `Filter ${total} ${total === 1 ? "Page" : "Pages"}…` : "Filter Pages…"
+        }
+        value={query}
+        onChange={setQuery}
+        action={
+          onCreate && (
+            <button
+              type="button"
+              className="page-rail-add"
+              aria-label={`New Page in ${name}`}
+              title="New Page"
+              disabled={creating}
+              onClick={onCreate}
+            >
+              <Plus size={15} aria-hidden="true" />
+            </button>
+          )
+        }
+      />
       <ul
         className="page-rail-list"
         aria-label={`Pages in ${name}`}
@@ -317,10 +330,12 @@ function ProjectsLevel({
           <span className="page-rail-name">Home</span>
         </a>
       </div>
-      <Filter label="Filter Projects" value={query} onChange={setQuery} />
-      <div className="page-rail-caption">
-        <span>Projects · {listed.length}</span>
-      </div>
+      <Filter
+        label="Filter Projects"
+        placeholder={`Filter ${listed.length} ${listed.length === 1 ? "Project" : "Projects"}…`}
+        value={query}
+        onChange={setQuery}
+      />
       <ul className="page-rail-list" aria-label="Projects">
         {rows.map((item) => {
           const current = item.project_id === project.project_id;

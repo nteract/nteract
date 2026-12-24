@@ -298,16 +298,32 @@ test("the session answer advertises account controls to a browser session only",
 test("the session answer holds who is signed in and what they can do, and nothing else", async (t) => {
   const env = fixture(t);
   const login = await signIn(env);
-  const answer = await (
-    await call(env, "/api/auth/session", { origin: null, cookie: login.cookie })
-  ).json();
+  const session = async (options) =>
+    (await call(env, "/api/auth/session", { origin: null, ...options })).json();
+  const answer = await session({ cookie: login.cookie });
   assert.deepEqual(Object.keys(answer).sort(), [
     "accountControls",
     "canWrite",
     "expiresAt",
+    "hasConnectedAgent",
     "identity",
   ]);
-  const signedOut = await (await call(env, "/api/auth/session", { origin: null })).json();
+  assert.equal(answer.hasConnectedAgent, false);
+  await connectAgent(env, login);
+  assert.equal((await session({ cookie: login.cookie })).hasConnectedAgent, true);
+  const listed = await (await call(env, "/api/auth/grants", { cookie: login.cookie })).json();
+  assert.equal(listed.agents.length, 1);
+  assert.equal(
+    (
+      await call(env, `/api/auth/grants/${listed.agents[0].id}/revoke`, {
+        method: "POST",
+        cookie: login.cookie,
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await session({ cookie: login.cookie })).hasConnectedAgent, false);
+  const signedOut = await session({});
   assert.deepEqual(signedOut, { identity: null, canWrite: false });
 });
 

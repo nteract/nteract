@@ -8,7 +8,7 @@
 // Previews are the library grid's cards (use-page-card.ts): each asks for
 // its Page's card when it nears the viewport. A cover or thumbnail with no
 // card yet, or none to show, is a muted Page icon.
-import { useEffect, useId, useMemo } from "react";
+import { type ReactNode, useEffect, useId, useMemo } from "react";
 import { Folder, Plus, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -48,6 +48,9 @@ export type LibraryHomeProps = CardSources & {
   onShowProjects?: () => void;
   /** Go to the full list at /pages, in `view` when one is named. */
   onShowAll?: (view?: { projectId: string }) => void;
+  /** Compact-viewport list links placed beside Jump back in when the header
+   * drops them below the wide breakpoint. */
+  listNav?: ReactNode;
 };
 
 /** The full list of the Pages in no Project. */
@@ -66,6 +69,7 @@ export function LibraryHome({
   onCreateProject,
   onShowProjects,
   onShowAll,
+  listNav,
 }: LibraryHomeProps) {
   const { recent, projects, projectTotal, projectsKnown, loose, also } = sections;
   const sources = { cards, shrink, backfill, busy };
@@ -86,9 +90,18 @@ export function LibraryHome({
     <div className="home" aria-busy={busy}>
       {recent.length > 0 && (
         <section aria-labelledby={recentId}>
-          <h2 className="home-heading" id={recentId}>
-            Jump back in
-          </h2>
+          {listNav ? (
+            <div className="home-head home-recent-head">
+              <h2 className="home-heading" id={recentId}>
+                Jump back in
+              </h2>
+              <div className="home-head-end">{listNav}</div>
+            </div>
+          ) : (
+            <h2 className="home-heading" id={recentId}>
+              Jump back in
+            </h2>
+          )}
           <ul className="home-recent" aria-labelledby={recentId}>
             {recent.map((row) => (
               <RecentCard key={row.id} row={row} now={now} {...sources} {...open} />

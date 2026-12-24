@@ -303,7 +303,22 @@ try {
   // is kept for this browser, so the steps below read the line.
   const rail = owner.locator(".page-rail");
   await expect(rail).toHaveAttribute("data-level", "tree");
-  await expect(rail).toContainText("Pages · 2");
+  await expect(rail.getByPlaceholder("Filter 2 Pages…")).toBeVisible();
+  await expect(rail.locator(".page-rail-caption")).toHaveCount(0);
+  const railBar = await owner.evaluate(() => {
+    const filter = document.querySelector(".page-rail-filter").getBoundingClientRect();
+    const add = document.querySelector(".page-rail-add").getBoundingClientRect();
+    return {
+      filterTop: Math.round(filter.top),
+      filterRight: Math.round(filter.right),
+      addTop: Math.round(add.top),
+      addLeft: Math.round(add.left),
+    };
+  });
+  assert.ok(
+    Math.abs(railBar.addTop - railBar.filterTop) <= 2 && railBar.addLeft >= railBar.filterRight,
+    `+ sits inline beside filter: ${JSON.stringify(railBar)}`,
+  );
   await expect(rail.locator(".page-rail-list a").first()).toBeVisible();
   await expect(projectNav).toHaveCount(0);
   // Beside the open rail, the document expands to fill the remaining width

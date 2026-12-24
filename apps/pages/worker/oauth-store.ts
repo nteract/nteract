@@ -1085,6 +1085,40 @@ export async function listGrantsFor(
   );
 }
 
+/**
+ * Whether `principal` has at least one live OAuth grant in this deployment.
+ * Read-only: skips schema DDL and principal backfills so `/api/auth/session`
+ * never writes to D1 primary. Returns `false` when the grants table does not
+ * exist yet, and `undefined` when D1 is unavailable or fails unexpectedly so
+ * callers can omit the hint rather than misreport connection state.
+ */
+export async function hasLiveGrantFor(
+  env: PagesEnv,
+  principal: string,
+  { now }: { now?: number } = {},
+): Promise<boolean | undefined> {
+  const db = env.DB as PagesD1Database | undefined;
+  if (!db?.prepare) return undefined;
+  boundedString(principal, 512);
+  const at = seconds(now);
+  try {
+    const row = await statement(
+      db,
+      `SELECT 1 AS present FROM pages_oauth_grants
+      WHERE principal = ? AND context = ? AND revoked_at IS NULL AND expires_at > ?
+      LIMIT 1`,
+      principal,
+      contextFor(env),
+      at,
+    ).first();
+    return Boolean(row);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/no such table/i.test(message)) return false;
+    return undefined;
+  }
+}
+
 async function revokeGrantRows(
   db: PagesD1Database,
   env: PagesEnv,

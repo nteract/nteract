@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { createRoot } from "react-dom/client";
 import {
+  Bot,
   ChevronDown,
   Download,
   FilePlus,
@@ -13,6 +14,7 @@ import {
   Link,
   MessageSquare,
   Database,
+  Plus,
   RotateCcw,
   Search,
   Type,
@@ -76,7 +78,7 @@ import { editorFor } from "./editor-focus.ts";
 import "./wordgard-prose.css";
 import { moveOrigin } from "./container-dialog-machine.ts";
 import { pageCreations, type PagePlacement } from "./page-create-machine.ts";
-import { InboxLink, Library } from "./Library.tsx";
+import { HomeListNav, InboxLink, Library } from "./Library.tsx";
 import { InboxCount } from "./comment-inbox-count.ts";
 import { InboxMarks } from "./comment-inbox-marks.ts";
 import { listProjectPages, pageLocation, watchPageLocation } from "./projects.ts";
@@ -156,7 +158,12 @@ type ProjectEvent =
 /** Where Page `of` is. State outlives a session, so readers check `of`. */
 type Placement = Awaited<ReturnType<typeof pageLocation>> & { of: string };
 type Unopened = { pageId: string; principal: string };
-type BrowserAccount = { identity: Owner | null; canWrite?: boolean; accountControls?: boolean };
+type BrowserAccount = {
+  identity: Owner | null;
+  canWrite?: boolean;
+  accountControls?: boolean;
+  hasConnectedAgent?: boolean;
+};
 
 // Trash shares the library list's chunk (LibraryList.tsx).
 const LazyTrashView = lazy(() =>
@@ -1193,6 +1200,7 @@ function App() {
     const route = readPageRoute(location.href);
     if (host.current || !isLibraryRoute(route)) return;
     writeRoute(libraryPath(libraryBase(route), library), { replace, state: { pageId: null } });
+    setAddressTick((tick) => tick + 1);
   };
   const reportAddressListing = (message: string) => {
     if (!host.current && isLibraryRoute(readPageRoute(location.href))) setError(message);
@@ -1326,12 +1334,22 @@ function App() {
   // On phones the status is a dot (its label stays for screen readers), and
   // Share, activity and the page actions sit under one ⋯ menu.
   const [phoneHeader, setPhoneHeader] = useState(() => matchMedia(MOBILE_EDITOR_QUERY).matches);
+  const [compactDashboardNav, setCompactDashboardNav] = useState(
+    () => matchMedia("(max-width: 1024px)").matches,
+  );
+  const [, setAddressTick] = useState(0);
   useEffect(() => {
     const media = matchMedia(MOBILE_EDITOR_QUERY);
     const change = () => {
       setPhoneHeader(media.matches);
       if (!media.matches) setPickingParagraph(false);
     };
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
+  useEffect(() => {
+    const media = matchMedia("(max-width: 1024px)");
+    const change = () => setCompactDashboardNav(media.matches);
     media.addEventListener("change", change);
     return () => media.removeEventListener("change", change);
   }, []);
@@ -1537,6 +1555,21 @@ function App() {
     index?.kind !== "trash" &&
     index?.kind !== "inbox" &&
     index?.kind !== "projects";
+  const currentLibraryRoute = readPageRoute(location.href);
+  const currentLibraryView = index?.library ?? libraryOf(currentLibraryRoute);
+  const isHomeOverview =
+    isLibraryScreen &&
+    (index?.kind ?? currentLibraryRoute.kind) === "home" &&
+    !dashboardQuery.trim() &&
+    !currentLibraryView.query &&
+    currentLibraryView.access === null &&
+    currentLibraryView.projectId === null &&
+    currentLibraryView.sort === LIBRARY_DEFAULTS.sort &&
+    currentLibraryView.group === LIBRARY_DEFAULTS.group;
+  const showConnectAgent =
+    dashboardScreen &&
+    authentication.current?.accountControls === true &&
+    authentication.current?.hasConnectedAgent === false;
   useEffect(() => {
     const principal = account?.principal;
     if (!isLibraryScreen || !principal || !localListing) return;
@@ -2350,6 +2383,18 @@ function App() {
             />
             {brand.name}
           </a>
+          {isHomeOverview && !compactDashboardNav && (
+            <HomeListNav
+              className="header-home-lists"
+              compact
+              onShowAll={() => openIndex(readPageRoute(PAGES_PATH))}
+              onShared={() => {
+                if (librarySearchBridge.current) librarySearchBridge.current.showShared();
+                else home(null, { library: { ...LIBRARY_DEFAULTS, access: "shared" } });
+              }}
+              onTrash={showTrash}
+            />
+          )}
           {account && page && (
             <button
               className="subtle-button pages-trigger document-switcher"
@@ -2418,6 +2463,30 @@ function App() {
         )}
         <div className="header-actions">
           <BuildUpdateAction controller={buildUpdate} compact={phoneHeader} />
+          {showConnectAgent && (
+            <Button asChild variant="outline" className="header-connect-link bg-card">
+              <a href="/connect" target="_blank" rel="noopener noreferrer" title="Connect agent">
+                <Bot size={15} aria-hidden="true" />
+                <span className="header-connect-label">
+                  Connect<span className="header-connect-suffix"> agent</span>
+                </span>
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            </Button>
+          )}
+          {isHomeOverview && (
+            <Button
+              type="button"
+              className="header-create-button"
+              onClick={create}
+              disabled={creating}
+            >
+              <Plus size={16} aria-hidden="true" />
+              <span>
+                New<span className="header-create-suffix"> Page</span>
+              </span>
+            </Button>
+          )}
           {dashboardScreen && inbox.name !== "unavailable" && (
             <InboxLink
               waiting={
@@ -2885,6 +2954,8 @@ function App() {
               inboxCount={inboxCount}
               searchBridge={librarySearchBridge}
               onQuerySync={setDashboardQuery}
+              headerNav={!compactDashboardNav}
+              headerCreate
               onWarm={warmEditor}
               onError={index ? reportListing(index.visit, index.principal) : reportAddressListing}
               onRetry={retryListing}

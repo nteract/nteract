@@ -3535,7 +3535,8 @@ test("the library refreshes the Inbox count after it paints and on focus, and In
   assert.equal(link.getAttribute("href"), "/inbox");
   assert.equal(link.getAttribute("aria-current"), "page");
   assert.equal(link.getAttribute("aria-label"), "Inbox, 3 waiting on you");
-  assert.equal(link.textContent.trim(), "Inbox3");
+  assert.equal(link.getAttribute("title"), "Inbox (3 waiting on you)");
+  assert.equal(link.textContent.trim(), "3");
   await click(link);
   assert.deepEqual(opened, ["inbox"]);
   await click(link, { metaKey: true });

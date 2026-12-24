@@ -29,6 +29,8 @@ export type BrowserSessionValue = {
     | null;
   accountMenu?: import("../worker/browser-account.ts").BrowserAccountMenuResult["accountMenu"];
   canWrite?: boolean;
+  accountControls?: boolean;
+  hasConnectedAgent?: boolean;
   [key: string]: unknown;
 };
 export type SessionAnswer = { value: BrowserSessionValue } | { error: unknown };

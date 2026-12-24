@@ -54,6 +54,7 @@ import {
   localPictureOrigin,
 } from "./browser-account.ts";
 import { logAuthEvent, sessionRowPrincipal } from "./auth-events.ts";
+import { hasLiveGrantFor } from "./oauth-store.ts";
 import { authsuProfilePictures } from "./authsu-profile-pictures.ts";
 import { checkInlineBatchSize } from "../model/sources-doc.ts";
 import { handleMcp } from "../mcp.ts";
@@ -1655,20 +1656,28 @@ const gateway = {
         } catch (error) {
           if (!isMap(error) || error.status !== 401) throw error;
         }
-        const response = json(
-          identity
-            ? {
-                identity: publicIdentity(identity),
-                ...(await browserAccountMenu(request, env, identity)),
-                canWrite: identity.canWrite,
-                expiresAt: identity.expiresAt,
-                // This host serves account-auth.ts, which only a browser
-                // session may call. A viewer shows Connected agents and Sign
-                // out everywhere only when this is true.
-                accountControls: identity.credentialKind === "oidc",
-              }
-            : { identity: null, canWrite: false },
-        );
+        let sessionBody: Record<string, unknown> = { identity: null, canWrite: false };
+        if (identity) {
+          const accountControls = identity.credentialKind === "oidc";
+          const [accountMenu, hasConnectedAgent] = await Promise.all([
+            browserAccountMenu(request, env, identity),
+            accountControls
+              ? hasLiveGrantFor(env, identity.principal).catch(() => undefined)
+              : Promise.resolve(undefined),
+          ]);
+          sessionBody = {
+            identity: publicIdentity(identity),
+            ...accountMenu,
+            canWrite: identity.canWrite,
+            expiresAt: identity.expiresAt,
+            // This host serves account-auth.ts, which only a browser
+            // session may call. A viewer shows Connected agents and Sign
+            // out everywhere only when this is true.
+            accountControls,
+            ...(typeof hasConnectedAgent === "boolean" && { hasConnectedAgent }),
+          };
+        }
+        const response = json(sessionBody);
         const cookie = refreshed?.headers.get("set-cookie");
         if (cookie) response.headers.set("set-cookie", cookie);
         return response;

@@ -649,6 +649,19 @@ test("Home has header search, Inbox corner and links to the lists, and leaves th
   assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill on the dashboard");
   assert.ok(document.querySelector('header input[type="search"]'), "omni search lives in header");
   assert.ok(document.querySelector("header a.library-inbox"), "Inbox sits in the header corner");
+  assert.ok(
+    document.querySelector('header nav.home-lists[aria-label="Lists"]'),
+    "wide viewports place Home's list links in the header",
+  );
+  assert.equal(
+    document.querySelector('main nav.home-lists[aria-label="Lists"]'),
+    null,
+    "wide viewports omit the duplicate list nav inside main",
+  );
+  assert.ok(
+    document.querySelector("header button.header-create-button"),
+    "Home places New Page in the header",
+  );
   assert.deepEqual(
     [...document.querySelectorAll('nav.home-lists[aria-label="Lists"] a')].map((link) => [
       link.textContent.trim(),
@@ -671,11 +684,88 @@ test("Home has header search, Inbox corner and links to the lists, and leaves th
   assert.match(document.querySelector("main h1")?.textContent, /^All Pages/);
   assert.equal(markup("main.library-home"), null);
   assert.equal(markup("nav.home-lists"), null, "a list has no links to the other lists");
+  assert.equal(
+    document.querySelector("header button.header-create-button"),
+    null,
+    "lists keep their own New Page button instead of the header button",
+  );
   assert.equal(document.querySelector("main a.index-back-link")?.getAttribute("href"), "/");
   assert.equal(
     document.querySelector('[aria-label="List view"]').getAttribute("aria-pressed"),
     "true",
   );
+});
+
+test("compact Home moves list links beside Jump back in, and header Connect agent tracks session grants", async () => {
+  const listing = {
+    ...catalog,
+    list_pages: {
+      pages: [{ page_id: "1a160b47-6df1-4983-81eb-489ca5a26812", title: "Roadmap" }],
+      next_cursor: null,
+      principal: "one",
+    },
+  };
+  const previousMatchMedia = globalThis.matchMedia;
+  const listeners = new Map();
+  let compact = true;
+  globalThis.matchMedia = (query) => ({
+    get matches() {
+      return query === "(max-width: 1024px)" ? compact : false;
+    },
+    addEventListener(_type, fn) {
+      const set = listeners.get(query) ?? new Set();
+      set.add(fn);
+      listeners.set(query, set);
+    },
+    removeEventListener(_type, fn) {
+      listeners.get(query)?.delete(fn);
+    },
+  });
+  let connected = false;
+  history.replaceState(null, "", "/");
+  try {
+    await boot(
+      () =>
+        Response.json({
+          identity: { principal: "one", displayName: "One" },
+          canWrite: true,
+          accountControls: true,
+          hasConnectedAgent: connected,
+        }),
+      listing,
+    );
+    await settle();
+    assert.equal(
+      document.querySelector("header nav.home-lists"),
+      null,
+      "compact viewports drop list links out of the header",
+    );
+    assert.ok(
+      document.querySelector("main .home-recent-head nav.home-lists"),
+      "compact viewports tuck list links beside Jump back in",
+    );
+    const connect = document.querySelector("header a.header-connect-link");
+    assert.ok(connect, "Connect agent shows when no agent grant is active");
+    assert.equal(connect.getAttribute("href"), "/connect");
+    assert.equal(connect.getAttribute("target"), "_blank");
+
+    // Expanding past the breakpoint moves list links back into the header.
+    compact = false;
+    await act(() => {
+      for (const fn of listeners.get("(max-width: 1024px)") ?? []) fn();
+    });
+    assert.ok(document.querySelector("header nav.home-lists"));
+    assert.equal(document.querySelector("main nav.home-lists"), null);
+
+    // Once the account connects an agent and returns to the tab, the header CTA hides.
+    connected = true;
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    await act(() => document.dispatchEvent(new window.Event("visibilitychange")));
+    await until(() => document.querySelector("header a.header-connect-link") === null);
+    assert.equal(document.querySelector("header a.header-connect-link"), null);
+  } finally {
+    globalThis.matchMedia = previousMatchMedia;
+  }
 });
 
 test("?grid=1 opens the library on the grid; a no-query reload keeps the stored choice", async () => {
