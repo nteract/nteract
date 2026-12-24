@@ -271,17 +271,17 @@ try {
     "New Page sits in the list head",
   );
 
-  // Right-edge alignment: Last activity header aligns with New Page & Display toggle.
+  // Right-edge alignment: Last activity header aligns with New Page at the right edge of ListHeader.
   const lastActivityCol = page.locator(".index-column-updated");
-  const displayToggle = page.locator(".index-display");
   await expect(lastActivityCol).toBeVisible();
-  await expect(displayToggle).toBeVisible();
+  await expect(page.locator(".index-display")).toBeVisible();
   const lastActivityBox = await lastActivityCol.boundingBox();
-  const displayBox = await displayToggle.boundingBox();
-  assert.ok(lastActivityBox && displayBox);
+  assert.ok(lastActivityBox);
   assert.ok(
-    Math.abs(lastActivityBox.x + lastActivityBox.width - (displayBox.x + displayBox.width)) <= 12,
-    "Last activity column aligns flush with toolbar right edge",
+    Math.abs(
+      lastActivityBox.x + lastActivityBox.width - (initialCreateBox.x + initialCreateBox.width),
+    ) <= 12,
+    "Last activity column aligns flush with ListHeader right edge",
   );
 
   // Active segmented-button hover guard: hovering active By date & List view keeps fill.
@@ -388,8 +388,14 @@ try {
   );
   await page.screenshot({ path: `${output}/dashboard-search-1280-dark.png` });
 
-  // Split-window layout (860px): New Page stays top-right and controls stack cleanly.
+  // Split-window layout (860px): New Page stays top-right, controls stack cleanly,
+  // and the header search bar does not balloon past 44px when filled with text.
   await page.setViewportSize({ width: 860, height: 800 });
+  const splitSearchBox = await page.locator(".header-search .library-search").boundingBox();
+  assert.ok(
+    splitSearchBox && splitSearchBox.height <= 44,
+    `filled header search bar stayed compact at 860px (got ${splitSearchBox?.height}px)`,
+  );
   const splitCreateBox = await createBtn.boundingBox();
   const splitHeadBox = await listHead.boundingBox();
   assert.ok(splitCreateBox && splitHeadBox);

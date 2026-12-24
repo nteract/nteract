@@ -512,6 +512,38 @@
   }
 }
 
+/* Half-width desktop / tablet: switch Jump back in to 2-up compact horizontal
+   cards so cards stay wide and scannable alongside the 2-col Projects grid. */
+@media (max-width: 960px) {
+  .home-recent {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+  .home-recent .home-card-link,
+  .home-recent .home-skeleton-card {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .home-recent .home-card-preview {
+    height: 100%;
+    min-height: 78px;
+    aspect-ratio: auto;
+  }
+  .home-recent .home-card-preview .page-card-preview {
+    --card-scale: 0.29;
+  }
+  .home-recent .home-card-text {
+    align-self: center;
+    min-width: 0;
+    border-top: 0;
+    border-inline-start: 1px solid var(--border);
+  }
+  .home-recent .home-card-title {
+    height: auto;
+  }
+}
+
 @media (max-width: 900px) {
   .home-projects {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -531,34 +563,22 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-/* A phone: Jump back in becomes rows with the preview at the start, and an
+/* A phone: Jump back in stacks to 1 column of horizontal cards, and an
    Also changed row puts its place and age under its title. */
 @media (max-width: 760px) {
   .home-recent {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
   }
-  .home-card-link,
-  .home-skeleton-card {
-    display: grid;
+  .home-recent .home-card-link,
+  .home-recent .home-skeleton-card {
     grid-template-columns: 112px minmax(0, 1fr);
-    align-items: stretch;
   }
-  .home-card-preview {
-    height: 100%;
+  .home-recent .home-card-preview {
     min-height: 84px;
-    aspect-ratio: auto;
   }
-  .home-card-preview .page-card-preview {
+  .home-recent .home-card-preview .page-card-preview {
     --card-scale: 0.3;
-  }
-  .home-card-text {
-    align-self: center;
-    border-top: 0;
-    border-inline-start: 1px solid var(--border);
-  }
-  .home-card-title {
-    height: auto;
   }
   .home-link {
     display: inline-flex;

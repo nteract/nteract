@@ -50,9 +50,46 @@
   background: color-mix(in srgb, var(--project-accent) 7%, var(--background));
   font-size: 0.875rem;
 }
-/* A list screen's head: the note sits beside the name, small. */
+/* A list screen's head: title + count on the left, list controls and New Page
+   folded inline on the right on desktop; below 960px New Page stays anchored
+   top-right while the list controls wrap cleanly onto the next row. */
 .library-list-heading {
+  min-height: 44px;
+  gap: 0.65rem 1rem;
   margin-bottom: 1rem;
+}
+.library-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+}
+.library-list-actions .library-options {
+  margin-inline-start: 0;
+  padding-bottom: 0;
+}
+.library-list-create {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+@media (max-width: 960px) {
+  .library-list-actions {
+    display: contents;
+  }
+  .library-list-create {
+    order: 2;
+    margin-inline-start: auto;
+  }
+  .library-list-heading .library-options {
+    order: 3;
+    width: 100%;
+  }
+}
+@media (max-width: 640px) {
+  .library-list-create {
+    min-height: 44px;
+  }
 }
 .library-list-note {
   margin-inline-start: 0.65rem;
@@ -62,32 +99,20 @@
   letter-spacing: 0;
   white-space: nowrap;
 }
-/* Loose Pages' cards carry the Page's age at the end of the title row. */
-.index-card-header .index-time {
+/* Grid cards carry the Page's age at the right end of their footer meta row. */
+.index-card-meta .index-time {
   flex: none;
   margin-inline-start: auto;
   color: var(--muted-foreground);
   font-size: 0.78rem;
   font-weight: 400;
-  line-height: 1.6;
-}
-/* Shared with you's cards say what the account may do with each Page, on a
-   line of its own under the title, so the title keeps the card's width. */
-.index-card-header-access {
-  flex-wrap: wrap;
-  row-gap: 0.1rem;
-}
-.index-card-header-access .index-card-title {
-  flex: 1 1 0;
 }
 .index-card-access {
-  flex: 0 0 100%;
-  /* Under the title: past the 16px icon and the header's gap. */
-  padding-inline-start: calc(16px + 0.5rem);
+  min-width: 0;
+  overflow: hidden;
   color: var(--muted-foreground);
-  font-size: 0.78rem;
-  font-weight: 400;
-  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* A list's controls sit at the end of their row, under the head. */
 .library-controls-plain {

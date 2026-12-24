@@ -722,7 +722,6 @@ function PageGrid({
   backfill,
   eager,
   now,
-  aged = false,
   access = false,
 }: LibraryRowsProps) {
   const ordered = useMemo(
@@ -767,7 +766,7 @@ function PageGrid({
                 onWarm={onWarm}
                 priority={first.has(row.id)}
                 defer={busy && row.shared}
-                now={aged ? now : null}
+                now={now}
                 access={access}
               />
             ))}
@@ -806,6 +805,8 @@ function GridCard({
   priority: boolean;
   defer: boolean;
 }) {
+  const titleId = useId();
+  const metaId = useId();
   const { element, card, onImageLoaded } = usePageCard<HTMLLIElement>({
     row,
     cards,
@@ -818,33 +819,47 @@ function GridCard({
     return (
       <li className="index-card index-card-held" ref={element} aria-hidden="true">
         <div className="index-card-link">
-          <span className="index-card-header">
-            <FileText className="index-card-icon" size={16} aria-hidden="true" />
-            <span className="index-card-title">{" "}</span>
-          </span>
           <PageCardPreview card={null} />
+          <span className="index-card-body">
+            <span className="index-card-title">{"\u00a0"}</span>
+          </span>
         </div>
       </li>
     );
   const role = access ? row.role : null;
+  const placeAccent = row.project ? groupAccent({ key: `project:${row.project.id}` }).accent : null;
   return (
     <li className="index-card" ref={element}>
       <a
         className="index-card-link"
         href={row.href}
+        aria-labelledby={titleId}
+        aria-describedby={metaId}
         data-warm-page={row.shared || row.local ? undefined : row.id}
         onPointerDown={onWarm}
         onClick={follow(() => onOpen(row.id, { slug: row.slug }))}
       >
-        <span className={`index-card-header${role ? " index-card-header-access" : ""}`}>
-          <FileText className="index-card-icon" size={16} aria-hidden="true" />
-          <span className="index-card-title" title={row.title}>
+        <PageCardPreview card={card} priority={priority} onImageLoaded={onImageLoaded} />
+        <span className="index-card-body">
+          <span id={titleId} className="index-card-title" title={row.title}>
             {row.title}
           </span>
-          {now !== null && <ActivityTime value={row.activityAt} now={now} />}
-          {role && <span className="index-card-access">{ROLE_LABELS[role]}</span>}
+          <span id={metaId} className="index-card-meta">
+            {role ? (
+              <span className="index-card-access">{ROLE_LABELS[role]}</span>
+            ) : row.project ? (
+              <span className="index-card-place" data-accent={placeAccent ?? undefined}>
+                <span className="project-chit-dot" aria-hidden="true" />
+                <span className="index-card-place-name">{row.project.title}</span>
+              </span>
+            ) : (
+              <span className="index-card-place-name">
+                {row.shared ? "Shared" : row.local ? "On this device" : "Loose Pages"}
+              </span>
+            )}
+            {now !== null && <ActivityTime value={row.activityAt} now={now} />}
+          </span>
         </span>
-        <PageCardPreview card={card} priority={priority} onImageLoaded={onImageLoaded} />
       </a>
     </li>
   );

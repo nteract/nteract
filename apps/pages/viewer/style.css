@@ -305,12 +305,14 @@ a.subtle-button:hover {
 .header-search input[type="search"]::-moz-search-clear-button {
   display: none;
 }
-.header-search-clear {
+button.icon-button.header-search-clear {
   width: 26px;
   height: 26px;
+  min-height: 26px;
+  flex-shrink: 0;
   color: var(--muted-foreground);
 }
-.header-search-clear svg {
+button.icon-button.header-search-clear svg {
   width: 14px;
   height: 14px;
 }
@@ -2265,7 +2267,7 @@ details.account-actions > div a:hover {
   height: 100%;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-md);
   background: var(--card);
   color: inherit;
   text-decoration: none;
@@ -2286,45 +2288,81 @@ details.account-actions > div a:hover {
 .index-card-held .index-card-link:hover {
   border-color: var(--border);
 }
-.index-card-header {
+.index-card-body {
   display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
+  flex-direction: column;
+  gap: 0.3rem;
   min-width: 0;
-  padding: 0.7rem 0.85rem;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.9rem;
-  font-weight: 500;
+  padding: 0.6rem 0.75rem 0.7rem;
+  border-top: 1px solid var(--border);
 }
-.index-card-icon {
-  flex-shrink: 0;
-  margin-top: 0.15rem;
-  color: var(--muted-foreground);
-}
-/* Long titles wrap to two lines, then end in an ellipsis. */
+/* Long titles wrap to two lines, keeping every card's metadata aligned. */
 .index-card-title {
   display: -webkit-box;
   min-width: 0;
+  height: 2.76em;
   overflow: hidden;
-  line-height: 1.35;
+  font-size: 0.8625rem;
+  font-weight: 600;
+  line-height: 1.38;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
-/* At least 4:3, and taller when a neighbor's two-line title stretches the
-   grid row, so every card in a row ends at the same edge. */
+.index-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.index-card-place {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.index-card-place[data-accent="1"] {
+  --project-accent: var(--chart-1);
+}
+.index-card-place[data-accent="2"] {
+  --project-accent: var(--chart-2);
+}
+.index-card-place[data-accent="3"] {
+  --project-accent: var(--chart-3);
+}
+.index-card-place[data-accent="4"] {
+  --project-accent: var(--chart-4);
+}
+.index-card-place[data-accent="5"] {
+  --project-accent: var(--chart-5);
+}
+.index-card-place[data-accent="6"] {
+  --project-accent: var(--chart-6);
+}
+.index-card-place-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Compact 5:3 preview above the card footer, matching Home's Jump back in cards. */
 .index-card-preview {
   display: flex;
-  flex: 1 0 auto;
+  flex: none;
   align-items: center;
   justify-content: center;
-  aspect-ratio: 4 / 3;
-  background: var(--accent);
+  aspect-ratio: 5 / 3;
+  background: var(--background);
   color: var(--muted-foreground);
 }
 .index-card-placeholder {
-  opacity: 0.55;
+  opacity: 0.45;
 }
 /* A card preview (PageCardPreview.tsx): the Page's first content laid out at
    a reading width (the card's width divided by --card-scale) and scaled down
