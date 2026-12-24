@@ -293,7 +293,9 @@ try {
     if (new URL(view.url()).pathname !== "/projects") await view.goto(`${origin}/projects`);
     const main = view.locator("main.projects-view");
     await expect(main.getByRole("link", { name: "Home", exact: true })).toBeVisible();
-    await expect(main.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+    const expectedHeading =
+      count > 0 ? `Projects ${count} ${count === 1 ? "Project" : "Projects"}` : "Projects";
+    await expect(main.getByRole("heading", { name: expectedHeading, exact: true })).toBeVisible();
     await expect(main.getByRole("button", { name: "New Project", exact: true })).toBeVisible();
     await expect(main.locator(".home-projects > li")).toHaveCount(count);
     if (count === 0) await expect(main).toContainText("No Projects yet");
@@ -468,7 +470,7 @@ try {
   // The Project that changed last leads.
   await expect(home.locator(".home-projects > li").first()).toContainText("Choir Parts");
   await expect(home.locator(".home-projects > li").first()).toContainText("Shared with you");
-  await expect(home.locator(".home-loose")).toContainText("6 Pages · not in a Project");
+  await expect(home.locator(".home-loose")).toContainText("6 Pages, not in a Project");
   await expect(home.locator(".home-loose-pages > li")).toHaveCount(4);
   await expect(home.getByRole("heading", { name: "Also changed" })).toBeVisible();
   for (const name of ["Grid", "List", "By date", "By Project", "Last activity", "Title"])
@@ -633,7 +635,7 @@ try {
       has: view.getByRole("heading", { name: "Loose Pages", exact: true }),
     });
     await expect(list.locator(".home-caption")).toHaveText(
-      `${SPARSE_FIRST} Pages · not in a Project`,
+      `${SPARSE_FIRST} Pages, not in a Project`,
     );
     await expect(list.locator(".home-row")).toHaveCount(12);
     await expect(main.locator(".home-recent .page-card-preview")).toHaveCount(5, {
@@ -678,7 +680,7 @@ try {
     const main = view.locator("main.library-home");
     await expect(main.locator(".home-projects > li")).toHaveCount(SPARSE_PROJECTS.length);
     const card = main.locator(".home-loose");
-    await expect(card).toContainText(`${looseTotal} Pages · not in a Project`);
+    await expect(card).toContainText(`${looseTotal} Pages, not in a Project`);
     await expect(card.locator(".home-loose-pages > li")).toHaveCount(4);
     await expect(main.getByRole("heading", { name: "Also changed" })).toBeVisible();
     const [projects, loose] = await Promise.all([
@@ -740,7 +742,7 @@ try {
       "2 Pages",
     ]);
     const card = main.locator(".home-loose");
-    await expect(card).toContainText(`${looseTotal} Pages · not in a Project`);
+    await expect(card).toContainText(`${looseTotal} Pages, not in a Project`);
     await expect(card.locator(".home-loose-pages")).toHaveCount(0);
     if (width === 1280) {
       const [box, link] = await Promise.all([

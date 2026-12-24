@@ -741,8 +741,8 @@ button.anchor-chip:hover {
   background: var(--card);
 }
 .margin-thread:focus-visible {
-  outline: 2px solid var(--ring, var(--comment-anchor-line));
-  outline-offset: 2px;
+  outline: 1px solid var(--ring, var(--comment-anchor-line));
+  outline-offset: 0;
 }
 .margin-thread-active {
   border-color: var(--comment-anchor-line);
@@ -1903,8 +1903,8 @@ button.anchor-chip:hover {
   cursor: default;
 }
 .review-resolve-next:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
 }
 .review-up-next {
   display: inline-flex;

@@ -3713,7 +3713,7 @@ test("Trash has its own address, and header omni search leaves it for the search
   assert.equal(markup('[role="group"][aria-label="Show"]'), null, "Trash has no tab row");
   assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill in Trash");
   assert.deepEqual(
-    [...document.querySelectorAll(".trash-row .page-card-title")].map((node) => node.textContent),
+    [...document.querySelectorAll(".trash-row .trash-row-title")].map((node) => node.textContent),
     ["Old draft"],
   );
   // Back returns to Home, and Forward to Trash.

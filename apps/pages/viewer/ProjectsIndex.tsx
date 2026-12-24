@@ -9,13 +9,13 @@
 // cover: the order is settled before the grid shows.
 import { onListingReturn } from "./listing-return.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   useConnected,
   ListingFooter,
-  follow,
+  ListHeader,
   type IndexKind,
   type ListingViewModel,
   type ListingControl,
@@ -231,20 +231,26 @@ export function ProjectsIndex({
     [onProjectCreated],
   );
   const loading = view.loading || (ordering && !view.failed && !view.empty);
+  const complete =
+    (snapshot.state.name === "ready" || snapshot.state.name === "rechecking") &&
+    snapshot.state.cursor === null;
+  const projectCount =
+    !loading && complete && snapshot.items.length > 0
+      ? `${snapshot.items.length} ${snapshot.items.length === 1 ? "Project" : "Projects"}`
+      : null;
 
   return (
     <main className="page-library index-view projects-view">
-      {onNavigate && (
-        <a href="/" className="index-back-link" onClick={follow(() => onNavigate("pages"))}>
-          <ArrowLeft size={15} aria-hidden="true" /> Home
-        </a>
-      )}
-      <div className="library-heading">
-        <h1>Projects</h1>
+      <ListHeader
+        title="Projects"
+        note={projectCount}
+        showHome={Boolean(onNavigate)}
+        onHome={onNavigate ? () => onNavigate("pages") : undefined}
+      >
         <Button type="button" onClick={() => setCreating(true)}>
           <Plus size={18} aria-hidden="true" /> New Project
         </Button>
-      </div>
+      </ListHeader>
       <ListingStatus
         view={{ ...view, loading }}
         listing={listing}

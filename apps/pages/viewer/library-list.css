@@ -29,7 +29,7 @@
   color: var(--foreground);
 }
 .index-display .index-display-button:focus-visible {
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 @media (max-width: 640px) {
   .index-display .index-display-button {
@@ -50,14 +50,9 @@
   background: color-mix(in srgb, var(--project-accent) 7%, var(--background));
   font-size: 0.875rem;
 }
-/* A list screen's head: title + count on the left, list controls and New Page
-   folded inline on the right on desktop; below 960px New Page stays anchored
-   top-right while the list controls wrap cleanly onto the next row. */
-.library-list-heading {
-  min-height: 44px;
-  gap: 0.65rem 1rem;
-  margin-bottom: 1rem;
-}
+/* A list screen's head: ListHeader base rules live in style.css so /projects
+   and /inbox share them; below 960px New Page stays anchored top-right while
+   the list controls wrap cleanly onto the next row. */
 .library-list-actions {
   display: flex;
   flex-wrap: wrap;
@@ -90,14 +85,6 @@
   .library-list-create {
     min-height: 44px;
   }
-}
-.library-list-note {
-  margin-inline-start: 0.65rem;
-  color: var(--muted-foreground);
-  font-size: 0.9375rem;
-  font-weight: 400;
-  letter-spacing: 0;
-  white-space: nowrap;
 }
 /* Grid cards carry the Page's age at the right end of their footer meta row. */
 .index-card-meta .index-time {
@@ -838,5 +825,110 @@ a.person-card-link:hover {
   .person-more::before,
   .person-more::after {
     content: none;
+  }
+}
+
+/* Trash (/trash, TrashView.tsx): flat rows matching the library list, with
+   nowrap trashed date and quiet per-row actions. */
+.trash-row {
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 52px;
+  padding: 0.35rem 0.25rem;
+}
+.trash-row:hover,
+.trash-row:focus-within {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.trash-row-link {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.3rem 0.25rem;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  text-decoration: none;
+}
+.trash-row-link:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.trash-row-link > svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.trash-row-text {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  min-width: 0;
+}
+.trash-row-title {
+  min-width: 0;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trash-row-meta {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.trash-row-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+}
+@media (max-width: 640px) {
+  .trash-row {
+    gap: 0.35rem;
+    padding: 0.5rem 0;
+  }
+  .trash-row-link {
+    gap: 0.65rem;
+    padding-inline: 0;
+  }
+  .trash-row-text {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1rem;
+  }
+  .trash-row-title {
+    width: 100%;
+  }
+  .trash-row-meta {
+    font-size: 0.78rem;
+  }
+  .trash-restore {
+    min-height: 44px;
+    padding-inline: 0.65rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+  .trash-delete {
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: 0;
+  }
+  .trash-delete-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 }

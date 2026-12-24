@@ -5317,8 +5317,9 @@ What Home and `/pages` show when the plain view lists no Pages:
 
 No browser sign-in reaches the last row today: every cookie session can write.
 
-Every list screen has one head ([ListHeader.tsx](viewer/ListHeader.tsx)): a
-Home link, the list's name with a note beside it, and at most one button.
+Every index screen shares one head (`ListHeader` in
+[IndexViews.tsx](viewer/IndexViews.tsx)): a Home link, the screen's name with
+a note beside it, and at most one primary button.
 
 | Screen | Address | Name | Note | Button |
 | --- | --- | --- | --- | --- |
@@ -5327,6 +5328,8 @@ Home link, the list's name with a note beside it, and at most one button.
 | Loose Pages | `/pages?show=owned&project=none` | Loose Pages | `loose_count` | New Page |
 | Search | `q` on any of them | Search results | the list searched, when it is not All Pages | New Page, on All Pages and Loose Pages |
 | Trash | `/trash` | Trash | count | Empty Trash |
+| Projects | `/projects` | Projects | count | New Project |
+| Inbox | `/inbox` | Inbox | none | Mark all read |
 
 `list_pages` totals Loose Pages alone, so the other counts show once the last
 answer carried no cursor. No list screen has tabs or a Project bar; Home is

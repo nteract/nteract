@@ -503,6 +503,19 @@ test("Trash has the list head: a Home link, its name with a count, and Empty Tra
       ["Restore", "Delete permanently"],
     ],
   );
+  assert.ok(host.querySelector("ul.index-list.trash-list"), "Trash uses the shared flat list");
+  assert.equal(
+    host.querySelector(".page-list, .page-row, .page-card, .page-card-title"),
+    null,
+    "no legacy card rows or classes",
+  );
+  assert.equal(host.querySelectorAll(".index-row.trash-row .trash-row-meta").length, 2);
+  for (const row of host.querySelectorAll(".trash-row")) {
+    const titleId = row.querySelector(".trash-row-title")?.id;
+    assert.ok(titleId, "trashed title has an id for row action context");
+    for (const action of row.querySelectorAll(".trash-row-actions button"))
+      assert.equal(action.getAttribute("aria-describedby"), titleId);
+  }
   await click(back);
   assert.deepEqual(went, ["home"], "a plain click goes Home in place");
 

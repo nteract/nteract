@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, FileText, Files, Plus, Search } from "lucide-react";
 import { isPlainNavigation, pageLinkPath, pageTitleSlug } from "../shared/routes.ts";
 import { projectTree } from "./projects.ts";
@@ -112,36 +112,25 @@ export function ProjectPages({
       </button>
       {quickRows.length > 0 && (
         <span className="sub-pages-quick">
-          {quickRows.map(({ page }, index) => (
-            <Fragment key={page.page_id}>
-              {index > 0 && (
-                <span className="sub-pages-sep" aria-hidden="true">
-                  ·
-                </span>
-              )}
-              <a
-                className="sub-pages-chip"
-                href={pageLinkPath(page)}
-                onClick={(event) => {
-                  if (!isPlainNavigation(event)) return;
-                  event.preventDefault();
-                  setOpen(false);
-                  void onOpen(page.page_id, { slug: pageTitleSlug(page.title) });
-                }}
-              >
-                {page.title || "Untitled"}
-              </a>
-            </Fragment>
+          {quickRows.map(({ page }) => (
+            <a
+              key={page.page_id}
+              className="sub-pages-chip"
+              href={pageLinkPath(page)}
+              onClick={(event) => {
+                if (!isPlainNavigation(event)) return;
+                event.preventDefault();
+                setOpen(false);
+                void onOpen(page.page_id, { slug: pageTitleSlug(page.title) });
+              }}
+            >
+              {page.title || "Untitled"}
+            </a>
           ))}
           {overflowCount > 0 && (
-            <>
-              <span className="sub-pages-sep" aria-hidden="true">
-                ·
-              </span>
-              <button type="button" className="sub-pages-more" onClick={() => setOpen(true)}>
-                +{overflowCount} more
-              </button>
-            </>
+            <button type="button" className="sub-pages-more" onClick={() => setOpen(true)}>
+              +{overflowCount} more
+            </button>
           )}
         </span>
       )}
