@@ -218,7 +218,7 @@
 }
 .source-revealed {
   outline: 2px solid var(--primary);
-  outline-offset: 5px;
+  outline-offset: 0;
 }
 @media print {
   .sources-panel {

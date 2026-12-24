@@ -1,5 +1,6 @@
 // Listing controls and navigation shared by the Library and Projects views.
 import { useEffect, useState } from "react";
+import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isPlainNavigation } from "../shared/routes.ts";
 import { timeCell } from "./relative-time.ts";
@@ -53,6 +54,57 @@ export function ActivityTime({
     </time>
   ) : (
     <span className="index-time">{content}</span>
+  );
+}
+
+/**
+ * The head index screens share (All Pages, Shared with you, Loose Pages,
+ * Search, Trash, Projects, Inbox): the way back to Home, the screen's name
+ * with `note` beside it, and `children`, the screen's actions when it has them.
+ */
+export function ListHeader({
+  title,
+  note = null,
+  onHome,
+  showHome = true,
+  headingClassName,
+  headingRef,
+  children,
+}: {
+  title: string;
+  note?: string | null;
+  /** Opens Home in place. Without it the link is a plain navigation to `/`. */
+  onHome?: () => void;
+  /** Set false when an embedded caller has no Home destination. */
+  showHome?: boolean;
+  /** Optional extra class on the heading row (e.g. `inbox-heading`). */
+  headingClassName?: string;
+  /** The heading, for a screen that moves focus to it. */
+  headingRef?: import("react").Ref<HTMLHeadingElement>;
+  children?: import("react").ReactNode;
+}) {
+  return (
+    <>
+      {showHome && (
+        <a href="/" className="index-back-link" onClick={onHome && follow(onHome)}>
+          <ArrowLeft size={15} aria-hidden="true" /> Home
+        </a>
+      )}
+      <div
+        className={`library-heading library-list-heading${headingClassName ? ` ${headingClassName}` : ""}`}
+      >
+        <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
+          {title}
+          {note && (
+            <>
+              {" "}
+              <span className="library-list-note">{note}</span>
+            </>
+          )}
+        </h1>
+        {children}
+      </div>
+    </>
   );
 }
 

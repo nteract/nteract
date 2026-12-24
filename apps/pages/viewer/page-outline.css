@@ -49,7 +49,7 @@
 
 .presence-avatar:focus-visible {
   outline: 1px solid var(--ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .presence-avatar.is-agent-icon {

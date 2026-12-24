@@ -8,7 +8,7 @@ import { ContainerDialog, useContainerDialog } from "./ContainerDialog.tsx";
 import * as emptyTrashMachine from "./empty-trash-machine.ts";
 import type { EmptyTrashPage } from "./empty-trash-machine.ts";
 import { ListSkeleton } from "./ListSkeleton.tsx";
-import { ListHeader } from "./ListHeader.tsx";
+import { ListHeader } from "./IndexViews.tsx";
 import {
   confirmPurge,
   listTrash,
@@ -224,11 +224,11 @@ export function TrashView({
           Trash is empty.
         </p>
       )}
-      <ul className="page-list page-cards" aria-label="Pages in Trash">
+      <ul className="index-list trash-list" aria-label="Pages in Trash">
         {(pages ?? []).map((page) => (
-          <li className="page-row trash-row" key={page.page_id}>
+          <li className="index-row trash-row" key={page.page_id}>
             <a
-              className="page-card"
+              className="trash-row-link"
               href={pageLinkPath(page)}
               onClick={(event) => {
                 if (isPlainNavigation(event)) {
@@ -237,29 +237,38 @@ export function TrashView({
                 }
               }}
             >
-              <FileText size={19} aria-hidden="true" />
-              <span className="page-card-title">{page.title || "Untitled"}</span>
-              <span className="page-card-meta">Trashed {trashedDate(page.trashed_at ?? "")}</span>
+              <FileText size={17} aria-hidden="true" />
+              <span className="trash-row-text">
+                <span className="page-card-title trash-row-title">{page.title || "Untitled"}</span>
+                <span className="trash-row-meta">Trashed {trashedDate(page.trashed_at ?? "")}</span>
+              </span>
             </a>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={busy === page.page_id || emptyPages !== null}
-              onClick={() => restore(page)}
-            >
-              <RotateCcw size={16} aria-hidden="true" /> Restore
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-              disabled={busy === page.page_id || emptyPages !== null}
-              onClick={(event) => review(page, event.currentTarget)}
-            >
-              <Trash2 size={16} aria-hidden="true" /> Delete permanently
-            </Button>
+            <div className="trash-row-actions">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="trash-restore"
+                disabled={busy === page.page_id || emptyPages !== null}
+                onClick={() => restore(page)}
+              >
+                <RotateCcw size={15} aria-hidden="true" /> Restore
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="trash-delete text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                title="Delete permanently"
+                disabled={busy === page.page_id || emptyPages !== null}
+                onClick={(event) => review(page, event.currentTarget)}
+              >
+                <Trash2 size={15} aria-hidden="true" />{" "}
+                <span className="trash-delete-label">
+                  Delete<span className="sr-only"> permanently</span>
+                </span>
+              </Button>
+            </div>
           </li>
         ))}
       </ul>

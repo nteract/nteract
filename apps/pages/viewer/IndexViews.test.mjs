@@ -2263,7 +2263,11 @@ test("/projects shows every Project as a cover, last active first, and opens one
     }),
   );
   for (let i = 0; i < 5; i++) await settle();
-  assert.equal(host.querySelector("h1").textContent, "Projects");
+  assert.equal(host.querySelector("h1").textContent, "Projects 3 Projects");
+  assert.equal(
+    host.querySelector(".library-list-heading h1 .library-list-note")?.textContent,
+    "3 Projects",
+  );
   assert.equal(host.querySelector(".index-back-link").textContent.trim(), "Home");
   // The newest Page among the recent ones orders the covers; Quiet has only
   // its record's own time.
@@ -4297,7 +4301,7 @@ test("Home shows its sections from one listing that carries cards, and none of t
   );
   const loose = host.querySelector(".home-loose")?.textContent ?? "";
   assert.match(loose, /Loose Pages/);
-  assert.match(loose, /1 Page · not in a Project/);
+  assert.match(loose, /1 Page, not in a Project/);
   assert.deepEqual(homeTitles(host, ".home-loose .home-loose-title"), ["Loose notes"]);
   assert.equal(host.querySelector(".home-rows"), null, "five Pages leave nothing for Also changed");
   assert.equal(host.querySelector('[role="group"][aria-label="Show"]'), null, "no tab row");
@@ -4424,7 +4428,7 @@ test("Home counts Pages from the server, and claims none it was not given", asyn
     createElement(Library, homeProps({ tool: more, projects, principal: "user:counted" })),
   );
   assert.deepEqual(homeTitles(app.host, ".home-projects .home-meta"), ["120 Pages", "1 Page"]);
-  assert.deepEqual(homeTitles(app.host, ".home-loose .home-meta"), ["81 Pages · not in a Project"]);
+  assert.deepEqual(homeTitles(app.host, ".home-loose .home-meta"), ["81 Pages, not in a Project"]);
   await app.unmount();
 });
 
@@ -4538,7 +4542,7 @@ test("Home with Pages and no Projects lists Loose Pages as its main list", async
   assert.deepEqual(headings, ["Jump back in", "Projects", "Loose Pages"], "no Also changed");
   assert.ok(host.querySelector(".home-new-project"), "the way to a first Project");
   const section = [...host.querySelectorAll(".home section")].at(2);
-  assert.match(section.querySelector(".home-caption").textContent, /^30 Pages · not in a Project$/);
+  assert.match(section.querySelector(".home-caption").textContent, /^30 Pages, not in a Project$/);
   assert.equal(section.querySelectorAll(".home-row").length, 7);
   const all = [...section.querySelectorAll("a")].find(
     (link) => link.textContent === "All 30 Loose Pages",
@@ -4564,7 +4568,7 @@ test("Home's Loose Pages card shows the listing's count and opens the Pages in n
   );
   const { host } = app;
   const card = host.querySelector(".home-loose");
-  assert.match(card.querySelector(".home-meta").textContent, /^212 Pages · not in a Project$/);
+  assert.match(card.querySelector(".home-meta").textContent, /^212 Pages, not in a Project$/);
   assert.deepEqual(homeTitles(card, ".home-loose-title"), ["Loose notes"]);
   const name = card.querySelector(".home-loose-link");
   assert.equal(name.getAttribute("href"), "/pages?show=owned&project=none");
@@ -4630,7 +4634,7 @@ test("Home takes the Loose Pages count only from its own account's answer", asyn
   const { host } = app;
   assert.match(
     host.querySelector(".home-loose .home-meta").textContent,
-    /^1 Page · not in a Project$/,
+    /^1 Page, not in a Project$/,
     "another account's count is not shown; the loaded rows are counted",
   );
   await app.unmount();
@@ -4897,4 +4901,26 @@ test("Get started counts the Pages in Trash from this account's own answer", asy
     }
     await app.unmount();
   }
+});
+
+test("Trash, mobile save status, and phone Project cover stylesheets keep their layout contracts", async () => {
+  const { readFileSync } = await import("node:fs");
+  const styleCss = readFileSync(new URL("./style.css", import.meta.url), "utf8");
+  const homeCss = readFileSync(new URL("./library-home.css", import.meta.url), "utf8");
+  const listCss = readFileSync(new URL("./library-list.css", import.meta.url), "utf8");
+  assert.doesNotMatch(
+    styleCss,
+    /\.page-card-meta\s*\{/,
+    "legacy 58px mobile trash date cap removed",
+  );
+  assert.doesNotMatch(
+    styleCss,
+    /\.document-status\s*\{\s*max-width:\s*50px;/,
+    "50px mobile status wrap trap removed",
+  );
+  assert.match(
+    homeCss,
+    /@media\s*\(max-width:\s*640px\)\s*\{[^}]*\.home-projects\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/s,
+  );
+  assert.match(listCss, /\.trash-row-meta\s*\{[^}]*white-space:\s*nowrap;/s);
 });

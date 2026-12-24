@@ -165,7 +165,7 @@ export function LibraryHome({
               {LOOSE_PAGES}
             </h2>
             <span className="home-caption">
-              {looseCount ? `${looseCount} · not in a Project` : "Not in a Project"}
+              {looseCount ? `${looseCount}, not in a Project` : "Not in a Project"}
             </span>
             {loose.more && (
               <span className="home-head-end">
@@ -199,7 +199,7 @@ export function LibraryHome({
               </a>
             </h2>
             <p className="home-meta">
-              {looseCount ? `${looseCount} · not in a Project` : "Not in a Project"}
+              {looseCount ? `${looseCount}, not in a Project` : "Not in a Project"}
             </p>
           </div>
           {loose.rows.length > 0 && (

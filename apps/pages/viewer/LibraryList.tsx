@@ -44,7 +44,7 @@ import { ActivityTime, follow } from "./IndexViews.tsx";
 import { usePageCard } from "./use-page-card.ts";
 import "./library-list.css";
 
-export { ListHeader } from "./ListHeader.tsx";
+export { ListHeader } from "./IndexViews.tsx";
 export { TrashView } from "./TrashView.tsx";
 
 type DisplayMode = import("./display-mode.ts").DisplayMode;

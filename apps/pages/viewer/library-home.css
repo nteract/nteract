@@ -612,3 +612,44 @@
     content: none;
   }
 }
+
+/* Phones: Project covers switch to 1-up horizontal cards matching Jump back in,
+   so Project titles and descriptions fit cleanly instead of truncating in 2 columns. */
+@media (max-width: 640px) {
+  .home-projects {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.55rem;
+  }
+  .home-projects .home-project-link,
+  .home-projects .home-skeleton-card {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .home-projects .home-cover,
+  .home-projects .home-skeleton-cover {
+    height: auto;
+    min-height: 82px;
+  }
+  .home-projects .home-cover-page {
+    top: 10px;
+    height: 84px;
+  }
+  .home-projects .home-cover-page + .home-cover-page {
+    top: 16px;
+  }
+  .home-projects .home-cover-page .page-card-preview {
+    --card-scale: 0.19;
+  }
+  .home-projects .home-cover-page:only-child .page-card-preview {
+    --card-scale: 0.25;
+  }
+  .home-projects .home-project-text {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    border-inline-start: 1px solid var(--border);
+    padding: 0.55rem 0.75rem;
+  }
+}
