@@ -651,9 +651,11 @@ try {
   // The Home link, the heading row and the menus hold still when a list comes
   // back empty. Nothing is shared with the owner, so Shared with you lists
   // nothing. The two lists are two history entries with Home between them, so
-  // history.go() switches straight from one to the other. Every frame of the
-  // switch keeps the same boxes, and the results start where the list did: no
-  // line is pushed in above them while the request runs.
+  // history.go() switches straight from one to the other. Shared with you
+  // keeps its options in the heading row, so its controls row collapses to 0
+  // and the body moves up to meet it in one step; every frame of each switch
+  // stays on the starting or settled geometry, with no line pushed in above
+  // the results while the request runs.
   {
     // What is measured, by the one-off sample and by the per-frame recorder.
     // The heading's text and its one button differ by list, so it gives its
@@ -714,6 +716,8 @@ try {
     // Shared with you makes no Page and has no Group by switch.
     await expect(owner.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
     await expect(owner.getByRole("group", { name: "Group by" })).toHaveCount(0);
+    await install();
+    const shared = await sample();
     await owner.evaluate(() => history.go(-2));
     await expect(owner).toHaveURL(`${origin}/pages`);
     await expect(listHeading("All Pages")).toBeVisible({ timeout: 30000 });
@@ -726,6 +730,31 @@ try {
     );
     await install();
     const before = await sample();
+    const chrome = (raw) => {
+      const { back, heading, menus, clientWidth } = JSON.parse(raw);
+      return { back, heading, menus, clientWidth };
+    };
+    assert.deepEqual(
+      chrome(shared),
+      chrome(before),
+      "Shared with you keeps the same Home link, heading row, menus and width as All Pages",
+    );
+    assert.equal(
+      JSON.parse(shared).controls[3],
+      0,
+      "Shared with you collapses the empty controls row",
+    );
+    // Every recorded frame stays on `from` until the switch lands on `to`,
+    // with no wobble frame in between and no bounce back.
+    const unexpected = (frames, from, to) => {
+      let switched = false;
+      const bad = [];
+      for (const frame of frames) {
+        if (frame === to) switched = true;
+        else if (switched || frame !== from) bad.push(frame);
+      }
+      return [...new Set(bad)];
+    };
     await record();
     await owner.evaluate(() => history.go(2));
     await expect(owner).toHaveURL(`${origin}/?show=shared`);
@@ -734,9 +763,12 @@ try {
     });
     await expect.poll(() => owner.evaluate(() => window.__frames.length)).toBe(90);
     const frames = await owner.evaluate(() => window.__frames);
-    const moved = [...new Set(frames.filter((frame) => frame !== before))];
-    assert.deepEqual(moved, [], `the library moved switching to an empty list: ${before}`);
-    assert.equal(await sample(), before);
+    assert.deepEqual(
+      unexpected(frames, before, shared),
+      [],
+      `the library wobbled switching to an empty list: ${before} -> ${shared}`,
+    );
+    assert.equal(await sample(), shared);
     await still(owner);
     await owner.screenshot({ path: `${output}/library-empty-shared.png` });
     await record();
@@ -745,14 +777,11 @@ try {
     await expect(desktopRow("Q4 plan")).toBeVisible({ timeout: 30000 });
     await expect.poll(() => owner.evaluate(() => window.__frames.length)).toBe(90);
     assert.deepEqual(
-      [
-        ...new Set(
-          (await owner.evaluate(() => window.__frames)).filter((frame) => frame !== before),
-        ),
-      ],
+      unexpected(await owner.evaluate(() => window.__frames), shared, before),
       [],
-      "the library moved switching back from an empty list",
+      `the library wobbled switching back from an empty list: ${shared} -> ${before}`,
     );
+    assert.equal(await sample(), before);
   }
   complete("Switching to an empty list and back moves no control, and the results stay put");
 
