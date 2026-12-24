@@ -14,6 +14,7 @@ import {
 } from "./catalog-recipients.ts";
 import { world } from "./projects-fixture.mjs";
 import { serialQueueBounds } from "./serial-queue.ts";
+import { replicatedD1 } from "../test/sqlite-d1.mjs";
 
 const ids = ({ body }) => body.pages.map((page) => page.page_id);
 const OPEN = "https://pages.internal/internal/open";
@@ -305,6 +306,26 @@ test("a Page shared after sign-in prepared the index is on the first Home", asyn
   f.addPage(id(1), "Shared", viewerAcl).cacheTitle();
   await f.settle();
   assert.deepEqual(ids(await f.list(member)), [id(1)]);
+});
+
+test("that Page is there even while a read replica lags behind the share", async (t) => {
+  const db = replicatedD1(t);
+  const f = await catalogFixture(t, { db });
+  await openCatalog(f.env, member);
+  db.replicate();
+  f.addPage(id(1), "Shared", viewerAcl).cacheTitle();
+  await f.settle();
+  assert.deepEqual(ids(await f.list(member)), [id(1)]);
+});
+
+test("a listing with nothing new reads the index sign-in prepared from a replica", async (t) => {
+  const db = replicatedD1(t);
+  const f = await catalogFixture(t, { db });
+  await openCatalog(f.env, member);
+  db.replicate();
+  db.served.length = 0;
+  assert.equal((await f.list(member)).source, "index");
+  assert.deepEqual([...new Set(db.served)], ["replica"]);
 });
 
 test("signing in leaves the index of an account with Pages to its own listing", async (t) => {
