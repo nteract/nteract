@@ -3053,7 +3053,8 @@ test("a Page created in this tab is in the library when Back returns there", asy
 test("a library answer for another account sets no quota and checks the session", async (t) => {
   cleanUp(t);
   const full = { limit: 10, count: 10, trash_count: 0 };
-  const notice = () => document.querySelector(".quota-notice")?.textContent ?? null;
+  const notice = () => document.querySelector(".status-stack .quota-banner")?.textContent ?? null;
+  const usage = () => document.querySelector(".account-usage")?.textContent ?? null;
   for (const answeredBy of ["one", "bob"]) {
     history.replaceState(null, "", "/pages");
     const app = await boot(signedIn, {
@@ -3067,13 +3068,75 @@ test("a library answer for another account sets no quota and checks the session"
     });
     await settle();
     if (answeredBy === "one") {
-      assert.match(notice() ?? "", /10 Pages of 10 Pages/, "this account's quota shows");
+      assert.match(notice() ?? "", /10 of 10 Pages/, "this account's quota shows");
+      assert.match(usage() ?? "", /10 of 10 Pages/, "and its menu says so");
       assert.equal(sessionRequests(app), 1);
     } else {
       assert.equal(notice(), null, "Bob's quota is not this account's");
+      assert.equal(usage(), null);
       assert.equal(sessionRequests(app), 2, "and the session is asked again");
     }
   }
+});
+
+test("usage lives in the account menu, and warns on the avatar near the limit", async (t) => {
+  cleanUp(t);
+  for (const [count, warned] of [
+    [5, false],
+    [9, true],
+  ]) {
+    history.replaceState(null, "", "/");
+    await boot(signedIn, {
+      ...catalog,
+      list_pages: {
+        pages: [{ page_id: ROADMAP, title: "Roadmap" }],
+        next_cursor: null,
+        quota: { limit: 10, count, trash_count: 0 },
+        principal: "one",
+      },
+    });
+    await settle();
+    const summary = document.querySelector(".account-actions summary");
+    assert.equal(
+      summary.getAttribute("aria-label"),
+      warned ? "Account, using 9 of 10 Pages" : "Account",
+    );
+    assert.equal(!!summary.querySelector(".account-usage-dot"), warned);
+    assert.equal(document.querySelector(".quota-banner"), null, "no banner below the limit");
+    const row = document.querySelector(".account-usage");
+    assert.match(row.textContent, new RegExp(`${count} of 10 Pages`));
+    assert.equal(!!row.querySelector(".account-usage-hint"), warned);
+    await click(row);
+    await settle();
+    assert.equal(location.pathname, "/pages", "the row opens every Page");
+  }
+});
+
+test("the limit banner is Home's and /pages', with no usage row when creating is off", async (t) => {
+  cleanUp(t);
+  const banner = () => document.querySelector(".quota-banner")?.textContent ?? null;
+  history.replaceState(null, "", "/");
+  await boot(signedIn, {
+    ...catalog,
+    list_projects: {
+      projects: [{ project_id: `prj_${ROADMAP}`, title: "Launch", role: "owner", page_count: 0 }],
+      principal: "one",
+    },
+    list_pages: {
+      pages: [{ page_id: ROADMAP, title: "Roadmap" }],
+      next_cursor: null,
+      quota: { limit: 0, count: 1, trash_count: 0 },
+      principal: "one",
+    },
+  });
+  await settle();
+  assert.match(banner() ?? "", /Creating Pages is turned off/);
+  assert.equal(document.querySelector(".account-usage"), null);
+  assert.equal(document.querySelector(".account-usage-dot"), null);
+  await click(document.querySelector('.home a[href="/projects"]'));
+  await settle();
+  assert.equal(location.pathname, "/projects");
+  assert.equal(banner(), null, "no New Page on /projects");
 });
 
 test("closing the switcher picker aborts its walk, whose late 401 starts no recovery", async (t) => {

@@ -4390,21 +4390,32 @@ test("Home with Projects and no Pages shows the Projects; with neither, the empt
   await empty.unmount();
 });
 
-test("Home's counts are floors until the listing reaches its end", async () => {
+test("Home counts Pages from the server, and claims none it was not given", async () => {
+  let counted = false;
   const more = async (name, args) => {
     if (name === "search_pages") return noBodySearch();
     if (name === "page_cards") return { cards: {} };
     return args.cursor
       ? { pages: [{ page_id: id(9), title: "Tail", project_id: prjNotes }], next_cursor: null }
-      : { pages: CATALOG, next_cursor: "next" };
+      : {
+          pages: CATALOG,
+          next_cursor: "next",
+          principal: "user:counted",
+          ...(counted && { loose_count: 81 }),
+        };
   };
-  const app = await mount(createElement(Library, homeProps({ tool: more })));
-  const { host } = app;
-  assert.deepEqual(homeTitles(host, ".home-projects .home-meta"), ["2+ Pages", "1+ Pages"]);
-  assert.match(
-    host.querySelector(".home-loose")?.textContent ?? "",
-    /1\+ Pages · not in a Project/,
+  const unknown = await mount(createElement(Library, homeProps({ tool: more })));
+  assert.deepEqual(homeTitles(unknown.host, ".home-projects .home-meta"), []);
+  assert.deepEqual(homeTitles(unknown.host, ".home-loose .home-meta"), ["Not in a Project"]);
+  await unknown.unmount();
+
+  counted = true;
+  const projects = PROJECTS.map((project, index) => ({ ...project, page_count: [120, 1][index] }));
+  const app = await mount(
+    createElement(Library, homeProps({ tool: more, projects, principal: "user:counted" })),
   );
+  assert.deepEqual(homeTitles(app.host, ".home-projects .home-meta"), ["120 Pages", "1 Page"]);
+  assert.deepEqual(homeTitles(app.host, ".home-loose .home-meta"), ["81 Pages · not in a Project"]);
   await app.unmount();
 });
 

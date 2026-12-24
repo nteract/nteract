@@ -39,7 +39,7 @@ import {
   titleMatches,
   withTimeout,
 } from "./catalog-index.ts";
-import { projectOf, publicLocation } from "./catalog-location.ts";
+import { placedCounts, projectOf, publicLocation } from "./catalog-location.ts";
 import type { locationScanMemo } from "./catalog-scan-memo.ts";
 import type { CatalogObject, CatalogSpaceEntry } from "./catalog-spaces.ts";
 import { catalogObject } from "./catalog-spaces.ts";
@@ -171,24 +171,6 @@ async function currentScan(host: CatalogListingHost, listing: ListingProject) {
  * come back in the candidate source's order; a title sort orders by the
  * source's title snapshot, not the verified title shown.
  */
-// One count for each held scan: a write that could change it drops the scan.
-const looseCounts = new WeakMap<object, number>();
-
-/**
- * How many of this account's active Pages are in no Project, at any depth
- * under a top-level Page. A listing from this account's Catalog answers it
- * as `loose_count`; a listing of a Project another account owns does not.
- */
-export function looseCount(token: object, locations: Map<string, LocationEntry>): number {
-  const kept = looseCounts.get(token);
-  if (kept !== undefined) return kept;
-  let count = 0;
-  for (const [pageId, entry] of locations)
-    if (entry.state === "active" && projectOf(locations, pageId) === null) count += 1;
-  looseCounts.set(token, count);
-  return count;
-}
-
 export async function listPages(
   host: CatalogListingHost,
   request: Request,
@@ -333,7 +315,7 @@ export async function listPages(
       limit: options.limit,
       next_cursor: null,
       quota,
-      ...(!options.inTrash && { loose_count: looseCount(scanned.token, locations) }),
+      ...(!options.inTrash && { loose_count: placedCounts(scanned.token, locations).loose }),
       principal: identity.principal,
       account: accountIdentity(identity),
     });
@@ -482,7 +464,7 @@ export async function listPages(
         )
       : null,
     quota,
-    ...(!options.inTrash && { loose_count: looseCount(scanned.token, locations) }),
+    ...(!options.inTrash && { loose_count: placedCounts(scanned.token, locations).loose }),
     principal: identity.principal,
     account: accountIdentity(identity),
     ...(options.tags && { tag_filter: options.tags.canonical }),

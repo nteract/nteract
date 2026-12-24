@@ -898,7 +898,9 @@ changes under the activity sort.
 a top-level Page. It refuses `in_trash`, `access: "shared"` and `parent_id`.
 A listing outside Trash that the caller's own Catalog answers carries
 `loose_count`, the number of those Pages, counted once for each held location
-scan. A listing of a Project another account owns carries none.
+scan. A listing of a Project another account owns carries none. The same count
+gives each Project the caller owns its `page_count` in `list_projects`: its
+active Pages at any depth. A Project another account owns carries none.
 
 `access` narrows a listing to owner rows (`"owned"`) or non-owner rows
 (`"shared"`); every row still passes the same check. An owned-only scan never
@@ -3735,7 +3737,10 @@ At the limit, creating or restoring returns `409 page_quota_exceeded` and moving
 to Trash returns `409 trash_capacity`, each with `limit` and `count`.
 `list_pages` returns `quota: {limit, count, trash_count}` for the caller's own
 account, whatever the listing's filters, and `principal`, the account that
-answered. `list_projects` returns `principal` too. The Pages library shows usage from 90% of the limit.
+answered. `list_projects` returns `principal` too. The account menu shows usage
+once a listing has answered ([quota.ts](viewer/quota.ts)), with a dot on the
+avatar from 90% of the limit. At the limit, or when the limit is 0, Home and
+`/pages` also show a banner under the header.
 
 A Page a Project editor adds counts against the Project owner's limit, never the
 editor's. The owner's Catalog checks the current principal rule when it admits
@@ -5229,8 +5234,8 @@ Project records and one unfiltered `list_pages` request. Each cover then asks
 for its own Pages when it nears the viewport
 ([project-covers.ts](viewer/project-covers.ts)): `list_pages` filtered to the
 Project, 50 rows, at most 4 requests at once. The answer fills the cover's
-previews, its age and its count, which is exact up to 50 Pages and "50+
-Pages" past that. An answer never moves a cover. The Pages library, at `/pages`,
+previews, its age and its count. Past 50 Pages the count is the record's
+`page_count`, or "50+ Pages" for a Project another person owns. An answer never moves a cover. The Pages library, at `/pages`,
 shows the Pages `list_pages` returns, including Pages in Projects; an owned
 Page's row links its Project, and a shared row never does. Home, at `/`, is a
 summary of the same listing's first page and the account's Projects
@@ -5240,10 +5245,10 @@ summary of the same listing's first page and the account's Projects
   preview, its Project (or Loose Pages) and its age.
 - **Projects:** up to 8, last active first, with a link to `/projects`. A cover
   shows two of the Project's Page previews on a tint of its accent
-  (`groupAccent`). A Project's Page count and age come from the loaded rows:
-  the count is exact once the listing has no more rows, and a floor ("12+
-  Pages") before that or for a Project another person owns. `list_projects`
-  carries no member count, so Home says only "Shared with you".
+  (`groupAccent`). A Project's age comes from the loaded rows. Its Page count
+  is `list_projects`' `page_count`, exact however many rows have loaded. A
+  Project another person owns shows no count, and `list_projects` carries no
+  member count, so for one Home says only "Shared with you".
 - **Loose Pages:** the account's Pages in no Project. The count is
   `list_pages`' `loose_count`, so it is exact however many rows have loaded.
   With Projects it is one card of the newest 4, below Projects at every
@@ -5401,7 +5406,7 @@ Library navigation, grouping, drafts, and view modes:
 
 | Tool (MCP) | Arguments | Result |
 | --- | --- | --- |
-| `list_projects` | `project_id?`, `cursor?`, `limit?` | Without `project_id`: Projects + `next_cursor`; with `project_id` (host `get_project`): `project_id`, `title`, `description`, `revision`, `role`, `owner`, `url`, `document_id` |
+| `list_projects` | `project_id?`, `cursor?`, `limit?` | Without `project_id`: Projects (`page_count` on owned ones) + `next_cursor`; with `project_id` (host `get_project`): `project_id`, `title`, `description`, `revision`, `role`, `owner`, `url`, `document_id` |
 | `manage_project` | `action` (`create` or `update`), `project_id` & `expected_revision` (update), `title?`, `description?`, `nonce` | `create` (host `create_project`): new Project + `document_id`; `update` (host `update_project`): updated Project or `superseded` |
 | `delete_project` | `project_id`, `action` (`preview` or `confirm`), `preview_token` (confirm), `nonce` (confirm) | preview: `title`, `collaborators`, `pending_invitations`, `comment_count`, `preview_token`; confirm: `{ project_id, deleted: true }` |
 | `get_access` | `page_id` or `project_id` (never both; `pages:share`) | effective access, `revision`, `members`, `invites`, domain/org options (host `get_page_access` / `get_project_access`) |

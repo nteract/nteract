@@ -357,8 +357,10 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* At the end of the card, also when no loose Page has loaded to fill it. */
 .home-loose-all {
   flex: none;
+  margin-inline-start: auto;
 }
 /* Loose Pages as the list of an account with no Projects. */
 .home-loose-list-head {
@@ -496,6 +498,9 @@
   }
   .home-loose-head {
     width: auto;
+  }
+  .home-loose-all {
+    margin-inline-start: 0;
   }
   .home ul.home-loose-pages {
     grid-template-columns: repeat(2, minmax(0, 1fr));

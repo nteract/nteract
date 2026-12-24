@@ -544,6 +544,76 @@ details.document-actions summary {
   border-radius: 50%;
   object-fit: cover;
 }
+/* Near or at the Page limit: a dot on the avatar's corner. It takes no
+   space, so a late answer moves nothing. */
+details.account-actions summary {
+  position: relative;
+}
+.account-usage-dot {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--background);
+  border-radius: 50%;
+  background: var(--sev-warn);
+}
+/* A menu row's icon and text start at the same place, link or button. */
+details.account-actions > div > a {
+  border: 1px solid transparent;
+}
+details.account-actions > div > :is(a, button) > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+details.account-actions > div > hr {
+  margin: 0.35rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+/* The icon centers on the first line, not on the whole row. */
+details.account-actions > div > .account-usage {
+  align-items: flex-start;
+  line-height: 1.4;
+}
+details.account-actions > div > .account-usage > svg {
+  height: 1.4em;
+}
+.account-usage-text {
+  display: grid;
+  flex: 1;
+  gap: 0.35rem;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.account-usage-count {
+  color: var(--muted-foreground);
+}
+.account-usage-count strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.account-usage-meter {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+.account-usage-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--muted-foreground);
+}
+.account-usage:is([data-level="near"], [data-level="full"]) .account-usage-meter > span {
+  background: var(--sev-warn);
+}
+.account-usage-hint {
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
 summary::-webkit-details-marker {
   display: none;
 }
@@ -2689,9 +2759,6 @@ html:has(main.workspace.document) {
     opacity: 0.5;
     animation: none;
   }
-}
-.library-view .quota-notice {
-  margin: 0 0 0.75rem;
 }
 /* The results keep a floor, so a view with few rows, none, or none yet
    leaves the page as tall as before. Loading, empty and failed views share
