@@ -293,6 +293,27 @@ export function socketTransport(
   return transport;
 }
 
+/** Codes an endpoint reports but may never send in a Close frame (RFC 6455, 7.4). */
+const UNSENDABLE_CLOSE_CODES: ReadonlySet<number> = new Set([1004, 1005, 1006, 1015]);
+
+/**
+ * Answer the peer's Close frame on a hibernatable socket. Cloudflare and
+ * workerd leave this reply to the application: without it the peer's socket
+ * stays in CLOSING and never fires `close`. The reply repeats the peer's code
+ * when that code may be sent. A 1006 means no Close frame arrived, so there is
+ * nothing to answer. Answering a close this side started does nothing.
+ */
+export function answerPeerClose(socket: HibernatingSocket, code: number, reason: string): void {
+  if (code === 1006) return;
+  try {
+    if (code >= 1000 && code < 5000 && !UNSENDABLE_CLOSE_CODES.has(code))
+      socket.close(code, reason);
+    else socket.close();
+  } catch {
+    /* Already closed. */
+  }
+}
+
 /**
  * SyncHost transport for a Cloudflare/celld hibernatable WebSocket accepted
  * via `ctx.acceptWebSocket(socket)`. Events arrive through Durable Object

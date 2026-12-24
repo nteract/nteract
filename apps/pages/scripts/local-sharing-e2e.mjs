@@ -1,6 +1,6 @@
-// One bounded, headless local OIDC + celld + browser + MCP sharing qualification.
+// One bounded, headless local OIDC + workerd + browser + MCP sharing qualification.
 // No pre-existing server, provider account, credentials, or persistent dev state.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
@@ -9,11 +9,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { celldCborPlugin } from "./celld-cbor.mjs";
-import { CELLD_RELEASE, parseRuntimeVersion } from "./celld-release.mjs";
 import { fixtureWhoamiUrl, generateFixtureKeys } from "./fixtures/local-api-keys.mjs";
 import { startEdgeProxy } from "./edge-proxy.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
+import { localWorkerd, pagesReady } from "./local-workerd.mjs";
 import { selectSuite } from "./local-sharing-suites.mjs";
 import { digestHash, publicShellAssetDefine, viewerAsset } from "./viewer-chunks.mjs";
 import { WORKER_MODULES, checkerDefines, workerWasmPlugin } from "./worker-modules.mjs";
@@ -56,7 +55,7 @@ async function run(command, args, options, onMessage) {
   const child = start(command, args, options);
   if (onMessage) child.on("message", (message) => onMessage(message, child));
   // The cold-open benchmark runs throttled page loads back to back, and the
-  // listing benchmark restarts celld between samples.
+  // listing benchmark restarts the host between samples.
   const timeout = setTimeout(
     () => {
       void stop(child);
@@ -86,20 +85,6 @@ async function freePort() {
   await new Promise((resolve) => server.close(resolve));
   return port;
 }
-async function portFree(port) {
-  const server = createServer();
-  try {
-    await new Promise((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(port, "127.0.0.1", resolve);
-    });
-    return true;
-  } catch {
-    return false;
-  } finally {
-    await new Promise((resolve) => server.close(() => resolve()));
-  }
-}
 await mkdir(output, { recursive: true });
 const scratch = await mkdtemp(path.join(tmpdir(), "pages-sharing-e2e-"));
 let host, log, outputFrame, proxy;
@@ -122,7 +107,7 @@ try {
     : null;
   const runtime = path.join(scratch, "runtime");
   await mkdir(runtime);
-  // Whitelist build outputs. Never copy .dev.vars, .celld, or a deployable receipt.
+  // Whitelist build outputs. Never copy .dev.vars, local state, or a deployable receipt.
   for (const name of ["public", ...WORKER_MODULES, "wrangler.json"])
     await cp(path.join(app, "dist", name), path.join(runtime, name), {
       recursive: true,
@@ -163,87 +148,51 @@ try {
       ...(libraryRevision ? { __PAGES_LIBRARY_CATALOG__: JSON.stringify(libraryRevision) } : {}),
       ...publicShellAssetDefine(path.join(runtime, "public")),
     },
-    plugins: [celldCborPlugin(), workerWasmPlugin(runtime)],
+    plugins: [workerWasmPlugin(runtime)],
   };
   await build(workerBuild);
-  // A fixed secret, so sessions survive a restart that rewrites the file.
-  const sessionSecret = randomBytes(32).toString("hex");
-  // `vars` overrides entries, for a restart that changes the host's switches.
-  const writeVars = (vars = {}) =>
-    writeFile(
-      path.join(runtime, ".dev.vars"),
-      Object.entries({
-        PAGES_E2E_ONLY: "true",
-        ...(suite.domainView ? { PAGES_COMPANY_VIEW_DOMAINS: "anaconda.com" } : {}),
-        ...(suite.renderLinks ? { PAGES_RENDER_LINKS: "true" } : {}),
-        PAGES_CATALOG_INDEX: "1",
-        NOTEBOOK_CLOUD_APP_SESSION_SECRET: sessionSecret,
-        NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
-        NOTEBOOK_CLOUD_OIDC_FLOW: "server",
-        NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
-        NOTEBOOK_CLOUD_OIDC_ISSUER: `${origin}/dev/oidc`,
-        NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "pages-e2e",
-        NOTEBOOK_CLOUD_OIDC_AUDIENCE: "pages-e2e",
-        NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE: "pages-e2e",
-        NOTEBOOK_CLOUD_ANACONDA_API_KEY_PRINCIPAL_NAMESPACE: "pages-e2e",
-        NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL: fixtureWhoamiUrl,
-        PAGES_OUTPUT_FRAME_URL: outputFrame.url,
-        ...vars,
-      })
-        .map(([key, value]) => `${key}=${value}`)
-        .join("\n") + "\n",
-      { mode: 0o600 },
-    );
-  await writeVars();
-  log = createWriteStream(path.join(output, "celld.log"));
-  // Do not inherit fleet, object-store, or provider credentials from the shell.
-  const hostEnv = Object.fromEntries(
-    ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT"]
-      .filter((key) => process.env[key] !== undefined)
-      .map((key) => [key, process.env[key]]),
-  );
-  if (suite.largeBody) hostEnv.CELLD_MAX_REQUEST_BODY_BYTES = String(6 * 1024 * 1024);
-  const version = parseRuntimeVersion(
-    execFileSync(process.env.CELLD_BIN || "celld", ["--version"], {
-      encoding: "utf8",
-      timeout: 5000,
-      env: hostEnv,
-      stdio: ["ignore", "pipe", "pipe"],
-    }),
-  );
-  if (version !== CELLD_RELEASE.version)
-    throw new Error(`Sharing fixture requires ${CELLD_RELEASE.version}; found ${version}`);
+  const baseVars = {
+    PAGES_E2E_ONLY: "true",
+    ...(suite.domainView ? { PAGES_COMPANY_VIEW_DOMAINS: "anaconda.com" } : {}),
+    ...(suite.renderLinks ? { PAGES_RENDER_LINKS: "true" } : {}),
+    PAGES_CATALOG_INDEX: "1",
+    NOTEBOOK_CLOUD_APP_SESSION_SECRET: randomBytes(32).toString("hex"),
+    NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+    NOTEBOOK_CLOUD_OIDC_FLOW: "server",
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    NOTEBOOK_CLOUD_OIDC_ISSUER: `${origin}/dev/oidc`,
+    NOTEBOOK_CLOUD_OIDC_CLIENT_ID: "pages-e2e",
+    NOTEBOOK_CLOUD_OIDC_AUDIENCE: "pages-e2e",
+    NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE: "pages-e2e",
+    NOTEBOOK_CLOUD_ANACONDA_API_KEY_PRINCIPAL_NAMESPACE: "pages-e2e",
+    NOTEBOOK_CLOUD_ANACONDA_API_KEY_USERINFO_URL: fixtureWhoamiUrl,
+    PAGES_OUTPUT_FRAME_URL: outputFrame.url,
+  };
+  // What the next boot binds. A restart may override entries, to change the
+  // host's switches.
+  let vars = baseVars;
+  const hostLog = path.join(output, "workerd.log");
+  log = createWriteStream(hostLog);
   async function boot() {
-    host = start(
-      process.env.CELLD_BIN || "celld",
-      // celld dev 0.6.3 opens a real private local fleet bucket beneath
-      // runtime/.celld/dev, including R2 objects; no cloud credentials are used.
-      ["dev", runtime, "--host", "127.0.0.1", "--port", String(port), "--no-watch", "--logs"],
-      { cwd: scratch, env: hostEnv, stdio: ["ignore", "pipe", "pipe"] },
-    );
+    // Private R2, D1 and Durable Object storage in the runtime directory; no
+    // cloud credentials are used.
+    const { command, args, env } = await localWorkerd({ project: runtime, port, vars });
+    host = start(command, args, { cwd: scratch, env, stdio: ["ignore", "pipe", "pipe"] });
     host.stdout.pipe(log, { end: false });
     host.stderr.pipe(log, { end: false });
     let startupError;
     host.on("error", (error) => {
       startupError = error;
     });
-    const deadline = Date.now() + 60000;
-    for (;;) {
-      if (startupError) throw startupError;
-      if (canceled || host.exitCode !== null || host.signalCode)
-        throw new Error("Local celld stopped before qualification");
-      try {
-        const response = await fetch(`${origin}/health`, {
-          signal: AbortSignal.timeout(1000),
-        });
-        if (response.ok && (await response.json()).prototype === "pages-celld-native") break;
-      } catch {
-        /* wait for local runtime startup */
-      }
-      if (Date.now() >= deadline)
-        throw new Error(`Local celld did not become ready; see ${output}/celld.log`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    await pagesReady(origin, {
+      log: hostLog,
+      stopped: () =>
+        startupError
+          ? `workerd failed to start (${startupError.message})`
+          : canceled || host.exitCode !== null || host.signalCode
+            ? "workerd stopped"
+            : undefined,
+    });
   }
   await boot();
   // Simulates a deploy for the build-update smoke: the Worker and the viewer
@@ -306,22 +255,15 @@ try {
   // and restart the same runtime directory, so persisted Pages, sessions, and
   // bindings survive the restart.
   const restartOnRequest = async (message, child) => {
-    if (message?.type !== "restart-celld") return;
+    if (message?.type !== "restart-host") return;
     try {
       await stop(host);
       if (message.build) await deploy(message.build);
-      if (message.vars) await writeVars(message.vars);
-      // celld dev's local node can release the listener after its parent exits.
-      const deadline = Date.now() + 30000;
-      while (!(await portFree(port))) {
-        if (Date.now() >= deadline)
-          throw new Error(`Port ${port} stayed busy after stopping celld`);
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
+      if (message.vars) vars = { ...baseVars, ...message.vars };
       await boot();
-      child.send({ type: "celld-restarted" });
+      child.send({ type: "host-restarted" });
     } catch (error) {
-      child.send({ type: "celld-restart-failed", message: error.message });
+      child.send({ type: "host-restart-failed", message: error.message });
     }
   };
   await run(
@@ -334,7 +276,7 @@ try {
         ...(proxy && { PAGES_PROXY_ORIGIN: proxy.origin, PAGES_PROXY_SPKI: proxy.spki ?? "" }),
         PAGES_SCREENSHOTS: output,
         PAGES_E2E_KEY_FILE: keyFile,
-        PAGES_CELLD_LOG: path.join(output, "celld.log"),
+        PAGES_HOST_LOG: hostLog,
         ...(imageSource && {
           PAGES_E2E_IMAGE_SOURCE_PORT: String(imageSource.port),
           PAGES_E2E_FIXTURE_ID: imageSource.identity,

@@ -1,4 +1,4 @@
-// Local-only OIDC + real celld R2 + Sift table qualification for dataframe nodes.
+// Local-only OIDC + local R2 + Sift table qualification for dataframe nodes.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";

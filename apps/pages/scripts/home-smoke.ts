@@ -18,6 +18,10 @@
 //      and many Pages.
 //   9. /projects shows every Project as Home's cover, in Home's order, for
 //      an account with none, one and many.
+//  10. An account whose newest 50 Pages are all in one Project, near its Page
+//      limit: true counts, a card with no loose Page to show and its link at
+//      the end. Usage is in the account menu with a dot on the avatar, and
+//      a banner shows only at the limit.
 // It captures each state in light and dark at 1280px and 390px.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -109,6 +113,9 @@ const SPARSE_PROJECTS = [
   ["Harvest Supper", ["Table plan", "Shopping list"]],
   ["Footpath Survey", ["Stile repairs", "Waymark count"]],
 ] as const;
+// More Pages in one Project than Home's listing loads.
+const LONG_PROJECT = "Parish Records";
+const LONG_PAGES = 51;
 const LOOSE_LIST = "/pages?show=owned&project=none";
 
 // Pages that open with a picture: one in Jump back in, the only Page of a
@@ -684,6 +691,70 @@ try {
     await view.context().close();
   }
   complete("A few Projects and many Loose Pages: the card counts them all and opens their list");
+
+  const long = await mcp(
+    "manage_project",
+    { action: "create", title: LONG_PROJECT, description: "By year.", nonce: nonce() },
+    "viewer",
+  );
+  for (let index = 0; index < LONG_PAGES; index++)
+    await create(`Register ${1900 + index}`, long.project_id, "viewer", index >= LONG_PAGES - 5);
+  for (const [scheme, width] of SCREENS) {
+    const view = await open("bob@localhost", scheme, width);
+    // Near the limit, then at it, without making hundreds of Pages.
+    let count = 818;
+    await view.route("**/api/tools", async (route) => {
+      if (route.request().postDataJSON()?.operation !== "list_pages") return route.continue();
+      const response = await route.fetch();
+      const answer = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...answer, quota: { ...answer.quota, limit: 900, count } },
+      });
+    });
+    await view.reload();
+    const main = view.locator("main.library-home");
+    const account = view.locator(".account-actions > summary");
+    await expect(account).toHaveAccessibleName("Account, using 818 of 900 Pages");
+    await expect(account.locator(".account-usage-dot")).toBeVisible();
+    await expect(view.locator(".quota-banner")).toHaveCount(0);
+    await expect(main.locator(".home-projects .home-meta")).toHaveText([
+      `${LONG_PAGES} Pages`,
+      "2 Pages",
+      "2 Pages",
+    ]);
+    const card = main.locator(".home-loose");
+    await expect(card).toContainText(`${looseTotal} Pages · not in a Project`);
+    await expect(card.locator(".home-loose-pages")).toHaveCount(0);
+    if (width === 1280) {
+      const [box, link] = await Promise.all([
+        card.boundingBox(),
+        card.getByRole("link", { name: "See all Loose Pages" }).boundingBox(),
+      ]);
+      assert.ok(box && link && box.x + box.width - (link.x + link.width) < 20, "See all ends it");
+    }
+    await view.waitForLoadState("networkidle");
+    assert.ok(await noSidewaysScroll(view), `no sideways overflow near the limit at ${width}px`);
+    await capture(view, `home-near-limit-${width}-${scheme}`);
+    await account.click();
+    await expect(view.locator(".account-usage")).toContainText("818 of 900 Pages");
+    await view.screenshot({ path: `${output}/account-near-limit-${width}-${scheme}.png` });
+
+    count = 900;
+    await view.reload();
+    await expect(view.locator(".quota-banner")).toContainText("You're using 900 of 900 Pages");
+    await view.waitForLoadState("networkidle");
+    assert.ok(await noSidewaysScroll(view), `no sideways overflow at the limit at ${width}px`);
+    await capture(view, `home-at-limit-${width}-${scheme}`);
+    await view.getByRole("button", { name: "Review Pages", exact: true }).click();
+    await expect(view).toHaveURL(`${origin}/pages`);
+    // The list behind the button may still be loading through the route.
+    await view.unrouteAll({ behavior: "ignoreErrors" });
+    await view.context().close();
+  }
+  complete(
+    "Newest Pages all in one Project, near the limit: true counts, usage in the menu, a banner at the limit",
+  );
 
   assert.deepEqual(report.errors, [], `unexpected pageerrors: ${report.errors.join("; ")}`);
   report.cleaned = true;

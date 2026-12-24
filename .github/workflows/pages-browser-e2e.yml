@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   # Suites are partitioned by duration weight across parallel shards, and each
-  # shard runs three isolated celld+Chromium suites concurrently.
+  # shard runs three isolated workerd+Chromium suites concurrently.
   browser-e2e:
     name: Pages browser E2E (shard ${{ matrix.shard }}/4)
     if: >-
@@ -58,24 +58,10 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
+      # Includes workerd, pinned in apps/pages/package.json and hashed in the lockfile.
       - name: Install workspace dependencies for Pages
         working-directory: .
         run: pnpm install --frozen-lockfile --filter @nteract/pages...
-      # The release asset is gzip; CELLD_RELEASE.sha256 pins the decompressed
-      # executable the E2E harness requires, so both hashes are checked.
-      - name: Install official celld 0.6.3 (Linux x86_64)
-        env:
-          CELLD_URL: https://github.com/denoland/celld/releases/download/v0.6.3/celld-x86_64-unknown-linux-gnu.gz
-          CELLD_GZ_SHA256: 5084a083472cf036551a7eac63fa24d22bb9a56323c517f63205724c12783047
-        run: |
-          curl --fail --silent --show-error --location --retry 3 -o "$RUNNER_TEMP/celld.gz" "$CELLD_URL"
-          echo "$CELLD_GZ_SHA256  $RUNNER_TEMP/celld.gz" | sha256sum --check --strict
-          gunzip --stdout "$RUNNER_TEMP/celld.gz" > "$RUNNER_TEMP/celld"
-          expected=$(node --input-type=module -e 'import { CELLD_RELEASE } from "./scripts/celld-release.mjs"; console.log(CELLD_RELEASE.sha256)')
-          echo "$expected  $RUNNER_TEMP/celld" | sha256sum --check --strict
-          chmod +x "$RUNNER_TEMP/celld"
-          "$RUNNER_TEMP/celld" --version
-          echo "CELLD_BIN=$RUNNER_TEMP/celld" >> "$GITHUB_ENV"
       - name: Read Playwright version
         id: playwright
         run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"

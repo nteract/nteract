@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 // The checker needs Lucide's export names. Resolve them in Node when building
-// either the release Worker or a local fixture so React stays out of celld.
+// either the release Worker or a local fixture so React stays out of the Worker.
 export function checkerDefines() {
   const names = Object.keys(createRequire(import.meta.url)("lucide-react"));
   return { __PAGES_LUCIDE_EXPORTS__: JSON.stringify(names.join(" ")) };

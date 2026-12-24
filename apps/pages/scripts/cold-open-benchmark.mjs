@@ -27,7 +27,7 @@
 // 180 kB/s down, 84.4 kB/s up) and a 4x CPU slowdown, through CDP.
 //
 // Static assets pass through a loopback proxy that compresses like the
-// Cloudflare edge (brotli for text and WASM), since celld dev serves them
+// Cloudflare edge (brotli for text and WASM), since workerd serves them
 // uncompressed and Fast 3G would otherwise measure bytes no user downloads.
 import { proxyBrowserArgs } from "./edge-proxy.mjs";
 import { cpuSample, figureTimings, probeFigure } from "./cold-open-probe.mjs";

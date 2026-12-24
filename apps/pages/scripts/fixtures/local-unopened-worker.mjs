@@ -4,7 +4,7 @@
 // The sharing fixture Worker plus one route the unopened-page smoke uses:
 // POST /__e2e/unopen?page=<id> stamps that Page's host record with document
 // formats this build doesn't write, as a record from another version of
-// Pages would be. The harness then restarts celld, so the Page host starts
+// Pages would be. The harness then restarts the host, so the Page host starts
 // cold over the record and opens neither document.
 import worker, { Page as PageHost } from "../../worker/index.ts";
 import { fixtureFetch } from "./local-api-keys.mjs";

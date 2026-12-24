@@ -80,7 +80,7 @@ export function LibraryHome({
   const looseId = useId();
   const alsoId = useId();
   const open = { onOpen, onWarm };
-  const looseCount = loose ? pageCountLabel(loose) : null;
+  const looseCount = loose?.exact ? pageCountLabel(loose) : null;
   const showLoose = onShowAll && follow(() => onShowAll({ projectId: NO_PROJECT }));
   return (
     <div className="home" aria-busy={busy}>

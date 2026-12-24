@@ -548,7 +548,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
       await restart();
       ownerClient = await sdkConnection(ownerGrant);
       await call(ownerClient, "read_page", { page_id: pageId });
-      complete("Existing OAuth access token and Page survive a real celld process restart");
+      complete("Existing OAuth access token and Page survive a real workerd process restart");
     }
     const prior = ownerGrant.data.tokens.refresh_token;
     assert.ok(prior);

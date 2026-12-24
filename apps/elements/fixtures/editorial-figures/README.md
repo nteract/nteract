@@ -1,10 +1,10 @@
 # Editorial figures
 
-Run `pnpm --dir apps/elements run dev:local` and open the [Elements gallery](http://localhost:5176/docs/editorial-figures). The catalog uses the same renderer and data as the optional Pages demo below. It works without celld.
+Run `pnpm --dir apps/elements run dev:local` and open the [Elements gallery](http://localhost:5176/docs/editorial-figures). The catalog uses the same renderer and data as the optional Pages demo below. It works without a Pages server.
 
 ## Pages integration
 
-This trial uses local celld. The three Pages are connected by links at the top and bottom. The first two hold figures 1–9 and 10–17 from [Harness Adapters for All, Now!](https://huggingface.co/blog/harness-adapters-for-all) by Ben Burtenshaw and colleagues. Each caption links to the authors’ corresponding [public figure](https://huggingface.co/spaces/burtenshaw/harness-adapters-for-all-figures). The third Page runs the three examples in the [local guide](http://localhost:9964/llms/figures.txt) on illustrative data.
+This trial uses a local Pages dev server. The three Pages are connected by links at the top and bottom. The first two hold figures 1–9 and 10–17 from [Harness Adapters for All, Now!](https://huggingface.co/blog/harness-adapters-for-all) by Ben Burtenshaw and colleagues. Each caption links to the authors’ corresponding [public figure](https://huggingface.co/spaces/burtenshaw/harness-adapters-for-all-figures). The third Page runs the three examples in the [local guide](http://localhost:9964/llms/figures.txt) on illustrative data.
 
 ### Run locally
 

@@ -1,13 +1,13 @@
-// Deploy-while-open qualification against an isolated local celld.
+// Deploy-while-open qualification against an isolated local workerd.
 // Run through `node scripts/local-sharing-e2e.mjs --build-update`. The harness
-// owns celld and, on request over IPC, restarts it with the Worker and viewer
+// owns workerd and, on request over IPC, restarts it with the Worker and viewer
 // assets moved to another build id: a deploy under an open tab.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import {
   launchSmokeBrowser,
-  restartCelld,
+  restartHost,
   keepListView,
   signIn as signInLocal,
   smokeEnv,
@@ -22,7 +22,7 @@ const report = { completed: [], errors: [] };
 const browser = await launchSmokeBrowser();
 let owner, pageId, diagramId;
 
-const deploy = (build) => restartCelld({ build });
+const deploy = (build) => restartHost({ build });
 async function api(page, path, body) {
   return page.evaluate(
     async ({ path, body }) => {

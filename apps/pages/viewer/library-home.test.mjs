@@ -77,8 +77,8 @@ test("a Project's count, activity and cover come from its loaded rows", () => {
       {
         project: prj(2),
         title: "Kiln log",
-        count: 3,
-        // Another person's Project: the listing's count of it is a floor.
+        // Another person's Project: the listing does not count it.
+        count: 0,
         exact: false,
         shared: true,
         activityAt: at(10),
@@ -108,6 +108,27 @@ test("a Project's count, activity and cover come from its loaded rows", () => {
   assert.equal(home.projectTotal, 3);
   for (const project of home.projects)
     assert.equal(project.accent, groupAccent({ key: `project:${project.id}` }).accent);
+});
+
+test("an unfinished listing takes a Project's count from its record, and guesses none", () => {
+  const counted = projects.map((project) =>
+    project.role === "owner" ? { ...project, page_count: 7 } : project,
+  );
+  const labels = (list, options) =>
+    Object.fromEntries(
+      homeSections(rows([1, 2], [2, 1]), list, options).projects.map((project) => [
+        project.id,
+        pageCountLabel(project),
+      ]),
+    );
+  assert.deepEqual(labels(counted), { [prj(1)]: "7 Pages", [prj(2)]: null, [prj(3)]: "7 Pages" });
+  // A server that gives no counts: nothing is claimed from the loaded rows.
+  assert.deepEqual(labels(projects), { [prj(1)]: null, [prj(2)]: null, [prj(3)]: null });
+  // A count below the rows already loaded is out of date, and a negative one
+  // is malformed: neither shows. A finished listing decides.
+  for (const page_count of [0, -5])
+    assert.deepEqual(labels([{ ...projects[0], page_count }]), { [prj(1)]: null });
+  assert.deepEqual(labels([counted[0]], { complete: true }), { [prj(1)]: "1 Page" });
 });
 
 test("a Project record changed after its newest Page takes the record's time", () => {

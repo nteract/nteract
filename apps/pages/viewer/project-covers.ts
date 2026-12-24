@@ -1,9 +1,9 @@
 // What each Project cover on /projects shows beyond list_projects' record:
 // the Project's newest Pages, asked for when the cover nears the viewport.
 //
-// A listed Project carries no Page count, no previews and no Page activity.
-// One `list_pages` request filtered to the Project answers all three for its
-// cover. Each cover follows projectCoverTransition below, keyed by Project
+// A listed Project carries no previews and no Page activity, and a Page count
+// only when the account owns it. One `list_pages` request filtered to the
+// Project answers all three for its cover. Each cover follows projectCoverTransition below, keyed by Project
 // ID, in one Store per mounted index. Nothing outlives the mount.
 //
 // At most `concurrency` requests run at once; the rest wait in the order
@@ -13,7 +13,7 @@ import { Subject, catchError, from, map, mergeMap, of } from "rxjs";
 import { HOME_COVER_PREVIEWS, laterActivity } from "./library-home.ts";
 import { Store } from "./store.ts";
 
-/** Pages one cover asks for: its count is exact up to this many. */
+/** Pages one cover asks for: they count the Project up to this many. */
 export const COVER_PAGES = 50;
 /** Cover requests in flight at once. */
 export const COVER_CONCURRENCY = 4;
@@ -176,17 +176,19 @@ type Cover<Row> = {
 
 /**
  * `cover` with what its own request answered: its newest Pages, how many it
- * holds, and its last activity. Until the answer, `cover` as it stands.
+ * holds, and its last activity. Past one request's rows, an exact count the
+ * cover already has stands. Until the answer, `cover` as it stands.
  */
 export function answeredCover<Row extends CoverRow, C extends Cover<Row>>(
   cover: C,
   state: ProjectCoverState<Row> | undefined,
 ): C {
   if (state?.name !== "shown") return cover;
+  const listed = state.more && cover.exact && cover.count >= state.rows.length;
   return {
     ...cover,
-    count: state.rows.length,
-    exact: !state.more,
+    count: listed ? cover.count : state.rows.length,
+    exact: listed || !state.more,
     previews: state.rows.slice(0, HOME_COVER_PREVIEWS),
     activityAt: state.rows.reduce<string | null>(
       (latest, row) => laterActivity(latest, row.activityAt),

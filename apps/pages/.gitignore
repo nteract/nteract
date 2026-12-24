@@ -2,7 +2,7 @@ node_modules/
 upstream/
 .source-cache/
 dist/
-.celld/
+.cloudflare/
 test-results/
 .output-dist/
 .wrangler/

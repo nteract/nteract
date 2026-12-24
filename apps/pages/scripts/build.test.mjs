@@ -1,7 +1,6 @@
 import { EMPTY_STATE_ART } from "../shared/empty-state-art.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import {
   existsSync,
   mkdirSync,
@@ -17,7 +16,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { build } from "esbuild";
-import { celldCborPlugin } from "./celld-cbor.mjs";
 import { releaseFilesOf } from "./stage-artifacts.mjs";
 import { USAGE_D1 } from "./d1-databases.mjs";
 import { AUTH_CRON, USAGE_CRON } from "../shared/schedule.ts";
@@ -56,7 +54,6 @@ import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(import.meta.url);
 async function bundle(options = {}) {
   const result = await build({
     stdin: {
@@ -74,41 +71,6 @@ async function bundle(options = {}) {
   });
   return result.outputFiles[0].text;
 }
-function evaluate(source) {
-  // Static class methods are callable but not constructors, matching celld's
-  // Buffer allocator. Keep this stub inside the VM; never change Node globals.
-  class WorkerBuffer extends Uint8Array {
-    static allocUnsafeSlow(size) {
-      return new WorkerBuffer(size);
-    }
-  }
-  const context = vm.createContext({ Buffer: WorkerBuffer, TextEncoder, TextDecoder });
-  vm.runInContext(source, context);
-  return { context, buffer: WorkerBuffer, allocator: WorkerBuffer.allocUnsafeSlow };
-}
-
-test("celld CBOR workaround round-trips text and binary past initial buffer size", async () => {
-  const original = evaluate(await bundle());
-  assert.throws(
-    () => original.context.CborProbe.roundTrip({ hello: "world" }),
-    /ByteArrayAllocate is not a constructor/,
-  );
-  const fixed = evaluate(await bundle({ plugins: [celldCborPlugin()] }));
-  const result = vm.runInContext(
-    'CborProbe.roundTrip({text:"🌊 collaboration".repeat(1500),binary:new Uint8Array([0,1,254,255])})',
-    fixed.context,
-  );
-  assert.equal(result.text, "🌊 collaboration".repeat(1500));
-  assert.deepEqual([...result.binary], [0, 1, 254, 255]);
-  assert.strictEqual(fixed.context.Buffer, fixed.buffer);
-  assert.strictEqual(fixed.context.Buffer.allocUnsafeSlow, fixed.allocator);
-  const packageRoot = path.dirname(require.resolve("cbor-x/package.json"));
-  assert.match(
-    readFileSync(path.join(packageRoot, "encode.js"), "utf8"),
-    /const hasNodeBuffer = typeof Buffer !== 'undefined'/,
-  );
-});
-
 test("the viewer round-trips CBOR without attempting dynamic code generation", async () => {
   const { alias } = viewerBuildOptions(app, path.join(app, "dist"));
   let attempts = 0;
@@ -128,19 +90,6 @@ test("the viewer round-trips CBOR without attempting dynamic code generation", a
   assert.equal(decoded.name, "Page");
   assert.deepEqual([...decoded.bytes], [0, 255]);
   assert.equal(attempts, 0);
-});
-
-test("celld CBOR workaround fails closed on an unexpected upstream allocation check", async () => {
-  let loader;
-  celldCborPlugin().setup({
-    onLoad(_options, callback) {
-      loader = callback;
-    },
-  });
-  await assert.rejects(
-    loader({ path: path.join(app, "package.json") }),
-    /allocation check changed/,
-  );
 });
 
 for (const fails of [true, false])
@@ -166,7 +115,6 @@ for (const fails of [true, false])
           write("viewer/empty-states/" + state + ".webp", "fixture image");
         write("node_modules/lucide-react/index.js", "exports.Bookmark = {};");
         write("scripts/build.mjs", readFileSync(new URL("./build.mjs", import.meta.url), "utf8"));
-        write("scripts/celld-cbor.mjs", "export const celldCborPlugin = () => ({});");
         write(
           "scripts/browser-mermaid.mjs",
           readFileSync(new URL("./browser-mermaid.mjs", import.meta.url), "utf8"),

@@ -2,6 +2,7 @@ import { onListingReturn } from "./listing-return.ts";
 import { browserSessionResponse, sharingAccessResponse } from "./response-values.ts";
 import "./tailwind.css";
 import React, { Suspense, lazy, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { createRoot } from "react-dom/client";
 import {
@@ -91,7 +92,7 @@ import { PickerWalk } from "./picker-walk.ts";
 import { goToFacts } from "./go-to-facts.ts";
 import { SignedOutRecovery } from "./signed-out-recovery.ts";
 import { ProjectList } from "./project-list.ts";
-import { quotaNotice } from "./quota.ts";
+import { quotaBanner, quotaUsage } from "./quota.ts";
 import "./style.css";
 import "./card-image.css";
 import { BuildUpdate, BuildUpdateAction, buildMonitor, useBuildUpdate } from "./BuildUpdate.tsx";
@@ -400,7 +401,7 @@ function App() {
     // read it (no-access.ts): its screen, or `none`.
     [noAccess, dispatchNoAccess] = useReducer(noAccessStep, NO_ACCESS_INITIAL),
     // list_pages' `quota` for the signed-in account, from the library's
-    // latest answer, or null.
+    // latest answer, or null. The account menu shows it on every screen.
     [quota, setQuota] = useState<unknown>(null),
     [projectOpen, setProjectOpen] = useState<string | null>(null),
     // A listing screen: { kind: "projects" | "pages" | "home" | "inbox",
@@ -2022,7 +2023,11 @@ function App() {
         }
       : null;
   const shownAccountName = displayAccountName(menuAccount);
-  const usage = quotaNotice(quota);
+  const usage = quotaUsage(quota);
+  // On Home and /pages, where New Page is the main action. A Page or Project
+  // already open still saves, so neither shows it.
+  const libraryKind = page ? null : (index?.kind ?? readPageRoute(location.href).kind);
+  const limitBanner = libraryKind === "home" || libraryKind === "pages" ? quotaBanner(usage) : null;
   const openComments = threads.filter((thread) => thread.state === "open").length;
   const recoveryDownload = recoveryDownloadAction(localRecoveries, downloadDraft);
   // The page menu: Document actions on desktop, the ⋯ menu on phones. A run
@@ -2352,6 +2357,8 @@ function App() {
             account={menuAccount}
             signedIn={!!account}
             controls={authentication.current?.accountControls === true}
+            usage={usage}
+            onShowPages={() => openIndex(readPageRoute(PAGES_PATH))}
             onSignOut={signout}
             onSignedOut={() => void leaveSignedOut().catch(showError)}
           />
@@ -2376,6 +2383,29 @@ function App() {
             onShowTrash={showTrash}
             onSchemaReload={() => reloadGate.reload({ acceptCheckpoints: true })}
           />
+        )}
+        {account && limitBanner && (
+          <Notice
+            variant="strip"
+            tone={usage?.level === "full" ? "warning" : "neutral"}
+            role="status"
+            className="quota-banner"
+            actions={
+              usage?.level === "full" &&
+              libraryKind === "home" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => openIndex(readPageRoute(PAGES_PATH))}
+                >
+                  Review Pages
+                </Button>
+              )
+            }
+          >
+            <p>{limitBanner}</p>
+          </Notice>
         )}
         {banners.map((message) => (
           <Notice
@@ -2705,7 +2735,6 @@ function App() {
               projectsStatus={projectsStatus}
               canWrite={authentication.current?.canWrite === true}
               drafts={localPages}
-              notice={usage ?? undefined}
               creating={creating}
               onViewChange={index ? followLibrary(index.visit, index.principal) : followAddress}
               onOpen={(id, link) => {
