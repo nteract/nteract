@@ -29,6 +29,8 @@ import { recordAuthsuOrganization } from "./authsu-signin.ts";
 import { tailscalePrincipalAllowed } from "./tailscale-config.ts";
 import {
   organizationDirectory,
+  earlyEvidence,
+  type EarlyEvidence,
   organizationLeases,
   recordOrganizationMemberships,
 } from "./organization-memberships.ts";
@@ -509,10 +511,13 @@ async function recordExchange(
  * domain lease and one lease per organization. Each host derives them again
  * from the credential; no identity carries them between hosts. A Page host
  * applies it to an upload capability's identity too (index.ts `identify`).
+ * `early` is a read of the organization evidence that is already under way
+ * (`earlyEvidence`).
  */
 export async function withDomainAccess<T extends DomainIdentity>(
   identity: T,
   env: PagesEnv,
+  early?: Promise<EarlyEvidence | null>,
 ): Promise<
   Readonly<
     T & { domainAccess?: PagesDomainAccess; organizations?: readonly PagesOrganizationLease[] }
@@ -529,7 +534,7 @@ export async function withDomainAccess<T extends DomainIdentity>(
     }
   }
   const domainAccess = await domainAccessForIdentity(env, identity);
-  const organizations = await organizationLeases(env, identity);
+  const organizations = await organizationLeases(env, identity, undefined, early);
   return Object.freeze({
     ...identity,
     ...(domainAccess && { domainAccess }),
@@ -557,14 +562,16 @@ export async function authenticate(
 }
 
 /**
- * withDomainAccess for `authenticate`, timed as `auth_account`.
+ * withDomainAccess for `authenticate`, timed as `auth_account`. With an
+ * `early` read under way, that is only the wait that remains for it.
  */
 const accountAccess = (
   request: Request,
   identity: AuthenticatedPagesIdentity,
   env: PagesEnv,
+  early?: Promise<EarlyEvidence | null>,
 ): Promise<AuthenticatedPagesIdentity> =>
-  timingFor(request).measure("auth_account", () => withDomainAccess(identity, env));
+  timingFor(request).measure("auth_account", () => withDomainAccess(identity, env, early));
 
 async function authenticateRequest(
   request: Request,
@@ -786,44 +793,56 @@ async function authenticateRequest(
       new HttpError(401, "Sign in to Pages", "auth_required"),
       "credential_missing",
     );
-  const session = await timing.measure("auth_session", () =>
-    rememberedServerAppSession(env, request),
-  );
-  // An expired, revoked or unrelated cookie: sign in again. The Origin check
-  // already ran for this request.
-  if (!session)
-    throw withAdmissionReason(
-      new HttpError(401, "Sign in to Pages", "auth_required"),
-      "credential_expired",
-    );
-  // Kept inside the host; publicIdentity never forwards this proof.
-  const emailProof = {
-    provider: "app-session",
-    principalNamespace: session.principalNamespace,
-    identityVerifiedAt: session.identityVerifiedAt,
-    verifiedEmailBinding: session.verifiedEmailBinding,
-    verifiedEmailDomainBinding: session.verifiedEmailDomainBinding,
-  } as unknown as EmailProofMetadata;
-  return accountAccess(
-    request,
-    {
-      principal: session.principal,
-      displayName: session.displayName || session.principal,
-      accountDisplayName: session.displayName || null,
-      ...(session.avatarUrl && { avatarUrl: session.avatarUrl }),
-      driver,
-      ...provenanceAssertion,
-      canWrite: true,
-      credentialKind: "oidc",
-      namespace: session.principalNamespace,
-      emailProof,
-      ...(session.entitledPageLimit !== undefined && {
-        entitledPageLimit: session.entitledPageLimit,
+  // One round trip instead of two: a session D1 must answer for has its
+  // organizations read beside it. They count only once the session does, and
+  // only for the account it names.
+  const early: { evidence?: Promise<EarlyEvidence | null> } = {};
+  try {
+    const session = await timing.measure("auth_session", () =>
+      rememberedServerAppSession(env, request, undefined, (ids) => {
+        early.evidence = earlyEvidence(env, ids);
       }),
-      expiresAt: session.expiresAt * 1000,
-    },
-    env,
-  );
+    );
+    // An expired, revoked or unrelated cookie: sign in again. The Origin check
+    // already ran for this request.
+    if (!session)
+      throw withAdmissionReason(
+        new HttpError(401, "Sign in to Pages", "auth_required"),
+        "credential_expired",
+      );
+    // Kept inside the host; publicIdentity never forwards this proof.
+    const emailProof = {
+      provider: "app-session",
+      principalNamespace: session.principalNamespace,
+      identityVerifiedAt: session.identityVerifiedAt,
+      verifiedEmailBinding: session.verifiedEmailBinding,
+      verifiedEmailDomainBinding: session.verifiedEmailDomainBinding,
+    } as unknown as EmailProofMetadata;
+    return await accountAccess(
+      request,
+      {
+        principal: session.principal,
+        displayName: session.displayName || session.principal,
+        accountDisplayName: session.displayName || null,
+        ...(session.avatarUrl && { avatarUrl: session.avatarUrl }),
+        driver,
+        ...provenanceAssertion,
+        canWrite: true,
+        credentialKind: "oidc",
+        namespace: session.principalNamespace,
+        emailProof,
+        ...(session.entitledPageLimit !== undefined && {
+          entitledPageLimit: session.entitledPageLimit,
+        }),
+        expiresAt: session.expiresAt * 1000,
+      },
+      env,
+      early.evidence,
+    );
+  } finally {
+    // A refused or failed request waits for it too (earlyEvidence says why).
+    await early.evidence;
+  }
 }
 
 /**

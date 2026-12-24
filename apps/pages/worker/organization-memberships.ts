@@ -35,6 +35,12 @@
  * settled values are cached, never a pending read (isolate-setup.ts says
  * why).
  *
+ * A browser request learns its principal from its session row. So that the
+ * two reads take one round trip, `earlyEvidence` reads the evidence of
+ * whoever that row names while the session is still being checked. Only
+ * `membershipRecord` uses its answer, and only for the principal the checked
+ * session names.
+ *
  * The directory credential and capabilities are read only by
  * `directoryAccess`, never cached, and never join the record the cache
  * holds, so the credential stays on the server and out of every identity. A
@@ -79,12 +85,17 @@ export type OrganizationLease = Readonly<{
 }>;
 export type OrganizationProofState = "verified" | "expired" | "missing";
 export type EvidenceRow = {
+  principal?: unknown;
   organizations?: unknown;
   verified_at_ms?: unknown;
   provider?: unknown;
   directory_credential?: unknown;
   capabilities?: unknown;
 };
+
+/** An evidence row read before its request's session was checked, the count of
+ * `writes` when the read began, and when it began. */
+export type EarlyEvidence = Readonly<{ row: EvidenceRow; writesBefore: number; readAt: number }>;
 
 /** How long one read answers for in this isolate. */
 export const CACHE_MS = 30_000;
@@ -271,8 +282,12 @@ function parseRecord(
   });
 }
 
+/** SQL for one principal, and the values it binds. */
+type PrincipalSql = Readonly<{ sql: string; values: readonly string[] }>;
+const onePrincipal = (principal: string): PrincipalSql => ({ sql: "?", values: [principal] });
+
 /**
- * The newest stored answer for `principal`: `{ organizations,
+ * The newest stored answer for `who`: `{ principal, organizations,
  * verified_at_ms, provider, directory_credential, capabilities }`, or null.
  *
  * While `kilo_memberships` exists, a Kilo directory's answer is the newer of
@@ -287,49 +302,95 @@ function parseRecord(
  */
 async function evidenceRow(
   env: PagesEnv,
-  principal: string,
+  who: PrincipalSql,
   directory: OrganizationDirectoryAdapter,
 ): Promise<EvidenceRow | null> {
   const db = env.DB as PagesD1Database;
   if (directory.provider !== "kilo")
     return db
       .prepare(
-        `SELECT organizations, verified_at_ms, provider, directory_credential, capabilities
-      FROM pages_organization_memberships WHERE principal = ?`,
+        `SELECT organizations, verified_at_ms, provider, directory_credential, capabilities,
+        principal
+      FROM pages_organization_memberships WHERE principal = ${who.sql}`,
       )
-      .bind(principal)
+      .bind(...who.values)
       .first() as Promise<EvidenceRow | null>;
   return db
     .prepare(
       `SELECT organizations, verified_at_ms, provider, directory_credential, capabilities,
-      0 AS legacy
-    FROM pages_organization_memberships WHERE principal = ?
+      principal, 0 AS legacy
+    FROM pages_organization_memberships WHERE principal = ${who.sql}
     UNION ALL
-    SELECT organizations, verified_at_ms, 'kilo', NULL, '[]', 1
-    FROM kilo_memberships WHERE principal = ?
+    SELECT organizations, verified_at_ms, 'kilo', NULL, '[]', principal, 1
+    FROM kilo_memberships WHERE principal = ${who.sql}
     ORDER BY verified_at_ms DESC, legacy ASC
     LIMIT 1`,
     )
-    .bind(principal, principal)
+    .bind(...who.values, ...who.values)
     .first() as Promise<EvidenceRow | null>;
 }
 
 /**
+ * Start reading the evidence of whoever the browser session row in
+ * `sessionIds` names, before that session is checked. The ids are
+ * alternatives for one cookie, one per session key, so at most one has a row.
+ * Settles null, never rejects, when there is nothing to use: the ordinary
+ * read then runs and reports its own failure.
+ *
+ * The answer is not evidence for anyone yet: the session may be expired or
+ * revoked. Pass it to `membershipRecord` with the checked session's principal.
+ * The caller must let it settle before it answers its request, because it may
+ * hold this isolate's schema check (isolate-setup.ts).
+ */
+export async function earlyEvidence(
+  env: PagesEnv,
+  sessionIds: readonly string[],
+  now: number = Date.now(),
+): Promise<EarlyEvidence | null> {
+  const writesBefore = writes;
+  try {
+    const directory = organizationDirectory(env);
+    if (!directory || !sessionIds.length) return null;
+    await membershipsReady(env.DB as PagesD1Database);
+    const row = await evidenceRow(
+      env,
+      {
+        sql: `(SELECT json_extract(session_json, '$.principal') FROM oidc_server_sessions
+      WHERE id IN (${sessionIds.map(() => "?").join(", ")}))`,
+        values: sessionIds,
+      },
+      directory,
+    );
+    return row && { row, writesBefore, readAt: now };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The principal's membership record, `{ organizations, verifiedAtMs }`, or
- * null. Reads D1 unless this isolate read or wrote it within `CACHE_MS`.
+ * null. Reads D1 unless this isolate read or wrote it within `CACHE_MS`, or
+ * `early` read this principal's row and no write has started or ended since.
  */
 export async function membershipRecord(
   env: PagesEnv,
   principal: string,
   now: number = Date.now(),
+  early?: Promise<EarlyEvidence | null>,
 ): Promise<MembershipRecord | null> {
   const directory = organizationDirectory(env);
   if (!directory) return null;
   const hit = cached(principal, now, directory);
   if (hit) return hit.record;
+  const started = await early;
+  if (started && started.row.principal === principal && started.writesBefore === writes) {
+    const record = parseRecord(started.row, directory);
+    remember(principal, record, started.readAt);
+    return record;
+  }
   const writesBefore = writes;
   await membershipsReady(env.DB as PagesD1Database);
-  const record = parseRecord(await evidenceRow(env, principal, directory), directory);
+  const record = parseRecord(await evidenceRow(env, onePrincipal(principal), directory), directory);
   if (writes === writesBefore) remember(principal, record, now);
   return record;
 }
@@ -485,7 +546,7 @@ export async function directoryAccess(
   const directory = directoryAccount(env, identity, now);
   if (!directory || !identity) return null;
   await membershipsReady(env.DB as PagesD1Database);
-  const row = await evidenceRow(env, identity.principal, directory);
+  const row = await evidenceRow(env, onePrincipal(identity.principal), directory);
   if (
     !row ||
     row.provider !== directory.provider ||
@@ -556,11 +617,12 @@ export async function organizationLeases(
   env: PagesEnv,
   identity: PagesIdentity | null | undefined,
   now: number = Date.now(),
+  early?: Promise<EarlyEvidence | null>,
 ): Promise<OrganizationLease[]> {
   const directory = directoryAccount(env, identity, now);
   if (!directory || !identity || typeof identity.expiresAt !== "number") return [];
   const { namespace } = directory;
-  const record = await membershipRecord(env, identity.principal, now);
+  const record = await membershipRecord(env, identity.principal, now, early);
   if (!record) return [];
   const expiresAt = Math.min(identity.expiresAt, evidenceEnd(record, directory));
   if (expiresAt <= now) return [];

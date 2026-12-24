@@ -1582,6 +1582,12 @@ sign out everywhere, and an open sync socket, which re-authenticates every
 15 seconds, may stay open up to 25 seconds after. OAuth access tokens, API
 keys and Kilo tokens are not remembered this way.
 
+A browser request that must ask D1 for its session reads the account's
+organization evidence at the same time, for whoever the session row names. The
+evidence counts only once the session has passed its checks, and only for that
+session's account
+([organization-memberships.ts](worker/organization-memberships.ts)).
+
 An hourly cron (`35 * * * *` UTC, [shared/schedule.ts](shared/schedule.ts))
 sweeps the auth database (worker/auth-maintenance.ts). It deletes expired
 sign-in transactions and server sessions, expired OAuth consents, codes, tokens
