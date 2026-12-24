@@ -241,6 +241,48 @@ test("a revoked Page is never listed or adopted", async (t) => {
   assert.deepEqual(ids(await f.list(member, HOME)), [id(1)]);
 });
 
+test("a refusal that a restore has overtaken leaves the restored row", async (t) => {
+  bounds(t, { everyMs: 0 });
+  const f = await catalogFixture(t);
+  await share(f, 1);
+  await proven(f, member);
+  const page = await share(f, 2, { entry: false });
+  const row = () =>
+    f.db.rows(
+      "SELECT updated_at FROM pages_catalog_access WHERE page_id = ? AND principal = ?",
+      id(2),
+      member,
+    );
+  // The host refuses, then restores the Page at the same ACL revision and
+  // reports it before the comparison drops the row it read.
+  const active = page.metadata;
+  const real = page.fetch;
+  let refusals = 0;
+  page.fetch = async (request) => {
+    page.metadata = { ...active, acl: { ...active.acl, members: {} } };
+    const refused = await real(request);
+    page.metadata = active;
+    refusals++;
+    await reportPageIndex(f.env, testCtx, {
+      metadata: active,
+      title: "Shared 2",
+      observedAt: at(9),
+    });
+    return refused;
+  };
+  await f.list(member, HOME);
+  await f.settle();
+  assert.equal(refusals, 1);
+  assert.deepEqual(
+    row().map((found) => found.updated_at),
+    [at(9)],
+  );
+  page.fetch = real;
+  await f.list(member, HOME);
+  await f.settle();
+  assert.deepEqual(ids(await f.list(member, HOME)), [2, 1].map(id));
+});
+
 test("a list longer than one page comes from D1, with a cursor that continues there", async (t) => {
   const f = await catalogFixture(t);
   for (let n = 1; n <= 5; n++) await own(f, n);

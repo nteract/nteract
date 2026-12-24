@@ -12,7 +12,8 @@
  * - They answer "these are your Pages", never "you have none". An empty answer
  *   goes to D1.
  * - Each comparison runs after a Home listing has answered, so it costs that
- *   listing nothing. A share the Catalog missed is listed from the next one.
+ *   listing nothing. They are at least `homeComparisonBounds.everyMs` apart. A
+ *   share the Catalog missed is listed once one has found it.
  *
  * Access is not decided here. Each shared row is still checked with its Page
  * host, whichever source named it.
@@ -224,7 +225,13 @@ async function compare(
         } as CatalogEntry);
     } else
       await pruneIndexRows(db, [
-        { page_id: row.page_id, principal: identity.principal, revision: row.revision },
+        {
+          page_id: row.page_id,
+          principal: identity.principal,
+          revision: row.revision,
+          // A restore at the same ACL revision moves this time, and its row stays.
+          updated_at: row.updated_at,
+        },
       ]);
   });
   return answered ? { type: "complete", at } : { type: "unavailable" };
