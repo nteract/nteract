@@ -46,6 +46,7 @@ import {
   proposeSharingMutation,
 } from "./sharing.ts";
 import { resolveOrganizationMember } from "./organization-members.ts";
+import { deliverProjectHint, type RecipientEnv } from "./catalog-recipients.ts";
 import { indexProjectInvitations, pruneProjectInvitations } from "./project-invitations.ts";
 import { logAuthEvent } from "./auth-events.ts";
 import {
@@ -498,7 +499,6 @@ export class Space {
       // A Project whose deletion has started answers like a missing one on
       // every other route, and its invitations can no longer be claimed.
       if (record?.deletion) record = undefined;
-      const catalogs = this.env.CATALOGS as NamedNamespace;
       const sharingIdentity = identity as unknown as SharingIdentity;
       const inviteEnv = this.env as ProjectInvitationsEnv;
       // A content-selector check (`claim: false`) only asks whether the
@@ -510,13 +510,15 @@ export class Space {
           this.env,
         );
         if (claimed) {
-          const discovered = await catalogs.getByName(identity.principal).fetch(
-            new Request("https://pages.internal/internal/project-discovery", {
-              method: "POST",
-              body: JSON.stringify({ space_id: record.space_id, owner: record.owner }),
-            }),
+          const discovered = await deliverProjectHint(
+            this.env as RecipientEnv,
+            identity.principal,
+            {
+              space_id: record.space_id,
+              owner: record.owner,
+            },
           );
-          if (!discovered.ok) throw new HttpError(503, "Project discovery unavailable; retry");
+          if (!discovered) throw new HttpError(503, "Project discovery unavailable; retry");
           const accepted = addedInvites(claimed, record);
           const updated = { ...record, acl: claimed.acl };
           record = updated;
@@ -558,17 +560,11 @@ export class Space {
           projectDecision(record, identity).basis.via === "organization"
         ) {
           try {
-            const discovered = await catalogs.getByName(identity.principal).fetch(
-              new Request("https://pages.internal/internal/project-discovery", {
-                method: "POST",
-                body: JSON.stringify({
-                  space_id: record.space_id,
-                  owner: record.owner,
-                  opened: true,
-                }),
-              }),
-            );
-            await discovered.body?.cancel();
+            await deliverProjectHint(this.env as RecipientEnv, identity.principal, {
+              space_id: record.space_id,
+              owner: record.owner,
+              opened: true,
+            });
           } catch {}
         }
         return json(publicSpace(record, identity));
@@ -702,13 +698,11 @@ export class Space {
                 ? args.principal
                 : null;
           if (granted) {
-            const discovered = await catalogs.getByName(granted).fetch(
-              new Request("https://pages.internal/internal/project-discovery", {
-                method: "POST",
-                body: JSON.stringify({ space_id: record.space_id, owner: record.owner }),
-              }),
-            );
-            if (!discovered.ok) throw new HttpError(503, "Project discovery unavailable; retry");
+            const discovered = await deliverProjectHint(this.env as RecipientEnv, granted, {
+              space_id: record.space_id,
+              owner: record.owner,
+            });
+            if (!discovered) throw new HttpError(503, "Project discovery unavailable; retry");
           }
           await this.ctx.storage.put({
             [RECORD]: next,
@@ -760,22 +754,18 @@ export class Space {
             typeof args.principal === "string"
           ) {
             try {
-              const removed = await catalogs.getByName(args.principal).fetch(
-                new Request("https://pages.internal/internal/project-discovery", {
-                  method: "POST",
-                  body: JSON.stringify(
-                    next.acl?.organizationAccess
-                      ? {
-                          space_id: record.space_id,
-                          owner: record.owner,
-                          remove: true,
-                          opened: true,
-                        }
-                      : { space_id: record.space_id, remove: true },
-                  ),
-                }),
+              await deliverProjectHint(
+                this.env as RecipientEnv,
+                args.principal,
+                next.acl?.organizationAccess
+                  ? {
+                      space_id: record.space_id,
+                      owner: record.owner,
+                      remove: true,
+                      opened: true,
+                    }
+                  : { space_id: record.space_id, remove: true },
               );
-              await removed.body?.cancel?.();
             } catch {}
           }
           try {
@@ -979,15 +969,12 @@ export class Space {
     }
     // Hints and invitation rows go first: once the record is gone, nothing
     // names the members whose hints a retry would still have to remove.
-    const catalogs = this.env.CATALOGS as NamedNamespace;
     for (const principal of Object.keys(record.acl?.members ?? {})) {
-      const removed = await catalogs.getByName(principal).fetch(
-        new Request("https://pages.internal/internal/project-discovery", {
-          method: "POST",
-          body: JSON.stringify({ space_id: record.space_id, remove: true }),
-        }),
-      );
-      if (!removed.ok) throw new HttpError(503, "Project discovery unavailable; retry");
+      const removed = await deliverProjectHint(this.env as RecipientEnv, principal, {
+        space_id: record.space_id,
+        remove: true,
+      });
+      if (!removed) throw new HttpError(503, "Project discovery unavailable; retry");
     }
     if (this.env.DB)
       await pruneProjectInvitations(this.env as ProjectInvitationsEnv, {

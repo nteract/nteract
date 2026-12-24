@@ -333,6 +333,39 @@ test("the stores' schema checks run while Kilo's answer is out", async (t) => {
   );
 });
 
+test("signing in creates the person's Catalog, without making them wait for it", async (t) => {
+  const { env } = await fixture(t);
+  const opened = [];
+  let release;
+  const slow = new Promise((resolve) => (release = resolve));
+  env.CATALOGS = {
+    getByName: (principal) => ({
+      async fetch(sent) {
+        opened.push([principal, new URL(sent.url).pathname]);
+        await slow;
+        return Response.json({ ok: true });
+      },
+    }),
+  };
+  const held = [];
+  const ctx = { waitUntil: (work) => held.push(work) };
+  const visit = (address, cookie) => worker.fetch(request(address, { cookie }), env, ctx);
+
+  const { cookie, enter } = await begin(env);
+  assert.deepEqual(opened, [], "starting a sign-in names nobody");
+  const address = await throughKilo(enter);
+  const refused = await visit(address);
+  assert.equal(await sessionOf(env, refused), null);
+
+  const again = await begin(env, { cookie });
+  const signedIn = await visit(await throughKilo(again.enter), again.cookie);
+  const session = await sessionOf(env, signedIn);
+  assert.ok(session, "answered while the Catalog was still opening");
+  release();
+  await Promise.all(held);
+  assert.deepEqual(opened, [[session.principal, "/internal/open"]]);
+});
+
 test("a refused callback waits for the schema checks it started", async (t) => {
   const { env, kilo } = await fixture(t);
   const started = await begin(env);

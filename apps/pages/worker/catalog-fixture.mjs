@@ -1,6 +1,7 @@
 // Test support: real Catalog hosts and stubbed Page hosts over in-memory
 // storage and SQLite D1, for listing tests that need many shared Pages
 // without creating each one. The Worker never imports it.
+import { placeCatalog } from "./catalog-recipients.ts";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
@@ -138,6 +139,9 @@ export async function catalogFixture(
   const settle = async () => {
     while (jobs.length) await Promise.allSettled(jobs.splice(0));
   };
+  /** `principal` has used Pages, so hosts deliver to its Catalog
+   * (catalog-recipients.ts). */
+  const arrive = (principal) => placeCatalog(env, catalog(principal).ctx.storage, principal);
   /** List until the account's index serves, and return how many listings
    * that took. */
   const untilReady = async (principal) => {
@@ -162,5 +166,18 @@ export async function catalogFixture(
     }
     throw new Error("the walk did not end");
   };
-  return { auth, db, env, pages, catalog, list, listRaw, addPage, settle, untilReady, walk };
+  return {
+    auth,
+    db,
+    env,
+    pages,
+    catalog,
+    list,
+    listRaw,
+    addPage,
+    settle,
+    arrive,
+    untilReady,
+    walk,
+  };
 }

@@ -1,0 +1,273 @@
+// Whose Catalog background work may call (catalog-recipients.ts): a share with
+// someone who has never used Pages waits in D1, makes no Catalog for them, and
+// is all there the first time they look.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { at, catalogFixture, id, member, owner, viewerAcl } from "./catalog-fixture.mjs";
+import {
+  deliverProjectHint,
+  forgetPlacedAccounts,
+  openCatalog,
+  placeCatalog,
+  placedAccounts,
+} from "./catalog-recipients.ts";
+import { world } from "./projects-fixture.mjs";
+
+const ids = ({ body }) => body.pages.map((page) => page.page_id);
+const OPEN = "https://pages.internal/internal/open";
+
+/** Records each request to a Catalog as `[principal, path]`, from now on. */
+function watchCatalogs(t, env) {
+  const calls = [];
+  const real = env.CATALOGS.getByName.bind(env.CATALOGS);
+  t.mock.method(env.CATALOGS, "getByName", (principal) => ({
+    fetch: (request) => {
+      calls.push([principal, new URL(request.url).pathname]);
+      return real(principal).fetch(request);
+    },
+  }));
+  return { calls, to: (principal) => calls.filter(([called]) => called === principal) };
+}
+
+const holds = (db) =>
+  db.rows("SELECT principal, space_id, opened FROM pages_project_holds ORDER BY space_id");
+
+const setRole = (w, project_id, role, expected_revision) =>
+  w.call("owner", "manage_project_access", {
+    project_id,
+    action: "set_role",
+    principal: w.member,
+    role,
+    expected_revision,
+    nonce: w.key(),
+  });
+
+test("Pages shared with a newcomer make no Catalog, and their first listing shows them all", async (t) => {
+  const f = await catalogFixture(t);
+  const { storage } = f.catalog(member).ctx;
+  const watched = watchCatalogs(t, f.env);
+  // More than one reconcile pass checks, so D1 can't serve the first listing.
+  const pages = Array.from({ length: 18 }, (_, n) => id(n + 1));
+  for (const pageId of pages) f.addPage(pageId, `Shared ${pageId}`, viewerAcl).cacheTitle();
+  await f.settle();
+  assert.deepEqual(watched.to(member), []);
+  assert.ok(watched.to(owner).length >= pages.length, "the owner's Catalog is told");
+
+  const first = await f.list(member, { limit: 50 });
+  assert.equal(first.source, "catalog");
+  assert.deepEqual(ids(first).sort(), pages);
+
+  // From here on, hosts deliver to them.
+  const late = id(40);
+  f.addPage(late, "Late", viewerAcl).cacheTitle();
+  await f.settle();
+  assert.ok(watched.to(member).length > 0);
+  assert.equal((await storage.get(`shared/${late}`)).title, "Late");
+});
+
+test("a revoked or trashed share isn't copied into a newcomer's Catalog", async (t) => {
+  const f = await catalogFixture(t);
+  for (const n of [1, 2, 3]) f.addPage(id(n), `Shared ${n}`, viewerAcl).cacheTitle();
+  await f.settle();
+  await f.db.prepare("DELETE FROM pages_catalog_access WHERE page_id = ?").bind(id(2)).run();
+  await f.db
+    .prepare("UPDATE pages_catalog_pages SET state = 'trashed' WHERE page_id = ?")
+    .bind(id(3))
+    .run();
+  const { storage } = f.catalog(member).ctx;
+  await placeCatalog(f.env, storage, member);
+  assert.deepEqual([...(await storage.list({ prefix: "shared/" })).keys()], [`shared/${id(1)}`]);
+});
+
+test("placement keeps an entry its Page host delivered", async (t) => {
+  const f = await catalogFixture(t);
+  f.addPage(id(1), "Reported", viewerAcl).cacheTitle();
+  await f.settle();
+  const { storage } = f.catalog(member).ctx;
+  const delivered = { page_id: id(1), title: "Newer", updated_at: at(9), shared: true };
+  await storage.put(`shared/${id(1)}`, delivered);
+  await placeCatalog(f.env, storage, member);
+  assert.deepEqual(await storage.get(`shared/${id(1)}`), delivered);
+});
+
+test("a newcomer who arrives before the Page's report lands is told after it", async (t) => {
+  const f = await catalogFixture(t);
+  const page = f.addPage(id(1), "Shared", viewerAcl);
+  const report = page.reportIndex.bind(page);
+  page.reportIndex = async (details) => {
+    // The host has already decided the member has no Catalog.
+    await placedAccounts(f.env, [member]);
+    await placeCatalog(f.env, f.catalog(member).ctx.storage, member);
+    return report(details);
+  };
+  page.cacheTitle();
+  await f.settle();
+  assert.equal((await f.catalog(member).ctx.storage.get(`shared/${id(1)}`)).title, "Shared");
+});
+
+test("a share D1 didn't take goes to the Catalog after all", async (t) => {
+  const f = await catalogFixture(t);
+  const watched = watchCatalogs(t, f.env);
+  t.mock.method(console, "error", () => {});
+  const page = f.addPage(id(1), "Shared", viewerAcl);
+  page.reportIndex = async () => {
+    throw new Error("D1 is out");
+  };
+  page.cacheTitle();
+  await f.settle();
+  assert.deepEqual(watched.to(member), [[member, "/internal/projection"]]);
+});
+
+test("without the index, or when D1 can't say, hosts deliver to everyone", async (t) => {
+  const off = await catalogFixture(t, { index: null });
+  assert.deepEqual([...(await placedAccounts(off.env, [owner, member]))], [owner, member]);
+
+  const f = await catalogFixture(t);
+  t.mock.method(console, "error", () => {});
+  assert.deepEqual([...(await placedAccounts(f.env, [owner, member]))], []);
+  t.mock.method(f.db, "prepare", () => {
+    throw new Error("D1 is out");
+  });
+  assert.deepEqual([...(await placedAccounts(f.env, [owner, member]))], [owner, member]);
+});
+
+test("an account that has listed before this build is placed", async (t) => {
+  const f = await catalogFixture(t);
+  const { migrateCatalogIndex } = await import("./catalog-index.ts");
+  await migrateCatalogIndex(f.db);
+  await f.db
+    .prepare("INSERT INTO pages_catalog_accounts (principal, epoch, synced_at) VALUES (?, ?, ?)")
+    .bind(member, "1", at(1))
+    .run();
+  assert.deepEqual([...(await placedAccounts(f.env, [owner, member]))], [member]);
+});
+
+test("a Project shared with a newcomer waits in D1 until they list Projects", async (t) => {
+  const w = await world(t);
+  const watched = watchCatalogs(t, w.env);
+  const { project_id } = await w.createProject("Launch");
+  assert.equal((await setRole(w, project_id, "viewer", 0)).status, 200);
+  await w.settle();
+  assert.deepEqual(watched.to(w.member), []);
+  assert.deepEqual(
+    holds(w.db).map((row) => ({ ...row })),
+    [{ principal: w.member, space_id: project_id, opened: 0 }],
+  );
+
+  const listed = await w.call("member", "list_projects", {});
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  assert.deepEqual(
+    listed.body.projects.map((project) => project.project_id),
+    [project_id],
+  );
+  assert.deepEqual(holds(w.db), []);
+});
+
+test("a Project taken back before the newcomer arrives leaves nothing", async (t) => {
+  const w = await world(t);
+  const { project_id } = await w.createProject("Launch");
+  assert.equal((await setRole(w, project_id, "viewer", 0)).status, 200);
+  assert.equal((await setRole(w, project_id, null, 1)).status, 200);
+  assert.deepEqual(holds(w.db), []);
+});
+
+test("a Project hint is never lost between a hold and an arrival", async (t) => {
+  // The member arrives after each D1 call of the delivery in turn.
+  for (let arrival = 1; arrival <= 4; arrival++) {
+    const w = await world(t);
+    await placedAccounts(w.env, [w.member]);
+    const storage = w.catalogStorage(w.member);
+    let calls = 0;
+    const after = async (result) => {
+      if (++calls === arrival) await placeCatalog(w.env, storage, w.member);
+      return result;
+    };
+    const { prepare, batch } = w.db;
+    w.env.DB = Object.create(w.db, {
+      batch: { value: async (statements) => after(await batch.call(w.db, statements)) },
+      prepare: {
+        value: (sql) => {
+          const statement = prepare.call(w.db, sql);
+          const bind = statement.bind.bind(statement);
+          statement.bind = (...values) => {
+            const bound = bind(...values);
+            const all = bound.all.bind(bound);
+            bound.all = async () => after(await all());
+            return bound;
+          };
+          return statement;
+        },
+      },
+    });
+    const space_id = `prj_${crypto.randomUUID()}`;
+    assert.equal(
+      await deliverProjectHint(w.env, w.member, { space_id, owner: w.owner }),
+      true,
+      `arrival after call ${arrival}`,
+    );
+    await placeCatalog(w.env, storage, w.member);
+    assert.equal(
+      (await storage.get(`project-discovery/${space_id}`))?.space_id,
+      space_id,
+      `arrival after call ${arrival}`,
+    );
+  }
+});
+
+test("a hold that can't be written goes to the Catalog", async (t) => {
+  const w = await world(t);
+  t.mock.method(console, "error", () => {});
+  await placedAccounts(w.env, [w.member]);
+  t.mock.method(w.db, "batch", async () => {
+    throw new Error("D1 is out");
+  });
+  const space_id = `prj_${crypto.randomUUID()}`;
+  assert.equal(await deliverProjectHint(w.env, w.member, { space_id, owner: w.owner }), true);
+  assert.equal(
+    (await w.catalogStorage(w.member).get(`project-discovery/${space_id}`)).space_id,
+    space_id,
+  );
+});
+
+test("a failed placement is tried again, and a finished one costs D1 nothing", async (t) => {
+  const f = await catalogFixture(t);
+  f.addPage(id(1), "Shared", viewerAcl).cacheTitle();
+  await f.settle();
+  const { storage } = f.catalog(member).ctx;
+  t.mock.method(console, "error", () => {});
+  const down = t.mock.method(f.db, "batch", async () => {
+    throw new Error("D1 is out");
+  });
+  await placeCatalog(f.env, storage, member);
+  assert.equal(await storage.get("host/placed"), undefined);
+  down.mock.restore();
+  await placeCatalog(f.env, storage, member);
+  assert.equal(await storage.get("host/placed"), true);
+  assert.ok(await storage.get(`shared/${id(1)}`));
+  const batch = t.mock.method(f.db, "batch");
+  await placeCatalog(f.env, storage, member);
+  assert.equal(batch.mock.callCount(), 0);
+});
+
+test("the open route creates the Catalog and is for hosts only", async (t) => {
+  const f = await catalogFixture(t);
+  await openCatalog(f.env, member);
+  forgetPlacedAccounts(f.db);
+  assert.deepEqual([...(await placedAccounts(f.env, [owner, member]))], [member]);
+  for (const headers of [{ authorization: "Bearer x" }, { cookie: "a=b" }]) {
+    const refused = await f.catalog(owner).fetch(new Request(OPEN, { method: "POST", headers }));
+    assert.equal(refused.status, 403);
+  }
+  assert.deepEqual([...(await placedAccounts(f.env, [owner]))], []);
+});
+
+test("search and comment pushes wait for a newcomer's Catalog", async (t) => {
+  const f = await catalogFixture(t);
+  const watched = watchCatalogs(t, f.env);
+  const page = f.addPage(id(1), "Shared", viewerAcl);
+  const push = (send, path) => page[send](member, path, {});
+  assert.deepEqual(await push("searchSend", "/internal/search-push"), { applied: true });
+  assert.deepEqual(await push("inboxSend", "/internal/comment-inbox-push"), { applied: false });
+  assert.deepEqual(await push("inboxSend", "/internal/comment-inbox-remove"), { applied: true });
+  assert.deepEqual(watched.calls, []);
+});

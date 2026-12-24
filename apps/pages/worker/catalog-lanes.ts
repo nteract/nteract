@@ -66,6 +66,10 @@ export const CARDS_LANE = "cards";
 export const SEARCH_LANE = "search";
 export const INBOX_LANE = "inbox";
 
+/** The host-only route that creates an account's Catalog
+ * (catalog-recipients.ts). It writes `shared/` entries, so it is `queued`. */
+export const OPEN_CATALOG_PATH = "/internal/open";
+
 /** The `/internal/catalog` operations of the `inbox` lane. */
 export const INBOX_OPERATIONS = Object.freeze(["list_comment_inbox", "mark_comment_inbox_read"]);
 

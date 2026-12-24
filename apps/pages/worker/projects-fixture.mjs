@@ -1,6 +1,7 @@
 // Test support for the Catalog, Project and Page hosts over in-memory
 // storage. projects.test.mjs and move-page.test.mjs share it; the Worker
 // never imports it.
+import { placeCatalog } from "./catalog-recipients.ts";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { readRevision } from "./operation-journal.ts";
@@ -371,6 +372,12 @@ export async function world(
     return created;
   };
   const heads = (pageId) => A.getHeads(pages.get(pageId).handle.doc());
+  /** `who` has used Pages, so hosts deliver to its Catalog
+   * (catalog-recipients.ts). */
+  const arrive = (who) => {
+    const principal = who === "owner" ? owner : member;
+    return placeCatalog(env, env.CATALOGS.getByName(principal).ctx.storage, principal);
+  };
   const catalogStorage = (principal = owner) => env.CATALOGS.getByName(principal).ctx.storage;
   /** The storage key of `principal`'s receipt for `nonce` in `lane`. */
   const receiptKey = (nonce, principal = owner, lane = "catalog") =>
@@ -386,6 +393,7 @@ export async function world(
   };
   return {
     settle,
+    arrive,
     auth,
     /** The fake Kilo, with `kilo`. */
     kilo,

@@ -1,6 +1,7 @@
 // Page and Catalog hosts over in-memory storage, for the Trash and Page
 // lifecycle tests. Node tests only.
 
+import { placeCatalog } from "./catalog-recipients.ts";
 import * as A from "@automerge/automerge";
 import { readRevision } from "./operation-journal.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
@@ -236,6 +237,9 @@ export async function fixture(
     updated_at: "2026-10-01T00:00:00.000Z",
     shared: true,
   });
+  // Both people have used Pages, so hosts deliver to their Catalogs.
+  for (const principal of [owner, member])
+    await placeCatalog(env, catalogOf(principal).storage, principal);
   // Both Catalogs are in the current location shape, so a cut run and its
   // reference write the same keys.
   for (const principal of [owner, member])

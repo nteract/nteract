@@ -39,6 +39,7 @@ import {
   completeServerOidcLogin,
   deleteServerOidcSession,
   loadServerSession,
+  SERVER_SESSION_COOKIE,
   serverOidcSessionStatus,
 } from "@nteract/session";
 import { sessionKeysFailure } from "./session-keys.ts";
@@ -84,7 +85,8 @@ import { CODEX_PLUGIN_PATH, codexPluginResponse } from "../codex-plugin.ts";
 import { connectAgentResponse } from "../connect-agent.ts";
 import { handleOAuth, mcpAuthChallenge, withAuthsuChallenge } from "./oauth.ts";
 import { handleAccountAuth } from "./account-auth.ts";
-import { forgetServerAppSession } from "./session-memo.ts";
+import { openCatalog } from "./catalog-recipients.ts";
+import { forgetServerAppSession, rememberedServerAppSession } from "./session-memo.ts";
 import {
   ASSET_UPLOAD_OPERATION,
   uploadSource,
@@ -356,6 +358,35 @@ async function quotaFields(
     page_limit: quota.limit,
     ...(listing && { page_fallback_limit: quota.fallbackLimit ?? quota.limit }),
   };
+}
+
+/**
+ * `response`, a provider's or generic OIDC's answer. If it signs someone in,
+ * their Catalog is created meanwhile, near this Worker and so near them, before
+ * a Page or Project they open could create it near itself
+ * (catalog-recipients.ts). The answer never waits for it.
+ */
+function openAfterSignIn(
+  request: Request,
+  env: GatewayEnv,
+  response: Response,
+  ctx: Context,
+): Response {
+  const cookie = response.headers
+    .getSetCookie()
+    .map((value) => value.split(";", 1)[0])
+    .find((value) => value.startsWith(`${SERVER_SESSION_COOKIE}=`));
+  // A refused sign-in may clear the cookie, which leaves it empty.
+  if (!cookie || cookie.endsWith("=") || !env.CATALOGS) return response;
+  const opened = (async () => {
+    const session = await rememberedServerAppSession(
+      env,
+      new Request(request.url, { headers: { cookie } }),
+    );
+    if (session) await openCatalog(env, session.principal);
+  })().catch((error) => logFailure(error, "catalog-placement"));
+  holdUntilSettled(ctx, opened);
+  return response;
 }
 
 /** Ask the Catalog to time its phases on `internal`, a gateway forward, when
@@ -1576,11 +1607,16 @@ const gateway = {
         });
       }
       const providerSignIn = await handleProviderSignIn(request, env, ctx);
-      if (providerSignIn) return providerSignIn;
+      if (providerSignIn) return openAfterSignIn(request, env, providerSignIn, ctx);
       if (url.pathname === "/api/auth/login" && request.method === "GET")
         return beginServerOidcLogin(request, env);
       if (url.pathname === "/oidc")
-        return completeServerOidcLogin(request, env, noop, signInCallbackOptions(env));
+        return openAfterSignIn(
+          request,
+          env,
+          await completeServerOidcLogin(request, env, noop, signInCallbackOptions(env)),
+          ctx,
+        );
       if (url.pathname === "/api/auth/logout" && request.method === "POST") {
         requireSameOrigin(request, env);
         // The audit line names who signed out; a missing or unreadable

@@ -24,6 +24,7 @@ import { clearSearchText } from "./user-search-index.ts";
  */
 async function searchWorld(t, { gate = true } = {}) {
   const w = await world(t, { storage: () => new SqlStorage(t), search: true });
+  await w.arrive("member");
   const setGate = (on) => {
     if (on === true) delete w.env.PAGES_SEARCH_INDEX;
     else w.env.PAGES_SEARCH_INDEX = on === false ? "false" : on;

@@ -466,6 +466,7 @@ test("list_projects holds limit and cursor to one rule, with or without hints", 
 
 test("a member grant at 500 member hints behaves as before, whatever opened hints there are", async (t) => {
   const w = await world(t, { kilo: { owner: [acme], member: [acme] } });
+  await w.arrive("member");
   const opened = await fillOpened(w, OPENED_PROJECT_HINTS, (i) => 1_000_000 + i);
   // Hints for Projects that no longer exist, which the reclaim removes.
   for (let i = 0; i < 500; i++) {
