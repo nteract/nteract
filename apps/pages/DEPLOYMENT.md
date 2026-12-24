@@ -488,17 +488,26 @@ Turning it off can take up to 24 hours to reach every replica.
 | --- | --- | --- |
 | Schema versions | Replica, if it says the schema is current | Versions only grow. Otherwise the primary decides |
 | Project invitations | Any | Candidates only: the Project host checks and claims the invitation. A new one can appear late |
-| Quota rules | Any | Already cached for five minutes |
-| Listing index | Any copy that has reached the account's saved bookmark | A new Page must list at once ([Catalog index](REFERENCE.md#catalog-index)) |
+| Quota rules | Any | Already cached for five minutes. The replica's lag adds to that ([Page quotas](#page-quotas)) |
+| Listing index, when one query returns the whole list | Any copy that has reached the account's saved bookmark | A new Page must list at once ([Catalog index](REFERENCE.md#catalog-index)) |
+| Page listings with more pages to read | Primary | Rows change places as Pages are edited, so mixing copies can repeat or skip one |
 | Tags, and listings with a `tags` filter | Primary | Tag writes don't save a bookmark |
 | Sessions, organization memberships, OAuth grants | Primary | A stale answer could keep access that was taken away, and refill a cache with it |
 
 Every write goes to the primary. A replica that fails is not an outage: the
 primary answers, or the listing reads the Catalog.
 
-When you point `DB` at a different database, change `PAGES_CATALOG_INDEX` in the
-same deploy. Bookmarks belong to one database, and the new label discards the
-saved ones.
+Set a new `PAGES_CATALOG_INDEX` label, one this deployment hasn't used, in the
+same deploy when:
+
+- **You point `DB` at a different database.** Bookmarks belong to one database.
+- **You roll forward after a rollback to a build without D1 sessions.** That
+  build indexes new Pages without saving a bookmark. The saved one then predates
+  them, and a lagging replica could leave them out of a listing. The first deploy
+  of a build with sessions needs no new label: no bookmark is saved yet.
+
+The new label discards the saved bookmarks. Each account's listings read its
+Catalog until its index is rebuilt.
 
 ## Trash and Project rollback rules
 
@@ -795,7 +804,10 @@ the default.
   a Page uses the owner's current principal rule, even while the owner is offline.
 - **Caching and D1 failures.** The Worker creates the table on first use (via
   its own `pages_quota_schema` version table) and refreshes it once per isolate
-  every 5 minutes, so changes take up to 5 minutes to apply. If D1 fails,
+  every 5 minutes, so changes take up to 5 minutes to apply. With
+  [read replicas](#read-replicas) on, add the replica's lag, which D1 doesn't
+  bound: a refresh from a replica without the change keeps the old rules for
+  another 5 minutes. If D1 fails,
   accounts get the default and the Worker logs a `page-quota` failure; failed
   reads retry after 30 seconds, and a hanging schema setup is abandoned after
   30 seconds so a recovered D1 resumes applying rules without a restart.
@@ -869,8 +881,9 @@ the write.
 - **The Worker owns the tables.** The script never creates a table. After
   deploying a quota build, call `list_pages` once before the first rule.
 - **Five-minute cache.** Each Worker isolate reads the rule table at most once
-  every five minutes. A change can take that long to apply, and different
-  isolates can disagree until then. Poll `list_pages` for `quota.limit` rather
+  every five minutes. A change can take that long to apply, plus the lag of any
+  read replica, and different isolates can disagree until then. To pause an
+  account, don't assume it's paused until `quota.limit` says so. Poll `list_pages` for `quota.limit` rather
   than expecting it at once.
 - **A failed write may have committed.** A D1 error doesn't prove that nothing
   was written. Read the rule back with the `get` statement before running a

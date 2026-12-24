@@ -29,6 +29,7 @@ import {
   indexSource,
   listScope,
   markCatalogIndexDirty,
+  nearestSource,
   openListingCursor,
   parseListArguments,
   positionOf,
@@ -374,22 +375,25 @@ export async function listPages(
       // shared rows differently (LIST_SOURCES). A walk that began on a
       // ready D1 misses at most rows written since it began. If D1 can't
       // serve a walk that began there, it restarts (below).
-      // A tag filter reads `page_tags` in the same query. Tags carry no
-      // bookmark, so that query stays on the primary.
-      if (pinned === "index" || (pinned === null && ready))
-        source = indexSource(
-          options.tags ? db : await indexReader(db, storage, epoch),
-          {
-            principal: identity.principal,
-            audiences: identityAudienceKeys(identity),
-            inTrash: options.inTrash,
-            needle: options.needle,
-            access: options.access,
-            sort: options.sort,
-            tags: options.tags?.ast ?? null,
-          },
-          timing,
-        );
+      if (pinned === "index" || (pinned === null && ready)) {
+        const query = {
+          principal: identity.principal,
+          audiences: identityAudienceKeys(identity),
+          inTrash: options.inTrash,
+          needle: options.needle,
+          access: options.access,
+          sort: options.sort,
+          tags: options.tags?.ast ?? null,
+        };
+        source = indexSource(db, query, timing);
+        // A tag filter reads `page_tags` in the same query. Tags carry no
+        // bookmark, so that query stays on the primary.
+        if (!options.tags)
+          source = nearestSource(
+            indexSource(await indexReader(db, storage, epoch), query, timing),
+            source,
+          );
+      }
     } catch (error) {
       // Listing degrades to the Catalog entries; editing never waits on D1.
       logFailure(error, "catalog-index");

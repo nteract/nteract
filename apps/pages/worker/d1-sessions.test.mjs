@@ -2,7 +2,7 @@
 // still until a test calls `replicate()`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { replicatedD1, sqliteD1 } from "../test/sqlite-d1.mjs";
+import { ReplicatedD1, replicatedD1, sqliteD1 } from "../test/sqlite-d1.mjs";
 import { at, catalogFixture, id, owner } from "./catalog-fixture.mjs";
 import {
   forgetIndexBookmark,
@@ -10,13 +10,14 @@ import {
   keepIndexBookmark,
   markPagesForIndex,
   markSpaceIndexDirty,
+  reportContentActivity,
   migrateCatalogIndex,
   reconcileSpaceIndex,
   spaceIndexSource,
 } from "./catalog-index.ts";
 import { migrateSchema } from "./d1-schema.ts";
 import { bookmarkOf, openSession, readReplica, timeQuery } from "./d1-sessions.ts";
-import { migrateQuotaRules, resolvePageQuota } from "./page-quota.ts";
+import { migrateQuotaRules, pageQuotaBounds, resolvePageQuota } from "./page-quota.ts";
 import { migratePageTags } from "./page-tags-store.ts";
 import { invitedProjects } from "./project-invitations.ts";
 import { Storage } from "./projects-fixture.mjs";
@@ -140,6 +141,29 @@ test("quota rules come from a replica, and a failing one never lifts a limit", a
   assert.equal((await resolve(again)).limit, 3);
 });
 
+test("a stale refresh holds an old quota rule for one more period, and no longer", async (t) => {
+  const db = replicatedD1(t);
+  await migrateQuotaRules(db);
+  const pause = (limit) =>
+    db
+      .prepare("INSERT OR REPLACE INTO pages_quota_rules VALUES ('principal', ?, ?, NULL, ?)")
+      .bind(owner, limit, limit === 3 ? 1 : 2)
+      .run();
+  await pause(3);
+  db.replicate();
+  const limit = async (now) =>
+    (await resolvePageQuota({ DB: db }, { principal: owner }, now)).limit;
+  const start = 1_000_000;
+  const { rulesMs } = pageQuotaBounds;
+  assert.equal(await limit(start), 3);
+  await pause(0);
+  // The snapshot expires while the replica still has the old rule.
+  assert.equal(await limit(start + rulesMs), 3);
+  db.replicate();
+  assert.equal(await limit(start + 2 * rulesMs - 1), 3);
+  assert.equal(await limit(start + 2 * rulesMs), 0);
+});
+
 const entry = (n) => ({ page_id: id(n), title: `Own ${n}`, created_at: at(n), updated_at: at(n) });
 /** An account whose index is ready and replicated, holding Pages 1 to 3. */
 async function library(t) {
@@ -228,6 +252,67 @@ test("a creation that settles while a listing checks the index is still listed",
   assert.equal(landed, true);
   assert.equal(listed.source, "index");
   assert.deepEqual(ids({ result: listed }), [id(1), id(2), id(3), id(4)]);
+});
+
+/** Page 1 becomes the newest while the replica still orders 3, 2, 1. */
+async function editedLibrary(t) {
+  const l = await library(t);
+  await reportContentActivity(l.f.env, {}, { pageId: id(1), contentUpdatedAt: at(10) });
+  return l;
+}
+
+test("a walk never goes back to an older order", async (t) => {
+  const { db, f } = await editedLibrary(t);
+  // The first page comes from the primary and the rest could use the replica.
+  const { withSession } = ReplicatedD1.prototype;
+  db.withSession = () => withSession.call(db, "first-primary");
+  const walked = await f.walk(owner, { limit: 1 }, (request) => {
+    if (request === 1) db.withSession = withSession;
+  });
+  assert.deepEqual(walked.seen, [id(1), id(3), id(2)]);
+});
+
+test("a walk loses no Page when the replica catches up partway", async (t) => {
+  const { db, f } = await editedLibrary(t);
+  const walked = await f.walk(owner, { limit: 1 }, (request) => {
+    if (request === 1) db.replicate();
+  });
+  assert.deepEqual(walked.seen, [id(1), id(3), id(2)]);
+});
+
+for (const sort of ["activity", "created", "title"])
+  test(`a ${sort} walk of several pages reads its rows from the primary`, async (t) => {
+    const { db, f } = await library(t);
+    const requests = [];
+    const walked = await f.walk(owner, { limit: 2, sort }, () => {
+      requests.push(db.served.length);
+    });
+    assert.deepEqual(walked.sources, ["index", "index"]);
+    assert.equal(new Set(walked.seen).size, 3);
+    assert.ok(db.served.slice(requests[1]).includes("primary"), "the next page too");
+  });
+
+test("a listing that fits in one page keeps to the replica, whatever its order", async (t) => {
+  const { list, ids } = await editedLibrary(t);
+  const listed = await list({ limit: 3 });
+  assert.deepEqual(ids(listed), [id(1), id(2), id(3)]);
+  assert.equal(listed.result.body.next_cursor, null);
+  assert.deepEqual([...new Set(listed.by)], ["replica"]);
+});
+
+test("after a build without bookmarks has written, a new epoch label keeps its Pages listed", async (t) => {
+  const { db, f, create, list, ids } = await library(t);
+  // An older build indexes a creation: the mark clears and no bookmark is saved.
+  const { withSession } = ReplicatedD1.prototype;
+  db.withSession = undefined;
+  await (
+    await create(4)
+  )();
+  db.withSession = withSession;
+  f.env.PAGES_CATALOG_INDEX = "2";
+  const all = [id(1), id(2), id(3), id(4)];
+  for (let listing = 0; listing < 3; listing++) assert.deepEqual(ids(await list()), all);
+  assert.equal((await list()).result.source, "index");
 });
 
 test("an account indexed before bookmarks reads the primary once, then the replica", async (t) => {

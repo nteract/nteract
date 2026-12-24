@@ -744,7 +744,12 @@ export function catalogIndexDatabase(env: CatalogEnv, ctx: RequestContext): Prom
  *
  * Rows a Page host wrote for itself (a new title, a content time, a revoked
  * reader) carry no bookmark here and can be missing for as long as the replica
- * lags. They misorder a row or list a candidate its Page host then refuses.
+ * lags. They misorder a row or list a candidate its Page host then refuses, and
+ * `nearestSource` keeps them from breaking a walk of several pages.
+ *
+ * A build that settles marks without saving a bookmark leaves the saved one too
+ * old. Rolling forward from one needs a new epoch label (DEPLOYMENT.md, "Read
+ * replicas").
  */
 export async function indexReader(
   db: D1Database,
@@ -2391,6 +2396,29 @@ export function indexSource(
       } catch (error) {
         throw new CatalogIndexUnavailable("Catalog index query failed", { cause: error });
       }
+    },
+  };
+}
+
+/**
+ * `near`, a source a replica may answer, for a listing its first query
+ * completes, and `primary` for any longer walk.
+ *
+ * Rows move: an edit or a new title changes a row's place in the order. Two
+ * queries of one walk must therefore not see the database go back in time, or
+ * catch up on edits from before the walk, or the walk repeats or skips a Page.
+ * One query can do neither. So a full batch from `near`, which may have more
+ * rows behind it, is dropped, and the walk starts on `primary`. Its cursor
+ * continues there too.
+ */
+export function nearestSource(near: CandidateSource, primary: CandidateSource): CandidateSource {
+  return {
+    next: async (after, count) => {
+      if (after === null) {
+        const rows = await near.next(after, count);
+        if (rows.length < count) return rows;
+      }
+      return primary.next(after, count);
     },
   };
 }

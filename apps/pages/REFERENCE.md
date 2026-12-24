@@ -1218,7 +1218,7 @@ updating member Catalog entries), cursors pin their source:
 - **Source pinning:** every Page listing cursor seals its source (`index` or
   `catalog`) beside its scope, and the walk continues on that source regardless
   of later account-index state. A walk begun on D1 can miss only rows written
-  mid-walk, or within a replica's lag before it; a walk begun on Catalog never reads D1. Cursors from older builds
+  mid-walk; a walk begun on Catalog never reads D1. Cursors from older builds
   without a source continue on whichever source the account state picks.
 - **D1 failure & cooldown:** if D1 cannot serve a subsequent page of an `index`
   walk (DB/pass error, read failure, or index switched off), it returns
@@ -1242,9 +1242,12 @@ D1 read the Catalog forgets the bookmark and its next read starts at the primary
 
 Rows a Page host writes on its own carry no bookmark: a new title, a content
 time, a revoked reader. A replica can show those late. A revoked Page still never
-lists, because its host refuses it. A walk of several pages can miss a Page whose
-row moved within the replica's lag before the walk began, as it can miss one
-that moves mid-walk.
+lists, because its host refuses it. Late rows also have an old place in the
+order, so a replica may answer a Page listing only when its first query returns
+every row (`nearestSource`). A listing that may need a second query or a cursor
+drops that answer and reads the primary from its first row to its last page.
+Project listings need no such rule: only the owner's Catalog writes their rows,
+under the same bookmark.
 
 Title and content updates to an existing entry don't mark the account: a stale
 title or time snapshot misorders a row but doesn't drop it from an unfiltered
