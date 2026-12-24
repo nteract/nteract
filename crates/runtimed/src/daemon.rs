@@ -2098,15 +2098,8 @@ impl Daemon {
     }
 
     async fn sync_host_managed_on_rooms(&self) {
-        let managed = self.is_conda_host_managed();
-        let rooms = self.notebook_rooms.snapshot().await;
-        for (_, room) in rooms {
-            if let Err(error) = room.state.with_doc(|sd| sd.set_host_managed(managed)) {
-                warn!(
-                    "[runtimed] Failed to update host_managed on room {}: {}",
-                    room.id, error
-                );
-            }
+        for (_, room) in self.notebook_rooms.snapshot().await {
+            room.publish_host_managed();
         }
     }
 

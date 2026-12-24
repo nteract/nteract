@@ -309,6 +309,33 @@ pub fn find_named_conda_env(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// The environment name a host builds, and the daemon looks up, for an
+/// `environment.yml` that declares neither `name:` nor `prefix:`.
+///
+/// Derived from the file's location, so it survives edits to the file. The
+/// hash keeps same-named directories in different places apart.
+pub fn host_managed_env_name(yml_path: &Path) -> String {
+    use sha2::{Digest, Sha256};
+
+    let path = std::fs::canonicalize(yml_path).unwrap_or_else(|_| yml_path.to_path_buf());
+    let directory = path
+        .parent()
+        .and_then(|dir| dir.file_name())
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let slug: String = directory
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .take(48)
+        .collect();
+    let slug = match slug.trim_matches('-') {
+        "" => "notebook",
+        slug => slug,
+    };
+    let hash = hex::encode(Sha256::digest(path.to_string_lossy().as_bytes()));
+    format!("{slug}-{}", &hash[..8])
+}
+
 /// Return the default directory for creating new named conda environments.
 ///
 /// Uses the first writable directory from the search order. Falls back to
@@ -839,6 +866,24 @@ mod tests {
         // Malformed YAML must return Err, not silently produce an empty config
         let content = "dependencies:\n  - numpy\n  invalid: [yaml: {{broken";
         assert!(parse_environment_yml_content(content).is_err());
+    }
+
+    #[test]
+    fn host_managed_env_name_is_stable_and_distinct_per_location() {
+        let temp = TempDir::new().unwrap();
+        let first = temp.path().join("a/My Notebooks");
+        let second = temp.path().join("b/My Notebooks");
+        for dir in [&first, &second] {
+            std::fs::create_dir_all(dir).unwrap();
+            write_file(dir, "environment.yml", "dependencies: [numpy]\n");
+        }
+
+        let name = host_managed_env_name(&first.join("environment.yml"));
+        assert!(name.starts_with("my-notebooks-"), "{name}");
+        assert_ne!(name, host_managed_env_name(&second.join("environment.yml")));
+
+        write_file(&first, "environment.yml", "dependencies: [pandas]\n");
+        assert_eq!(name, host_managed_env_name(&first.join("environment.yml")));
     }
 
     #[test]

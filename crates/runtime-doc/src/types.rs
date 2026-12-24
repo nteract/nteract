@@ -300,6 +300,9 @@ pub struct KernelErrorPayload {
     pub working_directory: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yml_path: Option<String>,
+    /// Name the daemon looks the environment up by on the next launch. Derived
+    /// from the file's location when `environment.yml` declares neither
+    /// `name:` nor `prefix:`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

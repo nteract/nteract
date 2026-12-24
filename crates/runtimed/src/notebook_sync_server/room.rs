@@ -1984,6 +1984,22 @@ impl NotebookRoom {
         self.host_environment.is_conda_host_managed()
     }
 
+    /// Copy the current lease mode into RuntimeStateDoc.
+    ///
+    /// The registry is read inside the document lock, so of two racing calls
+    /// the one that writes last also read last.
+    pub(crate) fn publish_host_managed(&self) {
+        if let Err(error) = self
+            .state
+            .with_doc(|sd| sd.set_host_managed(self.is_conda_host_managed()))
+        {
+            warn!(
+                "[runtimed] Failed to update host_managed on room {}: {}",
+                self.id, error
+            );
+        }
+    }
+
     pub(crate) fn project_file_order(&self) -> crate::project_file::ProjectFileOrder {
         self.host_environment.project_file_order()
     }

@@ -632,6 +632,24 @@ pub(crate) fn build_launched_config(
     config
 }
 
+/// Drop declared packages the prefix doesn't have from a `conda:env_yml`
+/// launch baseline, so drift detection reports them as pending.
+///
+/// Host-managed launches use the prefix as the host left it. Nothing syncs
+/// the declared dependencies into it first, so declaring a package is no
+/// evidence that the kernel can import it.
+pub(crate) fn drop_missing_packages_from_baseline(config: &mut LaunchedEnvConfig) {
+    let Some(prefix) = config.venv_path.clone() else {
+        return;
+    };
+    for baseline in [&mut config.environment_yml_deps, &mut config.conda_deps] {
+        if let Some(deps) = baseline {
+            let missing = kernel_env::conda::unsatisfied_specs(&prefix, deps);
+            deps.retain(|dep| !missing.contains(dep));
+        }
+    }
+}
+
 /// Compute the difference between launched config and current metadata.
 /// Returns Some(diff) if there are differences, None if in sync.
 pub(crate) fn compute_env_sync_diff(
@@ -934,10 +952,13 @@ pub(crate) async fn check_and_broadcast_sync_state(room: &NotebookRoom) {
         EnvSource::parse(&kernel.env_source),
         EnvSource::Prewarmed(_)
     );
+    // The host can leave declared packages out of the prefix, so a
+    // host-managed launch tracks environment.yml as well as notebook metadata.
+    let tracks_env_yml = launched.environment_yml_deps.is_some() && room.is_conda_host_managed();
     let current_metadata = match current_metadata {
         Some(metadata) => metadata,
         // Clearing the last dependency section can remove the entire snapshot.
-        None if prewarmed => NotebookMetadataSnapshot::default(),
+        None if prewarmed || tracks_env_yml => NotebookMetadataSnapshot::default(),
         None => return,
     };
 
@@ -956,7 +977,8 @@ pub(crate) async fn check_and_broadcast_sync_state(room: &NotebookRoom) {
         || launched.conda_deps.is_some()
         || launched.pixi_deps.is_some()
         || launched.pixi_toml_deps.is_some()
-        || launched.deno_config.is_some();
+        || launched.deno_config.is_some()
+        || tracks_env_yml;
 
     if is_tracking {
         // Kernel launched with inline deps - compute drift
@@ -3857,7 +3879,7 @@ async fn auto_launch_kernel_attempt(
             matches!(env_source, EnvSource::Prewarmed(PackageManager::Conda))
         }
     });
-    let launched_config = build_launched_config(
+    let mut launched_config = build_launched_config(
         kernel_type,
         env_source.as_str(),
         inline_deps.as_deref(),
@@ -3869,6 +3891,9 @@ async fn auto_launch_kernel_attempt(
         feature_flags,
         captured_for_config,
     );
+    if matches!(env_source, EnvSource::EnvYml) && room.is_conda_host_managed() {
+        drop_missing_packages_from_baseline(&mut launched_config);
+    }
 
     if attempt.is_cancelled() {
         debug!("[notebook-sync] Auto-launch cancelled before runtime agent spawn");

@@ -948,13 +948,16 @@ async fn prepare_conda_env_yml_for_launch(
                     .unwrap_or_else(|| p.clone())
             }
         });
-        let existing_prefix = if let Some(ref prefix) = declared_prefix {
-            Some(prefix.clone())
-        } else if let Some(ref name) = env_config.name {
-            crate::project_file::find_named_conda_env(name)
-        } else {
-            None
-        };
+        let env_name = env_config.name.clone().or_else(|| {
+            declared_prefix
+                .is_none()
+                .then(|| crate::project_file::host_managed_env_name(&detected_yml.path))
+        });
+        let existing_prefix = declared_prefix.clone().or_else(|| {
+            env_name
+                .as_deref()
+                .and_then(crate::project_file::find_named_conda_env)
+        });
         let working_directory = detected_yml
             .path
             .parent()
@@ -965,9 +968,19 @@ async fn prepare_conda_env_yml_for_launch(
             .map(|p| crate::project_file::conda_python_path(p))
             .filter(|p| p.exists());
 
+        let handover_payload = |prefix: Option<&Path>| KernelErrorPayload {
+            working_directory: working_directory.clone(),
+            yml_path: yml_path.clone(),
+            env_name: env_name.clone(),
+            prefix: prefix.map(|p| p.to_string_lossy().into_owned()),
+            channels: (!env_config.channels.is_empty()).then(|| env_config.channels.clone()),
+            dependencies: (!payload_deps.is_empty()).then(|| payload_deps.clone()),
+            python: env_config.python.clone(),
+            env_source: Some(env_source.as_str().to_string()),
+        };
+
         let (Some(conda_prefix), Some(python_path)) = (existing_prefix, python_path) else {
-            let env_label = env_config
-                .name
+            let env_label = env_name
                 .as_deref()
                 .or_else(|| {
                     declared_prefix
@@ -981,16 +994,7 @@ async fn prepare_conda_env_yml_for_launch(
                 env_label,
                 detected_yml.path.display()
             );
-            let payload = KernelErrorPayload {
-                working_directory,
-                yml_path,
-                env_name: env_config.name.clone(),
-                prefix: declared_prefix.map(|p| p.to_string_lossy().into_owned()),
-                channels: (!env_config.channels.is_empty()).then(|| env_config.channels.clone()),
-                dependencies: (!payload_deps.is_empty()).then(|| payload_deps.clone()),
-                python: env_config.python.clone(),
-                env_source: Some(env_source.as_str().to_string()),
-            };
+            let payload = handover_payload(declared_prefix.as_deref());
             return Err(fail_environment_launch_with_payload(
                 trigger,
                 room,
@@ -1010,17 +1014,7 @@ async fn prepare_conda_env_yml_for_launch(
                     "Conda env {:?} has Python {} but environment.yml requests python={}.",
                     conda_prefix, installed, requested
                 );
-                let payload = KernelErrorPayload {
-                    working_directory,
-                    yml_path,
-                    env_name: env_config.name.clone(),
-                    prefix: Some(conda_prefix.to_string_lossy().into_owned()),
-                    channels: (!env_config.channels.is_empty())
-                        .then(|| env_config.channels.clone()),
-                    dependencies: (!payload_deps.is_empty()).then(|| payload_deps.clone()),
-                    python: env_config.python.clone(),
-                    env_source: Some(env_source.as_str().to_string()),
-                };
+                let payload = handover_payload(Some(&conda_prefix));
                 return Err(fail_environment_launch_with_payload(
                     trigger,
                     room,
@@ -1042,17 +1036,7 @@ async fn prepare_conda_env_yml_for_launch(
                         "ipykernel is not installed or importable in Conda environment {:?}",
                         conda_prefix
                     );
-                    let payload = KernelErrorPayload {
-                        working_directory,
-                        yml_path,
-                        env_name: env_config.name.clone(),
-                        prefix: Some(conda_prefix.to_string_lossy().into_owned()),
-                        channels: (!env_config.channels.is_empty())
-                            .then(|| env_config.channels.clone()),
-                        dependencies: (!payload_deps.is_empty()).then(|| payload_deps.clone()),
-                        python: env_config.python.clone(),
-                        env_source: Some(env_source.as_str().to_string()),
-                    };
+                    let payload = handover_payload(Some(&conda_prefix));
                     return Err(fail_environment_launch_with_payload(
                         trigger,
                         room,
@@ -1068,17 +1052,7 @@ async fn prepare_conda_env_yml_for_launch(
                         "Failed to probe Python interpreter at {:?}: {}",
                         python_path, message
                     );
-                    let payload = KernelErrorPayload {
-                        working_directory,
-                        yml_path,
-                        env_name: env_config.name.clone(),
-                        prefix: Some(conda_prefix.to_string_lossy().into_owned()),
-                        channels: (!env_config.channels.is_empty())
-                            .then(|| env_config.channels.clone()),
-                        dependencies: (!payload_deps.is_empty()).then(|| payload_deps.clone()),
-                        python: env_config.python.clone(),
-                        env_source: Some(env_source.as_str().to_string()),
-                    };
+                    let payload = handover_payload(Some(&conda_prefix));
                     return Err(fail_environment_launch_with_payload(
                         trigger,
                         room,

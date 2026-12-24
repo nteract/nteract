@@ -398,7 +398,14 @@ fn build_context_with_order(
 
     let kind = translate_kind(&detected.kind);
     let relative_to_notebook = relative_to_notebook(notebook_path, &detected.path);
-    let alternative_files = daemon_project_file::detect_alternative_files(&detected);
+    // Only a Conda-first host overrides the other files' usual precedence, so
+    // only then does the reader need to know which ones were passed over.
+    let alternative_files = match order {
+        daemon_project_file::ProjectFileOrder::CondaFirst => {
+            daemon_project_file::detect_alternative_files(&detected)
+        }
+        daemon_project_file::ProjectFileOrder::Default => Vec::new(),
+    };
 
     let content = match std::fs::read_to_string(&detected.path) {
         Ok(s) => s,
@@ -760,6 +767,27 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use tempfile::TempDir;
+
+    #[test]
+    fn alternative_files_are_reported_only_for_a_conda_first_host() {
+        let temp = TempDir::new().unwrap();
+        std::fs::write(
+            temp.path().join("environment.yml"),
+            "name: demo\ndependencies:\n  - numpy\n",
+        )
+        .unwrap();
+        std::fs::write(temp.path().join("requirements.txt"), "numpy\n").unwrap();
+        let notebook = temp.path().join("demo.ipynb");
+
+        let (context, alternatives) =
+            build_context_with_order(&notebook, daemon_project_file::ProjectFileOrder::Default);
+        assert!(matches!(context, ProjectContext::Detected { .. }));
+        assert!(alternatives.is_empty());
+
+        let (_, alternatives) =
+            build_context_with_order(&notebook, daemon_project_file::ProjectFileOrder::CondaFirst);
+        assert_eq!(alternatives, vec!["requirements.txt".to_string()]);
+    }
 
     #[test]
     fn project_events_ignore_reads_but_keep_writes_and_rescans() {

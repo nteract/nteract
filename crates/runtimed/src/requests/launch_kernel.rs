@@ -22,9 +22,9 @@ use crate::kernel_launch_pipeline::{
 };
 use crate::notebook_sync_server::{
     build_launched_config, captured_env_disk_state, captured_env_for_runtime,
-    captured_env_source_override, check_inline_deps, extract_pixi_toml_deps,
-    promote_inline_deps_to_project, publish_environment_launch_error, reset_starting_state,
-    reset_starting_state_with_outcome, resolve_metadata_snapshot,
+    captured_env_source_override, check_inline_deps, drop_missing_packages_from_baseline,
+    extract_pixi_toml_deps, promote_inline_deps_to_project, publish_environment_launch_error,
+    reset_starting_state, reset_starting_state_with_outcome, resolve_metadata_snapshot,
     send_runtime_agent_request_with_captured_env_repair, CapturedEnvRuntime, KernelLaunchAttempt,
     KernelLaunchCompletion, ManualLaunchAdmission, NotebookRoom, ResetOutcome,
 };
@@ -1401,6 +1401,9 @@ async fn handle_attempt(
         feature_flags,
         captured_env_for_config.as_ref(),
     );
+    if matches!(parsed_resolved, EnvSource::EnvYml) && room.is_conda_host_managed() {
+        drop_missing_packages_from_baseline(&mut launched_config);
+    }
     launched_config.local_environment = local_environment.as_ref().map(|environment| {
         notebook_protocol::protocol::LocalEnvironmentIdentity {
             id: environment.id.clone(),

@@ -13,6 +13,10 @@ export interface CondaEnvironmentSetupRequest {
     reason: CondaEnvironmentSetupReason;
     workingDirectory?: string;
     ymlPath?: string;
+    /**
+     * Name to build the environment under. The daemon looks this name up on the
+     * next launch, so an `environment.yml` without `name:` or `prefix:` needs it.
+     */
     envName?: string;
     prefix?: string;
     channels?: string[];

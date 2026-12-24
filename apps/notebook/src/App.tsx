@@ -1967,7 +1967,6 @@ function AppContent() {
   const handleHostKernelStart = useCallback(() => {
     setDismissedLaunchError(null);
     condaHandoverKeyRef.current = null;
-    setCondaHandoverDeclined(false);
     if (lifecycle.lifecycle !== "Running") {
       return tryStartKernel();
     }

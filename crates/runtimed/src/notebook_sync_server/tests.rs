@@ -8897,6 +8897,90 @@ async fn test_check_and_broadcast_sync_state_no_kernel() {
     assert_eq!(state.env.added, vec!["numpy".to_string()]);
 }
 
+/// A host-managed kernel launches from the prefix as the host left it, so
+/// declared packages the prefix lacks must show up as pending.
+#[tokio::test]
+async fn test_check_and_broadcast_sync_state_host_managed_env_yml_reports_missing() {
+    use notebook_protocol::connection::{
+        EnvironmentHostCondaMode, EnvironmentHostProjectFileOrder,
+    };
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    write_env_yml(tmp.path(), &["conda-forge"], &["pandas", "numpy"]);
+    let prefix = tmp.path().join("prefix");
+    std::fs::create_dir_all(prefix.join("conda-meta")).unwrap();
+    std::fs::write(
+        prefix.join("conda-meta").join("numpy-2.1.0-py312_0.json"),
+        "{}",
+    )
+    .unwrap();
+
+    let registry = Arc::new(crate::host_environment::HostEnvironmentRegistry::new());
+    let lease = registry.register(
+        EnvironmentHostCondaMode::HostManaged,
+        EnvironmentHostProjectFileOrder::CondaFirst,
+    );
+    let room = NotebookRoom::new_fresh_with_host_environment(
+        Uuid::new_v4(),
+        Some(tmp.path().join("notebook.ipynb")),
+        tmp.path(),
+        test_blob_store(&tmp),
+        true,
+        crate::trusted_packages::TrustedPackageStore::open(tmp.path().join("trusted.sqlite"))
+            .unwrap(),
+        Arc::clone(&registry),
+    )
+    .unwrap();
+
+    let snapshot = snapshot_with_conda(vec!["scipy".to_string()]);
+    room.doc
+        .write()
+        .await
+        .set_metadata_snapshot(&snapshot)
+        .unwrap();
+
+    let trusted = crate::project_trust::TrustedProjectManifest::for_test(
+        tmp.path().join("environment.yml"),
+        crate::project_file::ProjectFileKind::EnvironmentYml,
+    );
+    let mut config = build_launched_config(
+        "python",
+        "conda:env_yml",
+        None,
+        Some(&snapshot),
+        Some(prefix.clone()),
+        Some(prefix.join("bin").join("python")),
+        None,
+        Some(&trusted),
+        notebook_protocol::protocol::FeatureFlags::default(),
+        None,
+    );
+    drop_missing_packages_from_baseline(&mut config);
+    *room.runtime_agent_launched_config.write().await = Some(config);
+    room.state
+        .with_doc(|sd| {
+            sd.set_kernel_info("python", "python", "conda:env_yml")?;
+            sd.set_lifecycle(&RuntimeLifecycle::Running(KernelActivity::Idle))
+        })
+        .unwrap();
+
+    check_and_broadcast_sync_state(&room).await;
+    let env = room.state.read(|sd| sd.read_state()).unwrap().env;
+    assert!(!env.in_sync);
+    let mut added = env.added;
+    added.sort();
+    assert_eq!(added, vec!["pandas".to_string(), "scipy".to_string()]);
+    assert!(env.removed.is_empty());
+    assert!(!env.channels_changed);
+
+    // The published mode follows the registry, whoever calls last.
+    let host_managed = || room.state.read(|sd| sd.read_state()).unwrap().host_managed;
+    assert!(host_managed());
+    drop(lease);
+    room.publish_host_managed();
+    assert!(!host_managed());
+}
+
 /// P3 regression: a captured-prewarmed launch must report `in_sync = true`
 /// when metadata matches the captured baseline. Before the fix,
 /// `LaunchedEnvConfig.uv_deps` was left `None` for the prewarmed path, so

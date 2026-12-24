@@ -169,6 +169,9 @@ pub async fn get_or_create_room_result(
     // Side-effects only happen when we actually inserted a fresh room.
     // If we lost the race, the racing caller already ran them.
     if inserted_new {
+        // A lease change between construction and insertion missed this room,
+        // because the daemon only updates rooms in the registry.
+        room.publish_host_managed();
         // Transfer the pre-publication ownership claim into the source task
         // synchronously, before the first post-publication await below. If
         // room creation were cancelled before this transfer, dropping the

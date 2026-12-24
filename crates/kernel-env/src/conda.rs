@@ -1368,6 +1368,60 @@ pub fn detect_installed_python_version(env_path: &std::path::Path) -> Option<Str
     None
 }
 
+/// The specs in `requested` that `prefix` does not satisfy, in request order.
+///
+/// Reads `conda-meta/` file names for installed names and versions, and
+/// `*.dist-info` directories for packages Conda has no record of. A pip
+/// install satisfies a spec by name, whatever its version, matching how
+/// [`EnvOwnership::User`] syncs leave those packages to pip.
+///
+/// Build strings and channels are not compared. Specs that can't be parsed or
+/// name no exact package, and prefixes without `conda-meta/`, count as
+/// satisfied: this reports what is known to be missing.
+pub fn unsatisfied_specs(prefix: &Path, requested: &[String]) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(prefix.join("conda-meta")) else {
+        return Vec::new();
+    };
+    let installed: std::collections::HashMap<String, String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            // `{name}-{version}-{build}.json`. Only the name can contain `-`.
+            let file_name = entry.file_name();
+            let stem = file_name.to_str()?.strip_suffix(".json")?;
+            let mut parts = stem.rsplitn(3, '-');
+            let (_build, version, name) = (parts.next()?, parts.next()?, parts.next()?);
+            Some((normalize_dist_name(name), version.to_string()))
+        })
+        .collect();
+    let dist_info = pip_owned_dist_names(prefix, &std::collections::HashSet::new());
+
+    requested
+        .iter()
+        .filter(|requested| {
+            let Ok(spec) = crate::channels::parse_match_spec(requested) else {
+                return false;
+            };
+            let Some(name) = spec.name.as_exact() else {
+                return false;
+            };
+            let name = name.as_normalized();
+            // Virtual packages (`__glibc`) describe the machine, not the prefix.
+            if name.starts_with("__") {
+                return false;
+            }
+            let name = normalize_dist_name(name);
+            match installed.get(&name) {
+                Some(version) => match (&spec.version, Version::from_str(version)) {
+                    (Some(wanted), Ok(version)) => !wanted.matches(&version),
+                    _ => false,
+                },
+                None => !dist_info.contains(&name),
+            }
+        })
+        .cloned()
+        .collect()
+}
+
 /// Check whether the installed Python version in a conda env matches the
 /// requested constraint from environment.yaml (e.g. `"3.12.*"`, `">=3.9,<4"`).
 ///
@@ -2052,6 +2106,50 @@ mod tests {
             compute_env_hash(&gil_deps),
             compute_env_hash(&free_threaded_deps)
         );
+    }
+
+    #[test]
+    fn unsatisfied_specs_reports_absent_packages_and_violated_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = dir.path().join("conda-meta");
+        std::fs::create_dir_all(&meta).unwrap();
+        for record in [
+            "numpy-1.26.4-py312_0.json",
+            "scikit-learn-1.5.0-py312h1_1.json",
+            "ca-certificates-2026.1.4-hbd8a1cb_0.json",
+        ] {
+            std::fs::write(meta.join(record), "{}").unwrap();
+        }
+        // pip installs satisfy a spec by name.
+        let site = dir.path().join("lib/python3.12/site-packages");
+        std::fs::create_dir_all(site.join("tml_renderers-0.4.0.dist-info")).unwrap();
+
+        let specs = |specs: &[&str]| specs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            unsatisfied_specs(
+                dir.path(),
+                &specs(&[
+                    "numpy",
+                    "numpy=1.26",
+                    "numpy >=1.20,<2",
+                    "conda-forge::scikit-learn",
+                    "ca-certificates",
+                    "tml-renderers >=9",
+                    "__glibc >=2.17",
+                ]),
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            unsatisfied_specs(dir.path(), &specs(&["pandas", "numpy >=2", "scikit"])),
+            specs(&["pandas", "numpy >=2", "scikit"])
+        );
+    }
+
+    #[test]
+    fn unsatisfied_specs_reports_nothing_without_conda_records() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(unsatisfied_specs(dir.path(), &["pandas".to_string()]).is_empty());
     }
 
     #[test]
