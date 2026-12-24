@@ -177,8 +177,8 @@ Execution requests name a synced `cell_id`; the daemon reads the cell source fro
 
 Pages stores native rich text in its own Automerge document, with a separate
 comments document. Its host owns authorization and durable receipts. It has its
-own sync and persistence stack. Where the product is going is in
-[Pages direction](apps/pages/DIRECTION.md).
+own sync and persistence stack. Start with the
+[Pages guide](apps/pages/README.md).
 
 ## MCP Server
 

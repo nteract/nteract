@@ -13,11 +13,7 @@ import { nativeRead, readChildren, readKind } from "../model/native-read.ts";
 import * as A from "@automerge/automerge/slim";
 import { orderedBlockIds } from "../model/order.ts";
 import { readSource } from "../model/sources-doc.ts";
-import {
-  isExecutableView,
-  ANYWIDGET_MEDIA_TYPE,
-  MODULE_MEDIA_TYPE,
-} from "../shared/anywidget-view.ts";
+import { isExecutableView, MODULE_MEDIA_TYPE } from "../shared/output-view.ts";
 import { parseAssetPath } from "../shared/dataset-assets.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import { sourcesAnswer } from "./page-source-store.ts";
@@ -121,8 +117,7 @@ const SOURCE_MEDIA_LABELS: Record<string, string> = {
   "text/csv": "CSV",
   "application/octet-stream": "Binary",
   "application/vnd.vegalite.v6+json": "Vega-Lite chart",
-  [ANYWIDGET_MEDIA_TYPE]: "Anywidget",
-  [MODULE_MEDIA_TYPE]: "Module view",
+  [MODULE_MEDIA_TYPE]: "Interactive view",
 };
 
 export function sourceMediaLabel(type: string | undefined): string {

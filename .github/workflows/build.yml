@@ -439,7 +439,7 @@ jobs:
           dest: ${{ runner.temp }}/setup-pnpm
 
       # Node 24 is what authenticated-automerge-spike.yml validates Pages
-      # against; `setup` patches the pinned wordgard build.
+      # against.
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
@@ -447,9 +447,6 @@ jobs:
 
       - name: Install workspace dependencies for Pages
         run: pnpm install --frozen-lockfile --filter @nteract/pages...
-
-      - name: Prepare pinned upstream packages
-        run: pnpm --dir apps/pages run setup
 
       - name: Typecheck Pages
         run: pnpm --dir apps/pages run typecheck

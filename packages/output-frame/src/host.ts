@@ -13,9 +13,10 @@ import {
   startupFailure,
   type OutputEvent,
 } from "./lifecycle.ts";
-import { DATA_NAME, MAX_DATA_NAMES, bufferNames } from "./data.ts";
+import { MAX_DATA_NAMES, dataTarget } from "./data.ts";
+import { ROOT_MODEL_ID } from "./schema.ts";
 import { createWholeFiles } from "./whole-file-total.ts";
-import { preparePayload, type WidgetPayload } from "./payload.ts";
+import { preparePayload } from "./payload.ts";
 import { normalizeHostContext } from "./context.ts";
 import { validTooltip } from "./tooltip.ts";
 import type {
@@ -25,6 +26,7 @@ import type {
   OutputOptions,
   OutputSnapshot,
   OutputState,
+  ValueInput,
 } from "./types.ts";
 
 export { readHostContext, OUTPUT_STYLE_VARIABLES } from "./context.ts";
@@ -88,38 +90,41 @@ function validSnapshot(value: unknown): OutputSnapshot | null {
 // is delivered whole at most once (whole-file-total.ts).
 export const MAX_WHOLE_FILE_TOTAL = 32 * 1024 * 1024;
 
-// A module view's data input is a file the embedder serves on request:
-// {mimeType, byteLength, read(offset, length, signal), bytes(signal),
-// columns?(format, signal)}. `columns` reads the file as a ColumnSet in a
-// table format (byte-source.ts TABLE_FORMATS) and rejects for a format the
-// file is not in; it is absent when the embedder can decode the file in no
-// format. An anywidget buffer is a whole file (Uint8Array).
-function checkDataInput(value: unknown, module: boolean): void {
-  if (module) {
-    if (
-      record(value) &&
-      typeof value.mimeType === "string" &&
-      value.mimeType.length <= 255 &&
-      typeof value.byteLength === "number" &&
-      Number.isSafeInteger(value.byteLength) &&
-      value.byteLength >= 0 &&
-      typeof value.read === "function" &&
-      typeof value.bytes === "function" &&
-      (value.columns === undefined || typeof value.columns === "function")
-    )
-      return;
-    throw Error(
-      "A data input is {mimeType, byteLength, read(offset, length, signal), bytes(signal), columns?(format, signal)}.",
-    );
+const isValueInput = (input: DataInput): input is ValueInput =>
+  record(input) && Object.hasOwn(input, "value");
+
+// A data input is a value the embedder already read, {value}, or a file it
+// serves on request: {mimeType, byteLength, read(offset, length, signal),
+// bytes(signal), columns?(format, signal)}. `columns` reads the file as a
+// ColumnSet in a table format (byte-source.ts TABLE_FORMATS) and rejects for a
+// format the file is not in; it is absent when the embedder can decode the
+// file in no format.
+function checkDataInput(input: unknown): void {
+  if (record(input) && Object.hasOwn(input, "value")) {
+    if (input.value instanceof Uint8Array && input.value.byteLength > MAX_DATA_BYTES)
+      throw Error("A data input is at most 5 MiB.");
+    return;
   }
-  if (!(value instanceof Uint8Array)) throw Error("A buffer is a Uint8Array.");
-  if (value.byteLength > MAX_DATA_BYTES) throw Error("A data input is at most 5 MiB.");
+  if (
+    record(input) &&
+    typeof input.mimeType === "string" &&
+    input.mimeType.length <= 255 &&
+    typeof input.byteLength === "number" &&
+    Number.isSafeInteger(input.byteLength) &&
+    input.byteLength >= 0 &&
+    typeof input.read === "function" &&
+    typeof input.bytes === "function" &&
+    (input.columns === undefined || typeof input.columns === "function")
+  )
+    return;
+  throw Error(
+    "A data input is {value} or {mimeType, byteLength, read(offset, length, signal), bytes(signal), columns?(format, signal)}.",
+  );
 }
 
 // One mount of one set of code, one port. No inbound request can address a
-// URL. Each file port serves one data input. Data inputs, the module view's
-// data/ files or the anywidget buffers, can change within the mount through
-// setData.
+// URL. Each file port serves one data input. Data inputs can change within the
+// mount through setData.
 //
 // `frameUrl` serves the bootstrap document (bootstrap.ts). `runtime` is the
 // frame runtime's text from the embedder's own build, or a function that
@@ -132,11 +137,9 @@ function checkDataInput(value: unknown, module: boolean): void {
 // names none. An embedder on a private address names a public library origin:
 // Chrome refuses a public frame's requests to private addresses (Local Network
 // Access).
-export { mountModuleOutput as mountAnywidgetOutput };
-
 export function mountModuleOutput(
   container: HTMLElement,
-  output: WidgetPayload | ModuleOutput,
+  output: ModuleOutput,
   options: OutputOptions,
 ): OutputHandle {
   const {
@@ -150,6 +153,8 @@ export function mountModuleOutput(
     onState = () => {},
     onUnhandledData = () => {},
     onTooltip,
+    onStateSave,
+    persistedKeys,
     libraryOrigin,
   } = options ?? ({} as Partial<OutputOptions>);
   if (!frameUrl) throw Error("An output frame URL is required.");
@@ -165,17 +170,21 @@ export function mountModuleOutput(
         ? doc.defaultView.origin
         : doc.location.origin;
   const payload = preparePayload(output, { origin: libraryOrigin ?? pageOrigin });
-  const module = "kind" in payload;
   const names = Object.keys(files);
   if (
     names.length > MAX_DATA_NAMES ||
-    names.some((name) => !DATA_NAME.test(name)) ||
-    (names.length && !module)
+    names.some((name) => {
+      const target = dataTarget(name);
+      return (
+        !target ||
+        (target.model !== ROOT_MODEL_ID && !Object.hasOwn(payload.models ?? {}, target.model))
+      );
+    })
   )
-    throw Error(`A module view may bind up to ${MAX_DATA_NAMES} data/ file imports.`);
-  for (const value of Object.values(files)) checkDataInput(value, true);
+    throw Error(`A view may bind up to ${MAX_DATA_NAMES} data names, each on one of its models.`);
+  for (const value of Object.values(files)) checkDataInput(value);
   // The names setData accepts: what the frame can also check from its mount.
-  const dataNames = new Set(module ? names : bufferNames(payload.spec));
+  const dataNames = new Set(names);
   let context = normalizeHostContext(hostContext);
   const url = new URL(frameUrl, doc.location.href);
   if (
@@ -195,6 +204,7 @@ export function mountModuleOutput(
   const subscriptions = new Subscription();
   const lifetime = new AbortController();
   let state: OutputState = "connecting";
+  let queuedStatePatch: Record<string, unknown> | null = null;
   // One read budget for the view, shared by all of its files, including
   // those a data change exposes. Created at mount.
   let budget: ReadBudget;
@@ -231,14 +241,15 @@ export function mountModuleOutput(
   const describe = (
     name: string,
     value: DataInput,
-  ): [{ bytes: Uint8Array } | FileDescriptor, Transferable[]] => {
+  ): [ValueInput | FileDescriptor, Transferable[]] => {
     const previous = exposed.get(name);
     exposed.delete(name);
     previous?.lifetime.abort();
     if (previous) wholeFiles.replaced(previous.id);
-    if (value instanceof Uint8Array) {
-      const bytes = new Uint8Array(value);
-      return [{ bytes }, [bytes.buffer]];
+    if (isValueInput(value)) {
+      if (!(value.value instanceof Uint8Array)) return [{ value: value.value }, []];
+      const bytes = new Uint8Array(value.value);
+      return [{ value: bytes }, [bytes.buffer]];
     }
     const own = new AbortController();
     const id = String(++fileIds);
@@ -358,7 +369,7 @@ export function mountModuleOutput(
         try {
           step("mount");
           budget = createReadBudget({ lifetime: lifetime.signal, scheduler });
-          const described: Record<string, { bytes: Uint8Array } | FileDescriptor> = {};
+          const described: Record<string, ValueInput | FileDescriptor> = {};
           for (const [name, value] of Object.entries(files)) {
             const [input, transfer] = describe(name, value);
             described[name] = input;
@@ -371,6 +382,7 @@ export function mountModuleOutput(
               context,
               files: described,
               ...(onTooltip && { hostTooltips: true }),
+              ...(persistedKeys?.length && { persistedKeys: [...persistedKeys] }),
             },
             [...new Set(transfers)],
           );
@@ -382,11 +394,19 @@ export function mountModuleOutput(
         (data.event === "loaded" || data.event === "initialized" || data.event === "rendered")
       ) {
         step(data.event);
+        if (state === "ready" && queuedStatePatch) {
+          const patch = queuedStatePatch;
+          queuedStatePatch = null;
+          channel.port1.postMessage({ type: "state", patch });
+        }
       } else if (data.type === "error") {
         step(
           "fail",
           typeof data.message === "string" ? data.message.slice(0, 500) : "Output failed.",
         );
+      } else if (data.type === "save-state") {
+        if (state !== "ready" || !onStateSave || !record(data.patch)) return;
+        onStateSave(data.patch);
       } else if (data.type === "unhandled-data") {
         // No listener in the view would show this change. Only an answer to
         // a data message the host sent counts, once per message, so view
@@ -443,16 +463,22 @@ export function mountModuleOutput(
       if (!["connecting", "booting"].includes(state))
         channel.port1.postMessage({ type: "context", context });
     },
-    // A new value for a data name the mount declared: a data/ name of a
-    // module view (a file input; see checkDataInput) or a buffer of an anywidget view
-    // (Uint8Array). It reaches the frame once the view has rendered; until
-    // then the latest value per name waits. A failed or disposed mount drops
-    // it.
+    // A new value for a data name the mount declared (checkDataInput). It
+    // reaches the frame once the view has rendered; until then the latest
+    // value per name waits. A failed or disposed mount drops it.
     setData(name, value) {
       if (typeof name !== "string" || !dataNames.has(name))
         throw Error(`Unknown data name: ${String(name).slice(0, 80)}`);
-      checkDataInput(value, module);
+      checkDataInput(value);
       deliver([name, value]);
+    },
+    setState(patch) {
+      if (lifetime.signal.aborted || !record(patch)) return;
+      if (state !== "ready") {
+        queuedStatePatch = { ...queuedStatePatch, ...patch };
+        return;
+      }
+      channel.port1.postMessage({ type: "state", patch });
     },
     // `rasterizer` is the source text of an ES module the frame imports to
     // draw a view that registered no snapshot handler (snapshot.ts). Text

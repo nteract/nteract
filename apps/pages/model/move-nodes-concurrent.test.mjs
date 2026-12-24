@@ -1,4 +1,4 @@
-// Concurrent-writer evaluation for move_nodes (DIRECTION.md #4): exercises
+// Concurrent-writer evaluation for move_nodes: exercises
 // move_nodes + comment re-anchoring against concurrent browser typing, mark
 // toggles, comment replies/adds, and agent passage edits across single-block
 // and multi-block Pages, checking convergence across every reader.

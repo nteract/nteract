@@ -7,7 +7,7 @@ export type ListPagesResult = {
 };
 export type ListPagesCall = (
   toolName: "list_pages",
-  args: { limit: number; cursor?: string },
+  args: { limit: number; cursor?: string; project_id?: string },
   options: { signal?: AbortSignal },
 ) => Promise<ListPagesResult>;
 
@@ -33,6 +33,10 @@ export const ACCOUNT_CHANGED = "ACCOUNT_CHANGED";
  * in flight; no further page is asked for and the walk rejects with its
  * reason. Every page must name the same `principal` as the first; a walk that
  * changes account partway rejects with an ACCOUNT_CHANGED error.
+ *
+ * `projectId` lists one Project's Pages. `progress` hears the Pages listed so
+ * far, with the first response's fields, after each response that another
+ * request follows; the last one is the walk's own answer.
  */
 export async function listAllPages(
   call: ListPagesCall,
@@ -40,7 +44,15 @@ export async function listAllPages(
     limit = 100,
     maxRequests = 10,
     signal,
-  }: { limit?: number; maxRequests?: number; signal?: AbortSignal } = {},
+    projectId,
+    progress,
+  }: {
+    limit?: number;
+    maxRequests?: number;
+    signal?: AbortSignal;
+    projectId?: string | null;
+    progress?: (sofar: ListPagesResult & { pages: ListedPage[] }) => void;
+  } = {},
 ): Promise<ListPagesResult & { pages: ListedPage[] }> {
   const seen: Set<string> = new Set();
 
@@ -51,7 +63,11 @@ export async function listAllPages(
   let cursor: string | null | undefined;
   for (let request = 0; request < maxRequests; request++) {
     signal?.throwIfAborted();
-    const result = await call("list_pages", { limit, ...(cursor ? { cursor } : {}) }, { signal });
+    const result = await call(
+      "list_pages",
+      { limit, ...(projectId ? { project_id: projectId } : {}), ...(cursor ? { cursor } : {}) },
+      { signal },
+    );
     signal?.throwIfAborted();
     if (first && result.principal !== first.principal)
       throw Object.assign(Error("The account changed while Pages were listed. Try again."), {
@@ -65,6 +81,7 @@ export async function listAllPages(
     }
     cursor = result.next_cursor;
     if (typeof cursor !== "string") break;
+    if (request + 1 < maxRequests) progress?.({ ...first, pages: [...pages] });
   }
   return { ...first, pages };
 }

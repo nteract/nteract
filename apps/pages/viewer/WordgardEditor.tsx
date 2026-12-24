@@ -13,15 +13,7 @@ import {
   wordgardMathEditing,
   type ActiveMathEditorState,
 } from "./wordgard-math.ts";
-import {
-  Fragment,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as A from "@automerge/automerge/slim";
 import { Wordgard, Decoration, KeyBinding } from "wordgard/editor";
@@ -43,9 +35,9 @@ import {
   tableKeys,
   selectedTable,
 } from "./wordgard-tables.ts";
-import { TableMenu } from "./TableMenu.tsx";
+import { closeExpandedTable, expandedTable, tableMaximization } from "./wordgard-table-maximize.ts";
 
-// The phone bar's table actions, by MobileBar TABLE_ACTIONS name.
+// The table actions, by their TABLE_ACTIONS name (format-commands.ts).
 
 const TABLE_COMMANDS: Record<
   string,
@@ -63,8 +55,9 @@ import { CODE_LANGUAGES, codeHighlighting } from "./code-highlight.ts";
 import { validAlignment, ALIGNMENTS } from "../model/node-registry.ts";
 import { MobileBar } from "./MobileBar.tsx";
 import { paragraphTargets, registerMobilePassages } from "./mobile-passage.ts";
-import { mobileCommentScope } from "./mobile-comment.ts";
-import { MOBILE_EDITOR_QUERY } from "./visual-viewport.ts";
+import { MOBILE_COMMENT_LABELS, mobileCommentScope } from "./mobile-comment.ts";
+import { pageScroller, scrollPageBy } from "./page-scroller.ts";
+import { caretCovered, MOBILE_EDITOR_QUERY } from "./visual-viewport.ts";
 import {
   resolveUploadPreview,
   setUploadPreview,
@@ -72,8 +65,30 @@ import {
   uploadPreviews,
 } from "./upload-preview.ts";
 import { HighlightMenu } from "./HighlightMenu.tsx";
+import { ToolbarMenu } from "./ToolbarMenu.tsx";
+import { FormatGrid } from "./FormatGrid.tsx";
+import {
+  HISTORY_COMMANDS,
+  LIST_COMMANDS,
+  MARK_COMMANDS,
+  SELECTION_COMMANDS,
+  STYLE_LABELS,
+  TEXT_STYLES,
+  commandEnabled,
+  insertCommands,
+  type FormatCommand,
+} from "./format-commands.ts";
 import { monotonicNow } from "./monotonic.ts";
-import { selectionHighlight, toggleHighlight } from "./highlight.ts";
+import type { ColorState, PickColor } from "./ColorPalette.tsx";
+import {
+  selectionHighlight,
+  toggleHighlight,
+  selectionTextColor,
+  setHighlight,
+  clearHighlight,
+  setTextColor,
+  clearTextColor,
+} from "./highlight.ts";
 import { PROSE_ENTRY_ATTRIBUTES } from "./prose-entry.ts";
 import { codeBlockLanguage } from "wordgard/schema";
 import {
@@ -87,27 +102,13 @@ import {
   BulletList,
   OrderedList,
 } from "wordgard/types";
-import {
-  Bold,
-  Italic,
-  Strikethrough as StrikethroughIcon,
-  Code as CodeIcon,
-  List,
-  ListOrdered,
-  ListTodo,
-  Undo2,
-  Redo2,
-  MessageSquarePlus,
-  Link as LinkIcon,
-  ImagePlus,
-} from "lucide-react";
+import { ALargeSmall, ChevronDown, MessageSquarePlus, Plus } from "lucide-react";
 import {
   commitEditorTransactions,
   createWordgardBinding,
   wordgardCodeNewlines,
   wordgardForeignMarks,
   insertPlainLineBreak,
-  remoteEditorPosition,
   wordgardHistory,
   wordgardListJoins,
   wordgardListStarts,
@@ -135,10 +136,11 @@ import {
   stepAcrossBlock,
 } from "./wordgard-leave-block.ts";
 import { codeIndentation, selectedCodeBlock } from "./wordgard-code-indent.ts";
+import { keySelection } from "./wordgard-key-selection.ts";
 import { codeBrackets } from "./wordgard-code-brackets.ts";
 import { codeComments } from "./wordgard-code-comments.ts";
 import { codeWords } from "./wordgard-code-words.ts";
-import { projectChanges } from "./wordgard-projection.ts";
+import { dispatchPeerChange } from "./wordgard-peer-change.ts";
 import {
   createWordgardCollaboration,
   publishWordgardSelection,
@@ -150,7 +152,11 @@ import { storedBinding } from "./dataframe-binding.ts";
 import { COMMENT_ACCESS_EVENT } from "./embed-discussion.ts";
 import { wordgardImages } from "./wordgard-images.ts";
 import { pageNodes } from "./wordgard-page-config.ts";
-import { selectionToolbarPosition, visibleViewport } from "./selection-toolbar.ts";
+import {
+  sameToolbarPlacement,
+  selectionToolbarPlacement,
+  visibleViewport,
+} from "./selection-toolbar.ts";
 import { linkDestination, openInNewTab, wantsNewTab } from "./link-destination.ts";
 import { pagesLinkShape } from "./page-link-shape.ts";
 import { linkAnchorRect, pageChits } from "./page-chits.ts";
@@ -179,7 +185,6 @@ import { caretGlideFor, createGlideRunner, mediaMatches$ } from "./caret-glide.t
 import { glideSettings } from "./feature-flags.ts";
 import { passageReveal } from "./comment-reveal.ts";
 
-export type ToolbarControl = [string, string, import("lucide-react").LucideIcon];
 export type CustomStyle = import("react").CSSProperties &
   Record<string, string | number | undefined>;
 export type LinkAttrs = { href: string; title?: string | null };
@@ -203,11 +208,12 @@ export type ImageUploadStatus = {
 export type CopyStatusState =
   | { confirming: true; token: number; pending: true; message: string | null }
   | { confirming?: false; pending: boolean; message: string };
-export type EditorFormatSnapshot = {
+export type EditorFormatSnapshot = ColorState & {
   image: boolean;
   imageAlign: string;
   atom: "dataframe" | "chart" | "image" | null;
   table: boolean;
+  expandedTable: boolean;
   codeBlock: boolean;
   nodeSelected: boolean;
   style: string;
@@ -219,8 +225,6 @@ export type EditorFormatSnapshot = {
   bullet: boolean;
   ordered: boolean;
   task: boolean;
-  highlight?: string | null;
-  highlightPresent?: boolean;
   uploadPreview?: boolean;
   focused?: boolean;
   bold?: boolean;
@@ -256,11 +260,22 @@ export type WordgardReplica = {
   connection?: { view_snapshots?: import("../shared/view-snapshot.ts").ViewSnapshots };
   doc: import("../types/pages.d.ts").PageDoc;
   canWrite?: boolean;
+  canEdit?: boolean;
   sources?: {
     state$?: {
       state$: import("rxjs").Observable<import("./page-source-store.ts").SourcesDocLookupState>;
     };
   } | null;
+  viewState?: {
+    doc$: import("rxjs").Observable<
+      import("../shared/view-state.ts").ViewStateDocShape | undefined
+    >;
+    demand: () => () => void;
+  } | null;
+  saveViewState?: (
+    request: import("../shared/view-state.ts").StatePatchRequest,
+    options?: { keepalive?: boolean },
+  ) => Promise<import("./view-state-bridge.ts").SavePatchOutcome>;
   sync$?: {
     state$: import("rxjs").Observable<{ link?: string } | null | undefined>;
   } | null;
@@ -293,45 +308,23 @@ export type WordgardEditorProps = {
     fromPicker?: boolean,
   ) => void;
   onRevealComment?: (thread: string, source: string) => void;
+  onGoTo?: () => void;
   onActivate?: () => void;
   onSelection?: (selected: unknown) => void;
 };
 export type EmbedComments = import("./embed-discussion.ts").EmbedComments;
 export type WordgardBindingEvent = import("./wordgard-binding.ts").BindingChangeEvent;
 
-const styles: readonly [string, string][] = [
-  ["p", "Paragraph"],
-  ["h1", "Heading 1"],
-  ["h2", "Heading 2"],
-  ["h3", "Heading 3"],
-  ["code", "Code block"],
-];
-// Toolbar order, by how often each is reached for: history, the text style,
-// marks (the highlight menu follows inline code), lists, then the insert
-// actions (table, image) at the far end. Comment always ends the bar.
-
-const historyControls: readonly ToolbarControl[] = [
-  ["undo", "Undo", Undo2],
-  ["redo", "Redo", Redo2],
-];
-
-const markControls: readonly ToolbarControl[] = [
-  ["bold", "Bold", Bold],
-  ["italic", "Italic", Italic],
-  ["strike", "Strikethrough", StrikethroughIcon],
-  ["link", "Link", LinkIcon],
-  ["code", "Inline code", CodeIcon],
-];
-
-const listControls: readonly ToolbarControl[] = [
-  ["bullet", "Bulleted list", List],
-  ["ordered", "Numbered list", ListOrdered],
-  ["task", "Task list", ListTodo],
+// The desktop Format menu's rows under the text styles (FormatGrid.tsx).
+// Bold, Italic, Link and the colors stay on the bar beside it.
+const FORMAT_ROWS = [
+  { label: "Format", commands: MARK_COMMANDS },
+  { label: "Lists", commands: LIST_COMMANDS },
 ];
 // The plus marks an action that adds a comment. The header's Comments button,
 // which shows the comments, keeps the plain bubble.
 
-const commentControl: ToolbarControl = ["comment", "Comment on selection", MessageSquarePlus];
+const commentControl: FormatCommand = ["comment", "Comment on selection", MessageSquarePlus];
 // Link and Comment act on a selection; they aren't toggles.
 const actions = new Set(["link", "comment"]);
 
@@ -369,6 +362,10 @@ const NODE_TEXT_KEYS = [
   ...Array.from({ length: 7 }, (_, level) => `Ctrl-Shift-${level}`),
 ];
 
+/** How long after a press on the phone bar its click still counts as the
+ * editor's. A tap is over well inside this. */
+const BAR_PRESS_MS = 1000;
+
 export function WordgardEditor(props: WordgardEditorProps) {
   const {
     replica,
@@ -378,7 +375,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
     commentable = editable,
     pickingParagraph = false,
     toolbarHost,
-    toolbarOpen = false,
+    toolbarOpen: pinned = false,
     threads,
     commentTarget,
     commentDraft,
@@ -422,10 +419,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
     useRef(null);
   const permissions = useRef(GardState.Compartment.define());
   const [format, setFormat] = useState(null as EditorFormatSnapshot | null);
-  const [floating, setFloating] = useState(
-    null as import("./selection-toolbar.ts").ToolbarPosition | null,
-  );
-  const [contextualToolbar, setContextualToolbar] = useState(false);
+  const [placement, setPlacement] = useState<import("./selection-toolbar.ts").ToolbarPlacement>({
+    state: "idle",
+  });
   const [remoteCarets, setRemoteCarets] = useState([] as RemoteCaretDisplay[]);
   const [link, setLink] = useState(null as ActiveLinkState | null);
   const [editingLink, setEditingLink] = useState(false);
@@ -433,9 +429,14 @@ export function WordgardEditor(props: WordgardEditorProps) {
   const [imageStatus, setImageStatus] = useState(null as ImageUploadStatus | null);
   const [copyStatus, setCopyStatus] = useState(null as CopyStatusState | null);
   const [mobile, setMobile] = useState(() => matchMedia(MOBILE_EDITOR_QUERY).matches);
+  // While the table fills the window, keep cell actions in its header.
+  // Phones already have the bottom bar. Leave the Page pin setting alone.
+  const toolbarOpen = format?.expandedTable ? editable && !mobile : pinned;
   const [barFocus, setBarFocus] = useState(false);
 
   const mobileBar: import("react").RefObject<HTMLDivElement | null> = useRef(null);
+  // When a press on the bar last began with this editor focused.
+  const barPressed = useRef(-Infinity);
   // Agent caret glide is an experiment; with it off the caret layer is unchanged.
   const glide = glideSettings();
   const flushGlide = useRef(() => {});
@@ -468,6 +469,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
     if (!editor || !(canEdit || canComment) || !binding.current) return false;
     const selected = wordgardCommentSelection(replica, id, editor, binding.current.current.map);
     if (!selected) return false;
+    closeExpandedTable(editor);
     latest.current.onComment?.(selected);
     return true;
   }
@@ -504,8 +506,8 @@ export function WordgardEditor(props: WordgardEditorProps) {
       },
     };
   }
-  // The phone bar's Comment: the selection, or else the caret's whole
-  // paragraph. The desktop toolbar's Comment needs a selection.
+  // The phone bar's Comment and the desktop pinned bar's: the selection, or
+  // else the caret's whole paragraph.
   function commentHere() {
     const editor = view.current;
     if (!editor) return false;
@@ -535,7 +537,10 @@ export function WordgardEditor(props: WordgardEditorProps) {
       anchor: hit.pos + 1,
       head: hit.pos + hit.node.length - 1,
     });
-    if (selected) latest.current.onComment?.(selected, true);
+    if (selected) {
+      closeExpandedTable(editor);
+      latest.current.onComment?.(selected, true);
+    }
   }
 
   function openLink(position?: number) {
@@ -702,6 +707,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
         ...wordgardMathEditing(),
         markdownShortcuts(),
         tables({ cellContent: "inline", cellSpanning: false }),
+        tableMaximization,
         tablePresentation,
         // Before the table keys: in a code block Tab indents.
         codeIndentation,
@@ -779,8 +785,8 @@ export function WordgardEditor(props: WordgardEditorProps) {
           (event) =>
             acceptImages(uploadFiles(event.clipboardData)) ||
             acceptDataframes(event.clipboardData, {
-              from: editor.state.selection.replacementRange.from,
-              to: editor.state.selection.replacementRange.to,
+              from: editor.state.selection.from,
+              to: editor.state.selection.to,
               plain:
                 (editor as typeof editor & { inputState?: { shiftKey?: boolean } }).inputState
                   ?.shiftKey === true,
@@ -801,6 +807,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
             });
           return acceptImages(files, position());
         }),
+        keySelection,
         KeyBinding.of({
           key: "Mod-k",
           run: () => {
@@ -871,6 +878,14 @@ export function WordgardEditor(props: WordgardEditorProps) {
           const header = document.querySelector(".app-header")?.getBoundingClientRect();
           const stack = document.querySelector(".status-stack")?.getBoundingClientRect();
           const covered = Math.max(header?.bottom ?? 0, stack?.bottom ?? 0);
+          // The phone's scroll box starts under the header and ends at the
+          // keyboard, so only what overlaps the box covers it.
+          const box = pageScroller()?.getBoundingClientRect();
+          if (box)
+            return {
+              top: Math.max(0, covered - box.top),
+              bottom: bar ? Math.max(0, box.bottom - bar.top) : 0,
+            };
           const viewport = window.visualViewport;
           const bottomEdge = viewport ? viewport.offsetTop + viewport.height : innerHeight;
           return {
@@ -878,14 +893,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
             bottom: bar ? Math.max(0, bottomEdge - bar.top) : 0,
           };
         }),
-        // Wordgard 0.7.0's scrollTo shrinks the caret's rect by the covered
-        // margins where it should grow it, so with any covered margin the
-        // caret can stop under the header or the bar; margins taller than a
-        // line flip the rect and skip the scroll entirely. Desktop's header
-        // has the same bug. On phones, scroll the caret between the header
-        // and the bar here first; Wordgard's own pass then finds it in view
-        // and only handles horizontal scrolling. This handler can go once
-        // Wordgard grows the rect by the margins.
+        // On phones, scroll the caret between the header and the bar here
+        // first, against the visual viewport; Wordgard's own pass then finds
+        // it in view and only handles horizontal scrolling.
         Wordgard.scrollHandler.of((wg, target) => {
           const scrollTarget = target as typeof target & {
             assoc: 1 | -1 | undefined;
@@ -907,14 +917,16 @@ export function WordgardEditor(props: WordgardEditorProps) {
           if (!start || !end) return false;
           const margins = scrollView.getScrollMargins();
           const viewport = window.visualViewport;
-          const visibleTop = (viewport?.offsetTop ?? 0) + margins.top;
+          const box = pageScroller()?.getBoundingClientRect();
+          const visibleTop = (box ? box.top : (viewport?.offsetTop ?? 0)) + margins.top;
           const visibleBottom =
-            (viewport ? viewport.offsetTop + viewport.height : innerHeight) - margins.bottom;
+            (box ? box.bottom : viewport ? viewport.offsetTop + viewport.height : innerHeight) -
+            margins.bottom;
           const top = Math.min(start.top, end.top),
             bottom = Math.max(start.bottom, end.bottom),
             margin = scrollTarget.spec.yMargin ?? 5;
-          if (top < visibleTop) window.scrollBy(0, top - visibleTop - margin);
-          else if (bottom > visibleBottom) window.scrollBy(0, bottom - visibleBottom + margin);
+          if (top < visibleTop) scrollPageBy(top - visibleTop - margin);
+          else if (bottom > visibleBottom) scrollPageBy(bottom - visibleBottom + margin);
           return false;
         }),
         Wordgard.exceptionSink.of(report),
@@ -945,6 +957,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
         }),
         Wordgard.updateListener.of(() => refresh.current()),
         Decoration.Range.source.of(() => collab.ranges()),
+        Decoration.Point.source.of(() => collab.cellComments()),
       ],
     });
     view.current = editor;
@@ -1083,7 +1096,14 @@ export function WordgardEditor(props: WordgardEditorProps) {
         // it (wordgard.css), and the reading bar and image dot sit on its edges.
         const content = editor.contentDOM.getBoundingClientRect(),
           padding = getComputedStyle(editor.contentDOM);
-        const bounds = {
+        // The fixed table can extend well outside the inline text column.
+        // Only paint peers editing visible cells in this table over it.
+        const activeTable = editor.state.field(expandedTable);
+        const scroller =
+          activeTable === null
+            ? null
+            : editor.nodeDOM(activeTable)?.querySelector(".pages-table-scroll");
+        const bounds = scroller?.getBoundingClientRect() ?? {
           top: content.top,
           bottom: content.bottom,
           left: content.left + parseFloat(padding.paddingLeft),
@@ -1117,6 +1137,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
               message?: string;
             };
             try {
+              if (activeTable !== null && (!scroller || peer.type !== "caret")) return [];
               if (peer.type === "dot")
                 return [
                   { ...peer, left: bounds.right - origin.left, top: bounds.top - origin.top },
@@ -1153,7 +1174,23 @@ export function WordgardEditor(props: WordgardEditorProps) {
                 }
               }
               if (!rect) return [];
+              if (scroller) {
+                // A sticky header or frozen column may cover a body cell.
+                // Hit-test the peer's own cell, not just the scroll viewport.
+                if (peer.position == null) return [];
+                const cell = editor.state.doc.resolve(peer.position).textblockParent;
+                const element = cell && editor.nodeDOM(cell.before);
+                if (
+                  !element ||
+                  !scroller.contains(element) ||
+                  !element.contains(
+                    document.elementFromPoint(rect.left, rect.top + rect.height / 2),
+                  )
+                )
+                  return [];
+              }
               if (
+                !scroller &&
                 motion &&
                 article &&
                 peer.tag === "agent" &&
@@ -1223,39 +1260,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       if (writing || !alive) return;
       try {
         collab.observeChange(event);
-
-        let selection:
-          | ((cx: import("wordgard/state").GardSelection.Context) => GardSelection)
-          | undefined;
-        const { anchor, head } = editor.state.selection;
-        // Let Wordgard map a selected node (an image, a dataframe, a rule) through the
-        // projection change set. Rebuilding it as a text range would bring back text
-        // controls on peer edits.
-        if (
-          !(editor.state.selection instanceof GardSelection.Node) &&
-          event.nativeBefore &&
-          event.nativeAfter &&
-          !event.changes.empty
-        ) {
-          const path = ["blocks", id, "richText"];
-          try {
-            const caret = anchor === head;
-            const a = remoteEditorPosition(event, path, anchor, { caret }),
-              h = caret ? a : remoteEditorPosition(event, path, head);
-            selection = (cx) =>
-              GardSelection.range(GardSelection.near(cx, a).anchor, GardSelection.near(cx, h).head);
-          } catch {
-            /* Wordgard maps the selection through its change set. */
-          }
-        }
-        editor.dispatch({
-          // The binding's change set starts from its previous tree; reuse it
-          // when the editor shows that same tree.
-          changes:
-            editor.state.doc === event.before.doc
-              ? event.changes
-              : projectChanges(editor.state.doc, event.after.doc),
-          selection,
+        dispatchPeerChange(editor, event, ["blocks", id, "richText"], {
           // The native cursor can move even when the rendered text is equal
           // (a peer deletes one "a" and adds another), so re-resolve always.
           effects: editor.state.field(uploadPreview) ? resolveUploadPreview.of(null) : [],
@@ -1355,6 +1360,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
                 ? "image"
                 : null,
         table: !!selectedTable(state),
+        expandedTable: state.field(expandedTable) !== null,
         // A selection inside one code block. Code text carries no marks
         // (wordgardCodeNewlines), so the mark controls don't apply. `code`
         // itself is the inline code mark's state.
@@ -1381,6 +1387,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
         ordered: listIsActive(OrderedList.of(1))(state),
         task: listIsActive(TaskList)(state),
       };
+      const textColor = selectionTextColor(state);
+      snapshot.textColor = textColor.color;
+      snapshot.textColorPresent = textColor.colors.length > 0;
       const highlight = selectionHighlight(state);
       snapshot.highlight = highlight.color;
       snapshot.highlightPresent = highlight.colors.length > 0;
@@ -1460,7 +1469,10 @@ export function WordgardEditor(props: WordgardEditorProps) {
         return;
       const coords = editor.posAtCoords({ x: event.clientX, y: event.clientY });
       const thread = coords ? collab.commentAtPosition(coords.pos) : null;
-      if (thread) latest.current.onRevealComment?.(thread, "passage");
+      if (thread) {
+        closeExpandedTable(editor);
+        latest.current.onRevealComment?.(thread, "passage");
+      }
     };
     // A middle click fires auxclick, not click.
 
@@ -1574,15 +1586,27 @@ export function WordgardEditor(props: WordgardEditorProps) {
     media.addEventListener("change", change);
     return () => media.removeEventListener("change", change);
   }, []);
+  const barShown = mobile && editable && !pickingParagraph && !!(format?.focused || barFocus);
+  // Tapping a line low on the screen brings up the keyboard and the bar on top
+  // of it. Scroll the caret clear of them without waiting for a keystroke.
+  useEffect(() => {
+    if (!barShown) return;
+    const subscription = caretCovered().subscribe(() => {
+      const editor = view.current;
+      if (!editor?.hasFocus) return;
+      editor.dispatch({ effects: Wordgard.scrollIntoView(editor.state.selection.head) });
+    });
+    return () => subscription.unsubscribe();
+  }, [barShown]);
   useEffect(() => {
     const editor = view.current,
       element = toolbar.current;
     if (!editor || !element || !toolbarHost || !toolbarUsable) {
-      setFloating(null);
-      setContextualToolbar(false);
+      setPlacement({ state: "idle" });
       return;
     }
 
+    const column = toolbarHost instanceof HTMLElement ? toolbarHost : null;
     let frame: number | null = null;
     let dragging = false;
     const position = () => {
@@ -1591,7 +1615,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       // into a dock here shifts the text underneath the selection gesture.
       if (dragging) return;
 
-      let next: import("./selection-toolbar.ts").ToolbarPosition | null = null;
+      let next: import("./selection-toolbar.ts").ToolbarPlacement = { state: "idle" };
       const selection = editor.state.selection;
       // A read-only editor may not take focus; its selection lives in the DOM.
       const domSelection = document.getSelection();
@@ -1611,25 +1635,40 @@ export function WordgardEditor(props: WordgardEditorProps) {
           selectedHere ||
           element.contains(document.activeElement) ||
           !!element.querySelector('[aria-expanded="true"]'));
-      setContextualToolbar(contextual);
+      // The pinned bar's left edge follows the text column.
+      if (toolbarOpen && column) {
+        const pad = parseFloat(getComputedStyle(column).paddingLeft) || 0;
+        const offset = Math.round(
+          editor.dom.getBoundingClientRect().left - column.getBoundingClientRect().left - pad,
+        );
+        column.style.setProperty("--toolbar-column-offset", `${Math.max(0, offset)}px`);
+      }
       if (contextual && !toolbarOpen) {
         const box = element.getBoundingClientRect(),
           code = selectedCodeBlock(editor.state),
           start = editor.coordsAtPos(selection.from),
           end = editor.coordsAtPos(selection.to);
-        if (start && end)
-          next = selectionToolbarPosition({
-            start,
-            end,
-            width: box.width,
-            height: box.height,
-            block: code ? editor.nodeDOM(code.before)?.getBoundingClientRect() : undefined,
-            viewport: visibleViewport(),
-          });
+        next =
+          start && end
+            ? selectionToolbarPlacement({
+                start,
+                end,
+                width: box.width,
+                height: box.height,
+                block: code ? editor.nodeDOM(code.before)?.getBoundingClientRect() : undefined,
+                viewport: visibleViewport(),
+              })
+            : { state: "corner" };
+        // Hiding drops focus from the bar's controls and leaves an open menu
+        // with no bar. The editor takes focus, which also closes the menu.
+        if (
+          next.state === "away" &&
+          (element.contains(document.activeElement) ||
+            element.querySelector('[aria-expanded="true"]'))
+        )
+          editor.focus();
       }
-      setFloating((previous) =>
-        previous?.left === next?.left && previous?.top === next?.top ? previous : next,
-      );
+      setPlacement((previous) => (sameToolbarPlacement(previous, next) ? previous : next));
     };
     const schedule = () => {
       if (frame === null) frame = requestAnimationFrame(position);
@@ -1667,8 +1706,22 @@ export function WordgardEditor(props: WordgardEditorProps) {
       observer.disconnect();
       listeners.forEach(([target, name, fn]) => target?.removeEventListener(name, fn, true));
       positionToolbar.current = () => {};
+      column?.style.removeProperty("--toolbar-column-offset");
     };
   }, [toolbarHost, toolbarOpen, toolbarUsable, editable, generation, mobile]);
+
+  const pickColor: PickColor = (kind, value) => {
+    const editor = view.current;
+    if (!editor?.editable || !editable || editor.state.selection instanceof GardSelection.Node)
+      return;
+    try {
+      if (value) Command.dispatch(editor, kind === "color" ? setTextColor : setHighlight, value);
+      else Command.dispatch(editor, kind === "color" ? clearTextColor : clearHighlight);
+      editor.focus();
+    } catch (error) {
+      report(error);
+    }
+  };
 
   function run(name: string) {
     const editor = view.current;
@@ -1681,8 +1734,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
     try {
       if (name === "link") return openLink();
       const tableCommand = TABLE_COMMANDS[name];
-      if (name === "highlight") Command.dispatch(editor, toggleHighlight);
-      else if (name === "table") insertTable(editor);
+      if (name === "table") insertTable(editor);
       else if (tableCommand) {
         if (!selectedTable(editor.state)) return;
         if (tableCommand.length === 2) Command.dispatch(editor, tableCommand[0], tableCommand[1]);
@@ -1711,10 +1763,17 @@ export function WordgardEditor(props: WordgardEditorProps) {
       report(error);
     }
   }
-  // Mobile bar commands act only while this editor or its bar holds focus.
+  // Mobile bar commands act only while this editor or its bar holds focus,
+  // or when the press on the bar began while the editor had it: iOS can take
+  // focus from the editor between a button's pointerdown and its click.
   function ownsBar() {
     const editor = view.current;
-    return !!editor && (editor.hasFocus || !!mobileBar.current?.contains(document.activeElement));
+    return (
+      !!editor &&
+      (editor.hasFocus ||
+        !!mobileBar.current?.contains(document.activeElement) ||
+        performance.now() - barPressed.current < BAR_PRESS_MS)
+    );
   }
   function chooseImage() {
     const editor = view.current;
@@ -1785,36 +1844,119 @@ export function WordgardEditor(props: WordgardEditorProps) {
       ))}
     </select>
   );
-  const insertImageButton = (
-    <button
-      className="toolbar-button"
-      aria-label="Insert image"
-      title="Insert image"
-      disabled={!editable || imageStatus?.pending}
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={chooseImage}
-    >
-      <ImagePlus size={18} aria-hidden="true" />
-    </button>
-  );
-
-  function formatButton([name, label, Icon]: ToolbarControl) {
+  function formatButton([name, label, Icon]: FormatCommand) {
     const action = actions.has(name);
+    const comment = name === "comment";
+    // With nothing selected, the pinned bar's Comment takes the caret's
+    // paragraph, as the phone bar's does. A commenter's read-only editor has
+    // no caret, so there Comment needs a selection.
+    const paragraph =
+      comment &&
+      editable &&
+      toolbarOpen &&
+      !format?.comment &&
+      format?.commentScope === "paragraph";
+    const shown = paragraph ? MOBILE_COMMENT_LABELS.paragraph : label;
     return (
       <button
         key={name}
-        className={`toolbar-button${format?.[name] && !action ? " is-active" : ""}`}
-        aria-label={label}
-        title={label}
+        className={`toolbar-button${comment ? " toolbar-comment" : ""}${format?.[name] && !action ? " is-active" : ""}`}
+        aria-label={shown}
+        title={shown}
         aria-pressed={action ? undefined : !!format?.[name]}
-        disabled={!(editable || (name === "comment" && commentable)) || (action && !format?.[name])}
+        disabled={
+          !(editable || (comment && commentable)) || (action && !format?.[name] && !paragraph)
+        }
         onPointerDown={(event) => event.preventDefault()}
-        onClick={() => run(name)}
+        onClick={() => (paragraph ? commentHere() : run(name))}
       >
         <Icon size={18} aria-hidden="true" />
+        {comment && <span>Comment</span>}
       </button>
     );
   }
+  const separator = <span className="toolbar-separator" role="separator" />;
+  const styleLabel = STYLE_LABELS[format?.style ?? "p"] ?? STYLE_LABELS.p;
+  // The text style, then every mark and list: the phone bar's Format menu
+  // (MobileBar.tsx) draws the same grid.
+  const formatMenu = (
+    <ToolbarMenu
+      label={`${styleLabel}, text style`}
+      menuLabel="Text style and formatting"
+      title="Text style and formatting"
+      className="toolbar-button toolbar-menu-button toolbar-format"
+      menuClassName="toolbar-menu"
+      disabled={!editable}
+      arrows
+      trigger={
+        <>
+          <ALargeSmall size={18} aria-hidden="true" />
+          <span>{styleLabel}</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </>
+      }
+    >
+      {(close) => (
+        <FormatGrid
+          format={format}
+          editable={editable}
+          styles={TEXT_STYLES}
+          rows={FORMAT_ROWS}
+          onStyle={(value) => {
+            close();
+            run(value === "code" ? "code-block" : value);
+          }}
+          onPick={(name) => {
+            close();
+            run(name);
+          }}
+        />
+      )}
+    </ToolbarMenu>
+  );
+  // The desktop bar offers no image while a table is maximized.
+  const insertEntries = insertCommands(format).filter(
+    ([name]) => name !== "image" || !format?.expandedTable,
+  );
+  const insertMenu = (
+    <ToolbarMenu
+      label="Insert"
+      className="toolbar-button toolbar-menu-button"
+      menuClassName="toolbar-menu"
+      disabled={!editable}
+      arrows
+      trigger={
+        <>
+          <Plus size={18} aria-hidden="true" />
+          <span>Insert</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </>
+      }
+    >
+      {(close) =>
+        insertEntries.map(([name, label, Icon]) => (
+          <button
+            key={name}
+            type="button"
+            role="menuitem"
+            disabled={
+              !commandEnabled(name, format, editable) || (name === "image" && imageStatus?.pending)
+            }
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => {
+              // Give the picker a focus target to return to if no file is chosen.
+              close(name === "image");
+              if (name === "image") chooseImage();
+              else run(name);
+            }}
+          >
+            <Icon size={18} aria-hidden="true" />
+            <span>{label}</span>
+          </button>
+        ))
+      }
+    </ToolbarMenu>
+  );
   const getMathAnchorRect = useCallback(() => {
     const editor = view.current;
     if (!editor) return null;
@@ -1847,6 +1989,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
   return (
     <div
       className="rich-editor wordgard-editor"
+      data-preview-page={replica.pageId}
       onClickCapture={pickingParagraph ? pickParagraph : undefined}
       onKeyDownCapture={pickingParagraph ? pickParagraph : undefined}
     >
@@ -1854,9 +1997,16 @@ export function WordgardEditor(props: WordgardEditorProps) {
         createPortal(
           <div
             ref={toolbar}
-            className={`rich-toolbar ${toolbarOpen ? "is-pinned" : "is-contextual"}${floating ? " is-floating" : ""}`}
-            hidden={!toolbarUsable || (!toolbarOpen && !contextualToolbar)}
-            style={floating || undefined}
+            className={`rich-toolbar ${toolbarOpen ? "is-pinned" : "is-contextual"}${placement.state === "beside" ? " is-floating" : ""}`}
+            hidden={
+              !toolbarUsable ||
+              (!toolbarOpen && (placement.state === "idle" || placement.state === "away"))
+            }
+            style={
+              placement.state === "beside"
+                ? { left: placement.left, top: placement.top }
+                : undefined
+            }
             role="toolbar"
             aria-label={
               format?.atom === "dataframe"
@@ -1882,26 +2032,25 @@ export function WordgardEditor(props: WordgardEditorProps) {
             onKeyDown={toolbarKeys}
           >
             {toolbarOpen &&
-              historyControls.map(([name, label, Icon]) => (
+              HISTORY_COMMANDS.map(([name, label, Icon]) => (
                 <button
                   key={name}
                   className="toolbar-button"
                   aria-label={label}
                   title={label}
-                  disabled={!editable || !format?.[name]}
+                  disabled={!commandEnabled(name, format, editable)}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => run(name)}
                 >
                   <Icon size={18} aria-hidden="true" />
                 </button>
               ))}
-            {toolbarOpen && <span className="toolbar-separator" role="separator" />}
+            {toolbarOpen && separator}
             {!editable ? (
               formatButton(commentControl)
             ) : format?.atom || format?.nodeSelected ? (
-              // A selected node: text style, marks, lists and the table menu
-              // don't apply to it. Insert image (it inserts after the node)
-              // and Comment still do.
+              // A selected node: text style, marks and lists don't apply to
+              // it. Insert (an image goes in after the node) and Comment do.
               <>
                 <span className="image-selection-label">
                   {format.atom === "dataframe"
@@ -1913,56 +2062,29 @@ export function WordgardEditor(props: WordgardEditorProps) {
                         : "Block"}
                 </span>
                 {format.image && imageAlignmentControl}
-                {toolbarOpen && insertImageButton}
+                {toolbarOpen && !format?.expandedTable && insertMenu}
                 {formatButton(commentControl)}
               </>
             ) : (
               <>
-                <select
-                  className="toolbar-select"
-                  aria-label="Text style"
-                  disabled={!editable || format?.table}
-                  value={format?.style ?? "p"}
-                  onChange={(event) =>
-                    run(event.target.value === "code" ? "code-block" : event.target.value)
-                  }
-                >
-                  {styles.map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-                <span className="toolbar-separator" role="separator" />
+                {formatMenu}
                 {/* In a code block the text style and Comment are what apply. */}
-                {!format?.codeBlock &&
-                  markControls.map((control) => (
-                    <Fragment key={control[0]}>
-                      {formatButton(control)}
-                      {control[0] === "code" && (
-                        <HighlightMenu
-                          editor={view.current}
-                          current={format?.highlight ?? null}
-                          present={!!format?.highlightPresent}
-                          editable={editable}
-                          onError={report}
-                        />
-                      )}
-                    </Fragment>
-                  ))}
-                {toolbarOpen && listControls.map(formatButton)}
-                {(toolbarOpen || format?.table) && (
+                {!format?.codeBlock && (
                   <>
-                    <span className="toolbar-separator" role="separator" />
-                    <TableMenu
-                      editor={view.current}
-                      inTable={!!format?.table}
-                      editable={editable}
-                      onError={report}
-                    />
+                    {separator}
+                    {SELECTION_COMMANDS.map(formatButton)}
+                    <HighlightMenu format={format} editable={editable} onPick={pickColor} />
                   </>
                 )}
-                {toolbarOpen && insertImageButton}
+                {/* The bubble keeps Insert only inside a table, for its row
+                    and column actions. */}
+                {(toolbarOpen || format?.table) && (
+                  <>
+                    {separator}
+                    {insertMenu}
+                  </>
+                )}
+                {separator}
                 {formatButton(commentControl)}
               </>
             )}
@@ -2020,18 +2142,31 @@ export function WordgardEditor(props: WordgardEditorProps) {
           </button>
         </div>
       )}
-      {mobile && editable && !pickingParagraph && (format?.focused || barFocus) && (
+      {barShown && (
         <MobileBar
           imageAlignmentControl={imageAlignmentControl}
           barRef={mobileBar}
           format={format}
           editable={editable}
-          styles={styles}
+          styles={TEXT_STYLES}
           editorDom={view.current?.dom}
+          onColor={(kind, value) => ownsBar() && pickColor(kind, value)}
           onRun={(name) => ownsBar() && run(name)}
           onStyle={(value) => ownsBar() && run(value === "code" ? "code-block" : value)}
           onImage={() => ownsBar() && chooseImage()}
           onComment={() => ownsBar() && commentHere()}
+          onPress={() => {
+            // Each press while the bar is this editor's renews the claim, so
+            // a pick from a menu that stayed open a while still counts.
+            if (ownsBar()) barPressed.current = performance.now();
+          }}
+          onGoTo={() => {
+            if (!ownsBar()) return;
+            // Blur first: the keyboard closes, the header returns, and closing
+            // the sheet doesn't put focus, and the keyboard, back over it.
+            (document.activeElement as HTMLElement | null)?.blur();
+            latest.current.onGoTo?.();
+          }}
           onFocusChange={setBarFocus}
         />
       )}

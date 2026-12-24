@@ -4,7 +4,15 @@ import { diffArrays } from "diff";
 import { textPath } from "./richtext-format.ts";
 import { parseInlineMarkdown } from "./markdown-inline.ts";
 import { ancestryAt, blockAddresses, nodeIndexAt } from "./node-addresses.ts";
-import { encodeMarkValue, isKnownMark, markExpand, markSpec, normalizeHighlight } from "./marks.ts";
+import {
+  encodeMarkValue,
+  isKnownMark,
+  lightTextColor,
+  markExpand,
+  markSpec,
+  normalizeHighlight,
+  normalizeTextColor,
+} from "./marks.ts";
 import { stampMarks } from "./schema-features.ts";
 import { refuseUnreadableText } from "./richtext-spans.ts";
 import { refused } from "./edit-refusals.ts";
@@ -168,12 +176,13 @@ export function resolveColumnScope(
       );
       if (tableIndex >= 0) {
         const { rows } = tableRowsInBlock(doc, id, addresses);
-        const rowIds = rows
-          .filter((row) => row.tableIndex === tableIndex && row.id !== null)
-          .map((row) => row.id as string);
-        if (rowIds.length) {
-          const shown = rowIds.slice(0, 8).join(", ");
-          const suffix = rowIds.length > 8 ? `, … (${rowIds.length} rows total)` : "";
+        const tableRows = rows.filter((row) => row.tableIndex === tableIndex && row.id !== null);
+        if (tableRows.length) {
+          const shown = tableRows
+            .slice(0, 8)
+            .map((row) => (row.isHeader ? `${row.id} (header)` : row.id))
+            .join(", ");
+          const suffix = tableRows.length > 8 ? `, … (${tableRows.length} rows total)` : "";
           hint = `column requires a table row's node_id (from outline.entries[i].rows[].node_id), not the table's node_id; row IDs in this table: ${shown}${suffix}`;
         }
       }
@@ -1009,35 +1018,31 @@ function applyRuns(
   stampMarks(stampable(doc), [...written]);
 }
 
-/**
- * Normalize format_match `add` input into stored Automerge mark values.
- */
-export function formatMarks(add: unknown): Record<string, A.MarkValue> {
-  if (add === undefined) return {};
-  if (!add || typeof add !== "object" || Array.isArray(add))
+/** An explicit color replaces the whole selection. A variant alone depends
+ * on the existing text colors, so resolve it only after locating the match. */
+export function formatChanges(input: PassageInput) {
+  const raw = input.add === undefined ? {} : input.add;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
     throw refused("field_invalid", "add must map mark names to values", "add");
-  return Object.fromEntries(
-    Object.entries(add as Record<string, unknown>).map(([name, value]) => {
-      if (!isKnownMark(name))
-        throw refused("field_invalid", `Unsupported rich mark: ${name}`, "add");
-      const rule = markSpec(name).value;
-      if (rule.type === "flag" && value !== true)
-        throw refused("field_invalid", `${name} takes the value true`, "add");
-      if (name === "highlight") return [name, normalizeHighlight(value)];
-      return [name, encodeMarkValue(name, value)];
-    }),
-  );
-}
+  const { variant, ...marks } = raw as Record<string, unknown>;
+  const lighten = variant !== undefined && !Object.hasOwn(marks, "color");
+  if (lighten && variant !== "light")
+    throw refused("field_invalid", 'Use variant "light" or omit it for the regular shade.', "add");
 
-/**
- * Validate format_match's add and remove. Returns the stored mark values to
- * add and the mark names to remove.
- */
-export function formatChanges(input: PassageInput): {
-  add: Record<string, A.MarkValue>;
-  remove: string[];
-} {
-  const add = formatMarks(input.add);
+  const add: Record<string, A.MarkValue> = {};
+  for (const [name, value] of Object.entries(marks)) {
+    if (!isKnownMark(name)) throw refused("field_invalid", `Unsupported rich mark: ${name}`, "add");
+    if (markSpec(name).value.type === "flag" && value !== true)
+      throw refused("field_invalid", `${name} takes the value true`, "add");
+    if (name === "color") {
+      try {
+        add.color = normalizeTextColor(value, variant);
+      } catch (error) {
+        throw refused("field_invalid", (error as Error).message, "add");
+      }
+    } else if (name === "highlight") add.highlight = normalizeHighlight(value);
+    else add[name] = encodeMarkValue(name, value);
+  }
   const remove = input.remove ?? [];
   if (!Array.isArray(remove) || remove.some((name) => typeof name !== "string"))
     throw refused("field_invalid", "remove must be a list of mark names", "remove");
@@ -1045,11 +1050,50 @@ export function formatChanges(input: PassageInput): {
   for (const name of removeNames)
     if (!isKnownMark(name))
       throw refused("field_invalid", `Unsupported rich mark: ${name}`, "remove");
-  if (!Object.keys(add).length && !removeNames.length)
+  if (!lighten && !Object.keys(add).length && !removeNames.length)
     throw refused("field_invalid", "format_match requires add or remove", "add");
-  if (removeNames.some((name) => Object.hasOwn(add, name)))
+  if (removeNames.some((name) => Object.hasOwn(add, name) || (lighten && name === "color")))
     throw refused("field_invalid", "A mark cannot be both added and removed", "remove");
-  return { add, remove: removeNames };
+  return { add, remove: removeNames, lighten };
+}
+
+/** Intersect ordered, non-overlapping matches with the current text spans
+ * in one pass. Coalesce across unrelated marks such as bold. */
+function lightColorRanges(
+  spans: readonly A.Span[],
+  ranges: readonly VisibleRange[],
+  budget?: MarkBudget,
+) {
+  const writes: { start: number; end: number; color: string }[] = [];
+  let offset = 0;
+  let index = 0;
+  for (const span of spans) {
+    if (index === ranges.length) break;
+    if (span.type === "block") {
+      offset++;
+      continue;
+    }
+    const limit = offset + span.value.length;
+    while (index < ranges.length && ranges[index].start < limit) {
+      const range = ranges[index];
+      const start = Math.max(offset, range.start);
+      const end = Math.min(limit, range.end);
+      const current = span.marks?.color;
+      const color = lightTextColor(current);
+      if (start < end && color !== current) {
+        const last = writes.at(-1);
+        if (last?.end === start && last.color === color) last.end = end;
+        else {
+          spendMarkWrites(budget, 1);
+          writes.push({ start, end, color });
+        }
+      }
+      if (range.end > limit) break;
+      index++;
+    }
+    offset = limit;
+  }
+  return writes;
 }
 
 /**
@@ -1080,7 +1124,7 @@ export function planFormatMatch(
     located?: VisibleRange;
   } = {},
 ) {
-  const { add, remove } = formatChanges(input);
+  const { add, remove, lighten } = formatChanges(input);
   const locatedInput = { ...input, op: "format_match" };
   const path = textPath(id);
 
@@ -1113,10 +1157,11 @@ export function planFormatMatch(
         "match_text",
       );
   }
-  const spans = runsOf(doc, id, reads);
+  const spans = lighten ? (reads?.spans(id) ?? A.spans(doc, path)) : runsOf(doc, id, reads);
   for (const range of ranges) refuseUnreadableText(spans, range.start, "format_match");
   spendMarkWrites(budget, ranges.length * (Object.keys(add).length + remove.length));
-  return { path, ranges, add, remove, skipped };
+  const shades = lighten ? lightColorRanges(spans, ranges, budget) : [];
+  return { path, ranges, add, remove, shades, skipped };
 }
 
 export function formatMatch(
@@ -1130,7 +1175,7 @@ export function formatMatch(
     reads,
   }: { anchor?: OccurrenceAnchor; budget?: MarkBudget; reads?: BlockReads } = {},
 ) {
-  const { path, ranges, add, remove, skipped } = planFormatMatch(doc, id, input, {
+  const { path, ranges, add, remove, shades, skipped } = planFormatMatch(doc, id, input, {
     anchor,
     budget,
     reads,
@@ -1140,7 +1185,9 @@ export function formatMatch(
     for (const [name, value] of Object.entries(add))
       A.mark(doc, path, { start, end, expand: markExpand(name) }, name, value);
   }
-  stampMarks(stampable(doc), Object.keys(add));
+  for (const { start, end, color } of shades)
+    A.mark(doc, path, { start, end, expand: markExpand("color") }, "color", color);
+  stampMarks(stampable(doc), shades.length ? [...Object.keys(add), "color"] : Object.keys(add));
   reads?.marked(id);
   const last = ranges.at(-1);
   if (last) trace?.push({ type: "text", block_id: id, start: last.start, end: last.end });

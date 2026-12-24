@@ -71,11 +71,32 @@ export async function frameRasterizerText() {
   return result.outputFiles[0].text;
 }
 
+/** Standalone IIFE bundling `@nteract/output-frame/jsx` for `/llms/check-view.mjs`
+ * so the offline Node runner applies the exact same JSX transform as the frame. */
+export async function jsxTransformText() {
+  const result = await build({
+    stdin: {
+      contents: 'export { transpileJsx } from "@nteract/output-frame/jsx";',
+      resolveDir: root,
+      sourcefile: "jsx-transform.mjs",
+    },
+    bundle: true,
+    format: "iife",
+    globalName: "__pagesJsx",
+    legalComments: "none",
+    write: false,
+    minify: true,
+    target: "es2022",
+  });
+  return result.outputFiles[0].text;
+}
+
 /** Write .output-dist: frame-html.mjs, the bootstrap document the output
  * Worker serves (FRAME_HTML) and the sha256 of its script
  * (FRAME_BOOTSTRAP_SHA256); frame-runtime.mjs, the runtime text the viewer
- * imports (FRAME_RUNTIME); and frame-rasterizer.mjs, the rasterizer text a
- * card snapshot sends (FRAME_RASTERIZER). */
+ * imports (FRAME_RUNTIME); frame-rasterizer.mjs, the rasterizer text a
+ * card snapshot sends (FRAME_RASTERIZER); and jsx-transform.mjs, the
+ * standalone JSX transpiler embedded in `/llms/check-view.mjs`. */
 export async function writeFrameHtml(app = root) {
   await mkdir(path.join(app, ".output-dist"), { recursive: true });
   await writeFile(
@@ -90,6 +111,10 @@ export async function writeFrameHtml(app = root) {
   await writeFile(
     path.join(app, ".output-dist/frame-rasterizer.mjs"),
     `export const FRAME_RASTERIZER = ${JSON.stringify(await frameRasterizerText())};\n`,
+  );
+  await writeFile(
+    path.join(app, ".output-dist/jsx-transform.mjs"),
+    `export const JSX_TRANSFORM = ${JSON.stringify(await jsxTransformText())};\n`,
   );
 }
 

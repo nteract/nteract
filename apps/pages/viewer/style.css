@@ -21,6 +21,7 @@
   --highlight-green: #34c26b;
   --highlight-blue: #4b9cf5;
   --highlight-pink: #f0609e;
+  --highlight-red: rgb(245 48 53);
   --highlight-strength: 38%;
   /* Comment anchors: an orange tint and underline that read apart from yellow
      highlights and warning accents. */
@@ -66,15 +67,17 @@
 }
 /* iOS Safari only (-webkit-touch-callout parses nowhere else). UIKit tints
    native touch selection and its handles with the editable's caret-color,
-   and Wordgard sets wg-content's to transparent because it draws its own
-   caret. Whether iOS paints the ::selection rule above for touch selection
+   and Wordgard sets a focused wg-content's to transparent because it draws
+   its own caret. Its rule has two classes (its theme's and .wg-focused), so
+   the class repeats here to outrank it; a native caret left transparent with
+   Wordgard's own hidden below is no caret at all. Whether iOS paints the ::selection rule above for touch selection
    in contenteditable is unverified, so give UIKit a visible tint and let the
    native caret replace Wordgard's local text caret (wg-cursor-v). Its
    between-blocks caret (wg-cursor-h) has no native equivalent and stays.
    Collaborator carets are .wordgard-caret-layer and are untouched. Needs
    real-iPhone validation; remove this block to revert. */
 @supports (-webkit-touch-callout: none) {
-  .wordgard-document > wg-scroller > wg-content {
+  .wordgard-document.wordgard-document.wordgard-document > wg-scroller > wg-content {
     caret-color: var(--foreground);
   }
   .wordgard-document > wg-scroller > wg-cursor-layer > .wg-cursor-v {
@@ -93,6 +96,9 @@
 [data-highlight="pink"] {
   --pages-highlight: var(--highlight-pink);
 }
+[data-highlight="red"] {
+  --pages-highlight: var(--highlight-red);
+}
 [data-highlight="custom"] {
   --pages-highlight: var(--pages-highlight-custom);
 }
@@ -100,13 +106,14 @@
    with dark text. Any translucent yellow over a dark page reads as olive.
    A custom property never falls back: an unsupported color function inside
    one makes `background` invalid, leaving dark text on a dark page. The
-   palette is plain hex (oklch 0.83-0.88 lightness, matched across hues), and
-   relative color syntax is used only where @supports says it parses. */
+   presets use fixed sRGB colors. Only custom highlights use relative color
+   syntax, guarded by @supports below. */
 :root.dark {
   --highlight-yellow: #fbd452;
   --highlight-green: #81e8a0;
   --highlight-blue: #8fcfff;
   --highlight-pink: #ffa9cb;
+  --highlight-red: rgb(255 177 169);
 }
 /* A custom color keeps its hue at the palette's lightness where relative
    color syntax exists, and is the yellow fill elsewhere. */
@@ -269,13 +276,11 @@ a.subtle-button:hover {
   min-height: 40px;
   padding: 0.35rem 0.75rem;
 }
-.header-search input[type="search"]::-webkit-search-cancel-button,
-.project-popover-search input[type="search"]::-webkit-search-cancel-button {
+.header-search input[type="search"]::-webkit-search-cancel-button {
   -webkit-appearance: none;
   appearance: none;
 }
-.header-search input[type="search"]::-moz-search-clear-button,
-.project-popover-search input[type="search"]::-moz-search-clear-button {
+.header-search input[type="search"]::-moz-search-clear-button {
   display: none;
 }
 .header-search-clear {
@@ -638,9 +643,47 @@ details.document-actions > div button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
   margin-bottom: 1.5rem;
+}
+.session-cursors > svg {
+  display: block;
+  width: 88px;
+  height: 88px;
+  margin-left: -8px;
+}
+@media (max-width: 600px) {
+  .session-cursors > svg {
+    width: 76px;
+    height: 76px;
+  }
+}
+/* Only the three cursors are direct paths. The P stays still inside its group. */
+@media (prefers-reduced-motion: no-preference) {
+  .session-cursors > svg > path {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: session-hop 2.1s ease-in-out infinite;
+  }
+  .session-cursors > svg > path:nth-of-type(1) {
+    --tilt: 14deg;
+    animation-delay: 165ms;
+  }
+  .session-cursors > svg > path:nth-of-type(2) {
+    --tilt: -12deg;
+  }
+  .session-cursors > svg > path:nth-of-type(3) {
+    --tilt: 12deg;
+    animation-delay: 330ms;
+  }
+}
+@keyframes session-hop {
+  17% {
+    transform: translateY(-31px) rotate(var(--tilt)) scale(1.11);
+  }
+  34%,
+  100% {
+    transform: none;
+  }
 }
 .session-gate-emblem .session-gate-mark {
   width: 56px;
@@ -747,12 +790,8 @@ details.document-actions > div button {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.library-heading > .library-actions,
 .library-heading > button {
   flex-shrink: 0;
-}
-.library-actions button,
-.library-heading > button {
   min-height: 44px;
   white-space: nowrap;
 }
@@ -857,7 +896,7 @@ details.document-actions > div button {
   min-width: 0;
   min-height: 68vh;
   background: var(--background);
-  padding: 1rem var(--article-inset) var(--article-bottom-padding);
+  padding: 0.5rem var(--article-inset) var(--article-bottom-padding);
 }
 /* Give the continuation target the rest of the writing column, including
    the bottom padding that would otherwise leave an unclickable strip. Keep
@@ -950,9 +989,12 @@ details.document-actions > div button {
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.045em;
-  padding: 0.25rem 0 0.6rem;
-  margin: 0 0 1.5rem;
+  padding: 0.25rem 0;
+  margin: 0 0 1.25rem;
   border-radius: 0;
+  /* The title is a one-line input. Browsers drop the ellipsis while it has
+     focus, so the whole title can be read and edited. */
+  text-overflow: ellipsis;
 }
 .document-title::placeholder {
   color: var(--muted-foreground);
@@ -962,17 +1004,17 @@ details.document-actions > div button {
   outline: none;
   border-bottom-color: var(--ring);
 }
-/* Source metadata is outside the document. No line means no change to the
-   title's existing spacing. Width follows the article, including comments. */
+/* Source metadata follows the article width, including with comments open. */
 .document article:has(> .sources-line) {
   container-type: inline-size;
   container-name: page-sources;
 }
+/* Move the space before the body from the title to the sources row. */
 .document-title:has(+ .sources-line) {
-  margin-bottom: 0.25rem;
+  margin-bottom: 0;
 }
 .sources-line {
-  margin: 0 0 1.5rem;
+  margin: 0 0 1.25rem;
   color: var(--muted-foreground);
   font-size: 0.75rem;
   line-height: 20px;
@@ -1297,6 +1339,7 @@ dialog::backdrop {
   .app-header,
   .status-stack,
   .toolbar-host,
+  .document-location:empty,
   .document-title,
   .document-meta,
   .writing-continuation,
@@ -1463,6 +1506,9 @@ dialog::backdrop {
     min-height: 44px;
     width: 100%;
   }
+  .has-document .header-actions {
+    justify-content: end;
+  }
   .has-document .document-meta {
     flex: 1;
   }
@@ -1596,23 +1642,6 @@ dialog::backdrop {
 .page-sharing-popover > .page-sharing-retry {
   margin: 0 16px 12px;
 }
-.page-sharing-export {
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
-}
-.page-sharing-export > button {
-  width: 100%;
-  justify-content: flex-start;
-  font-size: 0.85rem;
-}
-.page-sharing-export .copy-status {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--muted-foreground);
-}
-.page-sharing-export .copy-status:not(:empty) {
-  padding: 4px 8px;
-}
 .page-domain-sharing {
   display: grid;
   gap: 8px;
@@ -1699,7 +1728,8 @@ dialog::backdrop {
 }
 /* Headings focused programmatically for screen-reader announcements draw no focus ring. */
 .no-access h1:focus,
-.trash-view h1:focus {
+.trash-view h1:focus,
+.library-list-heading h1:focus {
   outline: none;
 }
 .welcome .access-notice p {
@@ -1717,12 +1747,6 @@ dialog::backdrop {
   margin-top: 1.1rem;
 }
 
-/* Trash reuses library rows; a permanent-deletion review spans the row. */
-.library-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
 /* The Inbox control is a link drawn as the buttons beside it, with the
    unread count as a pill. */
 .library-inbox {
@@ -1776,6 +1800,11 @@ dialog::backdrop {
   flex-wrap: wrap;
   gap: 0.25rem;
 }
+/* The title keeps a readable width: where the row is too narrow for it and
+   the buttons, the buttons wrap under it. */
+.trash-row .page-card {
+  flex: 1 1 18rem;
+}
 .picker-trash {
   margin: 0.5rem 1.2rem 1rem;
   color: var(--muted-foreground);
@@ -1808,108 +1837,10 @@ details.account-actions > div a:hover {
   color: var(--muted-foreground);
   margin-bottom: 2.5rem;
 }
-.agent-setup section {
-  padding: 1.75rem 0;
-  border-top: 1px solid var(--border);
-}
-.agent-setup h2 {
-  font-size: 1.15rem;
-  font-weight: 600;
-  margin: 0 0 1rem;
-}
-.agent-setup h2 > span {
-  color: var(--muted-foreground);
-  margin-right: 0.7rem;
-  font-size: 0.9rem;
-}
-.setup-permissions {
-  margin: 1.25rem 0;
-}
-.setup-permissions > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1rem;
-  margin: 0.5rem 0;
-}
-.setup-permissions dt {
-  min-width: 160px;
-  font-weight: 500;
-}
-.setup-permissions dd {
-  margin: 0;
-}
-.setup-permissions dd span {
-  color: var(--muted-foreground);
-}
 .setup-action {
   display: inline-flex;
   align-items: center;
   gap: 0.65rem;
-}
-.agent-setup .setup-note {
-  color: var(--muted-foreground);
-  font-size: 0.875rem;
-}
-.setup-guide-link {
-  font-size: 0.875rem;
-  text-underline-offset: 0.2em;
-}
-.setup-field-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 1.5rem 0 0.4rem;
-  min-height: 36px;
-}
-.setup-field-label h3 {
-  font-size: 0.9rem;
-  font-weight: 600;
-  margin: 0;
-}
-.setup-copy {
-  font-size: 0.8rem;
-  border-color: var(--border);
-  padding: 0.35rem 0.65rem;
-}
-/* Config and code keep their lines and indentation; a narrow screen scrolls
-   them sideways. Prose prompts (setup-prose) wrap. */
-.setup-value {
-  margin: 0;
-  background: var(--muted);
-  padding: 1rem;
-  border-radius: 0.5rem;
-  white-space: pre;
-  overflow-x: auto;
-  font-size: 0.85rem;
-}
-.setup-value.setup-prose {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.setup-copy-status {
-  min-height: 1.5em;
-  font-size: 0.85rem;
-  margin: 0;
-  color: var(--primary);
-  position: sticky;
-  bottom: 0;
-  background: var(--background);
-  padding: 0.75rem 0;
-  border-top: 1px solid var(--border);
-}
-.setup-copy-status:empty {
-  display: none;
-}
-.setup-details {
-  margin: 1rem 0;
-}
-.setup-details summary {
-  cursor: pointer;
-  font-weight: 500;
-  padding: 0.5rem 0;
-}
-.setup-details > .setup-copy {
-  margin-top: 0.6rem;
 }
 @media (max-width: 600px) {
   .agent-setup {
@@ -1959,18 +1890,23 @@ details.account-actions > div a:hover {
   max-height: 24dvh;
   border-top: 1px solid var(--border);
 }
+/* Reserve one breadcrumb line from the opening preview onward,
+   including Pages without a Project. Longer paths can still wrap. */
+.document-location {
+  min-height: 1rem;
+  line-height: 1rem;
+  color: var(--muted-foreground);
+}
 /* Quiet non-clickable Project eyebrow above a Project's title. */
 .project-eyebrow {
   display: flex;
   align-items: center;
   gap: 0.35rem;
   font-weight: 500;
-  color: var(--muted-foreground);
   user-select: none;
 }
 .project-eyebrow svg {
   flex-shrink: 0;
-  color: var(--muted-foreground);
 }
 .picker-create-choices {
   display: flex;
@@ -2000,10 +1936,9 @@ details.account-actions > div a:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
-  margin: 0 0 0.25rem;
+  margin: 0;
   padding: 0;
   list-style: none;
-  color: var(--muted-foreground);
   font-size: 0.85rem;
 }
 .breadcrumbs li + li::before {
@@ -2139,35 +2074,7 @@ details.account-actions > div a:hover {
   gap: 0.5rem;
   margin: 0 0 0.75rem;
 }
-.index-display {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-inline-start: auto;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--card);
-}
-.index-display .index-display-button {
-  width: 32px;
-  height: 30px;
-  border: 0;
-  border-radius: 0.35rem;
-  color: var(--muted-foreground);
-}
-.index-display .index-display-button:hover:not(:disabled):not([aria-pressed="true"]) {
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
-  color: var(--foreground);
-}
-.index-display .index-display-button[aria-pressed="true"],
-.index-display .index-display-button[aria-pressed="true"]:hover {
-  background: var(--accent);
-  color: var(--foreground);
-}
-.index-display .index-display-button:focus-visible {
-  outline-offset: 1px;
-}
+
 /* List mode: Name, Source and Last activity columns. The header row and
    every Page row share one template so the columns line up. */
 .index-columns,
@@ -2472,6 +2379,7 @@ details.account-actions > div a:hover {
   margin: 0 0 0.8em;
   border-collapse: collapse;
   font-size: 0.92em;
+  overflow-wrap: break-word;
 }
 .page-card-doc :is(th, td) {
   padding: 5px 9px;
@@ -2489,12 +2397,12 @@ details.account-actions > div a:hover {
 .page-card-doc :is(th, td)[data-align="right"] {
   text-align: end;
 }
-.page-card-doc td > p,
-.page-card-doc th > p {
+.page-card-doc :is(th, td) > p {
   margin: 0;
 }
-/* Images and dataframes stand in as labeled boxes: a card holds no image
-   bytes or dataset, only alt text or a title. */
+/* Images, dataframes and views stand in as labeled boxes: a card holds no
+   image bytes, dataset or chart, only alt text or a title. A dataframe's and
+   a view's label is a title; an image's alt text is muted. */
 .page-card-doc [data-card-placeholder] {
   display: flex;
   align-items: center;
@@ -2506,8 +2414,9 @@ details.account-actions > div a:hover {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--muted);
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 13px;
+  font-weight: 550;
   line-height: 1.35;
 }
 .page-card-doc [data-card-placeholder]::before {
@@ -2516,19 +2425,23 @@ details.account-actions > div a:hover {
   width: 26px;
   height: 26px;
   background: currentColor;
-  -webkit-mask: var(--card-placeholder-icon) center / contain no-repeat;
-  mask: var(--card-placeholder-icon) center / contain no-repeat;
+  -webkit-mask: var(--card-icon) center / contain no-repeat;
+  mask: var(--card-icon) center / contain no-repeat;
   opacity: 0.8;
 }
 .page-card-doc [data-card-placeholder="image"] {
-  --card-placeholder-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21'/%3E%3C/svg%3E");
+  --card-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21'/%3E%3C/svg%3E");
   justify-content: center;
   min-height: 150px;
+  color: var(--muted-foreground);
+  font-weight: inherit;
 }
 .page-card-doc [data-card-placeholder="dataframe"] {
-  --card-placeholder-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Cpath d='M3 9h18M3 15h18M9 3v18'/%3E%3C/svg%3E");
-  color: var(--foreground);
-  font-weight: 550;
+  --card-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Cpath d='M3 9h18M3 15h18M9 3v18'/%3E%3C/svg%3E");
+}
+/* A view stands in as three bars and its title. */
+.page-card-doc [data-card-placeholder="view"] {
+  --card-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M0 4h2v4H0zM3 0h2v8H3zM6 2h2v6H6z'/%3E%3C/svg%3E");
 }
 /* Phones: Name and Last activity only, with no column labels, two cards to a
    row, and 44px toggles. */
@@ -2536,10 +2449,7 @@ details.account-actions > div a:hover {
   .index-heading .index-search {
     flex-basis: 100%;
   }
-  .index-display .index-display-button {
-    width: 44px;
-    height: 44px;
-  }
+
   .index-columns,
   .index-page-row {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -2563,8 +2473,9 @@ details.account-actions > div a:hover {
   }
 }
 /* Pages and Trash share one 1200px dashboard column and scrollbar gutter so
-   switching tabs never shifts sideways. Inbox and /projects keep the narrower
-   840px reading width so comment rows and Project descriptions stay scannable. */
+   switching tabs never shifts sideways. /projects shares it for its cover
+   grid. Inbox keeps the narrower 840px reading width so comment rows stay
+   scannable. */
 .page-library.index-view,
 .page-library.trash-view {
   box-sizing: border-box;
@@ -2572,8 +2483,7 @@ details.account-actions > div a:hover {
   max-width: 1200px;
   padding: 2rem 2rem 4rem;
 }
-.page-library.inbox-view,
-.page-library.projects-view {
+.page-library.inbox-view {
   max-width: 840px;
 }
 html:has(:is(.index-view, .trash-view)) {
@@ -2613,17 +2523,6 @@ html:has(main.workspace.document) {
   --group-shared: #82c3f3;
   --group-device: #f0be67;
 }
-.library-workspace-bar {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem 1rem;
-  margin: 0 0 1rem;
-}
-.library-workspace-bar .library-actions {
-  flex: none;
-}
 .library-create-button {
   max-width: 18rem;
 }
@@ -2632,65 +2531,23 @@ html:has(main.workspace.document) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Sift-style Project filter bar: inline chits up to cap, overflow popover past it. */
-.project-filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.project-chit {
-  --project-accent: var(--muted-foreground);
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  min-height: 36px;
-  max-width: 13.5rem;
-  padding: 0 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--foreground);
-  font-size: 0.85rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.project-chit[data-accent="1"],
-.project-popover-row[data-accent="1"],
-.library-project-banner[data-accent="1"],
-.library-matching-project[data-accent="1"] {
+
+:is(.library-project-banner, .library-matching-project)[data-accent="1"] {
   --project-accent: var(--chart-1);
 }
-.project-chit[data-accent="2"],
-.project-popover-row[data-accent="2"],
-.library-project-banner[data-accent="2"],
-.library-matching-project[data-accent="2"] {
+:is(.library-project-banner, .library-matching-project)[data-accent="2"] {
   --project-accent: var(--chart-2);
 }
-.project-chit[data-accent="3"],
-.project-popover-row[data-accent="3"],
-.library-project-banner[data-accent="3"],
-.library-matching-project[data-accent="3"] {
+:is(.library-project-banner, .library-matching-project)[data-accent="3"] {
   --project-accent: var(--chart-3);
 }
-.project-chit[data-accent="4"],
-.project-popover-row[data-accent="4"],
-.library-project-banner[data-accent="4"],
-.library-matching-project[data-accent="4"] {
+:is(.library-project-banner, .library-matching-project)[data-accent="4"] {
   --project-accent: var(--chart-4);
 }
-.project-chit[data-accent="5"],
-.project-popover-row[data-accent="5"],
-.library-project-banner[data-accent="5"],
-.library-matching-project[data-accent="5"] {
+:is(.library-project-banner, .library-matching-project)[data-accent="5"] {
   --project-accent: var(--chart-5);
 }
-.project-chit[data-accent="6"],
-.project-popover-row[data-accent="6"],
-.library-project-banner[data-accent="6"],
-.library-matching-project[data-accent="6"] {
+:is(.library-project-banner, .library-matching-project)[data-accent="6"] {
   --project-accent: var(--chart-6);
 }
 .project-chit-dot {
@@ -2700,295 +2557,7 @@ html:has(main.workspace.document) {
   background: var(--project-accent, var(--muted-foreground));
   flex-shrink: 0;
 }
-.project-chit-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.project-chit:hover:not([aria-disabled="true"]) {
-  background: var(--accent);
-  border-color: var(--border);
-}
-.project-chit[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--project-accent) 14%, var(--background));
-  border-color: var(--project-accent);
-  color: var(--foreground);
-}
-.project-chit[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.project-chit-more {
-  background: transparent;
-  color: var(--muted-foreground);
-}
-.project-chit-more:hover:not([aria-disabled="true"]),
-.project-chit-more[aria-expanded="true"] {
-  color: var(--foreground);
-  background: var(--accent);
-}
-.project-chit-count {
-  color: var(--muted-foreground);
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-}
-.project-chit-chevron {
-  width: 14px;
-  height: 14px;
-  color: var(--muted-foreground);
-}
-.project-chit-new {
-  border-style: dashed;
-  background: transparent;
-  color: var(--muted-foreground);
-}
-.project-chit-new svg {
-  width: 14px;
-  height: 14px;
-}
-.project-chit-new:hover {
-  color: var(--foreground);
-}
-.project-popover-anchor {
-  position: relative;
-}
-.project-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 25;
-  display: flex;
-  flex-direction: column;
-  width: min(20rem, calc(100vw - 2rem));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: var(--shadow-popover);
-  overflow: hidden;
-}
-.project-popover-search {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.75rem;
-  border-bottom: 1px solid var(--border);
-}
-.project-popover-search:focus-within {
-  box-shadow: inset 0 -2px 0 var(--ring);
-}
-.project-popover-search svg {
-  width: 15px;
-  height: 15px;
-  color: var(--muted-foreground);
-  flex-shrink: 0;
-}
-.project-popover-search input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-size: 0.875rem;
-  outline: none;
-}
-.project-popover-clear {
-  width: 24px;
-  height: 24px;
-  color: var(--muted-foreground);
-}
-.project-popover-clear svg {
-  width: 14px;
-  height: 14px;
-}
-.project-popover-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: min(17rem, calc(100dvh - 14rem));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0.3rem;
-}
-.project-popover-row {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-.project-popover-pick {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 36px;
-  padding: 0.35rem 0.6rem;
-  border: 0;
-  border-radius: 0.45rem;
-  font-size: 0.875rem;
-  text-align: start;
-}
-.project-popover-pick[aria-pressed="true"] {
-  background: var(--accent);
-  font-weight: 600;
-}
-.project-popover-all {
-  justify-content: space-between;
-  color: var(--muted-foreground);
-}
-.project-popover-hint {
-  font-size: 0.75rem;
-}
-.project-popover-name {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.project-popover-check {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-.project-popover-open {
-  width: 32px;
-  height: 32px;
-  border-radius: 0.45rem;
-  color: var(--muted-foreground);
-  text-decoration: none;
-}
-.project-popover-open:hover {
-  background: var(--accent);
-  color: var(--foreground);
-}
-.project-popover-open svg {
-  width: 14px;
-  height: 14px;
-}
-.project-popover-empty {
-  margin: 0;
-  padding: 0.75rem;
-  font-size: 0.85rem;
-}
-.project-popover-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.4rem 0.6rem;
-  border-top: 1px solid var(--border);
-}
-.project-popover-create {
-  min-height: 34px;
-  padding: 0.3rem 0.55rem;
-  font-size: 0.85rem;
-}
-.project-popover-summary {
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-.library-project-banner {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem 1.25rem;
-  margin: 0 0 0.9rem;
-  padding: 0.7rem 0.9rem;
-  border: 1px solid color-mix(in srgb, var(--project-accent) 38%, var(--border));
-  border-radius: 0.65rem;
-  background: color-mix(in srgb, var(--project-accent) 7%, var(--background));
-  font-size: 0.875rem;
-}
-.library-project-banner-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  flex: 1 1 0;
-  min-width: 0;
-}
-.library-project-banner-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-}
-.library-project-banner-title {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.library-project-banner-desc {
-  color: var(--muted-foreground);
-  font-size: 0.84rem;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.library-project-banner-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-.library-matching-projects {
-  margin: 0 0 1.25rem;
-}
-.library-matching-projects-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.library-matching-project {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.65rem 0.6rem;
-  border-bottom: 1px solid var(--border);
-}
-.library-matching-project-icon {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  color: var(--project-accent, var(--muted-foreground));
-}
-.library-matching-project-main {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.library-matching-project-link {
-  color: inherit;
-  font-weight: 500;
-  line-height: 1.35;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-a.library-matching-project-link:hover {
-  text-decoration: underline;
-}
-.library-matching-project-desc {
-  color: var(--muted-foreground);
-  font-size: 0.85rem;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-.library-matching-project-filter {
-  flex: none;
-  min-height: 32px;
-  padding: 0.25rem 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  color: var(--muted-foreground);
-  font-size: 0.8rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.library-matching-project-filter:hover {
-  color: var(--foreground);
-}
+
 .library-titles-heading {
   margin: 0 0 0.35rem;
 }
@@ -3021,98 +2590,41 @@ a.library-matching-project-link:hover {
   margin: 0 0 0.75rem;
   border-bottom: 1px solid var(--border);
 }
-/* Tabs read as one segmented set: the chosen one is underlined. Too many to
-   fit (a narrow phone) scroll sideways rather than wrapping. */
-.library-tabs {
+/* Home's links to the lists (All Pages, Shared with you, Trash), where a
+   tab row would sit. Too many to fit (a narrow phone) scroll sideways. */
+.home-lists {
   display: flex;
   align-items: center;
   gap: 0.25rem;
   min-width: 0;
-  margin-bottom: -1px;
+  /* The first link's text lines up with the page's edge. */
+  margin-inline-start: -0.7rem;
   overflow-x: auto;
   scrollbar-width: none;
 }
-.library-tabs-primary {
-  display: flex;
-  gap: 0.25rem;
-}
-.library-tabs-sep {
-  flex: none;
-  width: 1px;
-  height: 1rem;
-  margin: 0 0.25rem 0.1rem;
-  background: var(--border);
-}
-.library-tabs .library-tab-trash {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-.library-tabs .library-tab-trash[aria-current="page"] {
-  border-bottom-color: var(--foreground);
-  color: var(--foreground);
-}
-.library-tabs .library-tab-trash svg {
-  width: 15px;
-  height: 15px;
-}
-.library-group-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--card);
-}
-.library-group-switch-button {
-  min-height: 30px;
-  padding: 0 0.65rem;
-  border: 0;
-  border-radius: 0.35rem;
-  color: var(--muted-foreground);
-  font-size: 0.85rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.library-group-switch-button:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
-  color: var(--foreground);
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
-}
-.library-group-switch-button[aria-pressed="true"],
-.library-group-switch-button[aria-pressed="true"]:hover:not([aria-disabled="true"]) {
-  background: var(--accent);
-  color: var(--foreground);
-}
-.library-group-switch-button[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.library-tabs::-webkit-scrollbar {
+.home-lists::-webkit-scrollbar {
   display: none;
 }
-.library-tabs .library-tab {
+.home-lists a {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: 0.4rem;
   min-height: 44px;
   padding: 0 0.7rem;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0.4rem 0.4rem 0 0;
+  border-radius: var(--radius-md);
   color: var(--muted-foreground);
   font-size: 0.9rem;
   font-weight: 500;
+  text-decoration: none;
   white-space: nowrap;
 }
-.library-tabs .library-tab:hover:not(:disabled) {
-  background: transparent;
+.home-lists a:hover {
   color: var(--foreground);
 }
-.library-tabs .library-tab[aria-pressed="true"] {
-  border-bottom-color: var(--foreground);
-  color: var(--foreground);
-}
-.library-tabs .library-tab:focus-visible {
-  outline-offset: -2px;
+.home-lists a:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
 }
 .library-options {
   display: flex;
@@ -3125,10 +2637,7 @@ a.library-matching-project-link:hover {
 .library-options .index-display {
   margin-inline-start: 0.25rem;
 }
-/* Library choice menus (ChoiceMenu.tsx, e.g. Sort). */
-.library-menu-root {
-  position: relative;
-}
+
 @layer components {
   .library-menu-button {
     max-width: 15rem;
@@ -3137,118 +2646,7 @@ a.library-matching-project-link:hover {
     white-space: nowrap;
   }
 }
-.library-menu-button svg {
-  width: 16px;
-  height: 16px;
-  color: var(--muted-foreground);
-}
-.library-menu-button .library-menu-chevron {
-  width: 14px;
-  height: 14px;
-}
-.library-menu-value {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.library-menu-button[aria-expanded="true"] {
-  background: var(--accent);
-}
-.library-menu-button[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.library-menu-button[aria-disabled="true"]:hover {
-  background: transparent;
-}
-.library-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  z-index: 20;
-  display: grid;
-  min-width: 13rem;
-  max-width: min(20rem, calc(100vw - 2rem));
-  max-height: min(22rem, calc(100dvh - 10rem));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0.3rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: var(--shadow-popover);
-}
-.library-menu-start {
-  left: 0;
-}
-/* The phone sheet's title (ChoiceMenu.tsx); the desktop menu sits under its
-   button, which names it. */
-.library-menu-title {
-  display: none;
-}
-.library-menu-end {
-  right: 0;
-}
-.library-menu .library-menu-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.55rem;
-  min-height: 36px;
-  padding: 0.45rem 0.6rem;
-  border: 0;
-  border-radius: 0.45rem;
-  font-size: 0.875rem;
-  text-align: start;
-}
-.library-menu .library-menu-item:focus-visible {
-  outline-offset: -2px;
-  background: var(--accent);
-}
-.library-menu-check {
-  margin-top: 0.1rem;
-  visibility: hidden;
-}
-.library-menu-item[aria-checked="true"] .library-menu-check {
-  visibility: visible;
-}
-.library-menu-item[aria-disabled="true"] {
-  cursor: not-allowed;
-}
-.library-menu-item[aria-disabled="true"] .library-menu-label {
-  color: var(--muted-foreground);
-}
-.library-menu-text {
-  display: grid;
-  gap: 0.1rem;
-  min-width: 0;
-}
-.library-menu-label {
-  overflow-wrap: anywhere;
-}
-.library-menu-note {
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-}
-.library-menu-separator {
-  height: 1px;
-  margin: 0.3rem 0.25rem;
-  background: var(--border);
-}
-.library-menu-action .library-menu-check {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  color: var(--muted-foreground);
-  visibility: visible;
-}
-.library-menu-action[aria-disabled="true"] {
-  cursor: not-allowed;
-}
-.library-menu-action[aria-disabled="true"] .library-menu-label,
-.library-menu-action[aria-disabled="true"] .library-menu-check {
-  color: var(--muted-foreground);
-  opacity: 0.6;
-}
+
 /* A request for another view runs a bar along the control row's bottom
    rule. It waits a moment before showing, so a quick answer never flashes. */
 .library-progress {
@@ -3310,6 +2708,10 @@ a.library-matching-project-link:hover {
   padding: 1.5rem 1rem;
   text-align: center;
 }
+/* A failure and its Try again. */
+p.library-state {
+  gap: 0.75rem;
+}
 .library-body > .library-results,
 .library-body > .library-state {
   transition: opacity 120ms;
@@ -3319,165 +2721,7 @@ a.library-matching-project-link:hover {
   opacity: 0.55;
   transition-delay: 150ms;
 }
-/* Group sections: a heading row per group, then its rows. On desktop the
-   heading sticks under the app header while its rows scroll past. The
-   heading is a disclosure button (the chevron turns when open) with the
-   group's accent: a bar at its start, a faint tint and the label's color.
-   Folded, a group shows its heading and count only. */
-.library-group + .library-group {
-  margin-top: 1.25rem;
-}
-.library-group[data-folded="true"] + .library-group {
-  margin-top: 0.4rem;
-}
-.library-group-heading {
-  --group-accent: var(--foreground);
-  --group-bar: var(--muted-foreground);
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-height: 40px;
-  margin: 0;
-  padding: 0 0.35rem 0 0.4rem;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in oklab, var(--group-bar) 6%, var(--background));
-  color: var(--muted-foreground);
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-.library-group-heading::before {
-  content: "";
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 0;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--group-bar);
-}
-.library-group-heading[data-accent="1"],
-.library-group-heading[data-accent="2"],
-.library-group-heading[data-accent="3"],
-.library-group-heading[data-accent="4"],
-.library-group-heading[data-accent="5"],
-.library-group-heading[data-accent="6"],
-.library-group-heading[data-accent="shared"],
-.library-group-heading[data-accent="device"] {
-  --group-bar: var(--group-accent);
-}
-.library-group-heading[data-accent="1"] {
-  --group-accent: var(--chart-1);
-}
-.library-group-heading[data-accent="2"] {
-  --group-accent: var(--chart-2);
-}
-.library-group-heading[data-accent="3"] {
-  --group-accent: var(--chart-3);
-}
-.library-group-heading[data-accent="4"] {
-  --group-accent: var(--chart-4);
-}
-.library-group-heading[data-accent="5"] {
-  --group-accent: var(--chart-5);
-}
-.library-group-heading[data-accent="6"] {
-  --group-accent: var(--chart-6);
-}
-.library-group-heading[data-accent="shared"] {
-  --group-accent: var(--group-shared);
-}
-.library-group-heading[data-accent="device"] {
-  --group-accent: var(--group-device);
-}
-/* Date groups: one neutral accent whose bar fades with age, Today darkest. */
-.library-group-heading[data-recency="0"] {
-  --group-bar: var(--foreground);
-}
-.library-group-heading[data-recency="1"] {
-  --group-bar: color-mix(in oklab, var(--foreground) 78%, var(--background));
-}
-.library-group-heading[data-recency="2"] {
-  --group-bar: color-mix(in oklab, var(--foreground) 60%, var(--background));
-}
-.library-group-heading[data-recency="3"] {
-  --group-bar: color-mix(in oklab, var(--foreground) 46%, var(--background));
-}
-.library-group-heading[data-recency="4"] {
-  --group-bar: color-mix(in oklab, var(--foreground) 34%, var(--background));
-}
-.library-group-heading[data-recency="5"] {
-  --group-bar: color-mix(in oklab, var(--foreground) 24%, var(--background));
-}
-.library-group-toggle {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 0.4rem;
-  min-width: 0;
-  min-height: 40px;
-  margin: 0;
-  padding: 0 0.5rem 0 0.5rem;
-  border: 0;
-  border-radius: 0.4rem;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  text-align: start;
-}
-.library-group-toggle:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--group-bar) 8%, transparent);
-}
-.library-group-toggle:focus-visible {
-  outline: 1px solid var(--ring);
-  outline-offset: -1px;
-}
-.library-group-chevron {
-  flex-shrink: 0;
-  color: var(--muted-foreground);
-  transition: transform 150ms ease;
-}
-.library-group-toggle[aria-expanded="true"] .library-group-chevron {
-  transform: rotate(90deg);
-}
-@media (prefers-reduced-motion: reduce) {
-  .library-group-chevron {
-    transition: none;
-  }
-}
-.library-group-icon {
-  flex-shrink: 0;
-  color: var(--group-accent);
-}
-.library-group-label {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--group-accent);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.library-group-count {
-  flex-shrink: 0;
-  padding: 0 0.45rem;
-  border-radius: 1rem;
-  background: var(--accent);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-.library-group-open {
-  flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  color: var(--muted-foreground);
-}
-.library-group-open:hover {
-  color: var(--foreground);
-}
-.library-group-open:focus-visible {
-  outline: 1px solid var(--ring);
-  outline-offset: -1px;
-}
+
 /* A folded group's list stays in the page for its heading to control. */
 .library-results .index-grid[hidden],
 .library-results .index-list[hidden] {
@@ -3630,23 +2874,12 @@ a.library-matching-project-link:hover {
   border: 1px solid var(--border);
   color: var(--foreground);
 }
-@media (min-width: 901px) {
-  .library-group-heading {
-    position: sticky;
-    top: var(--page-header-height);
-    z-index: 2;
-  }
-}
 @media (max-width: 960px) and (min-width: 641px) {
   .library-controls {
     flex-direction: column;
     align-items: stretch;
     gap: 0.55rem;
     border-bottom: 0;
-  }
-  .library-tabs {
-    margin-bottom: 0;
-    border-bottom: 1px solid var(--border);
   }
   .library-options {
     width: 100%;
@@ -3677,10 +2910,14 @@ a.library-matching-project-link:hover {
     min-height: 44px;
   }
 }
-/* Phones: the Project chits and tabs each scroll sideways when they don't fit,
-   the options share the next row and wrap rather than clip, every control is
-   at least 40-44px tall, and menus open as a bottom sheet. */
+/* Phones: Home's list links scroll sideways when they don't fit, the options
+   share the next row and wrap rather than clip, every control is at least
+   40-44px tall, and menus open as a bottom sheet. */
 @media (max-width: 640px) {
+  .index-back-link {
+    min-height: 44px;
+    margin-bottom: 0;
+  }
   .app-header.dashboard-header {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "nav actions" "search search";
@@ -3700,83 +2937,19 @@ a.library-matching-project-link:hover {
   .page-library.trash-view {
     padding: 1.25rem 1rem 3rem;
   }
-  .library-workspace-bar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.65rem;
-  }
-  .library-workspace-bar .library-actions {
-    display: flex;
-    justify-content: flex-end;
-  }
   .library-create-button {
     width: 100%;
     max-width: none;
   }
-  .project-filter-bar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .project-filter-bar::-webkit-scrollbar {
-    display: none;
-  }
-  .project-chit {
-    flex: none;
-    min-height: 40px;
-  }
-  .project-popover {
-    position: fixed;
-    top: auto;
-    right: 0.75rem;
-    bottom: calc(0.75rem + env(safe-area-inset-bottom));
-    left: 0.75rem;
-    width: auto;
-    max-height: 65dvh;
-    border-radius: 0.9rem;
-  }
-  .library-group-switch {
-    flex: 1 1 100%;
-  }
-  .library-group-switch-button {
-    flex: 1 1 0;
-    min-height: 40px;
-  }
-  .library-project-banner {
-    flex-wrap: wrap;
-    gap: 0.65rem;
-  }
-  .library-project-banner-info {
-    flex: 1 1 100%;
-  }
-  .library-project-banner-actions {
-    flex-wrap: wrap;
-  }
-  .library-project-banner-actions .library-project-add,
-  .library-project-banner-actions .library-project-open {
-    min-height: 40px;
-  }
-  .library-project-clear {
-    width: 40px;
-    height: 40px;
-  }
+
   .library-controls {
     flex-direction: column;
     align-items: stretch;
     gap: 0.5rem;
     border-bottom: 0;
   }
-  .library-tabs {
+  .home-lists {
     contain: inline-size;
-    gap: 0.1rem;
-    margin-bottom: 0;
-    border-bottom: 1px solid var(--border);
-  }
-  .library-tabs .library-tab {
-    padding: 0 0.5rem;
-  }
-  .library-tabs-sep {
-    margin: 0 0.15rem 0.1rem;
   }
   /* On phones: Row 1 is the full-width By date | By Project switch; Row 2
      pairs the flexible Sort button with the Grid/List toggle flush right. */
@@ -3793,54 +2966,12 @@ a.library-matching-project-link:hover {
   .library-options > .index-display {
     margin-inline-start: 0;
   }
-  .index-display .index-display-button {
-    width: 44px;
-    height: 44px;
-  }
-  .library-menu-button {
-    width: 100%;
-    min-height: 44px;
-    max-width: none;
-    justify-content: flex-start;
-  }
-  .library-menu-button .library-menu-chevron {
-    margin-inline-start: auto;
-  }
-  .library-menu {
-    position: fixed;
-    top: auto;
-    right: 0.75rem;
-    bottom: calc(0.75rem + env(safe-area-inset-bottom));
-    left: 0.75rem;
-    max-width: none;
-    max-height: 60dvh;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-sheet);
-  }
-  .library-menu-title {
-    display: block;
-    margin: 0;
-    padding: 0.5rem 0.6rem 0.35rem;
-    color: var(--muted-foreground);
-    font-size: 0.8rem;
-    font-weight: 600;
-  }
-  .library-menu .library-menu-item {
-    min-height: 44px;
-    align-items: center;
-  }
+
   .library-view .index-columns,
   .library-view .index-page-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .library-group-heading,
-  .library-group-toggle {
-    min-height: 44px;
-  }
-  .library-group-open {
-    width: 44px;
-    height: 44px;
-  }
+
   .library-body {
     min-height: 14rem;
   }

@@ -1,4 +1,4 @@
-import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
+import { OUTPUT_FRAME_URL } from "../shared/output-view.ts";
 import { libraryOrigin, outputFrameUrl } from "../shared/output-frame-config.ts";
 import { viewerCsp } from "../shared/viewer-csp.ts";
 
@@ -18,7 +18,7 @@ const escapeAttribute = (value: string): string =>
  * Configure the app shell at delivery, including shells used by link previews.
  * A configured shell names the output frame URL (`value`, or the build's
  * default) and, with `library`, the library origin views import the catalog
- * from (viewer/anywidget-view.ts), with the CSP that admits both. With no
+ * from (viewer/module-view.ts), with the CSP that admits both. With no
  * deployment overrides the shell uses its build-time policy. Asset bytes stay immutable;
  * configured HTML has no build-time validator.
  */

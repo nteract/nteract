@@ -51,8 +51,11 @@
   overflow: clip visible;
   margin-inline: calc(-1 * var(--wg-caret-room));
 }
+/* wg-scroller is a flex container. Without min-width: 0 a table wider than
+   the column stretches wg-content, and .pages-table-scroll never scrolls. */
 .wordgard-document > wg-scroller > wg-content {
   padding-inline: var(--wg-caret-room);
+  min-width: 0;
 }
 .wordgard-document {
   --lock-link-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='11' x='3' y='11' rx='2' ry='2'/%3E%3Cpath d='M7 11V7a5 5 0 0 1 10 0v4'/%3E%3C/svg%3E");
@@ -585,6 +588,40 @@
   position: static;
   margin-inline-start: auto;
 }
+.pages-chart-header .pages-view-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+}
+.pages-chart-header .pages-view-reset[hidden] {
+  display: none;
+}
+.pages-chart-header .pages-view-reset svg {
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+}
+.pages-chart-header .pages-view-reset:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.pages-chart-header .pages-view-reset:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
 .pages-anywidget-view {
   margin: 0;
 }
@@ -951,36 +988,179 @@
   opacity: 1;
   pointer-events: auto;
 }
+/* Keep the actions reachable halfway down a long inline table. */
+.pages-table-block:not([data-table-expanded]) > .pages-table-actions:has(.pages-table-maximize) {
+  position: sticky;
+  top: calc(var(--page-header-height) + var(--status-stack-height, 0px) + 4px);
+  right: auto;
+  width: max-content;
+  margin-left: auto;
+}
+/* Keep the hover targets inside the table as it widens, just above the
+   editable header. Use the existing top margin for the lower half. */
+@media (hover: hover) and (pointer: fine) and (width > 600px) {
+  .wordgard-document
+    wg-content
+    .pages-table-block:has(> .pages-table-actions > .pages-table-maximize):not(
+      [data-table-expanded]
+    ) {
+    margin-top: 0;
+    padding-top: 16px;
+    & > .pages-table-actions {
+      margin-top: -28px;
+      margin-bottom: -2px;
+    }
+    &::before,
+    &::after {
+      top: 17px;
+    }
+  }
+}
+/* Touch has no hover. Give the controls their own row so the last
+   column header remains editable, even on a phone. */
+@media (hover: none), (pointer: coarse), (max-width: 600px) {
+  .pages-table-actions:has(.pages-table-maximize) {
+    border: 0;
+    background: var(--background);
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .pages-table-actions:has(.pages-table-maximize) .wordgard-diagram-action {
+    width: 44px;
+    height: 44px;
+  }
+}
+/* Keep the existing contenteditable and formatting tools together. Let the
+   fixed table escape wg-scroller's stacking context. The browser caret
+   follows both axes of the table scroller and clips at its edges. */
+@media screen {
+  :root:has(.pages-table-block[data-table-expanded]) {
+    overflow: hidden;
+  }
+  .wordgard-document > wg-scroller:has(.pages-table-block[data-table-expanded]) {
+    z-index: auto;
+  }
+  .wordgard-document > wg-scroller:has(.pages-table-block[data-table-expanded]) > wg-cursor-layer {
+    display: none;
+  }
+  .wordgard-document wg-content .pages-table-block[data-table-expanded] {
+    position: fixed;
+    inset: var(--vv-top, 0px) 0 auto;
+    z-index: 65;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    height: var(--vv-height, 100dvh);
+    /* Override the centered prose measure when a sibling is Wide. */
+    max-width: none !important;
+    margin: 0;
+    padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    background: var(--background);
+    caret-color: var(--foreground);
+    overscroll-behavior: contain;
+    /* The inline scroll shadows span their entire block. */
+    &::before,
+    &::after {
+      content: none;
+    }
+  }
+  .pages-table-block[data-table-expanded] > .pages-table-actions {
+    position: static;
+    min-height: max(44px, var(--status-stack-height, 0px));
+    align-items: flex-start;
+    justify-content: flex-end;
+    margin-bottom: 6px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .pages-table-block[data-table-expanded] .pages-table-maximize {
+    width: 44px;
+    height: 44px;
+  }
+  .pages-table-block[data-table-expanded] .pages-wide-toggle {
+    display: none;
+  }
+  .pages-table-block[data-table-expanded] > .pages-table-scroll {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .pages-table-block[data-pin-header] tr > [data-table-header="true"] {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  .app:has(.pages-table-block[data-table-expanded]) .status-stack {
+    z-index: 66;
+    position: fixed;
+    inset: calc(var(--vv-top, 0px) + max(6px, env(safe-area-inset-top)))
+      max(64px, calc(env(safe-area-inset-right) + 56px)) auto env(safe-area-inset-left);
+  }
+  .app:has(.pages-table-block[data-table-expanded]) .toolbar-host:has(.is-pinned) {
+    padding: 0 12px;
+    border: 0;
+  }
+  .app:has(.pages-table-block[data-table-expanded]) .rich-toolbar.is-pinned {
+    height: 44px;
+    max-width: 100%;
+    padding: 0;
+    margin: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .wordgard-editor:has(.pages-table-block[data-table-expanded]) > .wordgard-caret-layer {
+    position: fixed;
+    z-index: 65;
+  }
+  body:has(.pages-table-block[data-table-expanded])
+    :is(.mobile-bar, .reading-comment-action, .selection-comment-action) {
+    z-index: 66;
+  }
+  body:has(.mobile-bar, .reading-comment-action) .pages-table-block[data-table-expanded] {
+    padding-bottom: calc(64px + var(--safe-area-bottom, 0px));
+  }
+}
 .wordgard-dataframe-header .wordgard-diagram-actions {
   position: static;
   margin-left: auto;
   flex-shrink: 0;
 }
-/* Hide the Wide/Fit toggle whenever no margin room exists to widen into. */
-@media (max-width: 1120px) {
-  .pages-wide-toggle,
-  .pages-table-actions {
+/* wordgard.css loads before app.css. Outrank .icon-button and remove the
+   entire action bar (including its flex gap) when Wide/Fit is its only item. */
+.wordgard-diagram-actions > .pages-wide-toggle,
+.wordgard-diagram-actions:has(> .pages-wide-toggle:only-child) {
+  @media (max-width: 1120px) {
+    display: none;
+  }
+  @media screen and (width > 1440px) and (max-width: 1500px) {
+    .page-outline ~ .document & {
+      display: none;
+    }
+  }
+  .document.with-comments &,
+  .document:has(> .comment-margin) &,
+  :is(.comments, .comment-popover) &,
+  .render-page & {
     display: none;
   }
 }
-@media screen and (width > 1440px) and (max-width: 1500px) {
-  .page-outline ~ .document .pages-wide-toggle,
-  .page-outline ~ .document .pages-table-actions {
-    display: none;
+@media (max-width: 1120px) {
+  .wordgard-dataframe-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 .wordgard-document wg-content :is(td, th)[data-auto-align="right"] {
   text-align: right;
-}
-.document.with-comments .pages-wide-toggle,
-.document.with-comments .pages-table-actions,
-.document:has(> .comment-margin) .pages-wide-toggle,
-.document:has(> .comment-margin) .pages-table-actions,
-:is(.comments, .comment-popover) .pages-wide-toggle,
-:is(.comments, .comment-popover) .pages-table-actions,
-.render-page .pages-wide-toggle,
-.render-page .pages-table-actions {
-  display: none;
 }
 .wordgard-diagram-copy-error {
   position: absolute;
@@ -1239,93 +1419,24 @@
   tr
   > [data-table-header="true"]:first-child {
   background: color-mix(in oklab, var(--muted) 75%, var(--card));
-  z-index: 3;
+  z-index: 4;
+}
+/* A cell can be empty or pinned. Keep its discussion visible over its
+   own background without moving the grid or obscuring a selection. */
+.wordgard-document wg-content :is(td, th):is(.comment-passage, .comment-draft-passage) {
+  outline: 1px solid var(--comment-anchor-line);
+  outline-offset: -1px;
 }
 /* Selection takes precedence over header, hover and sticky-column styling. */
 .wordgard-document :is(wg-content, :where(.preview-content)) .wg-selected-cell {
   background: var(--accent) !important;
   box-shadow: inset 0 0 0 1px var(--primary) !important;
 }
-.pages-table-menu {
-  position: fixed;
-  z-index: 100;
-  width: 244px;
-  max-height: calc(100dvh - 24px);
-  overflow-y: auto;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--popover);
-  box-shadow: var(--shadow-popover);
-  color: var(--popover-foreground);
-  font:
-    13px/1.4 ui-sans-serif,
-    system-ui,
-    sans-serif;
-}
-.pages-table-menu button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 36px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.pages-table-menu button:hover,
-.pages-table-menu button:focus-visible {
-  background: var(--accent);
-  color: var(--accent-foreground);
-  outline: none;
-}
-.pages-table-menu button.table-menu-delete {
-  color: var(--destructive);
-}
-.pages-table-menu button.table-menu-divider {
-  border-top: 1px solid var(--border);
-  border-radius: 0;
-  margin-top: 4px;
-  padding-top: 12px;
-}
-.pages-table-menu form {
-  padding: 8px;
-}
-.pages-table-menu label {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-}
-.pages-table-menu input {
-  width: 72px;
-  padding: 7px;
-  border: 1px solid var(--input);
-  border-radius: 6px;
-  font: inherit;
-  background: var(--background);
-  color: var(--foreground);
-}
-.pages-table-menu form button {
-  justify-content: center;
-  background: var(--secondary);
-  color: var(--secondary-foreground);
-}
-@media (max-width: 600px) {
-  .pages-table-menu button {
-    min-height: 44px;
-  }
-}
 .pages-highlight-menu {
   position: fixed;
   z-index: 100;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1333,20 +1444,40 @@
   box-shadow: var(--shadow-popover);
   color: var(--popover-foreground);
 }
-.pages-highlight-menu button {
+.pages-color-palette {
+  --swatch-size: 34px;
+  width: min(calc(var(--swatch-columns) * var(--swatch-size)), 100vw - 32px);
+}
+.color-label {
+  padding: 6px 8px 3px;
+  font: 500 12px/1.4 system-ui;
+  color: var(--muted-foreground);
+}
+.color-options {
+  display: grid;
+  grid-template-columns: repeat(var(--swatch-columns), minmax(0, 1fr));
+}
+.pages-color-palette .light-label {
+  align-self: center;
+  text-align: center;
+  font: 500 11px/1.4 system-ui;
+  color: var(--muted-foreground);
+}
+.pages-color-palette .color-options button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  min-width: 0;
+  height: var(--swatch-size);
+  font: 600 19px/1 system-ui;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: inherit;
   cursor: pointer;
 }
-.pages-highlight-menu .highlight-swatch::before {
+.pages-color-palette .highlight-swatch::before {
   content: "";
   width: 20px;
   height: 20px;
@@ -1355,25 +1486,23 @@
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 15%, transparent);
 }
 /* Dark-mode highlights are opaque, so the swatch shows the exact fill. */
-:root.dark .pages-highlight-menu .highlight-swatch::before {
+:root.dark .pages-color-palette .highlight-swatch::before {
   background: var(--pages-highlight);
 }
-.pages-highlight-menu button:hover,
-.pages-highlight-menu button:focus-visible {
+.pages-color-palette .color-options button:hover {
   background: var(--accent);
-  outline: none;
 }
-.pages-highlight-menu .highlight-swatch[aria-checked="true"] {
+.pages-color-palette .color-options button:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+  background: var(--accent);
+}
+.pages-color-palette button[aria-checked="true"] {
   box-shadow: inset 0 0 0 2px var(--ring);
 }
-.pages-highlight-menu button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-@media (max-width: 600px) {
-  .pages-highlight-menu button {
-    width: 44px;
-    height: 44px;
+@media (max-width: 600px), (pointer: coarse) {
+  .pages-color-palette {
+    --swatch-size: 44px;
   }
 }
 .wordgard-table-convert {
@@ -1689,6 +1818,38 @@ div.pages-equation .pages-equation-rendered {
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--border);
+}
+.math-preview-pill-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+/* One hairline: under a hint or error, the foot's line is the separator. */
+.math-preview-pill-foot + .math-preview-pill-actions {
+  padding-top: 0;
+  border-top: 0;
+}
+.math-preview-pill-keys {
+  margin-right: auto;
+  padding-right: 12px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.math-preview-pill-keys kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 11px;
+}
+.math-preview-pill-keys kbd:not(:first-child) {
+  margin-left: 8px;
 }
 
 /* Match prose typography for text runs inside equations (`\text{…}`).
@@ -2148,10 +2309,21 @@ span.unknown-node {
   --document-outer-inset: 1.5rem;
   --article-inset: 1.5rem;
 }
+/* Render links have no app bar or navigation rows around the title. */
+@media screen {
+  .document.render-page article {
+    padding-top: 1rem;
+  }
+  .render-page .document-title {
+    padding-bottom: 0.6rem;
+    margin-bottom: 1.5rem;
+  }
+}
 /* A render is for reading: no Maximize or Copy on diagrams, charts, views
    or equations. Maximize would put `?view=` in the address, which on this
    route draws one view alone. */
-.render-page .wordgard-diagram-actions {
+.render-page .wordgard-diagram-actions,
+.render-page .pages-view-reset {
   display: none;
 }
 /* The render page (render-page.ts): its footnotes, listed below the Page's

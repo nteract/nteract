@@ -22,7 +22,7 @@ import { freeing } from "../test/free-docs.mjs";
 import { commentSpansMeasure } from "./comment-text.ts";
 
 const maxDepth = fuzzDepth;
-const trees = pageTreeArbitrary({ maxDepth });
+const trees = pageTreeArbitrary({ maxDepth, textColors: true });
 // JSON data carries semantic attributes, not a JavaScript object's prototype.
 const snapshot = (tree) => JSON.parse(JSON.stringify(tree.toJSON()));
 // Spans as stored: plain data, marks always set, and adjacent text runs with

@@ -114,7 +114,8 @@ async function leaveUnedited(person) {
   await expect(content(tab)).toContainText("shared garden");
   await expect.poll(receipts).toBeGreaterThan(0);
   assert.deepEqual(await storedPending(tab), [false]);
-  await tab.goto(`${origin}/`);
+  // The full list shows a Page once; Home can show it in two sections.
+  await tab.goto(`${origin}/pages`);
   await expect(tab.locator(".library-view")).toBeVisible({ timeout: 30000 });
   await expect(libraryRows(tab)).toHaveCount(1, { timeout: 30000 });
   await expect(tab.getByText("On this device")).toHaveCount(0);
@@ -195,11 +196,11 @@ try {
   await expect(content(owner)).toContainText("shared garden");
   await owner.getByRole("button", { name: "Share", exact: true }).click();
   await expect(
-    owner.getByRole("dialog", { name: "Share Page" }).getByLabel("Invite by email"),
+    owner.getByRole("dialog", { name: "Share Page" }).getByLabel("Add a person"),
   ).toBeVisible();
-  await owner.getByLabel("Invite by email").fill("alice@localhost");
+  await owner.getByLabel("Add a person").fill("alice@localhost");
   await owner.getByLabel("Access", { exact: true }).selectOption("editor");
-  await owner.getByRole("button", { name: "Invite", exact: true }).click();
+  await owner.getByRole("button", { name: "Add", exact: true }).click();
   await expectPendingInvite(
     owner.getByRole("dialog", { name: "Share Page" }),
     "alice@localhost",
@@ -217,6 +218,7 @@ try {
   // Refresh the owner's ledger after the invitations have been claimed.
   await owner.reload();
   await owner.getByRole("button", { name: "Share", exact: true }).click();
+  await owner.getByRole("button", { name: /^Manage access/ }).click();
   const editorName = identities[1].body.identity.displayName;
   const editorRole = owner.getByLabel(`Role for ${editorName}`, { exact: true });
   await expect(editorRole).toHaveValue("editor");
@@ -270,7 +272,7 @@ try {
     await tab.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
     const next = await owner.context().newPage();
     next.on("pageerror", (error) => report.errors.push(error.message));
-    await next.goto(`${origin}/`);
+    await next.goto(`${origin}/pages`);
     await expect(next.locator(".library-view")).toBeVisible({ timeout: 30000 });
     assert.deepEqual(await storedPending(next), [true]);
     await expect(libraryRows(next)).toHaveCount(1, { timeout: 30000 });

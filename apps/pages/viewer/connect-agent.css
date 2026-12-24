@@ -1,0 +1,256 @@
+/* Styles for the public /connect agent onboarding page. Shared Worker-page
+   shell rules (.agent-setup, h1, .setup-intro, .setup-action) live in
+   style.css so OAuth consent and starting screens reuse them. */
+
+.agent-setup > section {
+  padding: 1.75rem 0;
+  border-top: 1px solid var(--border);
+}
+.agent-setup [id] {
+  scroll-margin-top: 4.5rem;
+}
+.agent-setup h2 {
+  font-size: 1.15rem;
+  font-weight: 600;
+  margin: 0 0 1rem;
+}
+.agent-setup h2 > span {
+  color: var(--muted-foreground);
+  margin-right: 0.7rem;
+  font-size: 0.9rem;
+}
+.setup-permissions {
+  margin: 1.25rem 0;
+}
+.setup-permissions > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0.5rem 0;
+}
+.setup-permissions dt {
+  min-width: 160px;
+  font-weight: 500;
+}
+.setup-permissions dd {
+  margin: 0;
+}
+.setup-permissions dd span {
+  color: var(--muted-foreground);
+}
+.agent-setup .setup-note {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+.setup-guide-link {
+  font-size: 0.875rem;
+  text-underline-offset: 0.2em;
+}
+.setup-field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 1.5rem 0 0.4rem;
+  min-height: 36px;
+}
+.setup-field-label h3,
+.setup-field-label h4 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin: 0;
+}
+.setup-eyebrow {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+.setup-endpoint-card {
+  margin: 1.25rem 0 0;
+  padding: 0.85rem 1rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.setup-endpoint-card .setup-field-label {
+  margin: 0 0 0.5rem;
+  min-height: 32px;
+}
+.setup-client-picker {
+  margin: 1rem 0 0;
+}
+.setup-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.25rem;
+  margin: 0 0 1rem;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.setup-tabs[hidden] {
+  display: none;
+}
+.setup-tab-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 18px;
+  margin: 0 0.1rem;
+  background: var(--border);
+}
+.setup-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0.4rem 0.56rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.setup-tab-icon {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.setup-tab-icon-tile {
+  border-radius: 3px;
+}
+.setup-tab:hover {
+  color: var(--foreground);
+}
+.setup-tab[aria-selected="true"] {
+  background: var(--card);
+  color: var(--foreground);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+  font-weight: 600;
+}
+.setup-tab:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.setup-panel {
+  padding: 1.25rem 1.35rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.setup-panel > :last-child {
+  margin-bottom: 0;
+}
+.setup-panel + .setup-panel {
+  margin-top: 1rem;
+}
+.setup-panel[hidden] {
+  display: none;
+}
+.setup-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.85rem;
+  font-size: 1.02rem;
+  font-weight: 600;
+}
+.setup-panel-title .setup-tab-icon {
+  width: 18px;
+  height: 18px;
+}
+.setup-panel h4 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.setup-steps {
+  margin: 0.5rem 0 1rem;
+  padding-left: 1.35rem;
+}
+.setup-steps li {
+  overflow-wrap: anywhere;
+  margin: 0.7rem 0;
+  line-height: 1.55;
+}
+.setup-steps .setup-value {
+  margin-top: 0.5rem;
+}
+.setup-steps .setup-copy,
+.setup-panel > .setup-copy {
+  margin-top: 0.5rem;
+}
+.setup-callout {
+  margin: 0.85rem 0 1rem;
+  padding: 0.75rem 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  font-size: 0.9rem;
+}
+.setup-callout p {
+  margin: 0;
+}
+.setup-copy {
+  font-size: 0.8rem;
+  border-color: var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.35rem 0.65rem;
+}
+/* Config and code keep their lines and indentation; a narrow screen scrolls
+   them sideways. Prose prompts (setup-prose) wrap. */
+.setup-value {
+  margin: 0;
+  background: var(--muted);
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md);
+  white-space: pre;
+  overflow-x: auto;
+  font-size: 0.85rem;
+}
+.setup-value.setup-prose {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.setup-copy-status {
+  min-height: 1.5em;
+  font-size: 0.85rem;
+  margin: 0;
+  color: var(--primary);
+  position: sticky;
+  bottom: 0;
+  background: var(--background);
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--border);
+}
+.setup-copy-status:empty {
+  display: none;
+}
+.setup-details {
+  margin: 0.85rem 0;
+}
+.setup-details summary {
+  cursor: pointer;
+  font-weight: 500;
+  padding: 0.45rem 0;
+}
+.setup-details > .setup-copy {
+  margin-top: 0.6rem;
+}
+@media (max-width: 600px) {
+  .setup-panel {
+    padding: 1rem;
+  }
+  .setup-tab-sep {
+    display: none;
+  }
+}

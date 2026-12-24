@@ -14,7 +14,6 @@ import {
   listingView,
   pageRow,
   pagesRequest,
-  projectRow,
   projectTitles,
   projectsRequest,
 } from "./listing.ts";
@@ -27,10 +26,10 @@ const TABLE = new URL("../test/fixtures/machines/listing.json", import.meta.url)
 
 test("the listing table runs through the pure machine", async () => {
   assert.deepEqual(await runTable(listingMachine, loadTable(TABLE)), {
-    rows: 94,
+    rows: 95,
     pairs: 77,
     unreachable: 3,
-    cases: 26,
+    cases: 27,
   });
 });
 
@@ -142,6 +141,21 @@ test("a return refresh that goes unanswered keeps the rows and their cursor", as
   assert.equal(requests[4].cursor, "c2", "Load more continues where the rows ended");
 });
 
+test("a return refresh on an empty listing stays empty while the recheck is in flight", async () => {
+  const { listing, requests, view } = harness();
+  listing.load();
+  requests[0].resolve({ items: [], cursor: null });
+  await settle();
+  assert.equal(view().empty, true);
+  listing.refresh();
+  assert.equal(view().refreshing, true);
+  assert.equal(view().empty, true, "an empty listing stays empty during a background recheck");
+  requests[1].resolve({ items: [], cursor: null });
+  await settle();
+  assert.equal(view().empty, true);
+  assert.equal(view().refreshing, false);
+});
+
 test("a return refresh the server answers with an error lists nothing", async () => {
   const { listing, requests, view, ids } = harness();
   listing.load({ projectId });
@@ -153,6 +167,23 @@ test("a return refresh the server answers with an error lists nothing", async ()
   assert.equal(view().failed, true);
   assert.equal(view().failureCode, "project_not_found");
   assert.deepEqual(ids(), ["child"], "the rows are hidden by the failed view, not erased");
+  // Focus returns do not keep hammering a missing Project with 404s.
+  listing.refresh();
+  assert.equal(requests.length, 2, "refresh skips reloading after project_not_found");
+});
+
+test("return refresh still retries a transient first-page failure", async () => {
+  const { listing, requests, view } = harness();
+  listing.load({ projectId });
+  requests[0].reject(new Error("Temporary outage"));
+  await settle();
+  assert.equal(view().failed, true);
+  assert.equal(view().failureCode, null);
+  listing.refresh();
+  assert.equal(requests.length, 2);
+  requests[1].resolve({ items: [{ id: "back" }], cursor: null });
+  await settle();
+  assert.equal(view().failed, false);
 });
 
 test("a search supersedes the request in flight and its late rows never show", async () => {
@@ -451,13 +482,24 @@ test("library Page rows retain only host-disclosed Project membership", () => {
     contentUpdatedAt: null,
     project: { id: projectId, title: "Launch", href: `/project/${projectId}` },
     shared: false,
+    owner: null,
+    role: null,
     local: null,
   });
   assert.deepEqual(pageRow({ page_id: pageId, title: "Notes" }).project, null);
   // A shared row's place from the device cache names nothing.
-  const held = pageRow({ page_id: pageId, shared: true, held: true, title: "Secret" });
+  const held = pageRow({
+    page_id: pageId,
+    shared: true,
+    held: true,
+    title: "Secret",
+    owner: { key: "k1", name: "Rin Okafor" },
+    role: "editor",
+  });
   assert.equal(held.held, true);
   assert.equal(held.title, "");
+  assert.equal(held.owner, null);
+  assert.equal(held.role, null);
   assert.equal(
     pageRow({ page_id: pageId, updated_at: "2026-11-01T18:00:00.000Z" }).activityAt,
     "2026-11-01T18:00:00.000Z",
@@ -478,6 +520,28 @@ test("library Page rows retain only host-disclosed Project membership", () => {
   assert.equal(pageRow({ page_id: pageId, shared: true }).href, `/p/${pageId}`);
 });
 
+test("a shared row keeps the owner and role the host named, and nothing malformed", () => {
+  const row = (fields) => pageRow({ page_id: pageId, shared: true, ...fields });
+  const named = row({
+    owner: { key: "k1", name: "Rin Okafor", picture: "https://avatars.example/rin.png" },
+    role: "commenter",
+  });
+  assert.deepEqual(named.owner, {
+    key: "k1",
+    name: "Rin Okafor",
+    picture: "https://avatars.example/rin.png",
+  });
+  assert.equal(named.role, "commenter");
+  assert.deepEqual(row({ owner: { key: "k1", name: "Rin Okafor" } }).owner, {
+    key: "k1",
+    name: "Rin Okafor",
+    picture: null,
+  });
+  for (const owner of [undefined, null, "Rin", { name: "Rin" }, { key: "k1" }, { key: 1, name: 2 }])
+    assert.equal(row({ owner }).owner, null);
+  for (const role of [undefined, "owner", "none", 3]) assert.equal(row({ role }).role, null);
+});
+
 test("a library row links to its Page with the title's slug, and opens it at that address", () => {
   const row = pageRow({ page_id: pageId, title: "Q3: Launch plan" });
   assert.equal(row.title, "Q3: Launch plan");
@@ -490,19 +554,6 @@ test("a library row links to its Page with the title's slug, and opens it at tha
     assert.equal(bare.href, `/p/${pageId}`, String(title));
     assert.equal(bare.slug, null, String(title));
   }
-});
-
-test("a /projects row carries its description only when there is one", () => {
-  assert.deepEqual(projectRow({ project_id: projectId, title: "Launch", description: "  " }), {
-    id: projectId,
-    title: "Launch",
-    description: "",
-    href: `/project/${projectId}`,
-  });
-  assert.equal(
-    projectRow({ project_id: projectId, description: "Where it lives." }).description,
-    "Where it lives.",
-  );
 });
 
 test("a change to any param supersedes the request in flight; typing keeps the other params", async () => {
@@ -1016,4 +1067,20 @@ test("a reply asked for before a patch is never written after it", async () => {
   requests[3].resolve({ items: [{ id: "mine" }], cursor: null, principal: "alice" });
   await settle();
   assert.deepEqual(cache.read("alice", { access: "owned" }), [{ id: "mine" }]);
+});
+
+test("a first page owns its stream through pagination, until replacement or disconnect", async () => {
+  const { listing, requests, disconnect } = harness();
+  listing.load();
+  const first = requests[0];
+  first.resolve({ items: [{ id: "one" }], cursor: "more" });
+  await settle();
+  listing.more();
+  assert.equal(first.signal.aborted, false);
+  assert.equal(requests[1].signal, first.signal);
+  listing.load({ access: "shared" });
+  assert.equal(first.signal.aborted, true);
+  assert.equal(requests[2].signal.aborted, false);
+  disconnect();
+  assert.equal(requests[2].signal.aborted, true);
 });

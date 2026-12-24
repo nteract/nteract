@@ -1,9 +1,19 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { MoreHorizontal, Share2, UsersRound } from "lucide-react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { Copy, MoreHorizontal, Share2, UsersRound } from "lucide-react";
+import { pageMarkdown } from "../model/markdown-export.ts";
 import { SharingControls } from "./SharingControls.tsx";
 import { ProjectSharing } from "./ProjectSharing.tsx";
 import { ActivityList, PageActivity, activitySessions, usePageActivity } from "./PageActivity.tsx";
 import { initialPageMenu, pageMenuEffects, transition } from "./page-menu-machine.ts";
+import "./page-menu.css";
 
 export type ActivitySession = import("./PageActivity.tsx").ActivitySession;
 export type ActivityPassage = import("./PageActivity.tsx").ActivityPassage;
@@ -15,8 +25,13 @@ export type ProjectSharingProject = import("./ProjectSharing.tsx").ProjectSharin
 export type ProjectSharingTool = import("./ProjectSharing.tsx").ProjectSharingTool;
 export type SharingControlsSession = import("./SharingControls.tsx").SharingControlsSession;
 export type PageControlsSession = ActivitySession & SharingControlsSession;
+/** The page menu's sections, in the order they show. */
+export type PageMenuGroup = "view" | "copy" | "page" | "danger";
 export type PageMenuAction = {
   key: string;
+  /** The menu section the entry belongs to. A rule separates two entries in
+   * a row whose groups differ. */
+  group?: PageMenuGroup;
   label: string;
   icon?: import("react").ComponentType<{
     size?: number;
@@ -27,6 +42,118 @@ export type PageMenuAction = {
   kbd?: string;
   attributes?: import("react").ButtonHTMLAttributes<HTMLButtonElement>;
 };
+/** Keep Markdown serialization in the editor bundle and run it only on click. */
+export function copyMarkdownAction(
+  session: import("./session.ts").PageSession,
+  notify: (message: string) => void,
+): PageMenuAction | null {
+  if (!session.access?.canRead || session.accessDenied) return null;
+  return {
+    key: "copy-markdown",
+    group: "copy",
+    label: "Copy as Markdown",
+    icon: Copy,
+    async run() {
+      try {
+        if (!session.access?.canRead || session.accessDenied) return;
+        const page = session.markdownProjection();
+        if (!page) return;
+        await navigator.clipboard.writeText(pageMarkdown(page));
+        notify("Markdown copied");
+      } catch {
+        notify("Could not copy the Markdown. Try again.");
+      }
+    },
+  };
+}
+
+/** The menu's entries with a separator wherever the group changes. */
+function menuRows(
+  actions: readonly PageMenuAction[],
+  row: (action: PageMenuAction) => import("react").ReactNode,
+) {
+  return actions.map((action, index) => (
+    <Fragment key={action.key}>
+      {index > 0 && action.group !== actions[index - 1].group && (
+        <div className="menu-separator" role="separator" />
+      )}
+      {row(action)}
+    </Fragment>
+  ));
+}
+
+/** Opens the phone header's surfaces from elsewhere, such as the Go to sheet. */
+export type PageCommands = {
+  share: () => void;
+  /** Opens the activity panel, given how many sessions are here. */
+  activity: (count: number) => void;
+};
+
+const SECTION_LABELS: Record<string, string> = { copy: "Copy and export", page: "Page" };
+
+/**
+ * The page actions as a list in the phone Go to sheet, in place of its
+ * search: who is here, then `actions` in their sections. Choosing a row
+ * closes the sheet first, so what the action opens takes focus after the
+ * sheet has returned it. Like the phone's ⋯ menu, a row takes an action's
+ * label, icon and `run`: `kbd` and `attributes` describe the desktop menu's
+ * button (its shortcut and the toolbar it controls).
+ */
+export function PageActionsList({
+  session,
+  actions,
+  onClose,
+  onActivity,
+}: {
+  session: ActivitySession;
+  actions: readonly PageMenuAction[];
+  onClose: () => void;
+  onActivity: (count: number) => void;
+}) {
+  const { count } = usePageActivity(session, false);
+  const left = useRef(false);
+  const leaveFor = (run: () => void) => () => {
+    if (left.current) return;
+    left.current = true;
+    onClose();
+    requestAnimationFrame(run);
+  };
+  return (
+    <div className="go-to-more">
+      {count > 0 && (
+        <button type="button" className="picker-page" onClick={leaveFor(() => onActivity(count))}>
+          <UsersRound size={18} aria-hidden="true" />
+          <span>Here now</span>
+          <span className="menu-detail">{`${count} ${count === 1 ? "session" : "sessions"}`}</span>
+        </button>
+      )}
+      {actions.map((action, index) => {
+        const Icon = action.icon;
+        const starts = index === 0 || action.group !== actions[index - 1].group;
+        const heading = starts && action.group ? SECTION_LABELS[action.group] : undefined;
+        return (
+          <Fragment key={action.key}>
+            {starts &&
+              (heading ? (
+                <h3 className="picker-section">{heading}</h3>
+              ) : (
+                (index > 0 || count > 0) && <div className="menu-separator" role="separator" />
+              ))}
+            <button
+              type="button"
+              className={action.danger ? "picker-page danger" : "picker-page"}
+              onClick={leaveFor(action.run)}
+            >
+              {Icon && <Icon size={18} aria-hidden="true" />}
+              <span>{action.label}</span>
+            </button>
+          </Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
 export type PageControlsProps = {
   phone: boolean;
   session: PageControlsSession;
@@ -39,6 +166,7 @@ export type PageControlsProps = {
   onReveal?: (passage: ActivityPassage) => void;
   activityDisclosure?: import("react").Ref<HTMLDetailsElement>;
   actionsDisclosure?: import("react").Ref<HTMLDetailsElement>;
+  commands?: import("react").Ref<PageCommands>;
   children?: import("react").ReactNode;
 };
 
@@ -77,6 +205,7 @@ function Controls({
   onReveal,
   activityDisclosure,
   actionsDisclosure,
+  commands,
   children,
 }: PageControlsProps) {
   const [state, setState] = useState(() => initialPageMenu(phone));
@@ -132,6 +261,15 @@ function Controls({
     if (next !== previous) setState(next);
     run(pageMenuEffects(previous, next, event), domEvent);
   };
+  useImperativeHandle(commands, () => ({
+    share: () => dispatch({ type: "share", open: true }),
+    // The activity panel opens from the ⋯ menu's Activity entry.
+    activity: (count) => {
+      if (count <= 0) return;
+      if (current.current.view !== "menu") dispatch({ type: "toggle" });
+      dispatch({ type: "choose", item: "activity", activity: count });
+    },
+  }));
   const projectTool = tool as ProjectSharingTool;
   const sharing = project ? (
     <ProjectSharing
@@ -193,13 +331,16 @@ function Controls({
         <MoreHorizontal size={20} aria-hidden="true" />
       </summary>
       <div className="menu-popover">
-        {actions.map(({ key, label, icon: Icon, kbd, danger, attributes, run }) => (
-          <button key={key} className={danger ? "danger" : undefined} {...attributes} onClick={run}>
-            {Icon && <Icon size={16} aria-hidden="true" />}
-            {label}
-            {kbd && <kbd>{kbd}</kbd>}
-          </button>
-        ))}
+        {menuRows(actions, (action) => {
+          const { label, icon: Icon, kbd, danger, attributes, run } = action;
+          return (
+            <button className={danger ? "danger" : undefined} {...attributes} onClick={run}>
+              {Icon && <Icon size={16} aria-hidden="true" />}
+              {label}
+              {kbd && <kbd>{kbd}</kbd>}
+            </button>
+          );
+        })}
       </div>
     </details>,
   ];
@@ -367,11 +508,11 @@ function PageMenu({
               </span>
             </button>
           )}
-          {actions.map((action) => {
+          {actions.length > 0 && <div className="menu-separator" role="separator" />}
+          {menuRows(actions, (action) => {
             const Icon = action.icon;
             return (
               <button
-                key={action.key}
                 type="button"
                 role="menuitem"
                 tabIndex={-1}

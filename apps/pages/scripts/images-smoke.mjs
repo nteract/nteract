@@ -82,7 +82,7 @@ const retry = () => ({
 });
 async function access(action) {
   const current = await api(owner, `/api/access?page=${pageId}`);
-  assert.equal(current.status, 200);
+  assert.equal(current.status, 200, JSON.stringify(current.body));
   const result = await api(owner, `/api/access?page=${pageId}`, {
     ...action,
     expected_revision: current.body.access.revision,
@@ -157,14 +157,15 @@ async function imageEvent(page, kind, base64, name) {
 try {
   owner = await signIn("dev@localhost");
   editor = await signIn("alice@localhost", { hasTouch: true });
-  viewer = await signIn("bob@localhost");
+  viewer = await signIn("bob@localhost", { hasTouch: true });
   pageId = await createPage("Private images qualification");
   report.pageId = pageId;
   await access({ action: "invite", email: "alice@localhost", role: "editor" });
   await access({ action: "invite", email: "bob@localhost", role: "viewer" });
   for (const page of [owner, editor, viewer]) {
     await page.goto(`${origin}/p/${pageId}`);
-    await expect(content(page)).toContainText("A shared image");
+    // Each browser's first open loads the editor and the document cold.
+    await expect(content(page)).toContainText("A shared image", { timeout: 20000 });
   }
   const identities = await Promise.all(
     [owner, editor, viewer].map((page) => api(page, "/api/auth/session")),
@@ -333,10 +334,11 @@ try {
     { times: 1 },
   );
   await atEnd(owner);
-  // A collapsed caret hides contextual formatting; open the dock for Insert image.
+  // A collapsed caret hides contextual formatting; open the bar for Insert.
   await owner.keyboard.press("Alt+F10");
   const chooser = owner.waitForEvent("filechooser");
-  await owner.getByRole("button", { name: "Insert image", exact: true }).click();
+  await owner.getByRole("button", { name: "Insert", exact: true }).click();
+  await owner.getByRole("menuitem", { name: "Insert image or dataset", exact: true }).click();
   await (
     await chooser
   ).setFiles({ name: "shared-screenshot.png", mimeType: "image/png", buffer: fixture });
@@ -419,7 +421,7 @@ try {
     `selecting the image changed its paragraph's height: ${blockHeights.join(", ")}`,
   );
   await expect(owner.getByRole("button", { name: "Bold", exact: true })).toHaveCount(0);
-  await expect(owner.getByRole("combobox", { name: "Text style" })).toHaveCount(0);
+  await expect(owner.getByRole("button", { name: /text style$/ })).toHaveCount(0);
   // Mark and heading keys on a selected image leave the document alone.
   {
     const markdown = async () =>
@@ -468,6 +470,8 @@ try {
       .first()
       .evaluate((img) => img.currentSrc),
   );
+  const useAsPreview = { name: "Use as link preview", exact: true };
+  await expect(imageViewer.getByRole("button", useAsPreview)).toBeVisible();
   await owner.screenshot({ path: `${output}/image-expanded.png` });
   const focusedUrl = owner.url();
   assert.equal(new URL(focusedUrl).searchParams.get("image"), asset.asset_id);
@@ -488,13 +492,21 @@ try {
     await shared.close();
   }
 
-  await owner.keyboard.press("Escape");
+  const stage = imageViewer.locator(".diagram-viewer-stage");
+  await stage.click(); // Center of the fitted image.
+  await expect(imageViewer).toBeVisible();
+  await stage.click({ position: { x: 40, y: 40 } });
   await expect(imageViewer).toHaveCount(0);
+  await expect.poll(() => new URL(owner.url()).searchParams.has("image")).toBe(false);
   // While editing, a double-click expands too, and Escape still reaches the viewer.
   await images(owner).first().dblclick();
   await expect(imageViewer.locator(".diagram-viewer-content > img")).toBeVisible();
   await owner.keyboard.press("Escape");
   await expect(imageViewer).toHaveCount(0);
+  await images(editor).first().dblclick();
+  await expect(editor.locator("dialog.diagram-viewer")).toBeVisible();
+  await expect(editor.getByRole("button", useAsPreview)).toHaveCount(0);
+  await editor.keyboard.press("Escape");
   // Comment on image opens the composer on that image; the thread quotes it.
   await images(owner).first().hover();
   await content(owner)
@@ -667,8 +679,8 @@ try {
   );
   await viewer.reload();
   await expectImages(viewer, 3);
-  // Readers get no formatting dock, so no Insert image control at all.
-  await expect(viewer.getByRole("button", { name: "Insert image", exact: true })).toHaveCount(0);
+  // Readers get no formatting bar, so no Insert menu at all.
+  await expect(viewer.getByRole("button", { name: "Insert", exact: true })).toHaveCount(0);
   let readonlyUploads = 0;
   viewer.on("request", (request) => {
     if (request.url() === origin + uploadPath && request.method() === "POST") readonlyUploads++;
@@ -679,8 +691,22 @@ try {
   // A reader's click on an image expands it.
   await images(viewer).first().click();
   await expect(viewer.locator("dialog.diagram-viewer .diagram-viewer-content > img")).toBeVisible();
+  await expect(viewer.getByRole("button", useAsPreview)).toHaveCount(0);
   await viewer.keyboard.press("Escape");
   await expect(viewer.locator("dialog.diagram-viewer")).toHaveCount(0);
+  await expect.poll(() => new URL(viewer.url()).searchParams.has("image")).toBe(false);
+  // On a phone the reader can dismiss the image even if the Close button is covered.
+  await viewer.setViewportSize({ width: 390, height: 844 });
+  await images(viewer).first().tap();
+  const phoneViewer = viewer.locator("dialog.diagram-viewer");
+  await expect(phoneViewer.locator(".diagram-viewer-content > img")).toBeVisible();
+  await viewer.screenshot({ path: `${output}/image-expanded-phone.png` });
+  const phoneStage = phoneViewer.locator(".diagram-viewer-stage");
+  await phoneStage.tap();
+  await expect(phoneViewer).toBeVisible();
+  await phoneStage.tap({ position: { x: 195, y: 100 } });
+  await expect(phoneViewer).toHaveCount(0);
+  await expect.poll(() => new URL(viewer.url()).searchParams.has("image")).toBe(false);
   await owner.screenshot({ path: `${output}/images-wide.png`, fullPage: true });
   await owner.setViewportSize({ width: 390, height: 844 });
   await images(owner).first().scrollIntoViewIfNeeded();
@@ -869,7 +895,7 @@ try {
     await owner.waitForTimeout(300);
     await expect(owner.locator(".rich-toolbar:not([hidden])")).toHaveCount(0);
     await expect(owner.getByRole("button", { name: "Bold", exact: true })).toBeHidden();
-    await expect(owner.getByRole("combobox", { name: "Text style" })).toBeHidden();
+    await expect(owner.getByRole("button", { name: /text style$/ })).toBeHidden();
     await owner.keyboard.press("ControlOrMeta+k");
     await owner.waitForTimeout(300);
     await expect(owner.getByRole("dialog")).toHaveCount(0);

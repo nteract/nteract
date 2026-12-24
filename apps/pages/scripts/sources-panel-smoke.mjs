@@ -3,7 +3,7 @@ import { localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
-import { ANYWIDGET_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { MODULE_MEDIA_TYPE } from "../shared/output-view.ts";
 import { parquetPairs } from "../test/parquet-fixture.mjs";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 
@@ -247,7 +247,7 @@ try {
   await expect(panel).toHaveCount(0);
   await expect(line).toBeFocused();
 
-  // Asset types introduced with anywidget. No execution is needed to inspect.
+  // The assets a JavaScript view reads. No execution is needed to inspect.
   if (keys) {
     const js = await upload(
       Buffer.from('export default { render({el}) { el.textContent = "Local widget"; } };'),
@@ -304,12 +304,12 @@ try {
         op: "set_view",
         view_id: "widget",
         title: "Custom widget",
-        media_type: ANYWIDGET_MEDIA_TYPE,
+        media_type: MODULE_MEDIA_TYPE,
         view_revision: null,
         spec: {
           module: { source_id: "renderer" },
           stylesheet: { source_id: "styles" },
-          buffers: [{ source: { source_id: "bytes" }, path: ["buffer"] }],
+          data: { buffer: { source_id: "bytes", as: "bytes" } },
           models: { child: { module: { source_id: "renderer", revision: "1" } } },
         },
       },
@@ -350,11 +350,11 @@ try {
     await page.screenshot({ path: `${output}/source-code-dark.png` });
     await page.evaluate(() => document.documentElement.classList.remove("dark"));
     await expect(panel).toContainText("Source ID: renderer");
-    await expect(panel).toContainText("Anywidget · module");
-    await expect(panel).toContainText("Anywidget · models.child.module");
+    await expect(panel).toContainText("Interactive view · module");
+    await expect(panel).toContainText("Interactive view · models.child.module");
     await expect(panel).toContainText("Pinned · revision 1");
     await panel
-      .getByRole("button", { name: /Custom widget Anywidget · module Follows latest/ })
+      .getByRole("button", { name: /Custom widget Interactive view · module Follows latest/ })
       .click();
     await expect(page.locator(".wordgard-view-embed.source-revealed")).toBeFocused();
     await edit([
@@ -377,10 +377,10 @@ try {
     await page.screenshot({ path: `${output}/anywidget-sources-wide.png` });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(panel).toBeVisible();
-    await expect(panel).toContainText("Anywidget · models.child.module");
+    await expect(panel).toContainText("Interactive view · models.child.module");
     await page.screenshot({ path: `${output}/anywidget-sources-phone.png` });
     await panel
-      .getByRole("button", { name: /Custom widget Anywidget · models.child.module/ })
+      .getByRole("button", { name: /Custom widget Interactive view · models.child.module/ })
       .click();
     await expect(panel).toHaveCount(0);
     await expect(page.locator(".wordgard-view-embed.source-revealed")).toBeFocused();
@@ -391,7 +391,7 @@ try {
       ".widget { color: teal; }",
     );
     await expect(panel.locator(".source-file-preview .wg-t-prop")).toHaveText("color");
-    await expect(panel).toContainText("Anywidget · stylesheet", { timeout: 30000 });
+    await expect(panel).toContainText("Interactive view · stylesheet", { timeout: 30000 });
     const dockWidth = (await panel.boundingBox()).width;
     await panel.getByRole("button", { name: "Expand sources" }).click();
     assert.ok((await panel.boundingBox()).width > dockWidth);
@@ -406,7 +406,7 @@ try {
     await expect(panel.getByRole("button", { name: /Widget styles CSS/ })).toBeFocused();
     await panel.getByRole("button", { name: /Binary sample Binary/ }).click();
     await expect(panel.getByLabel("Hex bytes")).toHaveText("01 02 03 04");
-    await expect(panel).toContainText("Anywidget · buffers[0].source");
+    await expect(panel).toContainText("Interactive view · buffer");
     await panel.getByRole("button", { name: "All sources" }).click();
     await panel.getByRole("button", { name: /Audio sample WAV audio/ }).click();
     const audioPreview = panel.getByLabel("Source audio preview");
@@ -468,7 +468,7 @@ try {
     await expect(panel).toContainText("This source isn't available on this Page", {
       timeout: 30000,
     });
-    await expect(panel).toContainText("Anywidget · stylesheet");
+    await expect(panel).toContainText("Interactive view · stylesheet");
     if (keep) {
       // Keep the demo readable: bind the widget to a new name after deletion.
       const cssReplacement = await upload(Buffer.from(".widget { color: teal; }"), "text/css");
@@ -484,12 +484,12 @@ try {
           op: "set_view",
           view_id: "widget",
           title: "Custom widget",
-          media_type: ANYWIDGET_MEDIA_TYPE,
+          media_type: MODULE_MEDIA_TYPE,
           view_revision: "1",
           spec: {
             module: { source_id: "renderer" },
             stylesheet: { source_id: "theme" },
-            buffers: [{ source: { source_id: "bytes" }, path: ["buffer"] }],
+            data: { buffer: { source_id: "bytes", as: "bytes" } },
             models: { child: { module: { source_id: "renderer", revision: "1" } } },
           },
         },

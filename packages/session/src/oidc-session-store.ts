@@ -42,6 +42,11 @@ export const OIDC_SESSION_SCHEMA = [
   `CREATE INDEX IF NOT EXISTS oidc_session_expiry ON oidc_server_sessions(idle_expires_at)`,
 ];
 
+// How many of the objects above exist. A read, so an isolate whose database is
+// already set up makes one round trip and no write before its first session.
+const OIDC_SCHEMA_OBJECTS = `SELECT count(*) AS present FROM sqlite_master WHERE name IN (
+  'oidc_login_transactions', 'oidc_login_expiry', 'oidc_server_sessions', 'oidc_session_expiry')`;
+
 // Bindings whose schema is in place. Only settled readiness is cached: a
 // caller never awaits another caller's pending setup, so one that hangs can't
 // hold every later caller. Concurrent first callers each run the idempotent
@@ -59,7 +64,9 @@ export async function oidcDatabase<Environment extends ServerSessionEnvironment>
   const db = env.DB;
   if (!db) throw new Error("Server sign-in requires database storage");
   if (!schemas.has(db)) {
-    for (const sql of OIDC_SESSION_SCHEMA) await db.prepare(sql).run();
+    const found = await db.prepare(OIDC_SCHEMA_OBJECTS).first<{ present: number }>();
+    if (found?.present !== OIDC_SESSION_SCHEMA.length)
+      for (const sql of OIDC_SESSION_SCHEMA) await db.prepare(sql).run();
     schemas.add(db);
   }
   return db;

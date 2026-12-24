@@ -1093,6 +1093,65 @@ test("a second browser learns who wrote the first browser's change", async (t) =
   }
 });
 
+test("comment-typing ephemeral frames reach peers from commenters and are dropped from viewers", async (t) => {
+  const f = await fixture(t);
+  const host = f.page();
+  assert.ok((await f.register(host)).ok);
+  const commenterId = "user:anaconda-fixture:commenter";
+  const viewerId = "user:anaconda-fixture:viewer";
+  host.metadata = {
+    ...host.metadata,
+    acl: {
+      ...host.metadata.acl,
+      members: {
+        ...host.metadata.acl?.members,
+        [commenterId]: { role: "commenter", generation: 1 },
+        [viewerId]: { role: "viewer", generation: 1 },
+      },
+    },
+  };
+  host.plain.refresh();
+  const expiresAt = Date.now() + 3_600_000;
+  const commenter = await connectBrowser(
+    host,
+    {
+      principal: commenterId,
+      displayName: "Commenter",
+      driver: "Browser",
+      canWrite: true,
+      expiresAt,
+    },
+    "b-commenter",
+  );
+  const viewer = await connectBrowser(
+    host,
+    { principal: viewerId, displayName: "Viewer", driver: "Browser", canWrite: true, expiresAt },
+    "b-viewer",
+  );
+  try {
+    const hc = await commenter.repo.find(f.args.document_id);
+    const hv = await viewer.repo.find(f.args.document_id);
+    const viewerSeen = [];
+    const commenterSeen = [];
+    hv.on("ephemeral-message", (e) => viewerSeen.push(e));
+    hc.on("ephemeral-message", (e) => commenterSeen.push(e));
+
+    // Viewer's comment-typing frame must be dropped.
+    hv.broadcast({ kind: "comment-typing", threadId: "t1", typing: true });
+    // Commenter's comment-typing frame must be relayed to peers.
+    hc.broadcast({ kind: "comment-typing", threadId: "t1", typing: true });
+    await until(() => viewerSeen.some((e) => e.message?.kind === "comment-typing"));
+    assert.equal(
+      commenterSeen.some((e) => e.message?.kind === "comment-typing"),
+      false,
+      "viewer comment-typing frame must not be relayed",
+    );
+  } finally {
+    await commenter.repo.shutdown();
+    await viewer.repo.shutdown();
+  }
+});
+
 test("a restarted automerge Page has its stored comments before the comments handle is ready", async (t) => {
   const f = await fixture(t);
   const first = f.page();

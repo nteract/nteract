@@ -1,9 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { TestScheduler } from "rxjs/testing";
 import {
+  CARET_SETTLE_MS,
   KEYBOARD_MIN_HEIGHT,
+  caretCovered,
+  caretPhase,
   isEditable,
   trackVisualViewport,
+  fixedLayoutHeight,
+  pageShell,
   viewportInsets,
 } from "./visual-viewport.ts";
 
@@ -208,7 +214,9 @@ test("without a keyboard, scrolling the visual viewport writes nothing", async (
     viewport.dispatchEvent(new Event("scroll"));
     await frame();
   }
-  assert.equal(writes.length, initial);
+  // The phone shell's height is the visible height, so it alone is rewritten.
+  assert.deepEqual(new Set(writes.slice(initial)), new Set(["--page-shell-height"]));
+  assert.equal(props.get("--page-shell-top"), "0px");
   assert.equal(props.get("--vv-top"), "0px");
   assert.equal(props.get("--vv-bottom"), "0px");
   stop();
@@ -227,7 +235,7 @@ test("while iOS pans with the keyboard up, only the edges change", async () => {
     viewport.dispatchEvent(new Event("scroll"));
     await frame();
   }
-  assert.deepEqual(new Set(writes), new Set(["--vv-top", "--vv-bottom"]));
+  assert.deepEqual(new Set(writes), new Set(["--vv-top", "--vv-bottom", "--page-shell-top"]));
   stop();
 });
 
@@ -284,4 +292,153 @@ test("without a visual viewport the height falls back to CSS", () => {
   assert.equal(props.has("--vv-height"), false);
   assert.equal(props.get("--vv-bottom"), "0px");
   stop();
+});
+
+test("only a keyboard opening makes a settled caret settle again", () => {
+  const under = KEYBOARD_MIN_HEIGHT - 1,
+    over = KEYBOARD_MIN_HEIGHT;
+  for (const [phase, type, keyboard, next] of [
+    ["settling", "measured", 0, "settling"],
+    ["settling", "measured", over, "settling"],
+    ["settling", "settled", under, "keyboard-closed"],
+    ["settling", "settled", over, "keyboard-open"],
+    ["keyboard-closed", "measured", under, "keyboard-closed"],
+    ["keyboard-closed", "measured", over, "settling"],
+    ["keyboard-closed", "settled", under, "keyboard-closed"],
+    ["keyboard-closed", "settled", over, "keyboard-open"],
+    ["keyboard-open", "measured", under, "keyboard-closed"],
+    ["keyboard-open", "measured", over, "keyboard-open"],
+    ["keyboard-open", "settled", under, "keyboard-closed"],
+    ["keyboard-open", "settled", over, "keyboard-open"],
+  ])
+    assert.equal(
+      caretPhase(phase, { type, keyboard }),
+      next,
+      `${phase} + ${type} at ${keyboard}px`,
+    );
+});
+
+/** Runs caretCovered in virtual time. `steps` are [ms, visible height];
+ * returns the times it emitted. */
+function caretReveals(steps, until = 3000) {
+  const viewport = Object.assign(new EventTarget(), { offsetTop: 0, height: L, scale: 1 });
+  const win = {
+    visualViewport: viewport,
+    document: { documentElement: { clientHeight: L } },
+  };
+  const scheduler = new TestScheduler(() => {});
+  const times = [];
+  scheduler.run(() => {
+    for (const [at, height] of steps)
+      scheduler.schedule(() => {
+        const event = height === viewport.height ? "scroll" : "resize";
+        viewport.height = height;
+        viewport.dispatchEvent(new Event(event));
+      }, at);
+    const subscription = caretCovered(win, scheduler).subscribe(() => times.push(scheduler.now()));
+    scheduler.schedule(() => subscription.unsubscribe(), until);
+  });
+  return times;
+}
+
+test("the caret is revealed once the bar appears and once the keyboard settles", () => {
+  assert.deepEqual(caretReveals([]), [CARET_SETTLE_MS], "no keyboard");
+  assert.deepEqual(
+    caretReveals([[400, 464]]),
+    [CARET_SETTLE_MS, 400 + CARET_SETTLE_MS],
+    "a keyboard that opens after the bar",
+  );
+  assert.deepEqual(
+    caretReveals([
+      [50, 700],
+      [100, 464],
+      [160, 464],
+    ]),
+    [160 + CARET_SETTLE_MS],
+    "a keyboard that animates and pans while the bar appears",
+  );
+});
+
+test("scrolling away from the caret with the keyboard open is left alone", () => {
+  assert.deepEqual(
+    caretReveals([
+      [50, 464],
+      [1000, 464],
+      [1200, 420],
+      [1400, 464],
+    ]),
+    [50 + CARET_SETTLE_MS],
+  );
+  assert.deepEqual(
+    caretReveals([
+      [50, 464],
+      [1000, L],
+      [2000, 464],
+    ]),
+    [50 + CARET_SETTLE_MS, 2000 + CARET_SETTLE_MS],
+    "closing and reopening the keyboard reveals it again",
+  );
+});
+
+test("the fixed layout height comes from a hidden fixed element, not the root", () => {
+  let made = 0;
+  let height = 862;
+  const doc = {
+    createElement: () => {
+      made += 1;
+      return {
+        style: {},
+        setAttribute() {},
+        getBoundingClientRect: () => ({ height }),
+      };
+    },
+    body: { append() {} },
+  };
+  // Chrome on iOS: the root stays 772 tall while fixed elements get 862.
+  assert.equal(fixedLayoutHeight(doc, 772), 862);
+  height = 772;
+  assert.equal(fixedLayoutHeight(doc, 772), 772);
+  assert.equal(made, 1, "one ruler per document");
+  height = 0;
+  assert.equal(fixedLayoutHeight(doc, 772), 772, "an unmeasured ruler falls back");
+  assert.equal(fixedLayoutHeight(null, 640), 640);
+  assert.equal(fixedLayoutHeight({}, 640), 640);
+});
+
+test("a bar placed from the fixed layout height sits on the keyboard in Chrome on iOS", () => {
+  // Measured on an iPhone: root 772, fixed area 862, visible 444 from the top.
+  const insets = viewportInsets({
+    visualViewport: { offsetTop: 0, height: 444, scale: 1 },
+    layoutHeight: 862,
+    editing: true,
+  });
+  assert.equal(862 - insets.bottom, 444, "bottom: 0 lifted by the inset ends at the visible edge");
+});
+
+test("the phone shell is the visible area, and the whole layout when zoomed", () => {
+  // Keyboard up: the shell ends at the keyboard.
+  assert.deepEqual(
+    pageShell({ visualViewport: { offsetTop: 0, height: 422, scale: 1 }, layoutHeight: 772 }),
+    { top: 0, height: 422 },
+  );
+  // Chrome on iOS with its toolbars showing: fixed elements get 862, 772 shows.
+  assert.deepEqual(
+    pageShell({ visualViewport: { offsetTop: 0, height: 772, scale: 1 }, layoutHeight: 862 }),
+    { top: 0, height: 772 },
+  );
+  // iOS panned the window anyway: the shell follows.
+  assert.deepEqual(
+    pageShell({ visualViewport: { offsetTop: 31.4, height: 422, scale: 1 }, layoutHeight: 772 }),
+    { top: 31, height: 422 },
+  );
+  // A bounce past the top doesn't pull the shell off screen.
+  assert.equal(
+    pageShell({ visualViewport: { offsetTop: -28, height: 422, scale: 1 }, layoutHeight: 772 }).top,
+    0,
+  );
+  assert.deepEqual(
+    pageShell({ visualViewport: { offsetTop: 200, height: 386, scale: 2 }, layoutHeight: 772 }),
+    { top: 0, height: 772 },
+  );
+  assert.deepEqual(pageShell({ visualViewport: null, layoutHeight: 772 }), { top: 0, height: 772 });
 });

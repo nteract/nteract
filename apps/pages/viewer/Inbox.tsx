@@ -178,7 +178,7 @@ export function Inbox({
     <main className="page-library index-view inbox-view">
       {onNavigate && (
         <a href="/" className="index-back-link" onClick={follow(() => onNavigate("pages"))}>
-          <ArrowLeft size={15} aria-hidden="true" /> Pages
+          <ArrowLeft size={15} aria-hidden="true" /> Home
         </a>
       )}
       <div className="library-heading inbox-heading">

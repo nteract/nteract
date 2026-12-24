@@ -29,6 +29,7 @@ test("catalogLane: only the cards header on /internal/catalog leaves the queue",
   assert.equal(lane("/internal/location"), "location");
   assert.equal(lane("/internal/project-discovery"), "discovery");
   assert.equal(lane("/internal/space/access-changed"), "discovery");
+  assert.equal(lane("/internal/page/access-changed"), "discovery");
 });
 
 test("catalogLane: search routes and the search header on /internal/catalog take the search lane", () => {

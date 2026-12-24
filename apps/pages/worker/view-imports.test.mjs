@@ -134,6 +134,22 @@ const moduleView = (fields = {}) => ({
 });
 const render = "export function render({ el }) { el.textContent = 'hi'; }";
 
+test("a refused module set_view leaves no view and its example saves as written", async (t) => {
+  const h = await importsHost(t);
+  h.code.set(ENTRY, render);
+  const refused = await h.edit([moduleView({ attrs: { view_id: "chart" }, type: "view" })]);
+  assert.equal(refused.status, 400);
+  assert.equal(refused.body.code, "invalid_view");
+  assert.match(refused.body.error, /Remove type and attrs from set_view/);
+  assert.deepEqual(await h.views(), []);
+
+  const example = JSON.parse(refused.body.error.slice(refused.body.error.indexOf("{")));
+  assert.deepEqual(example.module, { source_id: "main" });
+  const saved = await h.edit([example]);
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.result.edits[0].view_revision, "1");
+});
+
 test("a module view whose static import can't resolve is refused, and nothing is written", async (t) => {
   const h = await importsHost(t);
   h.code.set(ENTRY, `import _ from "lodash";\nimport "./util.js";\n${render}`);
@@ -248,6 +264,39 @@ test("a module the lexer can't read is written with a warning", async (t) => {
   assert.equal(written.body.warnings.length, 1);
   assert.equal(written.body.warnings[0].code, "module_unparsed");
   assert.equal(written.body.warnings[0].in, "entry");
+});
+
+test("a JSX module parses cleanly and still checks its imports", async (t) => {
+  const h = await importsHost(t);
+  h.code.set(
+    ENTRY,
+    `import { createRender, useData } from "@nteract/view";
+    import { Figure, FigureHeader } from "@/components/ui/figure";
+    function App() {
+      const rows = useData("rows");
+      return <Figure><FigureHeader title={"Rows: " + rows.length} /></Figure>;
+    }
+    export default { render: createRender(App) };`,
+  );
+  const ok = await h.edit([moduleView()]);
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.warnings, undefined);
+
+  h.code.set(
+    ENTRY,
+    `import missing from "nonexistent-pkg";
+    export default { render: () => <div>{missing}</div> };`,
+  );
+  const refused = await h.edit([moduleView({ view_id: "chart2" })]);
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.equal(refused.body.code, "invalid_view");
+  assert.match(JSON.stringify(refused.body), /nonexistent-pkg/);
+
+  // Newer JS syntax with `<` parses via es-module-lexer without hitting Sucrase.
+  h.code.set(ENTRY, 'import defer * as d3 from "d3"; export const ok = (a, b) => a < b;');
+  const deferred = await h.edit([moduleView({ view_id: "chart3" })]);
+  assert.equal(deferred.status, 200, JSON.stringify(deferred.body));
+  assert.equal(deferred.body.warnings, undefined);
 });
 
 test("a module whose bytes can't be read is written with a warning that it wasn't checked", async (t) => {
@@ -513,33 +562,20 @@ test("a set_source that gives a followed import new code warns for each view it 
   assert.equal(changed.body.result.edits[0].source_revision, "2");
 });
 
-test("an anywidget view with an unresolved static import is written with a warning", async (t) => {
+test("a child model's module is held to the same import rule as the entry", async (t) => {
   const h = await importsHost(t);
   h.code.set(ENTRY, `import _ from "lodash";\nexport default { render() {} };`);
   const written = await h.edit([
     {
       op: "set_view",
-      view_type: "anywidget",
       view_id: "widget",
-      title: "Widget",
-      spec: { module: { source_id: "main" } },
-      view_revision: null,
+      module: { source_id: "main" },
+      models: { child: { module: { source_id: "main" } } },
     },
   ]);
-  assert.equal(written.status, 200, JSON.stringify(written.body));
-  assert.deepEqual(
-    written.body.warnings.map(({ code, specifier, in: location }) => ({
-      code,
-      specifier,
-      in: location,
-    })),
-    [{ code: "unresolved_import", specifier: "lodash", in: "spec.module" }],
-  );
-  assert.match(
-    written.body.warnings[0].suggested_action,
-    /A view can import one of the host's libraries \([^)]*\) or an https: URL\. Relative paths/,
-  );
-  assert.equal((await h.views()).length, 1);
+  assert.equal(written.status, 400, JSON.stringify(written.body));
+  assert.match(written.body.error, /"lodash" in the module, "lodash" in models\.child\.module/);
+  assert.equal((await h.views()).length, 0);
 });
 
 test("with render links on, a set_view answer of each view type carries preview, and other edits don't", async (t) => {
@@ -547,11 +583,9 @@ test("with render links on, a set_view answer of each view type carries preview,
     moduleView(),
     {
       op: "set_view",
-      view_type: "anywidget",
       view_id: "widget",
-      title: "Widget",
-      spec: { module: { source_id: "main" } },
-      view_revision: null,
+      module: { source_id: "main" },
+      state: { count: 0 },
     },
     {
       op: "set_view",

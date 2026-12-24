@@ -940,3 +940,136 @@ test("an upload before any card object leaves one that reads as no card", async 
   assert.equal(answer.status, 200);
   assert.equal(answer.body.cards[pageId], null);
 });
+
+test("a shared listing streams just its chosen theme after the authorized rows and stops on revocation", async (t) => {
+  const { w, assets, tokens, create, upload, hashOf } = await imagesWorld(t);
+  const pageId = await create();
+  const hash = await hashOf(pageId);
+  await upload("owner", pageId);
+  await upload("owner", pageId, { theme: "dark", kind: "png" });
+  await setRole(w, pageId, w.member, "viewer");
+  await discover(w, w.member, pageId);
+  const list = (who, theme) =>
+    worker.fetch(
+      new Request("https://pages.invalid/api/tools", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${tokens[who]}`,
+          "content-type": "application/json",
+          ...(theme && { "X-Pages-Card-Theme": theme }),
+        },
+        body: JSON.stringify({ operation: "list_pages", arguments: { include_cards: true } }),
+      }),
+      w.env,
+    );
+  for (const [who, theme] of [
+    ["owner", "dark"],
+    ["member", null],
+    ["member", "invalid"],
+  ]) {
+    const response = await list(who, theme);
+    assert.match(response.headers.get("content-type"), /application\/json/);
+    assert.equal((await response.json()).cards[pageId].image.card_hash, hash);
+  }
+  const dark = cardImageKey(pageId, hash, "dark", "png");
+  assets.reads.length = 0;
+  const gate = Promise.withResolvers();
+  assets.beforeGet = (key) => (key === dark ? gate.promise : undefined);
+  const response = await list("member", "dark");
+  assert.equal(response.headers.get("content-type"), "application/vnd.nteract.page-cards.v1");
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const reader = response.body.getReader();
+  const header = (await reader.read()).value;
+  assert.equal(header[4], 0);
+  const [listing, theme, ids] = JSON.parse(zlib.gunzipSync(header.subarray(5)));
+  assert.equal(listing.pages[0].title, "Plan");
+  assert.equal(listing.pages[0].shared, true);
+  assert.equal(theme, "dark");
+  assert.deepEqual(ids, [pageId]);
+  gate.resolve();
+  const image = (await reader.read()).value;
+  assert.equal(image[4], 1);
+  assert.deepEqual(image.slice(5), bytes("png"));
+  assert.equal((await reader.read()).done, true);
+  assert.deepEqual(
+    assets.reads.filter((key) => key.endsWith(".png") || key.endsWith(".webp")),
+    [dark],
+  );
+
+  // A missing or misbound raster is never exposed. Its URL remains available
+  // for the normal authenticated GET.
+  const stored = assets.objects.get(dark);
+  stored.customMetadata.page_id = crypto.randomUUID();
+  async function assertFallback() {
+    const data = new Uint8Array(await (await list("member", "dark")).arrayBuffer());
+    const start = 5 + new DataView(data.buffer).getUint32(0);
+    assert.deepEqual([...data.subarray(start)], [0, 0, 0, 0, 1]);
+  }
+  await assertFallback();
+  stored.customMetadata.page_id = pageId;
+  stored.size = 100 * 1024;
+  await assertFallback();
+  await setRole(w, pageId, w.member, null);
+  assets.reads.length = 0;
+  const revoked = await list("member", "dark");
+  assert.deepEqual((await revoked.json()).pages, []);
+  assert.ok(!assets.reads.includes(dark));
+});
+
+test("a cancelled listing releases active and late R2 bodies and skips owned or later rows", async () => {
+  const { streamSharedCards } = await import("./shared-card-stream.ts");
+  const { cardImageUrl } = await import("./card-images.ts");
+  const rows = Array.from({ length: 6 }, (_, i) => ({
+    page_id: crypto.randomUUID(),
+    shared: i % 2 === 1,
+  }));
+  const hash = "f".repeat(64);
+  const cards = Object.fromEntries(
+    rows.map(({ page_id: id }) => [
+      id,
+      {
+        card_hash: hash,
+        image: { dark: cardImageUrl(id, hash, "dark", "webp") },
+      },
+    ]),
+  );
+  const pending = Promise.withResolvers();
+  const reading = Promise.withResolvers();
+  const released = [];
+  const reads = [];
+  const bucket = {
+    async get(key) {
+      const id = rows.find(
+        (row) => key === cardImageKey(row.page_id, hash, "dark", "webp"),
+      ).page_id;
+      reads.push(id);
+      if (id === rows[3].page_id) await pending.promise;
+      return {
+        size: 10,
+        httpMetadata: { contentType: "image/webp" },
+        customMetadata: { page_id: id, card_hash: hash, theme: "dark" },
+        body: new ReadableStream(
+          {
+            pull() {
+              reading.resolve();
+            },
+            cancel() {
+              released.push(id);
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      };
+    },
+  };
+  const response = await streamSharedCards(bucket, rows, { cards }, "dark", new Headers());
+  const reader = response.body.getReader();
+  assert.equal((await reader.read()).value[4], 0);
+  await reading.promise;
+  await reader.cancel();
+  assert.deepEqual(released, [rows[1].page_id]);
+  pending.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(reads, [rows[1].page_id, rows[3].page_id]);
+  assert.deepEqual(released, reads);
+});

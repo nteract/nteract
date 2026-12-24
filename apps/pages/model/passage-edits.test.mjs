@@ -325,6 +325,24 @@ const spansOf = (doc, id) =>
     .filter((span) => span.type === "text")
     .map((span) => [span.value, span.marks ?? {}]);
 
+test("relative color in target scope follows shifted text and rejects a concurrent recolor", () => {
+  const { doc, id, nodes, heads } = fixture(
+    'Before <span data-text-color="green">target</span> after',
+  );
+  const soften = fmt(nodes[0], { add: { variant: "light" } });
+  const { after } = edit(doc, heads, [
+    op(nodes[0], { match_text: "Before", replacement: "Well before" }),
+    soften,
+  ]);
+  assert.deepEqual(spansOf(after, id), [
+    ["Well before ", {}],
+    ["target", { color: "light-green" }],
+    [" after", {}],
+  ]);
+  const { after: changed } = edit(doc, heads, [fmt(nodes[0], { add: { color: "blue" } })]);
+  rejects(changed, heads, [soften], "target_formatting_changed");
+});
+
 test("format_match accepts an older read when its target is unchanged", () => {
   const { doc, id, nodes, heads } = fixture();
   // Someone types elsewhere in the same block after the agent read.
@@ -357,7 +375,7 @@ test("invalid format_match input and code text are the caller's error, not a con
   const { doc, nodes, heads } = fixture();
   for (const bad of [
     { add: { underline: true } },
-    { add: { highlight: "red" } },
+    { add: { highlight: "teal" } },
     { add: undefined },
   ])
     assert.throws(

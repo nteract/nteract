@@ -11,6 +11,10 @@ declare module "*/.output-dist/frame-rasterizer.mjs" {
   export const FRAME_RASTERIZER: string;
 }
 
+declare module "*/.output-dist/jsx-transform.mjs" {
+  export const JSX_TRANSFORM: string;
+}
+
 declare module "pages-sift-assets" {
   export const SIFT_WASM_URL: string;
   export const SIFT_CSS: string;

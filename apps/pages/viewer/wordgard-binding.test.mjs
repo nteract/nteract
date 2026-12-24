@@ -51,6 +51,7 @@ import {
   CodeBlockLanguage,
   PagesImage,
   PagesHighlight,
+  PagesForeignMarks,
   decode,
   encode,
 } from "./wordgard-model.ts";
@@ -454,7 +455,7 @@ test("code clipboard text normalizes locally, supports history, and skips remote
   const pasted = "\n Alpha 🌊\n Beta",
     from = editorState.selection.head;
   dispatch({
-    changes: { from, insert: Slice.of([Leaf.text(pasted)]), fit: true },
+    changes: { from, fit: Slice.of([Leaf.text(pasted)]) },
     selection: { anchor: from + pasted.length },
     userEvent: "input.paste",
     annotations: history.isolate.of(true),
@@ -471,7 +472,7 @@ test("code clipboard text normalizes locally, supports history, and skips remote
   dispatch(redo({ state: editorState }));
   assert.equal(editorState.doc.textContent(), source);
   const remote = editorState.update({
-    changes: { from: 1, insert: Slice.of([Leaf.text("remote\n")]), fit: true },
+    changes: { from: 1, fit: Slice.of([Leaf.text("remote\n")]) },
     annotations: Transaction.remote.of(true),
   });
   assert.ok(
@@ -564,7 +565,7 @@ test("non-default ordered-list input and paste normalize before native commit wi
         ListItem.create([Paragraph.create([Leaf.text("Pasted 🌊")])]),
       ]);
       dispatch({
-        changes: { from: 0, to: editorState.doc.length, insert: Slice.of([list]), fit: true },
+        changes: { from: 0, to: editorState.doc.length, fit: Slice.of([list]) },
         userEvent: "input.paste",
         annotations: history.isolate.of(true),
       });
@@ -710,7 +711,7 @@ const shapes = {
   "alone in the first paragraph, before text (the reported Page)": {
     markdown: "Hope you can edit this with me.",
     place(editor) {
-      editor.dispatch({ changes: { from: 1, insert: [image], fit: true } });
+      editor.dispatch({ changes: { from: 1, fit: [image] } });
       editor.dispatch({ selection: { anchor: 2 } });
       assert.equal(editor.run(enter), true);
     },
@@ -721,7 +722,7 @@ const shapes = {
       editor.dispatch({ selection: { anchor: 12 } });
       assert.equal(editor.run(enter), true);
       editor.dispatch({
-        changes: { from: editor.state.selection.head, insert: [image], fit: true },
+        changes: { from: editor.state.selection.head, fit: [image] },
       });
     },
   },
@@ -731,14 +732,14 @@ const shapes = {
       editor.dispatch({ selection: { anchor: 12 } });
       assert.equal(editor.run(enter), true);
       editor.dispatch({
-        changes: { from: editor.state.selection.head, insert: [image], fit: true },
+        changes: { from: editor.state.selection.head, fit: [image] },
       });
     },
   },
   "inline at the start of the document": {
     markdown: "Hope",
     place(editor) {
-      editor.dispatch({ changes: { from: 1, insert: [image], fit: true } });
+      editor.dispatch({ changes: { from: 1, fit: [image] } });
     },
   },
 };
@@ -1267,7 +1268,7 @@ test("a cut across two nodes keeps the markers of the nodes that survive", () =>
   // As the editor cuts: delete the selection from inside "First line" to
   // inside the heading, with content fitted to the schema.
   const to = editor.state.doc.content[0].length + 4;
-  editor.dispatch({ changes: { from: 6, to, fit: true }, userEvent: "delete.cut" });
+  editor.dispatch({ changes: { from: 6, to, fit: [] }, userEvent: "delete.cut" });
   assertInSync(editor, replica, "one", "cut across nodes");
   assert.equal(blockMarkdown(replica.doc.blocks.one), "Firstond\n\nThird");
   // The first paragraph keeps its marker; the heading's goes with the cut.
@@ -1392,11 +1393,37 @@ function foreignFixture(marks) {
 }
 const storedMarks = (replica) => nativeSpans(replica, "one")[1].marks;
 
+test("replacing a foreign mark drops keys missing from its new value", () => {
+  const replica = foreignFixture({ future: "v1", oldKey: true });
+  const editor = editorFor(replica, "one");
+  editor.dispatch({ changes: { from: 1, to: 5, add: PagesForeignMarks.of({ future: "v2" }) } });
+  assert.deepEqual(storedMarks(replica), { future: "v2" });
+  editor.binding.destroy();
+});
+
+test("a line break and a mark change in one transaction are both stored", () => {
+  const lineBreak = { from: 1, insert: [schema.lineBreak] };
+  for (const [name, replica, change] of [
+    ["code language", fixture("```\nabc\n```"), { from: 0, add: CodeBlockLanguage.of("python") }],
+    [
+      "foreign mark",
+      foreignFixture({ future: "v1" }),
+      { from: 1, to: 5, add: PagesForeignMarks.of({ future: "v2" }) },
+    ],
+    ["readable mark", fixture("word"), { from: 1, to: 5, add: Strong }],
+  ]) {
+    const editor = editorFor(replica, "one");
+    editor.dispatch({ changes: [lineBreak, change] });
+    assertInSync(editor, replica, "one", name);
+    editor.binding.destroy();
+  }
+});
+
 test("a readable mark applied over a stored value of the same name replaces it", () => {
   const link = { href: "https://example.org", title: null };
   for (const [name, stored, mark, written] of [
     ["bold", { strong: "yes", future: "x" }, Strong, { strong: true, future: "x" }],
-    ["highlight", { highlight: "red" }, PagesHighlight.of("yellow"), { highlight: "yellow" }],
+    ["highlight", { highlight: "teal" }, PagesHighlight.of("yellow"), { highlight: "yellow" }],
     ["link", { link: 7 }, PagesLink.of(link), { link: JSON.stringify(link) }],
   ]) {
     const replica = foreignFixture(stored),

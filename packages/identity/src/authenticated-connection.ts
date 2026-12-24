@@ -44,6 +44,7 @@ export interface AuthenticatedConnectionMetadata {
   identityVerifiedAt?: number;
   verifiedEmailBinding?: string;
   verifiedEmailDomainBinding?: string;
+  entitledPageLimit?: number;
   workstationCredentialId?: string;
   workstationPairingCodeId?: string;
 }

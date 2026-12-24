@@ -13,7 +13,7 @@ import { parquetFixture } from "../test/parquet-fixture.mjs";
 import { DATAFRAME_LIMITS } from "../viewer/sift-dataset.ts";
 await prepareFrameHtml();
 const { default: worker } = await import("../output/worker.ts");
-import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
+import { OUTPUT_FRAME_URL } from "../shared/output-view.ts";
 import { OUTPUT_FRAME_PATH } from "../shared/output-frame-paths.ts";
 import { BOOT_FAILURE } from "@nteract/output-frame/lifecycle";
 import { buildLibraryCatalog } from "./library-catalog.mjs";
@@ -110,6 +110,22 @@ assert.ok(trace, "The figures guide must include its Plot and D3 example.");
 const entries = {
   "trace-example": [Buffer.from(trace[1]), "text/javascript"],
   "figure-example": [Buffer.from(comparison[1]), "text/javascript"],
+  // Exercise the kit's default selection style independently of the guide's layout.
+  "figure-controls": [
+    Buffer.from(`import { createElement as h, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Figure, FigureControls } from "@/components/ui/figure";
+function Controls() {
+  const [value, onValueChange] = useState("Tasks");
+  return h(Figure, null, h(FigureControls, {label:"Metric", options:["Tasks","Minutes"], value, onValueChange}));
+}
+export function render({el}) {
+  const root = createRoot(el);
+  root.render(h(Controls));
+  return () => root.unmount();
+}`),
+    "text/javascript",
+  ],
   runs: [Buffer.from("run,Tasks,Minutes\nBase,50,60\nLatest,63,25\n"), "text/csv"],
   updatedRuns: [
     Buffer.from('[{"run":"Base","Tasks":50,"Minutes":60},{"run":"Next","Tasks":65,"Minutes":22}]'),
@@ -284,12 +300,15 @@ const libraryManifest =
 const libraryRevision = sha256Hex(libraryManifest);
 const chartCatalog = await buildLibraryCatalog(process.cwd(), {
   entries: [
+    "@nteract/view",
     "plotly.js",
     "react",
+    "react/jsx-runtime",
     "react-dom/client",
     "@observablehq/plot",
     "d3",
     "@/components/ui/figure",
+    "@/components/ui/select",
     "@/components/ui/toggle-group",
     "@/components/ui/toggle",
   ],
@@ -440,7 +459,7 @@ const appearance=document.querySelector('#appearance');appearance.value=themeSto
 appearance.addEventListener('change',()=>themeStore.setMode(appearance.value));
 const versions=${JSON.stringify(versions)};
 const changes=new BehaviorSubject(0);
-const view={view_id:'audio',title:'Audio exploration',media_type:'application/vnd.nteract.anywidget.v2+json',spec:{module:{source_id:'code'},buffers:[{source:{source_id:'recording'},path:['recording']}]},revision:'1'};
+const view={view_id:'audio',title:'Audio exploration',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'code'},data:{recording:{source_id:'recording',as:'bytes'}}},revision:'1'};
 const view$=new BehaviorSubject({status:'ready',view});
 let failNext=false;
 const decoded=new Map();
@@ -472,36 +491,36 @@ window.fixture={editor(){
 },audio(){view$.next({status:'ready',view})},layout(){versions.code=versions.layout;changes.next(4)},transient(){failNext=true;versions.code=versions.code2;changes.next(3)},moduleView(){
   const el=document.createElement('div');el.id='module-view2';document.body.append(el);
   versions.label=versions.label1;versions.config=versions.config1;versions.table=versions.table1;
-  const moduleView$=new BehaviorSubject({status:'ready',view:{view_id:'chart',title:'Module data',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'modview'},files:{label:{source_id:'label'},config:{source_id:'config'},table:{source_id:'table'}}},revision:'1'}});
+  const moduleView$=new BehaviorSubject({status:'ready',view:{view_id:'chart',title:'Module data',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'modview'},data:{label:{source_id:'label'},config:{source_id:'config'},table:{source_id:'table'}}},revision:'1'}});
   const moduleHandle=mount(el,{view$:moduleView$,sources,sourcesAnswer$:null});
   window.fixture.moveData=()=>{versions.label=versions.label2;versions.config=versions.config2;versions.table=versions.table2;changes.next(5)};
   window.fixture.endModuleView=()=>{moduleHandle.destroy();el.remove()};
 },onceView(){
   const el=document.createElement('div');el.id='module-view3';document.body.append(el);
   versions.label=versions.label1;
-  const onceView$=new BehaviorSubject({status:'ready',view:{view_id:'once',title:'Read once',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'modonce'},files:{label:{source_id:'label'}}},revision:'1'}});
+  const onceView$=new BehaviorSubject({status:'ready',view:{view_id:'once',title:'Read once',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'modonce'},data:{label:{source_id:'label'}}},revision:'1'}});
   const onceHandle=mount(el,{view$:onceView$,sources,sourcesAnswer$:null});
   window.fixture.moveOnce=()=>{versions.label=versions.label2;changes.next(6)};
   window.fixture.endOnceView=()=>{onceHandle.destroy();el.remove()};
 },plotView(){
   const el=document.createElement('div');el.id='module-view4';document.body.append(el);
   versions.activity=versions.table1;
-  const plotView$=new BehaviorSubject({status:'ready',view:{view_id:'plot',title:'Plot from a table',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'plotview'},imports:{plot:{source_id:'plotlib'}},files:{activity:{source_id:'activity'}}},revision:'1'}});
+  const plotView$=new BehaviorSubject({status:'ready',view:{view_id:'plot',title:'Plot from a table',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'plotview'},imports:{plot:{source_id:'plotlib'}},data:{activity:{source_id:'activity'}}},revision:'1'}});
   const plotHandle=mount(el,{view$:plotView$,sources,sourcesAnswer$:null});
   window.fixture.movePlot=()=>{versions.activity=versions.table2;changes.next(7)};
   window.fixture.endPlotView=()=>{plotHandle.destroy();el.remove()};
 },csvView(){
   const el=document.createElement('div');el.id='module-view5';document.body.append(el);
-  const csvView$=new BehaviorSubject({status:'ready',view:{view_id:'csv',title:'Plot from a CSV',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'csvview'},imports:{plot:{source_id:'plotlib'}},files:{cities:{source_id:'cities'}}},revision:'1'}});
+  const csvView$=new BehaviorSubject({status:'ready',view:{view_id:'csv',title:'Plot from a CSV',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:'csvview'},imports:{plot:{source_id:'plotlib'}},data:{cities:{source_id:'cities'}}},revision:'1'}});
   const csvHandle=mount(el,{view$:csvView$,sources,sourcesAnswer$:null});
   window.fixture.endCsvView=()=>{csvHandle.destroy();el.remove()};
-},libraryView(pin, sourceId="libview", files={}){
+},libraryView(pin, sourceId="libview", data={}){
   const el=document.createElement('div');el.id='library-view';el.className='wordgard-view-embed';document.body.append(el);
-  const libraryView$=new BehaviorSubject({status:'ready',view:{view_id:'lib',title:'Library view',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:sourceId},files},catalog_revision:pin,revision:'1'}});
+  const libraryView$=new BehaviorSubject({status:'ready',view:{view_id:'lib',title:'Library view',media_type:'application/vnd.nteract.module-view.v1+json',spec:{module:{source_id:sourceId},data},catalog_revision:pin,revision:'1'}});
   const libraryHandle=mount(el,{view$:libraryView$,sources,sourcesAnswer$:null});
   window.fixture.updateRuns=()=>{versions.runs=versions.updatedRuns;changes.next(8)};
   window.fixture.endLibraryView=()=>{libraryHandle.destroy();el.remove()};
-},example(){versions.code=versions.example;view$.next({status:'ready',view:{...view,spec:{module:{source_id:'code'},buffers:[{source:{source_id:'recording'},path:['recording']},{source:{source_id:'dmel'},path:['dmel']}],state:{description:${JSON.stringify(description)}}}}})},module(integrity){
+},example(){versions.code=versions.example;view$.next({status:'ready',view:{...view,spec:{module:{source_id:'code'},data:{recording:{source_id:'recording',as:'bytes'},dmel:{source_id:'dmel',as:'bytes'}},state:{description:${JSON.stringify(description)}}}}})},module(integrity){
   const view=${JSON.stringify(moduleView)};
   const text=s=>new TextEncoder().encode(s);
   const file=text(view.file);
@@ -717,6 +736,13 @@ try {
     const figure = comparisonFrame.locator('[data-slot="figure"]');
     await expect(figure).toHaveCSS("display", "flex");
     await expect(figure).toHaveCSS("border-top-width", "0px");
+    const readout = figure.getByRole("status");
+    const initial = "Base: 50 tasks in 60 minutes · Latest: 63 tasks in 25 minutes";
+    await expect(readout).toHaveText(initial);
+    await mousePage.setViewportSize({ width: 390, height: 844 });
+    await expect(readout).toBeInViewport({ ratio: 1 });
+    const metric = figure.getByRole("combobox", { name: "Plot metric" });
+    await expect(metric).toHaveText("Tasks");
     const plot = figure.locator('[data-slot="figure-plot"] svg');
     await expect(plot).toBeVisible();
     const bars = plot.locator('g[aria-label="bar"] rect');
@@ -725,6 +751,29 @@ try {
     assert.notEqual(colors[0], colors[1], "the accent and context bars use distinct colors");
     await bars.first().hover();
     await expect(plot.locator('g[aria-label="tip"]')).toContainText("Base 50");
+    await metric.press("Enter");
+    const minutesOption = comparisonFrame.getByRole("option", { name: "Minutes" });
+    await expect(comparisonFrame.getByRole("option", { name: "Tasks" })).toBeFocused();
+    await expect(minutesOption).toBeInViewport({ ratio: 1 });
+    await mousePage.keyboard.press("End");
+    // Radix defers focus after End. Enter selects whichever option still has focus.
+    await expect(minutesOption).toBeFocused();
+    await mousePage.keyboard.press("Enter");
+    await expect(metric).toHaveText("Minutes");
+    await expect(readout).toHaveText(initial);
+    await mousePage.setViewportSize({ width: 1200, height: 850 });
+    await expect(plot).toHaveCount(1);
+    await bars.last().hover();
+    await expect(plot.locator('g[aria-label="tip"]')).toContainText("Latest 25");
+    await mousePage.evaluate(() => window.fixture.updateRuns());
+    await expect(readout).toHaveText("Base: 50 tasks in 60 minutes · Next: 65 tasks in 22 minutes");
+    await expect(metric).toHaveText("Minutes");
+    await expect(bars.last()).toHaveAttribute("fill", "var(--figure-accent)");
+    await mousePage.evaluate(() => window.fixture.endLibraryView());
+    await mousePage.evaluate(
+      (pin) => window.fixture.libraryView(pin, "figure-controls"),
+      chartCatalog.revision,
+    );
     const tasks = figure.getByRole("radio", { name: "Tasks" });
     const minutes = figure.getByRole("radio", { name: "Minutes" });
     const hasUnderline = (button) =>
@@ -744,13 +793,6 @@ try {
     await expect.poll(() => hasUnderline(minutes)).toBe(true);
     await expect.poll(() => hasUnderline(tasks)).toBe(false);
     await expect(minutes).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(plot).toHaveCount(1);
-    await bars.last().hover();
-    await expect(plot.locator('g[aria-label="tip"]')).toContainText("Latest 25");
-    await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Latest 25");
-    await mousePage.evaluate(() => window.fixture.updateRuns());
-    await expect(figure.getByRole("status")).toHaveText("Minutes · Base 60 · Next 22");
-    await expect(bars.last()).toHaveAttribute("fill", "var(--figure-accent)");
     await mousePage.evaluate(() => window.fixture.endLibraryView());
     await mousePage.evaluate(
       (pin) => window.fixture.libraryView(pin, "trace-example"),

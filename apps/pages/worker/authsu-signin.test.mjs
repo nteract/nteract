@@ -357,7 +357,7 @@ test("a superseded authsu callback leaves the newer browser session untouched", 
   assert.deepEqual(rows(f.env), []);
 });
 
-test("only a transaction created before per-state cookies can finish with the shared cookie", async (t) => {
+test("shared non-scoped binding cookies and unprefixed binding hashes are refused", async (t) => {
   const f = await fixture(t);
   const started = await begin(f);
   const secret = started.cookie.split("=")[1];
@@ -368,14 +368,13 @@ test("only a transaction created before per-state cookies can finish with the sh
   assert.equal(f.authsu.exchanges().length, 0);
 
   const old = await begin(f);
-  // Before the switch the row held the bare hash of the shared cookie.
   f.env.DB.sqlite
     .prepare("UPDATE authsu_login_transactions SET binding_hash = ?")
     .run(await secretHash(secret));
-  const completed = await callback(f, await throughAuthsu(old.authorize), legacyCookie);
-  assert.equal(completed.status, 303);
-  assert.ok(await sessionOf(f, completed));
-  assert.equal(setCookie(completed, LEGACY_BINDING), undefined);
+  const refused = await callback(f, await throughAuthsu(old.authorize), legacyCookie);
+  assert.equal(refused.status, 400);
+  assert.equal(reasons(f.lines).at(-1).reason, "binding_mismatch");
+  assert.equal(f.authsu.exchanges().length, 0);
 });
 
 test("a sign-in left longer than its deadline can't finish", async (t) => {
@@ -1194,6 +1193,11 @@ test("a sign-in turns the oid claim into one organization lease for the browser"
   const identity = await authenticate(f.request("/", { cookie }), f.env);
   assert.equal(identity.principal, principalFor(withOrg));
   assert.deepEqual(leaseNames(identity), [{ id: orgId, name: AUTHSU_ORGANIZATION_NAME }]);
+  const status = await worker.fetch(f.request("/api/auth/session", { cookie }), f.env);
+  const body = await status.json();
+  assert.deepEqual(body.accountMenu.organizations, [AUTHSU_ORGANIZATION_NAME]);
+  assert.equal(body.identity.organizations, undefined);
+  assert.ok(!JSON.stringify(body).includes(orgId));
   const [lease] = identity.organizations;
   assert.equal(lease.namespace, "user:authsu");
   assert.ok(lease.expiresAt <= identity.expiresAt);
@@ -2111,4 +2115,47 @@ test("cancellation refuses unreadable or changed-deployment transactions", async
     assert.equal(rows(f.env).length, 0);
   }
   assert.equal(f.authsu.exchanges().length, 0);
+});
+
+test("authsu sign-in propagates optional pages_page_limit through sessions and renewals", async (t) => {
+  const f = await fixture(t);
+  f.authsu.claims((claims) => ({ ...claims, pages_page_limit: 750 }));
+  const started = await begin(f);
+  const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
+  assert.equal(done.status, 303);
+  const sessionCookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const session = await readServerAppSession(
+    f.env,
+    f.request("/", { cookie: sessionCookie }),
+    Math.floor(Date.now() / 1000),
+  );
+  assert.equal(session?.entitledPageLimit, 750);
+  const identity = await authenticate(f.request("/whoami", { cookie: sessionCookie }), f.env);
+  assert.equal(identity.entitledPageLimit, 750);
+
+  // Refresh without an ID token preserves the stored pages_page_limit from the sealed profile.
+  const [stored] = f.env.DB.sqlite
+    .prepare("SELECT id, context, sealed FROM oidc_server_sessions")
+    .all();
+  const bundle = await openServerSecret(
+    f.env,
+    stored.sealed,
+    `session:${stored.id}:${stored.context}`,
+  );
+  const provider = authsuSessionProvider(f.env, f.request("/api/auth/session"));
+  const renewed = await provider.refresh(bundle);
+  assert.equal(renewed.identity.metadata.entitledPageLimit, 750);
+
+  // Invalid pages_page_limit is silently ignored and never blocks sign-in.
+  const f2 = await fixture(t);
+  f2.authsu.claims((claims) => ({ ...claims, pages_page_limit: "invalid" }));
+  const started2 = await begin(f2);
+  const done2 = await callback(f2, await throughAuthsu(started2.authorize), started2.cookie);
+  assert.equal(done2.status, 303);
+  const session2 = await readServerAppSession(
+    f2.env,
+    f2.request("/", { cookie: setCookie(done2, SERVER_SESSION_COOKIE) }),
+    Math.floor(Date.now() / 1000),
+  );
+  assert.equal("entitledPageLimit" in session2, false);
 });

@@ -55,7 +55,7 @@ function emitMarkDiff(
   previous: ProjectionUnit,
   current: ProjectionUnit,
   pos: number,
-  specs: ChangeSet.Spec[],
+  specs: ChangeSet.Change[],
 ) {
   if (!previous.text || !current.text) return;
   if (previous.marks === current.marks) return;
@@ -110,7 +110,7 @@ function diffUnits(
   oldNodes: readonly WGNode[],
   newNodes: readonly WGNode[],
   basePos: number,
-  specs: ChangeSet.Spec[],
+  specs: ChangeSet.Change[],
 ) {
   const old = unitsOf(oldNodes);
   const next = unitsOf(newNodes);
@@ -244,7 +244,7 @@ function diffReplacedNodes(
   rem: readonly WGNode[],
   add: readonly WGNode[],
   basePos: number,
-  specs: ChangeSet.Spec[],
+  specs: ChangeSet.Change[],
 ) {
   let pos = basePos;
   let start = 0;
@@ -280,7 +280,7 @@ function diffChildren(
   oldNodes: readonly WGNode[],
   newNodes: readonly WGNode[],
   basePos: number,
-  specs: ChangeSet.Spec[],
+  specs: ChangeSet.Change[],
 ) {
   let prefix = 0;
   let pos = basePos;
@@ -356,7 +356,7 @@ function diffChildren(
 
 export function projectChanges(before: Plot.Doc, after: Plot.Doc): ChangeSet {
   if (before.eq(after)) return ChangeSet.empty(before.length);
-  const specs: ChangeSet.Spec[] = [];
+  const specs: ChangeSet.Change[] = [];
   diffChildren(before.content, after.content, 0, specs);
   const result = ChangeSet.create(before, specs);
   if (!result.apply(before).eq(after))

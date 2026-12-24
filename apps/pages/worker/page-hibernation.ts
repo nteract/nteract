@@ -19,7 +19,7 @@ import {
 import { hibernatingSocketTransport } from "../sync/wire.ts";
 import { type PlainConnection, type PlainSync, transportReason, treeOf } from "./plain-sync.ts";
 import { organizationLeases } from "./organization-memberships.ts";
-import { PermissionDenied, leaseExpiryError } from "./policy.ts";
+import { PermissionDenied, leaseExpiryError, projectPolicyUnavailable } from "./policy.ts";
 import {
   admissionCloseCode,
   admissionCloseReason,
@@ -28,17 +28,21 @@ import {
   logAdmissionDenied,
   withAdmissionReason,
 } from "./admission-reasons.ts";
-import { ProjectLease } from "./project-lease.ts";
+import { PROJECT_LEASE_RETRY_MS, ProjectLease } from "./project-lease.ts";
 import { pageAccess, pageState } from "./access.ts";
 import { CONTENT_ACTIVITY_INTERVAL_MS, type ContentActivity } from "./content-activity.ts";
 import type { PageCardWriter } from "./page-card-writer.ts";
 import type { SearchPushWriter } from "./search-push-writer.ts";
 import type { CommentInboxWriter } from "./comment-inbox-writer.ts";
 import {
+  PARENT_ACCESS_EMPTY,
   PROJECT_ACCESS_EMPTY,
+  type ParentAccessSnapshot,
+  type ParentAccessState,
   type ProjectAccessSnapshot,
+  parentAccessStep,
   projectAccessStep,
-  resolveProjectAccess,
+  resolveInheritedAccess,
 } from "./project-access.ts";
 import type { PageActivity } from "./page-activity.ts";
 import { ACTIVITY_EPOCH_KEY, alarmRetryDelay, syncCloseReason } from "./host-support.ts";
@@ -93,8 +97,10 @@ export interface PageHibernationHost {
   readonly hibernated: Map<WorkerSocket, HibernatedEntry>;
   readonly hibernatedByConn: Map<PlainConnection, HibernatedEntry>;
   readonly projectAccess: ProjectAccessSnapshot | null;
+  readonly parentAccess: readonly ParentAccessSnapshot[];
   projectLease?: ProjectLease;
   projectAccessState: ReturnType<typeof projectAccessStep>;
+  parentAccessState: ParentAccessState;
   projectAccessResolutions?: WeakMap<object, ProjectAccessResolution>;
   extendingLeases: boolean | undefined;
   cardDueAt?: number | null;
@@ -125,9 +131,11 @@ export interface PageHibernationHost {
   attachHibernatedSocket(attach: HibernatedAttach): HibernatedEntry;
   persistSocketAttachment(entry?: HibernatedEntry): void;
   projectAccessForCaller(identity?: object | null): ProjectAccessSnapshot | null;
+  parentAccessForCaller(identity?: object | null): readonly ParentAccessSnapshot[];
+  isInheritedLeaseEnd(deadline: number): boolean;
   resolveProjectAccessFor(
     identity: object,
-    metadata: Parameters<typeof resolveProjectAccess>[1],
+    metadata: Parameters<typeof resolveInheritedAccess>[1],
   ): Promise<ProjectAccessResolution>;
 }
 
@@ -143,17 +151,16 @@ export function ensureProjectLease(host: PageHibernationHost): ProjectLease {
 }
 
 /** Earliest deadline among open browser sockets currently bounded by this
- * Page's cached Project access lease, or null when none are. */
+ * Page's cached Project or ancestor access lease, or null when none are. */
 export function nextProjectLeaseDeadline(host: PageHibernationHost): number | null {
-  const validUntil = host.projectAccess?.valid_until;
-  if (!Number.isFinite(validUntil) || !host.plain) return null;
+  if (!host.plain) return null;
   let earliest = null;
   for (const conn of host.plain.host.connections()) {
     if (
       conn.trusted ||
       conn.closed ||
       conn.expiresAt === undefined ||
-      conn.expiresAt !== validUntil
+      !host.isInheritedLeaseEnd(conn.expiresAt)
     )
       continue;
     if (
@@ -196,20 +203,29 @@ function runExtendLeases(host: PageHibernationHost) {
   }
 }
 
-/** Refresh this Page's Project snapshot once for all open Project-bound
- * sockets. Throws on transient Project unavailability so existing socket
- * deadlines remain untouched and still fail closed at `valid_until`. */
+/** Refresh this Page's inherited snapshots once for all open sockets bound to
+ * them. Throws on transient Project unavailability so existing socket
+ * deadlines remain untouched and still fail closed at `valid_until`. When only
+ * an ancestor Page is unavailable, sockets the Project admits are renewed, and
+ * this throws for a retry while the ancestor lease has room for one. */
 export async function renewProjectLease(host: PageHibernationHost): Promise<number | null> {
   const metadata = host.metadata;
   if (!metadata) return null;
   const observed = host.projectAccessState ?? PROJECT_ACCESS_EMPTY;
-  const snapshot = await resolveProjectAccess(host.env, metadata);
+  const observedParents = host.parentAccessState ?? PARENT_ACCESS_EMPTY;
+  const inherited = await resolveInheritedAccess(host.env, metadata);
   if (metadata.owner === host.metadata?.owner && metadata.pageId === host.metadata?.pageId) {
     host.projectAccessState = projectAccessStep(host.projectAccessState ?? PROJECT_ACCESS_EMPTY, {
       observed,
       owner: metadata.owner,
-      snapshot,
+      snapshot: inherited.project,
     });
+    if (!inherited.parentsUnavailable)
+      host.parentAccessState = parentAccessStep(host.parentAccessState ?? PARENT_ACCESS_EMPTY, {
+        observed: observedParents,
+        owner: metadata.owner,
+        parents: inherited.parents,
+      });
   }
   if (!host.plain) return null;
   const { extended, closed } = runExtendLeases(host);
@@ -219,6 +235,14 @@ export async function renewProjectLease(host: PageHibernationHost): Promise<numb
     host.broadcastProfiles();
   }
   const deadline = host.nextProjectLeaseDeadline();
+  const parentsEnd = host.parentAccess[0]?.valid_until;
+  if (inherited.parentsUnavailable && deadline !== null && deadline === parentsEnd) {
+    // Two retries of room, so the lease runner arms this one and never goes
+    // idle while the Project still bounds other sockets.
+    if (deadline - Date.now() > 2 * PROJECT_LEASE_RETRY_MS) throw projectPolicyUnavailable();
+    // Sockets on the ancestor lease close at its end; keep renewing the rest.
+    return host.projectAccess?.valid_until ?? null;
+  }
   if (deadline === null && host.projectLease && host.projectLease.state.name !== "idle")
     host.projectLease.socketsGone();
   return deadline;
@@ -241,11 +265,9 @@ export function hasOpenSyncSockets(host: PageHibernationHost): boolean {
 }
 
 function isProjectBound(host: PageHibernationHost, conn: PlainConnection): boolean {
-  const validUntil = host.projectAccess?.valid_until;
   return (
-    typeof validUntil === "number" &&
-    Number.isFinite(validUntil) &&
-    conn.expiresAt === validUntil &&
+    typeof conn.expiresAt === "number" &&
+    host.isInheritedLeaseEnd(conn.expiresAt) &&
     admissionReason(leaseExpiryError(conn.identity ?? {}, conn.expiresAt)) ===
       "project_lease_expired"
   );
@@ -308,7 +330,7 @@ function persistHibernatedAttachments(host: PageHibernationHost): void {
 export function recordSocketJoined(
   host: PageHibernationHost,
   conn: PlainConnection,
-  doc: import("../sync/host.ts").HostDocument,
+  doc: Pick<import("../sync/host.ts").HostDocument, "id">,
 ): void {
   const entry = host.hibernatedByConn.get(conn);
   if (!entry || !doc?.id || entry.joined.has(doc.id)) return;
@@ -545,14 +567,28 @@ export function ensureRehydrated(host: PageHibernationHost): Promise<void> {
     }
     await restoreStoredJoined(host, parsed);
     let projectFailed = false;
-    if (needsProject && host.projectAccess === null && host.metadata) {
+    let parentsFailed = false;
+    if (
+      needsProject &&
+      host.projectAccess === null &&
+      host.parentAccess.length === 0 &&
+      host.metadata
+    ) {
       const observed = host.projectAccessState ?? PROJECT_ACCESS_EMPTY;
+      const observedParents = host.parentAccessState ?? PARENT_ACCESS_EMPTY;
       try {
-        const snapshot = await resolveProjectAccess(host.env, host.metadata);
+        const inherited = await resolveInheritedAccess(host.env, host.metadata);
         host.projectAccessState = projectAccessStep(
           host.projectAccessState ?? PROJECT_ACCESS_EMPTY,
-          { observed, owner: host.metadata.owner, snapshot },
+          { observed, owner: host.metadata.owner, snapshot: inherited.project },
         );
+        parentsFailed = inherited.parentsUnavailable === true;
+        if (!parentsFailed)
+          host.parentAccessState = parentAccessStep(host.parentAccessState ?? PARENT_ACCESS_EMPTY, {
+            observed: observedParents,
+            owner: host.metadata.owner,
+            parents: inherited.parents,
+          });
       } catch (error) {
         if (!isMap(error) || error.code !== "project_policy_unavailable") throw error;
         projectFailed = true;
@@ -561,7 +597,12 @@ export function ensureRehydrated(host: PageHibernationHost): Promise<void> {
     let restored = 0;
     for (const { ws, att } of parsed) {
       if (ws.readyState !== WebSocket.OPEN) continue;
-      if (projectFailed && att.projectBound) {
+      // Without the ancestors, a socket that needed them would look revoked.
+      // Its access is unknown, so it closes with the retryable reason.
+      const unknown =
+        parentsFailed &&
+        pageAccess(enforcedMetadata(host, att.identity), att.identity).role !== att.access.role;
+      if ((projectFailed && att.projectBound) || unknown) {
         try {
           ws.close(4503, "project_lease_expired");
         } catch {
@@ -1081,53 +1122,95 @@ export async function alarmPass(host: PageHibernationHost): Promise<void> {
 }
 
 /** The Project access resolved for each identity, keyed by that identity:
- * `{ owner, pageId, snapshot, unavailable }`, the raw answer of
- * resolveProjectAccess for that owner and Page (null when it failed or
- * settled outside a Project), before projectAccessStep weighs it. Only the
+ * the raw answer of resolveInheritedAccess for that owner and Page, before
+ * projectAccessStep and parentAccessStep weigh it. `snapshot` is null when the
+ * read failed or settled outside a Project. Only the
  * request that holds the identity can look it up, and the entry goes with
  * the identity. */
 function resolvedProjectAccess(host: PageHibernationHost) {
   return (host.projectAccessResolutions ??= new WeakMap());
 }
 
-/** Resolve the Project access for `identity` on `metadata` and record it
- * for this request: `{ owner, pageId, snapshot, unavailable }`, where
- * `unavailable` means the Project could not be read and `snapshot` is null. */
+/** Resolve the inherited access for `identity` on `metadata` and record it
+ * for this request. `unavailable` means the placement or Project could not be
+ * read, so nothing inherited holds; `parentsUnavailable` means only an
+ * ancestor Page could not be, so `snapshot` holds and `parents` is empty. */
 export async function resolveProjectAccessFor(
   host: PageHibernationHost,
   identity: object,
-  metadata: Parameters<typeof resolveProjectAccess>[1],
+  metadata: Parameters<typeof resolveInheritedAccess>[1],
 ): Promise<ProjectAccessResolution> {
-  let snapshot = null;
+  let snapshot: ProjectAccessSnapshot | null = null;
+  let parents: ParentAccessSnapshot[] = [];
+  let scan: string | undefined;
   let unavailable = false;
+  let parentsUnavailable = false;
   try {
-    snapshot = await resolveProjectAccess(host.env, metadata);
+    const inherited = await resolveInheritedAccess(host.env, metadata);
+    parentsUnavailable = inherited.parentsUnavailable === true;
+    snapshot = inherited.project;
+    parents = inherited.parents;
+    scan = inherited.scan;
   } catch (error) {
     if (!isMap(error) || error.code !== "project_policy_unavailable")
       logFailure(error, "project-access");
     unavailable = true;
   }
-  const resolved = { owner: metadata?.owner, pageId: metadata?.pageId, snapshot, unavailable };
+  const resolved: ProjectAccessResolution = {
+    owner: metadata?.owner,
+    pageId: metadata?.pageId,
+    snapshot,
+    parents,
+    ...(scan && { scan }),
+    unavailable,
+    ...(parentsUnavailable && { parentsUnavailable }),
+  };
   resolvedProjectAccess(host).set(identity, resolved);
   return resolved;
 }
 
 /** Whether a refusal for `identity` should say to try again: this request
- * could not read the Page's Project, and the last Project snapshot this
- * host settled, expired or not, admits the caller. Anyone else is refused
- * as for a missing Page, so an outage reveals nothing to a stranger. A
- * host with no settled snapshot (a cold one) refuses everyone that way. */
+ * could not read the Page's inherited policy (Project or ancestor Page), and
+ * the last settled snapshot this host held, expired or not, admits the caller.
+ * Anyone else is refused as for a missing Page, so an outage reveals nothing
+ * to a stranger. A host with no settled snapshot (a cold one) refuses everyone
+ * that way. */
 export function projectUnavailable(host: PageHibernationHost, identity?: object | null): boolean {
-  if (!identity || resolvedProjectAccess(host).get(identity)?.unavailable !== true) return false;
-  const known = host.projectAccessState?.snapshot;
-  if (!known) return false;
+  const resolved = identity && resolvedProjectAccess(host).get(identity);
+  if (!resolved?.unavailable && !resolved?.parentsUnavailable) return false;
+  // With only ancestors unread, this request's own Project answer is settled
+  // and may already show the caller removed.
+  const knownProject = resolved.unavailable ? host.projectAccessState?.snapshot : resolved.snapshot;
+  const knownParents = host.parentAccessState?.parents;
+  if (!knownProject && (!knownParents || knownParents.length === 0)) return false;
   const metadata = host.policyMetadata ?? host.metadata;
-  return pageAccess({ ...metadata, projectAccess: { ...known, valid_until: Infinity } }, identity)
-    .canRead;
+  return pageAccess(
+    {
+      ...metadata,
+      ...(knownProject ? { projectAccess: { ...knownProject, valid_until: Infinity } } : {}),
+      ...(knownParents?.length
+        ? {
+            parentAccess: knownParents.map((ancestor) => ({
+              ...ancestor,
+              valid_until: Infinity,
+            })),
+          }
+        : {}),
+    },
+    identity,
+  ).canRead;
+}
+
+/** Whether this request could not read all of the inherited policy `identity`
+ * is decided against. The caller's role is then a floor: a grant the unread
+ * Project or ancestor Page holds may exceed it. */
+export function inheritedPartial(host: PageHibernationHost, identity?: object | null): boolean {
+  const resolved = identity && resolvedProjectAccess(host).get(identity);
+  return Boolean(resolved && (resolved.unavailable || resolved.parentsUnavailable));
 }
 
 /** The record the policy enforces for `identity`: the host record with the
- * Project snapshot that caller is decided against. */
+ * Project and ancestor snapshots that caller is decided against. */
 export function enforcedMetadata(
   host: PageHibernationHost,
   identity?: Partial<CompactIdentity> | null,
@@ -1135,12 +1218,13 @@ export function enforcedMetadata(
   const metadata = {
     ...(host.policyMetadata ?? host.metadata),
     projectAccess: host.projectAccessForCaller(identity),
+    parentAccess: host.parentAccessForCaller(identity),
   };
   return host.recoveryBlocked ? { ...metadata, recoveryBlocked: true } : metadata;
 }
 
 /** The Project snapshot `identity` is decided against. A caller whose own
- * read of the Project did not finish gets none: the shared snapshot was
+ * read of inherited policy did not finish gets none: the shared snapshot was
  * settled for other callers and may predate this caller's removal. */
 export function projectAccessForCaller(
   host: PageHibernationHost,
@@ -1151,14 +1235,23 @@ export function projectAccessForCaller(
   return resolved?.unavailable ? null : host.projectAccess;
 }
 
+/** The ancestor Page snapshots `identity` is decided against. */
+export function parentAccessForCaller(
+  host: PageHibernationHost,
+  identity?: object | null,
+): readonly ParentAccessSnapshot[] {
+  const resolved = identity && resolvedProjectAccess(host).get(identity);
+  if (resolved?.listing) return resolved.parents;
+  return resolved?.unavailable || resolved?.parentsUnavailable ? [] : host.parentAccess;
+}
+
 /** The Project access for `identity` on `metadata`: what `identify`
  * resolved for it in this request when that was for the same owner and
- * Page (resolveProjectAccess reads nothing else of the record), otherwise
- * a new resolution. A failed resolution is null either way. */
+ * Page, otherwise a new resolution. A failed resolution is null either way. */
 export async function projectAccessFor(
   host: PageHibernationHost,
   identity: object,
-  metadata: Parameters<typeof resolveProjectAccess>[1],
+  metadata: Parameters<typeof resolveInheritedAccess>[1],
 ): Promise<ProjectAccessSnapshot | null> {
   const resolved = resolvedProjectAccess(host).get(identity);
   if (resolved && resolved.owner === metadata?.owner && resolved.pageId === metadata?.pageId)

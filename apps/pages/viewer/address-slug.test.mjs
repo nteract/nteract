@@ -53,11 +53,11 @@ test("the address takes the title's slug for the Page it shows, and nothing else
   );
   assert.equal(
     addressSlugPath(at(`/s/${projectId}?thread=t1#goals`), projectId, "Quarterly plan"),
-    `/project/${projectId}/Quarterly-plan?thread=t1#goals`,
+    null,
   );
   assert.equal(
     addressSlugPath(at(`/s/${projectId}/Quarterly-plan`), projectId, "Quarterly plan"),
-    `/project/${projectId}/Quarterly-plan`,
+    null,
   );
   assert.equal(
     addressSlugPath(at(`/project/${projectId}/Quarterly-plan#goals`), projectId, "Quarterly plan"),

@@ -15,6 +15,7 @@
 //   view      `{ scale, x, y }`: the diagram's scale and its top-left corner
 //             in stage coordinates
 //   fitted    true until the reader zooms or pans; a resize refits
+//   backdropTap  a single press on the backdrop, eligible until drag, pinch or cancel
 //   pointers  the pointers down, `[{ id, x, y }]`, at most two
 //
 // Events (coordinates are stage-relative px):
@@ -23,7 +24,8 @@
 //   { type: "resize", viewport }
 //   { type: "pointerDown", id, x, y }
 //   { type: "pointerMove", id, x, y }
-//   { type: "pointerUp", id }              also pointercancel
+//   { type: "pointerUp", id, release? }     no release point on cancel or lost capture
+//   { type: "stageClick" }                  after pointerUp, including taps
 //   { type: "wheel", deltaY, deltaMode, ctrlKey, x, y }
 //   { type: "zoom", factor, x?, y? }        buttons, keys and double-click;
 //                                           without x/y it zooms at the center
@@ -48,6 +50,7 @@ type PointerPair = readonly [DiagramPointer, DiagramPointer];
 export type OpenViewerState = DiagramFrame & {
   view: DiagramView;
   fitted: boolean;
+  backdropTap: boolean;
 } & (
     | { name: "idle"; pointers: readonly [] }
     | { name: "panning"; pointers: readonly [DiagramPointer] }
@@ -66,7 +69,8 @@ export type DiagramViewerEvent =
   | { type: "resize"; viewport?: Partial<Size2D> }
   | { type: "pointerDown"; id: number; x: number; y: number }
   | { type: "pointerMove"; id: number; x: number; y: number }
-  | { type: "pointerUp"; id: number }
+  | { type: "pointerUp"; id: number; release?: { x: number; y: number } }
+  | { type: "stageClick" }
   | { type: "wheel"; deltaY: number; deltaMode?: number; ctrlKey?: boolean; x: number; y: number }
   | { type: "zoom"; factor: number; x?: number; y?: number }
   | { type: "pan"; dx: number; dy: number }
@@ -213,29 +217,67 @@ type PointerEvent = Extract<
   { type: "pointerDown" | "pointerMove" | "pointerUp" }
 >;
 
+// The stage captures every pointer, so the release target alone cannot tell
+// whether a tap was on the image or in the space around it.
+const TAP_SLOP = 6;
+function onBackdrop(
+  { view, content, viewport }: OpenViewerState,
+  { x, y }: { x: number; y: number },
+) {
+  return (
+    x >= 0 &&
+    x < viewport.width &&
+    y >= 0 &&
+    y < viewport.height &&
+    (x < view.x ||
+      x >= view.x + content.width * view.scale ||
+      y < view.y ||
+      y >= view.y + content.height * view.scale)
+  );
+}
+
 function pointerGesture(state: OpenViewerState, event: PointerEvent): OpenViewerState {
   const { id } = event;
   if (state.name === "idle") {
     if (event.type !== "pointerDown") return state;
-    return { ...state, name: "panning", pointers: [{ id, x: event.x, y: event.y }] };
+    return {
+      ...state,
+      name: "panning",
+      pointers: [{ id, x: event.x, y: event.y }],
+      backdropTap: onBackdrop(state, event),
+    };
   }
   if (state.name === "panning") {
     const [previous] = state.pointers;
     if (event.type === "pointerDown") {
       const point = { id, x: event.x, y: event.y };
       return previous.id === id
-        ? { ...state, pointers: [point] }
-        : { ...state, name: "pinching", pointers: [previous, point] };
+        ? { ...state, pointers: [point], backdropTap: false }
+        : { ...state, name: "pinching", pointers: [previous, point], backdropTap: false };
     }
     if (previous.id !== id) return state;
-    if (event.type === "pointerUp") return { ...state, name: "idle", pointers: [] };
+    const point = event.type === "pointerUp" ? event.release : event;
+    const stillTapping =
+      state.backdropTap &&
+      point !== undefined &&
+      Math.hypot(point.x - previous.x, point.y - previous.y) <= TAP_SLOP;
+    if (event.type === "pointerUp") {
+      return {
+        ...state,
+        name: "idle",
+        pointers: [],
+        backdropTap: stillTapping && onBackdrop(state, point),
+      };
+    }
+    // Keep the starting point until the finger has moved far enough to pan.
+    if (stillTapping) return state;
     const { x, y } = event;
     if (previous.x === x && previous.y === y) return state;
     const view = clampView(
       { ...state.view, x: state.view.x + x - previous.x, y: state.view.y + y - previous.y },
       state,
     );
-    return { ...state, pointers: [{ id, x, y }], view, fitted: false };
+    return { ...state, pointers: [{ id, x, y }], view, fitted: false, backdropTap: false };
   }
 
   const [first, second] = state.pointers;
@@ -278,7 +320,14 @@ export function transition(
     const maxFit = positive(event.maxFit) || MAX_FIT;
     const fit = fitScale(content, viewport, padding, maxFit);
     const frame = { content, viewport, padding, maxFit, fit };
-    return { name: "idle", ...frame, view: fittedView(frame), fitted: true, pointers: [] };
+    return {
+      name: "idle",
+      ...frame,
+      view: fittedView(frame),
+      fitted: true,
+      pointers: [],
+      backdropTap: false,
+    };
   }
   if (!isOpen(state)) return state;
   switch (event?.type) {
@@ -299,6 +348,9 @@ export function transition(
     case "pointerMove":
     case "pointerUp":
       return pointerGesture(state, event);
+    case "stageClick":
+      // Removing the dialog on pointerup can send the later click to the Page underneath.
+      return state.name === "idle" && state.backdropTap ? initialViewer : state;
     case "wheel": {
       const factor = wheelFactor(event.deltaY, event.deltaMode, event.ctrlKey);
       return withView(state, zoomView(state.view, factor, event.x, event.y, state));

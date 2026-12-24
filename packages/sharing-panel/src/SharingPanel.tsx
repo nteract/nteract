@@ -168,6 +168,85 @@ export function concealEmail(text: string): string {
   return match ? `${match[1]}•••${match[2]}` : text;
 }
 
+/** The same access roster can live in a host's own drill-in panel. */
+export function CurrentAccess<Row extends SharingAccessRow>({
+  accessProjection,
+  resourceLabel,
+  emptyAccessMessage,
+  showInitialAccessLoading = false,
+  busyAction,
+  concealEmails = false,
+  roleOptions,
+  onChangeAccessRowRole,
+  onRemoveAccessRow,
+  Button = nativePrimitives.Button,
+  RoleSelect = nativePrimitives.RoleSelect!,
+}: {
+  accessProjection: Pick<SharingAccessProjection<Row>, "accessRows" | "accessSummary">;
+  resourceLabel: string;
+  emptyAccessMessage: string;
+  showInitialAccessLoading?: boolean;
+  busyAction: string | null;
+  concealEmails?: boolean;
+  roleOptions?: readonly SharingRoleOption[] | undefined;
+  onChangeAccessRowRole?: ((row: Row, role: string) => void) | undefined;
+  onRemoveAccessRow: (row: Row) => void;
+  Button?: SharingPrimitives<SharingInviteScope>["Button"];
+  RoleSelect?: SharingPrimitives<SharingInviteScope>["RoleSelect"];
+}) {
+  return (
+    <section
+      data-sharing-access
+      className="px-4 py-3"
+      aria-label={`Current ${resourceLabel} access`}
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">Current access</h3>
+        {accessProjection.accessSummary ? (
+          <span className="text-xs text-muted-foreground">{accessProjection.accessSummary}</span>
+        ) : null}
+      </div>
+      {showInitialAccessLoading ? (
+        <div className="py-2 text-xs text-muted-foreground">Loading access...</div>
+      ) : accessProjection.accessRows.length === 0 ? (
+        <div className="py-2 text-xs text-muted-foreground">{emptyAccessMessage}</div>
+      ) : (
+        <ul className="divide-y divide-border/70">
+          {accessProjection.accessRows.map((row) => (
+            <SharingRow
+              key={row.id}
+              row={row}
+              conceal={concealEmails}
+              badge={
+                row.role !== undefined && roleOptions && onChangeAccessRowRole ? (
+                  <RoleSelect
+                    value={row.role}
+                    options={roleOptions}
+                    disabled={busyAction !== null}
+                    aria-label={`Role for ${row.actionLabel ?? row.label}`}
+                    onValueChange={(role) => onChangeAccessRowRole(row, role)}
+                  />
+                ) : undefined
+              }
+            >
+              {row.removable ? (
+                <SharingRowAction
+                  Button={Button}
+                  label={`Remove ${row.actionLabel ?? row.label}`}
+                  disabled={busyAction !== null}
+                  onClick={() => onRemoveAccessRow(row)}
+                >
+                  <Trash2 />
+                </SharingRowAction>
+              ) : null}
+            </SharingRow>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 /**
  * Presentational sharing body used by the cloud notebook and Elements. Hosts supply access facts
  * and actions; this component does not fetch or derive authorization.
@@ -206,7 +285,6 @@ export function SharingPanel<
     onChangeAccessRowRole,
   } = props;
   const { Button, Input, Label, Separator } = primitives;
-  const RoleSelect = primitives.RoleSelect ?? nativePrimitives.RoleSelect!;
   const inputId = useId();
   return (
     <div className="sharing-panel">
@@ -379,55 +457,19 @@ export function SharingPanel<
       ) : null}
 
       <Separator />
-      <section
-        data-sharing-access
-        className="px-4 py-3"
-        aria-label={`Current ${resourceLabel} access`}
-      >
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">Current access</h3>
-          {accessProjection.accessSummary ? (
-            <span className="text-xs text-muted-foreground">{accessProjection.accessSummary}</span>
-          ) : null}
-        </div>
-        {showInitialAccessLoading ? (
-          <div className="py-2 text-xs text-muted-foreground">Loading access...</div>
-        ) : accessProjection.accessRows.length === 0 ? (
-          <div className="py-2 text-xs text-muted-foreground">{emptyAccessMessage}</div>
-        ) : (
-          <ul className="divide-y divide-border/70">
-            {accessProjection.accessRows.map((row) => (
-              <SharingRow
-                key={row.id}
-                row={row}
-                conceal={concealEmails}
-                badge={
-                  row.role !== undefined && roleOptions && onChangeAccessRowRole ? (
-                    <RoleSelect
-                      value={row.role}
-                      options={roleOptions}
-                      disabled={busyAction !== null}
-                      aria-label={`Role for ${row.actionLabel ?? row.label}`}
-                      onValueChange={(role) => onChangeAccessRowRole(row, role)}
-                    />
-                  ) : undefined
-                }
-              >
-                {row.removable ? (
-                  <SharingRowAction
-                    Button={Button}
-                    label={`Remove ${row.actionLabel ?? row.label}`}
-                    disabled={busyAction !== null}
-                    onClick={() => onRemoveAccessRow(row)}
-                  >
-                    <Trash2 />
-                  </SharingRowAction>
-                ) : null}
-              </SharingRow>
-            ))}
-          </ul>
-        )}
-      </section>
+      <CurrentAccess
+        accessProjection={accessProjection}
+        resourceLabel={resourceLabel}
+        emptyAccessMessage={emptyAccessMessage}
+        showInitialAccessLoading={showInitialAccessLoading}
+        busyAction={busyAction}
+        concealEmails={concealEmails}
+        roleOptions={roleOptions}
+        onChangeAccessRowRole={onChangeAccessRowRole}
+        onRemoveAccessRow={onRemoveAccessRow}
+        Button={Button}
+        RoleSelect={primitives.RoleSelect}
+      />
 
       {sections.runtimeAccess !== false && accessProjection.runtimeAccessRows.length > 0 ? (
         <>

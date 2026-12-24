@@ -50,7 +50,7 @@ const bundle = await build({
     },
   ],
 });
-const { PageControls } = await import(
+const { PageActionsList, PageControls, copyMarkdownAction } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
 const { createElement, act } = await import("react");
@@ -103,8 +103,26 @@ async function fixture(t, { phone, agents = 1, icon = null, avatar = null } = {}
   const root = createRoot(container);
   const ran = [];
   const actions = [
-    { key: "copy-link", label: "Copy link", run: () => ran.push("copy-link") },
-    { key: "trash", label: "Move to Trash", danger: true, run: () => ran.push("trash") },
+    { key: "copy-link", group: "copy", label: "Copy link", run: () => ran.push("copy-link") },
+    {
+      key: "copy-markdown",
+      group: "copy",
+      label: "Copy as Markdown",
+      run: () => ran.push("copy-markdown"),
+    },
+    {
+      key: "move",
+      group: "page",
+      label: "Move to…",
+      run: () => ran.push("move"),
+    },
+    {
+      key: "trash",
+      group: "danger",
+      label: "Move to Trash",
+      danger: true,
+      run: () => ran.push("trash"),
+    },
   ];
   const current = session({ agents, icon, avatar });
   const render = (phone) =>
@@ -238,7 +256,14 @@ test("⋯ lists Share, Activity and the page actions, and focus moves into the m
     [...f.menu().querySelectorAll('[role="menuitem"]')].map(
       (element) => element.getAttribute("aria-label") ?? element.textContent.trim(),
     ),
-    ["Share", "Activity, 1 active session", "Copy link", "Move to Trash"],
+    [
+      "Share",
+      "Activity, 1 active session",
+      "Copy link",
+      "Copy as Markdown",
+      "Move to…",
+      "Move to Trash",
+    ],
   );
   for (const element of f.menu().querySelectorAll('[role="menuitem"]'))
     assert.equal(element.tagName, "BUTTON");
@@ -247,6 +272,37 @@ test("⋯ lists Share, Activity and the page actions, and focus moves into the m
   assert.equal(document.activeElement, f.item("Activity, 1 active session"));
   await f.key("End");
   assert.equal(document.activeElement, f.item("Move to Trash"));
+});
+
+// A menu's rows in order, with "—" for each rule between two sections.
+const sections = (menu) =>
+  [...menu.children].map((element) =>
+    element.getAttribute("role") === "separator" ? "—" : element.textContent.trim(),
+  );
+
+test("a rule separates the page menu's sections in both layouts", async (t) => {
+  const phone = await fixture(t, { phone: true });
+  await phone.open();
+  assert.deepEqual(sections(phone.menu()), [
+    "Share",
+    "Activity1",
+    "—",
+    "Copy link",
+    "Copy as Markdown",
+    "—",
+    "Move to…",
+    "—",
+    "Move to Trash",
+  ]);
+  const desktop = await fixture(t, { phone: false });
+  assert.deepEqual(sections(desktop.container.querySelector(".menu-popover")), [
+    "Copy link",
+    "Copy as Markdown",
+    "—",
+    "Move to…",
+    "—",
+    "Move to Trash",
+  ]);
 });
 
 test("choosing Share opens the sharing panel; Escape closes it and returns to ⋯", async (t) => {
@@ -334,7 +390,7 @@ test("without activity, ⋯ has no dot and the menu has no Activity entry", asyn
   await f.open();
   assert.deepEqual(
     [...f.menu().querySelectorAll('[role="menuitem"]')].map((element) => element.textContent),
-    ["Share", "Copy link", "Move to Trash"],
+    ["Share", "Copy link", "Copy as Markdown", "Move to…", "Move to Trash"],
   );
 });
 
@@ -488,4 +544,116 @@ test("presence avatar renders a registered agent avatar over persona icons and b
   assert.ok(img, "renders the registered avatar image");
   assert.equal(img.getAttribute("src"), avatarPath);
   assert.equal(avatar.querySelector(".agent-icon-mic"), null);
+});
+
+test("Copy as Markdown reads on demand, rechecks access and reports clipboard failures", async (t) => {
+  const current = session();
+  const writes = [],
+    messages = [];
+  let reads = 0;
+  current.markdownProjection = () => {
+    reads++;
+    return { title: "Trip notes", blocks: [{ id: "a", markdown: "**Bring a map.**" }] };
+  };
+  const before = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text) => writes.push(text) },
+  });
+  t.after(() => {
+    if (before) Object.defineProperty(navigator, "clipboard", before);
+    else delete navigator.clipboard;
+  });
+  const action = copyMarkdownAction(current, (message) => messages.push(message));
+  assert.equal(reads, 0);
+  await action.run();
+  assert.match(writes[0], /Trip notes[\s\S]*\*\*Bring a map\.\*\*/);
+  assert.equal(messages[0], "Markdown copied");
+  navigator.clipboard.writeText = async () => {
+    throw Error("Clipboard blocked");
+  };
+  await action.run();
+  assert.match(messages[1], /Could not copy/);
+  current.accessDenied = true;
+  assert.equal(
+    copyMarkdownAction(current, () => {}),
+    null,
+  );
+  await action.run();
+  assert.equal(reads, 2);
+  assert.equal(messages.length, 2);
+});
+
+test("the Go to sheet lists who is here and the page actions in their sections", async (t) => {
+  const frames = [];
+  globalThis.requestAnimationFrame = (run) => frames.push(run);
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  t.after(async () => {
+    delete globalThis.requestAnimationFrame;
+    await act(() => root.unmount());
+    container.remove();
+  });
+  const calls = [];
+  const actions = [
+    { key: "copy-link", group: "copy", label: "Copy link", run: () => calls.push("copy-link") },
+    { key: "move", group: "page", label: "Move to…", detail: "Search beta", run: () => {} },
+    { key: "trash", group: "danger", label: "Move to Trash", danger: true, run: () => {} },
+  ];
+  await act(() =>
+    root.render(
+      createElement(PageActionsList, {
+        session: session({ agents: 2 }),
+        actions,
+        onClose: () => calls.push("close"),
+        onActivity: (count) => calls.push(`activity ${count}`),
+      }),
+    ),
+  );
+  assert.deepEqual(
+    [...container.querySelector(".go-to-more").children].map((element) =>
+      element.matches("h3")
+        ? `# ${element.textContent}`
+        : (element.getAttribute("role") ?? element.textContent),
+    ),
+    [
+      "Here now2 sessions",
+      "# Copy and export",
+      "Copy link",
+      "# Page",
+      "Move to…",
+      "separator",
+      "Move to Trash",
+    ],
+  );
+  const [here, copy] = container.querySelectorAll("button");
+  await act(() => copy.click());
+  // The sheet closes first; the action runs on the next frame, once.
+  assert.deepEqual(calls, ["close"]);
+  await act(() => here.click());
+  assert.equal(frames.length, 1);
+  frames[0]();
+  assert.deepEqual(calls, ["close", "copy-link"]);
+});
+
+test("the activity command opens the phone's activity panel", async (t) => {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  t.after(async () => {
+    await act(() => root.unmount());
+    container.remove();
+  });
+  const commands = { current: null };
+  await act(() =>
+    root.render(
+      createElement(PageControls, { phone: true, session: session(), actions: [], commands }),
+    ),
+  );
+  const panel = () => container.querySelector('[role="dialog"][aria-label="Page activity"]');
+  await act(() => commands.current.activity(0));
+  assert.equal(panel(), null, "nobody here: no panel");
+  assert.equal(container.querySelector('[role="menu"]'), null);
+  await act(() => commands.current.activity(1));
+  assert.ok(panel());
+  assert.equal(container.querySelector('[role="menu"]'), null);
 });

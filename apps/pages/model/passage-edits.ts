@@ -793,6 +793,9 @@ function dryRunWithoutClone(
         throw atOperation(selectorRefusal(err), i, target.input);
       }
     } else {
+      // Splice simulation tracks positions but drops marks. A relative shade
+      // needs the colors after earlier edits, so use the full draft dry run.
+      if (target.input.op === "format_match" && formatChanges(target.input).lighten) return false;
       const simDoc = {
         blocks: { [target.key]: { richText: state.text } },
       } as unknown as A.Doc<PageDoc>;

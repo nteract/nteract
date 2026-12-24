@@ -554,50 +554,55 @@ test("a code newline preserves the implicit paragraph created by a peer", () => 
   );
 });
 
-test("deleting from a table header into a heading stores the surviving text exactly", () => {
-  freeing((keep) => {
-    const header = "e\u0301 naïve";
-    const prefix = " a ";
-    const suffix = "東京 👩‍💻";
-    const table = Table.create([TableRow.create([HeaderCell.create([Leaf.text(header)])])]);
-    const heading = Heading.of(1).create([Leaf.text(prefix + suffix)]);
-    const { doc, id } = pageWith(schema.doc([table, heading]));
-    const path = textPath(id);
-    const replica = replicaFor(doc);
-    const twinReplica = replicaFor(A.clone(doc, { actor: ACTORS[0] }));
-    const twin = createWordgardBinding(twinReplica, id, { verify: true });
-    const editor = editorFor(replica, id, { twin });
+// The header's kept text, and the tree left around it. A cell selected from
+// its start goes with its table; one that keeps text takes the heading's.
+for (const [kept, survivor] of [
+  ["", (text) => Paragraph.create([Leaf.text(text)])],
+  [
+    "e\u0301 ",
+    (text) => Table.create([TableRow.create([HeaderCell.create([Leaf.text("e\u0301 " + text)])])]),
+  ],
+])
+  test(`deleting from a table header into a heading stores the surviving text exactly, keeping ${JSON.stringify(kept)}`, () => {
+    freeing((keep) => {
+      const header = "e\u0301 naïve";
+      const prefix = " a ";
+      const suffix = "東京 👩‍💻";
+      const table = Table.create([TableRow.create([HeaderCell.create([Leaf.text(header)])])]);
+      const heading = Heading.of(1).create([Leaf.text(prefix + suffix)]);
+      const { doc, id } = pageWith(schema.doc([table, heading]));
+      const path = textPath(id);
+      const replica = replicaFor(doc);
+      const twinReplica = replicaFor(A.clone(doc, { actor: ACTORS[0] }));
+      const twin = createWordgardBinding(twinReplica, id, { verify: true });
+      const editor = editorFor(replica, id, { twin });
 
-    try {
-      const [from] = textPositions(editor.state.doc);
-      const to = table.length + 1 + prefix.length;
-      const { wgToAm } = editor.binding.current.map;
-      const headerOffset = wgToAm[from - 1];
-      const headerCursor = A.getCursor(doc, path, headerOffset);
-      const suffixCursor = A.getCursor(doc, path, wgToAm[to]);
+      try {
+        const from = textPositions(editor.state.doc)[0] + kept.length;
+        const to = table.length + 1 + prefix.length;
+        const { wgToAm } = editor.binding.current.map;
+        const keptOffset = wgToAm[from - 1];
+        const keptCursor = A.getCursor(doc, path, keptOffset);
+        const suffixCursor = A.getCursor(doc, path, wgToAm[to]);
 
-      editor.dispatch({ selection: GardSelection.Text.create({ anchor: to, head: from }) });
-      Command.dispatch(editor, deleteUnit, "backward");
+        editor.dispatch({ selection: GardSelection.Text.create({ anchor: to, head: from }) });
+        Command.dispatch(editor, deleteUnit, "backward");
 
-      assert.deepEqual(editor.outcomes.at(-1), { fast: "accepted", checked: "accepted" });
-      const fresh = decode(A.spans(replica.doc, path));
-      assert.ok(
-        fresh.doc.eq(
-          schema.doc([Table.create([TableRow.create([HeaderCell.create([Leaf.text(suffix)])])])]),
-        ),
-      );
-      assertParity(editor.binding, replica, id, "after deleting into the heading", editor);
-      const stored = replica.doc.blocks[id].richText;
-      assert.equal(A.getCursor(replica.doc, path, headerOffset), headerCursor);
-      assert.equal(A.getCursor(replica.doc, path, stored.indexOf(suffix)), suffixCursor);
-    } finally {
-      editor.binding.destroy();
-      twin.destroy();
-      keep(replica.doc);
-      keep(twinReplica.doc);
-    }
+        assert.deepEqual(editor.outcomes.at(-1), { fast: "accepted", checked: "accepted" });
+        const fresh = decode(A.spans(replica.doc, path));
+        assert.ok(fresh.doc.eq(schema.doc([survivor(suffix)])), String(fresh.doc));
+        assertParity(editor.binding, replica, id, "after deleting into the heading", editor);
+        const stored = replica.doc.blocks[id].richText;
+        if (kept) assert.equal(A.getCursor(replica.doc, path, keptOffset), keptCursor);
+        assert.equal(A.getCursor(replica.doc, path, stored.indexOf(suffix)), suffixCursor);
+      } finally {
+        editor.binding.destroy();
+        twin.destroy();
+        keep(replica.doc);
+        keep(twinReplica.doc);
+      }
+    });
   });
-});
 
 test("plain typing and remote text patches carry the projection without a read", () => {
   freeing((keep) => {

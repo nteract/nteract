@@ -14,7 +14,7 @@ import {
 import { ListItemIcon, parseIconParam } from "../model/icon-nodes.ts";
 import { listIconMarker } from "./wordgard-icons.ts";
 
-export type ChangeSpec = import("wordgard/doc").ChangeSet.Spec;
+export type Change = import("wordgard/doc").ChangeSet.Change;
 export type PlotTag = import("wordgard/doc").Plot.Tag;
 export type PosPlot = import("wordgard/doc").Pos.Plot;
 export type GardState = import("wordgard/state").GardState;
@@ -26,7 +26,7 @@ export type Wordgard = import("wordgard/editor").Wordgard;
 export const normalizeTaskItems = Correction.onContent(
   [TaskList, BulletList, OrderedList],
   (position) => {
-    const changes: ChangeSpec[] = [];
+    const changes: Change[] = [];
     let at = position.start;
     for (const item of position.node.content) {
       const checked = item.isPlot ? TaskChecked.isInSet(item.tag.marks) : null;
@@ -163,7 +163,7 @@ function listItemAtCaret(state: GardState): PosPlot | null {
 // Extend a trailing list of the same kind if it exists, otherwise open one before the
 // item's closing tag. All label text and task markers stay in the document.
 
-function openChildList(item: Plot, after: number, tag: PlotTag): ChangeSpec {
+function openChildList(item: Plot, after: number, tag: PlotTag): Change {
   return item.content.at(-1)?.type === tag.type
     ? { from: after - 2, to: after }
     : { from: after - 1, to: after, insert: [tag] };
@@ -200,7 +200,7 @@ export function outdentListItem({ state }: { state: GardState }): false | Transa
   // Close the parent before this item. Later siblings become this item's
   // children, preserving the reading order of the outline.
 
-  let before: ChangeSpec = { from: item.before, insert: [Plot.End, Plot.End] };
+  let before: Change = { from: item.before, insert: [Plot.End, Plot.End] };
   if (item.isFirst) {
     // A list may be its parent item's only content. Remove that empty
     // wrapper when promoting its first child.

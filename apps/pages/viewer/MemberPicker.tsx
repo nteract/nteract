@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { ProfilePicture } from "./ProfilePicture.tsx";
+import { initials } from "./initials.ts";
 import { createMemberSearch, MAX_MEMBER_QUERY } from "./member-search.ts";
 import { ROLE_LABELS } from "./sharing-roles.ts";
 
@@ -24,18 +25,7 @@ export type MemberPickerProps = {
   search?: NonNullable<Parameters<typeof createMemberSearch>[0]>["search"];
 };
 
-/**
- * Up to two initials from a name, for a person without an avatar.
- */
-export function initials(name: string | null | undefined): string {
-  const words = String(name ?? "")
-    .trim()
-    .split(/\s+/u)
-    .filter(Boolean);
-  const last = words.at(-1);
-  const letters = words.length > 1 && last ? [words[0], last] : words.slice(0, 1);
-  return letters.map((word) => [...word][0].toUpperCase()).join("");
-}
+export { initials };
 
 /**
  * What the status line says for a search state.
@@ -59,6 +49,27 @@ export function memberSearchStatus(state: MemberSearchState, organizationName: s
   return "";
 }
 
+export function useMemberSearch(
+  search?: MemberPickerProps["search"],
+  options: { emailLookup?: boolean } = {},
+) {
+  const emailLookup = options.emailLookup === true;
+  const picker = useMemo(
+    () => createMemberSearch({ ...(search ? { search } : {}), emailLookup }),
+    [search, emailLookup],
+  );
+  useEffect(() => {
+    picker.activate();
+    return () => picker.dispose();
+  }, [picker]);
+
+  const state: MemberSearchState = useSyncExternalStore((listener) => {
+    const subscription = picker.state$.subscribe(listener);
+    return () => subscription.unsubscribe();
+  }, picker.getState);
+  return { picker, state };
+}
+
 /**
  * Add people by name from one of the owner's organizations. `organizations`
  * are the owner's organizations now (`organizationOptions`); with more than
@@ -80,16 +91,7 @@ export function MemberPicker({
   search,
 }: MemberPickerProps) {
   const id = useId();
-  const picker = useMemo(() => createMemberSearch(search ? { search } : {}), [search]);
-  useEffect(() => {
-    picker.activate();
-    return () => picker.dispose();
-  }, [picker]);
-
-  const state: MemberSearchState = useSyncExternalStore((listener) => {
-    const subscription = picker.state$.subscribe(listener);
-    return () => subscription.unsubscribe();
-  }, picker.getState);
+  const { picker, state } = useMemberSearch(search);
   const [chosen, setChosen] = useState(() =>
     preferred && organizations.some(({ id: value }) => value === preferred)
       ? preferred
@@ -203,21 +205,7 @@ function MemberResultRow({
   const name = member.name + (member.accountId ? `, account ${member.accountId}` : "");
   return (
     <li>
-      <ProfilePicture
-        imageUrl={member.imageUrl}
-        className="member-picker-avatar"
-        fallback={
-          <span className="member-picker-avatar member-picker-initials" aria-hidden="true">
-            {initials(member.name)}
-          </span>
-        }
-      />
-      <span className="member-picker-name">
-        {member.name}
-        {member.accountId && (
-          <small className="member-picker-account">Account {member.accountId}</small>
-        )}
-      </span>
+      <MemberIdentity member={member} />
       <div className="member-picker-actions">
         <select
           aria-label={`Access for ${name}`}
@@ -244,5 +232,27 @@ function MemberResultRow({
         </button>
       </div>
     </li>
+  );
+}
+
+export function MemberIdentity({ member }: { member: MemberResult }) {
+  return (
+    <>
+      <ProfilePicture
+        imageUrl={member.imageUrl}
+        className="member-picker-avatar"
+        fallback={
+          <span className="member-picker-avatar member-picker-initials" aria-hidden="true">
+            {initials(member.name)}
+          </span>
+        }
+      />
+      <span className="member-picker-name">
+        {member.name}
+        {member.accountId && (
+          <small className="member-picker-account">Account {member.accountId}</small>
+        )}
+      </span>
+    </>
   );
 }

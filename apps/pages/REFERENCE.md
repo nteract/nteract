@@ -6,26 +6,33 @@ code and its colocated tests for exact contracts; this file maps them. The
 protected deployed service may run an earlier revision.
 
 All reads and writes go through Wordgard; ProseMirror is absent from the
-production graph. [DIRECTION.md](DIRECTION.md#open-work) lists
-what the next format and tool surface change.
+production graph.
 
 ## Published link previews
 
-The Page owner can open **Share → Link preview**, enter a title (max 160
-characters), optional author (max 120 characters), and description (max 400
-characters), then prepare and explicitly publish a 1200×630 raster card:
+The Page owner can open **Share → Link preview** or choose **Use as link
+preview** from an expanded visual. The shortcut starts with that cover
+and keeps existing publication details. The browser renders a 1200×630
+PNG locally as the owner edits. Only **Publish preview** or **Update
+preview** uploads the prepared image and requests publication.
 
-- **Visual source:** defaults to a 1200×630 text card. The owner can instead
-  select a rendered image, chart, or Mermaid diagram from the open Page, or
-  upload a cover image. The browser previews the exact bytes before upload; the
-  host validates the raster and publishes only that Page-local asset.
+- **Cover** starts with the title for a new preview. Pick an image, chart,
+  Mermaid diagram, saved figure, the Page’s first screen, or a file.
+  **Saved** restores a previously published cover. The first screen can
+  contain private text. Review the result before publishing. Executable
+  figures use a saved default render matching the view, sources and theme,
+  so a reader’s interactions stay out of the card.
+- **Wide** shows the published aspect ratio. **Square** simulates a center
+  crop by a receiving app. **Public now** shows the last approved card.
+- **Link details** holds the title (up to 160 characters), optional author
+  (120) and description (400). On wider screens these appear beside the card.
 - **Card layouts**
-  - **Fit whole image** (`fit`) centers the entire visual on the card with a
+  - **Fit** (`fit`) centers the entire visual on the card with a
     small margin. Page-selected charts, diagrams and images start here.
-  - **Fill the card** (`fill`) crops the cover edge-to-edge. Uploaded covers
+  - **Fill** (`fill`) crops the cover edge-to-edge. Uploaded covers
     start here. Both visual-only layouts leave the title and byline to the
     receiving app's link preview.
-  - **Title below** (`caption`) fits the visual above a title band. Text cards
+  - **Caption** (`caption`) fits the visual above a title band. Text cards
     and older previews without a stored layout use `caption`.
   - The host requires a cover for `fit` and `fill`. Reopening a saved
     preview restores its layout.
@@ -38,9 +45,9 @@ characters), then prepare and explicitly publish a 1200×630 raster card:
   the deployment’s configured site name when present. Without one, it omits
   the generic site label.
 
-When publishing an uploaded cover or a Page-selected image, chart or diagram,
+When publishing an uploaded or Page-selected cover,
 its uncaptioned raster also enters the existing private Page asset storage.
-For a Page-selected visual this is the exact raster used to compose the card,
+For an individual Page visual this is the exact raster used to compose the card,
 bounded to one megapixel with a maximum 2048-pixel edge so large or tall sources fit upload limits. The publication record retains the cover asset ID,
 filename and card layout for owner settings; public metadata and image routes expose only
 the composed card. Reopening the editor restores that cover so text edits can
@@ -61,9 +68,32 @@ does not silently republish it.
 `GET /api/link-preview?page=<id>` reads owner settings; `POST` publishes or
 removes them. Anonymous readers of `/p/<id>` get OG metadata from the approved
 snapshot, or generic product metadata when no preview is published. The
-public `/p/<id>/preview.json` and `/p/<id>/preview.png?v=<revision>` routes
-serve only the current publication and use `no-store`. A removed or superseded
-image URL returns 404. Other services may retain copies they already fetched.
+public `/p/<id>/preview.json` route serves only the current publication and
+uses `no-store`.
+
+`/p/<id>/preview.png?v=<revision>` serves the current published image with
+`public, max-age=300`. `?v=` only names a cache entry: an older or missing
+value gets the current image. The route reads R2 alone when the Page's
+preview record is there (`public-previews/p/<pageId>`: the publication's
+public fields and the time checked, with no owner or source cover). Slack unfurls read the same
+record and pointer, so the title and description follow the windows below. The Page host is the only writer of that record. It writes it
+on publish, deletes it before it stores any publication change, and deletes
+it when the Page is trashed or deleted. With no record, the route asks the
+host once, and the host writes it. A record older than 60 seconds is still
+served, and checked with the host behind the response. Where nothing can
+hold that work past the response, the check runs first and its answer is the
+reply; the old record answers only if the check fails. A record older than a
+day is checked before anything is served. So an image whose delete was lost
+stays up until a check succeeds, and for a day at most when the host cannot
+be reached. An unpublish whose delete fails is refused, not reported done.
+A Project link reads a pointer to its content Page first
+(`public-previews/project/<projectId>`), which the route writes and rechecks
+the same way. A pointer that cannot be written does not stop the image. A
+removed image returns 404. With no usable record, a lookup
+or bucket read that fails or times out returns 503 with `retry-after`, not
+404. A Project that moves to another content Page keeps the old pointer until
+its next check. Other services may retain copies
+they already fetched.
 Private `meta.json`, `card.json`, assets and document routes retain their access
 checks. There is no public Page mode or model-provider dependency.
 
@@ -212,12 +242,23 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     `content_error: "rich_text_unavailable"` rather than failing the Page.
     Limits: 16,000 text characters (block markers excluded) and 64 KiB of stored
     spans.
-- **Highlights:** the formatting toolbar's highlighter offers the four palette
-  colors and Remove; Cmd/Ctrl+Shift+H toggles yellow. A highlight is a text mark
-  (`highlight`), so it syncs, merges, and follows edit permission like bold.
-  Palette names resolve to theme tokens; agents can also set `#rrggbb`. Markdown
-  projects highlights as `<mark data-color="…">…</mark>`. Comment anchors keep
-  their own tint and underline; where they overlap a highlight, both tints show.
+- **Text color and highlight** share one toolbar menu. On touch screens it's under
+  More formatting, and on the bar itself while text is selected. Each can be set or cleared independently on a selection or
+  at the caret, including in table cells. Both sync like bold. Six theme-aware text
+  colors each have a lighter variant in the row below. For example, `format_match`
+  with `"add":{"color":"green","variant":"light"}` on `+4%` projects as
+  `<span data-text-color="green" data-variant="light">+4%</span>`. Setting
+  `color` without `variant` restores the regular shade. Use `"add":{"variant":"light"}`
+  to soften each existing color in the match. Green becomes light green, default
+  text becomes muted gray, and light shades stay as they are. For muted gray
+  across the whole match use `"add":{"color":"gray","variant":"light"}`.
+  Color and variant share one stored mark and clear together with
+  `"remove":["color"]`. The author chooses the emphasis.
+  The five highlight presets include `red` and `pink`. Agents can also set
+  custom `#rrggbb` highlights.
+  Cmd/Ctrl+Shift+H toggles a highlight with yellow as the default. Highlights
+  project as `<mark data-color="…">…</mark>`. Comment anchors keep their own
+  tint and underline when they overlap a highlight.
 - **Typing shortcuts:** `*x*` and `_x_` italicize, `**x**` bolds, `~~x~~`
   strikes through when the closing delimiter is typed. A delimiter touching a
   letter or digit (`snake_case_name`, `2*3*4`), an escaped one, and one inside
@@ -252,12 +293,24 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   `features.json` and [`shared/code-languages.ts`](shared/code-languages.ts).
   Importing it throws when a mark or feature block has no agent syntax, so a
   new one can't reach people without reaching agents.
-- **Schema features:** every mark and block type that existed when Page10
-  launched is baseline. A later one names a feature id: a mark in
-  `marks.json`, a block type in [`model/features.json`](model/features.json).
-  A Page that uses one carries a stamp at its document root,
-  `schema: { features: [...] }`, sorted and never shrinking. Unstamped Pages
-  use only the baseline, so no Page10 document needs a migration.
+- **Schema features** describe what a build must understand to edit a
+  document safely. Within a supported document format, the schema check
+  compares the document's required features with the build's capabilities.
+  Shipping a feature leaves existing documents unchanged. A writer adds a
+  requirement only when the document first uses that feature.
+
+  For example, applying text color leaves the feature list unchanged.
+  Older editors show the default color and preserve the mark on existing
+  text, though they may omit it on new text or in Markdown exports.
+  Inserting a horizontal rule adds `horizontal-rule` to the list.
+  A build missing that feature opens the Page read-only even if a later edit
+  removes the rule.
+
+  [`model/features.json`](model/features.json) lists feature IDs, block types
+  and attributes. Marks name their feature in [`model/marks.json`](model/marks.json).
+  Marks and block types without a feature are baseline. The document root
+  stores required IDs in `schema: { features: [...] }`, sorted and never
+  shrinking. An unstamped document uses only the baseline.
   [`model/schema-features.ts`](model/schema-features.ts) holds the rules:
 
   | Who | Rule |
@@ -308,7 +361,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     `HTTPS://Host:443/p/<id>` and relative `/p/<id>`, rejecting look-alike
     hosts, userinfo, trailing dots, and other deployments), then
     `readPageRoute` for a Page (`/p/<uuid>`, optional slug) or Project
-    (`/project/<prj_id>`, or legacy `/s/<id>` with a `prj_` or `sp_` ID).
+    (`/project/<id>`, with a `prj_` ID, optional slug).
     `linkTarget` names either kind; `linkedTarget` excludes self-links (the open
     Page, whose links are section links, and on a Project's route, that Project
     itself; a Project link inside an ordinary Page of that Project still
@@ -324,7 +377,7 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     CSS draws glyphs (`::after` mask, empty alt, RTL-flipped), keeping widgets
     out of the editor so caret, selection, end-typing, and copy behave normally.
     `PagesLink` uses Wordgard's link rank and nests outside bold, italic,
-    strike, code, and highlight (`model/wordgard-doc.ts`; stored spans keep
+    strike, code, text color, and highlight (`model/wordgard-doc.ts`; stored spans keep
     their mark order), and `PagePreview.tsx` (`joinLinks`) joins host-rendered
     fragments so each link draws as one element with one glyph.
   - *Hover card (`viewer/PageLinkCard.tsx`, `viewer/page-link-card.ts`):*
@@ -480,7 +533,8 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
     Automerge document like comments so view edits never touch Page content or
     history).
 - **Tables:** native row/cell markers live in the same rich-text field as prose.
-  Insert table chooses dimensions; Table options changes rows and columns. Tab
+  Insert table adds a three-by-three table. Inside a table, the Insert menu
+  holds the row and column actions in its place. Tab
   moves between cells and appends a row at the end. The first row is the header.
   Column resizing/moving and merged cells are not implemented.
 - **List shortcuts:** at the start of an existing paragraph, type `1. ` to
@@ -646,9 +700,12 @@ refused with `403 page_access_denied`, or a Project address is refused with
 screen instead of an error banner:
 "This Page doesn't exist, or it isn't shared with your account. You're signed
 in as …", with "Project" for a Project address, the name the account menu
-shows, and one link to the person's Pages. The sentence naming the account is
-left out when the menu has no name to show. The wording never says the target
-exists, since the host answers a missing target and an unreadable one alike.
+shows and any organization names it can display. An empty organization list
+means this session has no verified organizations. Membership evidence may
+have expired. Providers without a directory omit the list. The screen links
+to the library and offers “Sign in again” to return to the same address.
+The wording never says the target exists, since the host answers a missing
+target and an unreadable one alike.
 `page_trashed`, a format refusal, a 401 and transient failures keep their own
 notices. So does a readable Project whose content Page refuses: it keeps the
 banner and its retry screen. A refusal that lands after the person navigated
@@ -837,6 +894,12 @@ and expires after 24 hours. Pagination is best-effort: a Page whose title or sha
 changes mid-traversal can move across the cursor, and so can a Page whose content
 changes under the activity sort.
 
+`project_id: "none"` lists the caller's Pages in no Project, at any depth under
+a top-level Page. It refuses `in_trash`, `access: "shared"` and `parent_id`.
+A listing outside Trash that the caller's own Catalog answers carries
+`loose_count`, the number of those Pages, counted once for each held location
+scan. A listing of a Project another account owns carries none.
+
 `access` narrows a listing to owner rows (`"owned"`) or non-owner rows
 (`"shared"`); every row still passes the same check. An owned-only scan never
 asks a Page host about a shared row (the account's reconcile pass still advances
@@ -871,6 +934,58 @@ peer syncing old offline edits. Comments (their own document), presence, sharing
 Trash and moves don't change it. `updated_at` keeps its meaning: the newest
 title, discovery or lifecycle observation. A shared Page's `content_updated_at`
 comes from its host's check, like its title.
+
+A shared row (`shared: true`) also says whose Page it is and what the caller may
+do with it. An owned row has neither field.
+
+| Field | Value |
+| --- | --- |
+| `role` | `"viewer"`, `"commenter"` or `"editor"`: the account's role on the Page, from the Page host's check. A read-only credential lists the account's role and still cannot write. |
+| `owner.name` | The owner's display name, as the Page's host record holds it from the Page's creation. |
+| `owner.key` | An opaque key for the owner. It is the same on every row and listing page for one caller and owner, so a client can group rows by it and tell two owners with one name apart. |
+| `owner.picture` | The owner's cached profile picture URL, when the deployment's identity provider has supplied one. |
+
+The listing never returns the owner's principal or email
+([`worker/listing-owners.ts`](worker/listing-owners.ts)). `owner.key` is a
+keyed digest of the caller and the owner under the deployment's session secret,
+so it differs for every caller and names no account; rotating the secret changes
+it. With no session secret configured the key lasts as long as the Catalog's
+isolate, as a listing cursor does.
+
+A record holds the account's display name from the Page's creation.
+`listedOwnerName` withholds what is not a name: the principal (an identity
+provider that sent no name), any name holding a principal, an at sign in any
+form, a control or a hidden character, and a name of one token that reads as a
+login or an address's local part: one with a digit, a period, an underscore, a
+plus sign or other local-part punctuation, or one that does not start with a
+capital letter in a script that has them. `Rin`, `Jean-Luc`, `J.R.` and `李雷`
+are shown; `rin`, `rin.okafor`, `Rin.Okafor` and `rin+notes` are not. An owner
+named on one row of a listing page is named on all of their rows on that page;
+a row whose owner no row names has no `owner`.
+
+`picture` is read once for the distinct named owners of a listing page, with a
+400 ms deadline, since the listing holds its Catalog's serial queue. A read that
+fails or misses it leaves the names without pictures and stops picture reads in
+that isolate for a minute, or until the late read succeeds, as a cold isolate's
+first read does. Neither a missing name nor a missing picture fails a listing. The URL is the one the identity provider supplied, as comment authors'
+pictures are.
+
+A listing of a Project another account owns (`project_id`) carries `owner` and
+no `role`: it checks the Project's Pages against the Project's grant alone,
+which a grant on an ancestor Page or through an organization can exceed. A
+listing of a shared parent's children (`parent_id`) carries both. A row
+delegated by a Project owner's Catalog (`PAGES_MEMBER_LISTINGS`) carries the
+owner name its Page offered, and under a parent the role that parent's check
+reported: a delegated Page has no grants of its own.
+
+A row also carries no `role` when its Page's check could not read all of the
+policy the caller inherits, such as an ancestor Page's during an outage. The
+role it could decide is a floor, and the Page's own answer marks it
+`role_partial`.
+
+In the library, Shared with you groups its rows by `owner.key`, most recently
+changed owner first; rows with no `owner` follow under "Someone". Each card
+and row shows the account's `role`.
 
 | `sort` | Order | Key | Missing key |
 | --- | --- | --- | --- |
@@ -1115,6 +1230,26 @@ updating member Catalog entries), cursors pin their source:
   page 1 and fails later pages. Each walk restarts at most once per cooldown;
   reconcile passes and Page marks pause until cooldown ends.
 
+With D1 read replication on, a listing's D1 reads can come from a replica that
+lags the primary ([Read replicas](DEPLOYMENT.md#read-replicas)). So the Catalog
+saves the D1 bookmark of the session that settled a mark
+(`host/index/bookmark`, `keepIndexBookmark`) before it clears that mark, and
+every index read starts from the saved bookmark (`indexReader`). A replica that
+hasn't reached it doesn't answer. A Page you just created is therefore in the
+next listing at any lag. Marks and reconcile passes run on the primary, and so
+does a listing with a `tags` filter, since tags carry no bookmark. After a failed
+D1 read the Catalog forgets the bookmark and its next read starts at the primary.
+
+Rows a Page host writes on its own carry no bookmark: a new title, a content
+time, a revoked reader. A replica can show those late. A revoked Page still never
+lists, because its host refuses it. Late rows also have an old place in the
+order, so a replica may answer a Page listing only when its first query returns
+every row (`queryCatalogIndex`). A full batch may need a cursor. Keep it if
+the primary answered, otherwise repeat the query on the primary. All subsequent
+batches and cursor pages read the primary directly.
+Project listings need no such rule: only the owner's Catalog writes their rows,
+under the same bookmark.
+
 Title and content updates to an existing entry don't mark the account: a stale
 title or time snapshot misorders a row but doesn't drop it from an unfiltered
 walk. A `query` search is different: D1 matches each principal's title
@@ -1348,6 +1483,16 @@ S256, resource validation, sign-in, and consent
   The consent screen identifies the client by its `client_id` host, shows the
   return host, and quotes the document's name as a claim. Token and revocation endpoints never fetch; dynamic registration is
   disabled.
+- **Sharing is the person's choice:** no OAuth metadata advertises
+  `pages:share`. The consent screen offers it to any client that may write, as a
+  separate box that starts unchecked even if the client asked for sharing. The granted scope is what
+  the client requested, with `pages:share` only if the box was checked, so it
+  can be wider or narrower than the request; the token response's `scope` says
+  which. A client that requested only `pages:read` gets no box; one that
+  requested `pages:read pages:share` can be allowed to see access, not change
+  it. Grants that already hold `pages:share` keep it until they expire or the
+  person disconnects them in Connected agents. On an authsu deployment the
+  choice is on authsu's own consent screen.
 - **Tokens, replay & scope limits:** authorization codes are single-use; access
   tokens last 10 minutes; rotating refresh tokens are bounded by an absolute
   30-day grant. Replaying a correctly bound code revokes its family. Refresh
@@ -1588,7 +1733,8 @@ lookup entries in each socket attachment ([hibernation.ts](worker/hibernation.ts
 non-OIDC credentials (API keys, OAuth, Kilo tokens) and attachments that don't fit
 when the socket is accepted stay on the resident path. A socket joins up to 13
 documents: the Page, its comments, its sources and up to `MAX_VIEWS` (10) views.
-With a large identity they don't fit in the attachment. The Page DO then keeps them
+The ids it asked for that the host doesn't have are kept with them. With a large
+identity they don't fit in the attachment. The Page DO then keeps them
 under `host/socket-joined/<sender>` and the attachment moves to version 2, which
 names none, so the socket keeps hibernating. A cold wake that restores sockets
 reads the lists back, closes a socket whose list is missing with `4503
@@ -1796,7 +1942,12 @@ Shape ([model/comments-doc.ts](model/comments-doc.ts)):
 A message's `author` is `{ principal, displayName, driver, agent? }`; `agent` is `{ name?, model? }`
 in the `_meta.agent` bounds, set when the message is created and admitted on any message.
 `target` is a cursor anchor into the Page document, `{ kind: "block", blockId }`
-or `{ kind: "selection", anchor, head, quote? }`, resolved against the Page on read.
+or `{ kind: "selection", anchor, head, quote?, cells? }`, resolved against the Page on read.
+A Wordgard cell selection stamps `comment-cells` in the comments document.
+With `cells: true` the endpoints name the top-left and bottom-right cell
+markers, including empty cells. The rectangle follows intervening edits.
+Removing either corner detaches it. Earlier clients without this feature
+open these comments read-only. Existing passage anchors keep their meaning.
 New passage comments carry the `comment-quote` schema feature. The sidebar
 shows the live passage while its anchor survives, and its saved excerpt (up
 to 320 UTF-16 code units) if the passage is removed. Earlier selection anchors
@@ -1882,11 +2033,10 @@ The Page title has a read-only sources line outside the content document
 ([viewer/SourcesLine.tsx](viewer/SourcesLine.tsx)). It reads the session's
 source store, including unused sources, and uses the existing host-document
 lookup machine to discover the first source while a Page is already open.
-On a visible, connected Page without sources, this holds lookup demand:
-three initial attempts, then one lookup after 10 seconds, 30 seconds, and
-every 60 seconds until the document exists. This also applies to Pages with
-no data consumers. The first source can therefore take about a minute to
-appear; once the document is open, source changes arrive through live sync.
+Its one lookup waits on the host, which sends the document when the Page's
+first source creates it, so the line appears about as fast as an edit does.
+This also applies to Pages with no data consumers. Once the document is open,
+source changes arrive through live sync.
 No sources, or a sources document that hasn't arrived, renders no line and
 keeps the title's normal spacing. A stored sources document supplies the
 same metadata offline; this does not cache Parquet bytes.
@@ -1998,8 +2148,7 @@ The viewer declares `pages.sources:1` and syncs the document read-only
 connection the host admits brings its discovery, which moves the machine:
 no `documents.sources` is `absent` and looks nothing up; a descriptor at a
 format this build doesn't read is `unreadable`; a discovery without a
-`documents` map, or a socket that answers the named document as unknown while
-still connected, is `unserved` (an older host); a named one is looked up with
+`documents` map is `unserved` (an older host); a named one is looked up with
 the comments document's timeout and backoff. An open document stays open
 across reconnects, and anything else starts over on the next admitted
 connection. The replica exposes only its state and the document's value as
@@ -2012,26 +2161,25 @@ Page opens nothing either. It does this on every path, a failed recovery
 capture included. The document's synced bytes stay in the tab's replica
 database, the same as the Page's and comments' synced bytes.
 
-The host tells no open socket that the record gained the type, so a document
-it creates while a tab is open isn't named until the next admitted
-connection. The viewer derives the document's id from the Page id instead
-([shared/document-ids.ts](shared/document-ids.ts)) and looks it up
-on the live connection when a reader asks for a source the Page doesn't hold
-and the machine is `absent`. A miss there is the host saying the document
-doesn't exist yet. The lookup retries twice on the backoff, then the machine
-rests in `absent` behind a look-again window: asks inside it run one lookup
-when it ends, and each further miss widens it (10 s, 30 s, then 60 s). The
-misses outlast a closed replica and a new connection: a lookup by the derived
-id after one waits out what is left of the window, then looks once, with no
-new burst. A reader still waiting on a missing source is
-standing demand: while it waits, one lookup runs as each window ends, so a
-document the host creates later is found; when nothing waits, nothing runs.
-View documents work the same way, with a held view embed as the demand.
-Before each lookup that follows a miss, the
-repo's cached unavailable answer is evicted so the lookup asks the host;
-eviction runs only while the repo still holds that answer and no replica has
-the document installed. A Page with no sources and nothing asking looks
-nothing up.
+The viewer also derives the document's id from the Page id
+([shared/document-ids.ts](shared/document-ids.ts)) and looks it up on the
+live connection when a reader asks for a source the Page doesn't hold and the
+machine is `absent`. It asks once per connection. A host that has no such
+document answers so, and remembers that the socket asked
+([sync/host.ts](sync/host.ts) `awaited`). The machine reports `absent` and the
+lookup stays open; when the host starts serving the document, it joins the
+socket to it and the first commit arrives as any other does. Nothing polls. A
+new connection asks again, and a Page with no sources and nothing asking looks
+nothing up. View documents work the same way, with a held view embed asking.
+
+A document the host doesn't have and one the socket may not read get the same
+answer, and the host checks read access again when it creates the document, so
+the wait tells a reader nothing the answer didn't. The host remembers up to 64
+ids for a socket. One that asks for more waits for any document: it is joined
+to each new one it may read, of the few a Page has, and ignores those it didn't
+ask for. What a socket waits for is kept with its joined documents, so a wait
+outlasts hibernation. A host older than this answers and doesn't
+remember: a viewer connected to one finds the document on its next connection.
 
 The Page's source store ([viewer/page-source-store.ts](viewer/page-source-store.ts))
 projects the document's readable sources by id, skipping an entry the host
@@ -2053,9 +2201,14 @@ history still holds that revision (its newest 50 states); a table that must
 keep its data names the dataset with `asset_id`.
 
 `insert_node` takes dataframe attrs with either `asset_id` or `binding`, plus
-optional `title` and `media_type`. `set_node` takes the dataframe's `node_id`
-and `attrs`, without `match_text`, to change that reference in place in either
-direction. These edits use the Page revision fence; target conflict scope
+optional `title` and `media_type`. An edit that names a `binding` stores the
+source's current `media_type`, or the pinned revision's. A source that isn't
+Parquet or CSV, or a `media_type` that disagrees with it, is refused with 415.
+Later source writes don't update the stored value; the viewer decodes by the
+source's own type. An `asset_id` without `media_type` means Parquet. `set_node`
+takes the dataframe's `node_id` and `attrs`, without `match_text`, to change
+that reference in place in either direction. It refuses a `media_type` that
+differs from both the stored value and the kept source's type. These edits use the Page revision fence; target conflict scope
 still requires a text match. `read_page` reports the binding and Markdown
 names the source ID and optional revision. The additive `dataframe-source`
 feature gates older writers. Plain rich-text tables are unchanged.
@@ -2319,7 +2472,7 @@ There are at most 32 models, 32 buffers per model and 32 distinct source-version
 references. Equal references share one byte transfer; following and pinned
 references stay distinct. The complete spec is bounded by 64 KiB.
 
-The Pages adapter (`shared/anywidget-spec.ts`) compiles these references to the
+The Pages adapter (`shared/module-view.ts`) compiles these references to the
 output-frame library's existing named-byte envelope. `viewDependencies` provides
 the inventory used by admission, view summaries and renderer subscriptions.
 The host checks each source, retained pin and module/CSS media type before
@@ -2348,7 +2501,7 @@ bytes and sets that key, so the listener fires and local state is kept. A
 widget with no such listener is mounted again with the new bytes. A title change
 relabels the view in place, and a rewrite that changes only the view's
 revision or writer does nothing visible
-([viewer/anywidget-view.ts](viewer/anywidget-view.ts) `planChange`). A data
+([viewer/module-view.ts](viewer/module-view.ts) `planChange`). A data
 change that fails to load leaves the frame and its earlier data in place and
 says so beside the view. Local
 interactions are neither shared nor persisted; agents cannot observe them.
@@ -2435,9 +2588,9 @@ asks again.
 ### Writes
 
 `edit_page` sends `set_view` as a solo operation. Every view carries `view_id`,
-`title`, `view_type`, and `view_revision` (all three view types share the same
-`view` node; `/llms/libraries.txt` and `read_page` with `views: true` or `view_id`
-list host-provided library names):
+optional `title`, and `view_revision` (JavaScript and Vega-Lite views share the
+same `view` node; `/llms/libraries.txt` and `read_page` with `views: true` or
+`view_id` list host-provided library names):
 
 - **`module` (default for new JavaScript):** names an entry source in `module`,
   optional `data` file bindings, and optional `imports` for local JavaScript
@@ -2445,8 +2598,10 @@ list host-provided library names):
   AFM object or factory. Each `data` key exposes a lazy file object on `model`
   (see [Module view data: files and tables](#module-view-data-files-and-tables));
   `import f from "data/<name>"` returns the same file object bound at mount.
-- **`vega-lite` & `anywidget`:** use `vega-lite` for chart specs with named
-  data, or `anywidget` for widget specs that need a model.
+- **`vega-lite`:** use `spec` for declarative Vega-Lite chart specs with named
+  data. Widgets with model state or stylesheets use `module` with `state`,
+  `stylesheet`, `data` (`as: "bytes"` / `as: "json"`), and optional child
+  `models`.
 - **Reactivity & remounting:** each binding follows its source unless pinned to
   a `revision`. When a followed `data` source moves to a new asset (including a
   different file type), a view listening via `model.on("change:<name>", …)`
@@ -2471,8 +2626,8 @@ list host-provided library names):
 
 The spec passes `checkViewSpec` ([shared/view-spec.ts](shared/view-spec.ts)):
 a JSON object of at most 64 KiB accepted by the media-specific checker.
-Anywidget uses `compileAnywidgetSpec`, which validates direct references and
-reuses the runtime's model/path checks. Vega-Lite uses `checkChartSpec` and must
+JavaScript views use `compileModuleView`, which validates direct references and
+reuses the runtime's model/key checks. Vega-Lite uses `checkChartSpec` and must
 bind exactly the dataset names it reads in `data`; its nesting is limited to
 32 levels. The checker refusal reaches the caller as written. `checkChartSpec` takes from allowlists:
 
@@ -2671,14 +2826,13 @@ live connection ([viewer/view-replicas.ts](viewer/view-replicas.ts)), with
 the sources document's lookup machine
 ([viewer/host-doc-open-machine.ts](viewer/host-doc-open-machine.ts)): a view
 whose document doesn't exist yet, such as one written while the tab is open,
-is looked up again once per look-again window while its embed holds it. The
+reads as not on this Page and draws when the host creates it. The
 document is read with the host's reader
 ([model/view-record.ts](model/view-record.ts) `readView`): a document with
 no `revision` reads as not on this Page, and a record no host write produces
-reads as one that can't be read. At most 10 views have an open replica; a
-view named past that waits for a slot, and a view whose document is missing
-gives its slot to one that hasn't had one, so every view the Page holds
-draws.
+reads as one that can't be read. At most 10 views look or draw at once, and a
+view named past that waits for a place. One the host answered it doesn't have
+stops counting, so every view the Page holds draws.
 
 Each data name resolves through the Page's source store: `{ source_id }`
 follows the source, and `{ source_id, revision }` reads that revision's
@@ -2752,7 +2906,13 @@ decide() runs three steps, in this order:
    has no tenants, so the verified email-domain lease stands in for
    organization membership. A tombstone subtracts from the item's own viewer,
    commenter and editor paths, so it beats a company grant at any role. A Page placed in a
-   Project has the `project` relation instead of `owner`.
+   Project has the `project` relation instead of `owner`. A sub-page also carries
+   the `parent` relation to its active ancestors (`parent->inherited_edit`,
+   `inherited_comment`, `inherited_read`), so grants on an ancestor flow downward
+   additively without conferring `share`, `trash`, `restore`, `purge`, `move_*`
+   or `create_items`. An ancestor's own `removed` tombstone blocks that
+   ancestor's link grants before they flow down, while a child's `removed`
+   tombstone never blocks ancestor or Project grants.
 2. **Lifecycle overlay.** A trashed item keeps `read`, `administer`, `restore`
    and `purge`, and only for principals who may restore it. A deleted or
    missing item grants nothing. The overlay runs after every relation, so no
@@ -3302,12 +3462,10 @@ manifest per document ([sync/doc-store.ts](sync/doc-store.ts)): IndexedDB in
 the browser ([sync/idb-byte-store.ts](sync/idb-byte-store.ts)) and the Page's
 Durable Object storage under `plain/` on the host. Every write is one
 `saveMany` that puts the manifest last, so a manifest never names a missing
-object. Manifests are written only at `sync/<doc>/m2`, preferred over legacy
-`m` on read. The legacy key is removed after the new manifest is durable, so
-an old viewer cannot misread v2. Version 2 manifests hold seq, snapshot and heads; chunk descriptors
-have separate keys, read from snapshot.seq + 1 through manifest.seq. An append
-writes constant metadata in chunk count. Legacy inline chunk lists remain
-readable and upgrade on the next compaction. A document compacts into one
+object. Manifests are stored only at `sync/<doc>/m2`. Version 2 manifests hold
+seq, snapshot and heads; chunk descriptors have separate keys, read from
+snapshot.seq + 1 through manifest.seq. An append writes constant metadata in
+chunk count. A document compacts into one
 snapshot once it has more than 256 chunks, or its chunks are over both half
 the snapshot and 64 KiB. The byte
 rule means a rewrite of a large Page follows at least half its size in new
@@ -3549,7 +3707,8 @@ A matching rule replaces the default, so it can lower it. `0` pauses the
 account: it can't create or restore Pages, but it can still move them to Trash. A quota never deletes or hides existing Pages. Only server-verified email
 counts: an API key's whoami email, or the HMAC bindings a browser session or
 OAuth grant carries. Without email evidence, the account gets its principal rule or the default. Rules live in D1's `pages_quota_rules` table, which the gateway reads whole
-(at most 1,000 rows) once per isolate every five minutes. A failed or slow read
+(at most 1,000 rows) once per isolate every five minutes, from a D1 replica when
+one is nearer. A changed rule applies within five minutes plus the replica's lag. A failed or slow read
 gives every account the default for 30 seconds and logs the failure; it never
 lifts a limit.
 
@@ -3904,14 +4063,24 @@ against the current admission validators and follow the documentation links.
 - Every other request is legacy: `initialize` negotiates a revision from
   2024-10-07 to 2025-11-25, and responses are single JSON bodies.
 
+`tools/list` includes `get_access` and `manage_access` only for an OAuth token
+that holds `pages:share` or a browser session. Every other credential, and a request without one,
+gets the list without them. Omitting them is not authorization: the host checks
+each call. An OAuth token without the scope gets `oauth_insufficient_scope` with
+a `pages:share` challenge, and the message names the browser's Share button. An
+API key or a Kilo token has nowhere to record a person's choice to allow sharing,
+so its sharing calls get `sharing_not_allowed`. (A Kilo token can't reach
+`/api/access` at all.) Only a browser session, or an OAuth grant with `pages:share`,
+can share (`maySharePages` in `worker/auth.ts`).
+
 A single `tools/list` or `ping` message needs no credential: tool definitions are
 static and carry no account data. `initialize`, `server/discover`, `tools/call`
 and every other method return the OAuth challenge without one, so MCP clients
 start sign-in from their first such request. A presented credential that fails
 still gets the challenge.
 
-Other endpoints include `/api/access` for sharing, `/api/connect` for native
-admission details, `/api/sync` for binary WebSockets, `/api/saved` for durable
+Other endpoints include `/api/access` for sharing from a browser session,
+`/api/connect` for native admission details, `/api/sync` for binary WebSockets, `/api/saved` for durable
 receipts, and the browser routes `/p/<page_id>/meta.json` and `card.json`
 and `/project/<project_id>/meta.json` and `card.json`
 ([Link previews](#link-previews)). OAuth metadata is public at
@@ -3937,7 +4106,11 @@ Reads capture content and heads together. Agents can select nodes by
 `node_ids`, exact heading sections, or literal hits with neighboring nodes. A
 table row's or list item's id in `node_ids` returns that row or item alone in
 `nodes`, with its table or list in the outline; an image's id is
-`wrong_address_kind`.
+`wrong_address_kind`. In `read_page` and `read_page_changes`, a table's `rows`
+starts with the header (`{node_id, is_header: true}`), followed by one `{node_id}`
+per data row. An outline sets `rows_truncated` when it omits trailing rows.
+Read the table by id for the full list. Reading the header by id also returns
+`is_header: true` and `row: 0`.
 `include_content:false` provides a paginated outline; explicit read projections
 use bounded response budgets and never silently truncate content. Partial slices
 are suitable for literal edits, not whole-range replacement. `list_page_comments`
@@ -4290,9 +4463,8 @@ this origin's viewer; they're not tools and aren't in `/llms.txt`.
   card.
 
 Only these four paths, with a lowercase version 4 UUID for a Page and a
-`prj_` or older `sp_` ID for a Project, and only GET and HEAD (other methods
-get 405). The older `/s/<id>` Project route has no JSON routes; those paths
-stay the app's. The caller authenticates as on other gateway routes: the
+`prj_` ID for a Project, and only GET and HEAD (other methods
+get 405). The caller authenticates as on other gateway routes: the
 session cookie, or an Anaconda API key as a bearer; an MCP OAuth token and an
 upload capability are refused. No credential is the same 401 for every ID. A
 request whose `Sec-Fetch-Site` is present and neither `same-origin` nor
@@ -4947,6 +5119,13 @@ the Page, makes the absence permanent; the Page then answers like a missing
 Page. A tombstone answers only after its deleted record is durable. If that
 write or sync fails, the next tombstone repeats it.
 
+A credential that can't share (an OAuth grant without `pages:share`, an API key
+or a Kilo token) can't restore a Page into a shared Project or under a shared
+parent, and `move_page` refuses the same destinations. The Catalog checks before it reserves or
+forwards anything, so a refusal leaves the Page in Trash. The destination can
+have been shared while the Page was there, and grants carry no time, so any
+shared destination refuses, even one shared before the Page was trashed.
+
 `restore_page` waits for the restored record to be durable, like an access
 increase, then returns the same ID, content, comments, and ACL. Grants and key
 generations are untouched by Trash, so collaborators reconnect with their
@@ -4995,11 +5174,10 @@ intents and receipts, and the D1 `pages_catalog_spaces` table and `space_id` col
 storage's: it maps `project_id` and the Project tools in, and `space_id` out.
 `create_space`, `list_spaces`, `get_space` and `update_space` answer
 `tool_renamed`, and a `space_id` argument answers `argument_renamed`, before
-anything runs. Projects created before the rename keep their `sp_<uuid>` IDs,
-and `/s/<id>` links open `/project/<id>`. See
+anything runs. Projects use `prj_<uuid>` IDs on `/project/<id>`. See
 [DEPLOYMENT.md](DEPLOYMENT.md#projects-and-their-storage-identity).
 
-The owner shares a Project with `manage_access` (`project_id`; internal host operation `manage_project_access`). Members inherit access
+The owner shares a Project in the browser, or through an agent they granted `pages:share` with `manage_access` (`project_id`; internal host operation `manage_project_access`). Members inherit access
 to every Page in it by role:
 
 | Role | Pages in the Project | Add Pages | Share, move, Trash |
@@ -5044,21 +5222,106 @@ snapshot, expired or not, admits them. Anyone else gets the usual 403, so an
 outage shows a stranger nothing new. A host with no snapshot yet refuses
 everyone that way.
 
-The viewer lists them on two screens. `/projects` shows every Project
-`list_projects` returns, with its description. The Pages library, at `/` and
-`/pages` (one screen, two addresses), shows the Pages `list_pages` returns,
-including Pages in Projects; an owned Page's row links its Project, and a
-shared row never does. Its view lives in the address, defaults left out, so a
-reload, Back and a shared link reproduce it
+The viewer lists them on three screens. `/projects` shows every Project
+`list_projects` returns as the cover Home draws, last active first, with one
+line of its description. Its order is settled before the grid shows, from the
+Project records and one unfiltered `list_pages` request. Each cover then asks
+for its own Pages when it nears the viewport
+([project-covers.ts](viewer/project-covers.ts)): `list_pages` filtered to the
+Project, 50 rows, at most 4 requests at once. The answer fills the cover's
+previews, its age and its count, which is exact up to 50 Pages and "50+
+Pages" past that. An answer never moves a cover. The Pages library, at `/pages`,
+shows the Pages `list_pages` returns, including Pages in Projects; an owned
+Page's row links its Project, and a shared row never does. Home, at `/`, is a
+summary of the same listing's first page and the account's Projects
+([library-home.ts](viewer/library-home.ts) `homeSections`):
+
+- **Jump back in:** the 5 most recently active Pages, each with its card
+  preview, its Project (or Loose Pages) and its age.
+- **Projects:** up to 8, last active first, with a link to `/projects`. A cover
+  shows two of the Project's Page previews on a tint of its accent
+  (`groupAccent`). A Project's Page count and age come from the loaded rows:
+  the count is exact once the listing has no more rows, and a floor ("12+
+  Pages") before that or for a Project another person owns. `list_projects`
+  carries no member count, so Home says only "Shared with you".
+- **Loose Pages:** the account's Pages in no Project. The count is
+  `list_pages`' `loose_count`, so it is exact however many rows have loaded.
+  With Projects it is one card of the newest 4, below Projects at every
+  width, that links to `/pages?show=owned&project=none`. With no Projects it
+  is Home's main list: up to 12 rows of title and age, under a Projects
+  heading that holds only New Project.
+- **Also changed:** the next 7 rows, and a link to `/pages`. When Loose Pages
+  is the main list, it keeps only the rows that are not in that list.
+
+A section with nothing to show is left out. Until `list_projects` answers,
+Home shows neither Projects nor Loose Pages, since their shape depends on
+whether the account has a Project.
+
+Home has no Sort, display or grouping controls. Where a tab row would sit it
+links to the lists: All Pages (`/pages`), Shared with you (`/?show=shared`)
+and Trash (`/trash`). A search, or any `show`, `sort`, `project` or `group` in
+the address at `/`, shows the list there instead.
+
+What Home and `/pages` show when the plain view lists no Pages:
+
+| Case | What the person sees |
+| --- | --- |
+| `list_projects` is in flight | The loading skeleton |
+| `list_projects` failed | "Your Projects didn’t load." with Try again |
+| No Projects | Get started, with "N in Trash" when `quota.trash_count` is above zero |
+| No Projects, and `/api/starters` is in flight | Get started, with a skeleton in place of the examples |
+| No Projects, and `/api/starters` failed | Get started, with Try again in place of the examples |
+| No Projects, and the deployment offers no starters | "No Pages yet. Start one with New Page." |
+| Projects | Home shows its Project covers; `/pages` shows the same line |
+| The account can't write | "No Pages yet. Pages shared with you appear under Shared with you." |
+
+No browser sign-in reaches the last row today: every cookie session can write.
+
+Every list screen has one head ([ListHeader.tsx](viewer/ListHeader.tsx)): a
+Home link, the list's name with a note beside it, and at most one button.
+
+| Screen | Address | Name | Note | Button |
+| --- | --- | --- | --- | --- |
+| All Pages | `/pages` | All Pages | count | New Page |
+| Shared with you | `/?show=shared` | Shared with you | count and people ("9 Pages · 3 people") | none; By person / By date and the display sit there |
+| Loose Pages | `/pages?show=owned&project=none` | Loose Pages | `loose_count` | New Page |
+| Search | `q` on any of them | Search results | the list searched, when it is not All Pages | New Page, on All Pages and Loose Pages |
+| Trash | `/trash` | Trash | count | Empty Trash |
+
+`list_pages` totals Loose Pages alone, so the other counts show once the last
+answer carried no cursor. No list screen has tabs or a Project bar; Home is
+the way between them. `project=<id>` still lists one Project's Pages, headed
+Project Pages with a banner that names the Project, for links made before a
+Project opened at `/project/<id>`. Nothing in the viewer links to it. Its Clear
+Project filter button returns to All Pages. `show=owned` alone lists the
+account's own Pages, headed Your Pages; nothing links to it either.
+
+Shared with you names each Page's sharer from the `owner` its row carries, and
+the account's access from its `role`.
+
+Trash lists the account's own trashed Pages, each with Restore and Delete
+permanently. It is an index route with one address, so Back, a reload and a
+pasted link reach it. An address that names nothing lands on Home with a
+"This Page link is not valid." strip, and Home's address replaces it.
+
+The list's code and styles, and Trash, load as one chunk
+([LibraryList.tsx](viewer/LibraryList.tsx)) that Home does not need. The
+library reads that chunk through one loader
+([list-chunk.ts](viewer/list-chunk.ts)), so the head, the controls and the
+rows appear in the same commit. A library that opens on a list shows one
+skeleton until the chunk arrives.
+
+The library's view lives in the address, defaults left out, so a reload, Back
+and a shared link reproduce it
 ([routes.ts](shared/routes.ts) `normalizeLibraryView`):
 
 | Parameter | Values | Effect |
 | --- | --- | --- |
 | `q` | text | `list_pages` `query`, trimmed and cut to its 200-unit limit |
-| `show` | `owned`, `shared` | the Your items or Shared with you tab: `access` |
+| `show` | `owned`, `shared` | `access`. `shared` is Shared with you; `owned` is reached by address or with `project` |
 | `sort` | `title` | `sort: "title"`; omitted is Last activity |
-| `project` | a Project ID | `project_id`; implies `show=owned`, dropped with `show=shared` (which `list_pages` refuses) |
-| `group` | `none`, `project`, `date` | group sections over the loaded rows; omitted is `date` under Last activity (`none` under Title), `date` needs Last activity, and returning from Title to Last activity restores `date` |
+| `project` | a Project ID, or `none` | `project_id`; implies `show=owned`, dropped with `show=shared` (which `list_pages` refuses). `none` is the Loose Pages view: the Pages in no Project as a grid of Page cards under its own head (Home, the name and count, New Page), with Sort and no grouping or display toggle; text search there covers every owned Page |
+| `group` | `none`, `project`, `date` | group sections over the loaded rows; omitted is `date` under Last activity (`none` under Title), `date` needs Last activity, and returning from Title to Last activity restores `date`. On Shared with you, `none` under Last activity is By date and anything else is By person, `none` under `sort=title` included |
 
 Library navigation, grouping, drafts, and view modes:
 
@@ -5068,25 +5331,54 @@ Library navigation, grouping, drafts, and view modes:
   mounted library directly (changing grouping alone sends no network request and
   preserves focus).
 - **Grouping & folding (`viewer/library-groups.ts`, `viewer/library-folds.ts`):**
-  groups organize loaded rows by Project (each Project, Your items, Shared with
-  you; hides the Source column) or by last activity (Today, Yesterday, Previous
+  groups organize loaded rows by Project (each Project, Loose Pages, Shared with
+  you; hides the Source column; not offered on Shared with you) or by last activity (Today, Yesterday, Previous
   7 days, Previous 30 days, each month of the last year, then each year, in
   order of first appearance, using `activityAt` = `content_updated_at ??
   updated_at` from [listing.ts](viewer/listing.ts)). Each group heading is a
   disclosure button showing row count, with a `By date` / `By Project` switch in
   the toolbar. Folds persist per browser/account/grouping by group key in
   `localStorage["nteract.pages.folds"]` (max 4 accounts, 100 folds each), so
-  renamed Projects and newly loaded rows keep their fold state. `groupAccent`
+  renamed Projects and newly loaded rows keep their fold state.
+- **Shared with you (`ownerSections`, `personFold`, `LibraryList.tsx`
+  `PersonTables`):** its head holds two segments, By person and By date, and
+  the display toggle; it has no sort control. By person (the default) draws a
+  bordered table for each owner: their picture or initials, their name,
+  "shared N Pages with you" and "Newest change <relative time>", then their Pages as cover
+  cards, four a row, each with the account's access ("Can view", "Can
+  comment", "Can edit") and the Page's age. Owners order by their most
+  recently changed Page. A table shows two rows of cards, then a "Show all N
+  from <first name>" button that opens it in place and moves focus to the
+  first card it revealed. The library holds which tables are open, so one
+  stays open for the visit, through By date or the list display and back.
+  Until the last answer carried no cursor a count is a floor at every width
+  ("shared at least N Pages with you", "at least N Pages" on a phone) and the
+  button counts what it shows ("Show N more from <first name>"). Under a
+  search the rows are matches, with text hits shown above left out, so a
+  table says "N matches" and claims nothing about sharing; with text hits
+  shown, the names are `h3` under "In titles". While the request for this
+  list is out, rows another list left do not show: the skeleton stands in. Under 901px the owner heads the table
+  over three cards a row; at 640px and under each Page is a row with a small
+  cover, three show, and the button reads "Show N more from <first name>".
+  Rows with no `owner` share one table named "Someone" with a neutral "?"
+  avatar: the listing gives them no key, so unnamed owners can't be told
+  apart, and the head counts them as one person. By date (`group=none`) is
+  one list in the default order, newest change first. An older link's
+  `sort=title` still orders each owner's Pages by title. With the list
+  display, By person keeps a folding heading per owner ("shared N Pages", "N
+  matches" under a search).
+  Its list's third column is Access; a phone's list has no third column, so the
+  access sits beside the time. An owner's list group folds for the visit only. `groupAccent`
   assigns headings a bar, tint, and label color (one of six hashed by Project
   ID, distinct accents for Shared with you and On this device, and a neutral
   age-fading accent for date groups; all ≥ 4.5:1 contrast in both themes).
-- **Layout stability & screen readers:** heading row, tabs, and menus stay fixed
+- **Layout stability & screen readers:** the head and menus stay fixed
   across loading, empty, and error states (shared box with fixed floor, reserved
   scrollbar gutter, progress bar along the control row dimming replaced rows).
   The Last activity column announces `"Last active 2 days ago, …"` to screen
   readers.
 - **Local drafts & copies ("On this device"):** unsynced browser drafts appear
-  first on All and Your items when no Project filter is set (client-side title
+  first on All Pages and an owned view when no Project filter is set (client-side title
   matching filters them during search). Local copies of Pages owned by someone
   else show only when listed by the server (even with unconfirmed edits), so
   revoked titles disappear from library and picker. Each checkpoint stores
@@ -5339,6 +5631,15 @@ so a retry can never apply once the Project has moved past that revision, even
 after the Project evicted the key's receipt (it keeps the latest 64). Such a retry
 returns `superseded: true, applied: false` with the current Project.
 
+An update that names a title then gives the content document that title, with
+the caller's credentials, because the Project's header shows the content
+document's title. The intent is at `space_updated` between the two steps
+(`worker/space-lifecycle.ts`), and a retry resumes there. A resumed retitle
+writes only while the Project is still at the receipt's revision and the
+content still has the title the update replaced. A content document that
+refuses the edit leaves the Project renamed, and the receipt carries the
+advisory warning `project_header_title_unchanged`.
+
 `delete_project` permanently deletes a Project its owner no longer needs.
 Anyone else is refused as for `update_project`: a member with `403`, everyone
 else with `project_not_found`. A Project that still holds a Page, active,
@@ -5401,20 +5702,27 @@ only a retry of the same request finishes it.
 A grid card shows a scaled, read-only rendering of the Page's first screen.
 The Page host builds a `card.v1` bundle from its document
 ([page-card.ts](model/page-card.ts)): `{ v, card_hash, content_updated_at,
-title, blocks, truncated, rich }`. `blocks` is
+title, blocks, truncated, rich, view_titles }`. `blocks` is
 [page-preview.ts](model/page-preview.ts)'s JSON from its own `renderNode`,
 never HTML, cut at 8 KiB serialized and 64 top-level nodes. A node that
 doesn't fit is clipped to its leading children and text (a table keeps whole
 rows), and the card ends there. A top-level node that shows nothing (no text, no
 placeholder, rule or checkbox) is dropped, so an emptied Page has no blocks and
 keeps the grid's icon. Images become a placeholder with their alt text, never
-bytes or a URL; a dataframe becomes a placeholder with its title; links lose
+bytes or a URL; a dataframe becomes a placeholder with its title; a view
+becomes one holding its view id; links lose
 their `href`; a code block names its language, so Mermaid stays code.
+`view_titles` maps each first-screen view id to the title in that view's
+document, and the grid draws a view's placeholder as a chart glyph with the
+title, or the id when the map doesn't name it. The map is outside
+`card_hash`: the owner's tab and the Page host build the hash from the Page
+document alone, so a card keeps the titles it was written with until its
+first screen next changes.
 `card_hash` hashes `CARD_BUILDER_VERSION` and exactly the title, blocks and
 `truncated`, so an edit below the fold changes nothing, and bumping the version
 for a builder change rewrites each card on its Page's next flush. `rich` says
-the card holds Mermaid, a dataframe or an image, which the JSON can only stand
-in for. The library's picture backfill offers a rich card with no current
+the card holds Mermaid, a dataframe, a view or an image, which the JSON can
+only stand in for. The library's picture backfill offers a rich card with no current
 picture ([card-backfill.ts](viewer/card-backfill.ts)).
 
 The card is written beside each content-activity flush, after an accepted
@@ -5613,6 +5921,28 @@ cancels it too, and the cancelled capture doesn't count against the
 two-minute rest. The tab
 learns the stored hash from one `GET /api/pages/:id/card-image` when the Page
 opens, then from each upload's answer.
+
+A picture is stored only when the first screen drew whole
+(`unfinishedFirstScreen` in [card-shell.ts](viewer/card-shell.ts)): every widget finished within the
+shell's 10 s wait, and every view and table drew. A view that is still loading, is
+blocked, or failed (its chart drew its error box, or its renderer or data
+didn't load) declines the draw before anything is rasterized, in the open-Page
+capture and in the library backfill alike. The stored picture, or the JSON
+card, stands. The reason is that a picture stands until `card_hash` changes,
+and a view's document is not part of that hash: a picture of a chart's error
+would outlive the error. A table that shows an error or a missing source
+declines the same way: its data is fetched, and a source-bound table reads
+its version from the sources document, so another tab may draw it. A table
+with no rows has drawn. A diagram that gave up is still drawn as the Page
+shows it, because its source is in the Page document and fails the same way
+in every tab. An image that failed is drawn as its empty slot: a
+repeatable failure for a missing asset, best effort for an https image that
+was unreachable at capture time. A declined capture holds its hash for
+10 minutes in that tab, then tries again; a changed first screen is not held.
+The backfill records the decline as `waiting` or `failed`, both of which it
+retries on a later visit, twice at most per hash. `CARD_BUILDER_VERSION` 5
+changes every Page's hash once, so a picture stored from a failed chart by an
+earlier build is redrawn on its owner's next visit.
 
 The rasterizer can't read a view's sandboxed output frame, so a view reaches
 the picture as a PNG the frame draws itself. A chart mounts its frame in the
@@ -6148,11 +6478,11 @@ any of its text is kept. Results with a section match show as an "In the text" s
 the Page title, a "Shared with you" chip, the content time, and up to three
 matches, each with its heading trail and the matched words marked. A match opens
 the Page at its heading ([BodySearchSection.tsx](viewer/BodySearchSection.tsx)).
-Matching Projects appear in a "Projects" list above "In the text" in All and Your
-items when no Project filter is active. Server rows already shown in a fresh "In the text"
+Matching Projects appear in a "Projects" list above "In the text" in All Pages
+and an owned view when no Project filter is active. Server rows already shown in a fresh "In the text"
 result set are deduplicated from the rows below (unsynced local device rows stay
 visible), and any remaining title-only hits render under an "In titles" heading.
-The Your items and Shared with you tabs send `access`, so the server filters
+The Shared with you tab and an owned view send `access`, so the server filters
 before it ranks, and a tab change is a new request; the section also drops any
 result from another source.
 Status lines say when Pages are still indexing or shared Pages could not be
@@ -6268,6 +6598,18 @@ them (`nodeAt` in [model/addresses.ts](model/addresses.ts), `agentView` in
 `list_page_comments` reports a thread's `node_id` and its
 `selectionContext.start` and `end` offsets the same way
 ([model/read-comments.ts](model/read-comments.ts)).
+In an editable table the thread still names the table. `selectionContext.table`
+adds the current zero-based `row` and `column`, `row_id` (null if unaddressable),
+`header`, `cell`, and parallel `headers` and `cells` arrays starting at
+`column_start`. Row 0 is the header. A `text` selection keeps its exact
+passage. For a `cells` selection the offsets enclose the two corner markers,
+and `row_count` and `column_count` give the rectangle. A multi-row selection
+includes `rows` with each row's index, ID and cells. The preview sets
+`truncated` beyond eight rows, twelve columns or 128 UTF-16 units per cell.
+Header names stay exact for use as a row edit's `column`. A name longer than
+the 1,024-unit selector limit reads as null and sets `truncated`.
+Read the table by its ID for omitted context. The inbox quote is a compact
+snapshot from the last comment push. Page-scoped reads resolve current values.
 
 An agent's write with no text range to show (a deleted node, a changed image or
 dataframe, content written into an empty Page) is kept as a cursor on the place

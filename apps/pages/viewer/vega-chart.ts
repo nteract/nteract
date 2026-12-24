@@ -4,7 +4,7 @@
 // inside the cross-origin sandboxed frame using the catalog's
 // @nteract/vega-chart module.
 import { mountModuleOutput, readHostContext } from "@nteract/output-frame";
-import { ESM_MEDIA_TYPE, OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
+import { ESM_MEDIA_TYPE, OUTPUT_FRAME_URL } from "../shared/output-view.ts";
 import { CHART_MAX_CELLS, CHART_MAX_ROWS, checkChartSpec } from "../shared/chart-spec.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";

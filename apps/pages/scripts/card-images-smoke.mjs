@@ -84,7 +84,7 @@ const signIn = (email, viewport = { width: 1280, height: 900 }, options = {}) =>
   });
 
 async function openGrid(page) {
-  await page.goto(`${origin}/?grid=1`);
+  await page.goto(`${origin}/pages?grid=1`);
   await page.evaluate(() => {
     localStorage.setItem("nteract.pages.view", "grid");
   });
@@ -288,13 +288,95 @@ try {
   );
   assert.ok([403, 415].includes(memberUpload), String(memberUpload));
   await openGrid(alice);
-  await expect(card(alice, TITLE).locator('img.page-card-image[data-theme="light"]')).toBeVisible({
-    timeout: 30000,
-  });
+  const memberCard = card(alice, TITLE).locator('img.page-card-image[data-theme="light"]');
+  await expect(memberCard).toBeVisible({ timeout: 30000 });
+  await expect.poll(() => memberCard.evaluate((img) => img.naturalWidth)).toBe(640);
+  await expect(memberCard).toHaveAttribute("src", /^data:image\/(webp|png);base64,/);
+  assert.equal(
+    await alice.evaluate(
+      (url) => performance.getEntriesByName(new URL(url, location.href).href).length,
+      image.light,
+    ),
+    0,
+  );
   await shoot(alice, "card-images-member.png");
   complete("The member's grid shows the image");
 
+  // Hold the first answer across a full navigation. The shared slot can
+  // paint from IndexedDB, but the separate image record cannot.
+  const reload = Promise.withResolvers();
+  const holdReload = async (route) => {
+    if (route.request().postDataJSON()?.operation === "list_pages") await reload.promise;
+    await route.continue();
+  };
+  // Exercise a warm cache. Pause the 25 ms fallback while real IndexedDB
+  // loads, then resume as soon as the listing has chosen its headers.
+  await alice.clock.install({ time: Date.now() - 10_000 });
+  await alice.clock.pauseAt(Date.now());
+  await alice.route("**/api/tools", holdReload);
+  const request = alice.waitForRequest(
+    (r) => r.url().endsWith("/api/tools") && r.postDataJSON()?.operation === "list_pages",
+  );
+  try {
+    await alice.reload();
+    assert.equal((await request).headers()["x-pages-card-theme"], undefined);
+    await alice.clock.resume();
+    await expect(alice.locator(".index-card-held").first()).toBeVisible();
+    await expect(card(alice, TITLE)).toHaveCount(0);
+    await expect(alice.locator("img.page-card-image")).toHaveCount(0);
+  } finally {
+    reload.resolve();
+  }
+  await expect(memberCard).toHaveAttribute("src", /^data:image\//);
+  await expect.poll(() => memberCard.evaluate((img) => img.naturalWidth)).toBe(640);
+  await alice.unroute("**/api/tools", holdReload);
+  complete("Reload reuses the saved thumbnail only after a fresh JSON listing");
+
+  // On Back, hold the fresh listing while the tab restores its remembered
+  // row. It must neither paint private bytes nor race the listing with a
+  // separate card request. Playwright routing disables HTTP cache here.
+  // The open Page asks list_pages for the Pages it holds (SubPages.tsx), and
+  // that request can go out after its text shows. Only the library's counts.
+  await card(alice, TITLE).click();
+  await expect(alice.locator("wg-content").first()).toContainText("Weekly usage review");
+  const release = Promise.withResolvers();
+  const requests = [];
+  const hold = async (route) => {
+    const request = route.request();
+    const { operation: op, arguments: args } = request.postDataJSON() ?? {};
+    if (op === "page_cards" || (op === "list_pages" && !args?.parent_id)) {
+      requests.push([op, request.headers()["x-pages-card-theme"]]);
+      if (op === "list_pages") await release.promise;
+    }
+    await route.continue();
+  };
+  await alice.route("**/api/tools", hold);
+  try {
+    await alice.goBack();
+    await expect(card(alice, TITLE)).toBeVisible();
+    await expect(memberCard).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(memberCard).toHaveAttribute("src", /^data:image\//);
+  await expect.poll(() => memberCard.evaluate((img) => img.naturalWidth)).toBe(640);
+  assert.deepEqual(requests, [["list_pages", undefined]]);
+  await alice.unroute("**/api/tools", hold);
+  complete("Back reuses the thumbnail only after a fresh listing");
+
   await access({ action: "set_role", principal: alicePrincipal, role: null });
+  // In the running tab, which still remembers the card: Home, then its
+  // Shared with you link.
+  await alice.locator("main a.index-back-link").click();
+  await alice
+    .getByRole("navigation", { name: "Lists" })
+    .getByRole("link", { name: "Shared with you" })
+    .click();
+  await expect(alice).toHaveURL(`${origin}/?show=shared`);
+  await expect(alice.locator("main").getByRole("heading", { level: 1 })).toContainText(
+    "Shared with you",
+  );
+  await expect(card(alice, TITLE)).toHaveCount(0);
   const revoked = await fetchImage(alice, image.light);
   assert.ok([403, 404].includes(revoked.status), JSON.stringify(revoked));
   const after = await tool(alice, "page_cards", { page_ids: [pageId] });
@@ -358,6 +440,48 @@ try {
     });
     assert.equal(result.status, 200, JSON.stringify(result.body));
   }
+  // On the owner's first visit the chart's output frame answers with the
+  // bootstrap's failure message, so each chart shows its error at once. The
+  // capture mounts that first screen, reads its chart as failed, declines it
+  // (card-shell.ts `unfinishedFirstScreen`) and uploads nothing: a picture
+  // of the error would stand until the first screen changed.
+  {
+    const frameUrl = await owner.evaluate(
+      () => document.querySelector('meta[name="pages-output-frame-url"]')?.content,
+    );
+    assert.ok(frameUrl, "the fixture serves an output frame");
+    const frames = `${new URL(frameUrl, origin).origin}/**`;
+    const uploads = [];
+    const sawUpload = (request) => {
+      if (request.method() === "PUT" && request.url().includes("/card-image"))
+        uploads.push(request.url());
+    };
+    owner.on("request", sawUpload);
+    const declined = owner.waitForEvent("console", {
+      predicate: (message) => /Pages card image: The card wasn't drawn/.test(message.text()),
+      timeout: 60000,
+    });
+    await owner.route(frames, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><script>setInterval(() => parent.postMessage({ type: "nteract-output-boot-failed" }, "*"), 20)</script>',
+      }),
+    );
+    await owner.goto(`${origin}/p/${chartId}`);
+    await expect(
+      owner.locator('figure.pages-chart[data-chart-status="error"]').first(),
+    ).toBeVisible({ timeout: 30000 });
+    report.chartDeclined = (await declined).text();
+    assert.match(report.chartDeclined, /wasn't drawn: failed$/);
+    assert.deepEqual(uploads, [], "a chart that failed uploaded a card image");
+    const stored = await api(owner, `/api/pages/${chartId}/card-image`);
+    assert.equal(stored.body.card_hash, null, JSON.stringify(stored.body));
+    owner.off("request", sawUpload);
+    await owner.unroute(frames);
+  }
+  complete("A chart that failed in the owner's tab is not stored as the card image");
+
+  // A later healthy load of the same first screen draws it.
   await owner.evaluate(() => {
     window.__cardShellCharts = [];
     window.__cardShellDocs = new Set();

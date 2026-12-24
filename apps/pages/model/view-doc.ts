@@ -1,4 +1,6 @@
-import { isExecutableView } from "../shared/anywidget-view.ts";
+import { isExecutableView } from "../shared/output-view.ts";
+import { MODULE_FIELDS } from "../shared/module-view.ts";
+import { computeStateSince } from "../shared/view-state.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import * as A from "@automerge/automerge/slim";
 import { boundedWriter } from "./author.ts";
@@ -45,6 +47,7 @@ export type ViewDocument = {
   spec: string;
   catalog_revision?: string;
   data: Record<string, PagesSourceBinding>;
+  state_since?: Record<string, number>;
   revision?: string;
   producer?: { kind: string; at: string; by: StoredAuthor };
 };
@@ -55,6 +58,7 @@ export type ValidatedViewOperation = {
   media_type: string;
   spec: Record<string, unknown>;
   data?: Record<string, PagesSourceBinding>;
+  reset_state?: boolean;
   view_revision: string | null;
 };
 export type ViewSummary = {
@@ -72,6 +76,7 @@ export type ViewEditReceipt = {
   view_id: string;
   view_revision: string;
   catalog_revision?: string;
+  removed_state_keys?: string[];
 };
 
 /** A view is one configured renderer in its own Automerge document, the `pages.view`
@@ -85,7 +90,7 @@ export type ViewEditReceipt = {
  *   media_type: string,          // one of VIEW_MEDIA_TYPES
  *   spec: Text,                  // the spec as JSON, replaced with updateText
  *   catalog_revision?: string,  // the host's library catalog at the executable view's last save
- *   data: {                      // chart dataset bindings; empty for anywidget
+ *   data: {                      // chart dataset bindings; empty for a JavaScript view
  *     [data_name]: { source_id } | { source_id, revision },
  *   },
  *   revision: string,            // decimal, minted by the host: "1", then +1
@@ -99,7 +104,7 @@ export type ViewEditReceipt = {
  *
  * `{ source_id }` follows the source's current revision; `{ source_id,
  * revision }` is pinned to a revision the source's history held when the
- * view was written. Anywidget references live in spec; charts bind them in data.
+ * view was written. A JavaScript view's bindings live in spec; charts bind theirs in data.
  * `spec` is collaborative text so an editor can change it
  * in place later without a format change. `data` and `producer` are each
  * replaced as one map value per write. The genesis holds an empty `spec` and
@@ -107,7 +112,16 @@ export type ViewEditReceipt = {
  * (a write stored the document and stopped before its change applied).
  */
 
-const FIELDS = ["op", "view_id", "title", "media_type", "spec", "data", "view_revision"];
+const FIELDS = [
+  "op",
+  "view_id",
+  "title",
+  "media_type",
+  "spec",
+  "data",
+  "reset_state",
+  "view_revision",
+];
 
 /**
  * Hex of 16 bytes: the genesis actor for a view document.
@@ -193,32 +207,70 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
   if (!isMap(rawOp) || rawOp.op !== "set_view") fail("invalid_view", "Not a set_view operation");
 
-  let op: Record<string, unknown> = rawOp;
-  if (Object.hasOwn(op, "view_type")) {
-    const { view_type, ...fields } = op;
-    if (typeof view_type !== "string" || !Object.hasOwn(VIEW_FORMATS, view_type))
-      fail("invalid_view", "Choose view_type module, anywidget or vega-lite.");
-    if (Object.hasOwn(fields, "media_type")) fail("invalid_view", "Choose one view format.");
-    if (view_type === "module") {
-      if (Object.hasOwn(fields, "spec"))
-        fail("invalid_view", "A module view takes module, data and imports.");
-      const { module, data, imports, ...rest } = fields;
+  const { view_type, ...fields } = rawOp;
+  let op: Record<string, unknown> = fields;
+  if (!Object.hasOwn(fields, "media_type")) {
+    // `module` makes a JavaScript view and `spec` a Vega-Lite chart. A
+    // `view_type` may say which, and must agree.
+    if (view_type === "anywidget")
+      fail(
+        "invalid_view",
+        'A widget is a JavaScript view: send its fields beside view_id, as {"module":{"source_id":"widget"},"state":{"count":0}}, with no view_type or spec. Bind each buffer as data, {"clip":{"source_id":"clip","as":"bytes"}}.',
+      );
+    if (view_type !== undefined && !["module", "vega-lite"].includes(view_type as string))
+      fail("invalid_view", "view_type is module or vega-lite; omit it.");
+    const isModule = fields.module !== undefined;
+    if (isModule === (fields.spec !== undefined))
+      fail(
+        "invalid_view",
+        isModule
+          ? "Send module for a JavaScript view or spec for a Vega-Lite chart, not both."
+          : "set_view needs module for a JavaScript view, or spec for a Vega-Lite chart.",
+      );
+    if (view_type !== undefined && (view_type === "module") !== isModule)
+      fail(
+        "invalid_view",
+        `view_type ${view_type} doesn't match ${isModule ? "module" : "spec"}; omit view_type.`,
+      );
+    if (isModule) {
+      if (isMap(fields.models)) {
+        for (const [id, child] of Object.entries(fields.models)) {
+          if (isMap(child) && Object.hasOwn(child, "files"))
+            fail("invalid_view", `models.${id.slice(0, 64)} uses data, not files.`);
+        }
+      }
+      const entries = Object.entries(fields);
+      const defines = ([key, value]: [string, unknown]) =>
+        MODULE_FIELDS.includes(key) && value !== undefined;
       op = {
-        ...rest,
+        ...Object.fromEntries(
+          entries.filter(([key, value]) => !MODULE_FIELDS.includes(key) && value !== undefined),
+        ),
         media_type: VIEW_FORMATS.module,
-        spec: {
-          module,
-          ...(data !== undefined && { files: data }),
-          ...(imports !== undefined && { imports }),
-        },
+        spec: Object.fromEntries(entries.filter(defines)),
       };
-    } else op = { ...fields, media_type: VIEW_FORMATS[view_type] };
-  }
+    } else {
+      op = {
+        ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)),
+        media_type: VIEW_FORMATS["vega-lite"],
+      };
+    }
+  } else if (view_type !== undefined) fail("invalid_view", "Choose one view format.");
   const unknown = Object.keys(op).find((field) => !FIELDS.includes(field));
   if (unknown) {
+    const stray = ["type", "attrs"].filter((field) => Object.hasOwn(op, field));
+    if (stray.length)
+      fail(
+        "invalid_view",
+        `Remove ${stray.join(" and ")} from set_view. insert_node takes type and attrs. ` +
+          'Replace the example IDs in {"op":"set_view","view_id":"chart","module":{"source_id":"main"}}',
+      );
     if (unknown === "name") fail("invalid_view", "set_view uses title, not name");
-    if (unknown === "type")
-      fail("invalid_view", "set_view uses view_type (module, anywidget, or vega-lite), not type");
+    if (MODULE_FIELDS.includes(unknown))
+      fail(
+        "invalid_view",
+        `${unknown} belongs to a JavaScript view, which has module and no spec.`,
+      );
     fail("invalid_view", `set_view does not take ${String(unknown).slice(0, 64)}`);
   }
   if (!validViewId(op.view_id))
@@ -229,13 +281,10 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
     if (CONTROL.test(op.title))
       fail("invalid_view", "title can't hold control characters such as a newline or NUL");
   }
+  if (op.reset_state !== undefined && typeof op.reset_state !== "boolean")
+    fail("invalid_view", "reset_state must be a boolean");
   if (typeof op.media_type !== "string" || !VIEW_MEDIA_TYPES.includes(op.media_type))
-    fail(
-      "invalid_view",
-      Object.hasOwn(op, "media_type")
-        ? "Unknown media_type. Choose view_type module, anywidget or vega-lite."
-        : "Choose view_type module, anywidget or vega-lite.",
-    );
+    fail("invalid_view", "Unknown media_type. Send module or spec without a media_type.");
   if (
     !(
       op.view_revision === undefined ||
@@ -249,7 +298,7 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
     );
   const mediaType = op.media_type;
   if (op.view_revision === undefined) op = { ...op, view_revision: null };
-  // Widgets validate their references in spec and reject data. Charts validate
+  // A JavaScript view's spec holds its bindings. Charts validate
   // their spec before checking the dataset names that data must bind.
   const checked = checkViewSpec(
     op.spec,
@@ -433,7 +482,7 @@ export function setView(
   const spec = JSON.stringify(op.spec);
   if (typeof doc.spec !== "string") doc.spec = spec;
   else if (doc.spec !== spec) A.updateText(doc, ["spec"], spec);
-  // Preserve the generic record shape; widget references live only in spec.
+  // Preserve the generic record shape; these bindings live only in spec.
   doc.data = isExecutableView(op.media_type)
     ? {}
     : Object.fromEntries(
@@ -442,6 +491,17 @@ export function setView(
           bindingOf(b) as PagesSourceBinding,
         ]),
       );
+  const { state_since, removedKeys } = isExecutableView(op.media_type)
+    ? computeStateSince(
+        previous?.spec,
+        op.spec,
+        Number(revision),
+        previous?.state_since,
+        op.reset_state === true,
+      )
+    : { state_since: {}, removedKeys: [] };
+  if (Object.keys(state_since).length > 0) doc.state_since = state_since;
+  else if (doc.state_since !== undefined) delete doc.state_since;
   doc.revision = revision;
   doc.producer = { kind: "edit_page", at, by: boundedWriter(by) };
   return {
@@ -449,5 +509,6 @@ export function setView(
     view_id: op.view_id,
     view_revision: revision,
     ...(doc.catalog_revision && { catalog_revision: doc.catalog_revision }),
+    ...(removedKeys.length ? { removed_state_keys: removedKeys } : {}),
   };
 }

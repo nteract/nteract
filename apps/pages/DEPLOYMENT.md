@@ -287,7 +287,12 @@ is by hand, in this order:
 The endpoint verifies Slack's HMAC signature, rejects timestamps older than
 five minutes and events from other workspaces, and sends only the published
 envelope. Up to five matching links are resolved concurrently with a bounded
-host lookup and Slack API call. Failed delivery is not acknowledged as success,
+lookup and Slack API call. The lookup reads the stored preview record, and a
+Project's pointer, from R2, and asks a host only when one is missing or past
+its limit ([REFERENCE.md](REFERENCE.md)). A lookup that fails or takes longer
+than 750 ms is an error, so a published link is never unfurled without its
+image. The links that did answer are still unfurled, and the lookup's work
+finishes behind the error, so the retry reads what it stored. Failed delivery is not acknowledged as success,
 allowing Slack to retry; operations replace unfurls instead of posting new
 messages. Cold-host latency and real Slack rendering still require the live
 qualification above. The flexpane currently shows the public snapshot, not
@@ -356,7 +361,7 @@ deletion removes only `pages/<pageId>/` keys and never touches `catalog/`.
 
 The receipt's `files` maps every file the release carries, except
 `build-receipt.json` itself, to its sha256: `index.js`, both WASM modules,
-`wrangler.json`, `public/index.html`, `public/connect.js`, `public/_headers`,
+`wrangler.json`, `public/index.html`, `public/connect.js`, `public/connect.css`, `public/_headers`,
 the hashed chunks and shell assets above, and the library catalog's files. Staging refuses a receipt whose
 `files` lists anything else or leaves one out, and a file whose bytes changed
 since the build. The gate workflow's `release` job builds the
@@ -468,6 +473,42 @@ record storage](#rollback-and-page-record-storage).
   access writes apply only from a revision at least as new as the row's, so a
   delayed trash retirement cannot undo a restore.
 
+## Read replicas
+
+D1 keeps one primary. With
+[read replication](https://developers.cloudflare.com/d1/best-practices/read-replication/)
+on, it also keeps read-only copies in other regions, and they can lag. Pages is
+safe to run with it on or off: without it, the primary answers everything. Turn it
+on for the `DB` database with Cloudflare's tools; Pages has no setting for it.
+Turning it off can take up to 24 hours to reach every replica.
+
+[worker/d1-sessions.ts](worker/d1-sessions.ts) decides which copy may answer:
+
+| Read | Copy | Why |
+| --- | --- | --- |
+| Schema versions | Replica, if it says the schema is current | Versions only grow. Otherwise the primary decides |
+| Project invitations | Any | Candidates only: the Project host checks and claims the invitation. A new one can appear late |
+| Quota rules | Any | Already cached for five minutes. The replica's lag adds to that ([Page quotas](#page-quotas)) |
+| Listing index, when one query returns the whole list | Any copy that has reached the account's saved bookmark | A new Page must list at once ([Catalog index](REFERENCE.md#catalog-index)) |
+| Page listings with more pages to read | Primary | Rows change places as Pages are edited, so mixing copies can repeat or skip one |
+| Tags, and listings with a `tags` filter | Primary | Tag writes don't save a bookmark |
+| Sessions, organization memberships, OAuth grants | Primary | A stale answer could keep access that was taken away, and refill a cache with it |
+
+Every write goes to the primary. A replica that fails is not an outage: the
+primary answers, or the listing reads the Catalog.
+
+Set a new `PAGES_CATALOG_INDEX` label, one this deployment hasn't used, in the
+same deploy when:
+
+- **You point `DB` at a different database.** Bookmarks belong to one database.
+- **You roll forward after a rollback to a build without D1 sessions.** That
+  build indexes new Pages without saving a bookmark. The saved one then predates
+  them, and a lagging replica could leave them out of a listing. The first deploy
+  of a build with sessions needs no new label: no bookmark is saved yet.
+
+The new label discards the saved bookmarks. Each account's listings read its
+Catalog until its index is rebuilt.
+
 ## Trash and Project rollback rules
 
 **Trash behavior on older builds.** Trashed Pages keep `deleted: true` in the
@@ -554,10 +595,9 @@ capability covers DocStore v2 and host actor namespace admission. A receipt
 without it is unsafe even with `automerge` in `record_storage`: older builds
 can discard incremental history or admit forged host actors.
 
-DocStore writes manifests only at `sync/<doc>/m2`. New readers prefer `m2`
-over legacy `m`; the legacy key is removed only after `m2` is durable. Old
-viewer bundles sharing IndexedDB see no manifest for upgraded documents and
-must resync, rather than interpreting a v2 manifest as a v1 document.
+DocStore stores manifests only at `sync/<doc>/m2`. Old viewer bundles sharing
+IndexedDB see no manifest for v2 documents and must resync, rather than
+interpreting a v2 manifest as a v1 document.
 
 Check a release's `record_storage` and `plain_storage_formats` before
 installing it or rolling back to it. A deployment that holds `automerge` Pages
@@ -600,8 +640,8 @@ and a Durable Object that stores one value showed:
 - Renaming only the binding (`SPACES` to `PROJECTS`, `class_name: "Space"`)
   reads the existing value back.
 
-New Projects get `prj_` IDs; `sp_` IDs stay valid. IDs aren't key names, so a
-`prj_` Project is stored under `space/prj_<uuid>` like any other.
+Projects use `prj_` IDs. IDs aren't key names, so a `prj_` Project is stored
+under `space/prj_<uuid>`.
 
 Stored intents keep the Space names. A `create_space` interrupted before its
 content document finishes when retried as `create_project` with the same key
@@ -681,8 +721,7 @@ still list, trash, restore and permanently delete it
 ([REFERENCE.md](REFERENCE.md#document-formats-in-the-host-record)).
 
 A record without the stamp, or stamped with `pages.page` 2 and
-`pages.comments` 1, is refused the same way. Format 3 moves node ids
-([DIRECTION.md](DIRECTION.md#rules-for-the-work)), so a deployment moves to it
+`pages.comments` 1, is refused the same way. Format 3 moves node ids, so a deployment moves to it
 by starting empty: a Page that remains in an earlier format is refused one by
 one rather than opened. No command empties a deployment.
 
@@ -765,7 +804,10 @@ the default.
   a Page uses the owner's current principal rule, even while the owner is offline.
 - **Caching and D1 failures.** The Worker creates the table on first use (via
   its own `pages_quota_schema` version table) and refreshes it once per isolate
-  every 5 minutes, so changes take up to 5 minutes to apply. If D1 fails,
+  every 5 minutes, so changes take up to 5 minutes to apply. With
+  [read replicas](#read-replicas) on, add the replica's lag, which D1 doesn't
+  bound: a refresh from a replica without the change keeps the old rules for
+  another 5 minutes. If D1 fails,
   accounts get the default and the Worker logs a `page-quota` failure; failed
   reads retry after 30 seconds, and a hanging schema setup is abandoned after
   30 seconds so a recovered D1 resumes applying rules without a restart.
@@ -839,8 +881,9 @@ the write.
 - **The Worker owns the tables.** The script never creates a table. After
   deploying a quota build, call `list_pages` once before the first rule.
 - **Five-minute cache.** Each Worker isolate reads the rule table at most once
-  every five minutes. A change can take that long to apply, and different
-  isolates can disagree until then. Poll `list_pages` for `quota.limit` rather
+  every five minutes. A change can take that long to apply, plus the lag of any
+  read replica, and different isolates can disagree until then. To pause an
+  account, don't assume it's paused until `quota.limit` says so. Poll `list_pages` for `quota.limit` rather
   than expecting it at once.
 - **A failed write may have committed.** A D1 error doesn't prove that nothing
   was written. Read the rule back with the `get` statement before running a
@@ -1061,7 +1104,9 @@ authsu rather than running its own `/oauth/*` authorization server:
 - `/.well-known/oauth-protected-resource` advertises `resource: <origin>` and
   `/.well-known/oauth-protected-resource/mcp` advertises
   `resource: <origin>/mcp`, both pointing `authorization_servers` at authsu
-  with scopes `pages:read`, `pages:write`, and `pages:share`.
+  with scopes `pages:read` and `pages:write`. Pages also accepts `pages:share`
+  from a token but doesn't advertise it, so a client that requests every
+  advertised scope doesn't ask for sharing.
 - `/oauth/authorize` and `/.well-known/oauth-authorization-server` return
   `404`. The token and revocation endpoints also return `404` by default.
 - Set `PAGES_AUTHSU_OAUTH_MODE=pages` to retain Pages-issued agent OAuth
@@ -1176,15 +1221,16 @@ audience) and sends it as `Authorization: Bearer <token>`. The token is an
 HS256 JWT that Kilo signs with a key Pages never holds. It lives five minutes,
 is at most 16,384 characters, and its claims are `version`, `kiloUserId`, `env`,
 `aud` (the deployment's audience), `iat`, `exp`,
-`tokenPurpose: "delegated-workload"` and `credentialExchange: false`. On
-`pages-dev`, the classifier also forwards UTS `at+jwt` tokens with
-`scope: "pages-dev:tools.use"` whose protected header `alg` is in
-`EdDSA`, `ML-DSA-65`, or `ML-DSA-87`.
+`tokenPurpose: "delegated-workload"` and `credentialExchange: false`. The
+classifier also forwards UTS `at+jwt` tokens whose `aud` is
+`PAGES_KILO_AUDIENCE`, whose `scope` is `<PAGES_KILO_AUDIENCE>:tools.use`, and
+whose protected header `alg` is in `EdDSA`, `ML-DSA-65`, or `ML-DSA-87`.
 
 A deployment needs nothing new: the same three `PAGES_KILO_*` settings. Pages
 treats a bearer as a Kilo token when it is a three-part JWT whose unverified
-`aud` is `PAGES_KILO_AUDIENCE` and whose `tokenPurpose` is
-`delegated-workload` ([worker/kilo-token.ts](worker/kilo-token.ts)). Those
+`aud` is `PAGES_KILO_AUDIENCE` and either its `tokenPurpose` is
+`delegated-workload` or it is a UTS `at+jwt` with `<PAGES_KILO_AUDIENCE>:tools.use`
+([worker/kilo-token.ts](worker/kilo-token.ts)). Those
 claims only choose the check; they never become identity. Pages trades the
 token at Kilo's exchange, the same call the browser sign-in makes, with the
 shared secret, or with a service token for `web:pages-auth.exchange` when the
@@ -1625,7 +1671,7 @@ host alone for any other metadata-document client ([Outbound requests](#outbound
 | `sign_in.failed` | An OIDC callback was refused. No principal. | `reason`, `phase`, `kind`, `outcome` (`failure_page` or `already_signed_in`) |
 | `sign_out` | `POST /api/auth/logout` deleted a live session, or `POST /api/auth/logout-all` signed the account out everywhere. | `scope`: `all` for sign out everywhere |
 | `session.expired` | A session in use ended at refresh. | `reason`: `refresh_rejected`, `identity_rejected`, `lease_abandoned`, `seal_unreadable` |
-| `oauth.consent_granted`, `oauth.consent_denied` | A person chose Allow access or Cancel. | `client_id`, `scope` |
+| `oauth.consent_granted`, `oauth.consent_denied` | A person chose Allow access or Cancel. | `client_id`, `scope` (what was granted, or what was requested when denied) |
 | `oauth.code_issued` | An authorization code followed consent. | `client_id`, `scope` |
 | `oauth.token_issued` | `/oauth/token` issued tokens. | `grant`, `grant_type` (`authorization_code` or `refresh_token`), `scope`, `refresh` |
 | `oauth.token_refused` | `/oauth/token` refused a request, including a 503. | `grant_type`, `reason` (OAuth error code) |
@@ -1689,6 +1735,12 @@ hash or error text. It is never sent on `/mcp`, public routes or a refusal
 before authentication, and no `Timing-Allow-Origin` is sent.
 [worker/server-timing.ts](worker/server-timing.ts) defines the recorder and
 explains why a phase of pure CPU work reads as zero on Workers.
+
+The D1 reads that may use a replica are also timed by the copy that answered:
+`d1_primary_<region>` or `d1_replica_<region>`, such as `d1_replica_weur` or
+`cat_d1_primary_enam`. Each is how long the caller waited, added up over `n`
+queries. Reads that always use the primary aren't counted here. A runtime that
+doesn't report the copy, such as celld, sends none of these.
 
 Set the plain variable `PAGES_SERVER_TIMING=off` to stop sending it. It is a
 deployment setting, not a structural field of the release package.
@@ -1772,8 +1824,12 @@ wrangler secret put NOTEBOOK_CLOUD_APP_SESSION_KEYS --config WRANGLER_JSON < KEY
   pre-keyring version reads only the single secret).
 - **STS-served keyring:** a deployment that binds `STS` reads the keyring from
   its bundle instead ([Runtime secrets from
-  STS](#runtime-secrets-from-sts)). Rotate the row the grant resolves to; every
-  isolate picks it up within five minutes, with no `wrangler secret put`.
+  STS](#runtime-secrets-from-sts)). Rotate the row the grant resolves to, with
+  no `wrangler secret put`: isolates pick it up after STS's refresh interval
+  plus the five-minute isolate cache (typically within ~9 minutes while STS is
+  healthy). Because Pages accepts `stale: true` bundles for up to 24 hours
+  during a secret-manager outage, confirm STS is serving `stale: false` when
+  retiring a compromised key.
 
 ## Cloudflare Workers package
 
@@ -1890,15 +1946,36 @@ cannot retire the secret silently. STS is authoritative: local copies cannot
 mask a broken grant, and a Worker that binds it never reads its own copy of a
 bundled name. Deployments without STS continue to use their own values.
 
+When STS requires caller proofs, set the Worker secret
+`STS_BROKER_CALLER_HMAC_KEY` (32 to 512 non-whitespace characters) to the key
+STS holds for the binding's caller. Each `getBundle` and `mintTokens` RPC
+then carries an HMAC-SHA384 proof over the method, the `production`
+environment, the caller (`STS_BROKER_CALLER`, else `PAGES_KILO_AUDIENCE`, else
+`pages`; e.g. `pages-dev` on a dev deployment) and the current 30-second
+window. A malformed key fails every STS call instead of sending none. Left unset
+or empty, the RPCs carry no proof, as before.
+
 The bundle is cached per isolate for five minutes. When the window ends, the
 Worker revalidates with the cached etag and accepts a `not_modified` answer;
 the first read past the window waits for that one RPC.
+When STS serves a `stale: true` bundle during an upstream secret-manager
+hiccup, the Worker accepts and caches it for the normal five-minute TTL as long
+as its ISO-8601 `fetchedAt` timestamp is within five minutes of current time
+and younger than 24 hours, then fails closed.
 When STS answers `unavailable` or the RPC fails or times out (five seconds),
-the Worker serves its last good bundle for up to 24 hours, then fails closed.
-`denied` fails immediately and never serves the last good copy, and a bundle
-the Worker cannot parse or a malformed keyring fails closed without entering
-the cache. Keep existing Worker copies while rollback to a pre-STS version is possible;
-delete them once rollback is no longer needed.
+the Worker serves its last good bundle for up to 24 hours. Without a cached
+bundle, a transport error or an `unavailable` answer with
+`retryAfterSeconds <= 1` retries once after 200 ms (skipping the retry if
+another request filled the cache; timeouts and longer `retryAfterSeconds` hints
+fail without retrying). At the Worker gateway, transient failures return
+`503 secrets_unavailable` (`retryable: true`, `retry_after_ms`, and
+`Retry-After` honoring STS's hint or defaulting to `5`); Durable Object entry
+points throw `PagesSecretsError`.
+`denied` fails immediately with `500 server_misconfigured` and never serves the
+last good copy, and a bundle the Worker cannot parse, a far-future `fetchedAt`,
+or a malformed keyring fails closed without entering the cache. Keep existing
+Worker copies while rollback to a pre-STS version is possible; delete them once
+rollback is no longer needed.
 
 Because traces would carry secret-holding requests, the package's structural
 config enables Worker observability with `traces: { "enabled": false }`, and a
@@ -2038,18 +2115,48 @@ the comments panel. The viewer supplies the accessible text.
 
 ## First-visit starter Pages
 
-An empty library offers Focus Page, Design Doc and Dashboard. Selecting one
-creates a private Page in the signed-in account. Dashboard includes a copy of
-a four-week fictional cohort dataset in the new Page’s asset storage. Its chart
-and table both follow the Page’s named source.
+An account with no Pages sees a “Get started” screen. It explains how to
+connect an agent and shows six example Pages, one per tab: Weekly review,
+Decision doc, Research log, Meeting notes, How it works and Trip plan. Each
+tab shows the request an agent could be given and a read-only preview of the
+Page. “Open a copy of this Page” creates a private Page in the signed-in
+account.
+
+Weekly review includes a copy of a seven-week fictional sign-up dataset in the
+new Page’s asset storage; its chart and table both follow the Page’s named
+source. Trip plan stores two pictures the same way. The preview reads those
+files from `/api/starters/assets/<name>`, which serves only the bundled files.
 
 Set the Wrangler variable `PAGES_STARTERS` to a comma-separated list to choose
-and order the cards, for example `dashboard,focus`. The default is
-`focus,design,dashboard`. An empty string disables the picker. Dashboard
-requires the `PAGES_ASSETS` bucket binding. To supply your own opening
-content, set `PAGES_STARTER_FOCUS_MARKDOWN`, `PAGES_STARTER_DESIGN_MARKDOWN`
-or `PAGES_STARTER_DASHBOARD_MARKDOWN`. A new Dashboard appends the chart and
-table after that Markdown. Changes apply to future copies.
+and order the tabs, for example `weekly,meeting`. The ids are `weekly`,
+`decision`, `research`, `meeting`, `explainer` and `trip`, and that is the
+default order. An empty string removes the examples, and the screen shows the
+ordinary empty state. Weekly review and Trip plan require the `PAGES_ASSETS`
+bucket binding; without it they are left out.
+
+To supply your own content for a starter, set
+`PAGES_STARTER_<ID>_MARKDOWN`, for example `PAGES_STARTER_MEETING_MARKDOWN`.
+Your Markdown replaces the starter’s text and pictures; its charts and tables
+follow your Markdown. A copy is then titled with the starter’s name, such as
+“Meeting notes”, instead of the bundled example’s title. The preview shows
+your Markdown too, and hides the example request, which describes the bundled
+content. Changes apply to future
+copies. `/api/starters` lists the offered ids to anyone and adds your
+Markdown only for a signed-in account.
+
+The ids of the three starters this set replaced still work. Each one selects
+the starter that took its place, in `PAGES_STARTERS`, in its Markdown variable
+and in `create_page`:
+
+| Earlier id | Starter | Earlier variable, still read |
+| --- | --- | --- |
+| `dashboard` | `weekly` | `PAGES_STARTER_DASHBOARD_MARKDOWN` |
+| `design` | `decision` | `PAGES_STARTER_DESIGN_MARKDOWN` |
+| `focus` | `meeting` | `PAGES_STARTER_FOCUS_MARKDOWN` |
+
+When both variables for a starter are set, the one named for the current id
+wins. A deployment that set `PAGES_STARTERS` keeps the starters it chose; to
+offer the three new ones, add their ids.
 
 ## White-label theme tokens
 
@@ -2126,7 +2233,8 @@ light/dark brand marks via Wrangler vars without forking components:
   Clients choose whether to display icons and follow asset redirects.
 - When none of these variables are set, responses pass through untouched with
   no extra requests. OAuth pages with `img-src data:` keep the built-in `data:`
-  favicon while still adopting `PAGES_BRAND_NAME`.
+  favicon while still adopting `PAGES_BRAND_NAME`. Their header shows the Pages
+  mark unless `PAGES_BRAND_MARK_URL` is set, and then shows no mark.
 
 ## Copying a Project to a new target
 
@@ -2356,7 +2464,7 @@ The default viewer policy and the output frame do not include this permission.
 
 Set `PAGES_OUTPUT_FRAME_URL` in the deployment's Worker environment to use your
 own output host, for example `https://widgets.example.net/frame/v2/`. Without
-it, Pages uses `OUTPUT_FRAME_URL` in `shared/anywidget-view.ts`. The URL must use
+it, Pages uses `OUTPUT_FRAME_URL` in `shared/output-view.ts`. The URL must use
 HTTPS on a separate origin from `NOTEBOOK_CLOUD_PUBLIC_ORIGIN`, without
 credentials, query parameters or fragments. Use a separate registrable domain
 for untrusted widget code, and never put application cookies on that domain.

@@ -1,0 +1,509 @@
+/* The left rail beside a Project or a Page in a Project (PageRail.tsx), its
+   show/hide button, and the room the Page gives it. Semantic tokens from
+   src/styles/notebook-tokens.css. */
+
+.app {
+  --rail-width: 248px;
+  /* From the rail's hairline to the text column. */
+  --rail-gutter: 52px;
+}
+
+.page-rail {
+  /* The back line against the level's label ("Outline", "Pages · N"). Tune
+     the two here: every level reads them. */
+  --rail-back-top: 12px;
+  --rail-back-height: 26px;
+  --rail-back-size: 0.7875rem;
+  --rail-back-color: var(--muted-foreground);
+  --rail-label-top: 4px;
+  --rail-label-height: 30px;
+  --rail-label-size: 0.75rem;
+  --rail-label-weight: 600;
+  --rail-label-color: var(--muted-foreground);
+  /* A row of a list. */
+  --rail-row-height: 29px;
+  --rail-row-size: 0.8375rem;
+  --rail-accent: var(--foreground);
+
+  position: fixed;
+  left: 0;
+  top: calc(var(--page-header-height, 64px) + var(--status-stack-height, 0px));
+  bottom: 0;
+  width: var(--rail-width);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border-right: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+  font-size: var(--rail-row-size);
+  line-height: 1.35;
+}
+
+.page-rail [data-accent="1"],
+.page-rail[data-accent="1"] {
+  --rail-accent: var(--chart-1);
+}
+.page-rail [data-accent="2"],
+.page-rail[data-accent="2"] {
+  --rail-accent: var(--chart-2);
+}
+.page-rail [data-accent="3"],
+.page-rail[data-accent="3"] {
+  --rail-accent: var(--chart-3);
+}
+.page-rail [data-accent="4"],
+.page-rail[data-accent="4"] {
+  --rail-accent: var(--chart-4);
+}
+.page-rail [data-accent="5"],
+.page-rail[data-accent="5"] {
+  --rail-accent: var(--chart-5);
+}
+.page-rail [data-accent="6"],
+.page-rail[data-accent="6"] {
+  --rail-accent: var(--chart-6);
+}
+
+/* ===== The back line, and the Project's name under it ===== */
+.page-rail-lead {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--rail-back-top) 7px 0;
+}
+
+.page-rail-back {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  max-width: 100%;
+  height: var(--rail-back-height);
+  padding: 0 8px 0 5px;
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--rail-back-color);
+  font: inherit;
+  font-size: var(--rail-back-size);
+  cursor: pointer;
+}
+
+.page-rail-back:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.page-rail-back svg,
+.page-rail-item svg,
+.page-rail-filter svg {
+  flex: none;
+}
+
+.page-rail-back span,
+.page-rail-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page-rail-name {
+  flex: 1;
+}
+
+/* ===== Rows ===== */
+.page-rail-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--rail-row-height);
+  margin: 0 0 1px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.page-rail-item svg {
+  color: var(--muted-foreground);
+}
+
+.page-rail-item:hover {
+  background: var(--accent);
+}
+
+.page-rail-item.current,
+.page-rail-item[aria-current] {
+  background: color-mix(in srgb, var(--rail-accent) 14%, transparent);
+  font-weight: 600;
+}
+
+.page-rail-project,
+.page-rail-project-row {
+  gap: 8px;
+}
+
+.page-rail-project svg,
+.page-rail-project-row svg {
+  color: var(--rail-accent);
+}
+
+.page-rail-project {
+  height: 34px;
+  font-size: 0.90625rem;
+  font-weight: 600;
+}
+
+/* A Page's row: the fold control, then the link. The row is the hover and
+   current surface; the link fills what the fold control leaves. */
+li.page-rail-item {
+  gap: 0;
+  padding: 0 8px 0 calc(var(--rail-depth, 0) * 14px);
+  cursor: default;
+}
+
+.page-rail-twist {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+button.page-rail-twist {
+  cursor: pointer;
+}
+
+button.page-rail-twist:hover {
+  color: var(--foreground);
+}
+
+.page-rail-link {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  border-radius: var(--radius-md, 6px);
+  color: inherit;
+  text-decoration: none;
+}
+
+.page-rail-back:focus-visible,
+.page-rail-item:focus-visible,
+.page-rail-link:focus-visible,
+.page-rail-twist:focus-visible,
+.page-rail-add:focus-visible,
+.page-rail-toggle:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+
+/* ===== Filter and the level's label ===== */
+.page-rail-filter {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  margin: 6px 10px 3px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+
+.page-rail-home + .page-rail-filter {
+  margin-top: 9px;
+}
+
+.page-rail-filter:focus-within {
+  border-color: var(--ring);
+}
+
+.page-rail-filter input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+}
+
+.page-rail-filter input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.page-rail-caption,
+.page-rail .page-outline-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  height: var(--rail-label-height);
+  margin: 0;
+  padding: var(--rail-label-top) 8px 0 15px;
+  color: var(--rail-label-color);
+  font-size: var(--rail-label-size);
+  font-weight: var(--rail-label-weight);
+}
+
+.page-rail-add {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.page-rail-add:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.page-rail-add:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ===== Lists ===== */
+.page-rail-list,
+.page-rail .page-outline-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  /* The last rows clear the show/hide button. */
+  padding: 0 7px 48px;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.page-rail-list {
+  display: block;
+}
+
+.page-rail-empty {
+  flex: none;
+  margin: 4px 15px 48px;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+
+.page-rail-list:not(:empty) + .page-rail-empty {
+  display: none;
+}
+
+.page-rail-skeleton-row {
+  cursor: default;
+}
+
+.page-rail-skeleton-row:hover {
+  background: transparent;
+}
+
+.page-rail-skeleton {
+  width: 58%;
+  height: 0.65rem;
+  margin-left: 18px;
+}
+
+.page-rail-skeleton-row:nth-child(odd) .page-rail-skeleton {
+  width: 74%;
+}
+
+/* ===== The Projects level: the way home on top, New Project and Trash below ===== */
+.page-rail-home {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 47px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.page-rail-home .page-rail-item {
+  gap: 8px;
+  height: 30px;
+  margin: 0;
+  padding: 0 7px;
+  font-weight: 600;
+}
+
+.page-rail-home .page-rail-item svg {
+  color: var(--foreground);
+}
+
+.page-rail[data-level="projects"] .page-rail-list {
+  padding-bottom: 8px;
+}
+
+.page-rail-footer {
+  flex: none;
+  padding: 6px 7px 46px;
+  border-top: 1px solid var(--border);
+}
+
+.page-rail-footer .page-rail-item {
+  gap: 8px;
+  color: var(--muted-foreground);
+}
+
+.page-rail-footer .page-rail-item:hover {
+  color: var(--foreground);
+}
+
+/* ===== The outline level: the Page's own outline (PageOutline.tsx) ===== */
+.page-rail .page-rail-outline {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+.page-rail .page-outline-title {
+  margin-left: -4px;
+  padding: 2px 4px;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.page-rail .page-outline-list {
+  gap: 0;
+}
+
+.page-rail .page-outline-row {
+  margin-bottom: 1px;
+}
+
+.page-rail .page-outline-link {
+  min-height: 25px;
+  padding: 0 6px 0 12px;
+  font-size: 0.7875rem;
+}
+
+.page-rail .page-outline-link.level-3 {
+  padding-left: 24px;
+  font-size: 0.7875rem;
+}
+
+.page-rail .page-outline-link.level-4,
+.page-rail .page-outline-link.level-5,
+.page-rail .page-outline-link.level-6 {
+  padding-left: 36px;
+  font-size: 0.7875rem;
+}
+
+.page-rail .page-outline-pips {
+  position: absolute;
+  right: 6px;
+}
+
+.page-rail .page-outline-row:has(.page-outline-pips) .page-outline-link {
+  padding-right: 28px;
+}
+
+/* ===== The show/hide button: one corner of the window, rail or no rail ===== */
+.page-rail-toggle {
+  position: fixed;
+  left: 10px;
+  bottom: 9px;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: var(--background);
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.page-rail-toggle:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+/* ===== The Page beside the rail =====
+   The text column stays centred on the window, not on the space the rail
+   leaves, so it narrows by the rail's width on both sides. The docked
+   Comments and Sources layout (style.css) reads --document-max-width too,
+   and keeps the Page clear of the rail on its left. These widths follow
+   RAIL_QUERY and RAIL_BESIDE_QUERY in rail-machine.ts. */
+@media screen {
+  .app:has(> .page-rail) {
+    --rail-clear: calc(
+      var(--rail-width) + var(--rail-gutter) - var(--document-outer-inset) - var(--article-inset)
+    );
+    --document-max-width: min(1056px, 100vw - var(--rail-clear) * 2);
+  }
+
+  /* Wide blocks keep 32px from the rail, and the same on the right. */
+  .page-rail ~ .document {
+    --stage-max-width: clamp(
+      var(--document-max-width),
+      calc(
+        100% - (var(--rail-width) + 32px - var(--document-outer-inset) - var(--article-inset)) * 2
+      ),
+      1360px
+    );
+  }
+
+  .app:has(> .page-rail):has(> .document.with-comments) {
+    --document-max-width: 1056px;
+    --document-width: min(
+      var(--document-max-width),
+      100% - var(--comments-reserve) - var(--rail-clear)
+    );
+    --document-left: max(
+      var(--rail-clear),
+      min(
+        (100% - var(--document-width)) / 2,
+        100% - var(--document-width) - var(--comments-reserve)
+      )
+    );
+  }
+
+  .app:has(> .page-rail):has(> .document.with-comments > .comments-expanded) {
+    --comments-width: min(680px, max(360px, 100% - 600px - var(--rail-clear)));
+  }
+}
+
+@media print {
+  .page-rail,
+  .page-rail-toggle {
+    display: none !important;
+  }
+}

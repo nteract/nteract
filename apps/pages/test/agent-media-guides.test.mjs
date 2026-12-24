@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { MODULE_FIELDS } from "../shared/module-view.ts";
 import { test } from "node:test";
 import worker from "../worker/index.ts";
 import { readFileSync } from "node:fs";
@@ -14,9 +15,8 @@ import { inspectOutputAsset } from "../shared/output-assets.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 import { validateViewOperation } from "../model/view-doc.ts";
 import { validateEditFields, validateNodeInsertion } from "../model/page.ts";
-import { compileAnywidgetSpec } from "../shared/anywidget-spec.ts";
-import { widgetState } from "@nteract/output-frame/schema";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
+import { transpileJsx } from "@nteract/output-frame/jsx";
 import { standardImports } from "../shared/widget-imports.ts";
 import { handleMcp, listedTools, tools } from "../mcp.ts";
 
@@ -116,13 +116,15 @@ test("a Page author can discover the same catalog setup through MCP and the publ
       /set_source: [^\n]*source_from:\{project_id,source_id,revision:source_revision\}/,
     );
     assert.match(editTool.description, /set_view: [^\n]*imports\?/);
+    assert.match(
+      editTool.description,
+      /set_view: [^\n]*\/llms\/figures\.txt for Figure \+ FigureControls/,
+    );
     const ops = editTool.inputSchema.properties.operations.items.properties.op.enum;
     assert.ok(!ops.includes("set_widget_imports"));
-    assert.deepEqual(
-      editTool.inputSchema.properties.operations.items.properties.view_type.enum.sort(),
-      ["anywidget", "module", "vega-lite"],
-    );
-    assert.ok(guide.includes('"view_type":"module"'));
+    const fields = editTool.inputSchema.properties.operations.items.properties;
+    for (const field of MODULE_FIELDS) assert.ok(fields[field], field);
+    assert.equal(fields.view_type, undefined, "the fields name the format");
     assert.ok(guide.includes('"activity-controls"'));
     assert.ok(guide.includes(`${site}/llms/libraries.txt`));
     assert.ok(guide.includes("view.catalog_revision"));
@@ -220,18 +222,6 @@ test("published tool examples pass current source and view validators", () => {
           } else if (op.op === "set_view") {
             validateViewOperation(op);
             views++;
-            if (op.view_type === "anywidget") {
-              const compiled = compileAnywidgetSpec(op.spec);
-              const assets = Object.fromEntries(
-                compiled.dependencies.map(({ name }) => [
-                  name,
-                  { bytes: new Uint8Array([1, 2, 3]) },
-                ]),
-              );
-              const state = widgetState(compiled.spec, assets);
-              if (op.view_id === "audio") assert.ok(state.audio.bytes instanceof DataView);
-              if (op.view_id === "counter") assert.equal(state.count, 0);
-            }
           } else if (op.op === "insert_markdown") {
             // The new-Page recipe appends prose between views.
             validateEditFields(op);
@@ -281,7 +271,7 @@ test("the views guide teaches files asked with await, the table, and change list
   assert.doesNotMatch(guide, /offers no libraries|self-contained entry|no longer on this host/);
   const module = tools.find(({ name }) => name === "edit_page").inputSchema.properties.operations
     .items.properties.module;
-  assert.match(module.description, /render\(\{model, el, signal\}\)/);
+  assert.match(module.description, /render\(\{model, el, signal, host\}\)/);
 });
 
 test("the views guide describes the frame, request rules and placement between passages", () => {
@@ -582,9 +572,15 @@ test("views and components guides steer toward charting libraries and shipped co
   );
   assert.match(
     views.slice(controlsStart, createStart),
-    /export async function render\(\{ model, el \}\)/,
+    /export default \{ render: createRender\(/,
     "Interactive controls example is a complete mountable view entry",
   );
+  assert.ok(views.includes('from "@nteract/view"'), "views.txt teaches @nteract/view");
+  assert.doesNotMatch(views, /view_type anywidget|anywidget buffer/);
+  const anywidget = mediaGuide("/llms/anywidget.txt", origin);
+  assert.doesNotMatch(anywidget, /buffer_paths|outer data field is not accepted|send\(\) throws/);
+  assert.match(anywidget, /as: "bytes"/);
+  assert.match(anywidget, /as: "json"/);
   for (const lib of [
     "@observablehq/plot",
     "semiotic/network",
@@ -607,6 +603,7 @@ test("views and components guides steer toward charting libraries and shipped co
     assert.ok(guide.includes("@/components/ui/toggle-group"), `${label} shows ToggleGroup`);
     assert.ok(guide.includes("@/components/ui/switch"), `${label} shows Switch`);
     for (const [, code] of guide.matchAll(/```js\n([\s\S]*?)\n```/g)) {
+      assert.doesNotMatch(code, /h\((Tabs|TabsTrigger|ToggleGroup)\b/);
       for (const [, spec] of code.matchAll(/from\s+"([^"]+)"/g)) {
         assert.ok(
           standardImports.includes(spec),
@@ -642,9 +639,10 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
   }
   const examples = [...guide.matchAll(/```js\n([\s\S]*?)\n```/g)];
   assert.equal(examples.length, 4);
-  const hybrid = examples.find(([, code]) => code.includes('from "d3"'));
+  const hybrid = examples.find(
+    ([, code]) => code.includes('from "d3"') && code.includes('from "@observablehq/plot"'),
+  );
   assert.ok(hybrid);
-  assert.match(hybrid[1], /from "@observablehq\/plot"/);
   assert.match(hybrid[1], /FigureReadout/);
   assert.ok(
     guide.indexOf("## Related guides") > 0 && guide.indexOf("## Related guides") <= 10_000,
@@ -656,11 +654,23 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
   assert.match(guide, /source_from/);
   assert.match(guide, /import { Compare } from "team-figures"/);
   const firstRead = mediaGuide("/llms/views.txt", origin).slice(0, 10000);
-  const [component] = examples[0][1].split("export async function render");
+  const component = examples[0][1].slice(
+    examples[0][1].indexOf("export function Compare"),
+    examples[0][1].indexOf("export default { render:"),
+  );
   assert.ok(firstRead.includes(component));
+  for (const text of [guide, firstRead]) {
+    const intro = text.slice(0, text.indexOf(component));
+    assert.match(intro, /values needed to check the claim without hovering/);
+    assert.match(intro, /units and denominators/);
+    assert.match(intro, /Slider.*threshold/);
+    assert.match(intro, /FigureControls.*underline by default/);
+  }
+  assert.match(component, /FigureReadout/);
+  assert.doesNotMatch(component, /h\("table"|h\(FigureControls/);
   for (const [, code] of examples) {
     assert.ok(code.includes('from "@/components/ui/figure"'));
-    assert.match(code, /export (?:async )?function render/);
+    assert.match(code, /export default \{ render: createRender\(/);
     for (const [, spec] of code.matchAll(/from "([^"]+)"/g))
       assert.ok(standardImports.includes(spec), spec);
   }
@@ -691,4 +701,66 @@ test("the first views guide read shows how to copy, bind and place a Project ren
   assert.equal(bind.module.source_id, copy.source_id);
   assert.equal(bind.data.results.source_id, "scores");
   assert.equal(place.attrs.view_id, bind.view_id);
+});
+
+test("first 3800 chars of /llms/views.txt are self-contained with balanced fences", () => {
+  const views = mediaGuide("/llms/views.txt", origin);
+  const first = views.slice(0, 3800);
+  for (const token of [
+    'useData("results")',
+    "export default { render: createRender(App) };",
+    '"op":"set_source"',
+    '"op":"set_view"',
+    '"op":"insert_node"',
+    '"source_from"',
+    "project_sources",
+    "semiotic/network",
+    "semiotic/xy",
+    "semiotic/ordinal",
+    "SankeyDiagram",
+  ]) {
+    assert.ok(first.includes(token), `Missing ${token} in first 3800 chars of views.txt`);
+  }
+  for (const limit of [3800, 4000]) {
+    const fences = views.slice(0, limit).match(/^```/gm) ?? [];
+    assert.equal(fences.length % 2, 0, `Open code fence at char ${limit}`);
+  }
+  // Quick Start inline workflow operations must validate against current source/view/node schemas.
+  const qsOps = [...first.matchAll(/^[123]\. [^`]+`(\{"op":[^`]+\})`/gm)].map(([, raw]) =>
+    JSON.parse(raw),
+  );
+  assert.deepEqual(
+    qsOps.map((op) => op.op),
+    ["set_source", "set_view", "insert_node"],
+  );
+  validateSourceOperation(qsOps[0]);
+  validateViewOperation(qsOps[1]);
+  validateNodeInsertion(qsOps[2]);
+  // Every JS code block in views, figures, and components guides must transpile cleanly.
+  for (const path of ["/llms/views.txt", "/llms/figures.txt", "/llms/components.txt"]) {
+    const guide = mediaGuide(path, origin);
+    for (const [, code] of guide.matchAll(/```js\n([\s\S]*?)\n```/g)) {
+      assert.doesNotThrow(() => transpileJsx(code), `${path} JS block failed JSX transpilation`);
+    }
+  }
+  // useModelState takes only a key (no unsupported defaultValue argument).
+  assert.doesNotMatch(views, /useModelState\([^)]*,/);
+  // Both declarative JSX+D3 and imperative d3.select(el) recipes are present.
+  assert.match(views, /## Custom visuals with D3/);
+  assert.match(views, /function RankedBars\(\)/);
+  assert.match(views, /select\(el\)\.append\("svg"\)/);
+  assert.match(mediaGuide("/llms/figures.txt", origin), /## Custom SVG with D3/);
+});
+
+test("the anywidget guide says what save_changes persists and why send does nothing", () => {
+  const guide = mediaGuide("/llms/anywidget.txt", origin);
+  assert.match(
+    guide,
+    /`save_changes\(\)` persists changed keys declared in `persistence` on the root/,
+  );
+  assert.match(
+    guide,
+    /`send\(\)` logs a warning and is a no-op, because Pages has no Python kernel/,
+  );
+  assert.doesNotMatch(guide, /`save_changes\(\)` and `send\(\)` are no-ops/);
 });

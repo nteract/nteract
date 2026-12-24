@@ -53,6 +53,26 @@ function leasedCopy(fixture, { leases = true } = {}) {
   };
   const relations = relationsOf(target.type, target.id);
   const project = relations.project?.[0];
+  const ancestors = [];
+  if (target.type === "page") {
+    const seen = new Set([target.id]);
+    let next = relations.parent?.[0];
+    while (next && next.type === "page" && !seen.has(next.id)) {
+      seen.add(next.id);
+      const ancestorRelations = relationsOf("page", next.id);
+      ancestors.push({
+        type: "page",
+        id: next.id,
+        revision: 0,
+        relations: ancestorRelations,
+        ...(leases &&
+          fixture.ancestor_valid_until !== undefined && {
+            valid_until: fixture.ancestor_valid_until,
+          }),
+      });
+      next = ancestorRelations.parent?.[0];
+    }
+  }
   const object = {
     type: target.type,
     id: target.id,
@@ -71,6 +91,7 @@ function leasedCopy(fixture, { leases = true } = {}) {
             }),
         }
       : null,
+    ...(ancestors.length ? { ancestors } : {}),
   };
   const memberships = (subject) =>
     tuples
@@ -248,6 +269,7 @@ test("schema.zed declares the model decide() implements", () => {
     assert.deepEqual(capabilities.sort(), [...OBJECT_CAPABILITIES[type]].sort(), type);
   }
   assert.deepEqual(definitions.page.relations.project, ["project"]);
+  assert.deepEqual(definitions.page.relations.parent, ["page"]);
   assert.deepEqual(definitions.page.relations.removed, ["user"]);
   assert.deepEqual(definitions.page.relations.commenter, shared);
   // The proposal's rewrites.
@@ -255,10 +277,28 @@ test("schema.zed declares the model decide() implements", () => {
   assert.equal(project.permissions.contribute, "owner + editor");
   assert.equal(project.permissions.comment_items, "contribute + commenter");
   assert.equal(project.permissions.read_items, "contribute + commenter + viewer");
+  assert.equal(page.permissions.inherited_edit, "(editor - removed) + parent->inherited_edit");
+  assert.equal(
+    page.permissions.inherited_comment,
+    "inherited_edit + (commenter - removed) + parent->inherited_comment",
+  );
+  assert.equal(
+    page.permissions.inherited_read,
+    "inherited_comment + (viewer - removed) + parent->inherited_read",
+  );
   assert.equal(page.permissions.administer, "owner + project->administer");
-  assert.equal(page.permissions.edit, "administer + (editor - removed) + project->contribute");
-  assert.equal(page.permissions.comment, "edit + (commenter - removed) + project->comment_items");
-  assert.equal(page.permissions.read, "comment + (viewer - removed) + project->read_items");
+  assert.equal(
+    page.permissions.edit,
+    "administer + (editor - removed) + project->contribute + parent->inherited_edit",
+  );
+  assert.equal(
+    page.permissions.comment,
+    "edit + (commenter - removed) + project->comment_items + parent->inherited_comment",
+  );
+  assert.equal(
+    page.permissions.read,
+    "comment + (viewer - removed) + project->read_items + parent->inherited_read",
+  );
   assert.equal(page.permissions.share, "administer");
   assert.match(schema, /either a `project` or an `owner`, never both/);
 });

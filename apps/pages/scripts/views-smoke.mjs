@@ -385,8 +385,8 @@ try {
     await expect(title).toHaveValue("Usage report", { timeout: 30000 });
     const line = tab.getByRole("group", { name: "Sources", exact: true });
     await expect(line).toHaveCount(0);
-    // Without a sources line, the live title keeps its normal 1.5rem margin.
-    await expect(title).toHaveCSS("margin-bottom", "24px");
+    // The gap before the body follows the last row in the header.
+    await expect(title).toHaveCSS("margin-bottom", "20px");
     await tab.screenshot({ path: `${output}/sources-zero.png` });
     await editOk(id, [
       {
@@ -397,10 +397,14 @@ try {
         source_revision: null,
       },
     ]);
-    // Existing discovery retries an absent sources document while the title
-    // subscribes; no table/chart is needed to trigger the lookup.
-    await expect(line).toContainText("Usage", { timeout: 75000 });
-    await expect(title).toHaveCSS("margin-bottom", "4px");
+    // The tab asked for the sources document once, when it opened. The host
+    // sends it now; no table or chart is needed.
+    await expect(line).toContainText("Usage", { timeout: 4000 });
+    await expect(title).toHaveCSS("margin-bottom", "0px");
+    // The row the line shares with the Pages a Page holds carries the space
+    // before the body.
+    await expect(line.locator("xpath=..")).toHaveClass("page-facts");
+    await expect(line.locator("xpath=..")).toHaveCSS("margin-bottom", "20px");
     await expect(line).toContainText("added just now");
     await expect(line.locator("svg")).toHaveCount(1);
     const firstTime = await line.locator("time").getAttribute("datetime");
@@ -515,7 +519,7 @@ try {
     await tab.goto(`${origin}/p/${empty}`);
     await expect(title).toHaveValue("No sources", { timeout: 30000 });
     await expect(line).toHaveCount(0);
-    await expect(title).toHaveCSS("margin-bottom", "24px");
+    await expect(title).toHaveCSS("margin-bottom", "20px");
     await tab.context().close();
     complete(
       "sources line: zero/first/refresh/three/many, narrow layout, offline retention, unchanged content and Page navigation",
@@ -726,12 +730,12 @@ try {
       if (new URL(response.url()).pathname.startsWith("/chunks/"))
         chunks.push(response.text().catch(() => ""));
     });
-    await grid.goto(`${origin}/?grid=1`);
+    await grid.goto(`${origin}/pages?grid=1`);
     const card = grid
       .locator(".index-card-link")
       .filter({ has: grid.locator(`.index-card-title[title="Views qualification"]`) });
     const figures = card.locator(".page-card-preview [data-card-placeholder=view]");
-    await expect(figures.first()).toContainText(/follows|pinned/, { timeout: 30000 });
+    await expect(figures.first()).toContainText(/Chart follows|Pinned/, { timeout: 30000 });
     await expect(card.locator(".pages-chart, .wordgard-view-embed")).toHaveCount(0);
     const bodies = await Promise.all(chunks);
     assert.ok(bodies.length > 0, "the grid loads its chunks");

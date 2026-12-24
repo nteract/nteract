@@ -6,6 +6,7 @@ import { nodeAddresses } from "./addresses.ts";
 import {
   CARD_BLOCKS_MAX_BYTES,
   CARD_BUILDER_VERSION,
+  cardViewIds,
   cardHash,
   CARD_MAX_NODES,
   cardContent,
@@ -58,6 +59,7 @@ test("a card holds the bundle fields in order, with the schema's own tags", asyn
     "blocks",
     "truncated",
     "rich",
+    "view_titles",
   ]);
   assert.equal(card.v, 1);
   assert.match(card.card_hash, /^[0-9a-f]{64}$/);
@@ -137,6 +139,52 @@ test("Mermaid stays code, and a dataframe becomes a titled placeholder", async (
   ]);
   assert.equal(card.rich, true);
   assert.equal(JSON.stringify(card).includes("/assets/"), false);
+});
+
+test("a view's placeholder names its id, and view_titles carries its title outside the hash", async (t) => {
+  const doc = edit(page("Intro"), [
+    { op: "insert_node", type: "view", attrs: { view_id: "timings_chart" } },
+    { op: "insert_node", type: "view", attrs: { view_id: "untitled" } },
+  ]);
+  t.after(() => A.free(doc));
+  const bare = await pageCard(doc);
+  assert.deepEqual(
+    bare.blocks[0].content.filter((node) => node[1]?.["data-card-placeholder"]),
+    [
+      ["div", { "data-card-placeholder": "view" }, "timings_chart"],
+      ["div", { "data-card-placeholder": "view" }, "untitled"],
+    ],
+  );
+  assert.deepEqual(bare.view_titles, {});
+  assert.equal(bare.rich, true);
+  assert.deepEqual(cardViewIds(bare.blocks.map((block) => block.content)), [
+    "timings_chart",
+    "untitled",
+  ]);
+
+  const asked = [];
+  const titles = { timings_chart: "  Request timings ", untitled: "   ", below_fold: "Unused" };
+  const titled = await pageCard(doc, {
+    viewTitle: (id) => (asked.push(id), titles[id]),
+  });
+  assert.deepEqual(asked, ["timings_chart", "untitled"], "only first-screen views are asked");
+  assert.deepEqual(titled.view_titles, { timings_chart: "Request timings" });
+  // The tab that draws the picture hashes the Page document alone.
+  assert.equal(titled.card_hash, bare.card_hash);
+  assert.deepEqual(titled.blocks, bare.blocks);
+
+  const long = await pageCard(doc, { viewTitle: () => "x".repeat(500) });
+  assert.equal(long.view_titles.untitled.length, 200);
+  // A stored map keeps only titles for the views its blocks hold.
+  assert.deepEqual(
+    readStoredCard({
+      ...titled,
+      view_titles: { timings_chart: " Stored ", untitled: 3, elsewhere: "Dropped" },
+    }).view_titles,
+    { timings_chart: "Stored" },
+  );
+  for (const view_titles of [["x"], "x", null, undefined])
+    assert.deepEqual(readStoredCard({ ...titled, view_titles }).view_titles, {});
 });
 
 test("rich counts only what the card holds: an image below the fold isn't", async (t) => {
@@ -271,6 +319,10 @@ test("helpers: key, language, bounded size and clipping", () => {
   assert.equal(sizeWithin(["p", {}, "abc"], 100), JSON.stringify(["p", {}, "abc"]).length);
   assert.equal(sizeWithin(["p", {}, "x".repeat(1000)], 100), Infinity);
   assert.deepEqual(clipNode(["p", {}, "hello world"], 14), ["p", {}, "hel"]);
+  // A view placeholder's text is its view id: kept whole or dropped, never cut.
+  const placeholder = ["p", { "data-card-placeholder": "view" }, "timings_chart"];
+  assert.equal(clipNode(placeholder, 44), null);
+  assert.deepEqual(clipNode(["li", {}, "head", placeholder], 30), ["li", {}, "head"]);
   assert.equal(clipNode(["tr", {}, ["td", {}, "a"]], 4), null);
   assert.equal(clipNode(["p", {}, "x"], 3), null);
 });
@@ -297,6 +349,7 @@ test("readStoredCard keeps only the card fields and refuses other versions", () 
       blocks: [{ id: "b", content: [] }],
       truncated: true,
       rich: false,
+      view_titles: {},
     },
   );
 });

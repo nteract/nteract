@@ -791,6 +791,28 @@ test("a message without author.agent is unchanged, and an existing author's agen
   A.free(next);
 });
 
+test("cell anchors require a feature stamp and a literal true flag", () => {
+  const { doc } = seed();
+  for (const [flag, stamp] of [
+    [true, false],
+    ["true", true],
+    [false, true],
+  ]) {
+    const result = admit(doc, ALICE, "commenter", (d) => {
+      const { thread_id } = applyComment(
+        d,
+        { block_id: "b1", selected_text: "One", body: "Check" },
+        who(ALICE),
+        null,
+        { page, role: "commenter" },
+      );
+      if (stamp) d.schema.features.push("comment-cells");
+      d.threads[thread_id].target.cells = flag;
+    });
+    assert.equal(result.reason.code, REJECTION.INVALID_VALUE);
+  }
+});
+
 test("a passage comment saves its quote under a schema stamp", () => {
   const { doc } = seed();
   let id;

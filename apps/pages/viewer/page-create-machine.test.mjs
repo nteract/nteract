@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   EVENTS,
+  STORED_ATTEMPT_MS,
   FINAL,
   STATES,
   attemptSpent,
@@ -404,7 +405,7 @@ test("pageCreations: a nonce_conflict drops the attempt and refreshes; the next 
   assert.notEqual(world.sent.at(-1)[1], lostKey, "a new request, with a new key");
 });
 
-test("a Dashboard retry after a reload uses the same account's nonce", async (t) => {
+test("a starter retry after a reload uses the same account's nonce", async (t) => {
   const storage = new Map(),
     prior = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
@@ -420,7 +421,7 @@ test("a Dashboard retry after a reload uses the same account's nonce", async (t)
     else delete globalThis.localStorage;
   });
   const world = server(),
-    placement = { starter: "dashboard" };
+    placement = { starter: "weekly" };
   world.lose();
   const first = await pageCreations().create({ principal: "alice", placement, ...world.deps });
   assert.equal(first.name, "failed");
@@ -430,4 +431,57 @@ test("a Dashboard retry after a reload uses the same account's nonce", async (t)
   assert.equal(world.sent[0][1], world.sent[2][1]);
   assert.notEqual(world.sent[0][1], world.sent[1][1]);
   assert.equal(storage.size, 0);
+});
+
+test("a stored starter nonce is not replayed once it is old", async (t) => {
+  const storage = new Map(),
+    prior = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k) => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, v),
+      removeItem: (k) => storage.delete(k),
+    },
+  });
+  t.after(() => {
+    if (prior) Object.defineProperty(globalThis, "localStorage", prior);
+    else delete globalThis.localStorage;
+  });
+  const world = server(),
+    placement = { starter: "meeting" };
+  let clock = 1_000;
+  const now = () => clock;
+  // Each pageCreations() is a reload: only the stored nonce carries over.
+  world.lose();
+  await pageCreations({ now }).create({ principal: "alice", placement, ...world.deps });
+  const [kept] = [...storage.values()];
+  world.lose();
+  clock += STORED_ATTEMPT_MS - 1;
+  await pageCreations({ now }).create({ principal: "alice", placement, ...world.deps });
+  assert.equal(world.sent[1][1], world.sent[0][1], "a recent nonce is replayed");
+  assert.equal([...storage.values()][0], kept, "and keeps the time it was first stored");
+  clock += 1;
+  const late = await pageCreations({ now }).create({
+    principal: "alice",
+    placement,
+    ...world.deps,
+  });
+  assert.equal(late.name, "done");
+  assert.notEqual(world.sent[2][1], world.sent[0][1], "an old one is not");
+  assert.equal(storage.size, 0);
+
+  // A late retry in the same tab replays its attempt without renewing the
+  // stored time, so the next reload still starts a new creation.
+  const tab = pageCreations({ now });
+  world.lose();
+  await tab.create({ principal: "alice", placement, ...world.deps });
+  const [first] = [...storage.values()];
+  world.lose();
+  clock += STORED_ATTEMPT_MS;
+  await tab.create({ principal: "alice", placement, ...world.deps });
+  assert.equal(world.sent[4][1], world.sent[3][1]);
+  assert.equal([...storage.values()][0], first);
+  await pageCreations({ now }).create({ principal: "alice", placement, ...world.deps });
+  assert.notEqual(world.sent[5][1], world.sent[3][1]);
 });

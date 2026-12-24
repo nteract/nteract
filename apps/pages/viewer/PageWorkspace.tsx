@@ -3,6 +3,8 @@ import { MessageSquarePlus } from "lucide-react";
 import { PageBlocks } from "./BlockBoundary.tsx";
 import { Breadcrumbs, ProjectChip } from "./ProjectView.tsx";
 import { marginRequested } from "./feature-flags.ts";
+import { railHoldsProjectPages, railShown, type RailContext } from "./rail-machine.ts";
+import { usePageRail, useRailTreeWanted } from "./use-page-rail.ts";
 
 import type { InboxCount } from "./comment-inbox-count.ts";
 import type { InboxMarks } from "./comment-inbox-marks.ts";
@@ -13,6 +15,7 @@ import type { PresenceParticipant } from "./PageActivity.tsx";
 import type { PagePlacement } from "./page-create-machine.ts";
 import type * as PageEditor from "./page-editor.ts";
 import type { PageLinkRoute } from "./PageLinkCard.tsx";
+import type { PageRailProps } from "./PageRail.tsx";
 import type { pageLocation } from "./projects.ts";
 import type { ProjectPageRow } from "./ProjectView.tsx";
 import type { tool } from "./request.ts";
@@ -53,6 +56,15 @@ export type PageWorkspaceProps = {
   projectPagesShown: boolean;
   projectPagesList: ProjectPageRow[];
   addsToProject: boolean;
+  /** The rail beside a Project or a Page in one (PageRail.tsx): the
+   * Project's Pages, the account's Projects, and the ways out of the Page. */
+  railTree: PageRailProps["tree"];
+  projects: PageRailProps["projects"];
+  /** The rail lists a Page's Project: the shell keeps its Pages listed. */
+  onRailTree: (wanted: boolean) => void;
+  onHome: () => void;
+  onTrash: () => void;
+  onNewProject: () => void;
   creating: boolean;
   onOpenProject: (id: string) => void;
   onOpenPage: (id: string, options?: { slug?: string | null; thread?: string | null }) => unknown;
@@ -66,6 +78,7 @@ export type PageWorkspaceProps = {
   onActivateBlock: (id: string | null) => void;
   onFocusBlock: (id: string | null) => void;
   onContinueWriting: () => void;
+  onGoTo: () => void;
   panels: DocumentPanels;
   inbox: ReturnType<InboxCount["store"]["snapshot"]>;
   inboxCount: InboxCount;
@@ -96,6 +109,12 @@ export function PageWorkspace({
   projectPagesShown,
   projectPagesList,
   addsToProject,
+  railTree,
+  projects,
+  onRailTree,
+  onHome,
+  onTrash,
+  onNewProject,
   creating,
   onOpenProject,
   onOpenPage,
@@ -109,6 +128,7 @@ export function PageWorkspace({
   onActivateBlock,
   onFocusBlock,
   onContinueWriting,
+  onGoTo,
   panels,
   inbox,
   inboxCount,
@@ -139,6 +159,59 @@ export function PageWorkspace({
     revealComment,
   } = panels;
 
+  // The rail belongs to a document in a Project. A Page in none keeps the
+  // floating outline.
+  const railContext: RailContext = !placement?.project_id
+    ? "none"
+    : placement.kind === "project"
+      ? "project"
+      : "page";
+  const rail = usePageRail({
+    context: railContext,
+    documentKey: session.pageId,
+    docked: !!sidePanel,
+    onClosePanel: () => (commentsOpen ? closeComments() : closeSources()),
+  });
+  const railOn = railShown(rail.state);
+  useRailTreeWanted(railOn && railContext === "page" && rail.state.level !== "outline", onRailTree);
+  // The Project's Pages line leaves the screen when the rail takes its
+  // place. Focus it held goes to the rail's first control; read before the
+  // commit removes the line.
+  const holdsPages = railHoldsProjectPages(rail.state);
+  const pagesLineLeaving =
+    holdsPages &&
+    !!article.current?.querySelector(".project-pages")?.contains(document.activeElement);
+  React.useLayoutEffect(() => {
+    if (pagesLineLeaving)
+      document
+        .querySelector<HTMLElement>(".page-rail [data-rail-first], .page-rail-toggle")
+        ?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [holdsPages]);
+  // One outline: the rail's outline level where the rail shows, else floating.
+  const outline = editor.PageOutline && (!railOn || rail.state.level === "outline") && (
+    <editor.PageOutline
+      article={article}
+      session={session}
+      followingKey={followState.name === "following" ? followState.targetKey : null}
+      onToggleFollow={onToggleFollow}
+      onUserNavigate={() => onDispatchFollow({ type: "userScrolled" })}
+      variant={railOn ? "rail" : "floating"}
+    />
+  );
+  // The rail's back line names the Project, so the Page's own crumbs start
+  // at its parent Pages.
+  const crumbs = (placement?.breadcrumbs ?? []).filter(
+    (crumb) => !railOn || crumb.kind !== "project",
+  );
+  const sourcesLine = editor.SourcesLine && session && (
+    <editor.SourcesLine
+      key={`sources-line-${session.pageId}`}
+      session={session}
+      onOpen={openSources}
+      open={sourcesOpen}
+    />
+  );
   return (
     <>
       {editor.PageFollowController && (
@@ -149,13 +222,31 @@ export function PageWorkspace({
           onDispatchFollow={onDispatchFollow}
         />
       )}
-      {editor.PageOutline && (
-        <editor.PageOutline
-          article={article}
-          session={session}
-          followingKey={followState.name === "following" ? followState.targetKey : null}
-          onToggleFollow={onToggleFollow}
-          onUserNavigate={() => onDispatchFollow({ type: "userScrolled" })}
+      {!railOn && outline}
+      {editor.PageRail && (
+        <editor.PageRail
+          state={rail.state}
+          dispatch={rail.dispatch}
+          project={
+            placement?.project_id
+              ? { project_id: placement.project_id, title: placementProject?.title }
+              : null
+          }
+          pageId={railContext === "page" ? session.pageId : null}
+          tree={railTree}
+          projects={projects}
+          outline={outline}
+          onOpenPage={onOpenPage}
+          onOpenProject={onOpenProject}
+          onHome={onHome}
+          onTrash={onTrash}
+          onNewProject={onNewProject}
+          onCreate={
+            addsToProject && placement?.project_id
+              ? () => onCreateIn({ project_id: placement.project_id! })
+              : undefined
+          }
+          creating={creating}
         />
       )}
       <main className={sidePanel ? "workspace document with-comments" : "workspace document"}>
@@ -171,15 +262,13 @@ export function PageWorkspace({
               onError={onError}
             />
           )}
-          {placement?.kind === "project" && placement.project_id ? (
-            <ProjectChip />
-          ) : (
-            <Breadcrumbs
-              crumbs={placement?.breadcrumbs ?? []}
-              onOpenProject={onOpenProject}
-              onOpenPage={onOpenPage}
-            />
-          )}
+          <div className="document-location">
+            {placement?.kind === "project" && placement.project_id ? (
+              <ProjectChip />
+            ) : (
+              <Breadcrumbs crumbs={crumbs} onOpenProject={onOpenProject} onOpenPage={onOpenPage} />
+            )}
+          </div>
           <editor.PageTitleInput
             inputRef={titleInput}
             articleRef={article}
@@ -194,49 +283,57 @@ export function PageWorkspace({
             onContinue={onContinueWriting}
             onError={onShowError}
           />
-          {editor.SourcesLine && (
-            <editor.SourcesLine
-              key={session.pageId}
-              session={session}
-              onOpen={openSources}
-              open={sourcesOpen}
-            />
-          )}
-          {editor.ProjectPages && placement?.project_id && placement.kind === "project" && (
-            <editor.ProjectPages
-              key={placement.project_id}
-              title={placementProject?.title}
-              pages={projectPagesShown ? projectPagesList : null}
-              onOpen={onOpenPage}
-              onCreate={
-                addsToProject ? () => onCreateIn({ project_id: placement.project_id! }) : undefined
-              }
-              creating={creating}
-            />
-          )}
-          {editor.SubPages &&
-            placement?.kind === "page" &&
-            session &&
-            !session.authRequired &&
-            !session.accessProblem &&
-            !session.accessDenied &&
-            !session.accessReloadRequired &&
-            !session.trash &&
-            session.identity?.principal &&
-            session.identity?.principal === accountPrincipal && (
-              <editor.SubPages
-                key={JSON.stringify([session.pageId, session.identity?.principal])}
-                pageId={session.pageId}
-                principal={session.identity?.principal}
-                call={callTool}
-                onOtherAccount={onOtherAccount}
+          {/* A Project's Pages line, wherever the rail does not hold the same
+              list (rail-machine.ts). */}
+          {editor.ProjectPages &&
+            placement?.project_id &&
+            placement.kind === "project" &&
+            !holdsPages && (
+              <editor.ProjectPages
+                key={placement.project_id}
+                title={placementProject?.title}
+                pages={projectPagesShown ? projectPagesList : null}
                 onOpen={onOpenPage}
-                onCreateSubPage={
-                  addsToProject ? () => onCreateIn({ parent_id: session.pageId }) : undefined
+                onCreate={
+                  addsToProject
+                    ? () => onCreateIn({ project_id: placement.project_id! })
+                    : undefined
                 }
                 creating={creating}
               />
             )}
+          {/* A Page's facts share one line under its title: its sources, then
+              the Pages it holds. A Project's content keeps its own rows. */}
+          {placement?.kind === "page" ? (
+            <div className="page-facts">
+              {sourcesLine}
+              {editor.SubPages &&
+                session &&
+                !session.authRequired &&
+                !session.accessProblem &&
+                !session.accessDenied &&
+                !session.accessReloadRequired &&
+                !session.trash &&
+                session.identity?.principal &&
+                session.identity?.principal === accountPrincipal && (
+                  <editor.SubPages
+                    key={JSON.stringify([session.pageId, session.identity?.principal])}
+                    pageId={session.pageId}
+                    title={page.title}
+                    principal={session.identity?.principal}
+                    call={callTool}
+                    onOtherAccount={onOtherAccount}
+                    onOpen={onOpenPage}
+                    onCreateSubPage={
+                      addsToProject ? () => onCreateIn({ parent_id: session.pageId }) : undefined
+                    }
+                    creating={creating}
+                  />
+                )}
+            </div>
+          ) : (
+            sourcesLine
+          )}
           <PageBlocks
             blocks={page.blocks}
             renderBlock={(block) => (
@@ -249,6 +346,7 @@ export function PageWorkspace({
                 pickingParagraph={phoneHeader && session.canComment && pickingParagraph}
                 onComment={(selected, reading) => startComment(block.id, selected, reading)}
                 onRevealComment={selectComment}
+                onGoTo={onGoTo}
                 toolbarHost={activeBlockId === block.id ? toolbar : null}
                 toolbarOpen={toolbarOpen}
                 onActivate={() => onActivateBlock(block.id)}

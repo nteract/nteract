@@ -3,9 +3,8 @@
 // use. Works on source text and markdown-it block tokens only.
 import { inlineEquation, installMathRules } from "./markdown-math.ts";
 import MarkdownIt from "markdown-it";
-import { normalizeHighlight } from "./marks.ts";
 import { ICON_TAG } from "./icon-nodes.ts";
-import { HIGHLIGHT_CLOSE, HIGHLIGHT_OPEN, splitCells, tokenizer } from "./markdown-tokenizer.ts";
+import { colorTag, splitCells, tokenizer } from "./markdown-tokenizer.ts";
 
 export type LossyConstruct = import("./markdown-tokenizer.ts").LossyConstruct;
 export type PagesTokenizerEnv = import("./markdown-tokenizer.ts").PagesTokenizerEnv;
@@ -47,7 +46,7 @@ export const MATH_SYNTAX =
 // Markdown Pages can't represent, and what happens to it.
 //
 // Every construct Markdown-it reads has a native mapping except two: math and
-// HTML other than highlight tags (and `<br>` in a table cell). The scan finds
+// HTML other than color and highlight tags (and `<br>` in a table cell). The scan finds
 // both outside code. Code spans, fenced and indented code, and characters a
 // backslash escapes are masked first, so `~~x~~` or `$x$` inside backticks is
 // code, not syntax.
@@ -303,13 +302,10 @@ export function scanMarkdown(
         continue;
       }
       const tag = text.slice(at, end);
-      const highlight = [HIGHLIGHT_OPEN, HIGHLIGHT_CLOSE].some((pattern) => {
-        const match = pattern.exec(tag);
-        return match?.[0].length === tag.length && highlightColorValid(match);
-      });
+      const color = colorTag(tag)?.markup === tag;
       const tableBreak = inTable && TABLE_BREAK.exec(tag)?.[0].length === tag.length;
       const iconTag = !includeMath && ICON_TAG.exec(tag)?.[0].length === tag.length;
-      if (!highlight && !tableBreak && !iconTag) found.push({ construct: "html", start: at, end });
+      if (!color && !tableBreak && !iconTag) found.push({ construct: "html", start: at, end });
       at = text.indexOf("<", end);
     }
   }
@@ -445,16 +441,6 @@ function tagMatcher(text: string): { match(at: number, end: number): number } {
 }
 const TABLE_BREAK = /^<br\s*(?:\/\s*)?>/i;
 
-function highlightColorValid(match: RegExpExecArray): boolean {
-  if (match[1] === undefined && match[2] === undefined) return true;
-  try {
-    normalizeHighlight(match[1] ?? match[2]);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }> = {
   "table-cells": {
     name: "A table row with more cells than its header",
@@ -503,7 +489,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   html: {
     name: "HTML",
     advice:
-      'Use Markdown or allowlisted components (<mark data-color="...">, <Icon name="..." color="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
+      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
   },
 };
 

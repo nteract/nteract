@@ -21,6 +21,7 @@ import { type PlainSync, clearPrefixes, treeOf } from "./plain-sync.ts";
 import type { ProjectLease } from "./project-lease.ts";
 import { PAGE_DOC, fingerprint, operationKey, requireNonce } from "./mutations.ts";
 import { pageRelation, pageState } from "./access.ts";
+import { previewRecordKey } from "./image-assets.ts";
 import { catalogTitle } from "./catalog.ts";
 import type { ContentActivity } from "./content-activity.ts";
 import type { PageCardWriter } from "./page-card-writer.ts";
@@ -116,9 +117,11 @@ export interface PageLifecycleHost {
   unwatchContent(): void;
   forgetContent(): Promise<unknown>;
   sourcesDocumentId(): Promise<string>;
+  stateDocumentId(): Promise<string>;
   storedViewIds(): Promise<string[]>;
   servedViews(): [string, ViewEntry][];
   dropSources(): void;
+  dropState(): void;
   dropViews(): void;
   deleteAssets(): Promise<unknown>;
   purgeConvertedRecords(): Promise<unknown>;
@@ -475,6 +478,14 @@ async function lifecycleEffect(
       // Access is withdrawn before the record is durable, like an ACL
       // reduction. Disconnected peers rebroadcast profiles as they close.
       host.metadata = loadedPageValue(context.next, "next lifecycle record");
+      // The published image goes with access. A failed delete is not held
+      // against the transition: the image route checks an old record with
+      // this host again (PREVIEW_RECORD_FRESH_MS).
+      try {
+        await host.env.PAGES_ASSETS?.delete(previewRecordKey(host.metadata.pageId));
+      } catch {
+        // Left to the image route's recheck.
+      }
       return;
     case "begin":
       host.pendingLifecycle = loadedPageValue(context.pending, "pending lifecycle");
@@ -574,9 +585,16 @@ async function lifecycleEffect(
           commentsDocumentId(host.commentsUuid),
         );
       if (sourcesId) await loadedPageValue(host.repo, "document repository").delete(sourcesId);
+      if (await host.ctx.storage.get("host/state")) {
+        await loadedPageValue(host.repo, "document repository").delete(
+          await host.stateDocumentId(),
+        );
+        await host.ctx.storage.delete("host/state");
+      }
       for (const documentId of viewDocumentIds)
         await loadedPageValue(host.repo, "document repository").delete(documentId);
       host.dropSources();
+      host.dropState();
       host.dropViews();
       // Before the asset prefix goes, so no summary or cached bytes land after it.
       host.datasetSummariesClosed = true;
@@ -619,6 +637,7 @@ async function lifecycleEffect(
       host.handle = undefined;
       host.commentsHandle = undefined;
       host.dropSources();
+      host.dropState();
       host.dropViews();
       return;
     case "loadDocument":

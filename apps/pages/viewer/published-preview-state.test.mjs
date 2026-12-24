@@ -103,6 +103,30 @@ test("edits invalidate approval; rendering, publishing and removing block duplic
   assert.equal(step(failed, { type: "reload" }).name, "loading");
 });
 
+test("only the first saved preview reports creation and reloading clears the outcome", () => {
+  const snapshot = { title: "Title", description: "" };
+  const publish = (previous) =>
+    step(
+      { name: "publishing", draft: snapshot, value: previous },
+      { type: "saved", value: { revision: previous.revision + 1, snapshot } },
+    );
+  const first = publish({ revision: 0, snapshot: null });
+  assert.equal(first.outcome, "created");
+  const loading = step(first, { type: "reload" });
+  assert.ok(!loading.outcome, "reload clears the success message immediately");
+  const reopened = step(loading, { type: "loaded", value: first.value });
+  assert.equal(reopened.name, "ready");
+  assert.ok(!reopened.outcome, "loading revision one does not replay the celebration");
+
+  const updated = publish(reopened.value);
+  assert.equal(updated.outcome, "updated");
+  const removing = step(updated, { type: "unpublish", nonce: "remove" });
+  const removed = step(removing, { type: "saved", value: { revision: 3, snapshot: null } });
+  assert.equal(removed.outcome, "removed");
+  const republished = publish(removed.value);
+  assert.equal(republished.outcome, "updated");
+});
+
 test("reopening restores the private cover and render recovery preserves edited text", () => {
   const cover = { asset_id: "a".repeat(64), name: "cover.png" };
   const value = {
@@ -213,4 +237,33 @@ test("a loaded snapshot restores its layout, and one without a layout is caption
   assert.equal(load({ ...base, cover, layout: "caption" }).layout, "caption");
   assert.equal(load({ ...base, cover }).layout, "caption", "older previews keep their look");
   assert.equal(load({ ...base, cover: null, layout: "fill" }).layout, "caption");
+});
+
+test("open renders locally, keeps an approved snapshot unchanged, and accepts a figure over its metadata", () => {
+  const loading = { name: "loading", draft: { title: "A", visual: "text" } };
+  const first = step(loading, { type: "loaded", value: { revision: 0, snapshot: null } });
+  assert.equal(first.name, "rendering");
+  assert.equal(step(first, { type: "publish" }), first);
+  const value = {
+    revision: 2,
+    snapshot: { title: "B", author: "Jo", description: "Facts", cover: { asset_id: "c" } },
+  };
+  const current = step(loading, { type: "loaded", value });
+  assert.equal(current.name, "ready");
+  assert.equal(step(current, { type: "publish" }), current);
+  const quick = step(loading, { type: "loaded", value, visual: "0" });
+  assert.equal(quick.name, "rendering");
+  assert.equal(quick.draft.visual, "0");
+  assert.equal(quick.draft.author, "Jo");
+  assert.equal(quick.draft.cover, null);
+  assert.equal(quick.value, value);
+  const sourceFile = new File(["image"], "chart.png");
+  const prepared = { blob: new Blob(["pixels"]), sourceFile };
+  const ready = step(quick, { type: "prepared", draft: quick.draft, prepared });
+  const edit = step(ready, { type: "edit", patch: { author: "Sam" } });
+  assert.equal(edit.name, "ready");
+  assert.equal(edit.prepared, prepared);
+  const caption = step(edit, { type: "choose_layout", layout: "caption" });
+  assert.equal(caption.name, "rendering");
+  assert.equal(caption.draft.file, sourceFile, "layout changes use the selected pixels");
 });

@@ -1,5 +1,7 @@
 import type { DurableObjectStorage } from "@cloudflare/workers-types";
-import { HttpError, json, logFailure } from "./auth.ts";
+import { deriveLocation } from "../model/location.ts";
+import type { AuthenticatedPagesIdentity } from "./auth.ts";
+import { HttpError, json, logFailure, maySharePages, sharingRefusalCode } from "./auth.ts";
 import type { CountedPrefix, countedStorage } from "./catalog-counts.ts";
 import type { OwnedIndexItem, PageIndexMark } from "./catalog-index.ts";
 import { markPagesForIndex } from "./catalog-index.ts";
@@ -46,6 +48,7 @@ import type { OperationEntry, inspectOperation } from "./operation-journal.ts";
 import { reserveOperation } from "./operation-journal.ts";
 import { quotaRefusal } from "./page-quota.ts";
 import { callerLifecycleArguments } from "./page-request.ts";
+import { inheritedAudience, type ProjectAccessEnv } from "./project-access.ts";
 
 export interface CatalogLifecycleHost {
   env: CatalogHostEnv;
@@ -114,8 +117,14 @@ export async function runLifecycle(
     digest,
     inspected,
     limit,
-    principal,
-  }: { key: string; digest: string; inspected: Inspection; limit: number; principal: string },
+    identity,
+  }: {
+    key: string;
+    digest: string;
+    inspected: Inspection;
+    limit: number;
+    identity: AuthenticatedPagesIdentity;
+  },
 ) {
   const storage = host.storage;
   const pageId = args.page_id;
@@ -127,7 +136,7 @@ export async function runLifecycle(
     key,
     digest,
     limit,
-    principal,
+    principal: identity.principal,
   };
   run.row = inspected.entry;
   let state = await intentState(storage, key, operation, pageId);
@@ -143,6 +152,15 @@ export async function runLifecycle(
     outcome = await stepIntent(host, run, state, { type: "tombstone" });
     if (outcome.reply) return outcome.reply;
     state = outcome.state;
+  }
+  if (
+    operation === "restore_page" &&
+    !maySharePages(identity) &&
+    ["absent", "reserved", "forwarded"].includes(state.name)
+  ) {
+    await requirePrivateRestore(host, pageId, identity);
+    // Settling this Page's reservation can have moved the intent on.
+    state = await intentState(storage, key, operation, pageId);
   }
   if (state.name === "absent") {
     outcome = await stepIntent(host, run, state, await newIntentFacts(host, run));
@@ -370,6 +388,47 @@ async function forwardIntent(
     current,
     ...(known !== undefined && { known }),
   };
+}
+
+/** Refuse a restore that would share the Page, for a credential that may not
+ * share. A Page shared through its parents or Project can gain readers while
+ * it is in Trash, and nothing records when a grant was made, so any shared
+ * destination refuses. The Page stays in Trash. A restore the Page already
+ * applied is settled first and passes: it has no Trash entry left. */
+async function requirePrivateRestore(
+  host: CatalogLifecycleHost,
+  pageId: string,
+  identity: AuthenticatedPagesIdentity,
+) {
+  const storage = host.storage;
+  await settleReservation(host, pageId);
+  const trashed = await storage.get<CatalogEntry>(`trash/${pageId}`);
+  if (!trashed || trashed.reservation || trashed.project_content) return;
+  await settleRestoreParent(host, pageId);
+  const { location } = await restoreTarget(storage, pageId);
+  const entries = await locationEntries(storage);
+  const parentId = typeof location.parent_id === "string" ? location.parent_id : null;
+  const parent = parentId ? deriveLocation(entries, parentId) : null;
+  const audience = await inheritedAudience(host.env as ProjectAccessEnv, identity.principal, {
+    spaceId: parentId
+      ? projectOf(entries, parentId)
+      : typeof location.space_id === "string"
+        ? location.space_id
+        : null,
+    ancestors: parentId ? [parentId, ...(parent?.ok ? parent.ancestors : [])] : [],
+  });
+  if (audience === "unavailable")
+    throw new HttpError(
+      503,
+      "The sharing of this Page's parent or Project is temporarily unavailable",
+      "project_policy_unavailable",
+    );
+  if (audience !== "private")
+    throw new HttpError(
+      403,
+      `Pages sharing permission is required to restore a Page ${audience === "project" ? "into a shared Project" : "under a shared parent"}. Its owner can restore it in the browser`,
+      sharingRefusalCode(identity),
+    );
 }
 
 /** What a new lifecycle request needs before it is reserved: the leaf

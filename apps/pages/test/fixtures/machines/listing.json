@@ -76,7 +76,8 @@
     "more/failed": [
       "current",
       "stale",
-      "expired"
+      "expired",
+      "missing"
     ],
     "ready/more": [
       "cursor",
@@ -1136,6 +1137,46 @@
         },
         "effects": [],
         "rejected": "A newer request superseded this one"
+      }
+    },
+    {
+      "label": "a missing Project on Load more invalidates the entire listing",
+      "case": "missing",
+      "state": {
+        "name": "more",
+        "key": "k1",
+        "params": {
+          "query": "road",
+          "access": null,
+          "sort": "activity",
+          "projectId": "prj_2b160b47-6df1-4983-81eb-489ca5a26812"
+        },
+        "cursor": "c1"
+      },
+      "event": {
+        "type": "failed",
+        "key": "k1",
+        "message": "Project not found",
+        "code": "project_not_found"
+      },
+      "expect": {
+        "state": {
+          "name": "failed",
+          "params": {
+            "query": "road",
+            "access": null,
+            "sort": "activity",
+            "projectId": "prj_2b160b47-6df1-4983-81eb-489ca5a26812"
+          },
+          "message": "Project not found",
+          "code": "project_not_found"
+        },
+        "effects": [
+          {
+            "type": "report",
+            "message": "Project not found"
+          }
+        ]
       }
     },
     {

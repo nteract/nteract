@@ -46,6 +46,7 @@ const minute = 60_000;
 // optional `env` adds variables to its child's environment.
 const sharing = (...flags) => ["scripts/local-sharing-e2e.mjs", ...flags];
 const SUITES = Object.freeze([
+  { name: "phone-sheet", script: "scripts/phone-sheet-smoke.mjs", timeout: 2 * minute },
   { name: "footnotes", script: "scripts/footnotes-smoke.mjs", timeout: 2 * minute },
   { name: "sources-panel", harness: sharing("--sources-panel"), timeout: 4 * minute, weight: 24 },
   { name: "published-preview", script: "scripts/preview-smoke.mjs", timeout: 3 * minute },
@@ -209,6 +210,8 @@ const SUITES = Object.freeze([
   { name: "listing-return", harness: sharing("--listing-return"), timeout: 3 * minute },
   { name: "projects", harness: sharing("--projects"), timeout: 6 * minute, weight: 90 },
   { name: "dashboard", harness: sharing("--dashboard"), timeout: 4 * minute },
+  { name: "home", harness: sharing("--home"), timeout: 6 * minute },
+  { name: "lists", harness: sharing("--lists"), timeout: 6 * minute },
   {
     name: "content-activity",
     harness: sharing("--content-activity"),

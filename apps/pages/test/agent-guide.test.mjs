@@ -394,13 +394,13 @@ test("guide teaches project_id content addressing and document_id with no home c
   assert.match(prose, /direct access never reveals the Project/);
   assert.match(
     prose,
-    /manage_project action "update" changes catalog metadata, not the content document's title or body/,
+    /manage_project action "update" changes the Project's title and description\. A new title also\s+becomes the content document's title/,
   );
   assert.match(
     prose,
     /move_page, delete_page, restore_page and purge_page refuse it with project_content_protected/,
   );
-  assert.match(prose, /A direct Page grant applies only to that Page, never its descendants/);
+  assert.match(prose, /A Page grant applies to that Page and its active descendants/);
   // The quick start shows the project_id form of read_page as valid JSON.
   assert.ok(guide.includes('{"operation":"read_page","arguments":{"project_id":"<project_id'));
   // No home field, flag, URL, code or wording survives; only the user's home
@@ -417,6 +417,9 @@ test("guide distinguishes whole Project sharing from direct Page grants and edit
     /Both access tools \(get_access, manage_access\) require separately approved pages:share for OAuth/,
   );
   assert.match(prose, /Editing consent alone never authorizes sharing/);
+  assert.match(prose, /only when the person granted this connection pages:share/);
+  assert.match(prose, /An API key or a Kilo token can't share: its calls get sharing_not_allowed/);
+  assert.match(prose, /ask them to use its Share button/);
   assert.match(
     prose,
     /Project membership covers the Project's content and its Pages at every depth/,
@@ -434,7 +437,7 @@ test("guide distinguishes whole Project sharing from direct Page grants and edit
   );
   assert.match(
     prose,
-    /Without project_id, list_pages is not a complete inventory of inherited access/,
+    /Without project_id or parent_id, list_pages is not a complete inventory of inherited access/,
   );
   assert.match(prose, /removed members and internal signing generations are omitted/);
   assert.match(prose, /Invites contain id, email, role and expiresAt \(epoch milliseconds\)/);
@@ -443,7 +446,7 @@ test("guide distinguishes whole Project sharing from direct Page grants and edit
   assert.match(prose, /manage_access takes action: set_organization_access/);
   assert.match(prose, /list_projects shows the Project only after they open its url once/);
   assert.match(prose, /send them the link yourself/);
-  assert.match(prose, /up to 15 seconds after revocation/);
+  assert.match(prose, /up to 60 seconds if a push is missed/);
   assert.match(prose, /preserve the original nonce and payload rather than guessing success/);
   assert.doesNotMatch(
     prose,
@@ -635,7 +638,7 @@ test("the authsu guide sends a client to authsu through this resource's metadata
     prose,
     /resource_metadata names https:\/\/pages\.example\/\.well-known\/oauth-protected-resource\/mcp/,
   );
-  assert.match(prose, /scopes, pages:read, pages:write and pages:share/);
+  assert.match(prose, /scopes, pages:read and pages:write, and/);
   assert.match(prose, new RegExp(`The client's token is for the resource ${origin}/mcp`));
   assert.match(guide, /"clientId": "https:\/\/kilo\.ai\/docs\/oauth\/kilo\/client\.json"/);
   assert.match(guide, /"scope": "pages:read pages:write"/);
@@ -752,22 +755,94 @@ test("connect guide documents minimal CIMD client.json and custom-harness rules 
 
 test("guides stay free of drift, broken links, and duplicate boilerplate", () => {
   const origin = "https://pages.example";
-  const env = { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin };
-  const connect = agentSubGuide("/llms/connect.txt", env);
-  const chatgpt = agentSubGuide("/llms/connect/chatgpt.txt", env);
-  const reading = agentSubGuide("/llms/reading.txt", env);
-  const editing = agentSubGuide("/llms/editing.txt", env);
-  const errors = agentSubGuide("/llms/errors.txt", env);
-  const images = agentSubGuide("/llms/images-and-datasets.txt", env);
-  const mcp = agentSubGuide("/llms/mcp.txt", env);
+  const variants = [
+    { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin },
+    { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin, PAGES_KILO_APP_URL: "https://app.kilo.ai" },
+    {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+      PAGES_KILO_APP_URL: "https://app.kilo.ai",
+      PAGES_OAUTH_METADATA_EGRESS: "public-https",
+    },
+    { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin, PAGES_AUTHSU_URL: "https://auth.example.org" },
+    { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin, PAGES_TAILSCALE_LOGINS: "1" },
+  ];
 
-  // Disabled CIMD must not claim CIMD authentication in the next bullet.
-  assert.doesNotMatch(connect, /Authentication: OAuth with discovery \/ client metadata \(CIMD\)/);
-  assert.doesNotMatch(chatgpt, /Authentication: OAuth with discovery \/ client metadata \(CIMD\)/);
-  assert.doesNotMatch(connect, /see "Name\n"Session/);
-  assert.doesNotMatch(reading, /as in\nPOST/);
-  assert.doesNotMatch(editing, /see Guarded edits/);
-  assert.match(errors, /comment_too_many_lines/);
-  assert.doesNotMatch(images, /separate live ChatGPT trial/);
-  assert.match(mcp, /manage_access, delete_page, purge_page and delete_project destructiveHint/);
+  for (const env of variants) {
+    const connect = agentSubGuide("/llms/connect.txt", env);
+    const chatgpt = agentSubGuide("/llms/connect/chatgpt.txt", env);
+    const codex = agentSubGuide("/llms/connect/codex.txt", env);
+    const claude = agentSubGuide("/llms/connect/claude.txt", env);
+    const reading = agentSubGuide("/llms/reading.txt", env);
+    const editing = agentSubGuide("/llms/editing.txt", env);
+    const errors = agentSubGuide("/llms/errors.txt", env);
+    const images = agentSubGuide("/llms/images-and-datasets.txt", env);
+    const mcp = agentSubGuide("/llms/mcp.txt", env);
+
+    const discovery = Boolean(env.PAGES_OAUTH_METADATA_EGRESS || env.PAGES_AUTHSU_URL);
+    if (!discovery) {
+      assert.doesNotMatch(
+        connect,
+        /Authentication: OAuth with discovery \/ client metadata \(CIMD\)/,
+      );
+      assert.doesNotMatch(
+        chatgpt,
+        /Authentication: OAuth with discovery \/ client metadata \(CIMD\)/,
+      );
+      if (env.PAGES_KILO_APP_URL || env.PAGES_TAILSCALE_LOGINS)
+        assert.match(codex, /Client metadata discovery is disabled on this server/);
+    }
+    assert.doesNotMatch(connect, /see "Name\n"Session/);
+    assert.doesNotMatch(reading, /as in\nPOST/);
+    assert.doesNotMatch(editing, /see Guarded edits/);
+    assert.match(errors, /comment_too_many_lines/);
+    assert.doesNotMatch(images, /separate live ChatGPT trial/);
+    assert.match(mcp, /manage_access, delete_page, purge_page and delete_project destructiveHint/);
+    // Client guides point back to /llms/connect.txt instead of duplicating the token-lifetime prose.
+    assert.doesNotMatch(chatgpt, /Access tokens last 10 minutes|Access tokens last 15 minutes/);
+    assert.doesNotMatch(claude, /Access tokens last 10 minutes|Access tokens last 15 minutes/);
+    assert.match(chatgpt, /\/llms\/connect\/codex\.txt/);
+    assert.match(chatgpt, /ChatGPT cannot add its own MCP connectors/);
+    if (discovery) {
+      assert.match(claude, /\/connect\/claude-plugin\.zip/);
+      assert.match(claude, /Upload plugin/);
+      assert.match(codex, /\/connect\/codex-plugin\.zip/);
+      assert.ok(codex.indexOf("/connect/codex-plugin.zip") < codex.indexOf("unzip pages-"));
+      assert.match(codex, /Agent Plugins 1\.0\.0/);
+      assert.match(
+        codex,
+        /mkdir -p ~\/\.codex\/plugins ~\/\.agents\/plugins && unzip pages-pages-example-codex-plugin\.zip -d ~\/\.codex\/plugins\/pages/,
+      );
+      const fence = codex.match(/```json\n([\s\S]*?)\n```/);
+      assert.ok(fence, "codex.txt carries a marketplace.json example");
+      const marketplace = JSON.parse(fence[1]);
+      assert.equal(marketplace.name, "personal");
+      assert.deepEqual(marketplace.plugins, [
+        {
+          name: "pages",
+          source: { source: "local", path: "./.codex/plugins/pages" },
+          policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+          category: "Productivity",
+        },
+      ]);
+      assert.ok(codex.includes("https://pages.example/connect/codex.py') && python3 -I -c"));
+      assert.match(codex, /codex plugin add pages@personal/);
+      assert.match(codex, /codex mcp get pages/);
+      assert.doesNotMatch(codex, /platform\.openai\.com/);
+    } else {
+      assert.doesNotMatch(claude, /\/connect\/claude-plugin\.zip/);
+      assert.doesNotMatch(codex, /\/connect\/codex-plugin\.zip/);
+    }
+    if (env.PAGES_KILO_APP_URL) {
+      if (discovery) {
+        assert.match(codex, /codex mcp add pages --url/);
+        assert.match(codex, /codex mcp login pages/);
+        assert.match(codex, /click Authenticate/);
+        assert.match(codex, /Tools unavailable/);
+        assert.match(codex, /Enterprise ChatGPT/);
+      } else {
+        assert.doesNotMatch(codex, /codex mcp add pages --url/);
+        assert.match(codex, /cannot connect until the operator enables client metadata/);
+      }
+    }
+  }
 });

@@ -439,9 +439,8 @@ test("a company domain value is a lower-case hostname of two or more labels", ()
 });
 
 // Code the Worker and the viewer ship: the modules at the top level, and
-// everything under these directories. The top level also holds setup.mjs, the
-// upstream patch modules and the test fixture auth-fixtures.mjs, so the scan
-// reads those too. Deployment tooling under scripts/ names the provider's
+// everything under these directories. The top level also holds the test fixture
+// auth-fixtures.mjs, so the scan reads that too. Deployment tooling under scripts/ names the provider's
 // addresses on purpose, and tests may name anything.
 const SHIPPED_DIRECTORIES = ["worker", "viewer", "shared", "model", "sync", "authz"];
 const isSource = (file) => /\.(mjs|js|jsx|ts|tsx)$/.test(file) && !/\.test\./.test(file);

@@ -17,6 +17,7 @@ import {
   shownThread,
   writePageRoute,
   writeRoute,
+  readScrollFrom,
   rememberScroll,
   savedScroll,
   SCROLL_STATE_KEY,
@@ -27,6 +28,7 @@ import {
   PAGES_QUERY_MAX,
   PROJECTS_PATH,
   INBOX_PATH,
+  TRASH_PATH,
   INBOX_VIEWS,
   inboxPath,
   normalizeInboxView,
@@ -70,7 +72,8 @@ test("a slug after a Page id opens the same Page and stays out of its canonical 
   // The old Page forms are unchanged and carry none.
   assert.deepEqual(readPageRoute(`/?page=${id}`), page(null));
   assert.deepEqual(readPageRoute(`/p/${id}`), page(null));
-  assert.equal(readPageRoute(`/s/sp_${id}`).kind, "project");
+  assert.equal(readPageRoute(`/project/sp_${id}`).kind, "missing");
+  assert.equal(readPageRoute(`/s/sp_${id}`).kind, "missing");
 });
 test("a slug outside the grammar, or a reserved one, is not a Page route", () => {
   for (const slug of [
@@ -240,10 +243,7 @@ test("a copied link carries the title's slug, and falls back to the address's", 
     copyLinkPath(`prj_${id}`, at(`/project/prj_${id}/Old-name`), "日本語"),
     `/project/prj_${id}/Old-name`,
   );
-  assert.equal(
-    copyLinkPath(`prj_${id}`, at(`/s/prj_${id}/Old-name`), ""),
-    `/project/prj_${id}/Old-name`,
-  );
+  assert.equal(copyLinkPath(`prj_${id}`, at(`/s/prj_${id}/Old-name`), ""), `/project/prj_${id}`);
   assert.equal(
     copyLinkPath(`prj_${id}`, at(`/project/prj_${other}/Old-name`), "view"),
     `/project/prj_${id}`,
@@ -266,9 +266,10 @@ test("a copied link without a title keeps the slug the address shows for that Pa
     `/project/prj_${id}/My-Project`,
   );
   assert.equal(
-    copyLinkPath(`prj_${id}`, at(`/s/prj_${id}/My-Project/`)),
+    copyLinkPath(`prj_${id}`, at(`/project/prj_${id}/My-Project/`)),
     `/project/prj_${id}/My-Project`,
   );
+  assert.equal(copyLinkPath(`prj_${id}`, at(`/s/prj_${id}/My-Project/`)), `/project/prj_${id}`);
   assert.equal(
     copyLinkPath(`prj_${id}`, at(`/project/prj_${other}/My-Project`)),
     `/project/prj_${id}`,
@@ -371,8 +372,8 @@ test("a Page's JSON routes are the Worker's, never a Page the app opens", () => 
       assert.equal(readPageRoute(path).kind, "missing", path);
 });
 test("a Project's JSON and preview routes are the Worker's, never a Project the app opens", () => {
-  // The gateway answers /project/<id>/meta.json and /card.json; the older
-  // /s/ form has no JSON routes and stays the app's, read as missing too.
+  // The gateway answers /project/<id>/meta.json and /card.json; /s/ is not
+  // a Project route and reads as missing too.
   for (const projectId of [`prj_${id}`, `sp_${id}`])
     for (const file of ["meta.json", "card.json", "preview.json", "preview.png"])
       for (const path of [
@@ -394,10 +395,11 @@ test("Project slugs, links, threads, and scroll identity match Page route parity
     [`/project/${projectId}/My-Project/`, "My-Project"],
     [`/project/${projectId}/My-Project#goals`, "My-Project"],
     [`/project/${projectId}/My-Project?thread=t1`, "My-Project"],
-    [`/s/${projectId}/My-Project`, "My-Project"],
     [`https://pages.example/project/${projectId}/Notes`, "Notes"],
   ])
     assert.deepEqual(readPageRoute(path), project(slug), path);
+  for (const path of [`/s/${projectId}`, `/s/${projectId}/My-Project`, `/s/sp_${id}`])
+    assert.equal(readPageRoute(path).kind, "missing", path);
   for (const bad of ["view", "View", "My.Project", "a".repeat(81), "%3Cscript%3E", "a/b"]) {
     assert.equal(readPageRoute(`/project/${projectId}/${bad}`).kind, "missing", bad);
     assert.equal(readPageRoute(`/s/${projectId}/${bad}`).kind, "missing", bad);
@@ -434,7 +436,7 @@ test("Project slugs, links, threads, and scroll identity match Page route parity
     true,
   );
   assert.equal(sameScrollAddress(`/project/${projectId}/Old`, `/project/${projectId}/New`), true);
-  assert.equal(sameScrollAddress(`/s/${projectId}/Old`, `/project/${projectId}/New`), true);
+  assert.equal(sameScrollAddress(`/s/${projectId}/Old`, `/project/${projectId}/New`), false);
   assert.equal(sameScrollAddress(`/project/${projectId}`, `/project/${otherProject}`), false);
 
   const calls = [];
@@ -462,15 +464,19 @@ test("Project slugs, links, threads, and scroll identity match Page route parity
   assert.equal(shownThread(projectId, location.href), "t 1");
   assert.equal(shownThread(otherProject, location.href), null);
   assert.equal(shownThread(id, location.href), null);
+  assert.equal(
+    shownThread(projectId, `https://pages.example/s/${projectId}/Legacy?thread=t2#intro`),
+    null,
+  );
   writePageRoute(projectId, { history, location, replace: true, slug: "Launch-B" });
-  at(`/s/${projectId}/Legacy?thread=t2#intro`);
+  at(`/project/${projectId}/Keep/?thread=t2#intro`);
   assert.equal(shownThread(projectId, location.href), "t2");
   writePageRoute(projectId, { history, location, replace: true });
   writePageRoute(otherProject, { history, location, replace: true });
   assert.deepEqual(calls, [
     { method: "pushState", path: `/project/${projectId}/Launch?thread=t%201` },
     { method: "replaceState", path: `/project/${projectId}/Launch-B?thread=t%201` },
-    { method: "replaceState", path: `/project/${projectId}/Legacy?thread=t2#intro` },
+    { method: "replaceState", path: `/project/${projectId}/Keep?thread=t2#intro` },
     { method: "replaceState", path: `/project/${otherProject}#intro` },
   ]);
   at(`/project/${projectId}/Launch?thread=t1#goals`);
@@ -569,6 +575,25 @@ test("/projects and /pages are exact index routes with an optional trailing slas
   assert.equal(pagesPath("  "), "/pages");
   assert.equal(pagesPath("a&b"), "/pages?q=a%26b");
   assert.equal(readPageRoute(pagesPath("a&b=c")).library.query, "a&b=c");
+});
+test("/trash is an index route with one address", () => {
+  for (const path of ["/trash", "/trash/", "/trash?show=shared", "/trash?q=a#x"])
+    assert.deepEqual(readPageRoute(path), { kind: "trash", path: TRASH_PATH }, path);
+  assert.equal(TRASH_PATH, "/trash");
+  assert.equal(isIndexRoute(readPageRoute("/trash")), true);
+  assert.equal(isLibraryRoute(readPageRoute("/trash")), false, "Trash keeps no library view");
+  for (const path of ["/trash/x", "/Trash", "/trashed", `/trash/${id}`])
+    assert.equal(readPageRoute(path).kind, "missing", path);
+});
+test("a Project filter still reads from an older link, at / and /pages", () => {
+  const projectId = `prj_${id}`;
+  for (const base of ["/", "/pages"]) {
+    const route = readPageRoute(`${base}?project=${projectId}`);
+    assert.equal(route.kind, base === "/" ? "home" : "pages");
+    assert.equal(route.library.projectId, projectId);
+    assert.equal(route.library.access, "owned");
+    assert.equal(route.path, `${base}?show=owned&project=${projectId}`);
+  }
 });
 test("/inbox is an index route whose view lives in the address, waiting by default", () => {
   for (const path of ["/inbox", "/inbox/", "/inbox?view=waiting", "/inbox?view=nonsense"])
@@ -894,4 +919,21 @@ test("a library request is the view without its grouping", () => {
   for (const change of [{ query: "b" }, { access: null }, { sort: "title" }, { projectId: null }])
     assert.equal(sameLibraryRequest(request, { ...request, ...change }), false);
   assert.equal(sameLibraryRequest(undefined, request), false);
+});
+
+test("a push records the position from the named scroll source, not the window", (t) => {
+  const location = { pathname: "/p/a", search: "", hash: "" };
+  const states = [null];
+  const history = {
+    get state() {
+      return states.at(-1);
+    },
+    pushState: (state) => states.push(state),
+    replaceState: (state) => (states[states.length - 1] = state),
+  };
+  // A phone's Page scrolls in its own box while the window stays at 0.
+  readScrollFrom(() => 2000);
+  t.after(() => readScrollFrom(() => globalThis.scrollY));
+  writeRoute("/p/b", { history, location });
+  assert.deepEqual(states[0], { [SCROLL_STATE_KEY]: { path: "/p/a", y: 2000 } });
 });

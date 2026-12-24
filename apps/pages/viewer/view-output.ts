@@ -2,7 +2,7 @@ import { Observable, distinctUntilChanged, scan, shareReplay, switchMap } from "
 import { preloadExecutableView } from "./view-preloads.ts";
 import { loadFrameRuntime } from "./frame-runtime.ts";
 import { viewPlaceholder } from "./view-placeholder.ts";
-import { isExecutableView } from "../shared/anywidget-view.ts";
+import { isExecutableView } from "../shared/output-view.ts";
 
 export type ViewProjection = import("./view-store.ts").ViewProjection;
 export type ViewRendererKind = "placeholder" | "anywidget" | "chart";
@@ -13,6 +13,14 @@ export type ViewOutputOptions = {
   view$: Observable<ViewProjection>;
   sources: import("./page-source-store.ts").PageSourceStore;
   sourcesAnswer$?: Observable<import("./page-source-store.ts").SourcesAnswerState>;
+  stateDoc$?: Observable<import("../shared/view-state.ts").ViewStateDocShape | undefined> | null;
+  demandState?: (() => () => void) | null;
+  saveViewState?:
+    | ((
+        request: import("../shared/view-state.ts").StatePatchRequest,
+        options?: { keepalive?: boolean },
+      ) => Promise<import("./view-state-bridge.ts").SavePatchOutcome>)
+    | null;
   pageId?: string;
   comments?: import("./embed-discussion.ts").EmbedComments | null;
   card?: boolean;
@@ -56,7 +64,7 @@ export function mount(container: HTMLElement, options: ViewOutputOptions): { des
             }
             // A grid card is a raster image. Its renderer cannot read an
             // opaque widget frame. Unless the caller supplies the frame
-            // rasterizer for a snapshot of the frame (anywidget-view.ts
+            // rasterizer for a snapshot of the frame (module-view.ts
             // `card`), draw its caption without mounting code.
             if (kind === "anywidget" && options.card && !options.snapshotRasterizer) {
               const caption = container.ownerDocument.createElement("p");
@@ -80,7 +88,7 @@ export function mount(container: HTMLElement, options: ViewOutputOptions): { des
             // The opening preview may already have started these downloads.
             if (kind === "anywidget") preloadExecutableView(container.ownerDocument);
             const loader =
-              kind === "anywidget" ? import("./anywidget-view.ts") : import("./view-chart.ts");
+              kind === "anywidget" ? import("./module-view.ts") : import("./view-chart.ts");
             void loader
               .then((renderer) => {
                 if (subscriber.closed) return;

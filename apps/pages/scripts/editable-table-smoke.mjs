@@ -68,9 +68,30 @@ async function selectCell(page, row, column, collapse = false) {
   // Browser selectionchange is asynchronous; Wordgard must see it before input.
   await page.waitForTimeout(50);
 }
+async function dragCells(from, to, count) {
+  const start = await from.boundingBox();
+  const end = await to.boundingBox();
+  assert.ok(start && end);
+  await a.mouse.move(start.x + 8, start.y + start.height / 2);
+  await a.mouse.down();
+  await a.mouse.move(end.x + 8, end.y + end.height / 2, { steps: 12 });
+  await a.mouse.up();
+  await expect(table(a).locator(".wg-selected-cell")).toHaveCount(count);
+}
+async function commentOnCells(body, count) {
+  await expect(table(a).locator(".wg-selected-cell")).toHaveCount(count);
+  await a.getByRole("button", { name: "Comment on selection", exact: true }).click();
+  await expect(table(a).locator(".comment-draft-passage")).toHaveCount(count);
+  const dialog = a.getByRole("dialog", { name: "Comment on selection", exact: true });
+  await dialog
+    .getByRole("textbox", { name: "Comment on selection", exact: true })
+    .pressSequentially(body);
+  await dialog.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
 async function action(page, name) {
   await showFormatting(page);
-  await page.getByRole("button", { name: "Table options", exact: true }).click();
+  await page.getByRole("button", { name: "Insert", exact: true }).click();
   await page.getByRole("menuitem", { name, exact: true }).click();
 }
 async function create(markdown, title) {
@@ -115,6 +136,115 @@ try {
     );
   }
 
+  stage = "cell rectangle uses both corners, including an empty cell, across peers and agent reads";
+  const grid = await create(
+    "| Task | Owner | Status |\n| --- | --- | --- |\n| Billing | Jo | Ready |\n| Search | Mo | |",
+    "Cell discussion",
+  );
+  await dragCells(cell(a, 2, 2), cell(a, 1, 1), 4);
+  await commentOnCells("Check owners and status", 4);
+  await expect(table(b).locator(".comment-passage")).toHaveCount(4);
+  await expect(cell(b, 2, 2)).toHaveClass(/comment-passage/);
+  await expect(cell(b, 2, 0)).not.toHaveClass(/comment-passage/);
+  const listed = await call(b, "list_page_comments", { page_id: grid.page_id });
+  const pick = listed.comments[0].selectionContext;
+  assert.equal(pick.text, "Jo | Ready\nMo | (empty)");
+  assert.deepEqual(pick.table.headers, ["Task", "Owner", "Status"]);
+  assert.deepEqual(
+    pick.table.rows.map((row) => row.cells[0]),
+    ["Billing", "Search"],
+  );
+  await b.reload();
+  await expect(table(b).locator(".comment-passage")).toHaveCount(4);
+  await b.getByRole("button", { name: "Comments", exact: true }).click();
+  await expect(b.locator(".thread-row-chip")).toHaveText("Jo | Ready / Mo | (empty)");
+  await b.locator(".thread-row").first().click();
+  const excerpt = b.locator(".thread-passage .passage-table");
+  await expect(excerpt.locator("tr")).toHaveCount(3);
+  await expect(excerpt.locator('[data-table-header="true"]')).toHaveText([
+    "Task",
+    "Owner",
+    "Status",
+  ]);
+  await expect(excerpt.locator("tr > :first-child")).toHaveText(["Task", "Billing", "Search"]);
+  await expect(excerpt.locator(".copy-passage-active")).toHaveText(["Jo", "Ready", "Mo", ""]);
+  await expect(excerpt.locator("[data-comment-thread], [contenteditable]")).toHaveCount(0);
+  await expect(b.locator(".thread-passage-text")).toHaveCount(0);
+  await b.locator(".thread-passage-jump").click();
+  await expect(table(b).locator(".comment-passage-active")).toHaveCount(4);
+  await b.screenshot({ path: output + "/cell-comment.png" });
+  await b.getByRole("button", { name: "Close comments", exact: true }).click();
+  checkpoint();
+
+  stage = "one far-right cell previews its own row and Jump reveals the column";
+  const middle = Array.from({ length: 17 }, (_, i) => `Q${i + 1}`);
+  const header = ["Task", ...middle, "Owner", "Status"];
+  const line = (values) => "| " + values.join(" | ") + " |";
+  await create(
+    [
+      line(header),
+      line(header.map(() => "---")),
+      ...Array.from({ length: 12 }, (_, i) =>
+        line([`Task ${i + 1}`, ...middle.map(() => "10"), "Mo", "Review"]),
+      ),
+    ].join("\n"),
+    "Launch tracker",
+  );
+  const lastCell = cell(a, 12, 19);
+  await lastCell.scrollIntoViewIfNeeded();
+  // Drag across two cells and shift back to a single whole-cell selection.
+  await dragCells(lastCell, cell(a, 12, 18), 2);
+  await a.keyboard.press("Shift+ArrowRight");
+  await expect(lastCell).toHaveClass(/wg-selected-cell/);
+  await commentOnCells("Is this ready to ship?", 1);
+  const destination = cell(b, 12, 19);
+  await expect(destination).toHaveClass(/comment-passage/);
+  await b.getByRole("button", { name: "Comments", exact: true }).click();
+  await b.locator(".thread-row").first().click();
+  await expect(excerpt.locator("th, td")).toHaveText([
+    "Task",
+    "Owner",
+    "Status",
+    "Task 12",
+    "Mo",
+    "Review",
+  ]);
+  await expect(excerpt.locator(".copy-passage-active")).toHaveText("Review");
+  await expect(excerpt.locator("caption")).toHaveText("3 of 20 columns");
+  await destination.evaluate((td) => {
+    td.closest(".pages-table-scroll").scrollLeft = 0;
+  });
+  await expect(destination).not.toBeInViewport();
+  await b.locator(".thread-passage-jump").click();
+  await expect(destination).toBeInViewport();
+  await b.getByRole("button", { name: "Close comments", exact: true }).click();
+  checkpoint();
+
+  stage = "the highlighted word in a long cell stays visible in a cropped table excerpt";
+  const wide = await create(
+    "| Task | Area | Priority | Owner | Notes |\n| --- | --- | --- | --- | --- |\n" +
+      "| Search | Web | High | Mo | After we finish the index rollout and check the logs, request a **review** of search quality. |",
+    "Search rollout",
+  );
+  const snapshot = await call(a, "read_page", { page_id: wide.page_id });
+  await call(a, "manage_page_comment", {
+    page_id: wide.page_id,
+    revision: snapshot.revision,
+    nonce: crypto.randomUUID(),
+    action: "add",
+    node_id: snapshot.outline.entries[0].node_id,
+    selected_text: "review",
+    body: "Who should do this?",
+  });
+  await expect(table(b).locator(".comment-passage")).toHaveText("review");
+  await b.getByRole("button", { name: "Comments", exact: true }).click();
+  await b.locator(".thread-row").first().click();
+  await expect(excerpt.locator("strong .copy-passage-active")).toBeInViewport({ ratio: 0.9 });
+  await expect(excerpt.locator("caption")).toHaveText("3 of 5 columns");
+  await b.screenshot({ path: output + "/word-comment.png" });
+  await b.getByRole("button", { name: "Close comments", exact: true }).click();
+  checkpoint();
+
   stage = "Markdown imports as editable native cells in both peers";
   const fixture = await create(source, "Pages, together");
   for (const page of [a, b]) {
@@ -144,13 +274,106 @@ try {
   checkpoint();
 
   stage = "two peers edit different cells and format shared text";
+  const block = content(a).locator(".pages-table-block").first();
+  const maximize = block.getByRole("button", { name: "Maximize table" });
+  const close = block.getByRole("button", { name: "Close expanded table" });
   await selectCell(a, 1, 0);
+  await block.hover();
+  await maximize.click();
+  await expect(close).toBeVisible();
+  await expect(block.locator(".pages-wide-toggle")).toBeHidden();
+  await expect(b.locator("[data-table-expanded]")).toHaveCount(0);
   await selectCell(b, 2, 1);
   await Promise.all([a.keyboard.insertText("Pages A"), b.keyboard.insertText("Reviewed B")]);
   for (const page of [a, b]) {
     await expect(cell(page, 1, 0)).toHaveText("Pages A");
     await expect(cell(page, 2, 1)).toHaveText("Reviewed B");
   }
+  await expect(close).toBeVisible();
+  await expect(a.getByRole("button", { name: "Insert", exact: true })).toBeVisible();
+  await expect(block).toHaveCSS("position", "fixed");
+  await expect(a.locator(".wordgard-caret-layer .peer-caret")).toHaveCount(1);
+  await a.screenshot({ path: output + "/table-expanded.png" });
+  checkpoint();
+  stage = "expanded table text color syncs and resets independently of highlighting";
+  const colors = a.getByRole("button", { name: "Text color and highlight" });
+  const green = (page) => cell(page, 1, 1).locator('[data-text-color="green"]');
+  async function chooseColor(name) {
+    await selectCell(a, 1, 1);
+    await colors.click();
+    const option = a.getByRole("menuitemradio", { name, exact: true });
+    await expect(option).toBeVisible();
+    if (name === "Green text") await a.screenshot({ path: output + "/table-colors.png" });
+    await option.click();
+  }
+  await selectCell(a, 1, 1);
+  await colors.click();
+  await expect(a.getByRole("menuitemradio", { name: "Default text color" })).toBeFocused();
+  await a.keyboard.press("ArrowRight");
+  await expect(a.getByRole("menuitemradio", { name: "Red text", exact: true })).toBeFocused();
+  await a.keyboard.press("ArrowDown");
+  await expect(a.getByRole("menuitemradio", { name: "Light red text" })).toBeFocused();
+  await a.keyboard.press("ArrowUp");
+  await expect(a.getByRole("menuitemradio", { name: "Red text", exact: true })).toBeFocused();
+  await a.keyboard.press("Shift+Tab");
+  await expect(colors).toHaveAttribute("aria-expanded", "false");
+  await expect(close).toBeVisible();
+  await colors.click();
+  await expect(a.getByRole("menuitemradio", { name: "Default text color" })).toBeFocused();
+  await a.keyboard.press("ArrowDown");
+  await expect(a.getByRole("menuitemradio", { name: "No highlight" })).toBeFocused();
+  await a.keyboard.press("Escape");
+  await expect(colors).toBeFocused();
+  await expect(close).toBeVisible();
+  await chooseColor("Green text");
+  await expect(green(b)).toHaveText("Ready");
+  await chooseColor("Yellow highlight");
+  await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
+  await expect(green(b)).toHaveText("Ready");
+  await chooseColor("Light green text");
+  await expect(green(b)).toHaveAttribute("data-variant", "light");
+  await chooseColor("Green text");
+  await expect(green(b)).not.toHaveAttribute("data-variant", "light");
+  await chooseColor("Light red text");
+  const lightRed = cell(b, 1, 1).locator('[data-text-color="red"][data-variant="light"]');
+  await expect(lightRed).toHaveText("Ready");
+  await chooseColor("Red highlight");
+  await expect(cell(b, 1, 1).locator('mark[data-highlight="red"]')).toHaveText("Ready");
+  await expect(lightRed).toHaveText("Ready");
+  await chooseColor("Light gray text");
+  const muted = cell(b, 1, 1).locator('[data-text-color="gray"][data-variant="light"]');
+  await expect(muted).toHaveText("Ready");
+  await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
+  await chooseColor("Default text color");
+  await expect(muted).toHaveCount(0);
+  await expect(green(b)).toHaveCount(0);
+  await expect(cell(b, 1, 1).locator("mark")).toHaveText("Ready");
+  await chooseColor("No highlight");
+  await expect(cell(b, 1, 1).locator("mark")).toHaveCount(0);
+  await expect(cell(b, 1, 1).locator("strong")).toHaveText("Ready");
+  checkpoint();
+  stage = "expanded table layout adapts to notices and restores editing on Escape";
+  // The status stack can grow after opening, e.g. a reconnect notice.
+  await a.locator(".status-stack").evaluate((stack) => {
+    const notice = document.createElement("div");
+    notice.id = "test-strip";
+    notice.style.height = "58px";
+    stack.append(notice);
+  });
+  await expect
+    .poll(() =>
+      a.evaluate(
+        () =>
+          document
+            .querySelector("[data-table-expanded] .pages-table-scroll")
+            .getBoundingClientRect().top >=
+          document.querySelector(".status-stack").getBoundingClientRect().bottom,
+      ),
+    )
+    .toBe(true);
+  await a.locator("#test-strip").evaluate((el) => el.remove());
+  await a.keyboard.press("Escape");
+  await expect(close).toHaveCount(0);
   await selectCell(a, 1, 0);
   await a.keyboard.press("ControlOrMeta+b");
   await expect(cell(b, 1, 0).locator("strong")).toHaveText("Pages A");
@@ -160,7 +383,11 @@ try {
 
   stage = "comment on selected cell text retains the correct passage";
   await selectCell(a, 1, 0);
+  await block.hover();
+  await maximize.click();
+  await expect(close).toBeVisible();
   await a.getByRole("button", { name: "Comment on selection", exact: true }).click();
+  await expect(close).toHaveCount(0);
   const popover = a.getByRole("dialog", { name: "Comment on selection", exact: true });
   await expect(a.locator(".comment-draft-passage")).toHaveText("Pages A");
   await popover
@@ -173,7 +400,13 @@ try {
   await expect(b.locator(".thread-row-chip")).toHaveText("Pages A");
   await b.locator(".thread-row").first().click();
   await expect(b.locator(".thread-view .message")).toContainText("Discuss this cell together.");
-  // The card copies the rendered cell, bold and all, with this passage lit.
+  // A text passage keeps its marks and only the containing row, with headers.
+  await expect(excerpt.locator("tr")).toHaveCount(2);
+  await expect(excerpt.locator('[data-table-header="true"]')).toHaveText([
+    "Name",
+    "Status",
+    "Notes",
+  ]);
   await expect(
     b.locator(".thread-passage .passage-snippet strong .copy-passage-active"),
   ).toHaveText("Pages A");
@@ -185,8 +418,13 @@ try {
 
   stage = "insert a column, edit it, and delete it across peers";
   await selectCell(a, 1, 0, true);
-  await action(a, "Insert column right");
+  await block.hover();
+  await maximize.click();
+  await a.getByRole("button", { name: "Insert", exact: true }).click();
+  await a.getByRole("menuitem", { name: "Insert column right" }).click();
   for (const page of [a, b]) await shape(page, 3, 4);
+  await close.click();
+  await expect(close).toHaveCount(0);
   await selectCell(a, 1, 1, true);
   await a.keyboard.insertText("Collaborate");
   await expect(cell(b, 1, 1)).toHaveText("Collaborate");
@@ -309,13 +547,21 @@ try {
   await a.setViewportSize({ width: 1280, height: 900 });
   await selectCell(a, 1, 0, true);
   await showFormatting(a);
-  await a.getByRole("button", { name: "Table options", exact: true }).click();
-  await expect(a.getByRole("menu", { name: "Table options", exact: true })).toBeVisible();
-  await expect(a.getByRole("menuitem", { name: "Insert row above", exact: true })).toBeFocused();
+  // In a table, Insert holds the row and column actions in place of Insert table.
+  await a.getByRole("button", { name: "Insert", exact: true }).click();
+  const insertMenu = a.getByRole("menu", { name: "Insert", exact: true });
+  await expect(insertMenu).toBeVisible();
+  await expect(insertMenu.getByRole("menuitem").first()).toBeFocused();
+  await expect(insertMenu.getByRole("menuitem", { name: "Insert table", exact: true })).toHaveCount(
+    0,
+  );
+  await a.keyboard.press("ArrowDown");
+  await expect(a.getByRole("menuitem", { name: "Insert row below", exact: true })).toBeFocused();
   await saved(a);
   await a.screenshot({ path: output + "/editable-table-menu.png", fullPage: true });
   await a.keyboard.press("Escape");
-  await expect(a.getByRole("menu", { name: "Table options", exact: true })).toHaveCount(0);
+  await expect(insertMenu).toHaveCount(0);
+  await expect(a.getByRole("button", { name: "Insert", exact: true })).toBeFocused();
   await a.setViewportSize({ width: 390, height: 844 });
   assert.equal(
     await a.evaluate(() => document.documentElement.scrollWidth > innerWidth),
@@ -323,6 +569,29 @@ try {
     "table does not overflow the mobile page",
   );
   await a.screenshot({ path: output + "/editable-table-mobile.png", fullPage: true });
+  await expect(block.locator(".pages-wide-toggle")).toBeHidden();
+  await maximize.click();
+  await expect(close).toBeVisible();
+  await expect(a.getByRole("button", { name: "Insert", exact: true })).toBeVisible();
+  assert.ok(
+    await block.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const first = el.querySelector("th, td").getBoundingClientRect();
+      return (
+        rect.width === innerWidth &&
+        rect.height === innerHeight &&
+        !!document.elementFromPoint(first.left + 12, first.top + 12)?.closest("th, td")
+      );
+    }),
+    "the expanded table fills the window and the toolbar clears the cells",
+  );
+  await a.screenshot({ path: output + "/table-expanded-mobile.png" });
+  await close.click();
+  await expect(maximize).toBeVisible();
+  await maximize.click();
+  await expect(close).toBeVisible();
+  await a.goBack();
+  await expect(maximize).toBeVisible();
   checkpoint();
 
   stage = "read-only table controls and typing (frontend fixture, not authorization proof)";
@@ -339,13 +608,15 @@ try {
   await reader.goto(origin + "/p/" + fixture.page_id);
   await expect(content(reader).first()).toHaveAttribute("contenteditable", "false");
   await shape(reader, 4, 3);
+  await table(reader).hover();
+  await reader.getByRole("button", { name: "Maximize table" }).click();
+  await expect(reader.getByRole("button", { name: "Close expanded table" })).toBeVisible();
   await expect(
-    reader
-      .getByRole("button", { name: /^(Table options|Insert table)$/ })
-      .and(reader.locator(":enabled")),
+    reader.getByRole("button", { name: "Insert", exact: true }).and(reader.locator(":enabled")),
   ).toHaveCount(0);
   const before = await call(a, "read_page", { page_id: fixture.page_id });
-  await cell(reader, 1, 0).click();
+  await cell(reader, 2, 0).dblclick({ position: { x: 22, y: 18 } });
+  await expect(reader.locator("[data-table-expanded]")).toHaveCount(1);
   await reader.keyboard.type("must not edit");
   await expect(table(reader)).not.toContainText("must not edit");
   const after = await call(a, "read_page", { page_id: fixture.page_id });
@@ -353,8 +624,66 @@ try {
   await readerContext.close();
   checkpoint();
 
+  stage = "touch readers can maximize before focusing a cell, then edit above the mobile bar";
+  const touch = await browser.newContext({
+    storageState: await contexts[0].storageState(),
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    colorScheme: "dark",
+  });
+  const phone = await touch.newPage();
+  phone.on("pageerror", (error) => errors.push(error.stack ?? error.message));
+  await phone.goto(origin + "/p/" + fixture.page_id);
+  await phone.getByRole("button", { name: "Maximize table" }).tap();
+  const phoneClose = phone.getByRole("button", { name: "Close expanded table" });
+  await expect(phoneClose).toBeFocused();
+  await expect(phone.locator(".mobile-bar")).toHaveCount(0);
+  await cell(phone, 2, 0).tap();
+  await expect(phone.locator(".mobile-bar")).toBeVisible();
+  await phone.keyboard.press("End");
+  await phone.getByRole("button", { name: "More formatting" }).tap();
+  const colorItem = phone.getByRole("menuitem", { name: "Text color and highlight" });
+  await colorItem.focus();
+  await phone.keyboard.press("Enter");
+  await expect(phone.getByRole("menuitemradio", { name: "Default text color" })).toBeFocused();
+  await phone.keyboard.press("Escape");
+  await expect(colorItem).toBeFocused();
+  await phone.keyboard.press("Escape");
+  await expect(phone.getByRole("button", { name: "More formatting" })).toBeFocused();
+  await cell(phone, 2, 0).tap();
+  await phone.keyboard.press("End");
+  await phone.getByRole("button", { name: "More formatting" }).tap();
+  await colorItem.tap();
+  await phone.screenshot({ path: output + "/table-colors-touch.png" });
+  const primaryGreen = phone.getByRole("menuitemradio", { name: "Green text", exact: true });
+  const softGreen = phone.getByRole("menuitemradio", { name: "Light green text" });
+  const top = await primaryGreen.boundingBox();
+  const bottom = await softGreen.boundingBox();
+  await expect(softGreen).toBeInViewport({ ratio: 1 });
+  if (!top || !bottom || top.x !== bottom.x || top.y >= bottom.y)
+    throw Error("Green swatches must line up vertically");
+  const mutedOption = phone.getByRole("menuitemradio", { name: "Light gray text" });
+  await expect(mutedOption).toBeInViewport({ ratio: 1 });
+  await mutedOption.tap();
+  await phone.keyboard.insertText(" preview");
+  await expect(cell(b, 2, 0).locator('[data-text-color="gray"][data-variant="light"]')).toHaveText(
+    "preview",
+  );
+  await expect(cell(phone, 2, 0)).toHaveText("Notebook preview");
+  await expect(cell(b, 2, 0)).toHaveText("Notebook preview");
+  await expect(phoneClose).toBeVisible();
+  await phone.screenshot({ path: output + "/table-expanded-touch.png" });
+  await phoneClose.tap();
+  await expect(phoneClose).toHaveCount(0);
+  await touch.close();
+  checkpoint();
+
   stage = "insert a table through the toolbar";
   await a.setViewportSize({ width: 1280, height: 900 });
+  await block.hover();
+  await maximize.click();
+  await expect(close).toBeVisible();
   current = await call(a, "read_page", { page_id: fixture.page_id, include_content: false });
   const entries = current.outline.entries;
   assert.ok(entries.length >= 1, JSON.stringify(entries));
@@ -375,23 +704,17 @@ try {
     await expect(table(page)).toHaveCount(0);
     await expect(content(page).first()).toHaveText("A place to write.");
   }
+  await expect(a.locator("[data-table-expanded]")).toHaveCount(0);
   await content(a).first().click();
   await a.keyboard.press("ControlOrMeta+End");
   await a.keyboard.press("Enter");
   await showFormatting(a);
-  await a.getByRole("button", { name: "Insert table", exact: true }).click();
-  // The dialog focuses Columns on its next frame; type only after that lands.
-  await expect(a.getByLabel("Columns", { exact: true })).toBeFocused();
-  await a.getByLabel("Columns", { exact: true }).fill("");
-  await expect(a.getByLabel("Columns", { exact: true })).toHaveValue("");
-  await a.getByLabel("Columns", { exact: true }).fill("3");
-  await a.keyboard.press("Tab");
-  await expect(a.getByRole("dialog", { name: "Insert table", exact: true })).toBeVisible();
-  await expect(a.getByLabel("Rows", { exact: true })).toBeFocused();
-  await a.getByLabel("Rows", { exact: true }).fill("");
-  await expect(a.getByLabel("Rows", { exact: true })).toHaveValue("");
-  await a.getByLabel("Rows", { exact: true }).fill("2");
-  await a.getByRole("button", { name: "Insert table", exact: true }).last().click();
+  await a.getByRole("button", { name: "Insert", exact: true }).click();
+  await a.getByRole("menuitem", { name: "Insert table", exact: true }).click();
+  // A new table is three by three; the row and column actions resize it.
+  for (const page of [a, b]) await shape(page, 3, 3);
+  await selectCell(a, 2, 0, true);
+  await action(a, "Delete row");
   for (const page of [a, b]) await shape(page, 2, 3);
   await selectCell(a, 0, 0, true);
   await a.keyboard.insertText("First heading");
@@ -411,22 +734,8 @@ try {
       );
       data.setData("text/plain", "Pasted right\tPasted center");
       // Exercise the actual paste handler without touching the host clipboard.
-      const range = getSelection().getRangeAt(0);
       element.dispatchEvent(
-        new InputEvent("beforeinput", {
-          inputType: "insertFromPaste",
-          bubbles: true,
-          cancelable: true,
-          dataTransfer: data,
-          targetRanges: [
-            new StaticRange({
-              startContainer: range.startContainer,
-              startOffset: range.startOffset,
-              endContainer: range.endContainer,
-              endOffset: range.endOffset,
-            }),
-          ],
-        }),
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
       );
     });
   for (const page of [a, b]) {
@@ -450,7 +759,20 @@ try {
     '| **P1** | <mark data-color="yellow">PR open (#5649)</mark> | **Auto-generated Table of Contents (TOC) projection + Follow Mode** | `nteract/nteract` (`apps/pages`) | Kyle | Implements auto-generated TOC outline, visual thumbnails, presence avatars, and Follow Mode |',
   ].join("\n");
   await a.setViewportSize({ width: 1400, height: 900 });
-  await create(denseSource, "Dense table fit default");
+  const observation =
+    "Visitors paused at the junction to compare the trail map with the paper guide. Both arrows were visible but the distance markers were hard to read in bright light.";
+  const nextVisit =
+    "Move the sign closer to the junction and ask the next group to describe how they chose the accessible route.";
+  const longSource = [
+    "| Site | Region | Observations | Follow-up | Lead | Change |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...Array.from(
+      { length: 120 },
+      (_, i) =>
+        `| Site ${i + 1} | East | ${observation} ${i % 4 === 0 ? observation : ""} | ${nextVisit} | Alex | ${i % 2 ? '<span data-text-color="red">−4%</span>' : '<span data-text-color="green">+12%</span>'} |`,
+    ),
+  ].join("\n");
+  await create(`${denseSource}\n\nField notes\n\n${longSource}`, "Dense table fit default");
   const denseBlock = content(a).locator(".pages-table-block").first();
   const denseScroll = denseBlock.locator(":scope > .pages-table-scroll");
   await expect(denseBlock).toHaveAttribute("data-table-prefers-wide", "true");
@@ -483,9 +805,80 @@ try {
     borderBottomWidth: "1px",
     borderTopLeftRadius: "0px",
   });
+  checkpoint();
+
+  stage = "maximize a second table independently and follow Tab down its own scroller";
+  const long = content(a).locator(".pages-table-block").nth(1);
+  await long.locator("th, td").first().hover();
+  await long.getByRole("button", { name: "Maximize table" }).click();
+  await expect(long).toHaveAttribute("data-table-expanded", "true");
+  await expect(long).toHaveCSS("width", "1400px");
+  await expect(denseBlock).not.toHaveAttribute("data-table-expanded");
+  await expect(long.locator('[data-text-color="green"]')).toHaveCount(60);
+  await expect(long.locator('[data-text-color="red"]')).toHaveCount(60);
+  const deep = long.locator("tr").nth(75).locator("td").nth(2);
+  await deep.click();
+  await a.keyboard.press("End");
+  await a.keyboard.insertText(" Checked.");
+  await expect(deep).toContainText("Checked.");
+  await expect(long.locator("tr").first().locator("th, td").first()).toBeInViewport();
+  await a.screenshot({ path: output + "/table-expanded-long.png" });
+  await a.keyboard.press("Escape");
+  await expect(deep).toBeInViewport();
+  await deep.hover();
+  await expect(long.getByRole("button", { name: "Maximize table" })).toBeInViewport();
+  await long.getByRole("button", { name: "Maximize table" }).click();
+  await expect(deep).toBeInViewport();
+  // A pinned label covers a body caret, but only while the cell is underneath.
+  const peerCell = content(b)
+    .locator(".pages-table-block")
+    .nth(1)
+    .locator("tr")
+    .nth(75)
+    .locator("td")
+    .nth(1);
+  await peerCell.click();
+  const peerCaret = a.locator(".wordgard-caret-layer .peer-caret");
+  await expect(peerCaret).toHaveCount(1);
+  const delta = await peerCaret.evaluate((el) => {
+    const scroll = document.querySelector("[data-table-expanded] .pages-table-scroll");
+    const delta = el.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 10;
+    scroll.scrollTop += delta;
+    return delta;
+  });
+  await expect(peerCaret).toHaveCount(0);
+  await long.locator(".pages-table-scroll").evaluate((el, dy) => (el.scrollTop -= dy), delta);
+  await expect(peerCaret).toHaveCount(1);
+  await long.locator("tr").last().locator("td").nth(4).click();
+  await a.keyboard.press("Tab");
+  await a.keyboard.press("Tab");
+  await expect(long.locator("tr")).toHaveCount(122);
+  await expect(long.locator("tr").last()).toBeInViewport();
+  await long.getByRole("button", { name: "Close expanded table" }).click();
+  await expect(long).not.toHaveAttribute("data-table-expanded");
+  await expect(wideToggle).toHaveAttribute("aria-pressed", "true");
+  await denseBlock.hover();
   await wideToggle.click();
   await expect(denseBlock).not.toHaveAttribute("data-wide");
   await expect(wideToggle).toHaveAttribute("aria-pressed", "false");
+  checkpoint();
+
+  stage = "keep the visible row on Back after reading further down a maximized table";
+  await b.setViewportSize({ width: 390, height: 844 });
+  const narrow = content(b).locator(".pages-table-block").nth(1);
+  const rowAt = (index) => narrow.locator("tr").nth(index);
+  await rowAt(45).evaluate((row) => row.scrollIntoView({ block: "center" }));
+  const narrowMax = narrow.getByRole("button", { name: "Maximize table" });
+  await expect(narrowMax).toBeInViewport();
+  await narrowMax.click();
+  await expect(rowAt(45)).toBeInViewport();
+  await rowAt(90).evaluate((row) => row.scrollIntoView({ block: "center" }));
+  await expect(rowAt(90)).toBeInViewport();
+  await b.screenshot({ path: output + "/table-expanded-long-mobile.png" });
+  await b.goBack();
+  await expect(narrowMax).toBeInViewport();
+  await expect(rowAt(90)).toBeInViewport();
+  await expect.poll(() => b.evaluate(() => history.scrollRestoration)).toBe("auto");
   checkpoint();
 
   for (const page of [a, b]) await expect(page.locator(".app > .error")).toHaveCount(0);

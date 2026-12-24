@@ -23,7 +23,7 @@ import { Wordgard } from "wordgard/editor";
 import { GardSelection } from "wordgard/state";
 import { history } from "wordgard/history";
 import { Code } from "wordgard/types";
-import { safeUrl } from "../model/marks.ts";
+import { safeUrl } from "../shared/safe-url.ts";
 import { PagesLink } from "./wordgard-model.ts";
 
 /**
@@ -57,7 +57,7 @@ const parsed: WeakSet<Slice> = new WeakSet();
 export function bareUrlSlice(
   text: string,
   state: import("wordgard/state").GardState,
-  pos: number = state.selection.replacementRange.from,
+  pos: number = state.selection.from,
 ): Slice | null {
   const url = bareUrl(text);
   if (!url) return null;
@@ -84,9 +84,9 @@ export function pasteBareLink(wg: Wordgard, slice: Slice): boolean {
   if (!parsed.has(slice)) return false;
   parsed.delete(slice);
   const url = slice.textContent();
-  const { from, to } = wg.state.selection.replacementRange;
+  const { from, to } = wg.state.selection;
   const insert = wg.state.update({
-    changes: { from, to, insert: slice, fit: true },
+    changes: { from, to, fit: slice },
     selection: (cx, changes) => GardSelection.near(cx, changes.mapPos(to, 1), -1),
     userEvent: "input.paste",
     scrollIntoView: true,

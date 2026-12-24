@@ -10,7 +10,9 @@
 //
 // - Images become a placeholder holding their alt text. No bytes, no src.
 // - A dataframe becomes a placeholder holding its title, a view one naming
-//   its view id.
+//   its view id. The view's title is in the view's own document, which the
+//   Page host holds: the bundle's `view_titles` maps each first-screen view
+//   id to its title, and the grid draws the title in the placeholder.
 // - Links keep their text and lose their href: the card is one link already.
 // - Code blocks name their language (`data-language`), so Mermaid stays code
 //   and reads as Mermaid.
@@ -19,10 +21,15 @@
 // `card_hash` hashes CARD_BUILDER_VERSION and exactly the title, blocks and
 // `truncated` flag the card holds, so an edit below the fold leaves it
 // unchanged and the host skips the write, while a build that renders cards
-// differently rewrites each one on its Page's next flush.
+// differently rewrites each one on its Page's next flush. `view_titles` is
+// outside the hash: the owner's tab and the Page host must build the same
+// hash from the Page document alone (viewer/card-capture.ts), and a view's
+// document reaches a tab later than the Page's. So a card keeps the titles
+// it was written with until its first screen next changes.
 //
 // `rich` says the first screen holds Mermaid, a dataframe, a view or an image, which
-// the JSON card can only stand in for. Nothing reads it yet.
+// the JSON card can only stand in for. The library's picture backfill offers
+// a rich card that has no current picture (viewer/card-backfill-offers.ts).
 import { surfaceRead } from "./page-surface-read.ts";
 import { readKind } from "./native-read.ts";
 import { PagesLink } from "./wordgard-doc.ts";
@@ -50,6 +57,7 @@ export type PageCard = {
   blocks: PreviewBlock[];
   truncated: boolean;
   rich: boolean;
+  view_titles: Record<string, string>;
 };
 
 export const CARD_VERSION = 1;
@@ -61,7 +69,7 @@ export const CARD_VERSION = 1;
  * differently: the owner's tab redraws an image only for a new hash. It
  * isn't the bundle's `v`: readers don't need to know it.
  */
-export const CARD_BUILDER_VERSION = 3;
+export const CARD_BUILDER_VERSION = 5;
 /** The most UTF-8 bytes the serialized `blocks` array may take. */
 export const CARD_BLOCKS_MAX_BYTES = 8 * 1024;
 /** The longest title a card keeps, in code points. */
@@ -130,6 +138,9 @@ export function clipNode(node: unknown, room: number): PreviewNode | null {
   if (typeof node === "string") return clipText(node, room);
   if (!Array.isArray(node) || typeof node[0] !== "string" || WHOLE.has(node[0])) return null;
   const [tag, attrs, ...children] = node;
+  // A view placeholder's text is its view id, which `view_titles` is keyed
+  // by. A clipped id would name no view, or another one.
+  if ((attrs as Record<string, unknown> | null)?.["data-card-placeholder"] === "view") return null;
 
   const out: [string, Record<string, unknown>, ...unknown[]] = [
     tag,
@@ -181,7 +192,8 @@ const CARD_OVERRIDES: Readonly<PreviewOverrides> = Object.freeze({
         return [
           ["div", { "data-card-placeholder": "dataframe" }, cut(param?.title) || "Dataframe"],
         ];
-      // The view's title is in its own document; the card names the view.
+      // The view's title is in its own document; the card names the view,
+      // and `view_titles` carries the title (pageCard).
       case "view":
         return [["div", { "data-card-placeholder": "view" }, cut(String(param?.view_id))]];
       case "code-block": {
@@ -326,6 +338,26 @@ export function cardContent(
   };
 }
 
+/** The ids of the views `content` stands in for, in document order. */
+export function cardViewIds(content: unknown, ids: string[] = []): string[] {
+  if (!Array.isArray(content)) return ids;
+  if (typeof content[0] === "string" && content[1] && typeof content[1] === "object") {
+    const attrs = content[1] as Record<string, unknown>;
+    if (attrs["data-card-placeholder"] === "view") {
+      if (typeof content[2] === "string" && !ids.includes(content[2])) ids.push(content[2]);
+      return ids;
+    }
+    for (const child of content.slice(2)) cardViewIds(child, ids);
+    return ids;
+  }
+  for (const child of content) cardViewIds(child, ids);
+  return ids;
+}
+
+/** A title as a card keeps it: trimmed and cut, or undefined when blank. */
+const cardViewTitle = (value: unknown): string | undefined =>
+  (typeof value === "string" && cut(value.trim())) || undefined;
+
 /**
  * SHA-256 over the builder version and exactly what the card shows, as
  * lowercase hex.
@@ -343,17 +375,31 @@ export async function cardHash(
 
 /**
  * The `card.v1` bundle for a Page document:
- * `{ v, card_hash, content_updated_at, title, blocks, truncated, rich }`.
- * `contentUpdatedAt` is the host's content time, or null when it has none.
+ * `{ v, card_hash, content_updated_at, title, blocks, truncated, rich,
+ * view_titles }`. `contentUpdatedAt` is the host's content time, or null
+ * when it has none. `viewTitle(viewId)` is the title of one of the Page's
+ * views, or undefined; without it, and for a view it doesn't know, the card
+ * shows the view's id.
  */
 export async function pageCard(
   doc: PageAutomergeDoc | PageDoc,
   {
     contentUpdatedAt = null,
     maxBytes,
-  }: { contentUpdatedAt?: string | null; maxBytes?: number } = {},
+    viewTitle,
+  }: {
+    contentUpdatedAt?: string | null;
+    maxBytes?: number;
+    viewTitle?: (viewId: string) => unknown;
+  } = {},
 ): Promise<PageCard> {
   const content = cardContent(doc, { maxBytes });
+  const titles: [string, string][] = [];
+  if (viewTitle)
+    for (const id of cardViewIds(content.blocks.map((block) => block.content))) {
+      const title = cardViewTitle(viewTitle(id));
+      if (title) titles.push([id, title]);
+    }
   return {
     v: CARD_VERSION,
     card_hash: await cardHash(content),
@@ -362,32 +408,45 @@ export async function pageCard(
     blocks: content.blocks,
     truncated: content.truncated,
     rich: content.rich,
+    view_titles: Object.fromEntries(titles),
   };
 }
 
 /**
  * A stored card as `page_cards` returns it, or null when it isn't one this
- * build reads. Readers never trust the stored object's extra fields.
+ * build reads. Readers never trust the stored object's extra fields, and
+ * `view_titles` keeps only the views its blocks hold.
  */
 export function readStoredCard(value: unknown): PageCard | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   if (record.v !== CARD_VERSION) return null;
   if (typeof record.card_hash !== "string" || !Array.isArray(record.blocks)) return null;
+  const blocks = record.blocks.filter(
+    (block) =>
+      !!block &&
+      typeof block === "object" &&
+      typeof (block as Record<string, unknown>).id === "string" &&
+      Array.isArray((block as Record<string, unknown>).content),
+  );
+  const named =
+    record.view_titles && typeof record.view_titles === "object"
+      ? (record.view_titles as Record<string, unknown>)
+      : {};
   return {
     v: CARD_VERSION,
     card_hash: record.card_hash,
     content_updated_at:
       typeof record.content_updated_at === "string" ? record.content_updated_at : null,
     title: typeof record.title === "string" ? record.title : "",
-    blocks: record.blocks.filter(
-      (block) =>
-        !!block &&
-        typeof block === "object" &&
-        typeof (block as Record<string, unknown>).id === "string" &&
-        Array.isArray((block as Record<string, unknown>).content),
-    ),
+    blocks,
     truncated: record.truncated === true,
     rich: record.rich === true,
+    view_titles: Object.fromEntries(
+      cardViewIds(blocks.map((block) => (block as { content: unknown }).content)).flatMap((id) => {
+        const title = Object.hasOwn(named, id) ? cardViewTitle(named[id]) : undefined;
+        return title ? [[id, title]] : [];
+      }),
+    ),
   };
 }

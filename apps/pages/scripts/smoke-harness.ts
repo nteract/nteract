@@ -162,6 +162,21 @@ export function keepListView() {
 }
 
 /**
+ * Start a browser context with the left rail hidden, for steps that read what
+ * the rail replaces at a wide window: a Project's Pages line and the Project
+ * breadcrumb. Add with `context.addInitScript`. A toggle the smoke makes
+ * still sticks.
+ */
+export function hideRail() {
+  try {
+    if (!localStorage.getItem("nteract.pages.rail"))
+      localStorage.setItem("nteract.pages.rail", "hidden");
+  } catch {
+    // Storage can be blocked on an opaque origin before the first navigation.
+  }
+}
+
+/**
  * Sign a fresh browser context into the local OIDC issuer as `email` and wait
  * until the Pages library shell is ready.
  */
@@ -204,6 +219,29 @@ export async function signIn(
   const { expect } = await import("@playwright/test");
   await expect(page.locator(".account-actions")).toBeVisible({ timeout });
   return page;
+}
+
+/**
+ * A caller for the operations Pages refuses from an API key: the sharing ones,
+ * and a move into a shared place. It signs `email` into its own browser
+ * context on the first call and returns the operation's body.
+ */
+export function createSharer(browser: Browser, origin: string, email = "dev@localhost") {
+  let signedIn: Promise<Page> | undefined;
+  return async function share(
+    operation:
+      | "get_page_access"
+      | "manage_page_access"
+      | "get_project_access"
+      | "manage_project_access"
+      | "move_page",
+    args: Record<string, unknown>,
+  ) {
+    const page = await (signedIn ??= signIn(browser, origin, email));
+    const { status, body } = await tool(page, operation, args);
+    assert.equal(status, 200, `${operation}: ${JSON.stringify(body)}`);
+    return body;
+  };
 }
 
 /**

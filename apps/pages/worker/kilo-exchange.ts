@@ -36,6 +36,7 @@
 import { inviteEmail } from "./invite-email.ts";
 import { BodyTooLargeError, readBoundedBytes } from "./http-safety.ts";
 import { validProfilePictureUrl } from "./profile-pictures.ts";
+import { validPageLimit } from "./quota-rule-match.ts";
 import { DEFAULT_MINT_TIMEOUT_MS, KiloUnavailable, mintServiceToken } from "./sts-tokens.ts";
 
 export { DEFAULT_MINT_TIMEOUT_MS, KiloUnavailable } from "./sts-tokens.ts";
@@ -47,6 +48,7 @@ export type KiloExchangeAccount = {
   name: string | null;
   imageUrl?: string | null;
   verifiedEmail?: string;
+  pageLimit?: number;
   organizations: KiloOrganization[];
   memberSearchProof?: string;
   directoryCapabilities: string[];
@@ -438,6 +440,8 @@ async function exchange(
   const verifiedEmail = inviteEmail(user?.verified_email);
   const validImageUrl = validProfilePictureUrl(user?.image_url);
   const imageUrl = validImageUrl ?? (user?.image_url === null ? null : undefined);
+  const rawPageLimit = answer?.page_limit;
+  const pageLimit = validPageLimit(rawPageLimit) ? (rawPageLimit as number) : undefined;
   const proof = answer?.member_search_proof;
   const memberSearchProof =
     typeof proof === "string" && proof && proof.length <= MAX_PROOF_LENGTH && !/\s/.test(proof)
@@ -448,6 +452,7 @@ async function exchange(
     name: name || null,
     ...(imageUrl !== undefined && { imageUrl }),
     ...(verifiedEmail && { verifiedEmail }),
+    ...(pageLimit !== undefined && { pageLimit }),
     organizations: kiloOrganizations(answer?.organizations),
     ...(memberSearchProof && { memberSearchProof }),
     directoryCapabilities: kiloCapabilities(answer?.directory),

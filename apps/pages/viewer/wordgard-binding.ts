@@ -13,6 +13,7 @@ import {
   fromMarks,
   toMarks,
   markNames,
+  markTypeName,
   Aside,
   Blockquote,
   BulletList,
@@ -40,7 +41,7 @@ import { MARK_NAMES, markExpand } from "../model/marks.ts";
 import { updateSpansExactly } from "../model/richtext-format.ts";
 import { stampMarks, stampSpans } from "../model/schema-features.ts";
 
-export type ChangeSpec = import("wordgard/doc").ChangeSet.Spec;
+export type Change = import("wordgard/doc").ChangeSet.Change;
 export type WGDoc = import("wordgard/doc").Plot.Doc;
 export type Pos = import("wordgard/doc").Pos;
 export type PosPlot = import("wordgard/doc").Pos.Plot;
@@ -97,7 +98,7 @@ export type BindingReplica = {
 // LineBreak leaf through its own one-character replacement, and mark removals
 // skip those characters so the two kinds of change never overlap.
 
-const unmark = (from: number, text: string, marks: readonly Mark[]): ChangeSpec[] =>
+const unmark = (from: number, text: string, marks: readonly Mark[]): Change[] =>
   marks.length
     ? text
         .split("\n")
@@ -108,8 +109,8 @@ const unmark = (from: number, text: string, marks: readonly Mark[]): ChangeSpec[
         .flatMap((range) => marks.map((mark) => ({ ...range, remove: mark })))
     : [];
 
-const normalizeCode = (position: PosPlot): ChangeSpec[] | null => {
-  const changes: ChangeSpec[] = [];
+const normalizeCode = (position: PosPlot): Change[] | null => {
+  const changes: Change[] = [];
   let from = position.start;
   for (const child of position.node.content) {
     if (child.isText) {
@@ -177,8 +178,8 @@ export const insertPlainLineBreak = (target: { state: GardState }): false | Tran
   const brk = state.doc.schema.lineBreak;
   if (!brk || !state.doc.schema.canContain(state.sel.from.parent.node.type, brk.type))
     return insertLineBreak(target, null);
-  const { from, to } = state.selection.replacementRange;
-  const changes = ChangeSet.create(state.doc, { from, to, insert: [brk], fit: true });
+  const { from, to } = state.selection;
+  const changes = ChangeSet.create(state.doc, { from, to, fit: [brk] });
   const pos = changes.findInserted((node) => node.type === brk.type);
   return {
     changes,
@@ -213,7 +214,7 @@ export const wordgardListStarts = Correction.onContent(OrderedList, (position) =
 const JOINED_LISTS: readonly unknown[] = [BulletList.type, OrderedList, TaskList.type];
 
 export const wordgardListJoins = Correction.onChildList(Node.Group.Plot, (position) => {
-  const changes: ChangeSpec[] = [];
+  const changes: Change[] = [];
   let at = position.start,
     previous: import("wordgard/doc").Node | null = null;
   for (const child of position.node.content) {
@@ -751,6 +752,9 @@ export function createWordgardBinding(
       // `adjusted`) is written through encode, which stores the tree the
       // editor drew.
       let structural = !!base.adjusted;
+      // Whether the transaction changes any mark, including one that
+      // `formats` can't hold (a node's mark, or foreign marks).
+      let marksChanged = false;
       tr.changes.iterChanges(
         (from, to, fromB, toB, inserted) => {
           const removed = tr.startState.doc.slice(from, to);
@@ -762,31 +766,28 @@ export function createWordgardBinding(
           replacements.push({ from, to, fromB, toB, inserted });
         },
         (fromA, toA, from, to, modifications) => {
+          if (modifications?.length) marksChanged = true;
           // Formatting inside unmarked text, or a selection that reaches
           // into it, is written through encode too, which marks it.
           if (modifications?.length && !rangeMarked(base, fromA, toA)) structural = true;
-          // A readable mark that replaces a stored value of the same name
-          // (wordgardForeignMarks) removes the foreign mark in the same
-          // modification set: that name is written by the readable mark,
-          // so the foreign removal leaves it alone.
-          const added = new Set(
-            (modifications ?? []).flatMap((mod) =>
-              "add" in mod && mod.add.type !== PagesForeignMarks ? namesOf(mod.add) : [],
-            ),
-          );
           for (const mod of modifications ?? []) {
             try {
-              if ("add" in mod) {
-                const add = toMarks([mod.add]) as Record<string, A.MarkValue>;
-                formats.push({ from, to, add });
+              // Foreign marks pack multiple native keys. A typed removal or
+              // replacement doesn't carry the old keys, which can differ
+              // across this range. Encode the resulting spans in that case.
+              if (mod.type === PagesForeignMarks) {
+                structural = true;
+                continue;
+              }
+              // What the modification leaves on unmarked text is the mark it
+              // adds; a removal leaves nothing.
+              const added = mod.apply(Mark.none);
+              if (added.length) {
+                formats.push({ from, to, add: toMarks(added) as Record<string, A.MarkValue> });
               } else {
-                formats.push({
-                  from,
-                  to,
-                  remove: markNames(mod.remove).filter(
-                    (name: string) => mod.remove.type !== PagesForeignMarks || !added.has(name),
-                  ),
-                });
+                const name = markTypeName(mod.type);
+                if (!name) structural = true;
+                else formats.push({ from, to, remove: [name] });
               }
             } catch {
               structural = true;
@@ -849,12 +850,14 @@ export function createWordgardBinding(
       // without re-encoding the whole block. Verification must make the same
       // write, then decode it independently. Re-encoding can materialize an
       // unrelated implicit paragraph and change the Automerge history.
+      // It writes nothing but the break, so a transaction that also changes a
+      // mark goes through encode.
       const singleLineBreak = (() => {
         if (
           !structural ||
           base.adjusted ||
           encodeSpans !== encode ||
-          formats.length > 0 ||
+          marksChanged ||
           replacements.length !== 1
         )
           return null;

@@ -207,7 +207,7 @@ const BLOCK_ELEMENTS = new Set(
  * text keeps a block boundary from what's around it. Inner asides unwrap
  * first, so a nested one's text stays apart from its parent's.
  * Pages has no Markdown form for an aside, and whether it should hold one
- * is open (DIRECTION.md). An aside copied inside Pages keeps its attribute
+ * is open. An aside copied inside Pages keeps its attribute
  * and pastes back as an aside.
  */
 export function unwrapPastedAsides(html: string, parser: DOMParser = new DOMParser()): string {
@@ -290,6 +290,29 @@ export function breakPastedCellBlocks(html: string, parser: DOMParser = new DOMP
       if (index) cell.append(doc.createElement("br"));
       cell.append(...nodes);
     });
+    changed = true;
+  }
+  // Wordgard now parses external tables as closed nodes. When Docs wraps
+  // just one copied cell, unwrap it before parsing so its leading space and
+  // marks survive insertion in the middle of a paragraph.
+  // Keep distinct copies separate and leave empty cells in their grid.
+  const copies = doc.body.querySelectorAll('[id^="docs-internal-guid-"]');
+  const copy = copies.length === 1 ? copies[0] : null;
+  const table = copy?.querySelector<HTMLTableElement>(
+    ":scope > table:only-child, :scope > div:only-child > table:only-child",
+  );
+  if (
+    table &&
+    table.rows.length === 1 &&
+    table.rows[0].cells.length === 1 &&
+    table.rows[0].cells[0].hasChildNodes() &&
+    copy?.textContent?.trim() === table.textContent.trim() &&
+    !table.querySelector("caption, table") &&
+    !doc.querySelector("[wg-content=true]")
+  ) {
+    const paragraph = doc.createElement("p");
+    paragraph.append(...table.rows[0].cells[0].childNodes);
+    table.replaceWith(paragraph);
     changed = true;
   }
   return changed ? doc.body.innerHTML : html;

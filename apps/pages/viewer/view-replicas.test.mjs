@@ -1,19 +1,12 @@
 // The Page's keyed view replicas: a replica opens while something holds its
 // view and closes VIEW_CLOSE_DELAY_MS after the last holder lets go, each
-// looks its document up by the derived id on each admitted connection, a
-// held view keeps asking once per look-again window, at most MAX_VIEWS have
-// a slot, a view whose document is missing gives its slot to one that waits,
-// and retirement stops every one. The holder machine's table is
+// looks its document up by the derived id on each admitted connection, at most
+// MAX_VIEWS look or draw at once, a view whose document is missing waits for
+// the host without counting against that, and retirement stops every one. The holder machine's table is
 // view-hold-machine.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { VirtualTimeScheduler } from "rxjs";
-import {
-  LOOK_AGAIN_MS,
-  MISSING_ATTEMPTS,
-  lookAgainDelay,
-  retryDelay,
-} from "./host-doc-open-machine.ts";
 import { MAX_VIEWS, VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { VIEW_MEDIA_TYPE } from "./view-store.ts";
 
@@ -31,16 +24,16 @@ function fixture({ linked = true, stored = false, limit } = {}) {
       derivations.push(viewId);
       return `${pageId}/${viewId}`;
     },
-    find: (id, { signal } = {}) =>
+    find: (id, { signal, onMissing } = {}) =>
       new Promise((resolve, reject) => {
-        const call = { id, signal, settled: false };
+        const call = { id, signal, settled: false, waiting: false };
+        // The host answers it has none, and the lookup waits.
+        call.miss = () => ((call.waiting = true), onMissing());
         call.resolve = (value) => ((call.settled = true), resolve(value));
         call.reject = (error) => ((call.settled = true), reject(error));
         calls.push(call);
         signal?.addEventListener("abort", () => call.reject(signal.reason ?? Error("aborted")));
       }),
-    forget: async () => {},
-    link: () => (connected ? 1 : undefined),
     linked: () => connected,
     stored: () => stored,
     scheduler,
@@ -60,8 +53,16 @@ function fixture({ linked = true, stored = false, limit } = {}) {
     derivations,
     scheduler,
     advance,
-    /** Lookups still running. */
-    pending: () => calls.filter((call) => !call.settled),
+    /** Lookups the host hasn't answered. */
+    pending: () => calls.filter((call) => !call.settled && !call.waiting),
+    /** Lookups waiting for the host to create their document. */
+    waiting: () => calls.filter((call) => !call.settled && call.waiting),
+    /** The host creates `viewId`: the lookup waiting for it finds it. */
+    create(viewId) {
+      for (const call of calls)
+        if (!call.settled && call.waiting && call.id === `${PAGE}/${viewId}`)
+          call.resolve(handle(viewDoc(viewId)));
+    },
     connect() {
       connected = true;
       views.connected();
@@ -91,12 +92,14 @@ const latest = (held) => {
 };
 
 /** Answer every running lookup as a host holding the views in `existing`
- * would, then let the retries and admissions that follow run. */
-async function serve(f, existing, ms = 1_000) {
+ * would, or as this tab's store does when no connection is up, then let the
+ * retries and admissions that follow run. */
+async function serve(f, existing, { ms = 1_000, stored = false } = {}) {
   for (const call of f.pending()) {
     const viewId = call.id.slice(PAGE.length + 1);
     if (existing.has(viewId)) call.resolve(handle(viewDoc(viewId)));
-    else call.reject(missing(call.id));
+    else if (stored) call.reject(missing(call.id));
+    else call.miss();
   }
   await tick();
   f.advance(ms);
@@ -149,7 +152,7 @@ test("a view held again within the close delay keeps its replica; after it, a ne
   third.release();
 });
 
-test("1,000 held view nodes keep at most MAX_VIEWS lookups in flight, and each is looked up", async () => {
+test("1,000 held view nodes keep at most MAX_VIEWS lookups in flight, and each is looked up once", async () => {
   const f = fixture();
   const holds = Array.from({ length: 1_000 }, (_, i) => f.views.hold(`view-${i}`));
   await tick();
@@ -161,45 +164,49 @@ test("1,000 held view nodes keep at most MAX_VIEWS lookups in flight, and each i
     reason: "limit",
     sentence: "A Page shows at most 10 charts.",
   });
-  // Every document is missing. Each view takes its turn; the cap bounds the
-  // work in flight, not which views are looked up.
-  let peak = 0;
-  for (let round = 0; f.views.waiting.some((id) => !f.derivations.includes(id)); round++) {
-    assert.ok(round < 1_000, "every view gets a slot");
-    peak = Math.max(peak, f.pending().length);
-    assert.ok(f.views.open.length <= MAX_VIEWS);
-    assert.ok(f.scheduler.actions.length <= 2 * MAX_VIEWS, "a timer and a deadline per slot");
-    await serve(f, new Set());
-  }
-  assert.equal(peak, MAX_VIEWS);
-  assert.equal(new Set(f.derivations).size, 1_000, "every view was looked up");
-  assert.equal(
-    latest(holds[MAX_VIEWS]).reason,
-    "missing",
-    "a view that had its turn reads missing",
-  );
+  // Every document is missing. Each answer frees a place for the next view;
+  // the limit bounds the work in flight, not which views are looked up.
+  const drain = async () => {
+    for (let round = 0; f.views.waiting.length || f.pending().length; round++) {
+      assert.ok(round <= 100, "every view is looked up");
+      assert.ok(f.pending().length <= MAX_VIEWS);
+      assert.ok(f.scheduler.actions.length <= 2 * MAX_VIEWS, "a deadline per lookup");
+      await serve(f, new Set());
+    }
+  };
+  await drain();
+  assert.equal(new Set(f.derivations).size, 1_000);
+  assert.equal(f.calls.length, 1_000, "one lookup each");
+  assert.ok(holds.every((held) => latest(held).reason === "missing"));
+  // Nothing asks again, and a new connection asks within the same bound.
+  f.advance(600_000);
+  await tick();
+  assert.equal(f.calls.length, 1_000);
+  f.connect();
+  await tick();
+  await drain();
+  assert.equal(f.calls.length, 2_000);
+  assert.equal(f.waiting().length, 1_000, "the first connection's waits stopped");
   for (const hold of holds) hold.release();
   f.advance(VIEW_CLOSE_DELAY_MS);
   await tick();
-  assert.deepEqual([f.views.open, f.views.waiting, f.pending().length], [[], [], 0]);
+  assert.deepEqual([f.views.open, f.views.waiting, f.waiting().length], [[], [], 0]);
 });
 
-test("a fresh view takes the slot of a view whose document is missing as soon as it settles", async () => {
+test("a missing view stops counting as soon as the host answers, so a view that waited draws", async () => {
   const f = fixture();
   const gone = Array.from({ length: MAX_VIEWS }, (_, i) => f.views.hold(`gone-${i}`));
   await tick();
   const real = f.views.hold("sales");
   await tick();
-  assert.equal(latest(real).reason, "limit", "every slot is looking up a view");
-  // The missing views' first bursts run out; the first to settle gives way.
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++)
-    await serve(f, new Set(["sales"]), retryDelay(attempt));
-  await serve(f, new Set(["sales"]));
+  assert.equal(latest(real).reason, "limit", "every place is looking up a view");
+  f.calls[0].miss();
+  await tick();
   assert.ok(f.views.open.includes("sales"), "admitted without a reload");
-  assert.equal(f.views.replica("sales").state$.snapshot().name, "ready");
+  await serve(f, new Set(["sales"]));
   assert.equal(latest(real).status, "ready");
-  assert.equal(f.views.waiting.length, 1, "the view that gave way waits");
-  assert.equal(latest(gone.find((held) => latest(held).reason === "missing")).reason, "missing");
+  assert.deepEqual(f.views.waiting, [], "the missing view keeps its lookup");
+  assert.ok(gone.every((held) => latest(held).reason === "missing"));
   for (const held of [...gone, real]) held.release();
 });
 
@@ -219,7 +226,7 @@ test("a Page naming many missing ids draws every existing view near the viewport
     holds.push([name, f.views.hold(name)]);
     await serve(f, existing);
   }
-  for (let round = 0; round < 40; round++) await serve(f, existing, 2_000);
+  await serve(f, existing);
   for (const name of existing) {
     assert.ok(f.views.open.includes(name), `${name} has a slot`);
     assert.equal(f.views.replica(name).state$.snapshot().name, "ready", `${name} is open`);
@@ -229,46 +236,18 @@ test("a Page naming many missing ids draws every existing view near the viewport
   for (const [, held] of holds) held.release();
 });
 
-test("missing views take turns, so one the host makes later is found while it waits", async () => {
-  const f = fixture();
-  const ids = Array.from({ length: MAX_VIEWS + 2 }, (_, i) => `gone-${i}`);
-  const holds = ids.map((id) => f.views.hold(id));
-  for (let round = 0; round < 10; round++) await serve(f, new Set(), 2_000);
-  assert.equal(new Set(f.derivations).size, ids.length, "every view had a first turn");
-  const late = ids.find((id) => f.views.waiting.includes(id));
-  assert.ok(late, "a view whose turn passed waits");
-  const existing = new Set([late]);
-  for (let round = 0; round < 40 && !f.views.open.includes(late); round++)
-    await serve(f, existing, 10_000);
-  await serve(f, existing);
-  assert.equal(latest(holds[ids.indexOf(late)]).status, "ready", "found on its next turn");
-  for (const held of holds) held.release();
-});
-
-test("taking turns keeps each view's misses: many missing ids cost about one lookup per slot per window", async () => {
+test("any of many missing views draws when the host creates it", async () => {
   const f = fixture();
   const ids = Array.from({ length: 50 }, (_, i) => `gone-${i}`);
   const holds = ids.map((id) => f.views.hold(id));
-  const minute = 60_000;
-  const step = 1_000;
-  const perMinute = [];
-  const lookedUp = new Set();
-  for (let at = 0; at < 30 * minute; at += step) {
-    const before = f.calls.length;
-    await serve(f, new Set(), step);
-    if (at >= 15 * minute) for (const call of f.calls.slice(before)) lookedUp.add(call.id);
-    if (at % minute === minute - step) perMinute.push(f.calls.length);
+  for (let round = 0; round < 6; round++) await serve(f, new Set());
+  assert.equal(f.waiting().length, ids.length);
+  for (const id of ["gone-49", "gone-0"]) {
+    f.create(id);
+    await tick();
+    assert.equal(latest(holds[ids.indexOf(id)]).status, "ready", id);
   }
-  const counts = perMinute.map((total, index) => total - (perMinute[index - 1] ?? 0));
-  // The first minutes give each id its one burst; after that, about one
-  // lookup per slot per 60 s window (ten a minute), however long it runs.
-  const steady = counts.slice(15);
-  assert.ok(
-    steady.every((count) => count <= MAX_VIEWS),
-    `steady lookups per minute: ${steady.join(", ")}`,
-  );
-  assert.equal(lookedUp.size, ids.length, "every id is still looked up in turn");
-  assert.ok(f.pending().length <= MAX_VIEWS);
+  assert.equal(f.calls.length, ids.length, "no lookup beyond each one's first");
   for (const held of holds) held.release();
 });
 
@@ -294,15 +273,12 @@ test("ten views whose lookups failed give their slots to an existing view, and r
   await tick();
   await serve(f, new Set(["sales"]));
   assert.equal(latest(real).status, "ready");
-  // The view that gave its slot up is looked up again when it next has one.
-  const [parked] = f.views.waiting;
-  const asked = () => f.calls.filter((call) => call.id === `${PAGE}/${parked}`).length;
-  const before = asked();
+  // The other views are missing, which frees places: the view that gave its
+  // slot up is looked up again too.
+  await serve(f, new Set());
+  assert.deepEqual(f.views.waiting, []);
+  assert.ok(gone.every((held) => latest(held).reason === "missing"));
   real.release();
-  f.advance(VIEW_CLOSE_DELAY_MS);
-  await tick();
-  assert.equal(f.views.waiting.length, 0);
-  assert.equal(asked(), before + 1, `${parked} looks again`);
   for (const held of gone) held.release();
 });
 
@@ -323,56 +299,38 @@ test("an embed replaced within the close delay frees its slot for the one that r
   for (const held of [...holds, replacement]) held.release();
 });
 
-test("a mounted view whose document is missing asks once per window until the host makes it", async () => {
+test("a mounted view whose document is missing says so, asks once, and draws when the host makes it", async () => {
   const f = fixture();
   const held = f.views.hold("elsewhere");
   const seen = [];
   held.view$.subscribe((view) => seen.push(view));
   await tick();
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
-    f.calls.at(-1).reject(missing(`${PAGE}/elsewhere`));
-    await tick();
-    f.advance(retryDelay(attempt));
-    await tick();
-  }
-  assert.equal(f.calls.length, MISSING_ATTEMPTS);
+  f.calls[0].miss();
+  await tick();
+  f.advance(600_000);
+  await tick();
+  assert.equal(f.calls.length, 1);
   assert.deepEqual(
     seen.map((view) => view.status),
     ["pending", "unavailable"],
-    "no flash of missing while it retries",
   );
   assert.equal(seen.at(-1).sentence, "This chart isn't on this Page.");
-  // Held, the view is standing demand: one lookup at the end of each window.
-  for (const [index, window] of [...LOOK_AGAIN_MS, 60_000].entries()) {
-    f.advance(window);
-    await tick();
-    assert.equal(f.calls.length, MISSING_ATTEMPTS + index + 1, `window ${index + 1}`);
-    if (index < LOOK_AGAIN_MS.length) {
-      f.calls.at(-1).reject(missing(`${PAGE}/elsewhere`));
-      await tick();
-    }
-  }
-  // The host made the view: the running lookup finds it.
-  f.calls.at(-1).resolve(handle(viewDoc("Elsewhere")));
+  f.create("elsewhere");
   await tick();
   assert.equal(seen.at(-1).status, "ready");
   held.release();
 });
 
-test("a view nothing holds stops asking", async () => {
+test("a missing view nothing holds stops waiting", async () => {
   const f = fixture();
   const held = f.views.hold("elsewhere");
   await tick();
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
-    f.calls.at(-1).reject(missing(`${PAGE}/elsewhere`));
-    await tick();
-    f.advance(retryDelay(attempt));
-    await tick();
-  }
+  f.calls[0].miss();
   held.release();
-  f.advance(10 * lookAgainDelay(3));
+  f.advance(VIEW_CLOSE_DELAY_MS);
   await tick();
-  assert.equal(f.calls.length, MISSING_ATTEMPTS);
+  assert.equal(f.calls[0].signal.aborted, true);
+  assert.equal(f.calls.length, 1);
   assert.equal(f.scheduler.actions.length, 0);
 });
 
@@ -395,7 +353,7 @@ test("retirement stops every view, a late lookup never installs, and nothing ope
   assert.equal(replica.state$.snapshot().name, "retired");
   assert.equal(replica.doc, undefined);
   f.views.connected();
-  f.advance(10 * lookAgainDelay(3));
+  f.advance(600_000);
   await tick();
   assert.equal(f.calls.length, 1);
   held.release();
@@ -425,18 +383,14 @@ test("closing the Page's replica closes held views; the next connection reopens 
   held.release();
 });
 
-test("a halt stops every view's lookup, retry and rest, and what each view reads stays", async () => {
+test("a halt stops every view's lookup, retry and wait, and what each view reads stays", async () => {
   const f = fixture();
   const call = (viewId) => f.calls.findLast((c) => c.id === `${PAGE}/${viewId}`);
-  // A view whose document the host doesn't hold misses until it rests.
+  // A view whose document the host doesn't hold waits for it.
   const absent = f.views.hold("absent");
   await tick();
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
-    call("absent").reject(missing(call("absent").id));
-    await tick();
-    if (attempt < MISSING_ATTEMPTS) f.advance(retryDelay(attempt));
-    await tick();
-  }
+  call("absent").miss();
+  await tick();
   const ready = f.views.hold("ready");
   const looking = f.views.hold("looking");
   const retrying = f.views.hold("retrying");
@@ -448,7 +402,6 @@ test("a halt stops every view's lookup, retry and rest, and what each view reads
   const replicas = ids.map((id) => f.views.replica(id));
   const names = () => replicas.map((replica) => replica.state$.snapshot().name);
   assert.deepEqual(names(), ["absent", "ready", "opening", "retrying"]);
-  assert.equal(replicas[0].state$.snapshot().cooling, true);
   const holds = [absent, ready, looking, retrying];
   const emitted = holds.map(() => 0);
   const subscriptions = holds.map((held, i) => held.view$.subscribe(() => emitted[i]++));
@@ -459,16 +412,12 @@ test("a halt stops every view's lookup, retry and rest, and what each view reads
   assert.equal(
     f.scheduler.actions.filter((action) => !action.closed).length,
     0,
-    "no lookup, retry or look-again timer is armed after the halt",
+    "no lookup or retry timer is armed after the halt",
   );
   assert.equal(call("looking").signal.aborted, true);
   assert.deepEqual(names(), ["absent", "ready", "closed", "closed"]);
-  assert.deepEqual(replicas[0].state$.snapshot(), {
-    name: "absent",
-    id: `${PAGE}/absent`,
-    misses: 1,
-  });
-  // Past every retry, lookup timeout and look-again window.
+  assert.equal(call("absent").signal.aborted, true, "the wait ends");
+  // Past every retry and lookup timeout.
   f.advance(600_000);
   await tick();
   assert.equal(f.calls.length, lookups);
@@ -494,56 +443,22 @@ test("a halt stops every view's lookup, retry and rest, and what each view reads
   for (const held of [absent, ready, retrying, later]) held.release();
 });
 
-/** Answer `viewId`'s lookups "none" until its replica rests. */
-async function missUntilRest(f, viewId) {
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
-    const call = f.pending().find((c) => c.id === `${PAGE}/${viewId}`);
-    call.reject(missing(call.id));
-    await tick();
-    if (attempt < MISSING_ATTEMPTS) f.advance(retryDelay(attempt));
-    await tick();
-  }
-  assert.equal(f.views.replica(viewId).state$.snapshot().cooling, true, `${viewId} rests`);
-}
-
-test("after a halt no view gets or gives up a slot, so a waiting missing view keeps its turn's answer", async () => {
-  const f = fixture({ limit: 2 });
-  const first = f.views.hold("gone-0");
+test("after a halt no view gets or gives up a slot", async () => {
+  const f = fixture({ limit: 1 });
+  const first = f.views.hold("first");
+  const second = f.views.hold("second");
   await tick();
-  await missUntilRest(f, "gone-0");
-  const firstRest = f.scheduler.frame;
-  const second = f.views.hold("gone-1");
-  await tick();
-  await missUntilRest(f, "gone-1");
-  // A fresh view takes gone-0's slot; gone-0 waits ranked missing.
-  const third = f.views.hold("gone-2");
-  await tick();
-  assert.deepEqual(f.views.waiting, ["gone-0"]);
-  await missUntilRest(f, "gone-2");
-  // gone-0's window has ended, so its turn comes when a slot holder's rest
-  // ends; both slot holders, which rested later, still rest.
-  f.advance(firstRest + lookAgainDelay(1) + 500 - f.scheduler.frame);
-  await tick();
-  assert.ok(["gone-1", "gone-2"].every((id) => f.views.replica(id).state$.snapshot().cooling));
-  assert.equal(f.views.replica("gone-0").due, true);
-  assert.deepEqual(f.views.open, ["gone-1", "gone-2"]);
-  const holds = [first, second, third];
-  const before = holds.map(latest);
-  const emitted = holds.map(() => 0);
-  const subscriptions = holds.map((held, i) => held.view$.subscribe(() => emitted[i]++));
-  const lookups = f.calls.length;
-
+  assert.deepEqual(f.views.waiting, ["second"]);
   f.halt();
-  await tick();
+  // The first view's answer was on its way; it frees no place.
+  f.calls[0].miss();
   f.advance(600_000);
   await tick();
-  assert.equal(f.calls.length, lookups, "no lookup runs");
-  assert.deepEqual(f.views.waiting, ["gone-0"]);
-  assert.deepEqual(f.views.open, ["gone-1", "gone-2"]);
-  assert.deepEqual(holds.map(latest), before, "each view reads what it read before the halt");
-  assert.deepEqual(emitted, [1, 1, 1], "no holder sees a change");
-  for (const subscription of subscriptions) subscription.unsubscribe();
-  for (const held of holds) held.release();
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual([f.views.open, f.views.waiting], [["first"], ["second"]]);
+  assert.equal(latest(second).reason, "limit");
+  first.release();
+  second.release();
 });
 
 test("a view in its close delay at the halt closes when the delay ends, and nothing else moves", async () => {
@@ -603,9 +518,9 @@ test("before a connection, a held view this tab stored draws, and one it didn't 
     [`${PAGE}/sales`, `${PAGE}/costs`],
     "each held view reads this tab's copy once",
   );
-  assert.equal(f.views.replica("sales").state$.snapshot().via, "stored");
+  assert.equal(f.views.replica("sales").state$.snapshot().stored, true);
   // This tab stored the sales view, not the costs one.
-  await serve(f, new Set(["sales"]));
+  await serve(f, new Set(["sales"]), { stored: true });
   assert.equal(latest(sales).status, "ready");
   assert.equal(latest(sales).view.title, "sales");
   assert.deepEqual(latest(costs), { status: "pending" }, "a stored miss is not a verdict");
@@ -627,11 +542,11 @@ test("before a connection, a held view this tab stored draws, and one it didn't 
   costs.release();
 });
 
-test("a stored miss holds its slot until the connection answers, even with a view waiting", async () => {
+test("a stored miss holds its place until the connection answers, even with a view waiting", async () => {
   const f = fixture({ linked: false, stored: true, limit: 1 });
   const first = f.views.hold("first");
   await tick();
-  await serve(f, new Set());
+  await serve(f, new Set(), { stored: true });
   assert.deepEqual(f.views.replica("first").state$.snapshot(), { name: "closed", checked: true });
   // A view named while the slot is taken waits until a connection is
   // admitted, even if this tab stored it: the slot rules don't evict a stored
@@ -644,14 +559,12 @@ test("a stored miss holds its slot until the connection answers, even with a vie
   assert.deepEqual(latest(first), { status: "pending" });
   assert.equal(latest(second).reason, "limit");
   // On the connection the first view is looked up; once the host answers it
-  // holds none, the slot goes to the view that waited.
+  // holds none, the view that waited is looked up.
   f.connect();
   await tick();
   assert.equal(f.calls.at(-1).id, `${PAGE}/first`);
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++)
-    await serve(f, new Set(["second"]), retryDelay(attempt));
-  await tick();
-  assert.deepEqual(f.views.open, ["second"]);
+  await serve(f, new Set(["second"]));
+  assert.deepEqual(f.views.open, ["first", "second"]);
   await serve(f, new Set(["second"]));
   assert.equal(latest(second).status, "ready");
   first.release();

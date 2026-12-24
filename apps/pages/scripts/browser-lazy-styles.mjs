@@ -22,9 +22,15 @@ export const LAZY_STYLES = Object.freeze({
   "sharing-panel.css": "before",
   "sources-panel.css": "before",
   "wordgard.css": "before",
+  "choice-menu.css": "after",
   "formatting-toolbar.css": "after",
+  "get-started.css": "after",
+  "go-to.css": "after",
+  "library-list.css": "after",
+  "page-menu.css": "after",
   "page-outline.css": "after",
-  "starter-cards.css": "after",
+  "page-rail.css": "after",
+  "phone-sheet.css": "after",
   "sub-pages.css": "after",
 });
 

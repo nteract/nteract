@@ -1,5 +1,7 @@
 import * as A from "@automerge/automerge/slim";
 import { nativeBlock } from "./wordgard-binding.ts";
+import { commentTables } from "../model/comment-table.ts";
+import { CellSelection } from "wordgard/table";
 import { Decoration } from "wordgard/editor";
 import { rangeHighlights } from "./range-highlights.ts";
 import { selectedEmbedLabel, selectionContext } from "../model/comments.ts";
@@ -59,7 +61,11 @@ export type CollaborationReplica = {
   canWrite?: boolean;
 };
 export type CommentThreadLike = { id: string; state: string; target?: CommentAnchor | null };
-export type CommentRange = { id: string; from: number; to: number; state: string };
+export type CommentRange = { id: string; from: number; to: number; state: string; cell?: true };
+type AnchorRanges = WeakMap<
+  object,
+  { map: ProjectionMap | null | undefined; ranges: Omit<CommentRange, "id" | "state">[] }
+>;
 export type ChangeOpRange = { hash: string; actor: string; startOp: number; maxOp: number };
 export type CollaborationChangeEvent = {
   remote?: boolean;
@@ -191,7 +197,26 @@ export function wordgardCommentSelection(
   editor: Pick<Wordgard, "state"> | null | undefined,
   map: ProjectionMap | null | undefined,
   selection: Pick<GardSelection, "anchor" | "head"> | null | undefined = editor?.state.selection,
-): { text: string; occurrence: number; label?: "Chart" | "Image" } | null {
+): (import("./comment-draft.ts").CommentDraftSelection & { label?: "Chart" | "Image" }) | null {
+  if (selection instanceof CellSelection) {
+    // Wordgard's anchor and head cover only the active cell. Its ranges
+    // are in document order, including empty cells, in either drag direction.
+    const { ranges } = selection;
+    const first = mapped(map?.wgToAm, ranges[0].from - 1);
+    const last = mapped(map?.wgToAm, ranges[ranges.length - 1].from - 1);
+    const source = replica.doc?.blocks[id]?.richText;
+    if (
+      first === null ||
+      last === null ||
+      source?.[first] !== "\ufffc" ||
+      source[last] !== "\ufffc"
+    )
+      return null;
+    return {
+      cells: { first, last },
+      text: ranges.length === 1 ? "Cell" : `${ranges.length} cells`,
+    };
+  }
   const range = selectionRange(replica, id, selection, map);
   if (!range || range.from === range.to || !replica.doc) return null;
   const source = replica.doc.blocks[id].richText;
@@ -218,30 +243,40 @@ export function wordgardCommentRanges(
   id: string,
   map: ProjectionMap | null | undefined,
   threads: readonly CommentThreadLike[],
-  cache: WeakMap<
-    object,
-    { map: ProjectionMap | null | undefined; context: SelectionContext | undefined }
-  > | null = null,
+  cache: AnchorRanges | null = null,
 ): CommentRange[] {
   if (!textObject(doc, id)) return [];
 
+  let tables: ReturnType<typeof commentTables> | undefined;
   const resolve = (target: SelectionAnchor) => {
-    if (!cache || !target || typeof target !== "object") return selectionContext(doc, target);
-    const hit = cache.get(target);
-    if (hit && hit.map === map) return hit.context;
-    const context = selectionContext(doc, target);
-    cache.set(target, { map, context });
-    return context;
+    const hit = cache?.get(target);
+    if (hit && hit.map === map) return hit.ranges;
+    const ranges: Omit<CommentRange, "id" | "state">[] = [];
+    const context = selectionContext(doc, target, {
+      tables: target.cells ? (tables ??= commentTables(doc)) : undefined,
+      onCell(start, end) {
+        const from = mapped(map?.amToWg, start),
+          to = mapped(map?.amToWg, end);
+        if (from !== null && to !== null && from > 0)
+          ranges.push({ from: from - 1, to: to + 1, cell: true });
+      },
+    });
+    if (context?.status !== "attached" || context.start.blockId !== id) return [];
+    if (!target.cells) {
+      const from = mapped(map?.amToWg, context.start.offsetUtf16);
+      const to = mapped(map?.amToWg, context.end.offsetUtf16);
+      if (from !== null && to !== null && from < to) ranges.push({ from, to });
+    }
+    cache?.set(target, { map, ranges });
+    return ranges;
   };
   return threads.flatMap((thread) => {
     if (thread.target?.kind !== "selection" || thread.target.anchor?.blockId !== id) return [];
-    const context = resolve(thread.target);
-    if (context?.status !== "attached" || context.start.blockId !== id) return [];
-    const from = mapped(map?.amToWg, context.start.offsetUtf16);
-    const to = mapped(map?.amToWg, context.end.offsetUtf16);
-    return from !== null && to !== null && from < to
-      ? [{ id: thread.id, from, to, state: thread.state }]
-      : [];
+    return resolve(thread.target).map((range) => ({
+      ...range,
+      id: thread.id,
+      state: thread.state,
+    }));
   });
 }
 
@@ -309,10 +344,7 @@ export function createWordgardCollaboration({
     return typeof target === "string" ? target : (target?.id ?? target?.thread_id);
   };
 
-  const anchors: WeakMap<
-    object,
-    { map: ProjectionMap | null | undefined; context: SelectionContext | undefined }
-  > = new WeakMap();
+  const anchors: AnchorRanges = new WeakMap();
   const commentRanges = () =>
     wordgardCommentRanges(replica.doc, id, getCurrent()?.map, getThreads(), anchors);
 
@@ -558,6 +590,47 @@ export function createWordgardCollaboration({
     illumination = illumination.filter((mark) => mark.until > now()).slice(-128);
   }
 
+  function decorateComments(
+    cells: boolean,
+    paint: (range: CommentRange, attributes: Record<string, string>) => void,
+  ) {
+    const target = getTarget();
+    const created = typeof target === "object" && target?.source === "created";
+    for (const range of commentRanges()) {
+      if (!!range.cell !== cells || (range.state !== "open" && range.id !== activeId())) continue;
+      const active = range.id === activeId();
+      paint(range, {
+        class:
+          "comment-passage" +
+          (active ? " comment-passage-active" : "") +
+          (active && created ? " comment-passage-created" : ""),
+        "data-comment-thread": range.id,
+      });
+    }
+    const draft = getDraft();
+    if (draft?.target?.kind === "selection" && !!draft.target.cells === cells) {
+      for (const range of wordgardCommentRanges(
+        replica.doc,
+        id,
+        getCurrent()?.map,
+        [{ id: "draft", state: "open", target: draft.target }],
+        anchors,
+      ))
+        paint(range, { class: "comment-draft-passage", "data-comment-draft": "" });
+    }
+  }
+
+  // Decorate the cell itself so an empty cell also has a visible target.
+  function cellComments() {
+    const entries: [Decoration.Point, number][] = [];
+    decorateComments(true, (range, attrs) =>
+      entries.push([Decoration.Point.attributes(attrs), range.from]),
+    );
+    // Threads arrive in creation order. A newly sent draft can also
+    // overlap its stored thread for one paint.
+    return Decoration.Point.set(entries.sort((a, b) => a[1] - b[1]));
+  }
+
   function ranges() {
     const entries: [Decoration.Range, number, number][] = [];
 
@@ -595,29 +668,7 @@ export function createWordgardCollaboration({
         "data-progress-target": String(passage.index),
       });
     }
-    const target = getTarget();
-    const created = typeof target === "object" && target?.source === "created";
-    for (const range of commentRanges()) {
-      if (range.state !== "open" && range.id !== activeId()) continue;
-      const active = range.id === activeId();
-      add(range.from, range.to, {
-        class:
-          "comment-passage" +
-          (active ? " comment-passage-active" : "") +
-          (active && created ? " comment-passage-created" : ""),
-        "data-comment-thread": range.id,
-      });
-    }
-    // The open composer's passage stays marked while focus is in the popover,
-    // which also anchors the popover to these elements.
-    const draft = getDraft();
-    if (draft?.target?.kind === "selection") {
-      const [range] = wordgardCommentRanges(replica.doc, id, getCurrent()?.map, [
-        { id: "draft", state: "open", target: draft.target },
-      ]);
-      if (range)
-        add(range.from, range.to, { class: "comment-draft-passage", "data-comment-draft": "" });
-    }
+    decorateComments(false, (range, attrs) => add(range.from, range.to, attrs));
     const doc = replica.doc;
     const object = textObject(doc, id);
     const current = getCurrent();
@@ -766,7 +817,10 @@ export function createWordgardCollaboration({
     const range = commentRanges().find((range) => range.id === threadId);
     if (!range) return false;
     if (scroll) {
-      const { node } = editor.domAtPos(range.from);
+      // A cell range starts before the cell. domAtPos there can return
+      // the whole row, which leaves a far-right column out of view.
+      const cell = range.cell && editor.nodeDOM(range.from);
+      const node = cell || editor.domAtPos(range.from).node;
       const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
       element?.scrollIntoView?.({ block: "center", inline: "nearest" });
     }
@@ -777,6 +831,7 @@ export function createWordgardCollaboration({
   }
 
   return {
+    cellComments,
     ranges,
     carets,
     nextRepaint,

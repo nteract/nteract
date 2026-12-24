@@ -146,26 +146,23 @@ test("slugged links resolve to the same published Page and asset paths do not", 
   assert.equal(slackPageId(`${origin}/p/${id}/preview.json`, origin), null);
 });
 
-test("slackTarget resolves Pages and Projects (including /s/ and slugs) and rejects asset paths", () => {
+test("slackTarget resolves Pages and Projects (including slugs) and rejects /s/ and asset paths", () => {
   const projectId = `prj_${id}`;
+  const legacyProjectId = `sp_${id}`;
   assert.deepEqual(slackTarget(`${origin}/p/${id}`, origin), { kind: "page", pageId: id });
   assert.deepEqual(slackTarget(`${origin}/p/${id}/My-Page`, origin), { kind: "page", pageId: id });
   assert.deepEqual(slackTarget(`${origin}/project/${projectId}`, origin), {
     kind: "project",
     projectId,
   });
+  assert.equal(slackTarget(`${origin}/project/${legacyProjectId}`, origin), null);
   assert.deepEqual(slackTarget(`${origin}/project/${projectId}/Launch-Plan`, origin), {
     kind: "project",
     projectId,
   });
-  assert.deepEqual(slackTarget(`${origin}/s/${projectId}`, origin), {
-    kind: "project",
-    projectId,
-  });
-  assert.deepEqual(slackTarget(`${origin}/s/${projectId}/Launch-Plan#intro`, origin), {
-    kind: "project",
-    projectId,
-  });
+  assert.equal(slackTarget(`${origin}/s/${projectId}`, origin), null);
+  assert.equal(slackTarget(`${origin}/s/${legacyProjectId}`, origin), null);
+  assert.equal(slackTarget(`${origin}/s/${projectId}/Launch-Plan#intro`, origin), null);
   assert.equal(slackPageId(`${origin}/project/${projectId}`, origin), null);
   assert.equal(slackTarget(`${origin}/project/${projectId}/preview.json`, origin), null);
   assert.equal(slackTarget(`${origin}/project/${projectId}/preview.png`, origin), null);
@@ -229,6 +226,7 @@ test("Project Slack unfurls and details emit /project/<id> URLs and never expose
         source: "composer",
         unfurl_id: "composer-project",
         links: [
+          { url: `${origin}/project/${projectId}` },
           { url: `${origin}/s/${projectId}` },
           { url: `${origin}/project/${missingProjectId}` },
         ],
@@ -238,8 +236,9 @@ test("Project Slack unfurls and details emit /project/<id> URLs and never expose
     { send },
   );
   assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.metadata.entities.length, 2);
   const [publishedEntity, missingEntity] = calls[0].body.metadata.entities;
-  assert.equal(publishedEntity.app_unfurl_url, `${origin}/s/${projectId}`);
+  assert.equal(publishedEntity.app_unfurl_url, `${origin}/project/${projectId}`);
   assert.equal(publishedEntity.url, `${origin}/project/${projectId}`);
   assert.deepEqual(publishedEntity.external_ref, { id: projectId, type: "pages.project" });
   assert.equal(publishedEntity.entity_payload.attributes.display_type, "Project");
@@ -292,4 +291,115 @@ test("Project Slack unfurls and details emit /project/<id> URLs and never expose
   const serialized = JSON.stringify(calls);
   assert.ok(!serialized.includes(docPageId), "Slack payloads must never expose document_id");
   assert.doesNotMatch(serialized, /must-not-leak/);
+});
+
+test("unfurls read stored preview records; a lookup that fails is retried, never sent without its image", async () => {
+  const projectId = `prj_${id}`;
+  const objects = new Map();
+  const bucket = {
+    get: async (key) => (objects.has(key) ? { text: async () => objects.get(key) } : null),
+    put: async (key, value) => void objects.set(key, value),
+    delete: async (key) => void objects.delete(key),
+  };
+  const record = (age) =>
+    JSON.stringify({
+      revision: 3,
+      title: "Stored",
+      description: "From the record",
+      author: "",
+      asset_id: "a".repeat(64),
+      mime_type: "image/png",
+      published_at: "2026-11-14T12:00:00Z",
+      checked_at: Date.now() - age,
+    });
+  const down = { getByName: () => ({ fetch: async () => new Response(null, { status: 500 }) }) };
+  const stored = { ...env, PAGES_ASSETS: bucket, PAGES: down, PROJECTS: down, CATALOGS: down };
+  const calls = [];
+  const send = async (url, options) => {
+    calls.push(JSON.parse(options.body));
+    return Response.json({ ok: true });
+  };
+  const share = async (url, options = {}) =>
+    handleSlackPreview(
+      await signed({
+        type: "event_callback",
+        team_id: "T_TEST",
+        event: { type: "link_shared", channel: "C_TEST", message_ts: "1.2", links: [{ url }] },
+      }),
+      stored,
+      { send, ...options },
+    );
+  const image = () => calls.at(-1).metadata.entities[0].entity_payload.fields.preview?.image_url;
+
+  // Fresh records answer with every host down.
+  objects.set(`public-previews/p/${id}`, record(0));
+  objects.set(
+    `public-previews/project/${projectId}`,
+    JSON.stringify({ page_id: id, checked_at: Date.now() }),
+  );
+  await share(`${origin}/p/${id}`);
+  assert.equal(image(), `${origin}/p/${id}/preview.png?v=3`);
+  await share(`${origin}/project/${projectId}`);
+  assert.equal(image(), `${origin}/project/${projectId}/preview.png?v=3`);
+  assert.equal(calls.at(-1).metadata.entities[0].entity_payload.attributes.title.text, "Stored");
+  assert.ok(!JSON.stringify(calls).includes("a".repeat(64)));
+
+  // An old record answers at once; its check is held behind the reply.
+  objects.set(`public-previews/p/${id}`, record(60_000));
+  const held = [];
+  await share(`${origin}/p/${id}`, { background: (work) => held.push(work) });
+  assert.equal(image(), `${origin}/p/${id}/preview.png?v=3`);
+  // The lookup itself is held, and so is the check it started.
+  assert.equal(held.length, 2);
+  await Promise.all(held);
+
+  // No record and no answer: Slack retries. A card without the image is not sent.
+  objects.delete(`public-previews/p/${id}`);
+  const sent = calls.length;
+  await assert.rejects(share(`${origin}/p/${id}`), { status: 503 });
+  await assert.rejects(share(`${origin}/project/${projectId}`), { status: 503 });
+  objects.delete(`public-previews/project/${projectId}`);
+  await assert.rejects(share(`${origin}/project/${projectId}`));
+  assert.equal(calls.length, sent);
+
+  // A link that fails does not hold back one that answers. The error still
+  // asks Slack to send the event again.
+  objects.set(`public-previews/p/${id}`, record(0));
+  const mixed = await signed({
+    type: "event_callback",
+    team_id: "T_TEST",
+    event: {
+      type: "link_shared",
+      channel: "C_TEST",
+      message_ts: "1.2",
+      links: [{ url: `${origin}/project/${projectId}` }, { url: `${origin}/p/${id}` }],
+    },
+  });
+  await assert.rejects(handleSlackPreview(mixed, stored, { send }), { status: 503 });
+  assert.equal(calls.length, sent + 1);
+  assert.equal(calls.at(-1).metadata.entities.length, 1);
+  assert.equal(image(), `${origin}/p/${id}/preview.png?v=3`);
+
+  // A lookup that outlasts its budget is an error, but its work is held, so
+  // the pointer is stored and the next delivery reads it.
+  const slow = {
+    getByName: () => ({
+      fetch: async () => {
+        await new Promise((done) => setTimeout(done, 900));
+        return Response.json({ owner: "owner-1", page_id: id });
+      },
+    }),
+  };
+  const ok = { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) };
+  Object.assign(stored, { PROJECTS: slow, CATALOGS: ok, PAGES: ok });
+  const late = [];
+  const background = (work) => late.push(work);
+  await assert.rejects(share(`${origin}/project/${projectId}`, { background }), {
+    message: "Preview check timed out",
+  });
+  await Promise.all(late);
+  assert.equal(JSON.parse(objects.get(`public-previews/project/${projectId}`)).page_id, id);
+  Object.assign(stored, { PROJECTS: down, CATALOGS: down, PAGES: down });
+  await share(`${origin}/project/${projectId}`, { background });
+  assert.equal(image(), `${origin}/project/${projectId}/preview.png?v=3`);
 });

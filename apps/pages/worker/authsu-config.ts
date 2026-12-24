@@ -11,7 +11,9 @@
 
 import { issuerProfilePicture, parseOidcSigningAlgorithms } from "@nteract/session";
 import { identityProvider } from "../identity-provider.ts";
+import { serverMisconfiguredResponse } from "./error-page.ts";
 import { isLoopbackHost } from "./http-safety.ts";
+import { validPageLimit } from "./quota-rule-match.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type AuthenticatedConnection = import("@nteract/identity").AuthenticatedConnection;
@@ -31,8 +33,26 @@ export type AuthsuClaims = {
   email?: unknown;
   iat?: number;
   extensionClaims?: Record<string, unknown>;
+  numericExtensionClaims?: Record<string, unknown>;
   [key: string]: unknown;
 };
+
+/** Optional numeric ID-token or introspection claim naming an account's Page quota entitlement. */
+export const AUTHSU_PAGE_LIMIT_CLAIM = "pages_page_limit";
+
+export function authsuPageLimit(
+  claims:
+    | {
+        numericExtensionClaims?: Record<string, unknown>;
+        [key: string]: unknown;
+      }
+    | null
+    | undefined,
+): number | undefined {
+  const raw =
+    claims?.numericExtensionClaims?.[AUTHSU_PAGE_LIMIT_CLAIM] ?? claims?.[AUTHSU_PAGE_LIMIT_CLAIM];
+  return validPageLimit(raw) ? (raw as number) : undefined;
+}
 
 /**
  * The principal namespace authsu accounts sign in under on this deployment.
@@ -187,7 +207,7 @@ export function authsuSignIn(
  * `AuthsuConfigError` (two sign-in providers, an unparseable public origin) is
  * left to the request that meets it.
  */
-export function authsuConfigFailure(env: PagesEnv): Response | null {
+export function authsuConfigFailure(env: PagesEnv, request?: Request): Response | null {
   try {
     if (!authsuIssuer(env)) return null;
     authsuOAuthMode(env);
@@ -204,10 +224,7 @@ export function authsuConfigFailure(env: PagesEnv): Response | null {
       reason: error.message,
       timestamp: new Date().toISOString(),
     });
-    return Response.json(
-      { error: "Pages is misconfigured", code: "server_misconfigured" },
-      { status: 500, headers: { "cache-control": "no-store" } },
-    );
+    return serverMisconfiguredResponse(request);
   }
 }
 
@@ -231,6 +248,7 @@ export function authsuIdentity(
   const name = typeof claims.name === "string" ? claims.name.trim() : "";
   const avatarUrl = issuerProfilePicture(config.issuer, claims.picture);
   const email = typeof claims.email === "string" ? claims.email.trim() : "";
+  const entitledPageLimit = authsuPageLimit(claims);
   return {
     principal,
     operator: "browser",
@@ -244,6 +262,7 @@ export function authsuIdentity(
       ...(name ? { displayName: name } : {}),
       ...(avatarUrl && { avatarUrl }),
       ...(email ? { email, emailVerified: false } : {}),
+      ...(entitledPageLimit !== undefined ? { entitledPageLimit } : {}),
     },
   };
 }

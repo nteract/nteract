@@ -1,4 +1,4 @@
-import { OUTPUT_FRAME_URL } from "./anywidget-view.ts";
+import { OUTPUT_FRAME_URL } from "./output-view.ts";
 
 /**
  * PAGES_LIBRARY_ORIGIN: the public origin that serves this deployment's view

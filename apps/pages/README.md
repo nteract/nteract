@@ -16,19 +16,18 @@ anchored to passages. People write in the Wordgard editor. Agents read and edit
 the same content over HTTP and MCP. Projects organize Pages. Code blocks display
 source; notebooks execute it.
 
-[DIRECTION.md](DIRECTION.md) is the one direction for this work: where Pages
-is going, the order of work, and the rules for deployed targets. Read it
-before changing the document model, sync, or agent tools.
+Pages is feature-complete; current work is polish and performance. Read
+[AGENTS.md](AGENTS.md) before changing the document model, sync, or agent
+tools.
 
 ## Documents
 
 | Doc | Read it for |
 | --- | --- |
 | [AGENTS.md](AGENTS.md) | Contributor rules and workflow |
-| [DIRECTION.md](DIRECTION.md) | Destination, what changes, order of work, rules for targets |
 | [REFERENCE.md](REFERENCE.md) | Current host, viewer and tool behavior on `main` |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Targets, release, rollback, operations |
-| [UPSTREAM.md](UPSTREAM.md) | Direct Automerge sync and Wordgard patch setup |
+| [UPSTREAM.md](UPSTREAM.md) | Direct Automerge sync and the Wordgard release Pages uses |
 
 ## Architecture
 
@@ -123,14 +122,12 @@ work from `apps/pages`:
 ```sh
 pnpm install --filter @nteract/pages...   # from the repository root
 cd apps/pages
-pnpm run setup
 pnpm run build
 pnpm run dev
 ```
 
 `pnpm install` installs the locked dependencies; without the filter it installs
-the whole workspace. Setup materializes and patches a local copy of Wordgard.
-Run it again after an install. Rebuild after source changes. Dev
+the whole workspace. Rebuild after source changes. Dev
 serves `http://localhost:9894`; `PAGES_PORT` picks another port.
 
 `PAGES_HOST=127.0.0.1` serves the same server as `http://127.0.0.1:9894`. Use
@@ -176,7 +173,7 @@ a fresh fixture and reports a pass on retry as flaky; more flaky suites than
 `PAGES_E2E_MAX_FLAKY` (default 1) also fail the run. Each suite's result is
 appended to `results.jsonl` and `summary.json` as it finishes.
 
-The Pages experiment workflow runs pnpm install, setup, typecheck, the unit
+The Pages experiment workflow runs pnpm install, typecheck, the unit
 suite in shards, and the Pages build. One of its jobs builds and checks the
 release package without publishing it. The separate Pages browser E2E workflow
 runs on relevant pushes to `main`. Add the `ci:pages-e2e` label to run it on

@@ -1,4 +1,5 @@
 import { assertSessionKeyring, SessionKeyringError } from "@nteract/session";
+import { serverMisconfiguredResponse } from "./error-page.ts";
 
 /**
  * A 500 for every request, `/health` included, while
@@ -12,6 +13,7 @@ export function sessionKeysFailure(
     | import("@nteract/session").SessionKeyringEnvironment
     | import("../types/pages.d.ts").PagesEnv
     | undefined,
+  request?: Request,
 ): Response | null {
   try {
     assertSessionKeyring(env as import("@nteract/session").SessionKeyringEnvironment | undefined);
@@ -24,9 +26,6 @@ export function sessionKeysFailure(
       reason: error.message,
       timestamp: new Date().toISOString(),
     });
-    return Response.json(
-      { error: "Pages is misconfigured", code: "server_misconfigured" },
-      { status: 500, headers: { "cache-control": "no-store" } },
-    );
+    return serverMisconfiguredResponse(request);
   }
 }

@@ -529,7 +529,6 @@ test("a stored miss reads as unreachable only while the Page shows Offline, and 
         finds.push({ id, resolve, reject });
         signal?.addEventListener("abort", () => reject(signal.reason ?? Error("aborted")));
       }),
-    link: () => (up ? 1 : undefined),
     linked: () => up,
     stored: () => true,
     derive: async () => "sources-derived",

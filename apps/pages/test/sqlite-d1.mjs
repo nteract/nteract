@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 /** D1 refuses a `LIKE` or `GLOB` pattern longer than this many UTF-8 bytes
@@ -148,4 +148,127 @@ export function sqliteD1(t, name = "pages-d1-") {
     rmSync(directory, { recursive: true, force: true });
   });
   return { path, open };
+}
+
+const versionOf = (n) => String(n).padStart(8, "0");
+const isRead = (sql) => /^\s*(SELECT|WITH)\b/i.test(sql);
+
+/** A primary and one replica behind D1's Sessions API. Nothing reaches the
+ * replica until `replicate()`. As in D1:
+ *
+ * - a query on the binding goes to the primary, and so does every write;
+ * - a session's read may use the replica unless it starts "first-primary", or
+ *   the replica is behind what the session has seen or its bookmark names;
+ * - a bookmark this database never issued fails.
+ *
+ * `served` lists what answered each call, as `primary` or `replica`. Set
+ * `replicaMode` to "fail" for a replica that rejects every read. */
+export class ReplicatedD1 {
+  version = 0;
+  served = [];
+  replicaMode = "ok";
+  #replica = null;
+  #replicaVersion = 0;
+  #directory;
+  constructor(primary, directory) {
+    this.primary = primary;
+    this.#directory = directory;
+  }
+  /** Bring the replica up to the primary's current version. */
+  replicate() {
+    const path = join(this.#directory, `replica-${this.version}.sqlite`);
+    if (!existsSync(path)) this.primary.sqlite.prepare("VACUUM INTO ?").run(path);
+    this.#replica?.sqlite.close();
+    this.#replica = new SqliteD1(path);
+    this.#replicaVersion = this.version;
+  }
+  close() {
+    this.#replica?.sqlite.close();
+  }
+  rows(sql, ...values) {
+    return this.primary.rows(sql, ...values);
+  }
+  prepare(sql) {
+    return this.#statement(sql, [], null);
+  }
+  batch(statements) {
+    return this.#batch(statements, null);
+  }
+  withSession(start = "first-unconstrained") {
+    const constraint = start.startsWith("first-");
+    const session = {
+      primaryNext: start === "first-primary",
+      seen: constraint ? 0 : Number(start),
+      bookmark: constraint ? null : start,
+    };
+    return {
+      prepare: (sql) => this.#statement(sql, [], session),
+      batch: (statements) => this.#batch(statements, session),
+      getBookmark: () => session.bookmark,
+    };
+  }
+  #statement(sql, values, session) {
+    return {
+      sql,
+      values,
+      bind: (...next) => this.#statement(sql, next, session),
+      first: async () => (await this.#call(sql, values, "all", session)).results[0] ?? null,
+      all: () => this.#call(sql, values, "all", session),
+      run: () => this.#call(sql, values, "run", session),
+    };
+  }
+  /** The database that answers, once the session's constraint is applied. */
+  #choose(read, session) {
+    if (session && session.seen > this.version) throw new Error("injected: unknown bookmark");
+    const replica =
+      session &&
+      read &&
+      this.#replica &&
+      !session.primaryNext &&
+      this.#replicaVersion >= session.seen;
+    if (session) session.primaryNext = false;
+    this.served.push(replica ? "replica" : "primary");
+    if (replica && this.replicaMode === "fail") throw new Error("injected replica failure");
+    return replica ? this.#replica : this.primary;
+  }
+  #answered(db, session) {
+    if (!session) return;
+    session.seen = Math.max(
+      session.seen,
+      db === this.primary ? this.version : this.#replicaVersion,
+    );
+    session.bookmark = versionOf(session.seen);
+  }
+  #meta(db, result) {
+    const primary = db === this.primary;
+    const served_by_region = primary ? "ENAM" : "WNAM";
+    return { ...result, meta: { ...result.meta, served_by_primary: primary, served_by_region } };
+  }
+  async #call(sql, values, method, session) {
+    const read = isRead(sql);
+    const db = this.#choose(read, session);
+    const result = await db
+      .prepare(sql)
+      .bind(...values)
+      [method]();
+    if (!read) this.version++;
+    this.#answered(db, session);
+    return this.#meta(db, result);
+  }
+  async #batch(statements, session) {
+    const db = this.#choose(false, session);
+    const results = await db.batch(
+      statements.map(({ sql, values }) => db.prepare(sql).bind(...values)),
+    );
+    this.version++;
+    this.#answered(db, session);
+    return results.map((result) => this.#meta(db, result));
+  }
+}
+
+export function replicatedD1(t) {
+  const file = sqliteD1(t, "pages-d1-replicated-");
+  const db = new ReplicatedD1(file.open(), dirname(file.path));
+  t.after(() => db.close());
+  return db;
 }

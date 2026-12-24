@@ -38,6 +38,7 @@ export type InboxView = "waiting" | "unread" | "open" | "resolved";
 export type PageRoute =
   | { kind: "projects"; path: string }
   | { kind: "inbox"; inbox: InboxView; path: string }
+  | { kind: "trash"; path: string }
   | { kind: "pages"; library: LibraryView; path: string }
   | { kind: "project"; projectId: string; path: string; slug: string | null }
   | { kind: "page"; pageId: string; path: string; slug: string | null }
@@ -180,9 +181,14 @@ export const pageThreadUrl = (
   threadId: string,
 ): string => `${pageUrl(origin, page)}?thread=${encodeURIComponent(threadId)}`;
 
-// New Projects get prj_ IDs; sp_ IDs predate the Project name and stay valid.
 export const projectIdPattern =
-  /^(prj|sp)_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  /^prj_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * The library's `project` for the Pages in no Project (list_pages'
+ * `project_id: "none"`). No Project ID spells it.
+ */
+export const NO_PROJECT = "none";
 
 export const isProjectId = (id: unknown): id is string =>
   typeof id === "string" && projectIdPattern.test(id);
@@ -299,6 +305,8 @@ export const defaultLibraryGroup = (sort: unknown): LibraryGroup =>
  * - A Project holds only its owner's Pages, so a Project filter lists Your
  *   items (`access: "owned"`), and the shared tab takes no Project:
  *   list_pages refuses `access: "shared"` with `project_id`.
+ *   NO_PROJECT in a Project's place lists the Pages in no Project, which are
+ *   owned too.
  * - Date groups need a dated sort; under any other the rows show ungrouped.
  */
 export function normalizeLibraryView(input: LibraryViewInput | null = {}): LibraryView {
@@ -306,7 +314,10 @@ export function normalizeLibraryView(input: LibraryViewInput | null = {}): Libra
   const sort =
     LIBRARY_SORTS.find((entry) => entry.value === value.sort)?.value ?? LIBRARY_DEFAULTS.sort;
   const access = LIBRARY_ACCESS.find((entry) => entry === value.access) ?? null;
-  const projectId = access !== "shared" && isProjectId(value.projectId) ? value.projectId : null;
+  const projectId =
+    access !== "shared" && (isProjectId(value.projectId) || value.projectId === NO_PROJECT)
+      ? value.projectId
+      : null;
   const matchedGroup = LIBRARY_GROUPS.find((entry) => entry === value.group);
   const requested =
     value.group === null || value.group === "none"
@@ -418,6 +429,9 @@ export const inboxPath = (view: unknown = INBOX_VIEWS[0]): string => {
   const current = normalizeInboxView(view);
   return current === INBOX_VIEWS[0] ? INBOX_PATH : `${INBOX_PATH}?view=${current}`;
 };
+// Trash (viewer/TrashView.tsx): the account's own trashed Pages. It has no
+// view to keep, so its address is the bare path.
+export const TRASH_PATH = "/trash";
 /**
  * Index routes render from the shell alone; the editor chunk waits until a
  * Page opens. Home (/) is the library too but starts the editor at boot,
@@ -425,8 +439,11 @@ export const inboxPath = (view: unknown = INBOX_VIEWS[0]): string => {
  */
 export const isIndexRoute = (
   route: PageRoute | null | undefined,
-): route is Extract<PageRoute, { kind: "projects" | "pages" | "inbox" }> =>
-  route?.kind === "projects" || route?.kind === "pages" || route?.kind === "inbox";
+): route is Extract<PageRoute, { kind: "projects" | "pages" | "inbox" | "trash" }> =>
+  route?.kind === "projects" ||
+  route?.kind === "pages" ||
+  route?.kind === "inbox" ||
+  route?.kind === "trash";
 /**
  * Both addresses of the Pages library.
  */
@@ -447,12 +464,12 @@ export function readPageRoute(input: string | URL): PageRoute {
     const inbox = normalizeInboxView(url.searchParams.get("view"));
     return { kind: "inbox", inbox, path: inboxPath(inbox) };
   }
+  if (/^\/trash\/?$/.test(url.pathname)) return { kind: "trash", path: TRASH_PATH };
   if (/^\/pages\/?$/.test(url.pathname)) {
     const library = readLibraryView(url.searchParams);
     return { kind: "pages", library, path: libraryPath(PAGES_PATH, library) };
   }
-  // /s/<id> links predate the Project name; they open the Project's own path.
-  const project = /^\/(?:project|s)\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
+  const project = /^\/project\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
   if (project) {
     const slug = project[2] ?? null;
     if (!isProjectId(project[1]) || (slug !== null && !isPageSlug(slug)))
@@ -743,6 +760,14 @@ export function savedScroll({
  * entry's position while the address (without fragment) stays the same, by
  * sameScrollAddress.
  */
+// Where the Page's scroll position is read from. The window by default; the
+// viewer names the Page's own scroll box where it has one.
+let scrollSource = (): number => globalThis.scrollY;
+/** Read the position a push records for Back from `source`. */
+export function readScrollFrom(source: () => number) {
+  scrollSource = source;
+}
+
 export function writeRoute(
   path: string,
   {
@@ -750,7 +775,7 @@ export function writeRoute(
     state = null,
     history = globalThis.history,
     location = globalThis.location,
-    scrollY = globalThis.scrollY,
+    scrollY = scrollSource(),
   }: WriteRouteOptions = {},
 ) {
   if (`${location.pathname}${location.search}${location.hash ?? ""}` === path) return;

@@ -180,13 +180,17 @@ export function codeWordMouseSelection(
 
   const posAt = ({ clientX, clientY }: { clientX: number; clientY: number }) =>
     wg.posAtCoords({ x: clientX, y: clientY });
-  // Wordgard's wordAt is null where no textblock holds the position; its own
-  // gesture falls back to the nearest selection there.
+  // Outside code this selects what Wordgard's own gesture does: the group at
+  // the position, or the nearest selection where no textblock holds it.
 
-  const wordAt = ({ pos, side }: { pos: number; side: -1 | 1 }) =>
-    codeWordSelection(wg.state, pos, side || 1) ??
-    wg.state.wordAt(pos, side || 1) ??
-    GardSelection.near(wg.state, pos, side || 1);
+  const wordAt = ({ pos, side }: { pos: number; side: -1 | 1 }) => {
+    const word = codeWordSelection(wg.state, pos, side || 1);
+    if (word) return word;
+    const group = wg.state.groupAt(pos);
+    return group
+      ? GardSelection.undirectionalRange(group.from, group.to)
+      : GardSelection.near(wg.state, pos, side || 1);
+  };
   let start = posAt(event);
   if (!codeWordSelection(wg.state, start.pos)) return null;
   let startSel = wg.state.selection;

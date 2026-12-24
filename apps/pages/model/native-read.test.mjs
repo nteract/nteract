@@ -15,6 +15,7 @@ import {
   Code,
   PagesLink,
   PagesHighlight,
+  PagesTextColor,
   TaskChecked,
   CodeBlockLanguage,
   Alignment,
@@ -36,7 +37,7 @@ const block = (type, parents = [], attrs = {}, isEmbed = false) => ({
 
 test("native read matches supported independently generated stored trees", () => {
   fc.assert(
-    fc.property(pageTreeArbitrary({ hostile: true }), (description) => {
+    fc.property(pageTreeArbitrary({ hostile: true, textColors: true }), (description) => {
       const doc = page(encode(toWordgardTree(description)));
       try {
         const expected = [],
@@ -79,6 +80,8 @@ test("native read matches supported independently generated stored trees", () =>
               highlight = node.mark(PagesHighlight);
             if (link) marks.link = { href: link.href, title: link.title || null };
             if (highlight) marks.highlight = highlight;
+            const color = node.mark(PagesTextColor);
+            if (color) marks.color = color;
             pushText(actual, node.param, marks);
           } else if (kind === "hard-break") pushText(actual, "\n", {});
           else if (kind === "image" || kind === "dataframe") {

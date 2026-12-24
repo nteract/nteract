@@ -36,11 +36,11 @@ test("lazyStyleModule injects before/after app.css idempotently", () => {
   );
   const runNoApp = (code) => new Function("document", code)(noApp.window.document);
   runNoApp(lazyStyleModule("comments.css", ".c{}", "before"));
-  runNoApp(lazyStyleModule("starter-cards.css", ".s{}", "after"));
+  runNoApp(lazyStyleModule("get-started.css", ".s{}", "after"));
   const kids = [...noApp.window.document.head.children];
   assert.equal(kids[0].getAttribute("data-pages-style"), "comments.css");
   assert.equal(kids[1].getAttribute("href"), "/deployment-theme.css");
-  assert.equal(kids[2].getAttribute("data-pages-style"), "starter-cards.css");
+  assert.equal(kids[2].getAttribute("data-pages-style"), "get-started.css");
   noApp.window.close();
 });
 

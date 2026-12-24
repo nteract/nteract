@@ -16,10 +16,12 @@ import { validPageId } from "./registration.ts";
  *
  * A Page with `memberListing: 1`, no Page ACL, no open sync sockets, and
  * settled title/content activity may delegate its listing fields
- * (`page_id`, `title`, `title_observed_at`, `content_updated_at`) to its
- * owner's Catalog. The Page must withdraw before any mutation that can change
- * a delegated fact (content edit, ACL write, lifecycle change, tombstone, or
- * sync socket admission). A failed withdrawal refuses that mutation with 503
+ * (`page_id`, `title`, `title_observed_at`, `content_updated_at`, and
+ * `owner_name` when its record has one) to its owner's Catalog. A record's
+ * owner name is written once, at creation, so no mutation changes it. The
+ * Page must withdraw before any mutation that can change a delegated fact
+ * (content edit, ACL write, lifecycle change, tombstone, or sync socket
+ * admission). A failed withdrawal refuses that mutation with 503
  * and keeps the obligation.
  *
  * The owner Catalog never caches authorization: every listing re-reads live
@@ -76,6 +78,7 @@ export type DelegatedListingRow = {
   title: string;
   title_observed_at: string;
   content_updated_at: string | null;
+  owner_name?: string;
 };
 
 function validFence(value: unknown): value is string {
@@ -89,7 +92,9 @@ function validRow(value: unknown): value is DelegatedListingRow {
     typeof value.title === "string" &&
     value.title === catalogTitle(value.title) &&
     validTime(value.title_observed_at) &&
-    (value.content_updated_at === null || validTime(value.content_updated_at))
+    (value.content_updated_at === null || validTime(value.content_updated_at)) &&
+    (value.owner_name === undefined ||
+      (typeof value.owner_name === "string" && value.owner_name.length <= 256))
   );
 }
 
@@ -284,6 +289,9 @@ export type MemberRows = {
   fence: string;
   rows: Map<string, DelegatedListingRow>;
   offers: DelegatedListingRow[];
+  /** The caller's role on every row, when the listing knows it: the role
+   * the check of the rows' parent reported (catalog-listing.ts). */
+  role?: unknown;
 };
 
 // A successful Page check may delegate its exact answer. Carry only
@@ -297,8 +305,14 @@ export function collectOffer(listing: MemberRows, pageId: string, page: unknown)
     !validRow(page)
   )
     return;
-  const { page_id, title, title_observed_at, content_updated_at } = page;
-  listing.offers.push({ page_id, title, title_observed_at, content_updated_at });
+  const { page_id, title, title_observed_at, content_updated_at, owner_name } = page;
+  listing.offers.push({
+    page_id,
+    title,
+    title_observed_at,
+    content_updated_at,
+    ...(owner_name !== undefined && { owner_name }),
+  });
 }
 
 // The caller already has verified answers. A lost offer costs another

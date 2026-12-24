@@ -80,6 +80,7 @@ test("each Semiotic family has browser code that stays unloaded by the other fam
     (id) =>
       !id.startsWith("semiotic/") &&
       !id.startsWith("@/components/ui/") &&
+      id !== "@nteract/view" &&
       id !== "lucide-react" &&
       id !== "pele" &&
       id !== "katex" &&

@@ -4,6 +4,11 @@ import { keepListView, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harn
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 import { PRODUCT_NAME } from "../shared/product.ts";
+
+/** A Page's card in Home's Jump back in. Home can show a Page in a second
+ * section too. */
+const homeLink = (page, title) =>
+  page.locator(".home-recent").getByRole("link", { name: new RegExp(title) });
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const browser = await launchSmokeBrowser();
 const errors = [];
@@ -63,13 +68,13 @@ try {
   await expect(saveStatus(page)).not.toHaveText("Saved");
   await page.getByRole("link", { name: PRODUCT_NAME, exact: true }).click();
   await expect(page).toHaveURL(origin + "/");
-  await expect(page.getByRole("link", { name: new RegExp(title) })).toBeVisible();
+  await expect(homeLink(page, title)).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(url);
   await expect(editor(page)).toHaveText("Written while registration is held.");
   await page.goForward();
   await expect(page).toHaveURL(origin + "/");
-  await page.getByRole("link", { name: new RegExp(title) }).click();
+  await homeLink(page, title).click();
   await expect(page).toHaveURL(url);
   await page.reload();
   await expect(editor(page)).toHaveText("Written while registration is held.");
@@ -184,7 +189,7 @@ try {
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Move to Trash", exact: true }).click();
   await expect(page).toHaveURL(origin + "/");
-  await expect(page.locator(`a.index-row-link[href^="/p/${rejectedId}"]`)).toHaveCount(0);
+  await expect(page.locator(`main a[href^="/p/${rejectedId}"]`)).toHaveCount(0);
   await page.unroute("**/api/pages/register");
   // Losing and renewing the same account refreshes the current home route.
   await page.route("**/api/auth/session", (route) =>
@@ -198,9 +203,9 @@ try {
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
   await page.unroute("**/api/auth/session");
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(page.locator(`a.index-row-link[href^="/p/${plainId}"]`)).toBeVisible();
+  await expect(page.locator(`.home-recent a[href^="/p/${plainId}"]`)).toBeVisible();
   // Trash in one tab must survive the other tab's final local checkpoint.
-  await page.locator(`a.index-row-link[href^="/p/${plainId}"]`).click();
+  await page.locator(`.home-recent a[href^="/p/${plainId}"]`).click();
   await peer.goto(plainUrl);
   await expect(editor(peer)).toHaveText("Written and saved without reopening.");
   await saved(page);
@@ -211,9 +216,9 @@ try {
   // An open tab of the owner learns the Page moved to Trash.
   await expect(peer.getByText("This Page is in Trash.")).toBeVisible({ timeout: 20000 });
   await peer.getByRole("link", { name: PRODUCT_NAME, exact: true }).click();
-  await expect(peer.locator(`a.index-row-link[href^="/p/${plainId}"]`)).toHaveCount(0);
+  await expect(peer.locator(`.home-recent a[href^="/p/${plainId}"]`)).toHaveCount(0);
   await page.reload();
-  await expect(page.locator(`a.index-row-link[href^="/p/${plainId}"]`)).toHaveCount(0);
+  await expect(page.locator(`.home-recent a[href^="/p/${plainId}"]`)).toHaveCount(0);
   // A link with any slug opens the same Page. The address takes the Page's
   // own title as its slug, the tab shows that title, and an in-page heading
   // link works.
@@ -271,7 +276,7 @@ try {
   // Back and Forward between the library and the titled Page.
   await peer.getByRole("link", { name: PRODUCT_NAME, exact: true }).click();
   await expect(peer).toHaveURL(origin + "/");
-  const row = peer.locator(`a.index-row-link[href^="/p/${slugged.page_id}"]`);
+  const row = peer.locator(`.home-recent a[href^="/p/${slugged.page_id}"]`);
   await expect(row).toHaveAttribute("href", `/p/${slugged.page_id}/Third-name-${stamp}`);
   await peer.goBack();
   await expect(peer).toHaveURL(`${thirdUrl}#the-plan`);
@@ -286,11 +291,16 @@ try {
   await peer.goBack();
   await expect(peer).toHaveURL(origin + "/");
   // Out-of-grammar segments are not a Page route.
+  // An address that names nothing lands on Home and says so.
   await peer.goto(`${origin}/p/${slugged.page_id}/view`);
   await expect(peer.getByRole("alert")).toContainText("not valid");
+  await expect(peer).toHaveURL(origin + "/");
+  await expect(peer.locator("main.library-home")).toBeVisible();
   // Missing routes remain visible instead of silently displaying an unrelated document.
   await peer.goto(origin + "/p/not-a-page");
   await expect(peer.getByRole("alert")).toContainText("not valid");
+  await expect(peer).toHaveURL(origin + "/");
+  await expect(peer.locator("main.library-home")).toBeVisible();
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({

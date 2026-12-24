@@ -48,8 +48,6 @@ jobs:
       - name: Install workspace dependencies for Pages
         working-directory: .
         run: pnpm install --frozen-lockfile --filter @nteract/pages...
-      - name: Prepare pinned upstream packages
-        run: pnpm run setup
       - name: Choose the search parameters
         env:
           RUNS: ${{ inputs.runs || '2000' }}

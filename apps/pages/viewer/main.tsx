@@ -1,11 +1,12 @@
 import { onListingReturn } from "./listing-return.ts";
 import { browserSessionResponse, sharingAccessResponse } from "./response-values.ts";
 import "./tailwind.css";
-import React, { Suspense, lazy, useEffect, useReducer, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Notice } from "@/components/ui/notice";
 import { createRoot } from "react-dom/client";
 import {
   ChevronDown,
+  Download,
   FilePlus,
   FolderInput,
   Link,
@@ -33,10 +34,13 @@ import {
 } from "./alerts.ts";
 import { listLocalPages, markLocalPageTrashed, retireLocalPage } from "./local-catalog.ts";
 import { recoveryDownloadAction } from "./recovery-capture.ts";
+import type { PageMenuAction } from "./PageControls.tsx";
 import {
   INBOX_PATH,
   LIBRARY_DEFAULTS,
+  PAGES_PATH,
   PROJECTS_PATH,
+  TRASH_PATH,
   clampPagesQuery,
   inboxPath,
   isIndexRoute,
@@ -54,7 +58,7 @@ import {
   mergePageListings,
 } from "../shared/routes.ts";
 import { brandTabTitle, readDeploymentBrand } from "./brand.ts";
-import { maintainBrowserSession } from "./browser-session.ts";
+import { maintainBrowserSession, signInHref } from "./browser-session.ts";
 import { earlyConnectAnswer, requestSession, startPageDiscovery } from "./early-session.ts";
 import { PagePreview } from "./PagePreview.tsx";
 import { ScreenBoundary } from "./BlockBoundary.tsx";
@@ -78,11 +82,13 @@ import {
   restorePage,
 } from "./trash-core.ts";
 import { listAllPages } from "./page-list.ts";
-import { listingCache } from "./listing-cache.ts";
+import { listingCache, thumbnailView } from "./listing-cache.ts";
+import { readDisplayMode } from "./display-mode.ts";
 import { PageRefs } from "./page-refs.ts";
 import { provideChitRefs } from "./chit-refs.ts";
 import { CurrentPage, CurrentProject } from "./current-page.ts";
 import { PickerWalk } from "./picker-walk.ts";
+import { goToFacts } from "./go-to-facts.ts";
 import { SignedOutRecovery } from "./signed-out-recovery.ts";
 import { ProjectList } from "./project-list.ts";
 import { quotaNotice } from "./quota.ts";
@@ -97,7 +103,7 @@ import { EditorLoader } from "./editor-loader.ts";
 import { editorBoot, preloadWasm } from "./wasm-preload.ts";
 import { SessionHost } from "./session-host.ts";
 import { Store, useStore } from "./store.ts";
-import { MOBILE_EDITOR_QUERY, trackVisualViewport } from "./visual-viewport.ts";
+import { MOBILE_EDITOR_QUERY } from "./mobile-query.ts";
 import { glideSettings, gridRequested, marginRequested } from "./feature-flags.ts";
 import { writeDisplayMode } from "./display-mode.ts";
 import { bootRenderPage, takeRenderRoute } from "./render-route.ts";
@@ -116,11 +122,13 @@ import { useFollowMode } from "./use-follow-mode.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
+import { readScrollFrom } from "../shared/routes.ts";
+import { pageScrollTop } from "./page-scroller.ts";
 import type { LibraryProps } from "./Library.tsx";
 import type { CommentThread } from "./CommentsPanel.tsx";
 import type { NoAccessState } from "./no-access.ts";
 
-type ScreenKind = "home" | "pages" | "projects" | "inbox";
+type ScreenKind = "home" | "pages" | "projects" | "inbox" | "trash";
 type Visit = {
   kind: ScreenKind;
   principal: string | null;
@@ -143,8 +151,9 @@ type Placement = Awaited<ReturnType<typeof pageLocation>>;
 type Unopened = { pageId: string; principal: string };
 type BrowserAccount = { identity: Owner | null; canWrite?: boolean; accountControls?: boolean };
 
+// Trash shares the library list's chunk (LibraryList.tsx).
 const LazyTrashView = lazy(() =>
-  import("./TrashView.tsx").then((module) => ({ default: module.TrashView })),
+  import("./LibraryList.tsx").then((module) => ({ default: module.TrashView })),
 );
 
 const loadStateScreens = () => import("./StateScreens.tsx");
@@ -169,6 +178,10 @@ type OpenOptions = {
   slug?: string | null;
   thread?: string | null;
 };
+
+// A push records where the Page is scrolled, which on a phone is its own
+// scroll box, not the window.
+readScrollFrom(() => pageScrollTop());
 
 function routedDocument() {
   const route = readPageRoute(location.href);
@@ -253,8 +266,9 @@ const warmEditor = () => editor.start();
 // walk and list_projects all report here, and the session's recovery
 // (signed-out-recovery.ts) rechecks who is signed in, bounded like a 401's.
 // `generation` is that recovery's session check generation. Set while the
-// App is mounted.
-const accountHooks = { otherAccount: () => {}, generation: () => 0 };
+// App is mounted. `recovering` says a recovery is running, which asks for the
+// account's Projects itself.
+const accountHooks = { otherAccount: () => {}, generation: () => 0, recovering: () => false };
 // The account's Projects, one list_projects request shared by the library's
 // Project filter, the Browse picker, Move to… and /projects.
 const projectList = new ProjectList({
@@ -269,10 +283,20 @@ const pickerHooks: { report: (message: string) => void } = { report: () => {} };
 // first page when this tab showed it within the cache's age limit (read
 // only: the walk is not a library view). Closing it aborts the request in
 // flight, so a cancelled walk's 401 never starts a recovery.
+// Each list_pages response shows as it lands, so Go to's Recent fills from
+// the first one.
 const picker = new PickerWalk({
-  walk: ({ signal }) => listAllPages(tool, { signal }),
+  walk: ({ signal, progress }) => listAllPages(tool, { signal, progress }),
   seed: (principal) => listingCache.read(principal, LIBRARY_DEFAULTS),
   report: (message) => pickerHooks.report(message),
+  onOtherAccount: () => accountHooks.otherAccount(),
+  generation: () => accountHooks.generation(),
+});
+// Go to's Project group: the open Page's Project's Pages, walked under that
+// Project while Go to is open over it (`scope`). It fails quietly in its
+// group; the picker's error line is the walk above's.
+const projectWalk = new PickerWalk({
+  walk: ({ signal, scope, progress }) => listAllPages(tool, { signal, projectId: scope, progress }),
   onOtherAccount: () => accountHooks.otherAccount(),
   generation: () => accountHooks.generation(),
 });
@@ -308,6 +332,7 @@ function forgetAccountData({ device = true } = {}) {
   const cleared = device ? listingCache.clearDevice() : (listingCache.clear(), Promise.resolve());
   projectList.reset();
   picker.forget();
+  projectWalk.forget();
   pageRefs.clear(null);
   inboxCount.reset();
   inboxMarks.reset();
@@ -324,6 +349,7 @@ function forgetRefusedAccountData() {
   listingCache.clear();
   projectList.reset();
   picker.refused();
+  projectWalk.refused();
   pageRefs.refused();
 }
 type LocalListing = {
@@ -356,6 +382,7 @@ const bannerShows = (error: unknown) =>
 function App() {
   const documentDisclosure = useDismissibleDisclosure(),
     activityDisclosure = useDismissibleDisclosure();
+  const pageCommands = useRef<import("./PageControls.tsx").PageCommands | null>(null);
   const [account, setAccount] = useState<Owner | null | undefined>(undefined),
     [menuAccount, setMenuAccount] = useState<MenuAccount | null>(null),
     [, paint] = useState(0),
@@ -366,7 +393,6 @@ function App() {
     // This browser's local catalog for the account (local-catalog.ts), as
     // the last refresh read it. The library and the picker show its drafts.
     [localListing, setLocalListing] = useState<LocalListing | null>(null),
-    [trashOpen, setTrashOpen] = useState(false),
     // A Page the host refused to open for its document format, with no
     // session: { pageId, principal } for its stopped screen, or null.
     [unopened, setUnopened] = useState<Unopened | null>(null),
@@ -400,7 +426,10 @@ function App() {
     } | null>(null),
     // The New Project or Move to… dialog: null, { kind: "create" } or
     // { kind: "move", pageId, title, projectId }. Each runs its own machine.
-    [containerDialog, setContainerDialog] = useState<ContainerDialog | null>(null);
+    [containerDialog, setContainerDialog] = useState<ContainerDialog | null>(null),
+    // The rail lists the open Page's Project (PageRail.tsx): that Project's
+    // Pages stay listed for it, as they do while Go to is open.
+    [railTree, setRailTree] = useState(false);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null),
     [toolbarOpen, setToolbarOpen] = useState(false),
     [active, setActive] = useState<string | null>(null),
@@ -429,8 +458,13 @@ function App() {
   const inbox = useStore(inboxCount.store);
   // The account's Projects, once list_projects answered for this account.
   const projectState = useStore(projectList.store);
-  const projectsReady =
-    !!account?.principal && projectState.principal === account.principal && projectState.ready;
+  // An answer or a failure for another account says nothing of this one.
+  const projectsStatus =
+    (projectState.status === "ready" || projectState.status === "failed") &&
+    projectState.principal !== account?.principal
+      ? "idle"
+      : projectState.status;
+  const projectsReady = projectsStatus === "ready";
   const localPages = localListing?.pages ?? NO_LOCAL_PAGES;
   const projects = projectsReady ? projectState.projects : NO_PROJECTS;
   // The Browse picker: open while its machine is, for the signed-in account.
@@ -440,6 +474,7 @@ function App() {
     pickerSnapshot.state.name === "loading" || pickerSnapshot.state.name === "refreshing";
   const pickerFailed =
     pickerSnapshot.state.name === "failed" || pickerSnapshot.state.name === "checking";
+  const projectWalkSnapshot = useStore(projectWalk.store);
   // Rendered only beside a session; handlers read editor.module when they run.
   const editorModule = editor.module;
   const auth = useRef<ReturnType<typeof maintainBrowserSession> | null>(null),
@@ -454,13 +489,15 @@ function App() {
     screen = useRef<{
       index: Visit | null;
       projectOpen: string | null;
-      trashOpen: boolean;
       opening: boolean;
       placement: Placement | null;
       unopened: Unopened | null;
       noAccess: NoAccessState;
     } | null>(null),
     article = useRef<HTMLElement | null>(null),
+    // Removes the stand-in field that holds a phone's keyboard until the
+    // continuation paragraph has focus.
+    releaseKeyboard = useRef<(() => void) | null>(null),
     // The block id when focusBlock came from "Continue writing": its caret
     // goes at the end of the block (placeContinuationCaret), not at its start.
     continuation = useRef<string | null>(null),
@@ -500,7 +537,7 @@ function App() {
     pageActionsTrigger,
     resetPanels,
   } = panels;
-  screen.current = { index, projectOpen, trashOpen, opening, placement, unopened, noAccess };
+  screen.current = { index, projectOpen, opening, placement, unopened, noAccess };
   // The block whose editor holds the Page's selection, read by returnFocus.
   activeBlock.current = active;
   // True while `revision` is the latest navigation and `principal` still the
@@ -572,6 +609,7 @@ function App() {
     setToolbarOpen(false);
     setFocusBlock(null);
     continuation.current = null;
+    releaseKeyboard.current?.();
     setTitleFocusRequest(null);
     setLocalRecoveries([]);
   }
@@ -935,7 +973,6 @@ function App() {
     setNotice("");
     setOpening(false);
     picker.close();
-    setTrashOpen(false);
     setUnopened(null);
     dispatchNoAccess({ type: "cleared" });
     setProjectOpen(null);
@@ -999,7 +1036,8 @@ function App() {
       void openProject(route.projectId, { anchor, slug: route.slug ?? null });
     }
   }
-  /** Show an index route (readPageRoute's `projects`, `pages` or `inbox`). */
+  /** Show an index route (readPageRoute's `projects`, `pages`, `inbox` or
+   * `trash`). */
   function openIndex(route: PageRoute, { historyMode = "push" } = {}) {
     if (!isIndexRoute(route)) return;
     home(null, { historyMode: "none", refreshCatalog: false });
@@ -1067,9 +1105,9 @@ function App() {
     setError("");
     retry();
   };
+  /** Trash is its own address, so Back returns to what showed before it. */
   function showTrash() {
-    home(null, { refreshCatalog: false });
-    setTrashOpen(true);
+    openIndex(readPageRoute(TRASH_PATH));
   }
   async function reopen(id: string, { restore = false } = {}) {
     // Access changed on the host; open a fresh session for the current grant.
@@ -1099,7 +1137,6 @@ function App() {
       !!shown &&
       !shown.opening &&
       !shown.projectOpen &&
-      !shown.trashOpen &&
       !shown.unopened &&
       shown.noAccess.name === "none" &&
       (shown.index?.kind === "home" || shown.index?.kind === "pages") &&
@@ -1130,7 +1167,7 @@ function App() {
         historyMode: "replace",
         thread: shownThread(route.pageId, location.href),
       });
-    // Replace keeps the address canonical when an older /s/ link opened it.
+    // Replace keeps the address canonical.
     else if (route.kind === "project")
       openProject(route.projectId, {
         historyMode: "replace",
@@ -1141,10 +1178,10 @@ function App() {
     // Replace drops unknown or default parameters from the address.
     else if (route.kind === "home")
       home(null, { historyMode: "replace", refreshCatalog: false, library: route.library });
+    // An address that names nothing lands on Home, which says so. Replace
+    // puts Home's address in its place, so a reload shows Home alone.
     else {
-      host.navigate();
-      releaseCurrent();
-      setOpening(false);
+      home(null, { historyMode: "replace", refreshCatalog: false });
       setError("This Page link is not valid.");
     }
     // The Projects index requests its first page through the same ProjectList
@@ -1153,8 +1190,11 @@ function App() {
       if (!host.current) showError(error);
     });
   }
-  // Publish the visual viewport's edges for the mobile bar and header.
-  useEffect(() => trackVisualViewport(), []);
+  // Publish the visual viewport's edges for the phone shell, bar and sheets.
+  // Everything that reads them needs a keyboard or the shell, and both come
+  // with an open Page, so the tracker loads with the editor and stays off
+  // the home route's critical path.
+  useEffect(() => editorModule?.trackVisualViewport(), [editorModule]);
   // Link previews resolve for the account shown; another drops them all.
   useEffect(() => pageRefs.account(account?.principal ?? null), [account]);
   // The Browse picker reports here.
@@ -1207,6 +1247,14 @@ function App() {
           // The tab's first answer isn't a change of account: the device
           // cache stays, keyed by principal, for the account it names.
           void forgetAccountData({ device: authentication.current !== null });
+          const route = readPageRoute(location.href);
+          if (
+            result.identity &&
+            isLibraryRoute(route) &&
+            thumbnailView(route.library) &&
+            readDisplayMode(window) === "grid"
+          )
+            void listingCache.prepareThumbnails(result.identity.principal);
           setLocalListing(null);
           setQuota(null);
           setOpening(false);
@@ -1251,8 +1299,8 @@ function App() {
     // A tool call refused as signed out, or answered for another account
     // (signed-out-recovery.ts): after a refusal, what this tab remembers for
     // the account goes at once. Either way the session check decides who is
-    // signed in now. When it answers with the same account, the account's
-    // Projects are asked for again. One check runs at a time, a refusal or
+    // signed in now, and whichever account it names has its Projects asked
+    // for. One check runs at a time, a refusal or
     // another account's answer during it runs it once more, and reruns are
     // capped, so a server that keeps refusing tool calls, or keeps answering
     // for someone else, can't loop the tab. When it ends, a Browse picker
@@ -1262,21 +1310,26 @@ function App() {
     const recovery = new SignedOutRecovery({
       forget: forgetRefusedAccountData,
       // Rejects only when the session check didn't answer: the Projects
-      // request after it doesn't change who is signed in.
+      // request after it doesn't change who is signed in. The same account's
+      // are asked for afresh. Another account's join the request its first
+      // screen made; over an open Page, which stays on screen for its own
+      // account, this is the only one.
       check: async () => {
         const before = authentication.current?.identity?.principal ?? null;
         await maintenance.refresh();
         const now = authentication.current?.identity?.principal ?? null;
-        if (alive && now && now === before)
-          await projectList.request(now, { fresh: true }).catch(() => {});
+        if (alive && now) await projectList.request(now, { fresh: now === before }).catch(() => {});
       },
       done: ({ generation, outcome }) => {
-        if (alive)
-          picker.settled({
-            principal: authentication.current?.identity?.principal ?? null,
-            outcome,
-            generation,
-          });
+        if (!alive) return;
+        const principal = authentication.current?.identity?.principal ?? null;
+        picker.settled({ principal, outcome, generation });
+        projectWalk.settled({ principal, outcome, generation });
+        // Every check that hears who is signed in asks for their Projects. The
+        // list is still idle only when a refusal forgot them and the session
+        // check didn't answer, or a refusal came as the last check ran.
+        // Nothing else asks for them then.
+        if (principal) projectList.abandon(principal);
       },
     });
     const stopSignedOut = observeSignedOut(() => {
@@ -1286,6 +1339,7 @@ function App() {
       if (alive) recovery.otherAccount();
     };
     accountHooks.generation = () => recovery.generation;
+    accountHooks.recovering = () => recovery.state.name !== "idle";
     const onPopState = () => {
       if (authentication.current?.identity) followRoute();
       else home(null, { historyMode: "none", refreshCatalog: false });
@@ -1300,6 +1354,7 @@ function App() {
       stopSignedOut();
       accountHooks.otherAccount = () => {};
       accountHooks.generation = () => 0;
+      accountHooks.recovering = () => false;
       recovery.stop();
       maintenance.stop();
       window.removeEventListener("popstate", onPopState);
@@ -1343,16 +1398,45 @@ function App() {
       stop();
     };
   }, [session, treeProject, treePrincipal]);
+  // Go to over a Page in a Project walks that Project's Pages while it is
+  // open. Another Project, account or a closed Go to closes that walk.
+  const goToScope =
+    (pickerOpen || railTree) && page && hasDocument(session) && placement?.kind !== "project"
+      ? placement?.project_id
+      : null;
+  useEffect(() => {
+    if (!goToScope || !treePrincipal) return;
+    projectWalk.open(treePrincipal, goToScope);
+    return () => void projectWalk.close();
+  }, [goToScope, treePrincipal]);
   const dashboardScreen =
     !!account && !page && !opening && !projectOpen && !unopened && noAccess.name === "none";
   const isLibraryScreen =
-    dashboardScreen && !trashOpen && index?.kind !== "inbox" && index?.kind !== "projects";
+    dashboardScreen &&
+    index?.kind !== "trash" &&
+    index?.kind !== "inbox" &&
+    index?.kind !== "projects";
   useEffect(() => {
     const principal = account?.principal;
     if (!isLibraryScreen || !principal || !localListing) return;
     dashboard.current = editorModule?.watchDashboard(principal, (id) => eligible(id, principal));
     return dashboard.current?.stop;
   }, [isLibraryScreen, account?.principal, localListing, editorModule]);
+  // The library's skeleton waits on the account's Projects, so while it shows
+  // with nothing asked, ask. Most navigations already have (refresh). The same
+  // account signing back in has not, nor has All Pages opened from a Page
+  // after a routine session check changed the account. While a recovery runs
+  // it asks, or gives up, by itself.
+  useEffect(() => {
+    if (
+      isLibraryScreen &&
+      projectsStatus === "idle" &&
+      !!account?.principal &&
+      account.principal === authentication.current?.identity?.principal &&
+      !accountHooks.recovering()
+    )
+      void refresh().catch(() => {});
+  }, [isLibraryScreen, account?.principal, projectsStatus]);
   useEffect(() => {
     if (!isLibraryScreen) setDashboardQuery("");
   }, [isLibraryScreen, account?.principal]);
@@ -1379,7 +1463,8 @@ function App() {
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
   }, [dashboardScreen]);
-  const refreshHeaderInbox = dashboardScreen && (trashOpen || index?.kind === "projects");
+  const refreshHeaderInbox =
+    dashboardScreen && (index?.kind === "trash" || index?.kind === "projects");
   useEffect(() => {
     if (!refreshHeaderInbox) return;
     inboxCount.refresh();
@@ -1474,6 +1559,7 @@ function App() {
           if (document.activeElement !== element) editor.module!.placeContinuationCaret(view);
           view.focus();
         } else element.focus();
+        releaseKeyboard.current?.();
         element.scrollIntoView({ block: "nearest" });
         setFocusBlock(null);
       }
@@ -1484,9 +1570,14 @@ function App() {
    * placed or not (pageCreations in page-create-machine.ts). */
   async function create() {
     if (creations.pending || host.current?.authRequired) return;
-    await creations.exclusive(createDraft);
+    await creations.exclusive(() => createDraft());
   }
-  async function createDraft() {
+  /** New Page in Your items with the title Go to's field holds. */
+  async function createNamed(title: string) {
+    if (creations.pending || host.current?.authRequired) return;
+    await creations.exclusive(() => createDraft(title));
+  }
+  async function createDraft(title = "") {
     setCreating(true);
     setError("");
     setPickerError("");
@@ -1499,7 +1590,7 @@ function App() {
       if (!loaded) return;
       const { PageSession } = loaded;
       const next = await PageSession.create(
-        { title: "Untitled" },
+        { title: title || "Untitled" },
         {
           authentication: authentication.current,
           refreshSession: () => auth.current!.refresh(),
@@ -1516,7 +1607,9 @@ function App() {
       setNotice("");
       // The account's own views gain the new Page.
       listingCache.forgetOwnedViews();
-      if (await install(next, revision, { focusEmpty: false })) setTitleFocusRequest(next);
+      // An unnamed Page names itself first.
+      if ((await install(next, revision, { focusEmpty: false })) && !title)
+        setTitleFocusRequest(next);
       void refresh().catch(() => {});
     } catch (error) {
       if (host.isCurrent(revision) && !bannerShows(error)) {
@@ -1825,6 +1918,17 @@ function App() {
         failed: (block) => !!within(block, "[data-block-error]"),
       });
       if (!id || host.current !== session) return;
+      // The new paragraph takes focus a frame from now. On a phone a stand-in
+      // field takes it during this tap, so the keyboard comes up, or stays up
+      // (keyboard-handoff.ts). The timer covers a focus that never arrives.
+      releaseKeyboard.current?.();
+      const release = editor.module!.holdKeyboard(document, { open: true });
+      const timer = setTimeout(release, 1000);
+      releaseKeyboard.current = () => {
+        clearTimeout(timer);
+        release();
+        releaseKeyboard.current = null;
+      };
       activateBlock(id);
       continuation.current = id;
       setFocusBlock(id);
@@ -1847,19 +1951,23 @@ function App() {
     document.title = brandTabTitle(
       page
         ? page.title || "Untitled"
-        : index?.kind === "projects" && !projectOpen && !trashOpen && !opening
+        : index?.kind === "projects" && !projectOpen && !opening
           ? "Projects"
-          : index?.kind === "inbox" && !projectOpen && !trashOpen && !opening
+          : index?.kind === "inbox" && !projectOpen && !opening
             ? "Inbox"
-            : undefined,
+            : index?.kind === "trash" && !projectOpen && !opening
+              ? "Trash"
+              : undefined,
     );
-  }, [page?.title, index, projectOpen, trashOpen, opening]);
+  }, [page?.title, index, projectOpen, opening]);
   // The open Page's title as this tab has it, over a listing's older copy.
   const ownTitle = <T extends { page_id: string }>(item: T) =>
     page && item.page_id === page.page_id ? { ...item, title: page.title } : item;
   const listedPages = mergePageListings(pickerFailed ? null : pickerSnapshot.items, localPages).map(
     ownTitle,
   );
+  const projectWalkState = projectWalkSnapshot.state;
+  const facts = useMemo(() => goToFacts(projects), [projects]);
   // The open Page's Project role, from get_project or list_projects.
   const placementRole = placement?.project_id
     ? (projectDetails.value?.project_id === placement.project_id && projectDetails.value.role) ||
@@ -1887,14 +1995,43 @@ function App() {
     projectPagesShown && projectPages
       ? projectPages.pages.filter((item) => item.project_id === placement.project_id).map(ownTitle)
       : [];
+  // The Pages of the open document's Project, for Go to's Project group and
+  // the rail's tree. Over a Project's own content they are the tree's list,
+  // and show once the tree does; over a Page they are the Project's walk.
+  const projectGroup: {
+    project_id: string;
+    title?: string;
+    own?: boolean;
+    pages: readonly import("./rail-tree.ts").RailTreePage[] | null;
+    failed?: boolean;
+  } | null =
+    placement?.project_id && (placement.kind !== "project" || projectPagesShown)
+      ? {
+          project_id: placement.project_id,
+          title: placementProject?.title,
+          ...(placement.kind === "project"
+            ? { own: true, pages: projectPagesList }
+            : {
+                pages:
+                  (projectWalkState.name === "ready" || projectWalkState.name === "refreshing") &&
+                  projectWalkState.principal === account?.principal
+                    ? projectWalkSnapshot.items.map(ownTitle)
+                    : null,
+                failed: projectWalkState.name === "failed",
+              }),
+        }
+      : null;
   const shownAccountName = displayAccountName(menuAccount);
   const usage = quotaNotice(quota);
   const openComments = threads.filter((thread) => thread.state === "open").length;
-  // The page menu: Document actions on desktop, the ⋯ menu on phones.
-  const pageActions = session
+  const recoveryDownload = recoveryDownloadAction(localRecoveries, downloadDraft);
+  // The page menu: Document actions on desktop, the ⋯ menu on phones. A run
+  // of entries with one `group` is one section of it.
+  const pageActions: PageMenuAction[] = session
     ? [
         session.canWrite && {
           key: "formatting",
+          group: "view",
           label: toolbarOpen ? "Hide formatting" : "Show formatting",
           icon: Type,
           kbd: "Alt F10",
@@ -1909,8 +2046,17 @@ function App() {
               documentDisclosure.current?.querySelector<HTMLElement>("summary")?.focus();
           },
         },
+        { key: "copy-link", group: "copy", label: "Copy link", icon: Link, run: () => copyLink() },
+        !projectOpen &&
+          placement?.kind !== "project" &&
+          editorModule?.copyMarkdownAction(session, (message) => {
+            if (host.current !== session) return;
+            if (documentDisclosure.current) documentDisclosure.current.open = false;
+            setNotice(message);
+          }),
         {
           key: "sources",
+          group: "page",
           label: "Sources",
           icon: Database,
           run: () => {
@@ -1919,20 +2065,17 @@ function App() {
             openSources(null, trigger);
           },
         },
-        { key: "copy-link", label: "Copy link", icon: Link, run: () => copyLink() },
-        {
-          key: "save-recovery",
-          label: "Save recovery copy",
-          run: saveRecoveryCopy,
-        },
         projectDetails.name === "failed" && {
           key: "retry-project-access",
+          group: "page",
           label: "Retry Project access",
+          icon: RotateCcw,
           run: () => loadProjectDetails(session, projectDetails.projectId),
         },
-        recoveryDownloadAction(localRecoveries, downloadDraft),
+        recoveryDownload && { ...recoveryDownload, group: "page", icon: Download },
         session.canRestore && {
           key: "restore",
+          group: "page",
           label: "Restore from Trash",
           icon: RotateCcw,
           run: restoreCurrent,
@@ -1943,6 +2086,7 @@ function App() {
           !projectOpen &&
           placement?.kind !== "project" && {
             key: "move",
+            group: "page",
             label: "Move to…",
             icon: FolderInput,
             run: startMove,
@@ -1950,6 +2094,7 @@ function App() {
         addsToProject &&
           placement.kind !== "project" && {
             key: "new-sub-page",
+            group: "page",
             label: "New sub-page",
             icon: FilePlus,
             run: () => createIn({ parent_id: session.pageId }),
@@ -1965,6 +2110,7 @@ function App() {
               !session.authRequired &&
               session.identity?.principal === authentication.current?.identity?.principal) && {
             key: "trash",
+            group: "danger",
             label: "Move to Trash",
             icon: Trash2,
             danger: true,
@@ -1985,6 +2131,7 @@ function App() {
             !!session.identity?.principal &&
             session.identity?.principal === authentication.current?.identity?.principal && {
               key: "delete-project",
+              group: "danger",
               label: "Delete Project…",
               icon: Trash2,
               danger: true,
@@ -2005,19 +2152,48 @@ function App() {
             }
           );
         })(),
-      ].filter((action) => !!action)
+      ].filter((action): action is PageMenuAction => !!action)
     : [];
+  // The header's Go to field names the Project a Page is in. A Project's own
+  // content is titled with the Project's name already.
+  const fieldProject = (placement?.kind !== "project" && placementProject?.title) || "";
   const brand = readDeploymentBrand();
   const recoveryState = session?.recoveryCapture?.state;
+  const openPicker = () => {
+    setPickerError("");
+    picker.open(authentication.current?.identity?.principal ?? null);
+  };
   const buildUpdate = useBuildUpdate({
     session,
     editorUnavailable: editorUnavailable && !!account,
   });
   const body = (
-    <div className={page ? "app has-document" : "app"} onKeyDownCapture={formattingShortcut}>
+    <div
+      className={page || (opening && shownPreview) ? "app has-document" : "app"}
+      onKeyDownCapture={formattingShortcut}
+    >
       <header className={dashboardScreen ? "app-header dashboard-header" : "app-header"}>
         <div className="header-navigation">
-          <a href="/" className="brand" onClick={account ? home : undefined}>
+          <a
+            href="/"
+            className="brand"
+            // On a phone the mark and the switcher beside it are one corner
+            // too small to aim between, so with a Page open both open Go to,
+            // which lists the way home.
+            aria-haspopup={account && page && phoneHeader ? "dialog" : undefined}
+            aria-expanded={account && page && phoneHeader ? pickerOpen : undefined}
+            onClick={
+              !account
+                ? undefined
+                : page && phoneHeader
+                  ? (event) => {
+                      if (!isPlainNavigation(event)) return;
+                      event.preventDefault();
+                      openPicker();
+                    }
+                  : home
+            }
+          >
             <img className="brand-mark" src={brand.mark} alt="" width={24} height={24} />
             <img
               className="brand-mark brand-mark-dark"
@@ -2031,16 +2207,28 @@ function App() {
           {account && page && (
             <button
               className="subtle-button pages-trigger document-switcher"
-              aria-label={`${page.title || "Untitled"}, switch page`}
-              title="Switch page"
-              onClick={() => {
-                setPickerError("");
-                picker.open(authentication.current?.identity?.principal ?? null);
-              }}
+              // The name ends with the words a wide window shows on it.
+              aria-label={`Go to, ${fieldProject ? `${fieldProject}, ` : ""}${page.title || "Untitled"}`}
+              title="Go to"
+              onClick={openPicker}
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
             >
-              <ChevronDown size={14} aria-hidden="true" />
+              {editorModule && (
+                <>
+                  <Search className="go-to-field-icon" size={15} aria-hidden="true" />
+                  <span className="go-to-field-label" aria-hidden="true">
+                    {fieldProject && (
+                      <>
+                        <span className="go-to-field-project">{fieldProject}</span>
+                        <span className="go-to-field-separator"> / </span>
+                      </>
+                    )}
+                    <b>{page.title || "Untitled"}</b>
+                  </span>
+                </>
+              )}
+              <ChevronDown className="document-switcher-chevron" size={14} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -2099,23 +2287,6 @@ function App() {
           )}
           {hasDocument(session) && page && editorModule && (
             <div className="document-meta">
-              <div className="document-status">
-                {(session.statusKey !== "saved" || !banners.some(hidesSavedIndicator)) && (
-                  <editorModule.SaveStatus
-                    status={session.status}
-                    statusKey={session.statusKey}
-                    compact={phoneHeader}
-                  />
-                )}
-                {session.statusRetry && (
-                  <button
-                    className="subtle-button"
-                    onClick={() => session.retryConnection({ retryReceipt: true })}
-                  >
-                    Retry
-                  </button>
-                )}
-              </div>
               <div className="document-controls">
                 <editorModule.PageControls
                   phone={phoneHeader}
@@ -2136,6 +2307,7 @@ function App() {
                   followingKey={followState.name === "following" ? followState.targetKey : null}
                   onToggleFollow={toggleFollow}
                   onReveal={revealProgress}
+                  commands={pageCommands}
                   activityDisclosure={activityDisclosure}
                   actionsDisclosure={documentDisclosure}
                 >
@@ -2156,6 +2328,23 @@ function App() {
                     {openComments > 0 && <span className="comment-count">{openComments}</span>}
                   </button>
                 </editorModule.PageControls>
+              </div>
+              <div className="document-status">
+                {(session.statusKey !== "saved" || !banners.some(hidesSavedIndicator)) && (
+                  <editorModule.SaveStatus
+                    status={session.status}
+                    statusKey={session.statusKey}
+                    compact={phoneHeader}
+                  />
+                )}
+                {session.statusRetry && (
+                  <button
+                    className="subtle-button"
+                    onClick={() => session.retryConnection({ retryReceipt: true })}
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -2222,23 +2411,74 @@ function App() {
               open: pickerOpen,
               pages: listedPages,
               loading: pickerLoading,
+              waiting: pickerSnapshot.state.name === "loading",
+              facts,
+              projectGroup,
               currentId: page?.page_id,
               onClose: () => picker.close(),
-              onOpen: open,
+              onOpen: (id, options) => {
+                // A match in another Page's text opens that Page at the
+                // match's heading, as the library's does.
+                if (options?.anchor) headingScroll.request(id, options.anchor);
+                return open(id, options);
+              },
               onCreate: create,
+              onCreateNamed: (title) => void createNamed(title),
+              search: { call: tool, principal: account?.principal },
               createProject:
                 addsToProject && placement?.project_id
                   ? { project_id: placement.project_id, title: placementProject?.title }
                   : null,
               onCreateInProject: (projectId) => createIn({ project_id: projectId }),
               onTrash: showTrash,
-              onOpenIndex: navigateIndex,
+              // Go to's All Pages is the full list; Home is the brand link.
+              onOpenIndex: (kind) =>
+                kind === "pages" ? openIndex(readPageRoute(PAGES_PATH)) : navigateIndex(kind),
               projects,
               currentProjectId: projectOpen,
               onOpenProject: (id) => openProject(id),
               onCreateProject: () => setContainerDialog({ kind: "create" }),
               creating: creating || !!session?.authRequired,
               error: pickerError,
+              goTo: !!page && hasDocument(session),
+              phone: phoneHeader && !!page && hasDocument(session),
+              rail: editorModule,
+              children:
+                pickerOpen &&
+                page &&
+                hasDocument(session) &&
+                editorModule &&
+                ((query, showMore, matches, lead) => (
+                  <editorModule.GoToPage
+                    query={query}
+                    matchLimit={matches.limit}
+                    onShowAllMatches={matches.expand}
+                    status={matches.status}
+                    session={session}
+                    openComments={openComments}
+                    onClose={() => picker.close()}
+                    onNavigate={() => dispatchFollow({ type: "userScrolled" })}
+                    // A wide window has Comments and Share in its header.
+                    onComments={phoneHeader ? () => commentsOpen || toggleComments() : undefined}
+                    onShare={phoneHeader ? () => pageCommands.current?.share() : undefined}
+                    onMore={phoneHeader ? showMore : undefined}
+                    lead={lead}
+                  />
+                )),
+              more:
+                pickerOpen && phoneHeader && page && hasDocument(session) && editorModule
+                  ? {
+                      title: page.title || "Untitled",
+                      render: () => (
+                        <editorModule.PageActionsList
+                          session={session}
+                          actions={pageActions}
+                          onClose={() => picker.close()}
+                          onActivity={(count) => pageCommands.current?.activity(count)}
+                        />
+                      ),
+                    }
+                  : null,
             }}
             dialog={containerDialog}
             returnFocus={pageMenuButton}
@@ -2274,6 +2514,12 @@ function App() {
               projectPagesShown={projectPagesShown}
               projectPagesList={projectPagesList}
               addsToProject={addsToProject}
+              railTree={{ pages: projectGroup?.pages ?? null, failed: projectGroup?.failed }}
+              projects={projects}
+              onRailTree={setRailTree}
+              onHome={() => home(null)}
+              onTrash={showTrash}
+              onNewProject={() => setContainerDialog({ kind: "create" })}
               creating={creating}
               onOpenProject={(id) => openProject(id)}
               onOpenPage={open}
@@ -2287,6 +2533,7 @@ function App() {
               onActivateBlock={activateBlock}
               onFocusBlock={setFocusBlock}
               onContinueWriting={continueWriting}
+              onGoTo={openPicker}
               panels={panels}
               inbox={inbox}
               inboxCount={inboxCount}
@@ -2361,6 +2608,8 @@ function App() {
                 key={`${noAccess.kind}:${noAccess.targetId}:${noAccess.principal}`}
                 kind={noAccess.kind}
                 accountName={shownAccountName}
+                organizations={menuAccount?.organizations}
+                signInHref={account ? signInHref(location) : undefined}
                 onHome={(event) => home(event)}
               />
             </Suspense>
@@ -2389,6 +2638,7 @@ function App() {
               <ProjectsIndex
                 key={index.visit}
                 tool={tool}
+                principal={index.principal}
                 requestProjects={() => projectList.request(index.principal)}
                 onNavigate={navigateIndex}
                 onOpenProject={(id) => openProject(id)}
@@ -2417,33 +2667,14 @@ function App() {
                 onOtherAccount={() => accountHooks.otherAccount()}
               />
             </Suspense>
-          ) : trashOpen ? (
-            <Suspense
-              fallback={
-                <main className="welcome">
-                  <p role="status">Loading Trash…</p>
-                </main>
-              }
-            >
+          ) : index?.kind === "trash" ? (
+            <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
               <LazyTrashView
+                key={index.visit}
                 tool={tool}
                 principal={account.principal}
                 identity={authentication.current?.identity}
-                projects={projects}
-                creating={creating}
-                onBack={() => home(null)}
-                onSelectTab={(access) =>
-                  home(null, { refreshCatalog: false, library: { ...LIBRARY_DEFAULTS, access } })
-                }
-                onSelectProject={(projectId) =>
-                  home(null, {
-                    refreshCatalog: false,
-                    library: { ...LIBRARY_DEFAULTS, projectId },
-                  })
-                }
-                onOpenProject={(id) => openProject(id)}
-                onCreate={create}
-                onCreateProject={() => setContainerDialog({ kind: "create" })}
+                onHome={() => home(null)}
                 onOpen={(id, link) => open(id, { slug: link?.slug ?? null })}
                 onRestored={async () => {
                   listingCache.forgetOwnedViews();
@@ -2466,7 +2697,13 @@ function App() {
               tool={tool}
               principal={index?.principal ?? account.principal}
               view={index?.library ?? libraryOf(readPageRoute(location.href))}
+              home={(index?.kind ?? readPageRoute(location.href).kind) === "home"}
+              onHome={() => home(null)}
+              onShowAll={(view) => openIndex(readPageRoute(libraryPath(PAGES_PATH, view)))}
+              onShowProjects={() => navigateIndex("projects")}
               projects={projects}
+              projectsStatus={projectsStatus}
+              canWrite={authentication.current?.canWrite === true}
               drafts={localPages}
               notice={usage ?? undefined}
               creating={creating}
@@ -2493,6 +2730,11 @@ function App() {
               onWarm={warmEditor}
               onError={index ? reportListing(index.visit, index.principal) : reportAddressListing}
               onRetry={retryListing}
+              onRefreshProjects={({ fresh = false } = {}) => {
+                const current = authentication.current?.identity?.principal;
+                if (current && current === (index?.principal ?? account.principal))
+                  void projectList.request(current, { fresh }).catch(() => {});
+              }}
               onAnswer={({ quota: value, principal: answeredBy }) => {
                 // Checked when the answer lands: the account may have changed
                 // since this library mounted.

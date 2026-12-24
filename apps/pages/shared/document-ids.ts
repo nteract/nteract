@@ -58,6 +58,8 @@ export function derivedDocumentId(uuid: string) {
 export const COMMENTS_LABEL = "pages-comments";
 /** The label the sources document's UUID derives from. */
 export const SOURCES_LABEL = "pages-sources";
+/** The label the shared view state document's UUID derives from. */
+export const STATE_LABEL = "pages-state";
 /** The label a view document's UUID derives from, with its view id. */
 export const VIEW_LABEL = "pages-view";
 
@@ -65,6 +67,17 @@ export const VIEW_LABEL = "pages-view";
  * The sources document UUID for a Page.
  */
 export const sourcesDocUuid = (pageId: string) => derivedDocUuid(SOURCES_LABEL, pageId);
+
+/**
+ * The shared view state document UUID for a Page.
+ */
+export const stateDocUuid = (pageId: string) => derivedDocUuid(STATE_LABEL, pageId);
+
+/**
+ * The Automerge Repo document ID of a Page's shared view state document.
+ */
+export const stateDocumentId = async (pageId: string) =>
+  derivedDocumentId(await stateDocUuid(pageId));
 
 /**
  * The UUID of view `viewId`'s document on a Page: the hash of

@@ -7,6 +7,7 @@ import { hasDraftText } from "./comment-composer.ts";
 import { COMMENTS_SHEET_QUERY } from "./comments-layout.ts";
 import { commentPopoverPosition, commentSheetPosition, passageRect } from "./comment-popover.ts";
 import { visibleViewport } from "./selection-toolbar.ts";
+import { fixedLayoutHeight } from "./visual-viewport.ts";
 import { CommentRichText } from "./CommentRichText.tsx";
 import { useStore } from "./store.ts";
 import "./comments.css";
@@ -225,7 +226,7 @@ function PopoverSurface({
     const place = () => {
       const next = commentSheetPosition({
         visualViewport: viewport,
-        layoutHeight: document.documentElement.clientHeight,
+        layoutHeight: fixedLayoutHeight(document, document.documentElement.clientHeight),
       });
       setSheetPlace((previous) =>
         previous?.bottom === next?.bottom && previous?.maxHeight === next?.maxHeight

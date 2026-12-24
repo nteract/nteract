@@ -12,8 +12,9 @@
  *
  * Unverified claims select the check, never the identity: a JWT for this
  * deployment with `tokenPurpose: delegated-workload`, or a UTS `at+jwt` for
- * `pages-dev` with `pages-dev:tools.use`. Every other bearer, and every bearer
- * on a deployment without Kilo sign-in, is left to the paths in auth.ts.
+ * this deployment's audience (`PAGES_KILO_AUDIENCE`) with `<audience>:tools.use`.
+ * Every other bearer, and every bearer on a deployment without Kilo sign-in, is
+ * left to the paths in auth.ts.
  *
  * A token Kilo accepted is leased in this isolate (kilo-token-lease.ts) until
  * its own `exp` less a clock allowance, for no longer than its own lifetime
@@ -43,6 +44,7 @@ import {
   KiloUnavailable,
 } from "./kilo-exchange.ts";
 import { kiloTokenLease, leaseEnd } from "./kilo-token-lease.ts";
+import { brokerMintBinding } from "./sts-broker-auth.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type KiloSignInConfig = import("./kilo-config.ts").KiloSignInConfig;
@@ -59,6 +61,7 @@ export type KiloTokenAccount = Readonly<{
   id: string;
   name: string | null;
   verifiedEmail?: string;
+  pageLimit?: number;
   organizations: KiloOrganization[];
   memberSearchProof?: string;
   directoryCapabilities: string[];
@@ -77,8 +80,7 @@ export const UTS_SIGNING_ALGORITHMS: ReadonlySet<string> = new Set([
   "ML-DSA-87",
 ]);
 const JWT = /^[A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+$/;
-const UTS_AUDIENCE = "pages-dev";
-const UTS_SCOPE = "pages-dev:tools.use";
+const UTS_TOOLS_SCOPE_SUFFIX = ":tools.use";
 
 /**
  * How long Kilo's refusal of a token answers repeats of it without an
@@ -146,8 +148,10 @@ export function kiloToken(
   if (!env?.PAGES_KILO_APP_URL) return null;
   const claims = unverifiedClaims(token);
   if (typeof claims?.aud !== "string") return null;
+  const config = kiloSignIn(env, request);
+  if (!config || claims.aud !== config.audience) return null;
   const header =
-    claims.aud === UTS_AUDIENCE && claims.scope === UTS_SCOPE
+    claims.scope === `${config.audience}${UTS_TOOLS_SCOPE_SUFFIX}`
       ? unverifiedJsonObject(token.slice(0, token.indexOf(".")))
       : null;
   const uts =
@@ -155,13 +159,11 @@ export function kiloToken(
     UTS_SIGNING_ALGORITHMS.has(header.alg) &&
     header.typ === "at+jwt";
   if (!uts && claims.tokenPurpose !== KILO_TOKEN_PURPOSE) return null;
-  const config = kiloSignIn(env, request);
-  if (!config || claims.aud !== config.audience) return null;
   return {
     config,
     claims,
     uts,
-    ...(config.exchange === "scoped" ? { sts: env.STS } : {}),
+    ...(config.exchange === "scoped" ? { sts: brokerMintBinding(env) } : {}),
   };
 }
 
@@ -261,6 +263,7 @@ export async function kiloTokenAccount(
       id: answer.id,
       name: answer.name,
       ...(answer.verifiedEmail && { verifiedEmail: answer.verifiedEmail }),
+      ...(answer.pageLimit !== undefined && { pageLimit: answer.pageLimit }),
       // What the exchange said about the account's organizations, and when
       // it was sent: the evidence auth.ts records (organization-memberships.ts).
       organizations: answer.organizations,

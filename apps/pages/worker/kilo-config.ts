@@ -5,6 +5,7 @@
 
 import { isLoopbackHost } from "./http-safety.ts";
 import { validProfilePictureUrl } from "./profile-pictures.ts";
+import { validPageLimit } from "./quota-rule-match.ts";
 import { canMintServiceTokens } from "./sts-tokens.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
@@ -23,6 +24,7 @@ export type KiloIdentityAccount = {
   name?: string | null;
   verifiedEmail?: string;
   imageUrl?: string | null;
+  pageLimit?: number;
 };
 
 const MIN_SECRET_LENGTH = 32;
@@ -170,6 +172,7 @@ export function kiloIdentity(
       ...(account.name ? { displayName: account.name } : {}),
       ...(avatarUrl && { avatarUrl }),
       ...(account.verifiedEmail ? { email: account.verifiedEmail, emailVerified: true } : {}),
+      ...(validPageLimit(account.pageLimit) ? { entitledPageLimit: account.pageLimit } : {}),
     },
   };
 }

@@ -1,6 +1,6 @@
 // move_nodes: a run of top-level nodes moved to after another top-level node,
 // in the same block or another one. It is how a section moves in one flow
-// per Page (DIRECTION.md, "A section moves with a host move"). The run may
+// per Page. The run may
 // reach several blocks (model/node-range.ts); it lands in one, the anchor's.
 //
 // Automerge text has no move. The run's stored spans are read, deleted, and
@@ -286,6 +286,7 @@ export function moveNodes(
     for (const { id, from, to } of moving) {
       const next = selection(doc, dst, placed.start + from, placed.start + to);
       const prev = comments.threads[id];
+      if (prev.kind === "selection" && prev.cells) next.cells = true;
       if (prev.kind === "selection" && prev.quote) next.quote = prev.quote;
       comments.threads[id] = next;
       comments.rewrites.set(id, next);

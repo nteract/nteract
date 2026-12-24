@@ -1,6 +1,7 @@
 import * as lucide from "lucide-react";
 import { maplibreExports, standardImports, viewComponents } from "./shared/widget-imports.ts";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
+import { JSX_TRANSFORM } from "./.output-dist/jsx-transform.mjs";
 
 /** Public route serving the standalone zero-dependency Node dry-runner for Pages views. */
 export const CHECK_VIEW_PATH = "/llms/check-view.mjs";
@@ -427,13 +428,110 @@ function stubModule(specifier) {
   } else {
     lines.push("const p = baseProxy;");
   }
-  if (!specifier.startsWith("@/components/ui/") && specifier !== "lucide-react" && specifier !== "topojson-client" && specifier !== "pele" && !specifier.startsWith("semiotic/")) lines.push("export default p;");
+  if (specifier === "@nteract/view") {
+    return [
+      "let _ctx = null;",
+      "const _cache = new WeakMap();",
+      "const _isFile = (v) => Boolean(v && typeof v === 'object' && typeof v.mimeType === 'string' && typeof v.csv === 'function' && typeof v.parquet === 'function');",
+      "const _rows = (t) => Object.assign(t.toArray(), { columns: t.schema.fields.map((f) => f.name) });",
+      "function _ctxOrThrow() { if (!_ctx) throw new Error('Use @nteract/view hooks inside createRender().'); return _ctx; }",
+      "export function useModel() { return _ctxOrThrow().model; }",
+      "export function useHost() { return _ctxOrThrow().host; }",
+      "export function useModelState(key) {",
+      "  const model = useModel();",
+      "  const noop = () => {};",
+      "  model.on('change:' + key, noop);",
+      "  _ctx.cleanups.push(() => model.off('change:' + key, noop));",
+      "  return [model.get(key), (next) => { const v = typeof next === 'function' ? next(model.get(key)) : next; model.set(key, v); model.save_changes(); }];",
+      "}",
+      "export function useLocalState(key) {",
+      "  const model = useModel();",
+      "  const noop = () => {};",
+      "  model.on('change:' + key, noop);",
+      "  _ctx.cleanups.push(() => model.off('change:' + key, noop));",
+      "  return [model.get(key), (next) => { const v = typeof next === 'function' ? next(model.get(key)) : next; if (model.setLocal) model.setLocal(key, v); else model.set(key, v); }];",
+      "}",
+      "export function useChannel(alias) { return useModelState(alias); }",
+      "export function useData(key, format = 'auto') {",
+      "  if (typeof key !== 'string' || !key.trim()) {",
+      ${JSON.stringify("    throw new Error('useData(alias) requires a binding name string from set_view data, e.g. useData(\"sales\").');")},
+      "  }",
+      "  const model = useModel();",
+      "  const noop = () => {};",
+      "  model.on('change:' + key, noop);",
+      "  _ctx.cleanups.push(() => model.off('change:' + key, noop));",
+      "  const raw = model.get(key);",
+      "  if (raw === undefined) {",
+      "    const msg = 'useData(' + JSON.stringify(key) + ') found no binding on model. Pass --data ' + key + '=<path> when running check-view.mjs (or seed it in --state).';",
+      "    if (Array.isArray(globalThis.__pagesCheckWarnings) && !globalThis.__pagesCheckWarnings.includes(msg)) globalThis.__pagesCheckWarnings.push(msg);",
+      "    return undefined;",
+      "  }",
+      "  if (!_isFile(raw) || format === 'file') return raw;",
+      "  let byFmt = _cache.get(raw); if (!byFmt) { byFmt = new Map(); _cache.set(raw, byFmt); }",
+      "  const hit = byFmt.get(format);",
+      "  if (hit) { if (hit.ok) return hit.value; if (hit.err) throw hit.error; throw hit.promise; }",
+      "  const start = () => {",
+      "    if (format === 'table' || format === 'parquet') return raw.parquet();",
+      "    if (format === 'csv') return raw.csv();",
+      "    if (format === 'json') return raw.json();",
+      "    if (format === 'text') return raw.text();",
+      "    if (format === 'bytes') return raw.arrayBuffer().then((b) => new Uint8Array(b));",
+      "    if (format === 'rows') return raw.mimeType === 'application/vnd.apache.parquet' ? raw.parquet().then(_rows) : raw.csv();",
+      "    if (raw.mimeType === 'application/vnd.apache.parquet') return raw.parquet().then(_rows);",
+      "    if (raw.mimeType === 'text/csv') return raw.csv();",
+      "    if (raw.mimeType === 'application/json') return raw.json();",
+      "    if (raw.mimeType.startsWith('text/')) return raw.text();",
+      "    return null;",
+      "  };",
+      "  const p = start();",
+      "  if (p === null) return raw;",
+      "  const entry = { ok: false, err: false, promise: p.then((value) => { entry.ok = true; entry.value = value; }, (error) => { entry.err = true; entry.error = error; }) };",
+      "  byFmt.set(format, entry);",
+      "  throw entry.promise;",
+      "}",
+      "export function createRender(Component) {",
+      "  async function render(ctx) {",
+      "    if (!ctx) return { render };",
+      "    const { model, el, signal, host } = ctx;",
+      "    if (signal?.aborted) return () => {};",
+      "    const cleanups = [];",
+      "    for (let i = 0; i < 8; i++) {",
+      "      const prev = _ctx;",
+      "      const prevInRender = globalThis.__pagesInCreateRender;",
+      "      _ctx = { model, host, signal, cleanups };",
+      "      globalThis.__pagesInCreateRender = true;",
+      "      let suspended = null;",
+      "      try {",
+      "        Component({ model, host, signal });",
+      "        break;",
+      "      } catch (thrown) {",
+      "        if (thrown && typeof thrown.then === 'function') suspended = thrown;",
+      "        else throw thrown;",
+      "      } finally {",
+      "        globalThis.__pagesInCreateRender = prevInRender;",
+      "        _ctx = prev;",
+      "      }",
+      "      await suspended;",
+      "    }",
+      "    if (el && !el.childNodes?.length && globalThis.document) {",
+      "      const div = globalThis.document.createElement('div');",
+      "      div.textContent = 'rendered';",
+      "      el.appendChild(div);",
+      "    }",
+      "    return () => { for (const fn of cleanups.splice(0)) fn(); };",
+      "  }",
+      "  render[Symbol.for('nteract.view.createRender')] = true;",
+      "  return render;",
+      "}",
+    ].join("\\n");
+  }
+  if (!specifier.startsWith("@/components/ui/") && specifier !== "lucide-react" && specifier !== "topojson-client" && specifier !== "pele" && !specifier.startsWith("semiotic/") && specifier !== "react") lines.push("export default p;");
   const namedByLib = {
     ...${JSON.stringify(viewComponents)},
     "maplibre-gl": ${JSON.stringify(maplibreExports)},
     "topojson-client": "bbox feature mesh meshArcs merge mergeArcs neighbors quantize transform untransform".split(" "),
     "lucide-react": ${JSON.stringify(lucideExports)}.split(" "),
-    react: ["createElement", "Fragment", "useState", "useEffect", "useLayoutEffect", "useMemo", "useRef", "useCallback", "useReducer", "useId", "useImperativeHandle", "useSyncExternalStore", "createContext", "useContext", "StrictMode", "Suspense", "Component", "createRef", "cloneElement", "isValidElement", "Children", "memo", "forwardRef"],
+    react: ["createElement", "Fragment", "use", "useState", "useEffect", "useLayoutEffect", "useMemo", "useRef", "useCallback", "useReducer", "useId", "useImperativeHandle", "useSyncExternalStore", "useDeferredValue", "createContext", "useContext", "StrictMode", "Suspense", "Component", "createRef", "cloneElement", "isValidElement", "Children", "memo", "forwardRef"],
     "react-dom": ["createPortal", "flushSync"],
     "react-dom/client": ["createRoot", "hydrateRoot"],
     "react/jsx-runtime": ["jsx", "jsxs", "Fragment"],
@@ -447,12 +545,39 @@ function stubModule(specifier) {
     "@nteract/sift/parquet": ["loadTableFile", "readParquetMetadata"],
   };
   const renderChildren = "({ children } = {}) => children ?? null";
+  if (specifier === "react") {
+    lines.push(
+      "function _guardHook(name, impl) { return (...args) => { if (!globalThis.__pagesInCreateRender) throw new TypeError('Cannot read properties of null (reading ' + JSON.stringify(name) + ')'); return impl(...args); }; }",
+      "const _reactExports = {",
+      "  createElement: (type, props, ...children) => ({ $$typeof: Symbol.for('react.transitional.element'), type, props: { ...(props || {}), ...(children.length === 1 ? { children: children[0] } : children.length > 1 ? { children } : {}) } }),",
+      "  createContext: (value) => ({ _currentValue: value, Provider: ({ children } = {}) => children ?? null }),",
+      "  use: _guardHook('use', (v) => v),",
+      "  useState: _guardHook('useState', (init) => [typeof init === 'function' ? init() : init, () => {}]),",
+      "  useReducer: _guardHook('useReducer', (_r, init, initFn) => [initFn ? initFn(init) : init, () => {}]),",
+      "  useMemo: _guardHook('useMemo', (fn) => fn()),",
+      "  useCallback: _guardHook('useCallback', (fn) => fn),",
+      "  useRef: _guardHook('useRef', (init) => ({ current: init })),",
+      "  useEffect: _guardHook('useEffect', () => {}),",
+      "  useLayoutEffect: _guardHook('useLayoutEffect', () => {}),",
+      "  useId: _guardHook('useId', () => 'pages-id'),",
+      "  useContext: _guardHook('useContext', (ctx) => ctx?._currentValue),",
+      "  useDeferredValue: _guardHook('useDeferredValue', (v) => v),",
+      "  useImperativeHandle: _guardHook('useImperativeHandle', () => {}),",
+      "  useSyncExternalStore: _guardHook('useSyncExternalStore', (_sub, getSnap) => getSnap()),",
+      "};",
+      "export default new Proxy(p, { get(t, prop) { return Object.prototype.hasOwnProperty.call(_reactExports, prop) ? _reactExports[prop] : t[prop]; } });",
+    );
+  }
   for (const name of namedByLib[specifier] || []) {
     let value = "p." + name;
     if (specifier.startsWith("@/components/ui/")) {
       value = /^[A-Z]/.test(name) ? renderChildren : "() => ''";
     } else if (specifier === "lucide-react" && /^[A-Z]/.test(name)) {
       value = name === "LucideProvider" ? renderChildren : "() => null";
+    } else if (specifier === "react/jsx-runtime" && (name === "jsx" || name === "jsxs")) {
+      value = "(type, props) => ({ $$typeof: Symbol.for('react.transitional.element'), type, props: props || {} })";
+    } else if (specifier === "react") {
+      value = "Object.prototype.hasOwnProperty.call(_reactExports, " + JSON.stringify(name) + ") ? _reactExports[" + JSON.stringify(name) + "] : p." + name;
     }
     lines.push("export const " + name + " = " + value + ";");
   }
@@ -476,8 +601,11 @@ export async function resolve(specifier, context, nextResolve) {
     );
   }
   if (cfg.libraries.includes(specifier)) {
-    // Node has no map canvas and the installed UMD lacks the catalog's named exports.
-    if (specifier === "maplibre-gl") return { url: "pages-lib:maplibre-gl", shortCircuit: true };
+    // Node has no map canvas, the installed maplibre UMD lacks ESM exports, and React hooks must
+    // match the stubbed @nteract/view createRender context rather than resolving a local node_modules React.
+    if (specifier === "maplibre-gl" || specifier === "react" || specifier === "react/jsx-runtime") {
+      return { url: "pages-lib:" + encodeURIComponent(specifier), shortCircuit: true };
+    }
     try {
       return await nextResolve(specifier, context);
     } catch {
@@ -513,7 +641,15 @@ export async function load(url, context, nextLoad) {
   }
   if (cfg.userUrls.includes(url)) {
     const loaded = await nextLoad(url, { ...context, format: "module" });
-    return { ...loaded, format: "module" };
+    const text =
+      typeof loaded.source === "string"
+        ? loaded.source
+        : Buffer.from(loaded.source).toString("utf8");
+    try {
+      return { ...loaded, format: "module", source: __pagesJsx.transpileJsx(text) };
+    } catch {
+      return { ...loaded, format: "module" };
+    }
   }
   return nextLoad(url, context);
 }
@@ -522,7 +658,7 @@ export async function load(url, context, nextLoad) {
 export function checkViewScript() {
   const librariesJson = JSON.stringify([...standardImports]);
   const styleVarsJson = JSON.stringify([...OUTPUT_STYLE_VARIABLES]);
-  const loaderSourceJson = JSON.stringify(LOADER_HOOK_SOURCE);
+  const loaderSourceJson = JSON.stringify(`${JSX_TRANSFORM}\n${LOADER_HOOK_SOURCE}`);
   return `#!/usr/bin/env node
 // Standalone Pages view dry-runner (Node 20.6+, zero npm dependencies).
 // Exercises import-map rules, fileObject/model/host contracts, mount,
@@ -532,8 +668,8 @@ export function checkViewScript() {
 //   node check-view.mjs <entry.js> [options]
 //     --data <alias>=<path>    Bind a local file as model.get(alias) and "data/<alias>" (repeatable)
 //     --import <name>=<path>   Bind a local JS file as bare import "<name>" (repeatable)
-//     --anywidget              Check an anywidget default AFM export (buffers via --data)
-//     --state <json>           Initial anywidget model state JSON object
+//     --anywidget              Pass --data values as DataViews and require a default AFM export
+//     --state <json>           Initial model state JSON object
 //     --theme <light|dark>     Starting theme (default: light; switches to opposite during check)
 //     --frames <n>             Animation frames to step after mount (default: 1)
 //     --timeout <ms>           Timeout for mount and cleanup in ms (default: 5000)
@@ -554,8 +690,8 @@ const HELP = \`Usage: node check-view.mjs <entry.js> [options]
 Options:
   --data <alias>=<path>    Bind a local file as model.get(alias) and "data/<alias>"
   --import <name>=<path>   Bind a local JS file as bare import "<name>"
-  --anywidget              Validate an anywidget default AFM export
-  --state <json>           Initial model state JSON (with --anywidget)
+  --anywidget              Pass --data values as DataViews and require a default AFM export
+  --state <json>           Initial model state JSON object
   --theme <light|dark>     Initial theme (default: light)
   --frames <n>             requestAnimationFrame steps to tick (default: 1)
   --timeout <ms>           Timeout per lifecycle phase (default: 5000)
@@ -879,9 +1015,18 @@ function createFileObject(alias, filePath, signal) {
       checkLive();
       return raw.slice().buffer;
     },
-    text: decodeText,
+    text() {
+      checkLive();
+      if (mimeType === "application/vnd.apache.parquet")
+        return Promise.reject(new Error(\`\${alias} is Parquet (\${mimeType}), not text. Use useData(\${JSON.stringify(alias)}) or await model.get(\${JSON.stringify(alias)}).parquet().\`));
+      return decodeText();
+    },
     json() {
       checkLive();
+      if (mimeType === "application/vnd.apache.parquet")
+        return Promise.reject(new Error(\`\${alias} is Parquet (\${mimeType}), not JSON. Use useData(\${JSON.stringify(alias)}) or await model.get(\${JSON.stringify(alias)}).parquet().\`));
+      if (mimeType === "text/csv" || mimeType.startsWith("text/csv;"))
+        return Promise.reject(new Error(\`\${alias} is CSV (\${mimeType}), not JSON. Use useData(\${JSON.stringify(alias)}) or await model.get(\${JSON.stringify(alias)}).csv().\`));
       jsonPromise ??= decodeText().then((s) => JSON.parse(s));
       return jsonPromise;
     },
@@ -955,6 +1100,7 @@ function createLocalModel(initial, signal) {
         if (!signal.aborted) fn();
       }
     },
+    setLocal(key, value) { model.set(key, value); },
     on(event, fn) {
       if (signal.aborted) return;
       if (!listeners.has(event)) listeners.set(event, new Set());
@@ -1781,13 +1927,53 @@ async function main() {
   env.doc.body.appendChild(el);
 
   // 4. Import entry and validate export contract
+  const BARE_REACT_HINT =
+    'React component exported directly. Export default { render: createRender(App) } from "@nteract/view" and read bindings with useData("alias"), not props.';
+  const CREATE_RENDER_MARK = Symbol.for("nteract.view.createRender");
+  const NULL_HOOK_ERROR = new RegExp(
+    ${JSON.stringify(
+      "(?:Cannot read properties of null \\(reading ['\"]" +
+        "(?:use|useState|useEffect|useLayoutEffect|useInsertionEffect|useMemo|useCallback|useRef|useContext|useReducer|useId|useTransition|useDeferredValue|useSyncExternalStore|useImperativeHandle|useDebugValue|useActionState|useOptimistic|useFormStatus)" +
+        "['\"]\\)|null is not an object \\(evaluating '[^']*\\." +
+        "(?:use|useState|useEffect|useLayoutEffect|useInsertionEffect|useMemo|useCallback|useRef|useContext|useReducer|useId|useTransition|useDeferredValue|useSyncExternalStore|useImperativeHandle|useDebugValue|useActionState|useOptimistic|useFormStatus)" +
+        "'\\)|can't access property [\"']" +
+        "(?:use|useState|useEffect|useLayoutEffect|useInsertionEffect|useMemo|useCallback|useRef|useContext|useReducer|useId|useTransition|useDeferredValue|useSyncExternalStore|useImperativeHandle|useDebugValue|useActionState|useOptimistic|useFormStatus)" +
+        "[\"'],[^\\n]*is null)",
+    )},
+  );
+  const isReactEl = (v) =>
+    typeof v === "object" &&
+    v !== null &&
+    (v.$$typeof === Symbol.for("react.element") ||
+      v.$$typeof === Symbol.for("react.transitional.element"));
+  const rethrowReact = (error) => {
+    if (error instanceof TypeError && NULL_HOOK_ERROR.test(error.message)) {
+      throw new Error(BARE_REACT_HINT, { cause: error });
+    }
+    throw error;
+  };
   const exported = await withTimeout(import(entryUrl), opts.timeout, "Module import");
-  const widget =
-    !opts.anywidget && typeof exported.render === "function"
-      ? { render: exported.render }
-      : typeof exported.default === "function"
-        ? await withTimeout(exported.default(), opts.timeout, "Default factory")
-        : exported.default;
+  let widget;
+  if (exported.default !== undefined) {
+    if (typeof exported.default === "function") {
+      if (exported.default.length >= 1) {
+        widget = { render: exported.default };
+      } else {
+        try {
+          widget = await withTimeout(exported.default(), opts.timeout, "Default factory");
+        } catch (error) {
+          rethrowReact(error);
+        }
+      }
+    } else {
+      widget = exported.default;
+    }
+  } else if (!opts.anywidget && typeof exported.render === "function") {
+    widget = { initialize: exported.initialize, render: exported.render };
+  }
+  if (isReactEl(widget)) {
+    throw new Error(BARE_REACT_HINT);
+  }
   if (
     !widget ||
     (typeof widget.initialize !== "function" && typeof widget.render !== "function")
@@ -1809,12 +1995,22 @@ async function main() {
     );
     if (typeof initCleanup === "function") cleanups.push(initCleanup);
   }
+  globalThis.__pagesCheckWarnings = report.warnings;
   if (typeof widget.render === "function") {
-    const renderCleanup = await withTimeout(
-      Promise.resolve(widget.render({ model, el, signal, host })),
-      opts.timeout,
-      "render()",
-    );
+    let renderCleanup;
+    try {
+      renderCleanup = await withTimeout(
+        Promise.resolve(widget.render({ model, el, signal, host })),
+        opts.timeout,
+        "render()",
+      );
+    } catch (error) {
+      if (!widget.render[CREATE_RENDER_MARK]) rethrowReact(error);
+      throw error;
+    }
+    if (isReactEl(renderCleanup)) {
+      throw new Error(BARE_REACT_HINT);
+    }
     if (typeof renderCleanup === "function") cleanups.push(renderCleanup);
   }
 
@@ -1869,10 +2065,14 @@ function emit(report, asJson) {
 main().catch((error) => {
   const asJson = process.argv.includes("--json");
   const msg = error?.stack ?? String(error);
+  const warnings = Array.isArray(globalThis.__pagesCheckWarnings)
+    ? globalThis.__pagesCheckWarnings
+    : [];
   if (asJson) {
-    process.stdout.write(JSON.stringify({ ok: false, errors: [msg], warnings: [] }, null, 2) + "\\n");
+    process.stdout.write(JSON.stringify({ ok: false, errors: [msg], warnings }, null, 2) + "\\n");
   } else {
     console.error(\`FAIL: \${msg}\`);
+    for (const warn of warnings) console.warn(\`WARN: \${warn}\`);
   }
   process.exit(1);
 });

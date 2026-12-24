@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { quotaNotice } from "./quota.ts";
+import { quotaNotice, trashCount } from "./quota.ts";
 
 test("Home shows usage only from 90% of the limit", () => {
   assert.equal(quotaNotice({ limit: 250, count: 224 }), null);
@@ -29,4 +29,10 @@ test("a missing or malformed quota shows nothing", () => {
     { limit: 250, count: 1.5 },
   ])
     assert.equal(quotaNotice(quota), null, JSON.stringify(quota));
+});
+
+test("the Trash count is 0 unless the quota carries a whole number of Pages", () => {
+  assert.equal(trashCount({ limit: 250, count: 0, trash_count: 4 }), 4);
+  for (const quota of [undefined, null, {}, ...["4", -1, 1.5, 0].map((n) => ({ trash_count: n }))])
+    assert.equal(trashCount(quota), 0);
 });

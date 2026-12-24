@@ -25,6 +25,7 @@ const checking = { name: "checking", principal: "alice", after: 2 };
 const failed = { name: "failed", principal: "alice", message: "Couldn't reach Pages" };
 const open = (seeded = false) => ({ type: "open", principal: "alice", key: "k2", seeded });
 const loaded = (key = "k1") => ({ type: "loaded", key });
+const progress = (key = "k1") => ({ type: "progress", key });
 const failure = (key = "k1") => ({ type: "failed", key, message: "Couldn't reach Pages" });
 const stays = (state, reason) => ({ state, effects: [], rejected: reason });
 const shut = { state: closed, effects: [{ type: "cancel" }, { type: "clear" }] };
@@ -66,6 +67,7 @@ const ROWS = [
     },
   },
   { state: closed, event: loaded(), expect: stays(closed, REJECT.idle) },
+  { state: closed, event: progress(), expect: stays(closed, REJECT.idle) },
   { state: closed, event: failure(), expect: stays(closed, REJECT.idle) },
   { state: closed, event: { type: "close" }, expect: stays(closed, REJECT.closed) },
   { state: closed, event: { type: "forget" }, expect: stays(closed, REJECT.closed) },
@@ -74,6 +76,20 @@ const ROWS = [
   { state: closed, event: settled(), expect: stays(closed, REJECT.unchecked) },
   ...[loading(), refreshing()].flatMap((walking) => [
     { state: walking, event: open(), expect: stays(walking, REJECT.open) },
+    {
+      label: `${walking.name}: the Pages listed so far show while the walk goes on`,
+      case: "current",
+      state: walking,
+      event: progress(),
+      expect: { state: refreshing(), effects: [{ type: "show", key: "k1" }] },
+    },
+    {
+      label: `${walking.name}: a cancelled walk's progress is ignored`,
+      case: "stale",
+      state: walking,
+      event: progress("k0"),
+      expect: stays(walking, REJECT.stale),
+    },
     {
       label: `${walking.name}: the walk's rows show`,
       case: "current",
@@ -148,6 +164,7 @@ const ROWS = [
   ]),
   { state: checking, event: open(), expect: stays(checking, REJECT.open) },
   { state: checking, event: loaded(), expect: stays(checking, REJECT.idle) },
+  { state: checking, event: progress(), expect: stays(checking, REJECT.idle) },
   { state: checking, event: failure(), expect: stays(checking, REJECT.idle) },
   { state: checking, event: foreign(), expect: stays(checking, REJECT.idle) },
   { state: checking, event: { type: "close" }, expect: shut },
@@ -195,6 +212,7 @@ const ROWS = [
   ...[ready, failed].flatMap((still) => [
     { state: still, event: open(), expect: stays(still, REJECT.open) },
     { state: still, event: loaded(), expect: stays(still, REJECT.idle) },
+    { state: still, event: progress(), expect: stays(still, REJECT.idle) },
     { state: still, event: failure(), expect: stays(still, REJECT.idle) },
     { state: still, event: { type: "close" }, expect: shut },
     { state: still, event: { type: "forget" }, expect: shut },
@@ -220,7 +238,7 @@ test("the picker table runs through the pure machine", async () => {
     rows: ROWS.length,
     pairs: pickerWalkSpec.states.length * pickerWalkSpec.events.length,
     unreachable: 0,
-    cases: 18,
+    cases: 22,
   });
 });
 
@@ -240,9 +258,9 @@ function harness({ seed = () => null } = {}) {
   const others = [];
   let n = 0;
   const picker = new PickerWalk({
-    walk: ({ principal, signal }) => {
+    walk: ({ principal, signal, scope, progress }) => {
       const reply = deferred();
-      walks.push({ principal, signal, ...reply });
+      walks.push({ principal, signal, scope, progress, ...reply });
       return reply.promise;
     },
     seed,
@@ -298,6 +316,62 @@ test("a walk shows only for its account; an older API's answer shows", async () 
   walks[1].resolve({ pages: [{ title: "Anyone's" }] });
   await settle();
   assert.deepEqual(titles(), ["Anyone's"]);
+});
+
+test("the Pages listed so far show while the walk asks for more", async () => {
+  const { picker, walks, titles } = harness();
+  picker.open("alice");
+  walks[0].progress({ pages: [{ title: "First" }], principal: "alice" });
+  assert.equal(picker.state.name, "refreshing");
+  assert.deepEqual(titles(), ["First"]);
+  // Progress for another account shows nothing; the answer settles it.
+  walks[0].progress({ pages: [{ title: "Bob's" }], principal: "bob" });
+  assert.deepEqual(titles(), ["First"]);
+  walks[0].resolve({ pages: [{ title: "First" }, { title: "Second" }], principal: "alice" });
+  await settle();
+  assert.equal(picker.state.name, "ready");
+  assert.deepEqual(titles(), ["First", "Second"]);
+  // A closed walk's progress never paints the next opening.
+  picker.close();
+  picker.open("alice");
+  walks[0].progress({ pages: [{ title: "Late" }], principal: "alice" });
+  assert.equal(picker.state.name, "loading");
+  assert.deepEqual(titles(), []);
+});
+
+test("a scoped walk is handed its scope; each opening names its own", () => {
+  const { picker, walks } = harness();
+  picker.open("alice", "prj_a");
+  assert.equal(walks[0].scope, "prj_a");
+  assert.equal(picker.open("alice", "prj_b"), false, "already open");
+  picker.close();
+  picker.open("alice", "prj_b");
+  assert.equal(walks[1].scope, "prj_b");
+  picker.close();
+  picker.open("alice");
+  assert.equal(walks[2].scope, null);
+});
+
+test("a walk publishes each response but its last through progress", async () => {
+  const seen = [];
+  let request = 0;
+  const result = await listAllPages(
+    async (_operation, args) => {
+      assert.equal(args.project_id, "prj_a");
+      request++;
+      return {
+        pages: [{ page_id: `p${request}` }],
+        next_cursor: request < 3 ? `c${request}` : null,
+        principal: "alice",
+      };
+    },
+    { projectId: "prj_a", progress: (sofar) => seen.push(sofar.pages.map((page) => page.page_id)) },
+  );
+  assert.deepEqual(seen, [["p1"], ["p1", "p2"]]);
+  assert.deepEqual(
+    result.pages.map((page) => page.page_id),
+    ["p1", "p2", "p3"],
+  );
 });
 
 test("a remembered first page paints while the walk runs", async () => {

@@ -7,15 +7,16 @@ import {
   timeout,
   type SchedulerLike,
 } from "rxjs";
-import { widgetDefinitions, widgetState, ROOT_MODEL_ID } from "./schema.ts";
-import { bufferNames, dataDecision, type DataDecision } from "./data.ts";
-import type { ModulePayload, WidgetPayload } from "./payload.ts";
+import { modelDefinitions, ROOT_MODEL_ID } from "./schema.ts";
+import { dataTarget, type DataDecision } from "./data.ts";
+import { transpileJsxBytes } from "./jsx.ts";
+import type { PreparedPayload } from "./payload.ts";
 import type {
   Awaitable,
   Cleanup,
   OutputRuntimeHost,
   OutputTooltip,
-  WidgetDefinition,
+  ModelDefinition,
   WidgetHandle,
 } from "./types.ts";
 
@@ -28,20 +29,22 @@ export type LifecycleEvent = "fail" | "dispose" | "initialized" | "load" | "load
 export interface LocalModel {
   get(key: string): unknown;
   set(key: string, value: unknown): void;
+  setLocal?(key: string, value: unknown): void;
   on(event: string, fn: Listener): void;
   off(event?: string | null, fn?: Listener | null): void;
-  listening(key: string | number): boolean;
+  listening(key: string): boolean;
   save_changes(): void;
-  send(): never;
+  send(...message: unknown[]): void;
 }
 
 export interface ScopedModel {
   get(key: string): unknown;
   set(key: string, value: unknown): void;
+  setLocal?(key: string, value: unknown): void;
   on(event: string, callback: Listener): void;
   off(event?: string | null, callback?: Listener | null): void;
   save_changes(): void;
-  send(): never;
+  send(...message: unknown[]): void;
 }
 
 export interface SessionHost {
@@ -70,22 +73,68 @@ export interface WidgetRecord {
   id: string;
   state: WidgetState;
   lifetime: AbortController;
-  definition: Partial<WidgetDefinition>;
-  model: LocalModel;
+  definition: ModelDefinition;
+  model: LocalModel & { applyRemote(patch: Record<string, unknown>): void };
   task?: Promise<WidgetRecord>;
   widget?: SessionAnywidget;
   exports?: object;
 }
 
-export function localModel(initial: Record<string, unknown>): LocalModel {
+// A model's values and listeners. `change:<key>` fires as each key is set.
+// `change` fires once for all the keys set before the next microtask, so a
+// listener on it reads a settled model.
+export function localModel(
+  initial: Record<string, unknown>,
+  onSave?: (patch: Record<string, unknown>) => void,
+): LocalModel & { applyRemote(patch: Record<string, unknown>): void } {
   const values = new Map<string, unknown>(Object.entries(initial));
   const listeners = new Map<string, Set<Listener>>();
+  const dirty = new Set<string>();
+  let changing = false;
+  let warned = false;
+  const emit = (event: string) => {
+    for (const fn of Array.from(listeners.get(event) ?? [])) fn();
+  };
+  const scheduleChange = () => {
+    if (changing) return;
+    changing = true;
+    queueMicrotask(() => {
+      changing = false;
+      emit("change");
+    });
+  };
   return {
     get: (key: string) => values.get(key),
     set(key: string, value: unknown) {
       if (Object.is(values.get(key), value) && values.has(key)) return;
       values.set(key, value);
-      for (const fn of Array.from(listeners.get(`change:${key}`) ?? [])) fn();
+      dirty.add(key);
+      scheduleChange();
+      emit(`change:${key}`);
+    },
+    // A value that stays in this frame: the key's listeners fire, and no
+    // later save_changes() carries it, even if set() had marked it.
+    setLocal(key: string, value: unknown) {
+      dirty.delete(key);
+      if (Object.is(values.get(key), value) && values.has(key)) return;
+      values.set(key, value);
+      scheduleChange();
+      emit(`change:${key}`);
+    },
+    applyRemote(patch: Record<string, unknown>) {
+      for (const [key, next] of Object.entries(patch)) {
+        const current = values.get(key);
+        if (Object.is(current, next) && values.has(key)) continue;
+        try {
+          if (values.has(key) && JSON.stringify(current) === JSON.stringify(next)) continue;
+        } catch {
+          // Non-JSON local values always update.
+        }
+        values.set(key, next);
+        dirty.delete(key);
+        scheduleChange();
+        emit(`change:${key}`);
+      }
     },
     on(event: string, fn: Listener) {
       if (!listeners.has(event)) listeners.set(event, new Set());
@@ -97,12 +146,20 @@ export function localModel(initial: Record<string, unknown>): LocalModel {
         else listeners.get(key)?.delete(fn);
       }
     },
-    // Whether a change:<key> listener is registered now. Listeners are only
-    // ever registered per key; there is no bare "change" event.
-    listening: (key: string | number) => (listeners.get(`change:${key}`)?.size ?? 0) > 0,
-    save_changes() {}, // Viewer-local state; no persistent or remote destination.
+    // Whether a listener that a change to `key` fires is registered now.
+    listening: (key: string) =>
+      [`change:${key}`, "change"].some((event) => (listeners.get(event)?.size ?? 0) > 0),
+    save_changes() {
+      if (!onSave || dirty.size === 0) return;
+      const patch: Record<string, unknown> = {};
+      for (const key of dirty) patch[key] = values.get(key);
+      dirty.clear();
+      onSave(patch);
+    },
     send() {
-      throw Error("This anywidget host has no backend for custom messages.");
+      if (warned) return;
+      warned = true;
+      console.warn("model.send() has no backend in this view, so its messages go nowhere.");
     },
   };
 }
@@ -114,6 +171,7 @@ export function scopedModel(model: LocalModel, signal: AbortSignal): ScopedModel
   const scoped: ScopedModel = {
     get: model.get,
     set: model.set,
+    ...(model.setLocal && { setLocal: model.setLocal }),
     save_changes: model.save_changes,
     send: model.send,
     on(event: string, callback: Listener) {
@@ -222,11 +280,12 @@ function childLifetime(signals: (AbortSignal | undefined)[]): AbortController {
 
 export interface WidgetModule {
   default?: SessionAnywidget | (() => PromiseLike<SessionAnywidget> | SessionAnywidget);
+  initialize?: SessionAnywidget["initialize"];
   render?: SessionAnywidget["render"];
 }
 
-async function importModule(code: string | Uint8Array<ArrayBuffer>): Promise<WidgetModule> {
-  const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+async function importModule(code: Uint8Array<ArrayBuffer>): Promise<WidgetModule> {
+  const url = URL.createObjectURL(new Blob([transpileJsxBytes(code)], { type: "text/javascript" }));
   try {
     return (await import(/* @vite-ignore */ url)) as WidgetModule;
   } finally {
@@ -234,36 +293,21 @@ async function importModule(code: string | Uint8Array<ArrayBuffer>): Promise<Wid
   }
 }
 
-// Replace the value at `path` inside `container`, copying each container on
-// the way so the top-level value is new and change listeners fire.
-function replaceAt(
-  container: unknown,
-  path: readonly (string | number)[],
-  leaf: DataView,
-): unknown {
-  if (!path.length) return leaf;
-  const [key, ...rest] = path;
-  const object = typeof container === "object" && container !== null ? container : {};
-  const copy = Array.isArray(object) ? [...object] : { ...object };
-  Reflect.set(copy, key, replaceAt(Reflect.get(object, key), rest, leaf));
-  return copy;
-}
-
-export type SessionPayload = WidgetPayload | (ModulePayload & { state?: Record<string, unknown> });
+/** A checked payload and its data values at mount, by data name (data.ts). */
+export type SessionPayload = PreparedPayload & { data?: Record<string, unknown> };
 
 export interface WidgetSession {
   initialize(): Promise<WidgetRecord>;
   render(el: HTMLElement): Promise<void>;
   dataDecision(name: string): DataDecision;
-  setValue(key: string, value: unknown): boolean;
-  setBuffer(name: string, bytes: Uint8Array): boolean;
+  setData(name: string, value: unknown): boolean;
+  applyRemoteState(patch: Record<string, unknown>): void;
 }
 
 // A registry belongs to one iframe mount and its code. Every model has one
 // factory and initialize lifetime, but may render multiple independently
-// disposed views. A module view (`payload.kind === "module"`) has one root
-// model whose initial values are `payload.state`; its entry's named `render`
-// is used when it has one, and its default AFM export otherwise.
+// disposed views. A model starts with its definition's state and then its
+// data, which wins a key both name.
 export function createWidgetSession(
   payload: SessionPayload,
   {
@@ -273,7 +317,8 @@ export function createWidgetSession(
     loadModule = importModule,
     timeoutMs = 10000,
     scheduler,
-    diagnostic = (error) => console.error("Anywidget lifecycle failed", error),
+    diagnostic = (error) => console.error("View lifecycle failed", error),
+    onStateSave,
   }: {
     document: Document;
     signal: AbortSignal;
@@ -284,22 +329,28 @@ export function createWidgetSession(
     timeoutMs?: number;
     scheduler?: SchedulerLike;
     diagnostic?: Diagnostic;
+    onStateSave?: (patch: Record<string, unknown>) => void;
   },
 ): WidgetSession {
-  const module = payload.kind === "module";
-  const definitions: [string, WidgetDefinition | undefined][] = module
-    ? [[ROOT_MODEL_ID, undefined]]
-    : widgetDefinitions(payload.spec);
+  const data = new Map(
+    Object.entries(payload.data ?? {}).flatMap(([name, value]) => {
+      const target = dataTarget(name);
+      return target ? [[name, { ...target, value }] as const] : [];
+    }),
+  );
   const registry = new Map<string, WidgetRecord>(
-    definitions.map(([id, definition]) => {
+    modelDefinitions(payload).map(([id, definition]) => {
       const lifetime = childLifetime([signal]);
+      const initial = new Map(Object.entries(structuredClone(definition.state ?? {})));
+      for (const { model, key, value } of data.values()) if (model === id) initial.set(key, value);
       const record: WidgetRecord = {
         id,
         state: "idle",
         lifetime,
-        definition: definition ?? {},
+        definition,
         model: localModel(
-          definition ? widgetState(definition, payload.assets) : module ? { ...payload.state } : {},
+          Object.fromEntries(initial),
+          id === ROOT_MODEL_ID ? onStateSave : undefined,
         ),
         task: undefined,
         widget: undefined,
@@ -317,6 +368,44 @@ export function createWidgetSession(
       return [id, record];
     }),
   );
+  const BARE_REACT_COMPONENT_HINT =
+    'React component exported directly. Export default { render: createRender(App) } from "@nteract/view" and read bindings with useData("alias"), not props.';
+
+  const CREATE_RENDER_MARK = Symbol.for("nteract.view.createRender");
+
+  const REACT_ELEMENT_TYPES = new Set<symbol>([
+    Symbol.for("react.element"),
+    Symbol.for("react.transitional.element"),
+  ]);
+
+  const REACT_HOOK_NAME =
+    "(?:use|useState|useEffect|useLayoutEffect|useInsertionEffect|useMemo|useCallback|useRef|useContext|useReducer|useId|useTransition|useDeferredValue|useSyncExternalStore|useImperativeHandle|useDebugValue|useActionState|useOptimistic|useFormStatus)";
+  const NULL_HOOK_ERROR = new RegExp(
+    `(?:Cannot read properties of null \\(reading ['"]${REACT_HOOK_NAME}['"]\\)|null is not an object \\(evaluating '[^']*\\.${REACT_HOOK_NAME}'\\)|can't access property ["']${REACT_HOOK_NAME}["'],[^\\n]*is null)`,
+  );
+
+  function isReactElement(value: unknown): boolean {
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      REACT_ELEMENT_TYPES.has((value as { $$typeof?: symbol }).$$typeof as symbol)
+    );
+  }
+
+  function isCreateRender(fn: unknown): boolean {
+    return (
+      typeof fn === "function" &&
+      Boolean((fn as unknown as Record<symbol, unknown>)[CREATE_RENDER_MARK])
+    );
+  }
+
+  function rethrowWithReactHint(error: unknown): never {
+    if (error instanceof TypeError && NULL_HOOK_ERROR.test(error.message)) {
+      throw new Error(BARE_REACT_COMPONENT_HINT, { cause: error });
+    }
+    throw error;
+  }
+
   const resolve = (ref: unknown): WidgetRecord => {
     if (typeof ref !== "string" || !ref.startsWith("anywidget:") || ref.length === 10)
       throw Error(`Invalid anywidget reference: ${String(ref).slice(0, 100)}`);
@@ -332,34 +421,40 @@ export function createWidgetSession(
     record.task = firstValueFrom(
       from(
         (async () => {
-          const code = module ? payload.assets.entry.bytes : record.model.get("_esm");
-          if (typeof code !== "string" && !(code instanceof Uint8Array))
-            throw Error("Missing widget module.");
-          const exported = await loadModule(typeof code === "string" ? code : new Uint8Array(code));
+          const exported = await loadModule(payload.assets[record.definition.module].bytes);
           record.lifetime.signal.throwIfAborted();
-          const widget =
-            module && typeof exported.render === "function"
-              ? { render: exported.render }
-              : typeof exported.default === "function"
-                ? await exported.default()
-                : exported.default;
+          let widget: SessionAnywidget | undefined;
+          if (exported.default !== undefined) {
+            if (typeof exported.default === "function") {
+              if (exported.default.length >= 1) {
+                widget = { render: exported.default as unknown as SessionAnywidget["render"] };
+              } else {
+                try {
+                  widget = await exported.default();
+                } catch (error) {
+                  rethrowWithReactHint(error);
+                }
+              }
+            } else {
+              widget = exported.default;
+            }
+          } else if (typeof exported.render === "function") {
+            widget = { initialize: exported.initialize, render: exported.render };
+          }
           record.lifetime.signal.throwIfAborted();
+          if (isReactElement(widget)) throw Error(BARE_REACT_COMPONENT_HINT);
           if (
             !widget ||
             (typeof widget.initialize !== "function" && typeof widget.render !== "function")
           )
-            throw Error(
-              module
-                ? "Export render({model, el, signal}) or a default AFM object."
-                : "The AFM default export needs initialize or render.",
-            );
+            throw Error("Export default { render({ model, el, signal, host }) {} }.");
           record.widget = widget;
           record.state = widgetTransition(record.state, "loaded");
-          const css = record.model.get("_css");
-          if (css !== undefined) {
+          const { stylesheet } = record.definition;
+          if (stylesheet !== undefined) {
             const style = document.createElement("style");
             style.dataset.widgetId = record.id;
-            style.textContent = String(css);
+            style.textContent = new TextDecoder().decode(payload.assets[stylesheet].bytes);
             document.head.append(style);
             cleanup(record.lifetime.signal, () => style.remove(), diagnostic);
           }
@@ -374,15 +469,16 @@ export function createWidgetSession(
           return record;
         })(),
       ).pipe(
-        // A module view's entry may await a slow top-level import; only the
-        // host's startup limit bounds it. Anywidget models have their own.
-        module
+        // The entry may await a slow top-level import; the host's startup
+        // limit bounds it. A child has its own limit, so a parent waiting in
+        // host.getWidget() can handle a child that never starts.
+        record.id === ROOT_MODEL_ID
           ? identity
           : timeout({
               first: timeoutMs,
               scheduler,
               with: () => {
-                throw Error(`Anywidget ${record.id} initialization timed out.`);
+                throw Error(`Model ${record.id} initialization timed out.`);
               },
             }),
         takeUntil(fromEvent(record.lifetime.signal, "abort")),
@@ -432,7 +528,7 @@ export function createWidgetSession(
       lifetime.signal.throwIfAborted();
       state = viewTransition(state, "initialized");
       if (typeof record.widget?.render !== "function")
-        throw Error(`Anywidget ${record.id} has no render hook.`);
+        throw Error(`Model ${record.id} has no render hook.`);
       const models = new Map<string, ScopedModel>();
       const modelFor = (target: WidgetRecord): ScopedModel => {
         const current = models.get(target.id) ?? scopedModel(target.model, lifetime.signal);
@@ -484,12 +580,19 @@ export function createWidgetSession(
           });
         },
       });
-      const result = await record.widget.render({
-        model: modelFor(record),
-        el,
-        signal: lifetime.signal,
-        host,
-      });
+      let result: unknown;
+      try {
+        result = await record.widget.render({
+          model: modelFor(record),
+          el,
+          signal: lifetime.signal,
+          host,
+        });
+      } catch (error) {
+        if (!isCreateRender(record.widget.render)) rethrowWithReactHint(error);
+        throw error;
+      }
+      if (isReactElement(result)) throw Error(BARE_REACT_COMPONENT_HINT);
       cleanup(lifetime.signal, result, diagnostic);
       lifetime.signal.throwIfAborted();
       state = viewTransition(state, "rendered");
@@ -504,54 +607,30 @@ export function createWidgetSession(
     }
   };
   const root = resolve("anywidget:" + ROOT_MODEL_ID);
-  const dataKeys = new Set(module ? Object.keys(payload.state ?? {}) : []);
-  const buffers = new Set(module ? [] : bufferNames(payload.spec));
-  // [record, key, rest of path] for each model path a buffer is bound to.
-  const bufferPaths = (name: string): [WidgetRecord, string, (string | number)[]][] =>
-    [...registry.values()].flatMap((record) => {
-      const { buffers: bindings = [], buffer_paths: paths = [] } = record.definition;
-      return bindings.flatMap((binding, index) =>
-        binding === name
-          ? ([[record, String(paths[index][0]), paths[index].slice(1)]] as [
-              WidgetRecord,
-              string,
-              (string | number)[],
-            ][])
-          : [],
-      );
-    });
+  const target = (name: string) => {
+    const entry = data.get(name);
+    const record = entry && registry.get(entry.model);
+    return record && { record, key: entry.key };
+  };
   return {
     initialize: () => initialize(root),
     render: (el: HTMLElement) => render(root, { el, signal }),
-    // Whether a change to data `name` can update this session in place (see
-    // dataDecision): a module view's data key, or an anywidget buffer name.
+    // Whether a change to data `name` can update this session in place.
     dataDecision(name: string) {
-      if (module) return dataDecision(dataKeys.has(name) ? [root.model.listening(name)] : []);
-      if (!buffers.has(name)) return dataDecision([]);
-      return dataDecision(bufferPaths(name).map(([record, key]) => record.model.listening(key)));
+      const found = target(name);
+      if (!found) return "unknown";
+      return found.record.model.listening(found.key) ? "apply" : "unhandled";
     },
-    // A module view's data key takes a new value and `change:<key>` fires.
-    // Returns false for a key the mount did not declare.
-    setValue(key: string, value: unknown) {
-      if (!dataKeys.has(key)) return false;
-      root.model.set(key, value);
+    // The key `name` stands for takes a new value and its listeners fire.
+    // Returns false for a name the mount did not declare.
+    setData(name: string, value: unknown) {
+      const found = target(name);
+      if (!found) return false;
+      found.record.model.set(found.key, value);
       return true;
     },
-    // Each model path bound to buffer `name` takes a DataView of `bytes`.
-    // The top-level key holding a path gets a new value, so `change:<key>`
-    // fires once per key. Returns false for a name that is not a buffer.
-    setBuffer(name: string, bytes: Uint8Array) {
-      if (!buffers.has(name)) return false;
-      const values = new Map<WidgetRecord, Map<string, unknown>>();
-      for (const [record, key, rest] of bufferPaths(name)) {
-        const keys = values.get(record) ?? new Map<string, unknown>();
-        values.set(record, keys);
-        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        keys.set(key, replaceAt(keys.get(key) ?? record.model.get(key), rest, view));
-      }
-      for (const [record, keys] of values)
-        for (const [key, value] of keys) record.model.set(key, value);
-      return true;
+    applyRemoteState(patch: Record<string, unknown>) {
+      root.model.applyRemote(patch);
     },
   };
 }

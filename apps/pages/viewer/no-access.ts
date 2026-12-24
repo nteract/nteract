@@ -20,8 +20,7 @@
 // - cleared: a navigation started, a session installed, or the signed-in
 //   account changed.
 //
-// No effects: the screen's one action, going to the library, is a
-// navigation the driver owns.
+// The driver owns navigation home. Signing in again is a browser navigation.
 
 export type NoAccessKind = "page" | "project";
 export type NoAccessRefusal = { kind: NoAccessKind; targetId: string; principal: string };
@@ -102,14 +101,27 @@ export const NO_ACCESS_HEADING = "No access";
 
 /**
  * The screen's body: what the refusal means for `kind`, then the signed-in
- * account by the name its menu shows. `accountName` is null when the menu
- * has no name to show, and the sentence naming it is left out.
+ * account and the organizations verified for this session, when reported.
  */
 export function noAccessMessage(
   kind: NoAccessKind | string,
   accountName?: string | null | undefined,
+  organizations?: readonly string[] | null | undefined,
 ): string {
   const noun = kind === "project" ? "Project" : "Page";
   const refusal = `This ${noun} doesn't exist, or it isn't shared with your account.`;
-  return accountName ? `${refusal} You're signed in as ${accountName}.` : refusal;
+  const names = organizations
+    ?.map((name) => name.trim())
+    .filter(Boolean)
+    .join(", ");
+  const signedIn = accountName ? " You're signed in as " + accountName : "";
+  if (names) {
+    return accountName
+      ? `${refusal}${signedIn} (${names}).`
+      : `${refusal} Signed in with ${names}.`;
+  }
+  const message = signedIn ? refusal + signedIn + "." : refusal;
+  return organizations?.length === 0
+    ? message + " No organizations are verified for this session."
+    : message;
 }

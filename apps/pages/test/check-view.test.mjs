@@ -566,3 +566,293 @@ test("check-view.mjs validates @observablehq/plot stack offsets and warns on fun
     "Plot.textY: dy must be a constant number, not a function.",
   ]);
 });
+
+test("check-view.mjs runs an @nteract/view component with createRender, useData, and useModelState", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-react-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  writeFileSync(checker, await fetchServedScript());
+  const csvPath = path.join(dir, "runs.csv");
+  writeFileSync(csvPath, "cost,score\n1,0.4\n2,0.9\n");
+  const entry = path.join(dir, "explorer.js");
+  writeFileSync(
+    entry,
+    `import { createRender, useData, useModelState } from "@nteract/view";
+    function Explorer() {
+      const runs = useData("runs");
+      const [min, setMin] = useModelState("threshold");
+      if (!Array.isArray(runs) || runs.length !== 2) throw new Error("expected 2 rows");
+      if (min !== 0.5) throw new Error("expected initial threshold 0.5");
+      setMin(0.8);
+      return null;
+    }
+    export default { render: createRender(Explorer) };`,
+  );
+  const res = await runChecker(checker, [
+    entry,
+    "--data",
+    `runs=${csvPath}`,
+    "--state",
+    '{"threshold":0.5}',
+    "--json",
+  ]);
+  assert.equal(res.code, 0, res.stderr + res.stdout);
+  const report = JSON.parse(res.stdout);
+  assert.equal(report.ok, true);
+
+  // Also accept `export default createRender(...)` and `{ model }` prop destructuring.
+  const defaultEntry = path.join(dir, "default-create-render.js");
+  writeFileSync(
+    defaultEntry,
+    `import { createRender } from "@nteract/view";
+    export default createRender(({ model }) => {
+      if (typeof model?.get !== "function") throw new Error("expected model prop");
+      return null;
+    });`,
+  );
+  const defRes = await runChecker(checker, [defaultEntry, "--json"]);
+  assert.equal(defRes.code, 0, defRes.stderr + defRes.stdout);
+  assert.equal(JSON.parse(defRes.stdout).ok, true);
+
+  // Bare React components (0-arg or 1-arg, with hooks or JSX return, default React import,
+  // React 19 use(), or under { render }) fail with an actionable <=200-char createRender hint.
+  for (const [name, src] of [
+    [
+      "bare-0arg-hook-only.js",
+      `import { useState } from "react";
+      export default function App() { const [x] = useState(0); return x; }`,
+    ],
+    [
+      "bare-0arg-use.js",
+      `import { use } from "react";
+      export default function App() { return use(null); }`,
+    ],
+    ["bare-0arg-jsx.js", `export default function App() { return <div>hello</div>; }`],
+    [
+      "bare-default-react-create-element.js",
+      `import React from "react";
+      export default function App() { return React.createElement("div", null, "hello"); }`,
+    ],
+    [
+      "bare-default-react-hook.js",
+      `import React from "react";
+      export default function App() { const [x] = React.useState(0); return x; }`,
+    ],
+    [
+      "bare-1arg-hook.js",
+      `import { useState } from "react";
+      export default function App({ data }) { const [x] = useState(data?.x ?? 0); return x; }`,
+    ],
+    [
+      "bare-1arg-jsx.js",
+      `export default function App({ model }) { return <div>{String(model)}</div>; }`,
+    ],
+    [
+      "bare-object-render.js",
+      `function App() { return <div>hello</div>; }
+      export default { render: App };`,
+    ],
+  ]) {
+    const p = path.join(dir, name);
+    writeFileSync(p, src);
+    const bad = await runChecker(checker, [p, "--json"]);
+    assert.notEqual(bad.code, 0, `${name} should fail`);
+    const rep = JSON.parse(bad.stdout);
+    assert.equal(rep.ok, false, name);
+    assert.match(rep.errors.join("\n"), /React component exported directly.*createRender/, name);
+    const hintLine = rep.errors.join("\n").split("\n")[0];
+    assert.ok(hintLine.length <= 200, `${name} hint length ${hintLine.length} > 200`);
+  }
+
+  // Unrelated TypeErrors (e.g. reading config.useColors on null) must NOT be rewritten.
+  const unrelated = path.join(dir, "unrelated-null.js");
+  writeFileSync(
+    unrelated,
+    `export default { render() { const config = null; return config.useColors; } };`,
+  );
+  const unrelatedRes = await runChecker(checker, [unrelated, "--json"]);
+  assert.notEqual(unrelatedRes.code, 0);
+  const unrelatedRep = JSON.parse(unrelatedRes.stdout);
+  assert.doesNotMatch(unrelatedRep.errors.join("\n"), /React component exported directly/);
+  assert.match(unrelatedRep.errors.join("\n"), /useColors/);
+
+  // createRender + useState returns initial state so stateful views pass offline checks.
+  const stateful = path.join(dir, "stateful-create-render.js");
+  writeFileSync(
+    stateful,
+    `import React, { useState } from "react";
+    import { createRender } from "@nteract/view";
+    function App() {
+      const [items] = useState([{ score: 42 }]);
+      const el = React.createElement("div", { id: "ok" }, String(items[0].score));
+      if (el.props.children !== "42") throw new Error("expected props.children");
+      return el;
+    }
+    export default { render: createRender(App) };`,
+  );
+  const statefulRes = await runChecker(checker, [stateful, "--json"]);
+  assert.equal(statefulRes.code, 0, statefulRes.stderr + statefulRes.stdout);
+  assert.equal(JSON.parse(statefulRes.stdout).ok, true);
+
+  // useData() with no alias fails with a clear actionable error instead of silent undefined.
+  const noAlias = path.join(dir, "usedata-no-alias.js");
+  writeFileSync(
+    noAlias,
+    `import { createRender, useData } from "@nteract/view";
+    function App() { const { grants } = useData(); return <div>{grants?.length}</div>; }
+    export default { render: createRender(App) };`,
+  );
+  const noAliasRes = await runChecker(checker, [noAlias, "--json"]);
+  assert.notEqual(noAliasRes.code, 0);
+  assert.match(
+    JSON.parse(noAliasRes.stdout).errors.join("\n"),
+    /useData\(alias\) requires a binding name string/,
+  );
+
+  // Both D3 recipes published in /llms/views.txt run cleanly through check-view.mjs with CSV data.
+  const { mediaGuide } = await import("../agent-media-guides.ts");
+  const viewsDoc = mediaGuide("/llms/views.txt", "https://example.test");
+  const d3Section = viewsDoc.slice(viewsDoc.indexOf("## Custom visuals with D3"));
+  const d3Blocks = [...d3Section.matchAll(/```js\n([\s\S]*?)\n```/g)].slice(0, 2);
+  assert.equal(d3Blocks.length, 2, "expected both JSX+D3 and imperative D3 recipes");
+  const metricsCsv = path.join(dir, "metrics.csv");
+  writeFileSync(metricsCsv, "label,value\nAlpha,42\nBeta,18\nBad,notanumber\n");
+  for (const [i, [, code]] of d3Blocks.entries()) {
+    const p = path.join(dir, `guide-d3-${i}.js`);
+    writeFileSync(p, code);
+    const res = await runChecker(checker, [p, "--data", `metrics=${metricsCsv}`, "--json"]);
+    assert.equal(res.code, 0, `guide-d3-${i}.js failed: ${res.stderr}${res.stdout}`);
+    assert.equal(JSON.parse(res.stdout).ok, true, `guide-d3-${i}.js ok`);
+  }
+});
+
+test("check-view.mjs transpiles JSX view modules and surfaces export/Parquet hints", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-jsx-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  writeFileSync(checker, await fetchServedScript());
+  const csvPath = path.join(dir, "runs.csv");
+  writeFileSync(csvPath, "cost,score\n1,0.4\n2,0.9\n");
+
+  const jsxEntry = path.join(dir, "jsx-view.js");
+  writeFileSync(
+    jsxEntry,
+    `import { createRender, useData, useModelState } from "@nteract/view";
+    function App() {
+      const runs = useData("runs");
+      const [min] = useModelState("threshold");
+      return (
+        <>
+          <div className="summary">{runs.filter((r) => r.score >= min).length}</div>
+        </>
+      );
+    }
+    export default { render: createRender(App) };`,
+  );
+  const jsxRes = await runChecker(checker, [
+    jsxEntry,
+    "--data",
+    `runs=${csvPath}`,
+    "--state",
+    '{"threshold":0.5}',
+    "--json",
+  ]);
+  assert.equal(jsxRes.code, 0, jsxRes.stderr + jsxRes.stdout);
+  assert.equal(JSON.parse(jsxRes.stdout).ok, true);
+
+  const defaultRenderFn = path.join(dir, "default-render-fn.js");
+  writeFileSync(
+    defaultRenderFn,
+    `export default function render({ model, el }) {
+      const div = document.createElement("div");
+      div.textContent = String(model.get("x"));
+      el.appendChild(div);
+    }`,
+  );
+  const fnRes = await runChecker(checker, [defaultRenderFn, "--state", '{"x":7}', "--json"]);
+  assert.equal(fnRes.code, 0, fnRes.stderr + fnRes.stdout);
+  assert.equal(JSON.parse(fnRes.stdout).ok, true);
+
+  const badCsv = path.join(dir, "bad-csv.js");
+  writeFileSync(
+    badCsv,
+    `export async function render({ model }) { await model.get("runs").json(); }`,
+  );
+  const csvRes = await runChecker(checker, [badCsv, "--data", `runs=${csvPath}`, "--json"]);
+  assert.equal(csvRes.code, 1);
+  assert.match(JSON.parse(csvRes.stdout).errors.join("\n"), /runs is CSV .* not JSON/);
+
+  const parquetPath = path.join(dir, "churn.parquet");
+  writeFileSync(parquetPath, Buffer.from("PAR1abcdPAR1"));
+  const badParquet = path.join(dir, "bad-parquet.js");
+  writeFileSync(
+    badParquet,
+    `export async function render({ model }) { await model.get("churn").json(); }`,
+  );
+  const pqRes = await runChecker(checker, [badParquet, "--data", `churn=${parquetPath}`, "--json"]);
+  assert.equal(pqRes.code, 1);
+  assert.match(JSON.parse(pqRes.stdout).errors.join("\n"), /churn is Parquet .* not JSON/);
+
+  const missingDataRes = await runChecker(checker, [
+    jsxEntry,
+    "--state",
+    '{"threshold":0.5}',
+    "--json",
+  ]);
+  assert.equal(missingDataRes.code, 1);
+  assert.match(
+    JSON.parse(missingDataRes.stdout).warnings.join("\n"),
+    /useData\("runs"\) found no binding on model\. Pass --data runs=<path>/,
+  );
+
+  const optionalDataEntry = path.join(dir, "optional-data.js");
+  writeFileSync(
+    optionalDataEntry,
+    `import { createRender, useData } from "@nteract/view";
+    function App() {
+      const notes = useData("notes") ?? [];
+      return <div>{notes.length}</div>;
+    }
+    export default { render: createRender(App) };`,
+  );
+  const optRes = await runChecker(checker, [optionalDataEntry, "--json"]);
+  assert.equal(optRes.code, 0, optRes.stderr + optRes.stdout);
+  const optReport = JSON.parse(optRes.stdout);
+  assert.equal(optReport.ok, true);
+  assert.match(
+    optReport.warnings.join("\n"),
+    /useData\("notes"\) found no binding on model\. Pass --data notes=<path>/,
+  );
+});
+
+test("check-view.mjs routes useLocalState through setLocal and never saves it", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-local-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const checker = path.join(dir, "check-view.mjs");
+  writeFileSync(checker, await fetchServedScript());
+  const entry = path.join(dir, "local.js");
+  writeFileSync(
+    entry,
+    `import { createRender, useLocalState, useModel } from "@nteract/view";
+    function Panel() {
+      const model = useModel();
+      const calls = [];
+      for (const name of ["set", "setLocal", "save_changes"]) {
+        const original = model[name];
+        model[name] = (...args) => { calls.push(name); return original(...args); };
+      }
+      const [, setHovered] = useLocalState("hovered");
+      setHovered("r1");
+      if (calls[0] !== "setLocal" || calls.includes("save_changes")) throw new Error("called " + calls.join());
+      if (model.get("hovered") !== "r1") throw new Error("value not set");
+      delete model.setLocal;
+      setHovered("r2");
+      if (model.get("hovered") !== "r2") throw new Error("no fallback to set");
+      return null;
+    }
+    export default { render: createRender(Panel) };`,
+  );
+  const res = await runChecker(checker, [entry, "--state", '{"hovered":null}', "--json"]);
+  assert.equal(res.code, 0, res.stderr + res.stdout);
+  assert.equal(JSON.parse(res.stdout).ok, true);
+});

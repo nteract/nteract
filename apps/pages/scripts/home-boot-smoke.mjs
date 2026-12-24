@@ -24,7 +24,8 @@ const complete = createStepLogger("Home boot E2E", report);
 const browser = await launchSmokeBrowser();
 const WIDE = { width: 1440, height: 900 };
 const NARROW = { width: 390, height: 844 };
-const ROWS = ".index-row-link, .index-card-link";
+// A Page link on Home (/): a card of Jump back in.
+const ROWS = ".home-card-link";
 
 const signIn = (email) =>
   signInLocal(browser, origin, email, { viewport: WIDE, initScripts: [keepListView] });
@@ -152,7 +153,7 @@ try {
   {
     const page = await fresh(storageState, NARROW);
     await page.goto(`${origin}/pages`, { waitUntil: "domcontentloaded" });
-    const row = page.locator(".index-row-link").first();
+    const row = page.locator(".index-row-link, .index-card-link").first();
     await expect(row).toBeVisible({ timeout: 30000 });
     await page.waitForTimeout(1000);
     assert.deepEqual(await entries(page, editorChunk), [], "no editor before an open");
@@ -251,9 +252,20 @@ try {
     await expect(page.getByRole("status")).toHaveText("Checking your session…");
     await expect(page).toHaveURL(address);
     await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
+    const emblem = page.locator(".session-gate-emblem");
+    const movingCursors = () =>
+      emblem.evaluate((node) =>
+        node.getAnimations({ subtree: true }).map((animation) => animation.effect.target.localName),
+      );
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect.poll(movingCursors).toEqual(["path", "path", "path"]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect.poll(movingCursors).toEqual([]);
     await page.screenshot({ path: path.join(output, `startup-session-pending-${name}.png`) });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     release();
     await expect(page.getByRole("heading", { name: "Couldn't check your session" })).toBeVisible();
+    await expect.poll(movingCursors).toEqual([]);
     await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
     await expect(page.locator(".app-error")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Reload this page" })).toBeVisible();

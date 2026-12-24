@@ -153,22 +153,8 @@ async function paste(page, html, plain) {
       data.setData("text/html", html);
       data.setData("text/plain", plain);
       // The editor's own paste path, without the host clipboard.
-      const range = getSelection().getRangeAt(0);
       element.dispatchEvent(
-        new InputEvent("beforeinput", {
-          inputType: "insertFromPaste",
-          bubbles: true,
-          cancelable: true,
-          dataTransfer: data,
-          targetRanges: [
-            new StaticRange({
-              startContainer: range.startContainer,
-              startOffset: range.startOffset,
-              endContainer: range.endContainer,
-              endOffset: range.endOffset,
-            }),
-          ],
-        }),
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
       );
     },
     { html, plain },
@@ -241,7 +227,7 @@ try {
     await title(a).press("Home");
     await a.keyboard.type("IME ");
     await expect(
-      b.getByRole("button", { name: "IME " + before + ", switch page", exact: true }),
+      b.getByRole("button", { name: "Go to, IME " + before, exact: true }),
     ).toBeVisible();
     await expect(title(b)).toHaveValue(before + " か");
     await ime.send("Input.imeSetComposition", { text: " 漢", selectionStart: 2, selectionEnd: 2 });
@@ -261,7 +247,7 @@ try {
     await title(a).press("Home");
     await a.keyboard.type("Q");
     await expect(
-      b.getByRole("button", { name: "Q" + merged + "!, switch page", exact: true }),
+      b.getByRole("button", { name: "Go to, Q" + merged + "!", exact: true }),
     ).toBeVisible();
     await ime.send("Input.insertText", { text: "日" });
     await expect.poll(() => title(a).inputValue()).toContain("日");
@@ -296,9 +282,7 @@ try {
     await title(a).click();
     await title(a).press("Home");
     await a.keyboard.type("Z");
-    await expect(
-      b.getByRole("button", { name: "Z" + before + ", switch page", exact: true }),
-    ).toBeVisible();
+    await expect(b.getByRole("button", { name: "Go to, Z" + before, exact: true })).toBeVisible();
     await expect(title(b)).toHaveValue(before + " 字");
     await title(b).evaluate((input) => input.blur());
     for (const page of [a, b]) await expect(title(page)).toHaveValue("Z" + before + " 字");

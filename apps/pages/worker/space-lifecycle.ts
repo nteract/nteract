@@ -12,8 +12,27 @@
  * Every effect is idempotent on the intent's Space ID and content document
  * ID, so a
  * lost response repeats the same effect from the same state.
+ *
+ * Space update (update_project), which the owner's Catalog drives across
+ * the Space and its content document. The state is the `phase` of the
+ * Catalog's journal intent:
+ *
+ *   reserved --space_updated--> space_updated --content_settled--> ready
+ *
+ * - reserved: `update_space_record` sends the change to the Space with the
+ *   intent's revision fence. A refusal ends the update there.
+ * - space_updated: the Space holds the change and the intent holds its
+ *   receipt. `retitle_content` gives the content document the Project's new
+ *   title, since that document's title is the one the Project's header
+ *   shows. It settles without writing when the update named no title, or
+ *   when a resumed update finds a newer rename: the Space past the receipt's
+ *   revision, or a content title someone changed since.
  */
 import { defineMachine } from "../shared/machine.ts";
+
+export type SpaceUpdateState = "reserved" | "space_updated" | "ready";
+export type SpaceUpdateEvent = "space_updated" | "content_settled";
+export type SpaceUpdateEffect = "update_space_record" | "retitle_content" | null;
 
 export type SpaceCreationState = "reserved" | "space_recorded" | "content_created" | "ready";
 export type SpaceCreationEvent = "space_recorded" | "content_created" | "committed";
@@ -86,6 +105,52 @@ const creationEffect: Readonly<Record<SpaceCreationState, SpaceCreationEffect>> 
   content_created: "commit_catalog",
   ready: null,
 });
+
+export const SPACE_UPDATE_STATES: readonly SpaceUpdateState[] = Object.freeze([
+  "reserved",
+  "space_updated",
+  "ready",
+]);
+
+export const SPACE_UPDATE_EVENTS: readonly SpaceUpdateEvent[] = Object.freeze([
+  "space_updated",
+  "content_settled",
+]);
+
+const update: Readonly<
+  Record<SpaceUpdateState, Partial<Record<SpaceUpdateEvent, SpaceUpdateState>>>
+> = Object.freeze({
+  reserved: { space_updated: "space_updated" },
+  space_updated: { content_settled: "ready" },
+  ready: {},
+});
+
+const updateEffect: Readonly<Record<SpaceUpdateState, SpaceUpdateEffect>> = Object.freeze({
+  reserved: "update_space_record",
+  space_updated: "retitle_content",
+  ready: null,
+});
+
+/**
+ * The effect an update in `state` runs next, or null when it is done.
+ */
+export function spaceUpdateEffect(state: SpaceUpdateState): SpaceUpdateEffect {
+  if (!Object.hasOwn(updateEffect, state)) throw new Error(`Unknown update state ${state}`);
+  return updateEffect[state];
+}
+
+/**
+ * `(state, event) -> { state, effect }`. An event that does not apply to
+ * the state is a programming error, never a silent no-op.
+ */
+export function spaceUpdateTransition(
+  state: SpaceUpdateState,
+  event: SpaceUpdateEvent,
+): { state: SpaceUpdateState; effect: SpaceUpdateEffect } {
+  const next = update[state]?.[event];
+  if (!next) throw new Error(`Space update cannot take ${event} in ${state}`);
+  return { state: next, effect: updateEffect[next] };
+}
 
 /**
  * The effect a creation in `state` runs next, or null when it is done.

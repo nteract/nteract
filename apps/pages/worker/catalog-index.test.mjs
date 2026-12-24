@@ -957,6 +957,13 @@ test("a D1-only title failure repairs once on the next request without repeating
     CATALOGS: {
       getByName: (principal) => ({
         fetch: async (request) => {
+          if (new URL(request.url).pathname === "/internal/location")
+            return Response.json({
+              complete: true,
+              state: "active",
+              space_id: null,
+              ancestors: [],
+            });
           sent.push({ principal, body: await request.json() });
           return new Response(null);
         },

@@ -78,16 +78,15 @@ async function fixture(t, extra = {}) {
   });
   return { env, kilo, lines };
 }
-const request = (path, { method = "GET", cookie, headers = {} } = {}) =>
+const request = (path, { method = "GET", cookie, headers = {}, body } = {}) =>
   new Request(new URL(path, origin), {
     method,
     headers: { ...(cookie ? { cookie } : {}), ...headers },
+    ...(body !== undefined ? { body } : {}),
   });
-const setCookie = (response, name) =>
-  response.headers
-    .getSetCookie()
-    .find((value) => value.startsWith(`${name}=`))
-    ?.split(";", 1)[0];
+const setCookieHeader = (response, name) =>
+  response.headers.getSetCookie().find((value) => value.startsWith(`${name}=`));
+const setCookie = (response, name) => setCookieHeader(response, name)?.split(";", 1)[0];
 const rows = (env) => env.DB.sqlite.prepare("SELECT * FROM kilo_handoffs").all();
 const reasons = (lines) =>
   lines.map((line) => JSON.parse(line)).filter((event) => event.action === "sign_in.failed");
@@ -101,6 +100,11 @@ async function begin(env, { returnTo = "/pages", cookie } = {}) {
   );
   assert.equal(response.status, 302);
   assert.equal(response.headers.get("cache-control"), "no-store");
+  const cookieHeader = setCookieHeader(response, BINDING);
+  assert.match(
+    cookieHeader,
+    /^__Host-pages_kilo_handoff=[A-Za-z0-9_-]{43}; Path=\/; Max-Age=600; HttpOnly; Secure; SameSite=None$/,
+  );
   return { cookie: setCookie(response, BINDING), enter: response.headers.get("location") };
 }
 /** What Kilo's page does for a signed-in browser: the callback address. */
@@ -461,16 +465,212 @@ test("a deployment whose secret Kilo doesn't accept signs nobody in", async (t) 
   assert.equal(setCookie(failed, SERVER_SESSION_COOKIE), undefined);
 });
 
-test("sign-in starts only from this site, and only with GET", async (t) => {
+test("sign-in starts only from this site with GET, and callback rejects unsupported methods", async (t) => {
   const { env } = await fixture(t);
   for (const headers of [{ origin: "https://evil.example" }, { "sec-fetch-site": "cross-site" }]) {
     const refused = await handleKiloSignIn(request("/api/auth/login", { headers }), env);
     assert.equal(refused.status, 403);
   }
-  for (const path of ["/api/auth/login", "/api/auth/kilo/callback"])
-    assert.equal((await handleKiloSignIn(request(path, { method: "POST" }), env)).status, 405);
+  assert.equal(
+    (await handleKiloSignIn(request("/api/auth/login", { method: "POST" }), env)).status,
+    405,
+  );
+  for (const method of ["PUT", "DELETE", "PATCH"])
+    assert.equal(
+      (await handleKiloSignIn(request("/api/auth/kilo/callback", { method }), env)).status,
+      405,
+    );
   assert.deepEqual(rows(env), []);
   assert.equal(await handleKiloSignIn(request("/api/auth/session"), env), null);
+});
+
+test("POST callback completes legacy and scoped sign-ins through the gateway", async (t) => {
+  const { env, kilo } = await fixture(t);
+  const started = await begin(env, { returnTo: "/p/post-legacy?tab=1#sec" });
+  const address = new URL(await throughKilo(started.enter));
+  const formBody = new URLSearchParams({
+    code: address.searchParams.get("code"),
+    state: address.searchParams.get("state"),
+  }).toString();
+
+  // Route through worker.fetch to confirm gateway.ts does not block cross-site POST callback.
+  const response = await worker.fetch(
+    request("/api/auth/kilo/callback", {
+      method: "POST",
+      cookie: started.cookie,
+      headers: {
+        origin: kilo.origin,
+        "sec-fetch-site": "cross-site",
+        "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+      },
+      body: formBody,
+    }),
+    env,
+  );
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get("location"), "/p/post-legacy?tab=1#sec");
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  const session = await sessionOf(env, response);
+  assert.equal(session.principal, "user:kilo:person%3Aone");
+  assert.deepEqual(rows(env), []);
+
+  // Scoped exchange via POST callback.
+  const serviceBearer = "local.scoped.post.fixture";
+  const scoped = await fixture(t, {
+    PAGES_KILO_SCOPED_EXCHANGE: "true",
+    STS: {
+      async mintTokens({ tokens }) {
+        const [claim] = tokens;
+        return { status: "ok", tokens: [{ ...claim, status: "issued", token: serviceBearer }] };
+      },
+    },
+  });
+  const scopedStart = await begin(scoped.env, { returnTo: "/p/post-scoped" });
+  const scopedEnter = new URL(scopedStart.enter);
+  const scopedState = scopedEnter.searchParams.get("state");
+  const scopedChallenge = scopedEnter.searchParams.get("challenge");
+  const scopedAddress = new URL(await throughKilo(scopedStart.enter));
+  const scopedCode = scopedAddress.searchParams.get("code");
+  scoped.kilo.respond((req, res, body) => {
+    const accepted =
+      req.headers.authorization === `Bearer ${serviceBearer}` &&
+      body.code === scopedCode &&
+      body.audience === audience &&
+      body.origin === origin &&
+      body.state === scopedState &&
+      createHash("sha256").update(body.verifier).digest("base64url") === scopedChallenge;
+    res.writeHead(accepted ? 200 : 400).end(
+      JSON.stringify({
+        user: { id: user.id, name: user.name },
+        organizations: [{ id: "org-one", name: "One" }],
+      }),
+    );
+  });
+  const scopedResponse = await handleKiloSignIn(
+    request("/api/auth/kilo/callback", {
+      method: "POST",
+      cookie: scopedStart.cookie,
+      headers: {
+        origin: scoped.kilo.origin,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ code: scopedCode, state: scopedState }).toString(),
+    }),
+    scoped.env,
+  );
+  assert.equal(scopedResponse.status, 303);
+  assert.equal(scopedResponse.headers.get("location"), "/p/post-scoped");
+  assert.equal(scopedResponse.headers.get("cache-control"), "no-store");
+  assert.equal(scopedResponse.headers.get("referrer-policy"), "no-referrer");
+  assert.ok(await sessionOf(scoped.env, scopedResponse));
+  assert.deepEqual(rows(scoped.env), []);
+});
+
+test("POST callback rejects bad Origin, non-form Content-Type, oversized body, and query-only params", async (t) => {
+  const { env, kilo, lines } = await fixture(t);
+  const started = await begin(env);
+  const address = new URL(await throughKilo(started.enter));
+  const state = address.searchParams.get("state");
+  const code = address.searchParams.get("code");
+  const validBody = new URLSearchParams({ code, state }).toString();
+
+  // Wrong Origin (cross-site attacker or null) is rejected with 403.
+  for (const badOrigin of ["https://evil.example", "null", ""]) {
+    lines.length = 0;
+    const refused = await handleKiloSignIn(
+      request("/api/auth/kilo/callback", {
+        method: "POST",
+        cookie: started.cookie,
+        headers: {
+          origin: badOrigin,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: validBody,
+      }),
+      env,
+    );
+    assert.equal(refused.status, 403, `origin=${badOrigin}`);
+    assert.equal(refused.headers.get("cache-control"), "no-store");
+    assert.equal(refused.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(reasons(lines)[0].reason, "callback_origin_mismatch", `origin=${badOrigin}`);
+  }
+
+  // Non-form Content-Type is rejected with 400.
+  for (const contentType of [undefined, "application/json", "text/plain", "multipart/form-data"]) {
+    lines.length = 0;
+    const refused = await handleKiloSignIn(
+      request("/api/auth/kilo/callback", {
+        method: "POST",
+        cookie: started.cookie,
+        headers: {
+          origin: kilo.origin,
+          ...(contentType ? { "content-type": contentType } : {}),
+        },
+        body: validBody,
+      }),
+      env,
+    );
+    assert.equal(refused.status, 400, `content-type=${contentType}`);
+    assert.equal(reasons(lines)[0].reason, "callback_malformed", `content-type=${contentType}`);
+  }
+
+  // Oversized body (> 16 KiB) is rejected with 400.
+  lines.length = 0;
+  const oversized = await handleKiloSignIn(
+    request("/api/auth/kilo/callback", {
+      method: "POST",
+      cookie: started.cookie,
+      headers: {
+        origin: kilo.origin,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: `${validBody}&pad=${"a".repeat(16 * 1024)}`,
+    }),
+    env,
+  );
+  assert.equal(oversized.status, 400);
+  assert.equal(reasons(lines)[0].reason, "callback_malformed");
+
+  // Query-string-only code/state with empty POST body is rejected with 400.
+  lines.length = 0;
+  const queryOnly = await handleKiloSignIn(
+    request(
+      `/api/auth/kilo/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`,
+      {
+        method: "POST",
+        cookie: started.cookie,
+        headers: {
+          origin: kilo.origin,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: "",
+      },
+    ),
+    env,
+  );
+  assert.equal(queryOnly.status, 400);
+  assert.equal(reasons(lines)[0].reason, "callback_malformed");
+
+  // None of the rejected POST attempts consumed the handoff row or called Kilo.
+  assert.equal(rows(env).length, 1);
+  assert.equal(kilo.exchanges().length, 0);
+
+  // The same handoff still succeeds via POST with valid body.
+  const ok = await handleKiloSignIn(
+    request("/api/auth/kilo/callback", {
+      method: "POST",
+      cookie: started.cookie,
+      headers: {
+        origin: kilo.origin,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: validBody,
+    }),
+    env,
+  );
+  assert.equal(ok.status, 303);
+  assert.ok(await sessionOf(env, ok));
 });
 
 test("a deployment without the setting has no Kilo routes, and a bad setting throws", async (t) => {
@@ -673,4 +873,17 @@ test("Kilo comment-author-pictures serves cached pictures only for visible comme
   assert.deepEqual(await res.json(), {
     pictures: { "user:kilo:commenter": "https://avatars.example/commenter.png" },
   });
+});
+
+test("Kilo browser handoff preserves optional page_limit on the server session and identity", async (t) => {
+  const { env, kilo } = await fixture(t);
+  kilo.signIn({ ...user, pageLimit: 1200 });
+  const started = await begin(env);
+  const done = await callback(env, await throughKilo(started.enter), started.cookie);
+  assert.equal(done.status, 303);
+  const session = await sessionOf(env, done);
+  assert.equal(session?.entitledPageLimit, 1200);
+  const sessionCookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const identity = await authenticate(request("/whoami", { cookie: sessionCookie }), env);
+  assert.equal(identity.entitledPageLimit, 1200);
 });

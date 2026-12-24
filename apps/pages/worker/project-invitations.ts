@@ -1,5 +1,9 @@
 import { invitationMatches } from "./sharing.ts";
 import { HttpError } from "./auth.ts";
+import { migrateSchema } from "./d1-schema.ts";
+import { readReplica, timeQuery } from "./d1-sessions.ts";
+import { isolateSetup } from "./isolate-setup.ts";
+import { NO_TIMING } from "./server-timing.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 export type PagesD1Database = import("../types/pages.d.ts").PagesD1Database;
@@ -22,17 +26,29 @@ export type ProjectInvitationRow = {
 // proof verification in the established invitation matcher, including OIDC's
 // opaque binding. No email/principal directory is created or exposed.
 
+// `IF NOT EXISTS`: databases older than the version table already hold both.
+const MIGRATIONS = Object.freeze([
+  Object.freeze({
+    version: 1,
+    name: "project_invitations",
+    statements: Object.freeze([
+      `CREATE TABLE IF NOT EXISTS pages_project_invitations (
+        project_id TEXT NOT NULL, invite_id TEXT NOT NULL, email TEXT NOT NULL,
+        namespace TEXT NOT NULL, expires_at INTEGER NOT NULL,
+        PRIMARY KEY (project_id, invite_id))`,
+      `CREATE INDEX IF NOT EXISTS pages_project_invitation_namespace
+        ON pages_project_invitations(namespace, expires_at)`,
+    ]),
+  }),
+]);
+// Once per isolate: every list_projects reads this table.
+const ready = isolateSetup((db: PagesD1Database) =>
+  migrateSchema(db, { table: "pages_project_invitations_schema", migrations: MIGRATIONS }),
+);
+
 async function database(env: ProjectInvitationsEnv): Promise<PagesD1Database> {
   if (!env.DB) throw new HttpError(503, "Project invitation discovery unavailable");
-  await env.DB.prepare(
-    `CREATE TABLE IF NOT EXISTS pages_project_invitations (
-    project_id TEXT NOT NULL, invite_id TEXT NOT NULL, email TEXT NOT NULL,
-    namespace TEXT NOT NULL, expires_at INTEGER NOT NULL,
-    PRIMARY KEY (project_id, invite_id))`,
-  ).run();
-  await env.DB.prepare(
-    "CREATE INDEX IF NOT EXISTS pages_project_invitation_namespace ON pages_project_invitations(namespace, expires_at)",
-  ).run();
+  await ready(env.DB);
   return env.DB;
 }
 
@@ -100,27 +116,44 @@ export async function deleteExpiredProjectInvitations(
   return typeof result.meta?.changes === "number" ? result.meta.changes : 0;
 }
 
+/**
+ * Projects whose invitations `identity` may hold. A replica may answer: these
+ * are candidates, and the Project host checks and claims the invitation itself.
+ * A new one can be missing until the replica has it, and the next listing finds
+ * it.
+ */
 export async function invitedProjects(
   env: ProjectInvitationsEnv,
   identity: SharingIdentity,
+  timing = NO_TIMING,
 ): Promise<string[]> {
   if (!identity.namespace || (!identity.verifiedEmail && !identity.emailProof)) return [];
   const db = await database(env);
+  return readReplica(db, (from) => findInvitations(from, env, identity, timing));
+}
 
+async function findInvitations(
+  db: PagesD1Database,
+  env: ProjectInvitationsEnv,
+  identity: SharingIdentity,
+  timing: typeof NO_TIMING,
+): Promise<string[]> {
   const found: Set<string> = new Set();
   let after = "";
   for (;;) {
     const rows: ProjectInvitationRow[] =
       ((
-        await db
-          .prepare(
-            `SELECT project_id, invite_id, email, namespace, expires_at
+        await timeQuery(timing, () =>
+          db
+            .prepare(
+              `SELECT project_id, invite_id, email, namespace, expires_at
       FROM pages_project_invitations WHERE namespace = ? AND expires_at > ?
       AND (project_id || ':' || invite_id) > ?
       ORDER BY project_id || ':' || invite_id LIMIT 100`,
-          )
-          .bind(identity.namespace, Date.now(), after)
-          .all()
+            )
+            .bind(identity.namespace, Date.now(), after)
+            .all(),
+        )
       ).results as ProjectInvitationRow[] | undefined) ?? [];
     for (const row of rows) {
       if (

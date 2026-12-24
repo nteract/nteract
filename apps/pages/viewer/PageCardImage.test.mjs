@@ -27,7 +27,7 @@ const bundled = await build({
     },
   ],
 });
-const { PageCardPreview } = await import(
+const { PageCardPreview, titledViews } = await import(
   `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString("base64")}`
 );
 
@@ -134,4 +134,29 @@ test("card-image.css fits the full 4:3 width on grid cards while keeping 16:9 ho
   assert.match(css, /\.page-card-image\s*\{[^}]*object-position:\s*top center;/s);
   assert.match(css, /\.page-card-image\s*\{[^}]*background:\s*var\(--card\);/s);
   assert.match(css, /\.page-link-card-preview\s+\.page-card-image\s*\{[^}]*object-fit:\s*cover;/s);
+});
+
+test("card table cells keep whole words instead of inheriting overflow-wrap: anywhere", () => {
+  const css = readFileSync(new URL("./style.css", import.meta.url), "utf8");
+  assert.match(css, /\.page-card-doc\s+table\s*\{[^}]*overflow-wrap:\s*break-word;/s);
+});
+
+test("a view's placeholder shows its title from view_titles, else its id", () => {
+  const view = (id) => ["div", { "data-card-placeholder": "view" }, id];
+  const blocks = [
+    { id: "b", content: [["h1", {}, "Timings"], view("timings_chart"), view("p95")] },
+  ];
+  const html = render({ ...card, blocks, view_titles: { timings_chart: "Request timings" } });
+  assert.match(html, /<div data-card-placeholder="view">Request timings<\/div>/);
+  assert.match(html, /<div data-card-placeholder="view">p95<\/div>/, "no title: the id");
+  assert.doesNotMatch(html, /timings_chart/);
+  // A card written before titles, and a malformed map, keep the id.
+  for (const view_titles of [undefined, null, "x", { timings_chart: 7 }, { timings_chart: " " }])
+    assert.match(render({ ...card, blocks, view_titles }), />timings_chart<\/div>/);
+  // Only a view placeholder is renamed, wherever it nests.
+  const nested = [["blockquote", {}, view("a"), ["p", {}, "a"]]];
+  assert.deepEqual(titledViews(nested, { a: "Alpha", constructor: "no" }), [
+    ["blockquote", {}, ["div", { "data-card-placeholder": "view" }, "Alpha"], ["p", {}, "a"]],
+  ]);
+  assert.deepEqual(titledViews([view("constructor")], {}), [view("constructor")]);
 });

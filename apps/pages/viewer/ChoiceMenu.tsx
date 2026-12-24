@@ -15,6 +15,7 @@
 // Optional `actions` follow the choices under a separator, as plain menu items
 // that run an action rather than pick a value. Arrows move through choices and
 // actions alike; an action with `disabled` stays focusable and does nothing.
+import "./choice-menu.css";
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";

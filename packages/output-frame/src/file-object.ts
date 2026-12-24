@@ -1,4 +1,4 @@
-// What a module view gets for each bound file, from `model.get(alias)` and
+// What a view gets for each bound file, from `model.get(alias)` and
 // from `import f from "data/<alias>"`. Its members are Observable
 // FileAttachment's where they overlap, and Blob's for slice:
 // - name (the data alias), mimeType, size: known at mount, nothing fetched;
@@ -46,6 +46,12 @@ export function isFileDescriptor(descriptor: unknown): descriptor is FileDescrip
     typeof descriptor.port.postMessage === "function"
   );
 }
+
+// Every file object this frame made: a JSON value of the same shape is not one.
+const fileObjects = new WeakSet<object>();
+/** Whether `value` is a file object fileObject returned. */
+export const isFileObject = (value: unknown): value is FileObject =>
+  typeof value === "object" && value !== null && fileObjects.has(value);
 
 // Blob.slice's clamping: an integer offset, counted from the end when
 // negative, kept within [0, size].
@@ -109,9 +115,24 @@ export function fileObject(name: string, descriptor: unknown, lifetime: AbortSig
       return promise;
     };
   };
+  const formatRefusal = (kind: "JSON" | "text") => {
+    if (mimeType === "application/vnd.apache.parquet")
+      return `${name} is Parquet (${mimeType}), not ${kind}. Use useData(${JSON.stringify(name)}) or await model.get(${JSON.stringify(name)}).parquet().`;
+    if (kind === "JSON" && (mimeType === "text/csv" || mimeType.startsWith("text/csv;")))
+      return `${name} is CSV (${mimeType}), not JSON. Use useData(${JSON.stringify(name)}) or await model.get(${JSON.stringify(name)}).csv().`;
+    return null;
+  };
   const whole = live(() => port.request({ kind: "bytes" }));
-  const text = live(() => whole().then(decode));
-  const json = live(() => text().then((value) => JSON.parse(value) as unknown));
+  const text = live(() => {
+    const refused = formatRefusal("text");
+    return refused ? Promise.reject(Error(refused)) : whole().then(decode);
+  });
+  const json = live(() => {
+    const refused = formatRefusal("JSON");
+    return refused
+      ? Promise.reject(Error(refused))
+      : text().then((value) => JSON.parse(value) as unknown);
+  });
   const table = live(() => port.request({ kind: "columns", format: "parquet" }).then(columnTable));
   const rows = live(() => port.request({ kind: "columns", format: "csv" }).then(columnRows));
   const range = (start?: number, end?: number): FileRange => {
@@ -129,7 +150,7 @@ export function fileObject(name: string, descriptor: unknown, lifetime: AbortSig
       text: rangeText,
     });
   };
-  return Object.freeze({
+  const file = Object.freeze({
     name,
     mimeType,
     size,
@@ -151,4 +172,6 @@ export function fileObject(name: string, descriptor: unknown, lifetime: AbortSig
     },
     slice: range,
   });
+  fileObjects.add(file);
+  return file;
 }

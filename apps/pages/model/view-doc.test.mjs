@@ -336,6 +336,44 @@ test("a refusal prints a spec's data names bounded and escaped, on one line", ()
   assert.match(many, /"d7" and 4 more\)/);
 });
 
+test("module set_view names stray node fields together without repeating their values", () => {
+  const operation = {
+    op: "set_view",
+    view_id: "private_view",
+    view_type: "module",
+    module: { source_id: "private_entry" },
+  };
+  const type = "private_type";
+  const attrs = { title: "private_title" };
+  for (const [extra, fields] of [
+    [{ type }, "type"],
+    [{ attrs }, "attrs"],
+    [{ type, attrs }, "type and attrs"],
+    [{ attrs, type }, "type and attrs"],
+  ]) {
+    assert.throws(
+      () => validateViewOperation({ ...operation, ...extra }),
+      (error) => {
+        assert.equal(error.code, "invalid_view");
+        assert.equal(error.status, 400);
+        assert.ok(error.message.startsWith(`Remove ${fields} from set_view.`), error.message);
+        assert.doesNotMatch(error.message, /private_/);
+        return true;
+      },
+    );
+  }
+  assert.deepEqual(validateViewOperation(operation).spec, { module: operation.module });
+  assert.throws(() => validateViewOperation({ ...operation, extra: true }), {
+    code: "invalid_view",
+    message: "set_view does not take extra",
+  });
+  assert.throws(() => validateViewOperation(op({ attrs })), /Remove attrs from set_view\./);
+  assert.throws(() => validateViewOperation({ ...operation, type, spec: {} }), {
+    code: "invalid_view",
+    message: "Send module for a JavaScript view or spec for a Vega-Lite chart, not both.",
+  });
+});
+
 test("module authoring binds an entry, ranged files and JavaScript aliases in one view", () => {
   const operation = {
     op: "set_view",
@@ -350,7 +388,7 @@ test("module authoring binds an entry, ranged files and JavaScript aliases in on
   const normalized = validateViewOperation(operation);
   assert.deepEqual(normalized.spec, {
     module: operation.module,
-    files: operation.data,
+    data: operation.data,
     imports: operation.imports,
   });
   for (const invalid of [
@@ -385,10 +423,7 @@ test("every save of an executable view records the host's current catalog", () =
       { by, mediaTypes: new Map([[js, "text/javascript"]]) },
     ),
   );
-  for (const media_type of [
-    "application/vnd.nteract.module-view.v1+json",
-    "application/vnd.nteract.anywidget.v2+json",
-  ]) {
+  for (const media_type of ["application/vnd.nteract.module-view.v1+json"]) {
     const create = {
       op: "set_view",
       view_id: "daily",
@@ -484,10 +519,7 @@ test("set_view defaults omitted title, treats omitted view_revision as create-on
     code: "invalid_view",
     message: "set_view uses title, not name",
   });
-  assert.throws(() => validateViewOperation(op({ type: "module" })), {
-    code: "invalid_view",
-    message: "set_view uses view_type (module, anywidget, or vega-lite), not type",
-  });
+  assert.throws(() => validateViewOperation(op({ type: "module" })), /Remove type from set_view\./);
   const sourcesDoc = sources();
   const minimal = {
     op: "set_view",

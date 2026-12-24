@@ -128,7 +128,8 @@ async function create(source, title) {
   report.fixtures.push(result.page_id);
   for (const page of [a, b]) {
     await page.goto(origin + "/p/" + result.page_id);
-    await expect(content(page).first()).toBeVisible();
+    // The first open in each browser loads the editor cold.
+    await expect(content(page).first()).toBeVisible({ timeout: 20000 });
     await saved(page);
   }
   return result;
@@ -215,15 +216,21 @@ try {
   stage = "toolbar converts prose to tasks and back with accurate pressed state";
   await selectText(a, "Keep this note as prose.");
   await showFormatting(a);
-  const taskButton = a.getByRole("button", { name: "Task list", exact: true });
-  await expect(taskButton).toHaveAttribute("aria-pressed", "false");
-  await taskButton.click();
-  await expect(taskButton).toHaveAttribute("aria-pressed", "true");
+  // Task list is in the Format menu, which closes on a pick.
+  const formatButton = a.getByRole("button", { name: /text style$/ });
+  const taskItem = a.getByRole("menuitemcheckbox", { name: "Task list", exact: true });
+  await formatButton.click();
+  await expect(taskItem).toHaveAttribute("aria-checked", "false");
+  await taskItem.click();
+  await formatButton.click();
+  await expect(taskItem).toHaveAttribute("aria-checked", "true");
   for (const page of [a, b])
     await expect(checkbox(page, "Keep this note as prose.")).not.toBeChecked();
-  await taskButton.click();
+  await taskItem.click();
   for (const page of [a, b]) await expect(tasks(page)).toHaveCount(3);
-  await expect(taskButton).toHaveAttribute("aria-pressed", "false");
+  await formatButton.click();
+  await expect(taskItem).toHaveAttribute("aria-checked", "false");
+  await a.keyboard.press("Escape");
   checkpoint(stage);
 
   stage = "Enter after checked task starts unchecked; empty Enter exits the checklist";
@@ -319,7 +326,7 @@ try {
     style.removeProperty("--safe-area-bottom");
     return heights;
   });
-  assert.equal(heights.closed, heights.keyboard + 30, JSON.stringify(heights));
+  assert.equal(heights.closed, heights.keyboard + 34, JSON.stringify(heights));
   assert.equal(heights.panned, heights.keyboard, JSON.stringify(heights));
   await prose
     .locator("p")
@@ -345,16 +352,22 @@ try {
     "the editor keeps focus, so the keyboard stays up",
   );
   await bold.tap();
+  // With text selected, color is on the bar, and the format menu's second row
+  // holds the lists.
   await bar.getByRole("button", { name: "More formatting" }).tap();
-  await expect(mobile.getByRole("menuitem", { name: "Highlight" })).toBeVisible();
-  await mobile.getByRole("menuitem", { name: "Highlight" }).tap();
+  await expect(mobile.getByRole("menuitemcheckbox", { name: "Task list" })).toBeVisible();
+  await expect(mobile.getByRole("menuitem", { name: "Text color and highlight" })).toHaveCount(0);
+  await bar.getByRole("button", { name: "Text color and highlight" }).tap();
+  await mobile.getByRole("menuitemradio", { name: "Yellow highlight" }).tap();
   await expect(prose.locator('mark[data-highlight="yellow"]')).toHaveCount(1);
   await mobile.screenshot({ path: output + "/mobile-bar.png" });
 
-  // With a tall keyboard the ⋯ menu stays below the header and scrolls.
-  // Emulation has no software keyboard, so set the visible height the
+  // With a keyboard up the header stays, and the format menu fits between it
+  // and the bar in the height a small phone has left. Emulation has no software keyboard, so set what the
   // viewport tracker would publish for one.
-  await mobile.evaluate(() => document.documentElement.style.setProperty("--vv-height", "360px"));
+  await mobile.evaluate(() => {
+    document.documentElement.style.setProperty("--vv-height", "234px");
+  });
   await bar.getByRole("button", { name: "More formatting" }).tap();
   const menu = mobile.getByRole("menu", { name: "More formatting" });
   await expect(menu).toBeVisible();
@@ -362,19 +375,24 @@ try {
     const header = document.querySelector(".app-header").getBoundingClientRect();
     return {
       top: Math.round(element.getBoundingClientRect().top),
+      visibleTop: innerHeight - 234,
       headerBottom: Math.round(header.bottom),
-      scrolls: element.scrollHeight > element.clientHeight,
     };
   });
-  assert.ok(fit.top >= fit.headerBottom, JSON.stringify(fit));
-  assert.ok(fit.scrolls, JSON.stringify(fit));
+  assert.ok(fit.top >= fit.visibleTop, JSON.stringify(fit));
+  assert.ok(fit.headerBottom > 0, JSON.stringify(fit));
+  await expect(
+    mobile.locator(".app-header").getByRole("button", { name: "Comments" }),
+  ).toBeVisible();
 
   // Focus leaving the editor and the bar without a pointer (here, code moving
   // it to the title) closes the menu and drops the bar.
   await mobile.getByRole("textbox", { name: "Page title" }).evaluate((title) => title.focus());
   await expect(menu).toHaveCount(0);
   await expect(bar).toHaveCount(0);
-  await mobile.evaluate(() => document.documentElement.style.removeProperty("--vv-height"));
+  await mobile.evaluate(() => {
+    document.documentElement.style.removeProperty("--vv-height");
+  });
 
   // Comment on the bar is an action. With only a caret it comments on that
   // paragraph; with a selection, on the selection. Showing the comments list
@@ -388,7 +406,7 @@ try {
   await expect(
     mobile.locator(".app-header").getByRole("button", { name: "Comments" }),
   ).toBeVisible();
-  await expect(bar.locator("button[aria-pressed]")).toHaveCount(3);
+  await expect(bar.locator("button[aria-pressed]")).toHaveCount(0);
   const paragraphText = (await prose.locator("p").first().textContent()).trim();
   const commentParagraph = bar.getByRole("button", { name: "Comment on paragraph", exact: true });
   await expect(commentParagraph).not.toHaveAttribute("aria-pressed");
@@ -456,8 +474,8 @@ try {
   });
   await reader.goto(origin + "/p/" + imported.page_id);
   await expect(content(reader)).toHaveAttribute("contenteditable", "false");
-  // Readers get no formatting dock, so no list controls at all.
-  await expect(reader.getByRole("button", { name: "Task list", exact: true })).toHaveCount(0);
+  // Readers get no formatting bar, so no Format menu and no list controls.
+  await expect(reader.getByRole("button", { name: /text style$/ })).toHaveCount(0);
   for (const input of await reader.getByRole("checkbox").all()) await expect(input).toBeDisabled();
   const before = await call(a, "read_page", { page_id: imported.page_id });
   await content(reader).click();

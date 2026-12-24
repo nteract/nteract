@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronRight, Copy, Image, Share2 } from "lucide-react";
-import { SharingPanel, nativePrimitives } from "@nteract/sharing-panel";
+import { ArrowLeft, ChevronRight, Link2, Share2, Users } from "lucide-react";
+import { CurrentAccess } from "@nteract/sharing-panel";
+import { AddPerson } from "./AddPerson.tsx";
+import { request } from "./request.ts";
+import { isResponseObject } from "./response-values.ts";
 
 /** Grantable Page roles and their labels, weakest first. */
 import { ROLE_LABELS } from "./sharing-roles.ts";
@@ -10,23 +13,16 @@ import { createSharingAccess, sharingAvailable, SHARING_FRESH_MS } from "./shari
 import {
   directMemberLabel,
   duplicateDirectMemberNames,
-  emailInvitationNote,
   linkAccessProjection,
 } from "./sharing-projection.ts";
 import { LinkAccess } from "./LinkAccess.tsx";
-import { MemberPicker } from "./MemberPicker.tsx";
-import { pageMarkdown } from "../model/markdown-export.ts";
 import { copyLinkPath, readPageRoute } from "../shared/routes.ts";
 import { sessionTitle } from "./address-slug.ts";
 
+import { FigurePreviewAction, PreviewEntry } from "./PreviewEntry.tsx";
 import { PublishedPreview } from "./PublishedPreview.tsx";
 
 export type SharingAccessRow = import("@nteract/sharing-panel").SharingAccessRow;
-export type PageSharingProjection =
-  import("@nteract/sharing-panel").SharingAccessProjection<PageSharingRow>;
-export type SharingInviteScope = keyof typeof ROLE_LABELS;
-export type SharingPrimitives =
-  import("@nteract/sharing-panel").SharingPrimitives<SharingInviteScope>;
 export type PageSharingRow = SharingAccessRow & { principal?: string };
 export type PageSharingMember = {
   principal: string;
@@ -40,11 +36,27 @@ export type PageSharingInvite = {
   email: string;
   role: string;
 };
+export type InheritedPageSource = {
+  page_id: string;
+  title?: string;
+  members: number;
+  invites: number;
+  domainView: { domain: string; role: string } | null;
+  organizationAccess: { id: string; name?: string; role: string } | null;
+};
 export type PageSharingAccessValue = {
-  access?: { canManageAccess?: boolean; revision?: number; [key: string]: unknown };
+  access?: {
+    canManageAccess?: boolean;
+    revision?: number;
+    source?: string;
+    [key: string]: unknown;
+  };
   owner?: { principal?: string; displayName?: string | null; imageUrl?: string | null };
   members?: readonly PageSharingMember[];
   invites?: readonly PageSharingInvite[];
+  inheritedFrom?: readonly InheritedPageSource[];
+  /** The host could not read the parent Pages, so `inheritedFrom` is unknown. */
+  inheritedFromUnavailable?: boolean;
   memberSearch?: boolean;
   emailInvitationsClaimable?: boolean;
   organizationOptions?: { id: string; name: string }[];
@@ -63,6 +75,7 @@ export type SharingControlsSession = import("./sharing-access.ts").SharingSessio
     | {
         canRead?: boolean;
         role?: string;
+        source?: string;
         revision?: number;
         generation?: unknown;
       }
@@ -72,7 +85,6 @@ export type SharingControlsSession = import("./sharing-access.ts").SharingSessio
   hidden?: boolean;
   subscribe?: (listener: () => void) => () => void;
   snapshot?: () => { title?: string } | null | undefined;
-  markdownProjection?: () => import("../model/markdown-export.ts").ProjectedPage | null;
 };
 export type SharingControlsProps = {
   session: SharingControlsSession;
@@ -89,29 +101,23 @@ const ROLE_MAP: Record<string, string> = ROLE_LABELS;
 const ROLE_OPTIONS = Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label }));
 
 const roleLabel = (role: string): string => ROLE_MAP[role] ?? ROLE_LABELS.viewer;
-// Pages adds Can comment to the shared panel's invite roles.
 
-const primitives: SharingPrimitives = {
-  ...nativePrimitives,
-  ScopeSelect: ({ id, value, onValueChange }) => (
-    <select
-      id={id}
-      value={value}
-      onChange={(event) => {
-        const next = event.target.value as SharingInviteScope;
-        onValueChange(next);
-      }}
-    >
-      {Object.entries(ROLE_LABELS).map(([role, label]) => (
-        <option key={role} value={role}>
-          {label}
-        </option>
-      ))}
-    </select>
-  ),
-};
+function inheritedSourceSummary(source: InheritedPageSource): string {
+  const parts: string[] = [];
+  if (source.organizationAccess) {
+    parts.push(
+      `${source.organizationAccess.name || "Organization"} (${roleLabel(source.organizationAccess.role).toLowerCase()})`,
+    );
+  }
+  if (source.domainView) {
+    parts.push(`${source.domainView.domain} (${roleLabel(source.domainView.role).toLowerCase()})`);
+  }
+  const people = source.members + source.invites;
+  if (people > 0) parts.push(`${people} ${people === 1 ? "person" : "people"}`);
+  return parts.join(" · ");
+}
 
-function projection(value: PageSharingAccessValue | null, manage: boolean): PageSharingProjection {
+function accessRows(value: PageSharingAccessValue): PageSharingRow[] {
   const rows: PageSharingRow[] = [];
   const members = value?.members ?? [];
   const duplicateNames = duplicateDirectMemberNames([
@@ -154,8 +160,8 @@ function projection(value: PageSharingAccessValue | null, manage: boolean): Page
         principal: member.principal,
         ...directMemberLabel(member.principal, member, { duplicateNames }),
         badge: roleLabel(member.role),
-        role: manage && Object.hasOwn(ROLE_LABELS, member.role) ? member.role : undefined,
-        removable: manage,
+        role: Object.hasOwn(ROLE_LABELS, member.role) ? member.role : undefined,
+        removable: true,
       }),
     );
   for (const invite of value?.invites ?? [])
@@ -167,18 +173,95 @@ function projection(value: PageSharingAccessValue | null, manage: boolean): Page
         badge: roleLabel(invite.role),
         stateLabel: "Pending",
         stateTone: "pending",
-        removable: manage,
+        removable: true,
       }),
     );
-  return {
-    accessRows: rows,
-    accessSummary: null,
-    accessRequestRows: [],
-    accessRequestSummary: null,
-    runtimeAccessRows: [],
-    runtimeAccessSummary: null,
-  };
+  return rows;
 }
+
+const roleNames = new Map([
+  ["viewer", "Viewer"],
+  ["editor", "Editor"],
+  ["commenter", "Commenter"],
+  ["owner", "Owner"],
+]);
+
+// A live OAuth grant is a hint about setup only. An empty or missing list
+// says nothing about other credentials or access in a particular chat.
+function agentHint(body: unknown) {
+  if (!isResponseObject(body) || !Array.isArray(body.agents)) return "guide";
+  const agents = body.agents.filter(
+    (agent) => isResponseObject(agent) && typeof agent.id === "string",
+  );
+  if (agents.some((agent) => agent.reconnect_recommended === true)) return "reconnect";
+  return agents.length ? "connected" : "guide";
+}
+
+function useAgentHint(open: boolean) {
+  const [hint, setHint] = useState<ReturnType<typeof agentHint>>("guide");
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    void request("/api/auth/grants", { signal: controller.signal }).then(
+      (body) => {
+        if (!controller.signal.aborted) setHint(agentHint(body));
+      },
+      () => {
+        if (!controller.signal.aborted) setHint("guide");
+      },
+    );
+    return () => controller.abort();
+  }, [open]);
+  return hint;
+}
+
+function AgentHint({ hint }: { hint: ReturnType<typeof agentHint> }) {
+  const label =
+    hint === "connected"
+      ? "Check agent setup"
+      : hint === "reconnect"
+        ? "Reconnect an agent"
+        : "setup instructions";
+  const guide = (
+    <a href="/connect" target="_blank" rel="noopener noreferrer">
+      {label}
+    </a>
+  );
+  return (
+    <div className="share-agent">
+      {/* Keep the robot in the editor chunk, off the home route. */}
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <rect x="4" y="8" width="16" height="12" rx="3" />
+        <path d="M12 8V4H9 M2 14h2 M20 14h2 M9 13v2 M15 13v2" />
+      </svg>
+      <div>
+        Paste this link into your agent’s chat.
+        <p>
+          {hint === "connected" ? (
+            <>Can’t open it? {guide}</>
+          ) : hint === "reconnect" ? (
+            <>New sign-in available. {guide}</>
+          ) : (
+            <>The link includes {guide}.</>
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+type ShareView = "share" | "access" | "preview";
+
 /**
  * Share for one Page. By default it renders its own Share button and owns its
  * open state; a caller can own it instead with `open` and `onOpenChange`.
@@ -211,29 +294,23 @@ function PageSharing({
   triggerRef,
 }: SharingControlsProps) {
   const [own, setOwn] = useState(false),
-    [previewOpen, setPreviewOpen] = useState(false),
-    [email, setEmail] = useState(""),
-    [role, setRole] = useState<SharingInviteScope>("viewer"),
-    [copyError, setCopyError] = useState(""),
-    [message, setMessage] = useState(""),
-    [copyMessage, setCopyMessage] = useState("");
+    [view, setView] = useState<ShareView>("share"),
+    [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "failed">("idle"),
+    [message, setMessage] = useState("");
   const cache = useMemo(() => createSharingAccess(session), [session]);
   const state = useSyncExternalStore(cache.subscribe, cache.getSnapshot);
   const available = sharingAvailable(session);
-  const rawValue = state.value as PageSharingAccessValue | null;
+  const owner = available && !!session.canManageAccess;
+  const value = owner ? (state.value as PageSharingAccessValue | null) : null;
   const stateError =
     state.error !== null && typeof state.error === "object"
       ? (state.error as { message?: string; status?: number })
       : null;
-  const value =
-      available && (!rawValue?.access?.canManageAccess || session.canManageAccess)
-        ? rawValue
-        : null,
-    busy = state.busy,
-    error = stateError?.message || copyError,
-    loading = available && !value && !state.error;
+  const busy = state.busy;
+  const loading = owner && !value && !state.error;
   const controlled = requested !== undefined;
   const open = controlled ? requested : own;
+  const hint = useAgentHint(open && available);
 
   const setOpen: (next: boolean) => void = controlled
     ? (next) => onOpenChange?.(next)
@@ -264,20 +341,10 @@ function PageSharing({
   // not on ordinary document edits or popover close/reopen.
   useEffect(() => {
     cache.invalidate();
-    if (available) void cache.read().catch(() => {});
-  }, [
-    cache,
-    available,
-    session.canManageAccess,
-    session.access?.revision,
-    session.access?.generation,
-  ]);
+    if (owner) void cache.read().catch(() => {});
+  }, [cache, owner, session.access?.revision, session.access?.generation]);
   useEffect(() => {
-    if (!open) return;
-    ++epoch.current;
-    setCopyError("");
-    setMessage("");
-    setCopyMessage("");
+    if (!open || !owner) return;
     // While company proof is expired, returning from the sign-in tab must
     // bypass the freshness window to pick up the renewed proof.
     const refresh = () => {
@@ -287,28 +354,37 @@ function PageSharing({
     refresh();
     const timer = setInterval(refresh, SHARING_FRESH_MS);
 
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [open, owner, cache]);
+  useEffect(() => {
+    if (!open) return;
+    ++epoch.current;
+    setCopyStatus("idle");
+    setMessage("");
     const outside = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (!root.current?.contains(target)) changeOpen.current(false);
     };
 
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !root.current?.querySelector(".published-preview[open]")) {
         changeOpen.current(false);
         escapeTarget.current()?.focus();
       }
     };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
     return () => {
       epoch.current++;
-      clearInterval(timer);
+      origin.current = null;
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
     };
   }, [open, cache]);
   // Opened from another control, the panel takes focus so its contents come
@@ -318,58 +394,33 @@ function PageSharing({
   }, [open]);
 
   async function mutate(action: Record<string, unknown>, key: string) {
-    if (busy || !manage) return;
+    if (busy || !manage) return false;
     const revision = epoch.current;
-    setCopyError("");
     setMessage("");
     try {
       const result = await cache.mutate(action, key);
-      if (!result || revision !== epoch.current) return;
-      if (key === "invite") {
-        setEmail("");
+      if (!result || revision !== epoch.current) return false;
+      // An email can update an existing member immediately.
+      if (
+        key === "invite" &&
+        Array.isArray(result.invites) &&
+        result.invites.some((invite) => invite.email === action.email)
+      ) {
+        setMessage("Pending. Send them the link to open with their verified email within 7 days.");
+      } else if (key === "pick" || key === "invite") {
         setMessage("Access updated. Copy the link to share it.");
       } else if (action.action === "set_role") {
         setMessage("Access updated.");
       }
-    } catch {
-      // The resource retains the error and invalidates/reloads stale access.
-    }
-  }
-  /**
-   * Grants a colleague picked from an organization search. Resolves true
-   *  once the host applied it; the resource keeps any refusal as its error.
-   */
-  async function pick(change: {
-    organization_id: string;
-    member_id: string;
-    role: string;
-  }): Promise<boolean> {
-    if (busy || !manage) return false;
-    const revision = epoch.current;
-    setCopyError("");
-    setMessage("");
-    try {
-      const result = await cache.mutate({ action: "grant_organization_member", ...change }, "pick");
-      if (!result || revision !== epoch.current) return false;
-      setMessage("Access updated. Copy the link to share it.");
       return true;
     } catch {
+      // The resource retains the error and invalidates/reloads stale access.
       return false;
     }
   }
-  async function copyMarkdown() {
-    const revision = epoch.current;
-    setCopyMessage("");
-    try {
-      if (!session.access?.canRead || session.accessDenied || !session.markdownProjection)
-        throw Error("Page access changed");
-      await navigator.clipboard.writeText(pageMarkdown(session.markdownProjection()));
-      if (revision === epoch.current) setCopyMessage("Markdown copied.");
-    } catch {
-      if (revision === epoch.current) setCopyMessage("Could not copy the Markdown. Try again.");
-    }
-  }
   async function copyLink() {
+    if (copyStatus === "copying") return;
+    setCopyStatus("copying");
     const revision = epoch.current;
     try {
       // The same link the document menu's Copy link gives (copyLinkPath):
@@ -381,24 +432,88 @@ function PageSharing({
       await navigator.clipboard.writeText(
         location.origin + copyLinkPath(id, location.href, sessionTitle(titleSession)),
       );
-      if (revision === epoch.current) setMessage("Link copied.");
+      if (revision === epoch.current) setCopyStatus("copied");
     } catch {
-      if (revision === epoch.current) setCopyError("Could not copy the link.");
+      if (revision === epoch.current) setCopyStatus("failed");
     }
   }
-  const manage = available && !!session.canManageAccess && !!value?.access?.canManageAccess;
+  const manage = owner && !!value?.access?.canManageAccess;
   const showInvite =
     manage ||
     (!value &&
-      available &&
-      !!session.canManageAccess &&
+      owner &&
       session.access?.role === "owner" &&
       ![401, 403, 404].includes(stateError?.status ?? -1));
   const linkAccess = manage ? linkAccessProjection(value) : null;
   proofExpired.current = !!linkAccess?.expired;
-  const organizations = value?.organizationOptions ?? [];
+  const audience = linkAccess?.organization?.name ?? linkAccess?.domain;
+  const pending = value?.invites?.length ?? 0;
+  const inheritedPages = value?.inheritedFrom ?? [];
+  const summary = [
+    audience && linkAccess?.role ? `${audience} · ${roleLabel(linkAccess.role)}` : null,
+    inheritedProject ? `Project: ${inheritedProject}` : null,
+    inheritedPages.length > 0
+      ? inheritedPages.length === 1
+        ? `Parent: ${inheritedPages[0].title || "Untitled"}`
+        : `${inheritedPages.length} parent Pages`
+      : null,
+    value?.members?.length ? `${value.members.length} direct` : null,
+    pending ? `${pending} pending` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const origin = useRef<HTMLButtonElement>(null);
+  const active = manage ? view : "share";
+  useEffect(() => {
+    if (!open || !manage) setView("share");
+  }, [open, manage]);
+  useEffect(() => {
+    if (!open) return;
+    if (active !== "share")
+      dialog.current?.querySelector<HTMLButtonElement>('[aria-label="Back to sharing"]')?.focus();
+    else if (origin.current) {
+      if (!origin.current.isConnected)
+        dialog.current
+          ?.querySelector<HTMLButtonElement>(".page-preview-entry:not(.share-access-entry)")
+          ?.focus();
+      else origin.current.focus();
+      origin.current = null;
+    }
+  }, [active, open]);
+  const feedback = owner && (
+    <>
+      {stateError?.message ? (
+        <p className="page-sharing-note" role="alert">
+          {stateError.message}
+        </p>
+      ) : (
+        message && (
+          <p className="page-sharing-note" role="status">
+            {message}
+          </p>
+        )
+      )}
+      {!!state.error && (
+        <button
+          className="subtle-button page-sharing-retry"
+          disabled={state.refreshing || !!busy}
+          onClick={() => void cache.read({ force: true }).catch(() => {})}
+        >
+          Retry sharing settings
+        </button>
+      )}
+    </>
+  );
+  function navigate(next: ShareView, button?: HTMLButtonElement) {
+    if (button) origin.current = button;
+    if (copyStatus !== "copying") setCopyStatus("idle");
+    setMessage("");
+    setView(next);
+    if (dialog.current) dialog.current.scrollTop = 0;
+  }
   return (
     <div className="page-sharing" ref={root}>
+      {manage && !open && <FigurePreviewAction session={session} />}
       {trigger && (
         <button
           ref={(node) => {
@@ -425,112 +540,101 @@ function PageSharing({
           aria-label="Share Page"
           tabIndex={trigger ? undefined : -1}
         >
-          {manage && previewOpen ? (
-            <PublishedPreview session={session} onBack={() => setPreviewOpen(false)} />
-          ) : (
-            <>
-              <SharingPanel
-                resourceLabel="Page"
-                title="Share Page"
-                description={
-                  showInvite
-                    ? (emailInvitationNote(value) ?? "Invite by email, then share the link.")
-                    : session.access?.role === "viewer"
-                      ? "You can view this Page. Only the owner can invite people."
-                      : session.access?.role === "commenter"
-                        ? "You can view and comment on this Page. Only the owner can invite people."
-                        : "Only the owner can invite people."
+          <div hidden={active !== "share"} className="share-overview">
+            <header className="share-heading">
+              <div>
+                <h2>Share Page</h2> <span>{roleNames.get(session.access?.role ?? "")}</span>
+                <p>
+                  {available && !owner
+                    ? "Only the owner can add people."
+                    : "Copying doesn’t grant access."}
+                </p>
+                {copyStatus === "failed" && <p role="alert">Could not copy the link. Try again.</p>}
+                {copyStatus === "copied" && <p role="status">Link copied.</p>}
+              </div>
+              <button
+                type="button"
+                className="share-primary"
+                aria-label="Copy link"
+                onClick={copyLink}
+              >
+                <Link2 size={16} aria-hidden="true" />
+                Copy link
+              </button>
+            </header>
+            {available && <AgentHint hint={hint} />}
+            {showInvite && (
+              <AddPerson
+                organizations={
+                  manage && value?.memberSearch ? (value.organizationOptions ?? []) : []
                 }
-                sections={{
-                  publicAccess: false,
-                  invites: showInvite,
-                  accessRequests: false,
-                  runtimeAccess: false,
-                }}
-                emptyAccessMessage={
-                  inheritedProject
-                    ? "No direct collaborators are listed."
-                    : manage
-                      ? "Only you have access."
-                      : "Access is managed by the Page owner."
-                }
-                accessProjection={projection(value, manage)}
-                busyAction={busy}
-                copyLinkLabel="Copy link"
-                compactCopyLinkLabel="Copy link"
-                onCopyLink={copyLink}
-                formError={error || null}
-                message={showInvite ? message || null : error || message || null}
-                messageKind={error ? "error" : "info"}
-                inviteEmail={email}
-                onInviteEmailChange={setEmail}
-                inviteScope={role}
-                onInviteScopeChange={setRole}
-                inviteReady={!busy && !!email.trim() && manage}
-                onSubmitInvite={(event) => {
-                  event.preventDefault();
-                  void mutate({ action: "invite", email, role }, "invite");
-                }}
-                onRemoveAccessRow={(row) =>
-                  void mutate(
-                    row.kind === "invite"
-                      ? { action: "revoke_invite", invite_id: row.id }
-                      : { action: "set_role", principal: row.principal, role: null },
-                    row.id,
-                  )
-                }
-                roleOptions={ROLE_OPTIONS}
-                onChangeAccessRowRole={(row, nextRole) =>
-                  void mutate(
-                    { action: "set_role", principal: row.principal, role: nextRole },
-                    row.id,
-                  )
-                }
-                onResolveAccessRequest={() => {}}
-                onTogglePublicAccess={() => {}}
-                publicBusy={false}
-                publicEnabled={false}
-                showInitialAccessLoading={loading}
-                primitives={primitives}
-                concealEmails
+                preferred={value?.organizationAccess?.id}
+                emailAllowed={value?.emailInvitationsClaimable !== false}
+                busy={busy}
+                hasLinkAccess={!!linkAccess}
+                ready={manage}
+                onAdd={(change) => mutate(change, change.action === "invite" ? "invite" : "pick")}
               />
-              {manage && value?.memberSearch && organizations.length > 0 && (
-                <MemberPicker
-                  organizations={organizations}
-                  preferred={value.organizationAccess?.id}
-                  busy={!!busy}
-                  onGrant={pick}
-                />
-              )}
-              {manage && (
+            )}
+            {active === "share" && feedback}
+            {loading && (
+              <p className="page-sharing-note" role="status">
+                Loading sharing settings…
+              </p>
+            )}
+            {manage && (
+              <>
                 <button
                   type="button"
-                  className="page-preview-entry"
-                  onClick={() => setPreviewOpen(true)}
+                  className="page-preview-entry share-access-entry"
+                  onClick={(event) => navigate("access", event.currentTarget)}
                 >
-                  <Image size={18} aria-hidden="true" />
+                  <Users size={18} aria-hidden="true" />
                   <span>
-                    <strong>Link preview</strong>
+                    <strong>Manage access</strong>
+                    <span>{summary || "Only you"}</span>
+                    {linkAccess?.unverified && (
+                      <span className="share-warning">Check link access</span>
+                    )}
                   </span>
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
-              )}
-              {inheritedProject && (
-                <p className="page-sharing-note">
-                  If {inheritedProject} has members or is shared with an organization, they also
-                  have access through the Project. These settings manage this Page's direct grants
-                  only.
-                </p>
-              )}
-              {state.error && available && (
+                {active !== "preview" && (
+                  <PreviewEntry
+                    pageId={session.pageId}
+                    onClick={(event) => navigate("preview", event.currentTarget)}
+                  />
+                )}
+              </>
+            )}
+          </div>
+          {available && !session.canManageAccess && inheritedProject && (
+            <p className="page-sharing-note">
+              People with access to {inheritedProject} can open this Page.
+            </p>
+          )}
+          {available &&
+            !session.canManageAccess &&
+            !inheritedProject &&
+            session.access?.source === "parent" && (
+              <p className="page-sharing-note">Your access is inherited from a parent Page.</p>
+            )}
+          {active === "preview" && (
+            <PublishedPreview session={session} onBack={() => navigate("share")} />
+          )}
+          {active === "access" && value && (
+            <>
+              <header className="share-heading">
                 <button
-                  className="subtle-button page-sharing-retry"
-                  disabled={state.refreshing || !!busy}
-                  onClick={() => void cache.read({ force: true }).catch(() => {})}
+                  type="button"
+                  className="subtle-button"
+                  aria-label="Back to sharing"
+                  onClick={() => navigate("share")}
                 >
-                  Retry sharing settings
+                  <ArrowLeft size={18} aria-hidden="true" />
                 </button>
-              )}
+                <h2>Manage access</h2>
+              </header>
               {linkAccess && (
                 <LinkAccess
                   linkAccess={linkAccess}
@@ -541,21 +645,55 @@ function PageSharing({
                   onRefresh={() => void cache.read({ force: true }).catch(() => {})}
                 />
               )}
-              <div className="page-sharing-export">
-                <button
-                  type="button"
-                  className="subtle-button"
-                  disabled={!session.access?.canRead || session.accessDenied}
-                  onClick={copyMarkdown}
-                >
-                  <Copy size={16} aria-hidden="true" /> Copy as Markdown
-                </button>
-                <p className="copy-status" role="status" aria-live="polite" aria-atomic="true">
-                  {copyMessage}
-                </p>
+              <div className="sharing-panel">
+                <CurrentAccess
+                  resourceLabel="Page"
+                  accessProjection={{ accessRows: accessRows(value), accessSummary: null }}
+                  busyAction={busy}
+                  emptyAccessMessage="No direct collaborators are listed."
+                  roleOptions={ROLE_OPTIONS}
+                  concealEmails
+                  onRemoveAccessRow={(row) =>
+                    void mutate(
+                      row.kind === "invite"
+                        ? { action: "revoke_invite", invite_id: row.id }
+                        : { action: "set_role", principal: row.principal, role: null },
+                      row.id,
+                    )
+                  }
+                  onChangeAccessRowRole={(row, role) =>
+                    void mutate({ action: "set_role", principal: row.principal, role }, row.id)
+                  }
+                />
               </div>
+              <p className="page-sharing-note">
+                Access granted here also applies to sub-pages under this Page.
+              </p>
+              {inheritedProject && (
+                <p className="page-sharing-note">
+                  Members of {inheritedProject} also have access. Manage their roles in the Project.
+                </p>
+              )}
+              {value?.inheritedFromUnavailable && (
+                <p className="page-sharing-note">
+                  Couldn't check access inherited from parent Pages. More people may have access.
+                </p>
+              )}
+              {inheritedPages.map((source) => {
+                const detail = inheritedSourceSummary(source);
+                return (
+                  <p key={source.page_id} className="page-sharing-note">
+                    Inherited from{" "}
+                    <a href={`/p/${encodeURIComponent(source.page_id)}`}>
+                      {source.title || "Untitled"}
+                    </a>
+                    {detail ? ` (${detail})` : ""}. Manage access on that Page.
+                  </p>
+                );
+              })}
             </>
           )}
+          {active === "access" && feedback}
         </div>
       )}
     </div>

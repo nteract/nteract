@@ -16,9 +16,10 @@
 // Drawing is two steps. `mountFirstScreen` renders one theme into the frame,
 // waits for its widgets up to READY_MS and reports each first-screen widget
 // (`FirstScreenWidget`). `rasterizeFirstScreen` turns a mounted shell into an
-// image. `renderCardImages` composes them for both themes; a caller that
-// must not store an unfinished picture passes `accept` to stop before the
-// raster (card-backfill.ts). An executable view (module or anywidget) draws
+// image. `renderCardImages` composes them for both themes, for a caller that
+// stores the picture: it stops before the raster when a widget is unfinished
+// or a view failed (`unfinishedFirstScreen`), and when the caller's `accept`
+// declines (card-backfill.ts). An executable view (module or anywidget) draws
 // its title, unless the caller passes `snapshotRasterizer`: then it runs in
 // its output frame and draws a snapshot. Only the backfill passes it.
 //
@@ -33,7 +34,8 @@ import { cardContent } from "../model/page-card.ts";
 import { textPath } from "../model/richtext-format.ts";
 import { decode } from "./wordgard-model.ts";
 import { readOnlyPageConfig, type SnapshotRasterizer } from "./wordgard-page-config.ts";
-import { DATA_CELL, viewSettled, viewWidget } from "./widget-report.ts";
+import { dataframeState, viewSettled, viewWidget } from "./widget-report.ts";
+import { themeStore } from "./theme.ts";
 import { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH, encodeCard } from "./card-raster.ts";
 
 export type ScreenBudget = { nodes: number; text: number };
@@ -78,9 +80,12 @@ html, body { margin: 0; background: var(--card); }
   color: var(--foreground); }
 .card-shell article { max-width: none; margin: 0; padding: 0; background: transparent; }
 .card-shell .page-block { margin: 0; }
-.card-shell .wordgard-diagram-actions, .card-shell .pele-zoom,
+.card-shell .wordgard-diagram-actions, .card-shell .pages-view-reset, .card-shell .pele-zoom,
 .card-shell .wordgard-code-actions, .card-shell .wg-code-language { display: none !important; }
 .card-shell .wordgard-diagram-canvas { padding-inline-end: 0 !important; overflow: hidden; }
+.card-shell .wordgard-document .pages-table-scroll { overflow: hidden; }
+.card-shell .wordgard-document .pages-table-scroll > table { min-width: 0; table-layout: auto; }
+.card-shell .wordgard-document .pages-table-scroll > table > colgroup > col { width: auto !important; }
 .card-shell * { scrollbar-width: none; animation: none !important; transition: none !important; }
 .card-shell ::-webkit-scrollbar { display: none; }
 `;
@@ -281,20 +286,15 @@ function widgetsDrawn(shell: Element): boolean {
     )
       return false;
   }
-  for (const table of shell.querySelectorAll(".wordgard-dataframe-table")) {
-    if (!onScreen(table)) continue;
-    const canvas = table.querySelector(".wordgard-dataframe-canvas");
-    const status = table.querySelector(".wordgard-dataframe-body > p") as HTMLElement | null;
-    const failed =
-      status && !status.hidden && /unavailable|can't show/i.test(status.textContent ?? "");
-    if (!failed && !canvas?.querySelector(DATA_CELL)) return false;
-  }
+  for (const table of shell.querySelectorAll(".wordgard-dataframe-table"))
+    if (onScreen(table) && dataframeState(table).state === "waiting") return false;
   return true;
 }
 
 /**
  * Wait (bounded) for the first screen's widgets and images. A widget still
- * drawing at the deadline is captured as it is.
+ * drawing at the deadline is reported `waiting`; a caller that rasterizes
+ * anyway (previewScreen) draws it as it is.
  */
 async function widgetsReady(shell: Element, signal: AbortSignal) {
   await firstValueFrom(
@@ -330,7 +330,11 @@ async function widgetsReady(shell: Element, signal: AbortSignal) {
  * for each image URL it embeds; a cross-origin URL gets a transparent pixel,
  * and so does an image below the first screen.
  */
-function cardImageFetch(shell: Element, origin: string): (url: string) => Promise<string | false> {
+function cardImageFetch(
+  shell: Element,
+  origin: string,
+  scale: number,
+): (url: string) => Promise<string | false> {
   return async (url) => {
     let target: URL;
     try {
@@ -347,8 +351,8 @@ function cardImageFetch(shell: Element, origin: string): (url: string) => Promis
     if (!onScreen(img) || !img.naturalWidth) return TRANSPARENT;
     const rect = img.getBoundingClientRect();
     const canvas = shell.ownerDocument.createElement("canvas");
-    canvas.width = Math.max(1, Math.min(img.naturalWidth, Math.round(rect.width * CARD_SCALE)));
-    canvas.height = Math.max(1, Math.min(img.naturalHeight, Math.round(rect.height * CARD_SCALE)));
+    canvas.width = Math.max(1, Math.min(img.naturalWidth, Math.round(rect.width * scale)));
+    canvas.height = Math.max(1, Math.min(img.naturalHeight, Math.round(rect.height * scale)));
     const context = canvas.getContext("2d");
     if (!context) return TRANSPARENT;
     context.imageSmoothingQuality = "high";
@@ -397,14 +401,10 @@ export function firstScreenReport(shell: Element): FirstScreenWidget[] {
   });
   shell.querySelectorAll(".wordgard-dataframe-table").forEach((table, index) => {
     if (!onScreen(table)) return;
-    const status = table.querySelector(".wordgard-dataframe-body > p") as HTMLElement | null;
-    const text = status && !status.hidden ? (status.textContent ?? "") : "";
-    const drawn = !!table.querySelector(".wordgard-dataframe-canvas")?.querySelector(DATA_CELL);
     widgets.push({
       kind: "dataframe",
       id: String(index),
-      state: drawn ? "drawn" : /unavailable|can't show/i.test(text) ? "failed" : "waiting",
-      message: drawn ? "" : text.trim().slice(0, 200),
+      ...dataframeState(table),
       renderer: "sift",
     });
   });
@@ -420,6 +420,35 @@ export function firstScreenReport(shell: Element): FirstScreenWidget[] {
     });
   });
   return widgets;
+}
+
+/**
+ * Why `report`'s first screen isn't stored as the Page's card picture, or
+ * null when it may be: `waiting` while a widget hasn't finished, `failed`
+ * when a view or a table didn't draw.
+ *
+ * A stored picture stands until the first screen's `card_hash` changes, and
+ * a view's document is not part of that hash. So a picture is stored only
+ * when it shows the first screen whole. A view that failed here (its chart
+ * threw, its renderer or data didn't load, or the tab may not read it) may
+ * draw in another tab or on a later visit, and nothing would replace a
+ * picture of its error. A table is the same: its data is fetched, and a
+ * source-bound table reads its version from the sources document, so a
+ * failed fetch or a sources document that hasn't arrived shows an error
+ * another tab wouldn't. A table with no rows has drawn. A diagram that
+ * gave up is drawn as the Page shows it: its source is in the Page
+ * document, so it fails the same way everywhere. An image that failed is drawn as
+ * its empty slot. That is a repeatable failure for a missing asset, and
+ * best effort for an https image that was unreachable at capture time.
+ */
+export function unfinishedFirstScreen(
+  report: readonly FirstScreenWidget[],
+): "waiting" | "failed" | null {
+  if (report.some((widget) => widget.state === "waiting")) return "waiting";
+  const undrawn = (widget: FirstScreenWidget) =>
+    (widget.kind === "view" || widget.kind === "dataframe") &&
+    (widget.state === "failed" || widget.state === "blocked");
+  return report.some(undrawn) ? "failed" : null;
 }
 
 /** The offscreen frame a caller mounts into; close it with closeCardFrame. */
@@ -486,6 +515,7 @@ export async function rasterizeFirstScreen(
   shell: HTMLElement,
   signal: AbortSignal,
   theme: CardTheme,
+  scale = CARD_SCALE,
 ): Promise<Blob> {
   const { domToCanvas } = await import("modern-screenshot");
   await whenIdle();
@@ -495,11 +525,11 @@ export async function rasterizeFirstScreen(
   const canvas = await domToCanvas(shell, {
     width: CARD_WIDTH,
     height: CARD_HEIGHT,
-    scale: CARD_SCALE,
+    scale,
     backgroundColor,
     font: false,
     timeout: 5_000,
-    fetchFn: cardImageFetch(shell, globalThis.location.origin),
+    fetchFn: cardImageFetch(shell, globalThis.location.origin, scale),
     filter: (node) => {
       if (node.nodeType !== 1) return true;
       const element = node as Element;
@@ -517,9 +547,11 @@ export async function rasterizeFirstScreen(
 }
 
 /**
- * Both themes' images of `doc`'s first screen. `accept(report, theme)` runs
- * after each theme mounts; returning a string declines the draw with that
- * reason (CardDrawDeclined) before anything is rasterized.
+ * Both themes' images of `doc`'s first screen, for storing. After each
+ * theme mounts, an unfinished first screen (`unfinishedFirstScreen`)
+ * declines the draw with its reason (CardDrawDeclined) before anything is
+ * rasterized; otherwise `accept(report, theme)` runs, and returning a string
+ * declines it with that reason.
  */
 export async function renderCardImages({
   doc,
@@ -555,11 +587,36 @@ export async function renderCardImages({
         sources,
         snapshotRasterizer,
       });
-      const verdict = accept(report, theme);
+      const verdict = unfinishedFirstScreen(report) ?? accept(report, theme);
       if (verdict !== true) throw new CardDrawDeclined(verdict, report);
       images.push({ theme, blob: await rasterizeFirstScreen(frame, shell, signal, theme), report });
     }
     return images;
+  } finally {
+    closeCardFrame(frame);
+  }
+}
+
+// An explicit, local cover choice. The isolated read-only shell omits editor
+// controls, selections and comments. Never run executable figures for this.
+export async function previewScreen(
+  session: import("./session.ts").PageSession,
+  signal: AbortSignal,
+) {
+  const { doc, pageId, views, pageSources } = session;
+  if (!doc || doc.page_id !== pageId) throw Error("Open the Page to capture its first screen.");
+  const theme = themeStore.getSnapshot().resolved;
+  const frame = await openCardFrame(signal);
+  try {
+    const { shell } = await mountFirstScreen(frame, {
+      doc,
+      pageId,
+      signal,
+      theme,
+      views,
+      sources: pageSources,
+    });
+    return await rasterizeFirstScreen(frame, shell, signal, theme, 2);
   } finally {
     closeCardFrame(frame);
   }

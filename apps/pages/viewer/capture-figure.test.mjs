@@ -4,7 +4,7 @@ import { Subject, VirtualTimeScheduler, switchMap } from "rxjs";
 import { JSDOM } from "jsdom";
 import { capturePlan, captureResult, settledFigure } from "./capture-figure.ts";
 import { viewFingerprint } from "../shared/view-snapshot.ts";
-import { MODULE_MEDIA_TYPE } from "../shared/anywidget-view.ts";
+import { MODULE_MEDIA_TYPE } from "../shared/output-view.ts";
 
 test("only an editor missing this theme and version needs a fresh render", () => {
   const inputs = { projection: { view: { view_id: "chart" } }, fingerprint: "current" };
@@ -53,7 +53,7 @@ test("the module, imported renderer, files and catalog pin all affect the saved 
     spec: {
       module: { source_id: "entry" },
       imports: { plot: { source_id: "shared" } },
-      files: { visits: { source_id: "counts" } },
+      data: { visits: { source_id: "counts" } },
     },
   };
   const fingerprint = (changed, overrides) =>

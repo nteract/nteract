@@ -61,8 +61,6 @@ jobs:
       - name: Install workspace dependencies for Pages
         working-directory: .
         run: pnpm install --frozen-lockfile --filter @nteract/pages...
-      - name: Prepare pinned upstream packages
-        run: pnpm run setup
       # The release asset is gzip; CELLD_RELEASE.sha256 pins the decompressed
       # executable the E2E harness requires, so both hashes are checked.
       - name: Install official celld 0.6.3 (Linux x86_64)

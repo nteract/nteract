@@ -7,6 +7,7 @@ import { Alignment } from "./wordgard-model.ts";
 import { validAlignment } from "../model/node-registry.ts";
 import { computeTableLayout, shouldPinFirstColumn } from "../model/table-layout.ts";
 import { browserTableMeasurer, onTableFontsLoaded } from "./table-metrics.ts";
+import { expandedTable, tableMaximizeButton } from "./wordgard-table-maximize.ts";
 import { createWideToggle, widePreference } from "./wide-blocks.ts";
 
 export type PosPlot = import("wordgard/doc").Pos.Plot;
@@ -55,23 +56,24 @@ const tableMetricsRefresh = Transaction.Annotation.define<boolean>();
 
 type TableActionsValue = {
   blockKey: string;
-  defaultWide: boolean;
+  expanded: boolean | undefined;
 };
 
 const tableActionsSync = new WeakMap<Node, () => void>();
 
 const tableActionsWidget: Widget.Type<TableActionsValue> = Widget.define({
-  eq: (a, b) => a.blockKey === b.blockKey && a.defaultWide === b.defaultWide,
-  render(value) {
+  eq: (a, b) => a.blockKey === b.blockKey && a.expanded === b.expanded,
+  render(value, editor) {
     const bar = document.createElement("div");
     bar.className = "wordgard-diagram-actions pages-table-actions";
     const toggle = createWideToggle({
       target: () => bar.closest(".pages-table-block"),
       blockKey: value.blockKey,
-      defaultWide: value.defaultWide,
+      defaultWide: false,
       noun: "table",
     });
     bar.append(toggle.button);
+    if (value.expanded !== undefined) bar.append(tableMaximizeButton(editor, value.expanded));
     tableActionsSync.set(bar, toggle.sync);
     return bar;
   },
@@ -99,7 +101,9 @@ function tableBlockKey(table: Plot, index: number): string {
   return `table:${index}:${slug}`;
 }
 
-function buildTableDecorations(doc: Plot): Decoration.Point.Set {
+function buildTableDecorations(state: GardState): Decoration.Point.Set {
+  const { doc } = state;
+  const active = state.field(expandedTable, false);
   const measure = browserTableMeasurer() ?? undefined;
   const entries: [Decoration.Point, number][] = [];
   let tableIndex = 0;
@@ -120,6 +124,7 @@ function buildTableDecorations(doc: Plot): Decoration.Point.Set {
       "data-table-cols": String(layout.columns.length),
     };
     if (layout.prefersWide) blockAttrs["data-table-prefers-wide"] = "true";
+    if (active === position) blockAttrs["data-table-expanded"] = "true";
     if (wide) blockAttrs["data-wide"] = "true";
 
     const tableChildren = cols.length
@@ -129,7 +134,10 @@ function buildTableDecorations(doc: Plot): Decoration.Point.Set {
     entries.push([
       Decoration.Point.shape(
         Elt.mk<Widget>("div", blockAttrs, [
-          tableActionsWidget.of({ blockKey, defaultWide: false }),
+          tableActionsWidget.of({
+            blockKey,
+            expanded: active === undefined ? undefined : active === position,
+          }),
           Elt.mk<Widget>("div", { class: "pages-table-scroll" }, [
             Elt.mk<Widget>("table", tableAttrs, tableChildren),
           ]),
@@ -173,9 +181,13 @@ function buildTableDecorations(doc: Plot): Decoration.Point.Set {
 // two independently authored replacement cells. Column widths are cached in a
 // state field so selection and presence updates do not re-measure every table.
 const tablePresentationField: GardState.Field<Decoration.Point.Set> = GardState.Field.define({
-  create: (state: GardState) => buildTableDecorations(state.doc),
+  create: buildTableDecorations,
   update: (value: Decoration.Point.Set, tr: Transaction) =>
-    tr.docChanged || tr.annotation(tableMetricsRefresh) ? buildTableDecorations(tr.newDoc) : value,
+    tr.docChanged ||
+    tr.annotation(tableMetricsRefresh) ||
+    tr.startState.field(expandedTable, false) !== tr.state.field(expandedTable, false)
+      ? buildTableDecorations(tr.state)
+      : value,
 });
 
 function firstColumnWidth(scrollEl: HTMLElement): number {
@@ -199,6 +211,15 @@ function isSelectionInFirstColumn(state: GardState): boolean {
 export function syncScrollIndicators(scrollEl: HTMLElement): void {
   const block = scrollEl.closest(".pages-table-block");
   if (!block) return;
+  // Keep the labels visible in tall tables, unless a long header would
+  // crowd out the body (for example, above the on-screen keyboard).
+  if (block.hasAttribute("data-table-expanded")) {
+    const header = scrollEl.querySelector("tr");
+    block.toggleAttribute(
+      "data-pin-header",
+      !!header && header.getBoundingClientRect().height < scrollEl.clientHeight / 3,
+    );
+  } else block.removeAttribute("data-pin-header");
   const maxScroll = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
   const scrollable = maxScroll > 1;
   if (scrollable) {
@@ -224,14 +245,15 @@ export function syncScrollIndicators(scrollEl: HTMLElement): void {
 // horizontal table scroller needs this handler to keep typed or Tab-selected
 // cells in view (clear of the sticky first column on narrow screens).
 const tableScrollHandler = WordgardView.scrollHandler.of((wg, target) => {
-  const scrollTarget = target as typeof target & { assoc?: 1 | -1 };
+  const scrollTarget = target as typeof target & { assoc?: 1 | -1; spec?: WordgardView.ScrollSpec };
   const resolved = wg.state.doc.resolve(Math.min(scrollTarget.from, wg.state.doc.length));
   const tablePlot = resolved.matchingParent((node) => node.type === Table.type);
   if (!tablePlot) return false;
   const blockDom = wg.nodeDOM(tablePlot.before);
   if (!(blockDom instanceof Element)) return false;
   const scrollEl = blockDom.querySelector<HTMLElement>(":scope > .pages-table-scroll");
-  if (!scrollEl || scrollEl.scrollWidth <= scrollEl.clientWidth + 1) return false;
+  const expanded = blockDom.hasAttribute("data-table-expanded");
+  if (!scrollEl || (!expanded && scrollEl.scrollWidth <= scrollEl.clientWidth + 1)) return false;
 
   const coords = wg.coordsAtPos(
     scrollTarget.from,
@@ -251,9 +273,20 @@ const tableScrollHandler = WordgardView.scrollHandler.of((wg, target) => {
       scrollEl.scrollLeft + (coords.right - visibleRight),
     );
   }
+  if (expanded) {
+    const header = blockDom.hasAttribute("data-pin-header") ? scrollEl.querySelector("tr") : null;
+    const visibleTop = box.top + margin + (header?.getBoundingClientRect().height ?? 0);
+    const row = resolved.matchingParent((node) => node.type === TableRow.type);
+    if (header && row?.before === tablePlot.start) return true;
+    if (scrollTarget.spec?.y === "center")
+      scrollEl.scrollTop += coords.top - (visibleTop + box.bottom) / 2;
+    else if (coords.top < visibleTop) scrollEl.scrollTop -= visibleTop - coords.top;
+    else if (coords.bottom > box.bottom - margin)
+      scrollEl.scrollTop += coords.bottom - box.bottom + margin;
+  }
   syncScrollIndicators(scrollEl);
-  // Return false so Wordgard still performs vertical page scrolling.
-  return false;
+  // Inline tables still rely on Wordgard for vertical page scrolling.
+  return expanded;
 });
 
 // Wordgard paints its local caret inside wg-cursor-layer (outside wg-content)
@@ -382,8 +415,8 @@ export function insertTable(editor: Wordgard, columns: number = 3, rows: number 
       TableRow.create(Array.from({ length: columns }, () => (r ? Cell : HeaderCell).create([]))),
     ),
   );
-  const { from, to } = editor.state.selection.replacementRange;
-  const changes = ChangeSet.create(editor.state.doc, { from, to, insert: [table], fit: true });
+  const { from, to } = editor.state.selection;
+  const changes = ChangeSet.create(editor.state.doc, { from, to, fit: [table] });
   const position = changes.findInserted((tag) => tag.type === Table.type);
   editor.dispatch({
     changes,

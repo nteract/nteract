@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
-import { ESM_MEDIA_TYPE, ANYWIDGET_MEDIA_TYPE, WAV_MEDIA_TYPE } from "../shared/anywidget-view.ts";
-import { compileAnywidgetSpec } from "../shared/anywidget-spec.ts";
+import { ESM_MEDIA_TYPE, WAV_MEDIA_TYPE } from "../shared/output-view.ts";
 import { outputTransition, OUTPUT_STATES } from "@nteract/output-frame/lifecycle";
 import { inspectOutputAsset } from "../shared/output-assets.ts";
-import { checkViewSpec } from "../shared/view-spec.ts";
 import { fetchOutputAsset } from "../viewer/output-assets.ts";
-import { validateViewOperation } from "../model/view-doc.ts";
 
 test("JSON uploads accept any JSON root and reject malformed JSON and UTF-8", () => {
   const encode = (text) => new TextEncoder().encode(text);
@@ -28,38 +25,6 @@ test("CSV uploads accept UTF-8 text and reject binary, empty and non-UTF-8 bytes
     assert.equal(inspectOutputAsset(encode(source), "text/csv").mime_type, "text/csv");
   for (const bytes of [encode("   \n"), encode("a\0b\n"), Uint8Array.of(0x61, 0x0a, 0xff)])
     assert.throws(() => inspectOutputAsset(bytes, "text/csv"), /Use a UTF-8 CSV file/);
-});
-
-test("an anywidget view references its module and paired binary inputs directly", () => {
-  const spec = {
-    module: { source_id: "code" },
-    buffers: [
-      { source: { source_id: "recording" }, path: ["recording"] },
-      { source: { source_id: "dmel", revision: "1" }, path: ["dmel"] },
-    ],
-    state: { frame: 0 },
-  };
-  assert.equal(checkViewSpec(spec, undefined, ANYWIDGET_MEDIA_TYPE).ok, true);
-  assert.equal(
-    validateViewOperation({
-      op: "set_view",
-      view_id: "audio",
-      title: "Listen",
-      media_type: ANYWIDGET_MEDIA_TYPE,
-      spec,
-      view_revision: null,
-    }).spec,
-    spec,
-  );
-  for (const bad of [
-    { ...spec, buffers: ["recording"] },
-    { ...spec, module: "code" },
-    { ...spec, module: { source_id: "code", url: "https://example.com/code.js" } },
-    { ...spec, buffers: [{ source: { source_id: "recording" }, path: ["__proto__"] }] },
-    { ...spec, credentials: true },
-  ])
-    assert.equal(compileAnywidgetSpec(bad).ok, false);
-  assert.equal(checkViewSpec(spec, {}, ANYWIDGET_MEDIA_TYPE).ok, false, "no duplicate binding map");
 });
 
 test("every lifecycle state/event is defined and stopped mounts never revive", () => {
@@ -148,17 +113,17 @@ test("binary reads are scoped, bounded, media-checked and content-checked", asyn
 test("frame startup timeout and teardown use an injected clock", async (t) => {
   const { JSDOM } = await import("jsdom");
   const { VirtualTimeScheduler } = await import("rxjs");
-  const { mountAnywidgetOutput } = await import("@nteract/output-frame");
+  const { mountModuleOutput } = await import("@nteract/output-frame");
   const dom = new JSDOM("<main></main>", { url: "https://host.example/" });
   t.after(() => dom.window.close());
   const clock = new VirtualTimeScheduler();
   const states = [];
-  const output = mountAnywidgetOutput(
+  const output = mountModuleOutput(
     dom.window.document.querySelector("main"),
     {
-      spec: { _esm: "code" },
+      kind: "module",
       assets: {
-        code: {
+        entry: {
           bytes: new TextEncoder().encode("export default {}"),
           mediaType: "text/javascript",
         },
@@ -219,11 +184,11 @@ test("binary transport does not expose bytes outside an authorized subarray", as
   const { preparePayload } = await import("@nteract/output-frame/payload");
   const backing = new Uint8Array([99, 1, 2, 99]);
   const payload = preparePayload({
-    spec: { _esm: "code" },
-    assets: { code: { bytes: backing.subarray(1, 3), mediaType: ESM_MEDIA_TYPE } },
+    kind: "module",
+    assets: { entry: { bytes: backing.subarray(1, 3), mediaType: ESM_MEDIA_TYPE } },
   });
-  assert.deepEqual([...new Uint8Array(payload.assets.code.bytes.buffer)], [1, 2]);
-  assert.notEqual(payload.assets.code.bytes.buffer, backing.buffer);
+  assert.deepEqual([...new Uint8Array(payload.assets.entry.bytes.buffer)], [1, 2]);
+  assert.notEqual(payload.assets.entry.bytes.buffer, backing.buffer);
 });
 
 test("host context requires resolved themes and replaces a bounded token set", async () => {

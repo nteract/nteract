@@ -10,15 +10,64 @@
 // `transform: scale()` (style.css, .page-card-scale), so every card shows
 // the same small type whatever its width.
 //
+// A view's placeholder holds its view id; the card's `view_titles` names
+// the view, and the placeholder shows that title (`titledViews`).
+//
 // A card whose Page has images for the same `card_hash` draws them over the
-// JSON (PageCardImage.tsx).
+// JSON (PageCardImage.tsx). A card whose Page opens with a picture says so
+// (`data-leads="image"`), for a surface that crops the capture's margins to
+// the picture (library-home.css).
 import { Fragment } from "react";
 import { FileText } from "lucide-react";
 import { previewNodes } from "./PagePreview.tsx";
 import { PageCardImage, cardImageOf } from "./PageCardImage.tsx";
 
 export type CardImageRef = import("./PageCardImage.tsx").CardImageRef;
-export type PageCardData = { blocks: Array<{ id: string; content: unknown[] }>; image?: unknown };
+export type PageCardData = {
+  blocks: Array<{ id: string; content: unknown[] }>;
+  image?: unknown;
+  view_titles?: unknown;
+};
+
+/**
+ * Card content with each view placeholder showing its view's title from
+ * `titles` (`{ [view_id]: title }`) in place of its id. A view `titles`
+ * doesn't name keeps its id, as does a card written before titles.
+ */
+export function titledViews(content: unknown, titles: unknown): unknown {
+  if (!titles || typeof titles !== "object" || !Array.isArray(content)) return content;
+  const named = titles as Record<string, unknown>;
+  const walk = (node: unknown): unknown => {
+    if (!Array.isArray(node)) return node;
+    const [tag, attrs, ...children] = node;
+    if (typeof tag !== "string") return node.map(walk);
+    const view =
+      (attrs as Record<string, unknown> | null)?.["data-card-placeholder"] === "view" &&
+      typeof children[0] === "string"
+        ? children[0]
+        : null;
+    if (view === null) return [tag, attrs, ...children.map(walk)];
+    const title = Object.hasOwn(named, view) ? named[view] : undefined;
+    return typeof title === "string" && title.trim() ? [tag, attrs, title] : node;
+  };
+  return content.map(walk);
+}
+
+/**
+ * Whether card content opens with a picture: its first node, or that node's
+ * first child at any depth, is the card's image placeholder
+ * (model/page-card.ts).
+ */
+function leadsWithImage(content: unknown): boolean {
+  let node = Array.isArray(content) ? content[0] : null;
+  while (Array.isArray(node)) {
+    const attrs = node[1];
+    const own = attrs && typeof attrs === "object" && !Array.isArray(attrs);
+    if (own && (attrs as Record<string, unknown>)["data-card-placeholder"] === "image") return true;
+    node = node[own ? 2 : 1];
+  }
+  return false;
+}
 
 /**
  * @param props `priority`: the card is among the first in the grid; `onImageLoaded`
@@ -42,12 +91,18 @@ export function PageCardPreview({
   }
   const image = cardImageOf(card);
   return (
-    <div className="index-card-preview page-card-preview" aria-hidden="true">
+    <div
+      className="index-card-preview page-card-preview"
+      data-leads={leadsWithImage(card.blocks[0].content) ? "image" : undefined}
+      aria-hidden="true"
+    >
       <div className="page-card-scale">
         <div className="page-card-doc">
           {card.blocks.map((block) => (
             <Fragment key={block.id}>
-              {previewNodes(block.content, block.id, { inert: true })}
+              {previewNodes(titledViews(block.content, card.view_titles), block.id, {
+                inert: true,
+              })}
             </Fragment>
           ))}
         </div>

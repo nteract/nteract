@@ -1,0 +1,512 @@
+/* Go to (PagePicker.tsx with `goTo`, GoToPage.tsx): a bottom sheet on a
+   phone, and on a wide window a panel under the header's field (both below).
+   The sheet sits on the bottom of the visual viewport, so searching keeps it
+   above the keyboard. */
+.page-picker-sheet {
+  width: 100%;
+  max-width: none;
+  max-height: min(82dvh, calc(var(--vv-height, 100dvh) - 12px));
+  margin: auto 0 0;
+  border-width: 1px 0 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  box-shadow: var(--shadow-sheet);
+  transform: translateY(calc(-1 * var(--vv-bottom, 0px)));
+  overscroll-behavior: contain;
+}
+.page-picker-sheet .picker-content {
+  padding-bottom: max(0px, calc(var(--safe-area-bottom, 0px) - var(--vv-keyboard, 0px)));
+}
+/* The footer sticks to the sheet's foot, so it holds the space for the home
+   indicator itself, at every scroll position. */
+.page-picker-sheet .picker-content:has(> .picker-footer) {
+  padding-bottom: 0;
+}
+.page-picker-sheet .picker-footer {
+  padding-bottom: calc(
+    0.5rem + max(0px, calc(var(--safe-area-bottom, 0px) - var(--vv-keyboard, 0px)))
+  );
+}
+/* One scroller: the sheet itself. */
+.page-picker-sheet .picker-list {
+  max-height: none;
+  overflow: visible;
+}
+/* Safari zooms into a field whose text is smaller than 16px. */
+.page-picker-sheet .picker-search input {
+  font-size: 16px;
+}
+/* The sheet's first row: the field, with the close button after it. */
+.picker-field-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.75rem 0.5rem 0.5rem 0.7rem;
+}
+.picker-field-row .picker-search {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+/* More's view of the sheet (PageControls.tsx's PageActionsList): Back, the
+   Page's title, close. */
+.picker-more-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.75rem 0.5rem 0.25rem 0.4rem;
+}
+.picker-more-heading h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-more-back {
+  gap: 0.15rem;
+  min-height: 44px;
+  padding: 0 0.5rem 0 0.25rem;
+  color: var(--muted-foreground);
+}
+.go-to-more {
+  padding: 0 0.7rem 0.75rem;
+}
+.go-to-more .picker-page {
+  min-height: 44px;
+}
+.go-to-more .danger,
+.go-to-more .danger svg {
+  color: var(--destructive);
+}
+/* Two New Page places share the sheet's width. */
+.page-picker-sheet .picker-create-choices .picker-create {
+  flex: 1 1 0;
+  gap: 0.3rem;
+  padding: 0 0.35rem;
+}
+.go-to-page {
+  padding: 0 0.7rem 0.75rem;
+}
+.go-to-actions {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  justify-content: space-between;
+  margin-bottom: 0.25rem;
+}
+.go-to-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  padding: 0 0.5rem;
+  white-space: nowrap;
+  border-radius: var(--radius-md);
+}
+.go-to-headings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.go-to-headings [data-level="2"] {
+  padding-left: 1.6rem;
+}
+.go-to-headings :is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) {
+  padding-left: 2.4rem;
+}
+/* A rule between the open Page's own rows (its actions, its outline) and
+   the groups under them. */
+.go-to-page:not(:empty) + .go-to-resting {
+  margin-top: 0.25rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--border);
+}
+/* The reader's section and who is under each heading, as the Page's own
+   outline marks them (page-outline.css). */
+.go-to-headings [aria-current="location"] {
+  position: relative;
+  font-weight: 600;
+}
+.go-to-headings [aria-current="location"]::before {
+  content: "";
+  position: absolute;
+  left: 0.35rem;
+  top: 0.5rem;
+  bottom: 0.5rem;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--foreground);
+}
+.go-to-headings .page-outline-pips {
+  margin-left: auto;
+}
+/* Go to over an open Page off a phone: a panel anchored under the header, so
+   it doesn't jump as results change its height. Its footer holds the ways
+   out of this Page and stays in view while the lists scroll. */
+.page-picker-go-to {
+  width: min(640px, calc(100vw - 2rem));
+  max-height: min(80dvh, 720px);
+  margin-top: calc(var(--page-header-height) + 4px);
+}
+.page-picker-go-to .go-to-actions {
+  display: flex;
+  justify-content: flex-start;
+  gap: 0.25rem;
+}
+.page-picker-go-to .go-to-actions button {
+  min-height: 36px;
+}
+@media (pointer: coarse) {
+  .page-picker-go-to .go-to-actions button {
+    min-height: 44px;
+  }
+}
+.page-picker-go-to .picker-list {
+  max-height: none;
+  overflow: visible;
+}
+.picker-footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem 0.7rem;
+  border-top: 1px solid var(--border);
+  background: var(--popover);
+  font-size: 0.85rem;
+}
+.picker-footer :is(.picker-create-choices, .picker-index) {
+  flex-wrap: nowrap;
+  gap: 0.25rem;
+  min-width: 0;
+  margin: 0;
+}
+.picker-footer :is(.picker-create, .picker-trash, .picker-index a) {
+  flex: 0 1 auto;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 0.6rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  font-size: inherit;
+}
+.picker-footer :is(.picker-trash, .picker-index a) {
+  color: var(--muted-foreground);
+}
+.picker-footer .picker-create {
+  min-width: 0;
+}
+/* New Page's two places take a row of their own, over the indexes. */
+.picker-footer .picker-create-choices {
+  flex: 1 0 100%;
+}
+.picker-create-choices {
+  align-items: center;
+}
+.picker-create-choices > .picker-create-label {
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+}
+.picker-footer .picker-index a {
+  white-space: nowrap;
+}
+.picker-footer button.picker-trash {
+  margin-left: auto;
+}
+/* The footer's Trash is its icon; the button carries the name. */
+.picker-footer .picker-trash span {
+  display: none;
+}
+@media (pointer: coarse) {
+  .picker-footer :is(.picker-create, .picker-trash, .picker-index a) {
+    min-height: 44px;
+  }
+}
+/* A wide window shows the switcher as a field in the middle of the header
+   (below); a narrow one shows its chevron beside the brand. These rules load
+   with the editor, which is when main.tsx gives the switcher its field parts. */
+.go-to-field-icon,
+.pages-trigger > .go-to-field-label {
+  display: none;
+}
+@media (min-width: 600.01px) {
+  .has-document .app-header:has(.document-switcher) {
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, 400px) minmax(max-content, 1fr);
+  }
+  /* The brand and the field are the header's own columns. */
+  .has-document .app-header:has(.document-switcher) .header-navigation {
+    display: contents;
+  }
+  .has-document .app-header:has(.document-switcher) .brand {
+    justify-self: start;
+  }
+  .has-document .app-header:has(.document-switcher) .header-actions {
+    justify-self: end;
+  }
+  .has-document .pages-trigger.document-switcher {
+    justify-content: flex-start;
+    gap: 0.5rem;
+    width: 100%;
+    max-width: none;
+    min-height: 36px;
+    padding-inline: 0.75rem;
+    border-radius: var(--radius-md);
+    background: var(--muted);
+    color: var(--muted-foreground);
+  }
+  .has-document .pages-trigger.document-switcher:hover {
+    background: var(--accent);
+  }
+  .has-document .document-switcher .go-to-field-icon {
+    display: block;
+    flex-shrink: 0;
+  }
+  /* Where you are: the Project, then the Page. */
+  .has-document .document-switcher > .go-to-field-label {
+    display: flex;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  /* A long Project name gives way first, down to a few letters. The Page's
+     title is cut only when it does not fit on its own. */
+  .go-to-field-project,
+  .go-to-field-label b {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .go-to-field-project {
+    flex: 0 1000 auto;
+    min-width: 4ch;
+    max-width: 50%;
+  }
+  .go-to-field-separator {
+    flex: none;
+    white-space: pre;
+  }
+  .go-to-field-label b {
+    flex: 0 1 auto;
+    color: var(--foreground);
+    font-weight: 500;
+  }
+  .has-document .document-switcher-chevron {
+    display: none;
+  }
+}
+/* A wide window has the field in its header, and Go to opens from it in
+   place: the dialog's field covers the header's (PagePicker.tsx measures it)
+   and the panel hangs under it, with no title row, no close button and
+   nothing dimmed. Escape or a press outside closes it. */
+@media (min-width: 600.01px) {
+  .page-picker-go-to {
+    inset: 0;
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .page-picker-go-to::backdrop {
+    background: transparent;
+    backdrop-filter: none;
+  }
+  .page-picker-go-to .picker-heading {
+    display: none;
+  }
+  .page-picker-go-to .picker-content {
+    position: absolute;
+    top: calc(var(--page-header-height) + 4px);
+    right: 0;
+    left: 0;
+    width: min(640px, calc(100vw - 2rem));
+    max-height: min(80dvh, 720px, calc(100dvh - var(--page-header-height) - 1rem));
+    margin-inline: auto;
+    padding-top: 0.5rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--popover);
+    box-shadow: var(--shadow-modal);
+    /* A thin bar in the panel's own tones, where the system draws one. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .page-picker-go-to .picker-search {
+    position: fixed;
+    top: var(--go-to-field-top);
+    left: var(--go-to-field-left);
+    width: var(--go-to-field-width);
+    height: var(--go-to-field-height);
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0 0.75rem;
+    border-radius: var(--radius-md);
+    background: var(--popover);
+  }
+  .page-picker-go-to .picker-search svg {
+    width: 15px;
+    height: 15px;
+  }
+}
+@media (min-width: 600.01px) and (pointer: coarse) {
+  .has-document .pages-trigger.document-switcher {
+    min-height: 44px;
+  }
+}
+/* A place in this Page that holds the search text: the heading it sits under,
+   then the text around the match. */
+.picker-page.go-to-match {
+  display: grid;
+  gap: 0.15rem;
+  padding-block: 0.55rem;
+}
+.go-to-match-heading {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+.picker-page.go-to-match > .go-to-match-snippet {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: 0.9rem;
+}
+.go-to-match mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--sev-warn) 28%, transparent);
+  color: inherit;
+}
+.go-to-none {
+  margin: 0;
+  padding: 0.25rem 1.5rem 0.75rem;
+  font-size: 0.85rem;
+}
+/* With text in the field (go-to-results.ts): each group's heading carries
+   its count, and "Show all" reveals the rows past the first three. */
+.go-to-count {
+  float: right;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.picker-list.go-to-group {
+  padding-bottom: 0.5rem;
+}
+.go-to-show-all {
+  display: block;
+  min-height: 36px;
+  padding: 0 0.8rem;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+}
+.go-to-show-all:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.go-to-create {
+  margin-top: 0.25rem;
+  padding: 0.4rem 0.7rem;
+  border-top: 1px solid var(--border);
+}
+@media (pointer: coarse) {
+  .go-to-show-all {
+    min-height: 44px;
+  }
+}
+/* Results that answer older text than the field holds. */
+.go-to-group[aria-busy="true"] > :not(.picker-section) {
+  opacity: 0.55;
+}
+/* Go to's rows are laid out as the panel's own children. */
+.go-to-rows {
+  display: contents;
+}
+/* The row the field's arrow keys are on. The pointer makes the row under
+   it the active one, so a row is tinted for being active and not for the
+   pointer resting on it: one row at most looks chosen. */
+.page-picker [role="option"]:not([aria-selected="true"]):hover {
+  background: transparent;
+}
+.page-picker [role="option"][aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+/* With the field empty (go-to-results.ts goToResting): the open Page's
+   Project, then Recent, a few rows each. A row ends in a short fact: how long
+   ago, and in Recent where the Page lives. The open Page's row ends in its
+   check. */
+.go-to-resting .picker-section-heading .picker-section {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.go-to-open-project {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  margin-right: 0.3rem;
+  padding: 0 0.5rem;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  text-decoration: none;
+}
+.go-to-open-project:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.go-to-resting .go-to-check {
+  margin-left: auto;
+}
+.go-to-resting .picker-page .menu-detail {
+  font-variant-numeric: tabular-nums;
+}
+/* A row on its way holds a row's height (.picker-page: its padding around
+   one line), so the rows that land move nothing. */
+.go-to-skeleton-row {
+  display: flex;
+  align-items: center;
+  box-sizing: content-box;
+  height: max(18px, 1lh);
+  padding: 0.8rem 0.8rem 0.8rem 2.55rem;
+}
+.go-to-skeleton {
+  width: 48%;
+  height: 0.7rem;
+}
+.go-to-skeleton-row:nth-child(odd) .go-to-skeleton {
+  width: 62%;
+}
+@media (max-width: 600px) {
+  .go-to-skeleton-row {
+    min-height: calc(48px - 1.6rem);
+  }
+}
+@media (pointer: coarse) {
+  .go-to-open-project {
+    min-height: 44px;
+  }
+}
+/* The phone sheet's levels (PagePicker.tsx): the back line, one level out,
+   and the Project's Pages by depth. */
+.go-to-level-back {
+  color: var(--muted-foreground);
+}
+.go-to-tree .picker-page {
+  padding-left: calc(0.8rem + var(--go-to-depth, 0) * 1rem);
+}

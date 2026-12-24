@@ -6,8 +6,97 @@
   padding: 0.3rem 1.5rem;
   min-height: 0;
 }
+/* The pinned bar is a card on the text column, on the selection bubble's
+   surface. Its left edge follows the column (--toolbar-column-offset, set by
+   WordgardEditor.tsx). The host around it draws nothing and takes no clicks,
+   so the Page scrolls and is clicked past the card's sides. */
+.toolbar-host {
+  border-bottom: 0;
+  background: transparent;
+  pointer-events: none;
+}
+.toolbar-host > .rich-toolbar {
+  pointer-events: auto;
+}
 .toolbar-host > .rich-toolbar.is-pinned {
-  margin-inline: auto;
+  margin-left: var(--toolbar-column-offset, 0px);
+  max-width: calc(100% - var(--toolbar-column-offset, 0px));
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+}
+/* A bar button that opens a menu: its icon, what it's set to, and a chevron. */
+.toolbar-menu-button {
+  gap: 4px;
+  padding-inline: 8px;
+  font-weight: 500;
+}
+.toolbar-menu-button > svg:last-child {
+  color: var(--muted-foreground);
+}
+/* The bubble's Format button is the text style alone. */
+.rich-toolbar.is-contextual .toolbar-format > svg:first-child {
+  display: none;
+}
+/* The bar's Format and Insert menus (ToolbarMenu.tsx). */
+.toolbar-menu {
+  position: fixed;
+  z-index: 100;
+  display: grid;
+  min-width: 220px;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+  font:
+    13px/1.4 ui-sans-serif,
+    system-ui,
+    sans-serif;
+}
+.toolbar-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.toolbar-menu button:hover:not(:disabled),
+.toolbar-menu button:focus-visible {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.toolbar-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.toolbar-menu .format-row button {
+  justify-content: center;
+  min-width: 44px;
+  padding: 0;
+  font-weight: 500;
+}
+.toolbar-menu .format-row button.is-active {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.toolbar-menu .format-row + .format-row {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
 }
 .rich-toolbar[hidden] {
   display: none;
@@ -76,6 +165,17 @@
     height: 44px;
     width: 124px;
   }
+  .rich-toolbar .toolbar-menu-button {
+    flex: 0 0 auto;
+    padding-inline: 10px;
+  }
+  .toolbar-host > .rich-toolbar.is-pinned {
+    margin-left: 0;
+    max-width: 100%;
+  }
+  .toolbar-menu button {
+    min-height: 44px;
+  }
   .rich-toolbar .toolbar-separator,
   .rich-toolbar .toolbar-comment > span {
     display: none;
@@ -100,11 +200,10 @@
   z-index: 7;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 4px 6px;
+  padding: 0 6px;
   /* Only the home indicator needs room when no keyboard is up. The keyboard
      height holds still while iOS pans, so the bar's height does too. */
-  padding-bottom: max(4px, calc(var(--safe-area-bottom) - var(--vv-keyboard, 0px)));
+  padding-bottom: max(0px, calc(var(--safe-area-bottom) - var(--vv-keyboard, 0px)));
   border-top: 1px solid var(--border);
   background: var(--background);
   box-shadow: var(--shadow-sheet);
@@ -113,7 +212,10 @@
   position: relative;
   display: inline-grid;
   place-items: center;
-  flex: 0 0 44px;
+  /* The icon buttons narrow so Comment, with its label, stays on screen on a
+     320px phone. */
+  flex: 0 1 44px;
+  min-width: 36px;
   height: 44px;
   padding: 0;
   border: 0;
@@ -127,7 +229,17 @@
 .mobile-bar-button:disabled {
   opacity: 0.4;
 }
+.mobile-bar-comment {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  font: 500 15px system-ui;
+}
 .mobile-bar-style {
+  flex: 0 0.01 auto;
+  min-width: 0;
   height: 44px;
   max-width: 108px;
   padding: 0 8px;
@@ -194,15 +306,102 @@
 .mobile-bar-menu button:disabled {
   opacity: 0.4;
 }
+/* Every format fits in two rows, so none scrolls out of reach above a
+   keyboard on a small phone. */
+.mobile-bar-format {
+  left: 6px;
+}
+/* Insert opens over its button, on the left. */
+.mobile-bar-insert {
+  right: auto;
+  left: 6px;
+}
+/* The lists follow what Insert adds, set off by a hairline. */
+.mobile-bar-insert .starts-group {
+  margin-top: 6px;
+  position: relative;
+}
+.mobile-bar-insert .starts-group::before {
+  content: "";
+  position: absolute;
+  inset: -3.5px 4px auto;
+  border-top: 1px solid var(--border);
+}
+.mobile-bar-insert button.is-active {
+  background: var(--accent);
+}
+/* The Format menu's rows (FormatGrid.tsx), in the phone bar's menu and the
+   desktop bar's. */
+.format-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.mobile-bar-menu .format-row button {
+  justify-content: center;
+  padding: 0;
+  font-weight: 500;
+}
+.mobile-bar-menu .format-row button.is-active {
+  background: var(--accent);
+}
 @media (max-width: 600px) and (pointer: coarse) {
-  /* iOS scrolls the visual viewport under a sticky header while the keyboard
-     is up; follow its top edge so the header stays visible. */
-  .app-header {
-    transform: translateY(var(--vv-top, 0px));
-  }
-  /* Room to scroll the last line above the bar. */
+  /* Room to scroll the last line above the bar. The Page's scroll box ends
+     at the keyboard (formatting-toolbar.css, "The phone shell"), so the bar is all that
+     covers its end. */
   .page-blocks,
   main {
-    padding-bottom: calc(64px + var(--vv-bottom, 0px));
+    padding-bottom: 64px;
+  }
+}
+
+/* The phone shell. On a phone an open Page fills exactly the visible area
+   (visual-viewport.ts publishes it) and scrolls in its own box, between a
+   header and a formatting bar that don't move. The window itself never
+   scrolls: while a keyboard is up iOS pans a scrolling window under its fixed
+   elements, and they can only chase it a frame late. page-scroller.ts is how
+   code reads and sets this box's position. The preview shown while a Page
+   opens scrolls with the window: this sheet loads with the editor. */
+@media (max-width: 600px) and (pointer: coarse) {
+  html:has(main.workspace.document:not(.page-preview)),
+  html:has(main.workspace.document:not(.page-preview)) body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  .app.has-document:has(> main.workspace.document:not(.page-preview)) {
+    position: fixed;
+    top: var(--page-shell-top, 0px);
+    right: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    height: var(--page-shell-height, 100dvh);
+  }
+  .app.has-document:has(> main.workspace.document:not(.page-preview)) > .app-header {
+    position: relative;
+    flex: none;
+  }
+  .app.has-document > main.workspace.document:not(.page-preview) {
+    flex: 1 1 0;
+    width: 100%;
+    min-height: 0;
+    margin-top: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  /* The header is outside the box, so a heading scrolled to by its link only
+     needs breathing room. */
+  .app.has-document .page-block :is(h1, h2, h3, h4, h5, h6) {
+    scroll-margin-top: 1rem;
+  }
+  /* Likewise a long table's actions stick to the top of the box, not under a
+     header that sits over a scrolling window. */
+  .app.has-document:has(> main.workspace.document:not(.page-preview))
+    .pages-table-block:not([data-table-expanded])
+    > .pages-table-actions:has(.pages-table-maximize) {
+    top: 4px;
   }
 }

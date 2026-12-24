@@ -33,6 +33,7 @@ import {
   BulletList,
   Paragraph,
   PagesHighlight,
+  PagesTextColor,
   PagesView,
   elements,
   pastedCommentHTML,
@@ -73,7 +74,7 @@ function paste(f, insert) {
   // The end of the first paragraph's text.
   const end = state.doc.content[0].length - 1;
   f.binding.applyEditorTransaction(
-    state.update({ changes: { from: end, insert, fit: true }, userEvent: "input.paste" }),
+    state.update({ changes: { from: end, fit: insert }, userEvent: "input.paste" }),
   );
   validateRich(f.replica.doc.blocks[f.id]);
   const stored = decode(A.spans(f.replica.doc, textPath(f.id))).doc;
@@ -292,7 +293,7 @@ function pasteHTML(t, html, { start = "", back = 0 } = {}) {
     filters: state.facet(Wordgard.clipboardInputFilter.reader),
   });
   for (const tr of Transaction.append(
-    state.update({ changes: { from: end, insert: slice, fit: true }, userEvent: "input.paste" }),
+    state.update({ changes: { from: end, fit: slice }, userEvent: "input.paste" }),
   )) {
     f.binding.applyEditorTransaction(tr);
     state = tr.state;
@@ -448,6 +449,23 @@ test("a table at the start of a paste keeps its first cell after text", (t) => {
   );
   assert.equal(cells(one), undefined);
   assert.match(one.textContent(), /^Start only/);
+});
+
+test("Pages text colors survive HTML paste and arbitrary styles stay out", (t) => {
+  const stored = pasteHTML(
+    t,
+    '<p><span data-text-color="green">+12%</span> <span data-text-color="green" data-variant="light">+4%</span> <span data-text-color="red" data-variant="unknown">bad</span> <span data-text-color="red;background:lime">bad</span></p>',
+  );
+  const runs = [];
+  stored.iterate((node) => {
+    if (node.isText) runs.push([node.param, PagesTextColor.isInSet(node.marks)?.value ?? null]);
+  });
+  assert.deepEqual(runs, [
+    ["+12%", "green"],
+    [" ", null],
+    ["+4%", "light-green"],
+    [" bad bad", null],
+  ]);
 });
 
 test("a Google Docs highlight pastes as a highlight in its color", (t) => {

@@ -149,6 +149,7 @@ export async function startLocalKiloHandoff({
     accounts.set(holder.id, holder);
     return {
       user: userOf(holder),
+      ...(Object.hasOwn(holder, "pageLimit") && { page_limit: holder.pageLimit }),
       organizations: holder.organizations ?? [],
       ...(memberSearch && { member_search_proof: proofFor(holder.id, audience) }),
       ...(capabilities && { directory: { capabilities } }),

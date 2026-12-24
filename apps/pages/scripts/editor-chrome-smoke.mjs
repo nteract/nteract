@@ -91,13 +91,23 @@ async function caretAt(page, pick) {
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
 }
-/** Put the caret at the last text position of the last node. */
+/**
+ * Put the caret at the end of the last textblock, inside it: the last cell's
+ * for a table. A position between blocks reads back from the DOM as one inside
+ * a neighbour, so typing there would depend on whether a frame had passed.
+ */
 async function caretAtFinalEnd(page) {
   const root = content(page).first();
   await root.focus();
   await root.evaluate((element) => {
     const editor = element.closest(".wordgard-document").wg;
-    editor.dispatch({ selection: { anchor: editor.state.doc.length - 2 } });
+    let node = editor.state.doc,
+      end = node.length;
+    while (!node.isTextblock) {
+      node = node.content.at(-1);
+      end--;
+    }
+    editor.dispatch({ selection: { anchor: end } });
   });
 }
 const blockTypes = (page) =>
@@ -258,7 +268,7 @@ try {
   await expect(a.locator("#page-comments")).toBeVisible();
   await a
     .locator("#page-formatting")
-    .getByRole("button", { name: "Insert image" })
+    .getByRole("button", { name: "Insert", exact: true })
     .click({ trial: true });
   await a.getByRole("button", { name: "Close comments", exact: true }).click();
   // A phone-sized window keeps it under the header too.
@@ -406,9 +416,45 @@ try {
   // The block-type menu offers code blocks.
   await caretAt(a, { type: "Paragraph", offset: 2 });
   await a.keyboard.press("Alt+F10");
-  const style = a.locator("#page-formatting select[aria-label='Text style']");
-  await expect(style.locator("option", { hasText: "Code block" })).toHaveCount(1);
-  // Common controls first, insert actions at the far end, Comment last.
+  const style = a.locator("#page-formatting").getByRole("button", { name: "Text, text style" });
+  await style.click();
+  const formatMenu = a.getByRole("menu", { name: "Text style and formatting" });
+  await expect(formatMenu.getByRole("menuitemradio", { name: "Code, Code block" })).toHaveCount(1);
+  // The menu holds the styles, then every mark and list, a row each.
+  assert.deepEqual(
+    await formatMenu.evaluate((menu) =>
+      [...menu.querySelectorAll('[role="group"]')].map((row) =>
+        [...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")),
+      ),
+    ),
+    [
+      ["Text, Paragraph", "H1, Heading 1", "H2, Heading 2", "H3, Heading 3", "Code, Code block"],
+      ["Bold", "Italic", "Strikethrough", "Inline code"],
+      ["Bulleted list", "Numbered list", "Task list"],
+    ],
+  );
+  // Arrows walk the grid; Escape returns to the button.
+  await expect(formatMenu.getByRole("menuitemradio", { name: "Text, Paragraph" })).toBeFocused();
+  await a.keyboard.press("ArrowRight");
+  await expect(formatMenu.getByRole("menuitemradio", { name: "H1, Heading 1" })).toBeFocused();
+  await a.keyboard.press("ArrowDown");
+  await expect(formatMenu.getByRole("menuitemcheckbox", { name: "Italic" })).toBeFocused();
+  await a.keyboard.press("Escape");
+  await expect(formatMenu).toHaveCount(0);
+  await expect(style).toBeFocused();
+  // Closing the picker without choosing a file keeps keyboard focus on Insert.
+  // Playwright intercepts the picker only after its listener reaches the
+  // renderer, and a key press can get there first. Listening before the menu
+  // opens puts awaited page round trips between the two.
+  const insert = a.locator("#page-formatting").getByRole("button", { name: "Insert", exact: true });
+  const chooser = a.waitForEvent("filechooser");
+  await insert.focus();
+  await a.keyboard.press("Enter");
+  await expect(a.getByRole("menuitem", { name: "Insert image or dataset" })).toBeFocused();
+  await a.keyboard.press("Enter");
+  await (await chooser).setFiles([]);
+  await expect(insert).toBeFocused();
+  // History, the Format menu, the marks used most, Insert, and Comment last.
   const order = await a
     .locator("#page-formatting .rich-toolbar.is-pinned")
     .evaluate((bar) =>
@@ -421,22 +467,30 @@ try {
     [
       "Undo",
       "Redo",
-      "Text style",
+      "Text, text style",
       "Bold",
       "Italic",
-      "Strikethrough",
       "Link",
-      "Inline code",
-      "Highlight",
-      "Bulleted list",
-      "Numbered list",
-      "Task list",
-      "Insert table",
-      "Insert image",
-      "Comment on selection",
+      "Text color and highlight",
+      "Insert",
+      "Comment on paragraph",
     ],
     JSON.stringify(order),
   );
+  // With nothing selected, the bar's Comment takes the caret's paragraph.
+  await a.getByRole("button", { name: "Comment on paragraph", exact: true }).click();
+  const paragraphComposer = a.getByRole("dialog", { name: "Comment on selection", exact: true });
+  await expect(paragraphComposer.getByRole("textbox")).toBeFocused();
+  await expect(a.locator(".comment-draft-passage")).toHaveText("Intro");
+  await a.keyboard.press("Escape");
+  await a.keyboard.press("Escape");
+  await expect(paragraphComposer).toHaveCount(0);
+  // An empty paragraph has nothing to comment on.
+  await caretAtFinalEnd(a);
+  await a.keyboard.press("Enter");
+  await expect(a.getByRole("button", { name: "Comment on selection", exact: true })).toBeDisabled();
+  await a.keyboard.press("Backspace");
+  await caretAt(a, { type: "Paragraph", offset: 2 });
   await a.locator("#page-formatting .rich-toolbar.is-pinned").screenshot({
     path: `${output}/toolbar-order.png`,
   });
@@ -466,23 +520,19 @@ try {
     await a.keyboard.press("Shift+Tab");
     await expect(editor).not.toBeFocused();
     if (width === 1280) {
-      const check = a.locator(".save-status--saved svg");
-      await expect(check).toBeAttached();
-      // Sample the actual animation without racing the browser's paint clock.
-      const opacity = await check.evaluate((icon) => {
-        // Restart the CSS animation in case the host receipt landed before
-        // Playwright picked up the icon on a busy runner.
-        icon.style.animationName = "none";
-        icon.getAnimations();
-        icon.style.removeProperty("animation-name");
-        const animation = icon.getAnimations()[0];
-        animation.pause();
-        animation.currentTime = 500;
-        const typing = getComputedStyle(icon).opacity;
-        animation.finish();
-        return [typing, getComputedStyle(icon).opacity];
+      // Saved draws nothing and takes no room beside the account.
+      const savedStatus = a.locator(".save-status--saved");
+      await expect(savedStatus).toBeAttached();
+      await expect(savedStatus.locator("svg, .status-dot")).toHaveCount(0);
+      const gap = await a.evaluate(() => {
+        const controls = document.querySelector(".document-controls").getBoundingClientRect();
+        const account = document.querySelector(".account-actions").getBoundingClientRect();
+        return account.left - controls.right;
       });
-      assert.deepEqual(opacity, ["0", "1"]);
+      assert.ok(
+        gap >= 0 && gap <= 10,
+        `the saved status leaves no hole in the header and overlaps nothing: ${gap}px`,
+      );
     }
   }
   await a.setViewportSize({ width: 1280, height: 900 });
@@ -589,6 +639,312 @@ try {
   report.screenshots.push(`${output}/dark-cell-selection.png`);
   await a.evaluate(() => localStorage.removeItem("nteract.pages.theme"));
   complete("Dark-mode cell selection keeps a highlight's own text color");
+
+  stage = "selection toolbar leaves with its selection";
+  const scrolledId = await create(
+    a,
+    "Selection toolbar and scrolling",
+    Array.from(
+      { length: 40 },
+      (_, index) => `Line ${index + 1}. ${"Words to scroll past. ".repeat(8)}`,
+    ).join("\n\n"),
+  );
+  await a.setViewportSize({ width: 1440, height: 900 });
+  await openPage(a, scrolledId, "Line 40.");
+  const bubble = a.locator("#page-formatting .rich-toolbar");
+  const chosen = content(a).first().locator("p", { hasText: "Line 20." });
+  /** Scroll so the selected line's top is `offset` pixels below the header. */
+  const scrollChosen = (offset) =>
+    chosen.evaluate((element, offset) => {
+      const header = document.querySelector(".app-header").getBoundingClientRect().bottom;
+      window.scrollBy(0, element.getBoundingClientRect().top - header - offset);
+    }, offset);
+  /** The gap between the toolbar and the selection, whichever side it is on. */
+  const bubbleGap = () =>
+    bubble.evaluate((element) => {
+      const bar = element.getBoundingClientRect();
+      const range = getSelection().getRangeAt(0).getBoundingClientRect();
+      return Math.round(Math.max(range.top - bar.bottom, bar.top - range.bottom));
+    });
+  const besideSelection = async () => {
+    await expect(bubble).toBeVisible();
+    await expect.poll(bubbleGap).toBeGreaterThanOrEqual(8);
+    assert.ok((await bubbleGap()) <= 12, "formatting sits beside the selected words");
+  };
+  await scrollChosen(300);
+  const line = await chosen.boundingBox();
+  await a.mouse.move(line.x + 2, line.y + 12);
+  await a.mouse.down();
+  await a.mouse.move(line.x + 300, line.y + 12, { steps: 8 });
+  await a.mouse.up();
+  await besideSelection();
+  const selected = await a.evaluate(() => getSelection().toString());
+  // Past the top, then past the bottom. Each return brings the toolbar back.
+  for (const offset of [-200, 1400]) {
+    await scrollChosen(offset);
+    await expect(bubble).toBeHidden();
+    await shot(a, `selection-toolbar-away-${offset < 0 ? "above" : "below"}`);
+    await scrollChosen(300);
+    await besideSelection();
+  }
+  // An open menu closes with the toolbar, and the editor keeps the focus.
+  await bubble.getByRole("button", { name: "Text, text style" }).click();
+  const styleMenu = a.getByRole("menu", { name: "Text style and formatting" });
+  await expect(styleMenu.locator(":focus")).toHaveCount(1);
+  await scrollChosen(-200);
+  await expect(bubble).toBeHidden();
+  await expect(styleMenu).toHaveCount(0);
+  await expect(content(a).first()).toBeFocused();
+  assert.equal(await a.evaluate(() => getSelection().toString()), selected);
+  await scrollChosen(300);
+  await besideSelection();
+  // A selection taller than the view keeps its toolbar in the text column.
+  await a.keyboard.press("ControlOrMeta+a");
+  await scrollChosen(300);
+  await expect(bubble).toBeVisible();
+  await expect
+    .poll(async () => (await bubble.boundingBox()).x)
+    .toBeGreaterThan((await content(a).first().boundingBox()).x);
+  await a.setViewportSize({ width: 1280, height: 900 });
+  complete("The selection toolbar hides with a scrolled-away selection and returns with it");
+
+  stage = "Go to from the header's field";
+  await a.setViewportSize({ width: 1280, height: 900 });
+  const goToId = await create(
+    a,
+    "Go to fixture",
+    [
+      "## First part",
+      "Opening text.",
+      ...Array(30).fill("Filler line."),
+      "## Last part",
+      "End.",
+    ].join("\n\n"),
+  );
+  await openPage(a, goToId, "Opening text.");
+  const field = a.getByRole("button", { name: /^Go to, Go to fixture/ });
+  // At rest the field names the Page.
+  await expect(field).toHaveText(/^Go to fixture \d+$/);
+  // The field sits in the middle of the header, clear of the brand and the
+  // Page's controls.
+  const placed = await a.evaluate(() => {
+    const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const field = box(".app-header .document-switcher");
+    return {
+      centre: (field.left + field.right) / 2,
+      width: field.width,
+      brand: box(".app-header .brand").right,
+      actions: box(".app-header .header-actions").left,
+      left: field.left,
+      right: field.right,
+    };
+  });
+  assert.ok(Math.abs(placed.centre - 640) < 2, JSON.stringify(placed));
+  assert.ok(placed.width > 300 && placed.width <= 400, JSON.stringify(placed));
+  assert.ok(placed.brand < placed.left && placed.right < placed.actions, JSON.stringify(placed));
+  // A narrower window shrinks the field before it crowds its neighbours.
+  await a.setViewportSize({ width: 700, height: 900 });
+  const narrow = await a.evaluate(() => {
+    const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const field = box(".app-header .document-switcher");
+    return {
+      width: field.width,
+      clear:
+        box(".app-header .brand").right <= field.left &&
+        field.right <= box(".app-header .header-actions").left,
+    };
+  });
+  assert.ok(narrow.clear && narrow.width >= 120, JSON.stringify(narrow));
+  await a.setViewportSize({ width: 1280, height: 900 });
+  await field.click();
+  const goTo = a.getByRole("dialog", { name: "Go to", exact: true });
+  // Go to opens in place: its field covers the header's, the panel hangs
+  // under the header, and it has no title row or close button.
+  const typed = goTo.getByRole("combobox", { name: "Search this Page and your Pages" });
+  await expect(typed).toBeFocused();
+  const inPlace = await a.evaluate(() => {
+    const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const header = box(".app-header .document-switcher");
+    const over = box("dialog.page-picker[open] .picker-search");
+    return {
+      field: ["left", "top", "width", "height"].every((side) => header[side] === over[side]),
+      panel: box("dialog.page-picker[open] .picker-content").top,
+      footer: box("dialog.page-picker[open] .picker-footer").bottom <= innerHeight,
+    };
+  });
+  assert.ok(inPlace.field && inPlace.panel >= 64 && inPlace.footer, JSON.stringify(inPlace));
+  await expect(goTo.getByRole("heading", { name: "Go to" })).toBeHidden();
+  await expect(goTo.getByRole("button", { name: "Close Go to" })).toBeHidden();
+  // The field's ring follows focus: it leaves when focus moves to the panel.
+  const ring = () =>
+    goTo.locator(".picker-search").evaluate((element) => getComputedStyle(element).outlineStyle);
+  assert.equal(await ring(), "solid");
+  await a.keyboard.press("Tab");
+  assert.equal(await ring(), "none");
+  // Comments, Share and ⋯ are in the header at this width, so the panel has
+  // none of them: it starts with this Page's headings.
+  await expect(goTo.getByRole("group", { name: "This Page", exact: true })).toHaveCount(0);
+  await expect(goTo.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
+  await a.screenshot({ path: `${output}/go-to.png` });
+  report.screenshots.push(`${output}/go-to.png`);
+  await goTo.getByRole("option", { name: "Last part" }).click();
+  await expect(goTo).toHaveCount(0);
+  await expect(content(a).first().locator("h2", { hasText: "Last part" })).toBeInViewport();
+  // Escape returns to the field.
+  await field.click();
+  await a.keyboard.press("Escape");
+  await expect(goTo).toHaveCount(0);
+  await expect(field).toBeFocused();
+  // Searching lists where this Page's text holds the words, under the heading
+  // each sits in, in place of the Page's actions and outline.
+  await a.evaluate(() => scrollTo(0, 0));
+  await field.click();
+  const search = goTo.getByRole("combobox", { name: "Search this Page and your Pages" });
+  const found = goTo.getByRole("group", { name: "On this Page" });
+  // With text in the field the groups replace the resting lists and the
+  // footer. A group shows three rows until Show all.
+  await search.fill("filler");
+  await expect(found.locator(".picker-section")).toHaveText("On this Page 8");
+  await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toHaveCount(3);
+  await found.getByRole("option", { name: "Show all 8 matches" }).click();
+  await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toHaveCount(8);
+  // Show all is gone; focus is on the first row it revealed.
+  await expect(found.getByRole("option", { name: /^(?!Show all)/ }).nth(3)).toBeFocused();
+  await expect(goTo.getByRole("group", { name: "This Page", exact: true })).toHaveCount(0);
+  await expect(goTo.getByRole("group", { name: "Pages", exact: true })).toHaveCount(0);
+  await expect(goTo.locator(".picker-footer")).toHaveCount(0);
+  await expect(goTo.getByRole("option", { name: "New Page “filler”" })).toBeVisible();
+  // A title that holds the text is in Titles, first.
+  await search.fill("go to fix");
+  await expect(
+    goTo.getByRole("group", { name: "Titles" }).getByRole("option").first(),
+  ).toContainText("Go to fixture");
+  // The arrow keys move through the rows with focus in the field, and Enter
+  // opens the active one. With none active, Enter opens the first result.
+  await expect(search).toHaveAttribute("role", "combobox");
+  await search.press("ArrowDown");
+  const firstRow = goTo.getByRole("option").first();
+  await expect(firstRow).toHaveAttribute("aria-selected", "true");
+  await expect(search).toHaveAttribute("aria-activedescendant", await firstRow.getAttribute("id"));
+  await expect(search).toBeFocused();
+  await search.fill("end.");
+  await expect(found.getByRole("option")).toHaveCount(1);
+  await expect(goTo.locator('[role="option"][aria-selected="true"]')).toHaveCount(0);
+  await search.press("Enter");
+  await expect(goTo).toHaveCount(0);
+  await expect(content(a).first().locator("h2", { hasText: "Last part" })).toBeInViewport();
+  await a.evaluate(() => scrollTo(0, 0));
+  await field.click();
+  await search.fill("zebra");
+  await expect(goTo.getByText("Nothing in this Page matches.")).toBeVisible();
+  // The list holds rows only: the line follows it.
+  await expect(goTo.getByRole("listbox").getByText("Nothing in this Page matches.")).toHaveCount(0);
+  // With no result, Enter creates nothing: New Page needs the arrow first.
+  await search.press("Enter");
+  await expect(goTo).toBeVisible();
+  // Shift with an arrow selects in the field and moves no row.
+  await search.press("Shift+ArrowUp");
+  await expect(goTo.locator('[role="option"][aria-selected="true"]')).toHaveCount(0);
+  await search.fill("end.");
+  await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toHaveCount(1);
+  await expect(found.getByRole("option", { name: /^(?!Show all)/ })).toContainText("Last part");
+  await expect(found.locator("mark")).toHaveText("End.");
+  await a.screenshot({ path: `${output}/go-to-search.png` });
+  report.screenshots.push(`${output}/go-to-search.png`);
+  await found.getByRole("option", { name: /^(?!Show all)/ }).click();
+  await expect(goTo).toHaveCount(0);
+  await expect(content(a).first().locator("h2", { hasText: "Last part" })).toBeInViewport();
+  // A narrow window keeps the chevron beside the brand.
+  await a.setViewportSize({ width: 390, height: 900 });
+  await expect(field.locator(".go-to-field-label")).toBeHidden();
+  // A narrow window with a mouse is not the phone's sheet: Go to is a titled
+  // dialog there, and it still ends in the footer.
+  await field.click();
+  await expect(goTo.getByRole("heading", { name: "Go to" })).toBeVisible();
+  await expect(goTo.locator(".picker-footer")).toBeVisible();
+  await expect(goTo.locator(".picker-footer").getByRole("button", { name: "Trash" })).toBeVisible();
+  await goTo.getByRole("button", { name: "Close Go to" }).click();
+  await expect(goTo).toHaveCount(0);
+  await a.setViewportSize({ width: 1280, height: 900 });
+  complete("Go to opens from the header's field with this Page's headings and actions");
+
+  stage = "A text match in another Page";
+  const word = `quokkawort${Date.now()}`;
+  const farId = await create(
+    a,
+    "Far fixture",
+    [
+      "## Near part",
+      "Opening text.",
+      ...Array(40).fill("Filler line."),
+      "## Deep part",
+      `The ${word} is here.`,
+    ].join("\n\n"),
+  );
+  for (let started = Date.now(); ; await a.waitForTimeout(200)) {
+    const answer = await tool(a, "search_pages", { query: word });
+    if (answer.results?.some((result) => result.page_id === farId)) break;
+    assert.ok(Date.now() - started < 20000, "the far fixture never became searchable");
+  }
+  await openPage(a, goToId, "Opening text.");
+  await field.click();
+  await search.fill(word);
+  const elsewhere = goTo.getByRole("group", { name: "Text in other Pages" });
+  await expect(elsewhere.getByRole("option")).toHaveCount(1);
+  await expect(elsewhere).toHaveAttribute("aria-busy", "false");
+  await elsewhere.getByRole("option").click();
+  await expect(goTo).toHaveCount(0);
+  await expect(a).toHaveURL(new RegExp(`/p/${farId}.*#deep-part$`));
+  // The first click lands on the match's heading, well below the fold.
+  await expect(content(a).first().locator("h2", { hasText: "Deep part" })).toBeInViewport();
+  complete("A text match in another Page opens that Page at the match's heading");
+
+  stage = "Go to's empty field: the Project's Pages, then Recent";
+  const projectTitle = `Go to project ${Date.now()}`;
+  const { project_id: groupProject } = await tool(a, "create_project", {
+    title: projectTitle,
+    nonce: crypto.randomUUID(),
+  });
+  const projectPages = [];
+  for (let at = 1; at <= 7; at++) {
+    const made = await tool(a, "create_page", {
+      title: `Project note ${at}`,
+      markdown: `Project note ${at}.`,
+      project_id: groupProject,
+      nonce: crypto.randomUUID(),
+    });
+    fixtures.push(made.page_id);
+    projectPages.push(made.page_id);
+  }
+  await openPage(a, projectPages[0], "Project note 1.");
+  await a.getByRole("button", { name: /^Go to, / }).click();
+  const inGroup = goTo.getByRole("group", { name: `In ${projectTitle}` });
+  // Five of the Project's Pages, newest first, then Show all.
+  await expect(inGroup.locator("a.picker-page")).toHaveCount(5);
+  await expect(inGroup.locator("a.picker-page").first()).toContainText("Project note 7");
+  await expect(inGroup.getByRole("option", { name: "Show all 7 Pages" })).toBeVisible();
+  await expect(inGroup.getByRole("option", { name: `Open Project ${projectTitle}` })).toBeVisible();
+  // Recent holds the account's other Pages, none of the Project's, and the
+  // panel never lists every Page or Project.
+  const recentGroup = goTo.getByRole("group", { name: "Recent" });
+  await expect(recentGroup.locator("a.picker-page").first()).toBeVisible();
+  assert.ok((await recentGroup.locator("a.picker-page").count()) <= 5, "Recent shows five at most");
+  await expect(recentGroup).not.toContainText("Project note");
+  await expect(recentGroup.locator(".menu-detail").first()).toHaveText(/^Your items · /);
+  await expect(goTo.getByRole("group", { name: "Pages", exact: true })).toHaveCount(0);
+  await expect(goTo.getByRole("group", { name: "Projects", exact: true })).toHaveCount(0);
+  await expect(goTo.getByText("Loading every Page…")).toHaveCount(0);
+  assert.ok((await goTo.getByRole("option").count()) <= 13, "the resting list stays small");
+  await a.screenshot({ path: `${output}/go-to-resting.png` });
+  report.screenshots.push(`${output}/go-to-resting.png`);
+  await inGroup.getByRole("option", { name: "Show all 7 Pages" }).click();
+  await expect(inGroup.locator("a.picker-page")).toHaveCount(7);
+  await expect(inGroup.locator("a.picker-page").nth(5)).toBeFocused();
+  await expect(inGroup.locator('a[aria-current="page"]')).toContainText("Project note 1");
+  await inGroup.getByRole("option", { name: `Open Project ${projectTitle}` }).click();
+  await expect(goTo).toHaveCount(0);
+  await expect(a).toHaveURL(new RegExp(`/project/${groupProject}`));
+  complete("Go to's empty field lists the Project's Pages and Recent, a few rows each");
 
   assert.deepEqual(report.errors, []);
 } catch (error) {

@@ -47,9 +47,15 @@
  * for another audience, issuer or expiry is authsu failing the question, not a
  * good token. */
 
-import { authsuOAuthMode, authsuPrincipalNamespace, authsuSignIn } from "./authsu-config.ts";
+import {
+  AUTHSU_PAGE_LIMIT_CLAIM,
+  authsuOAuthMode,
+  authsuPrincipalNamespace,
+  authsuSignIn,
+} from "./authsu-config.ts";
 import { authsuOrganizationId } from "./authsu-directory.ts";
 import { authsuClientSecret, basicAuthorization } from "./authsu-http.ts";
+import { validPageLimit } from "./quota-rule-match.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 
@@ -72,6 +78,7 @@ export type AuthsuIntrospectionResult =
       clientId: string | null;
       scopes: Set<string>;
       expiresAt: number;
+      pageLimit?: number;
     };
 
 /** The tag authsu puts on an OAuth access token (`susu_at_<43 characters>`). */
@@ -87,6 +94,14 @@ export const AUTHSU_APP_SCOPES: readonly string[] = Object.freeze([
   AUTHSU_PAGES_READ_SCOPE,
   AUTHSU_PAGES_WRITE_SCOPE,
   AUTHSU_PAGES_SHARE_SCOPE,
+]);
+
+/** The scopes the resource metadata advertises. A client that asks for every
+ * advertised scope must not ask for sharing, so `pages:share` is accepted from
+ * a token but not advertised. */
+export const ADVERTISED_SCOPES: readonly string[] = Object.freeze([
+  AUTHSU_PAGES_READ_SCOPE,
+  AUTHSU_PAGES_WRITE_SCOPE,
 ]);
 
 /** What a token may do, from the scopes it carries: `{ canRead, canWrite,
@@ -322,6 +337,9 @@ export async function introspectAccessToken(
     actorId = actorSubject(answer.act);
     if (!actorId) throw new AuthsuActorInvalid();
   } else if (answer.act === null) throw new AuthsuActorInvalid();
+  const pageLimit = validPageLimit(answer[AUTHSU_PAGE_LIMIT_CLAIM])
+    ? (answer[AUTHSU_PAGE_LIMIT_CLAIM] as number)
+    : undefined;
   return {
     active: true,
     subject,
@@ -330,5 +348,6 @@ export async function introspectAccessToken(
     clientId: text(answer.client_id, 2048),
     scopes: appScopes(answer.scope),
     expiresAt,
+    ...(pageLimit !== undefined && { pageLimit }),
   };
 }

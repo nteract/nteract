@@ -1361,6 +1361,7 @@ test("Page blocks and comments put the glyph's hooks only on links to other Page
 // Project links.
 
 const PROJECT = `prj_${other}`;
+const OTHER_PROJECT = `prj_${third}`;
 const LEGACY = `sp_${third}`;
 
 function projectLink(projectId, { href = `/project/${projectId}`, parent = document.body } = {}) {
@@ -1391,7 +1392,11 @@ test("Project links in Page blocks, comments and the preview get the Project gly
       ),
       Leaf.text(" plan", [link(`/project/${PROJECT}`)]),
       Leaf.text(" · "),
-      Leaf.text("older", [link(`/s/${LEGACY}#intro`)]),
+      Leaf.text("other", [link(`/project/${OTHER_PROJECT}#intro`)]),
+      Leaf.text(" · "),
+      Leaf.text("older", [link(`/project/${LEGACY}#intro`)]),
+      Leaf.text(" · "),
+      Leaf.text("removed", [link(`/s/${LEGACY}#intro`)]),
       Leaf.text(" · "),
       Leaf.text("json", [link(`/project/${PROJECT}/meta.json`)]),
       Leaf.text(" · "),
@@ -1423,7 +1428,9 @@ test("Project links in Page blocks, comments and the preview get the Project gly
     const { links, bold } = draw(shape);
     assert.deepEqual(links, [
       ["the launch plan", "project-link", PROJECT, null],
-      ["older", "project-link", LEGACY, null],
+      ["other", "project-link", OTHER_PROJECT, null],
+      ["older", "", null, null],
+      ["removed", "", null, null],
       ["json", "", null, null],
       ["upper", "", null, null],
       ["evil", "", null, null],
@@ -1434,7 +1441,7 @@ test("Project links in Page blocks, comments and the preview get the Project gly
   const own = draw(pagesLinkShape({ currentProjectId: () => PROJECT }));
   assert.deepEqual(own.links.slice(0, 2), [
     ["the launch plan", "", null, null],
-    ["older", "project-link", LEGACY, null],
+    ["other", "project-link", OTHER_PROJECT, null],
   ]);
   // On the Project's route, the address names it.
   history.replaceState(null, "", `/project/${PROJECT}`);
@@ -1480,7 +1487,7 @@ test("the preview draws Project links with their glyph's hooks, except the open 
       ["a", { href: `/project/${PROJECT}` }, "the "],
       ["strong", {}, ["a", { href: `/project/${PROJECT}` }, "launch"]],
       " and ",
-      ["a", { href: `/project/${LEGACY}` }, "older"],
+      ["a", { href: `/project/${OTHER_PROJECT}` }, "other"],
     ],
   ];
   const html = renderToStaticMarkup(createElement("div", null, previewNodes(content, "b")));
@@ -1490,7 +1497,7 @@ test("the preview draws Project links with their glyph's hooks, except the open 
     createElement("div", null, previewNodes(content, "c", { currentProjectId: PROJECT })),
   );
   assert.equal(own.match(/class="project-link"/g)?.length, 1);
-  assert.match(own, new RegExp(`data-project-id="${LEGACY}"`));
+  assert.match(own, new RegExp(`data-project-id="${OTHER_PROJECT}"`));
 });
 
 test("a Project link's card asks for the Project, and a forged data-project-id opens nothing", () => {
@@ -1531,20 +1538,11 @@ test("a Project link's card asks for the Project, and a forged data-project-id o
   assert.equal(linkAt(own, { currentProjectId: PROJECT }), null);
   assert.equal(linkAt(own, { base: `https://pages.example/project/${PROJECT}` }), null);
   assert.equal(linkAt(own, { currentProjectId: `prj_${third}` }).id, PROJECT);
-  // A legacy /s/ link with an sp_ ID is a Project target too.
-  const older = projectLink(LEGACY, { href: `/s/${LEGACY}#intro` });
-  assert.deepEqual(
-    { ...linkAt(older), element: null, elements: null },
-    {
-      element: null,
-      elements: null,
-      kind: "project",
-      id: LEGACY,
-      anchor: "intro",
-      href: `https://pages.example/s/${LEGACY}#intro`,
-      comment: false,
-    },
-  );
+  // Legacy sp_ IDs on /project/ and /s/ links are not Project targets.
+  const older = projectLink(LEGACY, { href: `/project/${LEGACY}#intro` });
+  assert.equal(linkAt(older), null);
+  const removed = projectLink(LEGACY, { href: `/s/${LEGACY}#intro` });
+  assert.equal(linkAt(removed), null);
   c.stop();
 });
 
@@ -1606,10 +1604,10 @@ test("the live region announces a Project as 'Project: <title>' or 'Project unav
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(region.textContent, "Project: Launch");
   a.blur();
-  const b = projectLink(LEGACY, { href: `/project/${LEGACY}` });
+  const b = projectLink(OTHER_PROJECT, { href: `/project/${OTHER_PROJECT}` });
   b.focus();
   answers
-    .find((entry) => entry.path === `/project/${LEGACY}/meta.json`)
+    .find((entry) => entry.path === `/project/${OTHER_PROJECT}/meta.json`)
     .reject(Object.assign(Error("x"), { status: 404, code: "project_unavailable" }));
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(region.textContent, "Project unavailable");

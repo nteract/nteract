@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageAccess, pageGrant, proposeAccessUpdate } from "./access.ts";
+import { audienceEditUntil, pageAccess, pageGrant, proposeAccessUpdate } from "./access.ts";
+import { ancestorObject } from "./authz.ts";
 
 const owner = { principal: "user:owner", canWrite: true, expiresAt: 10000 };
 const editor = { ...owner, principal: "user:editor" };
@@ -166,4 +167,101 @@ test("100 active member limit permits revocation and retains generations for reg
   assert.equal(doc.acl.members["user:0"].generation, 2);
   doc.acl = update(doc, owner, "user:new", "viewer").acl;
   assert.throws(() => update(doc, owner, "user:0", "viewer"), status(409));
+});
+
+test("parentAccess inherits member, domain and org roles, respects tombstones, and bounds audienceEditUntil", () => {
+  const parentId = "00000000-0000-4000-8000-0000000000a1";
+  const rootId = "00000000-0000-4000-8000-0000000000a2";
+  const parent = {
+    ...ancestorObject({
+      page_id: parentId,
+      owner: owner.principal,
+      acl: {
+        revision: 3,
+        members: {
+          "user:commenter": { role: "commenter", generation: 2 },
+          "user:removed-on-parent": { role: "none", generation: 1 },
+        },
+        domainView: { domain: "anaconda.com", namespace: "ns", role: "viewer" },
+      },
+    }),
+    valid_until: 5000,
+  };
+  const root = {
+    ...ancestorObject({
+      page_id: rootId,
+      owner: owner.principal,
+      acl: {
+        revision: 5,
+        members: {
+          "user:editor": { role: "editor", generation: 4 },
+        },
+        organizationAccess: { id: "org_1", namespace: "ns", role: "editor" },
+      },
+    }),
+    valid_until: 5000,
+  };
+  const child = {
+    pageId: "00000000-0000-4000-8000-0000000000a3",
+    owner: owner.principal,
+    acl: {
+      revision: 1,
+      members: {
+        "user:removed-on-child": { role: "none", generation: 1 },
+      },
+    },
+    parentAccess: [parent, root],
+  };
+
+  // Grandparent direct editor inherits with ancestor grant generation.
+  const ed = pageAccess(child, editor, options);
+  assert.equal(ed.role, "editor");
+  assert.equal(ed.source, "parent");
+  assert.equal(ed.canWrite, true);
+  assert.equal(ed.canManageAccess, false);
+  assert.equal(ed.generation, `ancestor:${rootId}:4:0`);
+  assert.equal(audienceEditUntil(child, editor, options), Infinity);
+
+  // Parent direct commenter inherits comment without edit.
+  const comm = pageAccess(child, { ...owner, principal: "user:commenter" }, options);
+  assert.equal(comm.role, "commenter");
+  assert.equal(comm.source, "parent");
+  assert.equal(comm.canComment, true);
+  assert.equal(comm.canWrite, false);
+  assert.equal(comm.generation, `ancestor:${parentId}:2:0`);
+
+  // Ancestor org editor inherits and audienceEditUntil returns the org lease expiry (not host lease 5000).
+  const orgMember = {
+    ...owner,
+    principal: "user:org-member",
+    namespace: "ns",
+    organizations: [{ id: "org_1", namespace: "ns", expiresAt: 7000 }],
+  };
+  const orgAccess = pageAccess(child, orgMember, options);
+  assert.equal(orgAccess.role, "editor");
+  assert.equal(orgAccess.source, "parent");
+  assert.equal(orgAccess.canWrite, true);
+  assert.equal(audienceEditUntil(child, orgMember, options), 7000);
+
+  // Tombstone on parent blocks parent's domain link; tombstone on child does NOT block parent's domain link.
+  const removedOnParent = {
+    ...owner,
+    principal: "user:removed-on-parent",
+    namespace: "ns",
+    domainAccess: { domain: "anaconda.com", namespace: "ns", expiresAt: 8000 },
+  };
+  assert.equal(pageAccess(child, removedOnParent, options).canRead, false);
+
+  const removedOnChild = {
+    ...owner,
+    principal: "user:removed-on-child",
+    namespace: "ns",
+    domainAccess: { domain: "anaconda.com", namespace: "ns", expiresAt: 8000 },
+  };
+  assert.equal(pageAccess(child, removedOnChild, options).canRead, true);
+  assert.equal(pageAccess(child, removedOnChild, options).source, "parent");
+
+  // Expired ancestor lease fails inherited access closed.
+  assert.equal(pageAccess(child, editor, { now: 5000 }).canRead, false);
+  assert.equal(pageAccess(child, owner, { now: 5000 }).canWrite, true);
 });

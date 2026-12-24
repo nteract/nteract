@@ -3,10 +3,11 @@
  * shell runs it with.
  *
  * The picker lists every Page the account can open by walking list_pages'
- * cursors (page-list.ts listAllPages). A walk belongs to one opening for one
- * account: closing the picker, the shell forgetting what it remembers for the
- * account (sign-out, account change), or a tool call refused as signed out
- * cancels the walk and drops its rows. A refusal leaves the picker open with
+ * cursors (page-list.ts listAllPages). Go to also runs one for the open
+ * Page's Project, with that Project as the walk's `scope`. A walk belongs to
+ * one opening for one account: closing the picker, the shell forgetting what
+ * it remembers for the account (sign-out, account change), or a tool call
+ * refused as signed out cancels the walk and drops its rows. A refusal leaves the picker open with
  * a message while the session check decides who is signed in: the shell
  * closes it if the account changed or signed out, and otherwise it stays
  * open saying why its rows went. A walk answered for another account, or
@@ -21,8 +22,9 @@
  * - closed: nothing shows and nothing is in flight.
  * - loading: open for `principal`; the walk is in flight under `key` and no
  *   rows show.
- * - refreshing: like loading, while the library's remembered first page
- *   (listing-cache.ts, within its age limit) shows.
+ * - refreshing: like loading, while rows show: the library's remembered
+ *   first page (listing-cache.ts, within its age limit), or the Pages the
+ *   walk has listed so far.
  * - ready: the walk's rows show.
  * - checking: the walk was answered for another account, or its pages named
  *   different accounts, and no session check that started after it has
@@ -36,6 +38,7 @@
  * Events:
  * - open: show the picker for `principal` (never null) and walk under `key`.
  *   `seeded` says the cache holds the library's first page for the account.
+ * - progress: the walk under `key` listed more Pages and asks for more.
  * - loaded / failed / foreign: the walk under `key` settled, failed, or was
  *   answered for another account. A key that no longer matches belongs to a
  *   walk this machine already cancelled. `foreign` carries `after`.
@@ -53,6 +56,7 @@
  * remembered first page; `show` shows the settled walk's rows; `clear` drops
  * every row; `cancel` aborts the walk in flight; `report` hands a failure to
  * the picker's error line; `recheck` asks the shell to check the session.
+ * `show` follows `progress` too, with the Pages listed so far.
  */
 import { defineMachine, reject } from "../shared/machine.ts";
 import { failureMessage } from "./alerts.ts";
@@ -71,6 +75,7 @@ export type PickerWalkState =
   | { name: "failed"; principal: string; message: string };
 export type PickerWalkEvent =
   | { type: "open"; principal: string; key: string; seeded: boolean }
+  | { type: "progress"; key: string }
   | { type: "loaded"; key: string }
   | { type: "failed"; key: string; message: string }
   | { type: "foreign"; key: string; after: number }
@@ -95,6 +100,10 @@ export type PickerWalkOptions = {
   walk: (options: {
     principal: string;
     signal: AbortSignal;
+    /** What `open` was given: the Project a scoped walk lists, or null. */
+    scope: string | null;
+    /** The Pages listed so far, while the walk asks for more. */
+    progress: (answer: PickerWalkAnswer) => void;
   }) => PickerWalkAnswer | Promise<PickerWalkAnswer>;
   seed?: (principal: string) => readonly ListedPage[] | null | undefined;
   report?: (message: string) => void;
@@ -140,9 +149,21 @@ const event = (...keys: string[]) => shape("type", keys);
 export const pickerWalkSpec = Object.freeze({
   name: "picker-walk",
   states: ["closed", "loading", "refreshing", "ready", "checking", "failed"],
-  events: ["open", "loaded", "failed", "foreign", "close", "forget", "refused", "settled"],
+  events: [
+    "open",
+    "progress",
+    "loaded",
+    "failed",
+    "foreign",
+    "close",
+    "forget",
+    "refused",
+    "settled",
+  ],
   cases: {
     "closed/open": ["fresh", "seeded"],
+    "loading/progress": ["current", "stale"],
+    "refreshing/progress": ["current", "stale"],
     "loading/loaded": ["current", "stale"],
     "loading/failed": ["current", "stale"],
     "loading/foreign": ["current", "stale"],
@@ -162,6 +183,7 @@ export const pickerWalkSpec = Object.freeze({
     },
     events: {
       open: event("principal", "key", "seeded"),
+      progress: event("key"),
       loaded: event("key"),
       failed: event("key", "message"),
       foreign: event("key", "after"),
@@ -193,7 +215,7 @@ export const REJECT = Object.freeze({
 /** What the picker says once a tool call was refused as signed out. The
  * shell closes it if the session check then finds another account or none. */
 export const SIGNED_OUT_MESSAGE =
-  "The server asked this tab to sign in again, so this list was cleared. Close Pages and open it again to retry.";
+  "The server asked this tab to sign in again, so this list was cleared. Close this list and open it again to retry.";
 
 /** What the picker says when a walk was answered for another account, while
  * the session check runs. */
@@ -202,12 +224,12 @@ export const OTHER_ACCOUNT_MESSAGE =
 
 /** What the picker says once that check found the same account. */
 export const SAME_ACCOUNT_MESSAGE =
-  "This tab is still signed in to the same account. Close Pages and open it again to retry.";
+  "This tab is still signed in to the same account. Close this list and open it again to retry.";
 
 /** What the picker says when that check couldn't reach the server, or the
  * server failed: who is signed in is still unknown. */
 export const CHECK_FAILED_MESSAGE =
-  "Couldn't check who is signed in. Close Pages and open it again to retry.";
+  "Couldn't check who is signed in. Close this list and open it again to retry.";
 
 const walking = (
   current: PickerWalkState,
@@ -267,6 +289,11 @@ function transition(
   }
   if (!walking(current)) return reject(current, REJECT.idle);
   if (input.key !== current.key) return reject(current, REJECT.stale);
+  if (input.type === "progress")
+    return {
+      state: { name: "refreshing", principal: current.principal, key: input.key },
+      effects: [{ type: "show", key: input.key }],
+    };
   if (input.type === "loaded")
     return {
       state: { name: "ready", principal: current.principal },
@@ -301,8 +328,9 @@ const CLOSED: Readonly<PickerWalkSnapshot> = Object.freeze({
 /**
  * Runs the machine. The store holds `{ state, items }`.
  *
- * - walk({ principal, signal }): every Page as list_pages answers it,
- *   `{ pages, principal }`; it stops between pages once `signal` aborts.
+ * - walk({ principal, signal, scope, progress }): every Page as list_pages
+ *   answers it, `{ pages, principal }`; it stops between pages once `signal`
+ *   aborts, and hands `progress` the Pages listed so far in the same shape.
  * - seed(principal): the library's remembered first page, or null.
  * - report(message): the picker's error line.
  * - onOtherAccount(): a walk was answered for another account, or its pages
@@ -313,7 +341,8 @@ const CLOSED: Readonly<PickerWalkSnapshot> = Object.freeze({
  *
  * A walk's answer shows only when it names the picker's account, or names no
  * account (an older API): the same rule as the library listing, which shows
- * such a page but never remembers it. The picker remembers nothing.
+ * such a page but never remembers it. Progress that names another account
+ * shows nothing; the walk's answer settles it. The picker remembers nothing.
  */
 export class PickerWalk {
   store: Store<PickerWalkSnapshot> = new Store(CLOSED);
@@ -331,6 +360,8 @@ export class PickerWalk {
   #newKey: () => string;
 
   #flight: { key: string; controller: AbortController } | null = null;
+
+  #scope: string | null = null;
 
   #answer: PickerWalkAnswer = null;
 
@@ -353,11 +384,13 @@ export class PickerWalk {
     return this.store.snapshot().state;
   }
   /**
-   * Show the picker for `principal` and walk. No account, no walk.
+   * Show the picker for `principal` and walk, within `scope` when given. No
+   * account, no walk.
    */
-  open(principal: string | null | undefined): boolean {
+  open(principal: string | null | undefined, scope: string | null = null): boolean {
     if (!text(principal)) return false;
     const seeded = (this.#seed(principal)?.length ?? 0) > 0;
+    if (this.state.name === "closed") this.#scope = scope;
     return this.#dispatch({ type: "open", principal, key: this.#newKey(), seeded });
   }
   close() {
@@ -434,9 +467,15 @@ export class PickerWalk {
     this.#flight = { key, controller };
     const { signal } = controller;
 
+    const progress = (answer: PickerWalkAnswer) => {
+      if (signal.aborted || this.#flight?.key !== key) return;
+      if (answer?.principal && answer.principal !== principal) return;
+      this.#answer = answer;
+      if (!this.#dispatch({ type: "progress", key })) this.#answer = null;
+    };
     let pending: Promise<PickerWalkAnswer>;
     try {
-      pending = Promise.resolve(this.#walk({ principal, signal }));
+      pending = Promise.resolve(this.#walk({ principal, signal, scope: this.#scope, progress }));
     } catch (error) {
       pending = Promise.reject(error);
     }

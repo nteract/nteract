@@ -149,18 +149,17 @@ test("a slugged Project link's shell falls back to the slug's words when no publ
   const project = `prj_${known}`;
   const otherProject = `prj_${unknown}`;
   const legacy = `sp_${known}`;
-  for (const path of [`/project/${project}/My-Project`, `/s/${legacy}/My-Project`]) {
-    const answer = await send(path);
-    assert.equal(answer.status, 200, path);
-    assert.ok(answer.body.includes("<title>My Project · Pages</title>"), path);
-    assert.ok(answer.body.includes('<meta property="og:title" content="My Project">'), path);
-    assert.ok(answer.body.includes('<meta name="twitter:title" content="My Project">'), path);
-    assert.equal(answer.body, titledShell(SHELL, "My-Project", origin, COMMITTED_CARD), path);
-    assert.equal(answer.headers.etag, undefined, path);
-    assert.equal(answer.headers["cache-control"], "no-store", path);
-    assert.equal(answer.headers["x-robots-tag"], "noindex", path);
-    assert.equal(answer.headers.link, '</llms.txt>; rel="describedby"; type="text/plain"', path);
-  }
+  const path = `/project/${project}/My-Project`;
+  const answer = await send(path);
+  assert.equal(answer.status, 200, path);
+  assert.ok(answer.body.includes("<title>My Project · Pages</title>"), path);
+  assert.ok(answer.body.includes('<meta property="og:title" content="My Project">'), path);
+  assert.ok(answer.body.includes('<meta name="twitter:title" content="My Project">'), path);
+  assert.equal(answer.body, titledShell(SHELL, "My-Project", origin, COMMITTED_CARD), path);
+  assert.equal(answer.headers.etag, undefined, path);
+  assert.equal(answer.headers["cache-control"], "no-store", path);
+  assert.equal(answer.headers["x-robots-tag"], "noindex", path);
+  assert.equal(answer.headers.link, '</llms.txt>; rel="describedby"; type="text/plain"', path);
   assert.equal(previewLookups.length, 0);
   // Same bytes for any Project ID, signed in or not.
   assert.deepEqual(
@@ -172,10 +171,13 @@ test("a slugged Project link's shell falls back to the slug's words when no publ
   assert.equal(head.status, 200);
   assert.equal(head.headers["cache-control"], "no-store");
   assert.equal((await send(`/project/${project}/Plan`, { method: "POST" })).body, SHELL);
-  // Invalid or reserved slugs fall through to the plain site shell.
+  // Invalid or reserved slugs, legacy sp_ IDs, and /s/ paths fall through to the plain site shell.
   for (const path of [
     `/project/${project}/view`,
     `/project/${project}/My.Project`,
+    `/project/${legacy}/My-Project`,
+    `/s/${project}/My-Project`,
+    `/s/${legacy}/My-Project`,
     `/s/${legacy}/%3Cscript%3E`,
   ]) {
     const plain = await send(path);

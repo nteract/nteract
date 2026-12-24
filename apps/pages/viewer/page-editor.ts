@@ -11,6 +11,7 @@ export { openPageWithRetry } from "./page-open.ts";
 export { PageSession } from "./session.ts";
 export { openPageReader } from "./page-reader.ts";
 export { renderPage } from "./render-page.ts";
+export { drawStarterPreview } from "./starter-preview.ts";
 export { pageCard } from "../model/page-card.ts";
 export { orderedBlockIds } from "../model/order.ts";
 export { captureCommentDraft, sendCommentDraft } from "./comment-draft.ts";
@@ -28,12 +29,17 @@ export { MarginThreads } from "./MarginThreads.tsx";
 export { CommentComposer, draftRecord, hasDraftText } from "./comment-composer.ts";
 export { SourcesPanel } from "./SourcesPanel.tsx";
 import "./sub-pages.css";
+import "./phone-sheet.css";
 export { SourcesLine } from "./SourcesLine.tsx";
 export { SubPages } from "./SubPages.tsx";
 export { ProjectPages } from "./ProjectPages.tsx";
 export { PageFootnotes } from "./PageFootnotes.tsx";
 export { HeadingAnchors } from "./HeadingAnchors.tsx";
+export { GoToPage } from "./GoToPage.tsx";
 export { PageOutline } from "./PageOutline.tsx";
+export { PageRail } from "./PageRail.tsx";
+export { initialRail, railHomeLevel, railTransition } from "./rail-machine.ts";
+export { projectTree } from "./projects.ts";
 export {
   PageFollowController,
   resolveFollowOutlineItem,
@@ -42,7 +48,7 @@ export {
 export { FOLLOW_MODE_IDLE, stepFollowMode } from "./follow-mode-machine.ts";
 export { CommentPopover } from "./CommentPopover.tsx";
 export { SaveStatus } from "./SaveStatus.tsx";
-export { PageControls } from "./PageControls.tsx";
+export { PageActionsList, PageControls, copyMarkdownAction } from "./PageControls.tsx";
 export { PageNotices } from "./PageNotices.tsx";
 export { PageLinkCard } from "./PageLinkCard.tsx";
 export { PageTitleInput } from "./PageTitleInput.tsx";
@@ -63,3 +69,5 @@ export {
  * The heads a Trash move compares with the host's copy.
  */
 export const pageHeads = (doc: A.Doc<unknown>): A.Heads => A.getHeads(doc);
+export { holdKeyboard } from "./keyboard-handoff.ts";
+export { trackVisualViewport } from "./visual-viewport.ts";

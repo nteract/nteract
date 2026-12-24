@@ -1,13 +1,12 @@
 # Pages contributor instructions
 
-Read [DIRECTION.md](DIRECTION.md) first. It is the one direction for Pages
-work: the destination, the order of work, what to delete, and the rules for
-deployed targets. The implementation and tests establish current behavior.
-Keep the two distinct.
+Pages is feature-complete. The work now is polish and performance: make what
+exists faster, steadier and more consistent across desktop and phone. A new
+capability, document type or format is a choice for the maintainer, not a
+default next step. The implementation and tests establish current behavior.
 
 | Task | Start with |
 | --- | --- |
-| Where Pages is going, what to build or delete next | [DIRECTION.md](DIRECTION.md) |
 | Current host, viewer, tool behavior | [REFERENCE.md](REFERENCE.md), then the code and its colocated tests |
 | Setup and tests | [README.md](README.md#run-locally) |
 | Targets and releases | [DEPLOYMENT.md](DEPLOYMENT.md) |
@@ -16,8 +15,8 @@ The gate workflow is `authenticated-automerge-spike.yml` ("Pages experiment").
 Pages is a product.
 
 The required `Pages typecheck` check runs in the root `build.yml`, gated on the
-`pages` path filter there. That lane is install, `setup`, typecheck and build,
-with no tests. It is the one lane that compiles Pages in the merge queue, so the
+`pages` path filter there. That lane is install, typecheck and build, with
+no tests. It is the one lane that compiles Pages in the merge queue, so the
 build's own rules, such as the home route's size ceiling, gate the merge there.
 The required `Lint & Format` check runs `vp check` for a Pages change as well.
 The native suite and the release package check stay in the gate workflow. The
@@ -36,12 +35,48 @@ browser E2E runs in `pages-browser-e2e.yml`.
   Test tie allocation without overwriting concurrent moves.
 - Handle concurrent merge outcomes deterministically without discarding
   content. A decoder's tolerance does not replace host admission checks.
+- For a new mark, check both directions. Can the new editor edit an existing
+  Page? Can an editor that doesn't recognize the mark edit within and around
+  the marked text without stripping it? Save, reopen and check the text and
+  feature list. Use a schema feature when safe editing depends on recognizing
+  the mark. Keep existing feature IDs and stamps.
 - No parity work. Don't compare bytes with an earlier encoder or add
   compatibility matrices. Delete fixtures that pin replaced code; keep tests
   that state behavior.
 - Decide reversible engineering choices in the pull request. Bring the
   maintainer a choice when it changes what people can do, who can reach the
   service, where it runs, or what happens to existing documents.
+
+## Rules for document, sync and tool changes
+
+- The host holds the auditable record: hub and spoke, no peer-to-peer sync.
+  Sync is plain Automerge sync messages over a WebSocket, with no Repo layer.
+  A client's offline edits merge when it reconnects.
+- Automerge documents are the only source of truth for content. The host
+  syncs a document without understanding its content, and asks the document's
+  type module (`type` plus integer `format`) whether a change is admissible.
+- To people and agents a Page is one flow of nodes. Blocks are a storage
+  detail that bounds per-block work: no tool addresses or returns a block ID.
+  Never split existing text into a new block automatically; that detaches
+  comments on the moved tail.
+- An additive change stays in the document. If editing safely requires
+  understanding the addition, stamp a feature on first use; builds without it
+  open the Page read-only.
+- A structural change gets a new format number and writes a new document from
+  the old one, following
+  [schema evolution and genesis](../../docs/adr/schema-evolution-and-genesis.md).
+- Re-anchoring a comment is a host write. A peer may move a thread's anchor
+  only if it wrote the thread
+  ([model/comment-authority.ts](model/comment-authority.ts)).
+- A request carries nothing the host already knows. Count a tool call's
+  envelope as part of its cost; never send signed copies of account, document
+  or scope back to the host.
+- A retry of a write that landed returns its receipt. An agent never learns
+  from a refusal that its own write landed.
+- A revision handle belongs to a document, not to a Page. Handles are for the
+  agent edge; browsers sync with Automerge heads.
+- Tool schemas stay in a portable JSON Schema subset: no `oneOf`, `anyOf`,
+  `allOf`, `const` or `$ref`. A test enforces it.
 
 ## Ownership
 
@@ -54,7 +89,8 @@ browser E2E runs in `pages-browser-e2e.yml`.
 - Project members (viewer, commenter, editor) inherit access to every Page in
   the Project. The Project owner owns every Page in it, including Pages an
   editor adds. Only the owner shares, moves or trashes Project Pages. Direct
-  Page grants never reach a Page's Project, siblings or descendants.
+  and link Page grants inherit downward to active descendants (read, comment,
+  edit) and never reach a Page's Project or siblings.
 - Every stored fact has one normative home, and each table or key says so where
   it is created. Durable Objects and D1 are both durable, and neither is
   inherently the source of truth. Name which kind of state you are adding:
@@ -155,7 +191,7 @@ units, labels and selection.
 ## Develop and verify
 
 Install workspace dependencies from the repository root (`pnpm install`), then
-run setup and the Pages build from `apps/pages`
+run the Pages build from `apps/pages`
 ([Run locally](README.md#run-locally)). Pages uses celld and a loopback OIDC
 issuer; `cargo xtask dev` doesn't start it.
 

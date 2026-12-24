@@ -1,18 +1,20 @@
-// Dashboard, Sift-style Project overflow, Search dedup, and Inbox E2E.
-// Covers the real browser interactions and layout invariants added across the
-// unified dashboard shell:
-//   1. > 5 Projects collapse into 4 inline chits + searchable "All Projects (N)"
-//      popover, active overflow selection promotes to slot 1, and "+ New Page"
-//      keeps constant width without reflowing the chits.
-//   2. Active Project banner keeps role-gated "Add Page", "Open Project", and
-//      clear button right-aligned beside multi-line descriptions at 1280px and
-//      stacks cleanly at 390px without sideways overflow.
+// List head, Project filter banner, Search dedup, and Inbox E2E.
+// Covers the real browser interactions and layout invariants of the list
+// screens and the inbox:
+//   1. All Pages opens with a Home link, its name and count, and New Page in
+//      the head; no tab row and no Project bar. Active segmented controls
+//      (By date / By Project, Grid / List) keep their highlight fill on hover,
+//      no row Copy link or toolbar Collapse-all button renders, and Last
+//      activity aligns flush with the right edge.
+//   2. A Project filter address keeps its banner: role-gated "Add Page",
+//      "Open Project", and the clear button right-aligned beside multi-line
+//      descriptions at 1280px, stacked cleanly at 390px without sideways
+//      overflow.
 //   3. Header omni-search (`/` shortcut) deduplicates Pages already in "In the
-//      text" from "In titles", renders Matching Projects on the editorial list
-//      rhythm, clears stale queries on Trash, and navigates back from Trash.
-//   4. Active segmented controls (By date / By Project, Grid / List) keep their
-//      highlight fill on hover, no row Copy link or toolbar Collapse-all button
-//      renders, and Last activity aligns flush with the right edge.
+//      text" from "In titles" and renders Matching Projects on the editorial
+//      list rhythm, each a link to its Project.
+//   4. Trash keeps the list column, opens with no stale query, and a header
+//      search typed there returns to the list with the query.
 //   5. Redesigned /inbox renders underline tabs, transparent resolved rows in
 //      dark mode, aligned avatars, single check icon on Resolved pills, and
 //      the quoted passage for both text selections and whole-node comments.
@@ -23,6 +25,7 @@ import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import {
   createMcpClient,
+  createSharer,
   createStepLogger,
   launchSmokeBrowser,
   keepListView,
@@ -66,11 +69,12 @@ async function mcp(
 const nonce = () => crypto.randomUUID();
 
 const browser = await launchSmokeBrowser({ isolateNetwork: true });
+const share = createSharer(browser, origin);
 const openPages: Page[] = [];
 
 try {
-  // Seed 7 Projects (crossing the 5-Project inline cap), including one with a
-  // long name and multi-line description and one whose name matches "Quartz".
+  // Seed 7 Projects, including one with a long name and multi-line
+  // description and one whose name matches "Quartz".
   const projectSpecs = [
     { title: "Alpha Studio", description: "Design critiques and layout notes." },
     { title: "Beta Systems", description: "Runtime diagnostics." },
@@ -137,7 +141,7 @@ try {
   const editorList = await mcp("list_pages", { limit: 1 }, "editor");
   const alicePrincipal = editorList.principal;
   assert.ok(alicePrincipal, "expected editor principal from list_pages");
-  await mcp("manage_access", {
+  await share("manage_page_access", {
     page_id: quartzBoth.page_id,
     action: "set_role",
     principal: alicePrincipal,
@@ -237,23 +241,35 @@ try {
     onError: (err) => report.errors.push(`owner: ${err.message}`),
   });
   await expect(page.locator("html")).toHaveClass(/dark/);
+  // Sign-in lands on Home (/). The list and its controls are the full list's,
+  // at /pages.
+  await page.goto(`${origin}/pages`);
   await expect(page.locator(".pages-trigger")).toHaveCount(0);
   await expect(page.locator(".index-nav")).toHaveCount(0);
   await expect(page.locator(".index-row-action")).toHaveCount(0);
   await expect(page.locator(".library-fold-button")).toHaveCount(0);
 
-  // 1. Sift-style overflow bar (> 5 Projects): 4 inline chits + All Projects 7.
-  const projectBar = page.getByRole("region", { name: "Projects" });
-  const inlineChits = projectBar.locator(".project-chit:not(.project-chit-more)");
-  await expect(inlineChits).toHaveCount(4);
-  const moreBtn = projectBar.locator(".project-chit-more");
-  await expect(moreBtn).toContainText("All Projects");
-  await expect(moreBtn).toContainText("7");
+  // 1. All Pages' head: Home, the name with its count, New Page. No tab row
+  //    and no Project bar.
+  const listMain = page.locator("main.page-library");
+  const listHead = page.locator(".library-list-heading");
+  await expect(listMain.locator("a.index-back-link")).toHaveAttribute("href", "/");
+  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("All Pages");
+  await expect(listHead.locator(".library-list-note")).toContainText(/^\d+ Pages$/);
+  for (const gone of [".library-tab", ".project-chit", ".library-workspace-bar"])
+    await expect(page.locator(gone)).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Projects" })).toHaveCount(0);
 
   const createBtn = page.getByRole("button", { name: "New Page", exact: true });
   await expect(createBtn).toBeVisible();
   const initialCreateBox = await createBtn.boundingBox();
-  assert.ok(initialCreateBox, "New Page button should be visible");
+  const initialHeadBox = await listHead.boundingBox();
+  assert.ok(initialCreateBox && initialHeadBox, "New Page button should be visible");
+  assert.ok(
+    initialCreateBox.y >= initialHeadBox.y - 1 &&
+      initialCreateBox.y + initialCreateBox.height <= initialHeadBox.y + initialHeadBox.height + 1,
+    "New Page sits in the list head",
+  );
 
   // Right-edge alignment: Last activity header aligns with New Page & Display toggle.
   const lastActivityCol = page.locator(".index-column-updated");
@@ -289,38 +305,22 @@ try {
     "rgba(0, 0, 0, 0)",
     "active List view pill must not disappear on hover",
   );
-  complete("Overflow chits (4 + All Projects 7), right alignment, and active hover fills hold");
+  complete("All Pages head, right alignment, and active hover fills hold");
 
-  // 2. Open "All Projects 7" popover, filter to long Project, select it, verify
-  //    slot-1 promotion, constant New Page width, and 2-column banner layout.
-  await moreBtn.click();
-  const popover = page.getByRole("dialog", { name: "Filter by Project" });
-  await expect(popover).toBeVisible();
-  const popSearch = popover.getByRole("searchbox", { name: "Filter Projects" });
-  await popSearch.fill("Tinker");
-  await expect(popover.locator(".project-popover-pick")).toHaveCount(1);
-  await popover.locator(".project-popover-pick").first().click();
-  await expect(popover).toHaveCount(0);
-  await expect(page).toHaveURL(
-    `${origin}/?show=owned&project=${encodeURIComponent(tinkerProject.project_id)}`,
+  // 2. A Project filter is reached by its address only. It names the list
+  //    "Project Pages", offers no list-level New Page, and keeps the banner.
+  await page.goto(
+    `${origin}/pages?show=owned&project=${encodeURIComponent(tinkerProject.project_id)}`,
   );
-
-  // Active overflow Project promoted to slot 1 of inline chits.
-  await expect(inlineChits.first()).toContainText("Tinker and Inkling Experiments");
-  await expect(inlineChits.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("Project Pages");
+  await expect(listMain.locator("a.index-back-link")).toHaveAttribute("href", "/");
+  await expect(listHead.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Klondike sweep log", exact: true })).toBeVisible();
-
-  // New Page button stays constant width (never widens or truncates).
-  const filteredCreateBox = await createBtn.boundingBox();
-  assert.ok(filteredCreateBox);
-  assert.ok(
-    Math.abs(filteredCreateBox.width - initialCreateBox.width) <= 1,
-    `New Page width changed from ${initialCreateBox.width} to ${filteredCreateBox.width}`,
-  );
 
   // Banner info and actions stay side-by-side at 1280px even with a multi-line description.
   const banner = page.locator(".library-project-banner");
   await expect(banner).toBeVisible();
+  await expect(banner).toContainText("Tinker and Inkling Experiments");
   const infoBox = await banner.locator(".library-project-banner-info").boundingBox();
   const actionsBox = await banner.locator(".library-project-banner-actions").boundingBox();
   assert.ok(infoBox && actionsBox);
@@ -348,12 +348,10 @@ try {
   await expect(banner).toBeVisible({ timeout: 30_000 });
   await banner.getByRole("button", { name: "Clear Project filter", exact: true }).click();
   await expect(banner).toHaveCount(0);
-  await page
-    .getByRole("group", { name: "Show" })
-    .getByRole("button", { name: "All", exact: true })
-    .click();
+  await page.goto(`${origin}/pages`);
+  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("All Pages");
   complete(
-    "Popover selection promotes Project to slot 1, keeps New Page constant, and banner Add Page creates inside Project",
+    "Project filter address keeps its banner beside the Project Pages head, and banner Add Page creates inside Project",
   );
 
   // 3. Header Omni Search (`/`), Matching Projects list, and In the text vs In titles dedup.
@@ -367,9 +365,14 @@ try {
       .locator(".library-matching-projects")
       .getByRole("link", { name: "Quartz Field Guide", exact: true }),
   ).toBeVisible();
+  // A matching Project opens its Project; nothing here filters the list by it.
   await expect(
-    page.getByRole("button", { name: "Filter Pages in Quartz Field Guide", exact: true }),
-  ).toBeVisible();
+    page
+      .locator(".library-matching-projects")
+      .getByRole("link", { name: "Quartz Field Guide", exact: true }),
+  ).toHaveAttribute("href", `/project/${quartzProject.project_id}`);
+  await expect(page.getByRole("button", { name: /^Filter Pages in/ })).toHaveCount(0);
+  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("Search results");
   await expect(
     page.locator(".library-text").getByRole("link", { name: "Quartz notes", exact: true }),
   ).toBeVisible();
@@ -388,21 +391,35 @@ try {
   // Split-window layout (860px): New Page stays top-right and controls stack cleanly.
   await page.setViewportSize({ width: 860, height: 800 });
   const splitCreateBox = await createBtn.boundingBox();
-  const splitBarBox = await page.locator(".library-workspace-bar").boundingBox();
-  assert.ok(splitCreateBox && splitBarBox);
+  const splitHeadBox = await listHead.boundingBox();
+  assert.ok(splitCreateBox && splitHeadBox);
   assert.ok(
-    Math.abs(splitCreateBox.y - splitBarBox.y) <= 4,
+    splitCreateBox.y >= splitHeadBox.y - 4 &&
+      splitCreateBox.y + splitCreateBox.height <= splitHeadBox.y + splitHeadBox.height + 4 &&
+      Math.abs(splitCreateBox.x + splitCreateBox.width - (splitHeadBox.x + splitHeadBox.width)) <=
+        4,
     "New Page stays anchored top-right at 860px split width",
   );
   await page.screenshot({ path: `${output}/dashboard-search-860-dark.png` });
   await page.setViewportSize({ width: 1280, height: 800 });
   complete("Header search deduplicates hits, shows editorial Projects, and holds at 860px split");
 
-  // 4. Trash tab shares the exact 1200px column, clears stale search, and typing
-  //    in header search from Trash returns directly to the library with the query.
+  // 4. Trash shares the exact 1200px column, opens with no stale search, and
+  //    typing in header search from Trash returns directly to the library with
+  //    the query. A list reaches Trash through Home.
   const libraryMainBox = await page.locator("main.page-library").boundingBox();
-  await page.getByRole("button", { name: "Trash", exact: true }).click();
+  await listMain.locator("a.index-back-link").click();
+  await expect(page).toHaveURL(`${origin}/`);
+  await page
+    .getByRole("navigation", { name: "Lists" })
+    .getByRole("link", { name: "Trash", exact: true })
+    .click();
+  await expect(page).toHaveURL(`${origin}/trash`);
   await expect(page.locator("main.trash-view")).toBeVisible();
+  await expect(page.locator("main.trash-view a.index-back-link")).toHaveAttribute("href", "/");
+  await expect(page.locator("main.trash-view").getByRole("heading", { level: 1 })).toContainText(
+    "Trash",
+  );
   await expect(headerSearch).toHaveValue("");
   const trashMainBox = await page.locator("main.trash-view").boundingBox();
   assert.ok(libraryMainBox && trashMainBox);
@@ -416,7 +433,7 @@ try {
   await expect(headerSearch).toHaveValue("klondike");
   await expect(page.getByRole("link", { name: "Klondike sweep log", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
-  complete("Trash tab keeps zero horizontal shift, clears stale search, and search returns home");
+  complete("Trash keeps zero horizontal shift, clears stale search, and search returns home");
 
   // 5. Redesigned Inbox invariants (dark mode desktop + 390px phone).
   const inboxLink = page.locator("header a.library-inbox");

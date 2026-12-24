@@ -53,7 +53,7 @@ document.addEventListener("click", (event) => event.preventDefault());
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export * from "./ProjectFilterBar.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts";',
+      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts"; export { ChoiceMenu } from "./ChoiceMenu.tsx"; export { SortSwitch } from "./LibraryList.tsx";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -77,6 +77,16 @@ const bundle = await build({
         }));
         build.onLoad({ filter: /.*/, namespace: "card-backfill-stub" }, () => ({
           contents: "export function startCardBackfill() { return { offer() {}, stop() {} }; }",
+        }));
+        // The Get started screen's preview loads the editor chunk
+        // (page-editor.ts) behind an empty library; these tests never draw it.
+        build.onResolve({ filter: /\/page-editor\.ts$/ }, () => ({
+          path: "page-editor",
+          namespace: "page-editor-stub",
+        }));
+        build.onLoad({ filter: /.*/, namespace: "page-editor-stub" }, () => ({
+          contents:
+            "export function drawStarterPreview() { throw new Error('not drawn in tests'); }",
         }));
         build.onResolve({ filter: /^[^./]/ }, ({ path, resolveDir }) => {
           if (
@@ -104,14 +114,14 @@ const {
   InboxLink,
   Library,
   ProjectsIndex,
-  ProjectFilterBar,
-  visibleProjects,
   SubPages,
   Inbox,
   INBOX_EMPTY,
   INBOX_CHANGED_MESSAGE,
   unlistedMessage,
   bodySearchChunk,
+  ChoiceMenu,
+  SortSwitch,
 } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
@@ -178,19 +188,44 @@ const menuButton = (host, label) =>
 const menuItems = (host) => [...host.querySelectorAll('[role="menuitemradio"]')];
 const menuItem = (host, label) =>
   menuItems(host).find((item) => item.querySelector(".library-menu-label").textContent === label);
+/** Sort's two segments. */
+const sortButtons = (host) => [
+  ...host.querySelectorAll('.library-sort-switch[role="group"][aria-label="Sort"] button'),
+];
+/** Shared with you's two segments: By person and By date. */
+const DISPLAY_KEY = "nteract.pages.view";
+const arrangeButtons = (host) => [
+  ...host.querySelectorAll('.library-sort-switch[role="group"][aria-label="Arrange"] button'),
+];
+/** A matchMedia for a window `width` px wide, answering each max-width query. */
+const mediaAt = (width) => (query) => ({
+  matches: width <= Number(/max-width: (\d+)px/.exec(query)[1]),
+  addEventListener() {},
+  removeEventListener() {},
+});
+/** Chooses a Sort segment, or an item of the menu named `label`. */
 async function pick(host, label, choice) {
-  await click(menuButton(host, label));
-  await click(menuItem(host, choice));
+  if (label === "Sort") {
+    await click(sortButtons(host).find((button) => button.textContent === choice));
+  } else {
+    await click(menuButton(host, label));
+    await click(menuItem(host, choice));
+  }
   await settle();
 }
-const tab = (host, label) =>
-  [...host.querySelectorAll('[role="group"][aria-label="Show"] button')].find(
-    (element) => element.textContent === label,
-  );
-const projectChit = (host, label) =>
-  [...host.querySelectorAll(".project-filter-bar .project-chit")].find(
-    (element) => element.querySelector(".project-chit-label")?.textContent === label,
-  );
+/** A list's head: its name, the note beside it, and whether it has New Page. */
+const head = (host) => {
+  const heading = host.querySelector(".library-list-heading");
+  const note = heading?.querySelector(".library-list-note")?.textContent ?? null;
+  return {
+    title: heading?.querySelector("h1").firstChild.textContent,
+    note,
+    create: [...(heading?.querySelectorAll("button") ?? [])].some(
+      (element) => element.textContent.trim() === "New Page",
+    ),
+    home: host.querySelector("a.index-back-link")?.getAttribute("href") ?? null,
+  };
+};
 const groupButton = (host, label) =>
   [...host.querySelectorAll('[role="group"][aria-label="Group by"] button')].find(
     (element) => element.textContent === label,
@@ -344,7 +379,11 @@ test("the library lists every Page with Project labels, opens rows and Projects 
     ),
   );
   const { host } = app;
-  assert.equal(host.querySelector("h1").textContent, "Pages");
+  assert.deepEqual(
+    head(host),
+    { title: "All Pages", note: null, create: true, home: "/" },
+    "no count while more Pages wait behind Load more",
+  );
   assert.deepEqual(text(host, ".index-columns span"), ["Name", "Source", "Last activity"]);
   assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Untitled"]);
   assert.ok(
@@ -411,114 +450,597 @@ test("the library lists every Page with Project labels, opens rows and Projects 
   await app.unmount();
 });
 
-test("tabs list All, Your items or Shared with you, and each choice pushes the address", async () => {
+test("each view lists its own Pages under its own head, with no tabs or Project chits", async () => {
   const calls = [];
   const views = [];
-  const app = await mount(
-    createElement(
-      Library,
-      libraryProps({
-        tool: catalogTool(calls),
-        projects: PROJECTS,
-        clock: fixedClock(),
-        onViewChange: (view, how) => views.push([view, how]),
-      }),
-    ),
-  );
+  const homes = [];
+  const props = libraryProps({
+    tool: catalogTool(calls),
+    projects: PROJECTS,
+    clock: fixedClock(),
+    onHome: () => homes.push("home"),
+    onViewChange: (view, how) => views.push([view, how]),
+  });
+  const app = await mount(createElement(Library, props));
   const { host } = app;
-  const pressed = () =>
-    [...host.querySelectorAll('[role="group"][aria-label="Show"] button')].map((element) => [
-      element.textContent,
-      element.getAttribute("aria-pressed"),
-    ]);
-  assert.deepEqual(pressed(), [
-    ["All", "true"],
-    ["Your items", "false"],
-    ["Shared with you", "false"],
-  ]);
+  assert.equal(host.querySelector('[role="group"][aria-label="Show"]'), null, "no tab row");
+  assert.equal(host.querySelector(".library-tab"), null);
+  assert.equal(host.querySelector(".project-filter-bar"), null, "no Project chit bar");
+  assert.equal(host.querySelector("nav.home-lists"), null, "a list links only back to Home");
+  assert.deepEqual(head(host), { title: "All Pages", note: "5 Pages", create: true, home: "/" });
+  assert.equal(host.querySelector("a.index-back-link").textContent.trim(), "Home");
+  await click(host.querySelector("a.index-back-link"));
+  assert.deepEqual(homes, ["home"]);
   assert.equal(text(host, ".index-row-link").length, 5);
+  assert.ok(groupButton(host, "By Project"));
 
-  await click(tab(host, "Shared with you"));
+  await app.rerender(createElement(Library, { ...props, view: { access: "shared" } }));
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, access: "shared" });
   assert.deepEqual(text(host, ".index-row-link"), ["Their plan"]);
-  assert.equal(views.at(-1)[0].access, "shared");
-  assert.deepEqual(views.at(-1)[1], { replace: false }, "a tab pushes a history entry");
-  assert.equal(pressed()[2][1], "true");
-  const project = projectChit(host, "Launch");
-  assert.equal(project.getAttribute("aria-disabled"), "true");
-  assert.match(project.getAttribute("title"), /Projects hold only your own Pages/);
-  assert.match(
-    document.getElementById(project.getAttribute("aria-describedby")).textContent,
-    /Switch to All or Your items/,
+  assert.deepEqual(head(host), {
+    title: "Shared with you",
+    note: "1 Page · 1 person",
+    create: false,
+    home: "/",
+  });
+  // Shared with you shows by person or by date: no grouping menu and no sort.
+  assert.equal(host.querySelector('[role="group"][aria-label="Group by"]'), null);
+  assert.equal(sortButtons(host).length, 0);
+  assert.deepEqual(
+    arrangeButtons(host).map((element) => [element.textContent, element.ariaPressed]),
+    [
+      ["By person", "true"],
+      ["By date", "false"],
+    ],
   );
-  await click(project);
-  assert.equal(project.getAttribute("aria-pressed"), "false", "Project chits stay inert on shared");
+  assert.ok(button(host, "Grid view"));
+  assert.deepEqual(text(host, ".library-group-label"), ["Someone"]);
 
-  await click(tab(host, "Your items"));
+  // The address can still ask for Project groups; the shared list has none.
+  await app.rerender(
+    createElement(Library, { ...props, view: { access: "shared", group: "project" } }),
+  );
+  await settle();
+  assert.deepEqual(text(host, ".library-group-label"), ["Someone"], "never by Project");
+  assert.deepEqual(text(host, ".index-row-link"), ["Their plan"]);
+
+  // No screen lists only the account's own Pages; the address still can.
+  await app.rerender(createElement(Library, { ...props, view: { access: "owned" } }));
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
   assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Launch", "Loose notes", "Archive"]);
-  assert.equal(projectChit(host, "Launch").getAttribute("aria-disabled"), null);
+  assert.deepEqual(head(host), { title: "Your Pages", note: "4 Pages", create: true, home: "/" });
 
-  await click(tab(host, "All"));
+  await app.rerender(createElement(Library, { ...props, view: {} }));
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50 });
-  assert.equal(
-    views.length,
-    3,
-    "each choice reports once; the listing that follows reports nothing new",
-  );
+  assert.deepEqual(views, [], "a view the address gave reports nothing back");
   await app.unmount();
 });
 
-test("a Project filter lists Your items in that Project; toggling or Clear resets it", async () => {
+const RIN = { key: "k-rin", name: "Rin Okafor", picture: "https://avatars.example/rin.png" };
+const SOL = { key: "k-sol", name: "Sol Marek" };
+const SHARED = [
+  {
+    page_id: id(21),
+    title: "Zebra census",
+    shared: true,
+    owner: SOL,
+    role: "editor",
+    updated_at: ago(HOUR),
+  },
+  {
+    page_id: id(22),
+    title: "Budget",
+    shared: true,
+    owner: RIN,
+    role: "viewer",
+    updated_at: ago(2 * HOUR),
+  },
+  {
+    page_id: id(23),
+    title: "Atlas",
+    shared: true,
+    owner: SOL,
+    role: "commenter",
+    updated_at: ago(30 * HOUR),
+  },
+  { page_id: id(24), title: "Orphan", shared: true, role: "viewer", updated_at: ago(40 * HOUR) },
+  {
+    page_id: id(25),
+    title: "Minutes",
+    shared: true,
+    owner: RIN,
+    role: "viewer",
+    updated_at: ago(50 * HOUR),
+  },
+];
+
+test("Shared with you groups Pages by owner, with their picture, a count and each Page's access", async () => {
   const calls = [];
+  const opened = [];
   const views = [];
-  const openedProjects = [];
+  const props = libraryProps({
+    tool: catalogTool(calls, SHARED),
+    clock: fixedClock(),
+    view: { access: "shared" },
+    onOpen: (pageId) => opened.push(pageId),
+    onViewChange: (view) => views.push(view.group),
+  });
+  const app = await mount(createElement(Library, props));
+  const { host } = app;
+  const groups = () =>
+    [...host.querySelectorAll(".library-group")].map((group) => [
+      group.querySelector(".library-group-label").textContent,
+      group.querySelector(".library-owner-count").textContent,
+      [...group.querySelectorAll(".index-row-link")].map((node) => node.textContent),
+    ]);
+  assert.deepEqual(head(host), {
+    title: "Shared with you",
+    note: "5 Pages · 3 people",
+    create: false,
+    home: "/",
+  });
+  // Owners by their most recently changed Page; the unnamed last.
+  assert.deepEqual(groups(), [
+    ["Sol Marek", "shared 2 Pages", ["Zebra census", "Atlas"]],
+    ["Rin Okafor", "shared 2 Pages", ["Budget", "Minutes"]],
+    ["Someone", "shared 1 Page", ["Orphan"]],
+  ]);
+  const [sol, rin, other] = host.querySelectorAll(".library-group-heading");
+  for (const heading of [sol, rin, other]) assert.equal(heading.dataset.accent, "owner");
+  // A picture when the host sent one, initials when it didn't, "?" for the unnamed.
+  const picture = rin.querySelector("img.library-owner-avatar");
+  assert.equal(picture.getAttribute("src"), RIN.picture);
+  assert.equal(picture.getAttribute("referrerpolicy"), "no-referrer");
+  assert.equal(picture.getAttribute("alt"), "");
+  assert.equal(sol.querySelector(".library-owner-initials").textContent, "SM");
+  assert.equal(sol.querySelector("img"), null);
+  assert.equal(other.querySelector(".library-owner-initials").textContent, "?");
+  // Each group is a named region whose list carries the owner's name.
+  const region = host.querySelector(".library-group");
+  assert.equal(
+    host.ownerDocument.getElementById(region.getAttribute("aria-labelledby")).textContent,
+    "Sol Marek",
+  );
+  assert.equal(region.querySelector("ul").getAttribute("aria-label"), "Sol Marek");
+
+  // The list's third column is each Page's access, not where it came from.
+  assert.deepEqual(text(host, ".index-columns span"), ["Name", "Access", "Last activity"]);
+  assert.deepEqual(text(host, ".index-cell-source"), [
+    "Can edit",
+    "Can comment",
+    "Can view",
+    "Can view",
+    "Can view",
+  ]);
+  // The same words sit beside each time, for the phone's two columns.
+  assert.deepEqual(
+    text(host, ".index-cell-updated .index-row-access"),
+    text(host, ".index-cell-source"),
+  );
+  await click(host.querySelector(".index-row-link"));
+  assert.deepEqual(opened, [id(21)]);
+
+  // A picture that fails to load falls back to initials.
+  await act(() => picture.dispatchEvent(new window.Event("error")));
+  assert.equal(rin.querySelector("img"), null);
+  assert.equal(rin.querySelector(".library-owner-initials").textContent, "RO");
+
+  // A group folds to its heading and keeps its count.
+  await click(sol.querySelector(".library-group-toggle"));
+  assert.deepEqual(groups()[0], ["Sol Marek", "shared 2 Pages", []]);
+  assert.equal(host.querySelector(".library-group-toggle").getAttribute("aria-expanded"), "false");
+  await click(host.querySelector(".library-group-toggle"));
+  assert.equal(groups()[0][2].length, 2);
+
+  // By date: one list, newest change first, with no request of its own. The
+  // address keeps the choice as `group=none`.
+  const asked = calls.length;
+  await click(arrangeButtons(host)[1]);
+  await settle();
+  assert.equal(calls.length, asked);
+  assert.deepEqual(views, [null]);
+  assert.equal(host.querySelector(".library-group"), null);
+  assert.deepEqual(text(host, ".index-row-link"), [
+    "Zebra census",
+    "Budget",
+    "Atlas",
+    "Orphan",
+    "Minutes",
+  ]);
+  assert.equal(head(host).note, "5 Pages · 3 people");
+  assert.equal(arrangeButtons(host)[1].ariaPressed, "true");
+  // By date as a grid is the plain grid, each card with its access.
+  await click(button(host, "Grid view"));
+  await settle();
+  assert.equal(host.querySelector(".person-table"), null);
+  assert.deepEqual(text(host, ".index-card-access"), [
+    "Can edit",
+    "Can view",
+    "Can comment",
+    "Can view",
+    "Can view",
+  ]);
+  await click(arrangeButtons(host)[0]);
+  await settle();
+  assert.deepEqual(views, [null, "date"]);
+
+  // By person as a grid: a table for each person.
+  const tables = () =>
+    [...host.querySelectorAll(".person-table")].map((table) => [
+      table.querySelector("h2").textContent,
+      table.querySelector(".person-count").textContent,
+      table.querySelector(".person-newest").textContent,
+      [...table.querySelectorAll(".person-card")].map((card) => [
+        card.querySelector(".person-card-title").textContent,
+        card.querySelector(".person-card-meta span").textContent,
+      ]),
+    ]);
+  assert.deepEqual(tables(), [
+    [
+      "Sol Marek",
+      "shared 2 Pages with you",
+      "Newest change 1 hour ago",
+      [
+        ["Zebra census", "Can edit"],
+        ["Atlas", "Can comment"],
+      ],
+    ],
+    [
+      "Rin Okafor",
+      "shared 2 Pages with you",
+      "Newest change 2 hours ago",
+      [
+        ["Budget", "Can view"],
+        ["Minutes", "Can view"],
+      ],
+    ],
+    ["Someone", "shared 1 Page with you", "Newest change 1 day ago", [["Orphan", "Can view"]]],
+  ]);
+  assert.equal(host.querySelector(".library-group-toggle"), null, "a table doesn't fold away");
+  assert.equal(host.querySelector(".person-more"), null, "short tables show whole");
+  const [solTable, , someone] = host.querySelectorAll(".person-table");
+  assert.equal(
+    host.ownerDocument.getElementById(solTable.getAttribute("aria-labelledby")).textContent,
+    "Sol Marek",
+  );
+  assert.equal(solTable.querySelector("ul").getAttribute("aria-label"), "Pages from Sol Marek");
+  assert.equal(solTable.querySelector(".person-initials").textContent, "SM");
+  assert.match(solTable.querySelector(".person-initials").dataset.accent, /^[1-6]$/);
+  // The unnamed: "Someone" and a neutral avatar, and nothing that names them.
+  assert.equal(someone.querySelector(".person-initials").textContent, "?");
+  assert.equal(someone.querySelector(".person-initials").dataset.accent, undefined);
+  assert.doesNotMatch(someone.querySelector(".person-head").textContent, /@|:/);
+  await click(solTable.querySelector("a.person-card-link"));
+  assert.deepEqual(opened, [id(21), id(21)]);
+  await app.unmount();
+});
+
+test("a long table shows two rows of cards, then a button that opens the rest in place", async () => {
+  const many = Array.from({ length: 11 }, (_, index) => ({
+    page_id: id(40 + index),
+    title: `Report ${index + 1}`,
+    shared: true,
+    owner: SOL,
+    role: "viewer",
+    updated_at: ago((index + 1) * HOUR),
+  }));
+  const storage = window.localStorage;
+  storage.setItem(DISPLAY_KEY, "grid");
+  const matchMedia = globalThis.matchMedia;
+  try {
+    for (const [width, shown, label] of [
+      [1280, 8, "Show all 11 from Sol"],
+      [820, 6, "Show all 11 from Sol"],
+      [390, 3, "Show 8 more from Sol"],
+    ]) {
+      globalThis.matchMedia = mediaAt(width);
+      const app = await mount(
+        createElement(
+          Library,
+          libraryProps({
+            tool: catalogTool([], [...many, SHARED[1]]),
+            clock: fixedClock(),
+            view: { access: "shared" },
+          }),
+        ),
+      );
+      const { host } = app;
+      const [sol, rin] = host.querySelectorAll(".person-table");
+      assert.equal(sol.querySelector(".person-count").textContent, "shared 11 Pages with you");
+      assert.equal(sol.querySelectorAll(".person-card").length, shown);
+      const more = sol.querySelector("button.person-more");
+      assert.equal(more.textContent, label);
+      assert.equal(more.type, "button");
+      assert.equal(rin.querySelector(".person-more"), null);
+      await click(more);
+      await settle();
+      const links = [...sol.querySelectorAll("a.person-card-link")];
+      assert.equal(links.length, 11);
+      assert.equal(sol.querySelector(".person-more"), null);
+      // The first Page the button revealed takes the keyboard's place.
+      assert.equal(host.ownerDocument.activeElement, links[shown]);
+      assert.equal(rin.querySelectorAll(".person-card").length, 1, "other tables keep their fold");
+      await app.unmount();
+    }
+  } finally {
+    globalThis.matchMedia = matchMedia;
+    storage.removeItem(DISPLAY_KEY);
+  }
+});
+
+test("while more Pages are still to load, a person's count and the fold's button are floors", async () => {
+  window.localStorage.setItem(DISPLAY_KEY, "grid");
+  const matchMedia = globalThis.matchMedia;
+  const many = Array.from({ length: 11 }, (_, index) => ({
+    page_id: id(60 + index),
+    title: `Report ${index + 1}`,
+    shared: true,
+    owner: SOL,
+    role: "viewer",
+    updated_at: ago((index + 1) * HOUR),
+  }));
+  try {
+    for (const [width, label] of [
+      [1280, "Show 3 more from Sol"],
+      [390, "Show 8 more from Sol"],
+    ]) {
+      globalThis.matchMedia = mediaAt(width);
+      const app = await mount(
+        createElement(
+          Library,
+          libraryProps({
+            tool: async () => ({ pages: [...many, SHARED[1]], next_cursor: "more" }),
+            clock: fixedClock(),
+            view: { access: "shared" },
+          }),
+        ),
+      );
+      assert.equal(head(app.host).note, null, "no total until every row has loaded");
+      assert.deepEqual(text(app.host, ".person-count"), [
+        "shared at least 11 Pages with you",
+        "shared at least 1 Page with you",
+      ]);
+      // A phone hides the words around the count (library-list.css
+      // .person-count-words); the floor is outside them, so it still shows
+      // and is still read.
+      for (const count of app.host.querySelectorAll(".person-count")) {
+        const kept = [...count.childNodes]
+          .filter((node) => !node.classList?.contains("person-count-words"))
+          .map((node) => node.textContent)
+          .join("");
+        assert.match(kept, /^at least \d+ Pages?$/);
+      }
+      // "Show all 11" would call a floor the whole.
+      assert.equal(app.host.querySelector("button.person-more").textContent, label);
+      await app.unmount();
+    }
+  } finally {
+    globalThis.matchMedia = matchMedia;
+    window.localStorage.removeItem(DISPLAY_KEY);
+  }
+});
+
+test("Shared with you never draws another list's rows under a person while its own load", async () => {
+  for (const display of ["grid", "list"]) {
+    window.localStorage.setItem(DISPLAY_KEY, display);
+    const answer = deferred();
+    const tool = async (name, args) => {
+      if (name === "search_pages") return noBodySearch();
+      if (args.access === "shared") return answer.promise;
+      return { pages: CATALOG.filter((page) => !page.shared), next_cursor: null };
+    };
+    const props = libraryProps({ tool, projects: PROJECTS, clock: fixedClock() });
+    const app = await mount(createElement(Library, props));
+    const { host } = app;
+    const rowsShown = () =>
+      host.querySelectorAll(".library-results .index-card, .library-results .index-page-row")
+        .length;
+    const mine = rowsShown();
+    assert.ok(mine > 1, "the account's own Pages show on All Pages");
+
+    // Shared with you is asked for, and its answer is slow.
+    await app.rerender(createElement(Library, { ...props, view: { access: "shared" } }));
+    await settle();
+    assert.equal(head(host).title, "Shared with you");
+    assert.equal(host.querySelector(".person-table"), null, display);
+    assert.equal(host.querySelector(".library-group"), null, display);
+    assert.equal(rowsShown(), 0, display);
+    assert.doesNotMatch(host.querySelector("main").textContent, /Someone|shared at least/);
+    assert.ok(host.querySelector(".library-body .nb-skeleton"), "the skeleton stands in");
+
+    await act(async () => {
+      answer.resolve({ pages: SHARED, next_cursor: null });
+      await answer.promise;
+    });
+    await settle();
+    assert.equal(host.querySelector(".library-body .nb-skeleton"), null);
+    assert.deepEqual(text(host, display === "grid" ? ".person-name" : ".library-group-label"), [
+      "Sol Marek",
+      "Rin Okafor",
+      "Someone",
+    ]);
+    await app.unmount();
+  }
+  window.localStorage.removeItem(DISPLAY_KEY);
+});
+
+test("under a search a person's count is their matches, and claims nothing about sharing", async () => {
+  // "Budget" is also a hit in the text, so it shows above and not in a table.
+  const tool = async (name, args) => {
+    if (name === "search_pages")
+      return bodyAnswer([bodyHit(22, { title: "Budget", source: "shared" })]);
+    return {
+      pages: SHARED.filter((page) => !args.query || /[ub]/i.test(page.title)),
+      next_cursor: null,
+      principal: "user:alice",
+    };
+  };
+  for (const display of ["grid", "list"]) {
+    window.localStorage.setItem(DISPLAY_KEY, display);
+    const app = await mount(
+      createElement(
+        Library,
+        libraryProps({ tool, clock: fixedClock(), view: { access: "shared" } }),
+      ),
+    );
+    const { host } = app;
+    const counts = () => text(host, display === "grid" ? ".person-count" : ".library-owner-count");
+    assert.deepEqual(
+      counts(),
+      display === "grid"
+        ? ["shared 2 Pages with you", "shared 2 Pages with you", "shared 1 Page with you"]
+        : ["shared 2 Pages", "shared 2 Pages", "shared 1 Page"],
+    );
+    await searchFor(host, "u");
+    assert.deepEqual(text(host, ".library-text-title"), ["Budget"]);
+    // Rin shared two Pages; one matches and is not already shown above.
+    assert.deepEqual(counts(), ["1 match", "1 match"]);
+    assert.doesNotMatch(counts().join(" "), /shared|with you/);
+    if (display === "grid") {
+      // The names sit a level under "In titles".
+      assert.equal(host.querySelector(".library-titles-heading").tagName, "H2");
+      assert.deepEqual(
+        [...host.querySelectorAll(".person-name")].map((name) => name.tagName),
+        ["H3", "H3"],
+      );
+    }
+    await app.unmount();
+  }
+  window.localStorage.removeItem(DISPLAY_KEY);
+});
+
+test("an opened table stays open through By date, the list display and back", async () => {
+  const many = Array.from({ length: 11 }, (_, index) => ({
+    page_id: id(80 + index),
+    title: `Report ${index + 1}`,
+    shared: true,
+    owner: SOL,
+    role: "viewer",
+    updated_at: ago((index + 1) * HOUR),
+  }));
+  window.localStorage.setItem(DISPLAY_KEY, "grid");
   const app = await mount(
     createElement(
       Library,
       libraryProps({
-        tool: catalogTool(calls),
-        projects: PROJECTS,
+        tool: catalogTool([], many),
         clock: fixedClock(),
-        onViewChange: (view, how) => views.push([view, how]),
-        onOpenProject: (id) => openedProjects.push(id),
+        view: { access: "shared" },
       }),
     ),
   );
   const { host } = app;
-  assert.deepEqual(
-    text(host, ".project-filter-bar .project-chit-label"),
-    ["Launch", "Notes"],
-    "small Project counts render inline chits",
-  );
-  await click(projectChit(host, "Launch"));
+  const cards = () => host.querySelectorAll(".person-card").length;
+  assert.equal(cards(), 8);
+  await click(host.querySelector("button.person-more"));
   await settle();
+  assert.equal(cards(), 11);
+  await click(arrangeButtons(host)[1]);
+  await settle();
+  assert.equal(host.querySelector(".person-table"), null);
+  await click(arrangeButtons(host)[0]);
+  await settle();
+  assert.equal(cards(), 11, "open after By date and back");
+  await click(button(host, "List view"));
+  await settle();
+  assert.equal(host.querySelector(".person-table"), null);
+  await click(button(host, "Grid view"));
+  await settle();
+  assert.equal(cards(), 11, "open after the list display and back");
+  assert.equal(host.querySelector(".person-more"), null);
+  await app.unmount();
+  window.localStorage.removeItem(DISPLAY_KEY);
+});
+
+test("All Pages still says Shared for a shared row, whatever its role", async () => {
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: catalogTool([], [...CATALOG, SHARED[0]]),
+        projects: PROJECTS,
+        clock: fixedClock(),
+        view: { group: null },
+      }),
+    ),
+  );
+  assert.deepEqual(text(app.host, ".index-columns span"), ["Name", "Source", "Last activity"]);
+  assert.deepEqual(text(app.host, ".index-row-shared"), ["Shared", "Shared"]);
+  assert.equal(app.host.querySelector(".index-row-access"), null);
+  assert.equal(app.host.querySelector(".library-owner-avatar"), null);
+  await app.unmount();
+});
+
+test("a search is headed Search results, with the list it searched", async () => {
+  for (const [view, expected] of [
+    [{ query: "a" }, { title: "Search results", note: null, create: true, home: "/" }],
+    [
+      { query: "a", access: "shared" },
+      { title: "Search results", note: "in Shared with you", create: false, home: "/" },
+    ],
+    [
+      { query: "a", projectId: "none" },
+      { title: "Search results", note: "in Loose Pages", create: true, home: "/" },
+    ],
+    [
+      { query: "a", projectId },
+      { title: "Search results", note: "in Launch", create: false, home: "/" },
+    ],
+    [{ projectId }, { title: "Project Pages", note: "2 Pages", create: false, home: "/" }],
+  ]) {
+    const app = await mount(
+      createElement(
+        Library,
+        libraryProps({ tool: catalogTool(), projects: PROJECTS, clock: fixedClock(), view }),
+      ),
+    );
+    assert.deepEqual(head(app.host), expected, JSON.stringify(view));
+    await app.unmount();
+  }
+});
+
+test("an address with a Project lists the Pages in that Project; its banner opens it or clears it", async () => {
+  const calls = [];
+  const views = [];
+  const openedProjects = [];
+  const props = libraryProps({
+    tool: catalogTool(calls),
+    view: { projectId },
+    projects: PROJECTS,
+    clock: fixedClock(),
+    onViewChange: (view, how) => views.push([view, how]),
+    onOpenProject: (id) => openedProjects.push(id),
+  });
+  const app = await mount(createElement(Library, props));
+  const { host } = app;
+  assert.equal(host.querySelector(".project-filter-bar"), null, "nothing here picks a Project");
   assert.deepEqual(calls.at(-1), { limit: 50, access: "owned", project_id: projectId });
   assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Launch"]);
-  assert.deepEqual(views.at(-1), [
-    { query: "", access: "owned", sort: "activity", projectId, group: "date" },
-    { replace: false },
-  ]);
-  assert.equal(tab(host, "Your items").getAttribute("aria-pressed"), "true", "Your items");
-  assert.equal(projectChit(host, "Launch").getAttribute("aria-pressed"), "true");
+  assert.equal(head(host).title, "Project Pages");
+  assert.equal(host.querySelector(".library-project-banner-title").textContent, "Launch");
   const openLink = host.querySelector(".library-project-banner a.library-project-open");
   assert.equal(openLink.getAttribute("href"), `/project/${projectId}`);
   await click(openLink);
   assert.deepEqual(openedProjects, [projectId], "the active Project banner opens the Project");
 
-  await click(tab(host, "Shared with you"));
+  await app.rerender(createElement(Library, { ...props, view: { access: "shared" } }));
   await settle();
-  assert.deepEqual(calls.at(-1), { limit: 50, access: "shared" }, "the shared tab drops it");
-  await click(tab(host, "Your items"));
-  await click(projectChit(host, "Notes"));
+  assert.deepEqual(calls.at(-1), { limit: 50, access: "shared" }, "the shared list takes none");
+  await app.rerender(createElement(Library, { ...props, view: { projectId: prjNotes } }));
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, access: "owned", project_id: prjNotes });
-  await click(projectChit(host, "Notes"));
+  assert.deepEqual(views, [], "views the address gave report nothing back");
+  await click(button(host, "Clear Project filter"));
   await settle();
-  assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
+  assert.deepEqual(calls.at(-1), { limit: 50 }, "Clear returns to every Page");
+  assert.deepEqual(views.at(-1), [
+    { query: "", access: null, sort: "activity", projectId: null, group: "date" },
+    { replace: false },
+  ]);
+  assert.equal(host.querySelector(".library-project-banner"), null);
   await app.unmount();
 
   // An address naming a Project the account's Projects don't hold still
@@ -536,7 +1058,7 @@ test("a Project filter lists Your items in that Project; toggling or Clear reset
         }),
       ),
     );
-    assert.equal(projectChit(unknown.host, "Project").getAttribute("aria-pressed"), "true");
+    assert.equal(head(unknown.host).title, "Project Pages");
     assert.deepEqual(text(unknown.host, ".index-row-link"), ["Archive"]);
     assert.equal(unknown.host.querySelector(".library-filter-notice"), null);
     await unknown.unmount();
@@ -547,6 +1069,7 @@ test("a Project the account can't list says so and offers to clear the filter", 
   const calls = [];
   const views = [];
   const banners = [];
+  const projectRefreshes = [];
   const missing = "prj_9b160b47-6df1-4983-81eb-489ca5a26812";
   const app = await mount(
     createElement(
@@ -566,30 +1089,88 @@ test("a Project the account can't list says so and offers to clear the filter", 
         clock: fixedClock(),
         onViewChange: (view, how) => views.push([view, how]),
         onError: (message) => banners.push(message),
+        onRefreshProjects: (options) => projectRefreshes.push(options ?? {}),
       }),
     ),
   );
   const { host } = app;
-  assert.equal(projectChit(host, "Unknown Project").getAttribute("aria-pressed"), "true");
+  assert.equal(host.querySelector(".library-project-banner"), null, "no banner names it");
   const notice = host.querySelector(".library-filter-notice");
   assert.match(notice.textContent, /This Project isn't one you can open\./);
   assert.equal(button(host, "Try again"), undefined, "clearing the filter is the way out");
   assert.deepEqual(banners, [], "the notice says it, not the banner");
+  assert.deepEqual(
+    projectRefreshes,
+    [],
+    "already-absent Project IDs do not trigger an extra list_projects call",
+  );
+  // Returning to the tab does not loop 404s for the missing Project, while
+  // still asking the shell to refresh the Project list.
+  const callsBeforeReturn = calls.length;
+  await act(() => window.dispatchEvent(new window.Event("blur")));
+  await act(() => window.dispatchEvent(new window.Event("focus")));
+  await settle();
+  assert.equal(calls.length, callsBeforeReturn, "tab return does not re-request a missing Project");
+  assert.deepEqual(projectRefreshes, [{}]);
   await click(button(host, "Clear Project filter"));
   await settle();
-  assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
+  assert.deepEqual(calls.at(-1), { limit: 50 }, "Clear returns to every Page");
   assert.deepEqual(views.at(-1), [
-    { query: "", access: "owned", sort: "activity", projectId: null, group: "date" },
+    { query: "", access: null, sort: "activity", projectId: null, group: "date" },
     { replace: false },
   ]);
   assert.equal(host.querySelector(".library-filter-notice"), null);
-  assert.equal(text(host, ".index-row-link").length, 4);
+  assert.equal(text(host, ".index-row-link").length, 5, "shared Pages too");
+  await app.unmount();
+});
+
+test("a listed Project that returns project_not_found asks to refresh Projects", async () => {
+  const projectRefreshes = [];
+  const calls = [];
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: async (name, args) => {
+          calls.push(args);
+          if (args.project_id === projectId)
+            throw Object.assign(Error("Project not found"), {
+              status: 404,
+              code: "project_not_found",
+            });
+          return catalogTool()(name, args);
+        },
+        view: { projectId },
+        projects: PROJECTS,
+        clock: fixedClock(),
+        onRefreshProjects: (options) => projectRefreshes.push(options ?? {}),
+      }),
+    ),
+  );
+  const { host } = app;
+  assert.deepEqual(projectRefreshes.at(-1), { fresh: true });
+  projectRefreshes.splice(0, projectRefreshes.length, { fresh: true });
+  assert.equal(
+    host.querySelector(".library-project-banner"),
+    null,
+    "a stale Project list cannot override a refusal",
+  );
+  assert.match(
+    host.querySelector(".library-filter-notice")?.textContent ?? "",
+    /This Project isn't one you can open\./,
+  );
+  const callsBeforeReturn = calls.length;
+  await act(() => window.dispatchEvent(new window.Event("blur")));
+  await act(() => window.dispatchEvent(new window.Event("focus")));
+  await settle();
+  assert.equal(calls.length, callsBeforeReturn, "tab return does not retry project_not_found");
+  assert.deepEqual(projectRefreshes, [{ fresh: true }, {}]);
   await app.unmount();
 });
 
 test("an empty listing says why, for its tab, Project and search", async () => {
   for (const [view, message] of [
-    [{}, "Start a page and write together."],
+    [{}, "No Pages yet. Start one with New Page."],
     [{ access: "owned" }, "You have no Pages yet. Start one with New Page."],
     [{ access: "shared" }, "Nothing is shared with you yet."],
     [{ projectId }, "No Pages in this Project."],
@@ -677,7 +1258,7 @@ test("sort by title, and group by Project or date with headings and counts", asy
   assert.deepEqual(headings(), [
     ["Launch", "2"],
     ["Shared with you", "1"],
-    ["Your items", "1"],
+    ["Loose Pages", "1"],
     ["Notes", "1"],
   ]);
   const launch = host.querySelector(".library-group-heading a");
@@ -702,7 +1283,7 @@ test("sort by title, and group by Project or date with headings and counts", asy
   assert.deepEqual(headings(), [
     ["Notes", "1"],
     ["Launch", "2"],
-    ["Your items", "1"],
+    ["Loose Pages", "1"],
     ["Shared with you", "1"],
   ]);
   const dateBtn = groupButton(host, "By date");
@@ -782,7 +1363,7 @@ test("group headings fold their rows, keep their counts, and remember folds per 
   assert.deepEqual(state(), [
     ["Launch", "2", "true", false, 2],
     ["Shared with you", "1", "true", false, 1],
-    ["Your items", "1", "true", false, 1],
+    ["Loose Pages", "1", "true", false, 1],
     ["Notes", "1", "true", false, 1],
   ]);
   const launch = host.querySelector(".library-group-heading");
@@ -801,7 +1382,7 @@ test("group headings fold their rows, keep their counts, and remember folds per 
   assert.deepEqual(state(), [
     ["Launch", "2", "false", true, 0],
     ["Shared with you", "1", "false", true, 0],
-    ["Your items", "1", "true", false, 1],
+    ["Loose Pages", "1", "true", false, 1],
     ["Notes", "1", "true", false, 1],
   ]);
   assert.deepEqual(JSON.parse(window.localStorage.getItem("nteract.pages.folds")), {
@@ -870,7 +1451,7 @@ test("each group heading wears its accent: Projects by ID, fixed groups, and dat
   assert.deepEqual(accents(), [
     ["Launch", "5", null],
     ["Shared with you", "shared", null],
-    ["Your items", "items", null],
+    ["Loose Pages", "items", null],
     ["Notes", "4", null],
   ]);
   await click(groupButton(app.host, "By date"));
@@ -886,7 +1467,8 @@ test("each group heading wears its accent: Projects by ID, fixed groups, and dat
 
 test("a new view keeps the results in place: no status line above them, and one box for loading and empty", async () => {
   // Nothing is shared with this account. While `held`, each list_pages waits
-  // for its answer.
+  // for its answer. The account's own rows are not shared Pages, so Shared
+  // with you holds a skeleton in the same body and never lists them.
   const own = catalogTool(
     [],
     CATALOG.filter((page) => !page.shared),
@@ -903,9 +1485,8 @@ test("a new view keeps the results in place: no status line above them, and one 
     for (const answer of answers.splice(0)) await answer();
     await settle();
   };
-  const app = await mount(
-    createElement(Library, libraryProps({ tool, projects: PROJECTS, clock: fixedClock() })),
-  );
+  const props = libraryProps({ tool, projects: PROJECTS, clock: fixedClock() });
+  const app = await mount(createElement(Library, props));
   const { host } = app;
   const body = host.querySelector(".library-body");
   const progress = host.querySelector(".library-controls .library-progress");
@@ -915,13 +1496,19 @@ test("a new view keeps the results in place: no status line above them, and one 
   assert.equal(body.previousElementSibling, controls, "the body follows the control row");
 
   held = true;
-  await click(tab(host, "Shared with you"));
+  await app.rerender(createElement(Library, { ...props, view: { access: "shared" } }));
   assert.equal(host.querySelector(".library-body"), body, "the same body stays");
+  assert.deepEqual(
+    head(host),
+    { title: "Shared with you", note: null, create: false, home: "/" },
+    "the rows that still show are not the new list's count",
+  );
   assert.equal(progress.dataset.active, "true", "the bar runs");
-  assert.equal(body.dataset.stale, "true", "the rows it replaces dim");
+  assert.equal(body.dataset.stale, "true");
   assert.equal(host.querySelector(".index-searching"), null, "no line pushed above the rows");
   assert.equal(body.querySelector(".sr-only[role=status]").textContent, "Loading…");
-  assert.ok(body.querySelector(".library-results"), "the previous rows still show");
+  assert.equal(body.querySelector(".library-results"), null, "own Pages are not listed as shared");
+  assert.ok(body.querySelector(".nb-skeleton"), "a skeleton holds their place");
   assert.equal(body.previousElementSibling, controls);
 
   await release();
@@ -937,7 +1524,7 @@ test("a new view keeps the results in place: no status line above them, and one 
   assert.equal(art.getAttribute("src"), "/empty-shared.webp?default");
 
   // Back to All: nothing to dim, so Loading… takes the empty message's box.
-  await click(tab(host, "All"));
+  await app.rerender(createElement(Library, { ...props, view: {} }));
   const state = body.querySelector(".library-state");
   assert.equal(state.getAttribute("role"), "status");
   assert.equal(state.textContent, "Loading…");
@@ -949,9 +1536,96 @@ test("a new view keeps the results in place: no status line above them, and one 
   await app.unmount();
 });
 
+test("Sort is two segments: the chosen one is pressed, and a choice goes to the address", async () => {
+  const views = [];
+  const calls = [];
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: catalogTool(calls),
+        clock: fixedClock(),
+        onViewChange: (view, how) => views.push([view, how]),
+      }),
+    ),
+  );
+  const { host } = app;
+  const pressed = () => sortButtons(host).map((button) => button.getAttribute("aria-pressed"));
+  const chosen = () => host.querySelector(".library-sort-switch").dataset.chosen;
+  assert.equal(menuButton(host, "Sort"), null, "no Sort menu");
+  assert.deepEqual(
+    sortButtons(host).map((button) => button.textContent),
+    ["Last activity", "Title"],
+  );
+  assert.deepEqual(pressed(), ["true", "false"]);
+  assert.equal(chosen(), "0");
+  for (const button of sortButtons(host)) {
+    assert.equal(button.type, "button");
+    assert.notEqual(button.tabIndex, -1, "Tab reaches each segment");
+  }
+
+  await pick(host, "Sort", "Title");
+  assert.deepEqual(pressed(), ["false", "true"]);
+  assert.equal(chosen(), "1", "the thumb's place follows the choice");
+  assert.equal(calls.at(-1).sort, "title");
+  assert.equal(views.at(-1)[0].sort, "title");
+  assert.deepEqual(views.at(-1)[1], { replace: false }, "a choice is a history entry");
+
+  // The chosen segment again changes nothing.
+  const before = [calls.length, views.length];
+  await pick(host, "Sort", "Title");
+  assert.deepEqual([calls.length, views.length], before);
+
+  await pick(host, "Sort", "Last activity");
+  assert.deepEqual(pressed(), ["true", "false"]);
+  assert.equal(chosen(), "0");
+  assert.equal(views.at(-1)[0].sort, "activity");
+  await app.unmount();
+});
+
+test("Sort is the menu when there are not exactly two orders", async () => {
+  const two = [
+    { value: "activity", label: "Last activity", dated: true },
+    { value: "title", label: "Title", dated: false },
+  ];
+  for (const sorts of [[...two, { value: "created", label: "Created", dated: true }], [two[0]]]) {
+    const chose = [];
+    const app = await mount(
+      createElement(SortSwitch, { value: "activity", sorts, onChoose: (sort) => chose.push(sort) }),
+    );
+    const { host } = app;
+    assert.equal(host.querySelector(".library-sort-switch"), null, "no segments");
+    const button = menuButton(host, "Sort");
+    assert.equal(button.getAttribute("aria-label"), "Sort: Last activity");
+    await click(button);
+    assert.deepEqual(
+      menuItems(host).map((item) => item.querySelector(".library-menu-label").textContent),
+      sorts.map((entry) => entry.label),
+    );
+    await click(menuItem(host, sorts.at(-1).label));
+    assert.deepEqual(chose, sorts.length > 1 ? [sorts.at(-1).value] : []);
+    await app.unmount();
+  }
+  // Two orders: the segments, and no menu.
+  const app = await mount(
+    createElement(SortSwitch, { value: "title", sorts: two, onChoose: () => {} }),
+  );
+  assert.equal(menuButton(app.host, "Sort"), null);
+  assert.equal(app.host.querySelector(".library-sort-switch").dataset.chosen, "1");
+  await app.unmount();
+});
+
 test("the menus open from the keyboard, move with arrows, and Escape returns focus", async () => {
   const app = await mount(
-    createElement(Library, libraryProps({ tool: catalogTool(), clock: fixedClock() })),
+    createElement(ChoiceMenu, {
+      label: "Sort",
+      choices: [
+        { value: "activity", label: "Last activity" },
+        { value: "title", label: "Title" },
+      ],
+      value: "activity",
+      onChoose: () => {},
+    }),
   );
   const { host } = app;
   const sort = menuButton(host, "Sort");
@@ -1000,17 +1674,18 @@ test("/ focuses the search unless a field or editor has the keyboard", async () 
   await app.unmount();
 });
 
-test("drafts on this device lead All and Your items, and the offline fallback lists local copies", async () => {
+test("drafts on this device lead All Pages and the account's own, and the offline fallback lists local copies", async () => {
   const drafts = [
     { page_id: id(8), title: "Draft", pending: true, updated_at: ago(60 * 1000) },
     { page_id: id(1), title: "Roadmap", pending: false, updated_at: ago(HOUR) },
   ];
-  const app = await mount(
-    createElement(
-      Library,
-      libraryProps({ tool: catalogTool(), projects: PROJECTS, drafts, clock: fixedClock() }),
-    ),
-  );
+  const props = libraryProps({
+    tool: catalogTool(),
+    projects: PROJECTS,
+    drafts,
+    clock: fixedClock(),
+  });
+  const app = await mount(createElement(Library, props));
   const { host } = app;
   assert.deepEqual(text(host, ".index-row-link").slice(0, 2), ["Draft", "Roadmap"]);
   assert.equal(host.querySelector(".library-group-label").textContent, "On this device");
@@ -1035,10 +1710,10 @@ test("drafts on this device lead All and Your items, and the offline fallback li
   await click(groupButton(host, "By Project"));
   await settle();
   assert.deepEqual(text(host, ".index-row-local"), ["On this device"]);
-  await click(tab(host, "Your items"));
+  await app.rerender(createElement(Library, { ...props, view: { access: "owned", group: null } }));
   await settle();
   assert.deepEqual(text(host, ".index-row-local"), ["On this device"]);
-  await click(tab(host, "Shared with you"));
+  await app.rerender(createElement(Library, { ...props, view: { access: "shared", group: null } }));
   await settle();
   assert.deepEqual(text(host, ".index-row-local"), [], "a draft is never shared");
   await app.unmount();
@@ -1527,19 +2202,51 @@ test("/projects New Project button opens the ProjectCreator dialog", async () =>
   await settle();
 });
 
-test("/projects lists each Project with its description and opens it", async () => {
+test("/projects shows every Project as a cover, last active first, and opens one", async () => {
   const opened = [];
+  const other = projectId.replace("prj_2", "prj_3");
+  const quiet = projectId.replace("prj_2", "prj_4");
+  const page = (n, project, at) => ({
+    page_id: id(n),
+    title: `Page ${n}`,
+    project_id: project,
+    updated_at: at,
+  });
+  const calls = [];
   const { host, unmount } = await mount(
     createElement(ProjectsIndex, {
+      principal: "user:alice",
       tool: async (name, args) => {
-        assert.deepEqual([name, args], ["list_projects", { limit: 100 }]);
-        return {
-          projects: [
-            { project_id: projectId, title: "Launch", description: "Where the launch lives." },
-            { project_id: projectId.replace("prj_2", "prj_3"), title: "Plain", description: "" },
-          ],
-          next_cursor: null,
-        };
+        calls.push([name, args]);
+        if (name === "list_projects")
+          return {
+            projects: [
+              { project_id: projectId, title: "Launch", description: "Where the launch lives." },
+              { project_id: other, title: "Plain", description: "" },
+              { project_id: quiet, title: "Quiet", updated_at: "2026-01-02T00:00:00Z" },
+            ],
+            next_cursor: null,
+          };
+        if (name === "list_pages" && !args.project_id)
+          return {
+            pages: [
+              page(1, other, "2026-03-02T00:00:00Z"),
+              page(2, projectId, "2026-03-01T00:00:00Z"),
+            ],
+            next_cursor: null,
+          };
+        if (name === "list_pages" && args.project_id === other)
+          return {
+            pages: [page(1, other, "2026-03-02T00:00:00Z"), page(3, other, "2026-02-01T00:00:00Z")],
+            next_cursor: null,
+            principal: "user:alice",
+          };
+        if (name === "list_pages" && args.project_id === projectId)
+          return { pages: [page(2, projectId, "2026-03-01T00:00:00Z")], next_cursor: "more" };
+        // Quiet's answer names another account: it is dropped.
+        if (name === "list_pages")
+          return { pages: [page(4, quiet, "2026-03-03T00:00:00Z")], principal: "user:bob" };
+        return {};
       },
       onNavigate: () => {},
       onOpenProject: (id) => opened.push(id),
@@ -1547,12 +2254,29 @@ test("/projects lists each Project with its description and opens it", async () 
       onRetry: (retry) => retry(),
     }),
   );
+  for (let i = 0; i < 5; i++) await settle();
   assert.equal(host.querySelector("h1").textContent, "Projects");
-  assert.deepEqual(text(host, ".index-row-link"), ["Launch", "Plain"]);
-  assert.deepEqual(text(host, ".index-row-detail"), ["Where the launch lives."]);
-  assert.equal(host.querySelector(".index-row-link").getAttribute("href"), `/project/${projectId}`);
-  await click(host.querySelector(".index-row-link"));
-  assert.deepEqual(opened, [projectId]);
+  assert.equal(host.querySelector(".index-back-link").textContent.trim(), "Home");
+  // The newest Page among the recent ones orders the covers; Quiet has only
+  // its record's own time.
+  assert.deepEqual(text(host, ".home-project-title"), ["Plain", "Launch", "Quiet"]);
+  assert.deepEqual(text(host, ".home-project-description"), ["Where the launch lives."]);
+  // Each cover's own request counts its Pages: exact, a floor, and none.
+  assert.deepEqual(text(host, ".home-project-text .home-meta"), ["2 Pages", "1+ Pages"]);
+  assert.deepEqual(
+    [...host.querySelectorAll(".home-cover")].map((cover) => cover.children.length),
+    [2, 1, 0],
+  );
+  assert.deepEqual(
+    calls
+      .filter(([name, args]) => name === "list_pages" && args.project_id)
+      .map(([, args]) => args),
+    [other, projectId, quiet].map((project_id) => ({ project_id, limit: 50 })),
+  );
+  const link = host.querySelector(".home-project-link");
+  assert.equal(link.getAttribute("href"), `/project/${other}`);
+  await click(link);
+  assert.deepEqual(opened, [other]);
   await unmount();
 });
 
@@ -1624,7 +2348,7 @@ test("date groups and the Last activity column read the content time, as the sor
   await app.unmount();
 });
 
-test("choosing what already shows, like the current tab, pushes nothing", async () => {
+test("choosing what already shows, like the current sort, pushes nothing", async () => {
   const calls = [];
   const views = [];
   const app = await mount(
@@ -1638,8 +2362,7 @@ test("choosing what already shows, like the current tab, pushes nothing", async 
     ),
   );
   const before = calls.length;
-  await click(tab(app.host, "All"));
-  await settle();
+  await pick(app.host, "Sort", "Last activity");
   assert.deepEqual(views, []);
   assert.equal(calls.length, before);
   await app.unmount();
@@ -1678,7 +2401,12 @@ test("a new view from Back or Forward applies in place: a grouping alone asks fo
   assert.equal(calls.length, listed + 1);
   assert.deepEqual(calls.at(-1), { limit: 50, query: "plan", access: "shared" });
   assert.equal(host.querySelector('input[type="search"]').value, "plan");
-  assert.equal(tab(host, "Shared with you").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(head(host), {
+    title: "Search results",
+    note: "in Shared with you",
+    create: false,
+    home: "/",
+  });
   assert.deepEqual(views, [], "a view the owner handed in is never reported back");
   await act(() => root.unmount());
 });
@@ -1806,12 +2534,13 @@ test("sub-pages render nothing on leaf pages", async () => {
   }
 });
 
-test("sub-pages show quick links under the title, filter in the popover, and trigger New sub-page", async () => {
+test("the Pages line names the Page, lists its Pages in place, and triggers New sub-page", async () => {
   const opened = [];
   let created = 0;
   const { host, unmount } = await mount(
     createElement(SubPages, {
       pageId: id(1),
+      title: "Roadmap",
       principal: "reader",
       onOpen(pageId) {
         opened.push(pageId);
@@ -1837,17 +2566,59 @@ test("sub-pages show quick links under the title, filter in the popover, and tri
   );
   try {
     await settle();
-    const trigger = button(host, "6 sub-pages");
+    const trigger = button(host, "6 Pages in Roadmap");
     assert.ok(trigger);
-    assert.equal(host.querySelectorAll(".sub-pages-chip").length, 2);
-    assert.ok(button(host, "+4 more"));
+    // The line is the count and the Page's name: no Page's own link sits on it.
+    assert.equal(host.querySelectorAll("a").length, 0);
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
     await click(trigger);
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
     assert.equal(host.querySelectorAll(".sub-pages-item").length, 6);
     await click(button(host, "New sub-page"));
     assert.equal(created, 1);
     assert.equal(host.querySelector(".sub-pages-popover"), null);
-    await click(host.querySelector(".sub-pages-chip"));
+    await click(trigger);
+    await click(host.querySelector(".sub-pages-item"));
     assert.deepEqual(opened, [id(2)]);
+    assert.equal(host.querySelector(".sub-pages-popover"), null);
+  } finally {
+    await unmount();
+  }
+});
+
+test("a Page that holds one Page says so in the singular, and Escape closes its list", async () => {
+  const { host, unmount } = await mount(
+    createElement(SubPages, {
+      pageId: id(1),
+      title: "A very long title that the line has to cut",
+      principal: "reader",
+      onOpen() {},
+      onOtherAccount() {},
+      async call() {
+        return { principal: "reader", pages: [{ page_id: id(2), title: "Alpha" }] };
+      },
+    }),
+  );
+  try {
+    await settle();
+    const trigger = button(host, "1 Page in A very long title that the line has to cut");
+    assert.ok(trigger);
+    // The title is its own part, so the stylesheet can cut it and keep the count.
+    assert.equal(
+      trigger.querySelector(".sub-pages-title").textContent,
+      "A very long title that the line has to cut",
+    );
+    await click(trigger);
+    assert.ok(host.querySelector(".sub-pages-popover"));
+    host.querySelector(".sub-pages-item").focus();
+    await act(() =>
+      document.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      ),
+    );
+    assert.equal(host.querySelector(".sub-pages-popover"), null);
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(document.activeElement, trigger);
   } finally {
     await unmount();
   }
@@ -1877,7 +2648,7 @@ test("sub-pages check account on each batch and do not render another account's 
   try {
     await settle();
     assert.ok(calls >= 1);
-    await click(button(host, "Sub-pages"));
+    await click(button(host, "Pages in Untitled"));
     assert.doesNotMatch(host.textContent, /No sub-pages/);
     await click(button(host, "Load more sub-pages"));
     await settle();
@@ -1908,7 +2679,7 @@ test("sub-pages that were already listed stay readable while the next batch is o
   );
   try {
     await settle();
-    await click(button(host, "1+ sub-pages"));
+    await click(button(host, "1+ Pages in Untitled"));
     await click(button(host, "Load more sub-pages"));
     await settle();
     assert.ok(host.querySelector('[role="alert"]'));
@@ -1941,7 +2712,7 @@ test("sub-pages stay readable with Try again when Load more fails with a 500 or 
     );
     try {
       await settle();
-      await click(button(host, "1+ sub-pages"));
+      await click(button(host, "1+ Pages in Untitled"));
       await click(button(host, "Load more sub-pages"));
       await settle();
       assert.equal(host.querySelector('[role="alert"]').textContent, error.message);
@@ -2166,11 +2937,15 @@ test("search deduplicates Pages already shown in In the text and labels remainin
   );
   await click(host.querySelector(".library-matching-project-link"));
   assert.deepEqual(openedProjects, [projectId]);
-  const filter = host.querySelector('button[aria-label="Filter Pages in Roadmap Hub"]');
-  assert.ok(filter);
-  await click(filter);
-  await settle();
-  assert.equal(calls.at(-1)[1].project_id, projectId);
+  assert.equal(
+    host.querySelector(".library-matching-project-link").getAttribute("href"),
+    `/project/${projectId}`,
+  );
+  assert.equal(
+    host.querySelector(".library-matching-project button"),
+    null,
+    "a matching Project opens; nothing filters the list to it",
+  );
   await app.unmount();
 
   // When every title match is already in "In the text", neither "In titles"
@@ -2297,33 +3072,31 @@ test("clearing the box takes the section away at once; a newer search dims it un
 test("a Project filter scopes the text search, and a Project the account doesn't own shows nothing", async () => {
   const calls = [];
   const errors = [];
-  const app = await mount(
-    createElement(
-      Library,
-      libraryProps({
-        tool: searchingTool(calls, (args) =>
-          args.project_id === prjNotes
-            ? Promise.reject(
-                Object.assign(Error("No such Project."), {
-                  status: 404,
-                  code: "search_scope_unavailable",
-                }),
-              )
-            : bodyAnswer([bodyHit(7)]),
-        ),
-        projects: PROJECTS,
-        view: { query: "heron", projectId },
-        onError: (message) => errors.push(message),
-      }),
+  const props = libraryProps({
+    tool: searchingTool(calls, (args) =>
+      args.project_id === prjNotes
+        ? Promise.reject(
+            Object.assign(Error("No such Project."), {
+              status: 404,
+              code: "search_scope_unavailable",
+            }),
+          )
+        : bodyAnswer([bodyHit(7)]),
     ),
-  );
+    projects: PROJECTS,
+    view: { query: "heron", projectId },
+    onError: (message) => errors.push(message),
+  });
+  const app = await mount(createElement(Library, props));
   const { host } = app;
   assert.deepEqual(searches(calls).at(-1), [
     "search_pages",
     { query: "heron", limit: 10, project_id: projectId, access: "owned" },
   ]);
   assert.ok(host.querySelector(".library-text"));
-  await click(projectChit(host, "Notes"));
+  await app.rerender(
+    createElement(Library, { ...props, view: { query: "heron", projectId: prjNotes } }),
+  );
   await settle();
   assert.deepEqual(searches(calls).at(-1)[1], {
     query: "heron",
@@ -2336,7 +3109,7 @@ test("a Project filter scopes the text search, and a Project the account doesn't
   await app.unmount();
 });
 
-test("each tab asks the server for its own source, and the status lines say what is missing", async () => {
+test("each list asks the server for its own source, and the status lines say what is missing", async () => {
   const calls = [];
   const hits = [bodyHit(7), bodyHit(8, { source: "shared", title: "Their survey" })];
   // search_pages applies `access` as the server does.
@@ -2345,9 +3118,8 @@ test("each tab asks the server for its own source, and the status lines say what
       hits.filter((hit) => !args.access || hit.source === args.access),
       { partial: true, indexing: { pending: 1 } },
     );
-  const app = await mount(
-    createElement(Library, libraryProps({ tool: searchingTool(calls, (args) => answer(args)) })),
-  );
+  const props = libraryProps({ tool: searchingTool(calls, (args) => answer(args)) });
+  const app = await mount(createElement(Library, props));
   const { host } = app;
   await searchFor(host, "heron");
   assert.deepEqual(text(host, ".library-text-status"), [
@@ -2359,10 +3131,14 @@ test("each tab asks the server for its own source, and the status lines say what
     ["status", "status"],
   );
   assert.deepEqual(text(host, ".library-text-title"), ["Field notes 7", "Their survey"]);
-  await click(tab(host, "Shared with you"));
+  await app.rerender(
+    createElement(Library, { ...props, view: { query: "heron", access: "shared" } }),
+  );
   await settle();
   assert.deepEqual(text(host, ".library-text-title"), ["Their survey"]);
-  await click(tab(host, "Your items"));
+  await app.rerender(
+    createElement(Library, { ...props, view: { query: "heron", access: "owned" } }),
+  );
   await settle();
   assert.deepEqual(text(host, ".library-text-title"), ["Field notes 7"]);
   assert.deepEqual(
@@ -2372,7 +3148,7 @@ test("each tab asks the server for its own source, and the status lines say what
       { query: "heron", limit: 10, access: "shared" },
       { query: "heron", limit: 10, access: "owned" },
     ],
-    "a tab change is a new request",
+    "another list is a new request",
   );
 
   // Pages still indexing show the section before any match does.
@@ -2521,11 +3297,10 @@ test("the body-search chunk loads on the first listed query, not before", async 
   const calls = [];
   const chunk = heldChunk();
   const tool = searchingTool(calls, () => bodyAnswer([bodyHit(7)]));
-  const app = await mount(
-    createElement(Library, libraryProps({ tool, loadBodySearch: chunk.load })),
-  );
+  const props = libraryProps({ tool, loadBodySearch: chunk.load });
+  const app = await mount(createElement(Library, props));
   const { host } = app;
-  await click(tab(host, "Your items"));
+  await app.rerender(createElement(Library, { ...props, view: { access: "owned" } }));
   await settle();
   assert.equal(chunk.loads, 0, "listing without a query loads nothing");
   await searchFor(host, "heron");
@@ -2771,69 +3546,7 @@ test("the library refreshes the Inbox count after it paints and on focus, and In
   await badge.unmount();
 });
 
-test("ProjectFilterBar caps inline chits above 5, promotes the active Project, and filters via popover", async () => {
-  const many = Array.from({ length: 12 }, (_, index) => ({
-    project_id: `prj_00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
-    title: `Project ${index + 1}`,
-  }));
-  const picked = [];
-  const opened = [];
-  let created = 0;
-  assert.equal(visibleProjects(many.slice(0, 5), null).overflow, 0);
-  const split = visibleProjects(many, many[9].project_id);
-  assert.equal(split.inline.length, 4);
-  assert.equal(split.inline[0].project_id, many[9].project_id, "active overflow Project promotes");
-  assert.equal(split.overflow, 8);
-
-  const app = await mount(
-    createElement(ProjectFilterBar, {
-      projects: many,
-      selectedProjectId: null,
-      onSelect: (projectId) => picked.push(projectId),
-      onOpenProject: (projectId) => opened.push(projectId),
-      onCreateProject: () => created++,
-    }),
-  );
-  const { host } = app;
-  assert.deepEqual(text(host, ".project-chit-label"), [
-    "Project 1",
-    "Project 2",
-    "Project 3",
-    "Project 4",
-  ]);
-  const more = host.querySelector(".project-chit-more");
-  assert.match(more.textContent, /All Projects.*12/);
-  await click(more);
-  const input = host.querySelector('.project-popover input[type="search"]');
-  assert.ok(input);
-  await setInput(input, "Project 11");
-  assert.deepEqual(text(host, ".project-popover-name"), ["Project 11"]);
-  await click(host.querySelector(".project-popover-open"));
-  assert.deepEqual(opened, [many[10].project_id]);
-  await click(more);
-  await click(host.querySelectorAll(".project-popover-pick")[10]);
-  assert.deepEqual(picked, [many[10].project_id]);
-  assert.equal(host.querySelector(".project-popover"), null, "picking closes the popover");
-  // Escape closes the popover and returns focus to the trigger.
-  await click(more);
-  assert.ok(host.querySelector(".project-popover"));
-  await act(() =>
-    document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
-  );
-  assert.equal(host.querySelector(".project-popover"), null);
-  assert.equal(document.activeElement, more);
-  // Outside pointerdown dismisses the popover.
-  await click(more);
-  assert.ok(host.querySelector(".project-popover"));
-  await act(() => document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true })));
-  assert.equal(host.querySelector(".project-popover"), null);
-  await click(more);
-  await click(host.querySelector(".project-popover-create"));
-  assert.equal(created, 1);
-  await app.unmount();
-});
-
-test("Project banner Add Page is offered only for owner and editor roles while New Page stays constant", async () => {
+test("Project banner Add Page is offered only for owner and editor roles, and the head has no New Page", async () => {
   for (const [role, expectsProjectCreate] of [
     ["owner", true],
     ["editor", true],
@@ -2862,10 +3575,8 @@ test("Project banner Add Page is offered only for owner and editor roles while N
         }),
       ),
     );
-    const primary = app.host.querySelector(".library-create-button");
-    assert.equal(primary.textContent.trim(), "New Page", `role ${role} keeps top-right New Page`);
-    await click(primary);
-    assert.deepEqual(created, ["plain"]);
+    assert.equal(head(app.host).create, false, `role ${role}: a Project's list has no New Page`);
+    assert.deepEqual(created, []);
 
     const addBtn = app.host.querySelector(".library-project-add");
     if (expectsProjectCreate) {
@@ -3533,5 +4244,608 @@ test("a row without its newest message's id still opens its Page and marks nothi
     assert.deepEqual(opened, [[id(1), { slug: "Plan-1", thread: "t1" }]]);
   } finally {
     await unmount();
+  }
+});
+
+// Home (/): the Library with `home` and the plain view.
+const homeProps = (overrides) =>
+  libraryProps({
+    home: true,
+    projects: PROJECTS,
+    clock: fixedClock(),
+    onHome: () => {},
+    onShowAll: () => {},
+    onShowProjects: () => {},
+    ...overrides,
+  });
+const homeTitles = (host, selector) =>
+  [...host.querySelectorAll(selector)].map((element) => element.textContent);
+
+test("Home shows its sections from one listing that carries cards, and none of the list's controls", async () => {
+  const calls = [];
+  const app = await mount(createElement(Library, homeProps({ tool: catalogTool(calls) })));
+  const { host } = app;
+  const lists = calls.filter((args) => args.limit);
+  assert.equal(lists.length, 2, "StrictMode's two loads: one list_pages for the whole screen");
+  assert.ok(
+    lists.every((args) => args.include_cards === true),
+    "the previews ride on the listing",
+  );
+  assert.equal(host.querySelector("main.library-home h1")?.textContent, "Home");
+  assert.deepEqual(homeTitles(host, ".home-recent .home-card-title"), [
+    // The listing's order, as it answered.
+    "Roadmap",
+    "Their plan",
+    "Loose notes",
+    "Launch",
+    "Archive",
+  ]);
+  assert.deepEqual(homeTitles(host, ".home-projects .home-project-title"), ["Launch", "Notes"]);
+  assert.deepEqual(
+    homeTitles(host, ".home-projects .home-meta"),
+    ["2 Pages", "1 Page"],
+    "a finished listing gives exact counts, and nothing about people",
+  );
+  const loose = host.querySelector(".home-loose")?.textContent ?? "";
+  assert.match(loose, /Loose Pages/);
+  assert.match(loose, /1 Page · not in a Project/);
+  assert.deepEqual(homeTitles(host, ".home-loose .home-loose-title"), ["Loose notes"]);
+  assert.equal(host.querySelector(".home-rows"), null, "five Pages leave nothing for Also changed");
+  assert.equal(host.querySelector('[role="group"][aria-label="Show"]'), null, "no tab row");
+  assert.deepEqual(
+    [...host.querySelectorAll('nav.home-lists[aria-label="Lists"] a')].map((element) => [
+      element.textContent.trim(),
+      element.getAttribute("href"),
+    ]),
+    [
+      ["All Pages", "/pages"],
+      ["Shared with you", "/?show=shared"],
+      ["Trash", "/trash"],
+    ],
+  );
+  assert.equal(host.querySelector("a.index-back-link"), null, "Home has no way back to itself");
+  for (const label of ["Display", "Group by"])
+    assert.equal(host.querySelector(`[role="group"][aria-label="${label}"]`), null, label);
+  assert.ok(!menuButton(host, "Sort"), "no Sort on Home");
+  assert.equal(host.querySelector(".project-filter-bar"), null, "no Project filter on Home");
+  assert.ok(button(host, "New Page"));
+  await app.unmount();
+});
+
+test("Home's links lead to the full list and to /projects", async () => {
+  const went = [];
+  const app = await mount(
+    createElement(
+      Library,
+      homeProps({
+        tool: catalogTool(
+          [],
+          Array.from({ length: 7 }, (_, index) => ({
+            page_id: id(index + 1),
+            title: `Fixture ${index + 1}`,
+            updated_at: ago((index + 1) * HOUR),
+          })),
+        ),
+        onShowAll: () => went.push("all"),
+        onShowProjects: () => went.push("projects"),
+      }),
+    ),
+  );
+  const { host } = app;
+  assert.deepEqual(
+    homeTitles(host, ".home-rows .home-row-title"),
+    ["Fixture 6", "Fixture 7"],
+    "Also changed continues after Jump back in",
+  );
+  const link = (name) =>
+    [...host.querySelectorAll("a.home-link")].find((element) => element.textContent === name);
+  assert.equal(link("See everything that changed").getAttribute("href"), "/pages");
+  assert.equal(link("All 2 Projects").getAttribute("href"), "/projects");
+  await click(link("See everything that changed"));
+  await click(link("All 2 Projects"));
+  assert.deepEqual(went, ["all", "projects"]);
+  await app.unmount();
+});
+
+test("a search, a filter or another view at / shows the list in place of Home", async () => {
+  const props = homeProps({ tool: catalogTool() });
+  const app = await mount(createElement(Library, props));
+  const { host } = app;
+  assert.ok(host.querySelector("main.library-home"));
+  for (const view of [
+    { access: "shared" },
+    { projectId },
+    { sort: "title" },
+    { group: "project" },
+  ]) {
+    await app.rerender(createElement(Library, { ...props, view }));
+    await settle();
+    assert.equal(host.querySelector("main.library-home"), null, JSON.stringify(view));
+    assert.equal(host.querySelector(".home"), null, JSON.stringify(view));
+    assert.equal(host.querySelector("nav.home-lists"), null, `${JSON.stringify(view)}: no links`);
+    assert.equal(head(host).home, "/", `${JSON.stringify(view)}: the list's head leads Home`);
+  }
+  await app.rerender(createElement(Library, props));
+  await settle();
+  assert.ok(host.querySelector("main.library-home .home"), "the plain view is Home again");
+  await app.unmount();
+});
+
+test("Home with Projects and no Pages shows the Projects; with neither, the empty state", async () => {
+  const none = async (name) =>
+    name === "search_pages" ? noBodySearch() : { pages: [], next_cursor: null };
+  const withProjects = await mount(createElement(Library, homeProps({ tool: none })));
+  assert.deepEqual(homeTitles(withProjects.host, ".home-project-title"), ["Launch", "Notes"]);
+  assert.equal(withProjects.host.querySelector(".home-recent"), null);
+  assert.equal(withProjects.host.querySelector(".home-loose"), null);
+  assert.deepEqual(homeTitles(withProjects.host, ".home-projects .home-meta"), [
+    "0 Pages",
+    "0 Pages",
+  ]);
+  await withProjects.unmount();
+  const empty = await mount(createElement(Library, homeProps({ tool: none, projects: [] })));
+  assert.equal(empty.host.querySelector(".home"), null, "no empty sections");
+  assert.ok(empty.host.querySelector("main.library-home"));
+  assert.ok(button(empty.host, "New Page"));
+  await empty.unmount();
+});
+
+test("Home's counts are floors until the listing reaches its end", async () => {
+  const more = async (name, args) => {
+    if (name === "search_pages") return noBodySearch();
+    if (name === "page_cards") return { cards: {} };
+    return args.cursor
+      ? { pages: [{ page_id: id(9), title: "Tail", project_id: prjNotes }], next_cursor: null }
+      : { pages: CATALOG, next_cursor: "next" };
+  };
+  const app = await mount(createElement(Library, homeProps({ tool: more })));
+  const { host } = app;
+  assert.deepEqual(homeTitles(host, ".home-projects .home-meta"), ["2+ Pages", "1+ Pages"]);
+  assert.match(
+    host.querySelector(".home-loose")?.textContent ?? "",
+    /1\+ Pages · not in a Project/,
+  );
+  await app.unmount();
+});
+
+test("Home never draws rows another view left while its own first page loads", async () => {
+  const answer = deferred();
+  let hold = false;
+  const tool = async (name, args) => {
+    if (name === "search_pages") return noBodySearch();
+    if (name === "page_cards") return { cards: {} };
+    if (hold && !args.access) await answer.promise;
+    return {
+      pages: CATALOG.filter((page) => !args.access || page.shared === true),
+      next_cursor: null,
+    };
+  };
+  // The listing's memory of the plain view would paint it at once; this
+  // library has none, as a tab that opened on Shared with you has none.
+  const props = homeProps({ tool, view: { access: "shared" } });
+  const app = await mount(createElement(Library, props));
+  const { host } = app;
+  assert.deepEqual(
+    [...host.querySelectorAll(".index-row-link")].map((link) => link.textContent),
+    ["Their plan"],
+  );
+  hold = true;
+  await app.rerender(createElement(Library, { ...props, view: {} }));
+  await settle();
+  assert.ok(host.querySelector("main.library-home"), "the address is Home's");
+  assert.deepEqual(homeTitles(host, ".home-card-title"), [], "the shared rows are not Home's");
+  assert.equal(host.querySelector(".index-row-link"), null, "nor a list's");
+  assert.ok(host.querySelector('[role="status"]'), "a skeleton holds the place");
+  answer.resolve();
+  await settle();
+  assert.deepEqual(homeTitles(host, ".home-recent .home-card-title").length, 5);
+  await app.unmount();
+});
+
+test("Home's list links open All Pages, Shared with you and Trash", async () => {
+  const went = [];
+  const views = [];
+  const calls = [];
+  const props = homeProps({
+    tool: catalogTool(calls),
+    onShowAll: (view) => went.push(["all", view]),
+    onTrash: () => went.push(["trash"]),
+    onViewChange: (view, how) => views.push([view, how]),
+  });
+  const app = await mount(createElement(Library, props));
+  const { host } = app;
+  const link = (name) =>
+    [...host.querySelectorAll("nav.home-lists a")].find(
+      (element) => element.textContent.trim() === name,
+    );
+  await click(link("All Pages"));
+  await click(link("Trash"));
+  assert.deepEqual(went, [["all", undefined], ["trash"]]);
+  await click(link("All Pages"), { metaKey: true });
+  assert.equal(went.length, 2, "a modified click stays with the browser");
+  assert.deepEqual(views, []);
+  await click(link("Shared with you"));
+  await settle();
+  assert.equal(views.at(-1)[0].access, "shared");
+  assert.deepEqual(views.at(-1)[1], { replace: false }, "the choice pushes a history entry");
+  assert.equal(calls.at(-1).access, "shared");
+  assert.equal(host.querySelector("main.library-home"), null);
+  assert.deepEqual(head(host), {
+    title: "Shared with you",
+    note: "1 Page · 1 person",
+    create: false,
+    home: "/",
+  });
+  await app.unmount();
+});
+
+/** list_pages over `pages` with a `loose_count`, as the server answers it. */
+const countedTool =
+  (pages, looseCount, calls = []) =>
+  async (name, args) => {
+    if (name === "search_pages") return noBodySearch();
+    if (name === "page_cards") return { cards: {} };
+    calls.push(args);
+    return {
+      pages:
+        args.project_id === "none"
+          ? pages.filter((page) => !page.project_id && !page.shared)
+          : pages,
+      next_cursor: null,
+      loose_count: looseCount,
+      principal: "user:alice",
+    };
+  };
+
+test("Home with Pages and no Projects lists Loose Pages as its main list", async () => {
+  const pages = Array.from({ length: 7 }, (_, n) => ({
+    page_id: id(n + 1),
+    title: `Draft ${n + 1}`,
+    updated_at: ago((n + 1) * HOUR),
+  }));
+  const went = [];
+  const props = homeProps({
+    tool: countedTool(pages, 30),
+    projects: [],
+    onCreateProject: () => {},
+    onShowAll: (view) => went.push(view),
+  });
+  const app = await mount(createElement(Library, props));
+  const { host } = app;
+  assert.equal(host.querySelector(".home-projects"), null, "no grid of covers");
+  assert.equal(host.querySelector(".home-loose"), null, "no card");
+  const headings = homeTitles(host, ".home h2");
+  assert.deepEqual(headings, ["Jump back in", "Projects", "Loose Pages"], "no Also changed");
+  assert.ok(host.querySelector(".home-new-project"), "the way to a first Project");
+  const section = [...host.querySelectorAll(".home section")].at(2);
+  assert.match(section.querySelector(".home-caption").textContent, /^30 Pages · not in a Project$/);
+  assert.equal(section.querySelectorAll(".home-row").length, 7);
+  const all = [...section.querySelectorAll("a")].find(
+    (link) => link.textContent === "All 30 Loose Pages",
+  );
+  assert.equal(all.getAttribute("href"), "/pages?show=owned&project=none");
+  await click(all);
+  assert.deepEqual(went, [{ projectId: "none" }]);
+
+  // Before list_projects answers, the shape is unknown: neither shows.
+  await app.rerender(createElement(Library, { ...props, projectsStatus: "loading" }));
+  await settle();
+  assert.deepEqual(homeTitles(host, ".home h2"), ["Jump back in", "Also changed"]);
+  await app.unmount();
+});
+
+test("Home's Loose Pages card shows the listing's count and opens the Pages in no Project", async () => {
+  const went = [];
+  const app = await mount(
+    createElement(
+      Library,
+      homeProps({ tool: countedTool(CATALOG, 212), onShowAll: (view) => went.push(view) }),
+    ),
+  );
+  const { host } = app;
+  const card = host.querySelector(".home-loose");
+  assert.match(card.querySelector(".home-meta").textContent, /^212 Pages · not in a Project$/);
+  assert.deepEqual(homeTitles(card, ".home-loose-title"), ["Loose notes"]);
+  const name = card.querySelector(".home-loose-link");
+  assert.equal(name.getAttribute("href"), "/pages?show=owned&project=none");
+  await click(card.querySelector(".home-loose-all"));
+  assert.deepEqual(went, [{ projectId: "none" }]);
+  await app.unmount();
+});
+
+test("the Loose Pages view lists project_id none as a grid under its own head", async () => {
+  const calls = [];
+  const views = [];
+  const went = [];
+  const app = await mount(
+    createElement(
+      Library,
+      libraryProps({
+        tool: countedTool(CATALOG, 1, calls),
+        projects: PROJECTS,
+        view: { projectId: "none" },
+        onViewChange: (view) => views.push(view),
+        onHome: () => went.push("home"),
+        onCreate: () => went.push("create"),
+      }),
+    ),
+  );
+  const { host } = app;
+  assert.ok(calls.every((args) => args.project_id === "none" && args.access === "owned"));
+  // The first request already asks for the grid's cards.
+  assert.equal(calls[0].include_cards, true);
+  // A grid whatever display the browser remembers, in the sort's order.
+  assert.deepEqual(
+    [...host.querySelectorAll(".index-card-title")].map((title) => title.textContent),
+    ["Loose notes"],
+  );
+  assert.equal(host.querySelector(".index-row-link"), null);
+  assert.deepEqual(text(host, "h1"), ["Loose Pages 1 Page"]);
+  assert.deepEqual(head(host), { title: "Loose Pages", note: "1 Page", create: true, home: "/" });
+  // None of the library's chrome: tabs, Project bar, grouping, display.
+  for (const gone of [
+    ".library-tab",
+    ".home-lists",
+    '[aria-label="Group by"]',
+    ".library-project-banner",
+    ".library-display",
+  ])
+    assert.equal(host.querySelector(gone), null, gone);
+  assert.deepEqual(text(host, ".library-options button"), ["Last activity", "Title"], "Sort alone");
+  await click(host.querySelector(".index-back-link"));
+  await click(host.querySelector(".library-list-heading button"));
+  assert.deepEqual(went, ["home", "create"]);
+  assert.deepEqual(views, [], "nothing here changes the view");
+  await app.unmount();
+});
+
+test("Home takes the Loose Pages count only from its own account's answer", async () => {
+  let answering = "user:mallory";
+  const tool = async (name) => {
+    if (name === "search_pages") return noBodySearch();
+    if (name === "page_cards") return { cards: {} };
+    return { pages: CATALOG, next_cursor: null, loose_count: 212, principal: answering };
+  };
+  const app = await mount(createElement(Library, homeProps({ tool })));
+  const { host } = app;
+  assert.match(
+    host.querySelector(".home-loose .home-meta").textContent,
+    /^1 Page · not in a Project$/,
+    "another account's count is not shown; the loaded rows are counted",
+  );
+  await app.unmount();
+  answering = "user:alice";
+  const own = await mount(createElement(Library, homeProps({ tool })));
+  assert.match(own.host.querySelector(".home-loose .home-meta").textContent, /^212 Pages/);
+  await own.unmount();
+});
+
+test("All Pages omits group, sort and display controls while Get started is shown", async () => {
+  let holdRecheck = false;
+  let pendingRecheck = null;
+  const tool = async (name) => {
+    if (name === "search_pages") return noBodySearch();
+    if (name === "page_cards") return { cards: {} };
+    if (name === "list_pages" && holdRecheck) {
+      holdRecheck = false;
+      return new Promise((resolve) => {
+        pendingRecheck = resolve;
+      });
+    }
+    return { pages: [], next_cursor: null, principal: "user:alice" };
+  };
+  const base = libraryProps({ tool, onStarter: async () => {} });
+  const app = await mount(createElement(Library, base));
+  assert.equal(
+    app.host.querySelector(".library-options"),
+    null,
+    "no filter/sort/display controls over Get started",
+  );
+  // A tab-return recheck keeps Get started steady and never flashes controls.
+  holdRecheck = true;
+  await act(async () => {
+    window.dispatchEvent(new window.Event("blur"));
+    window.dispatchEvent(new window.Event("focus"));
+  });
+  await settle();
+  assert.ok(pendingRecheck, "blur+focus triggers a background recheck");
+  assert.equal(
+    app.host.querySelector(".library-options"),
+    null,
+    "controls stay absent during background recheck",
+  );
+  pendingRecheck({ pages: [], next_cursor: null, principal: "user:alice" });
+  await settle();
+  // A search leaves Get started and restores the list's sort/display controls.
+  await app.rerender(createElement(Library, { ...base, view: { query: "notes" } }));
+  await settle();
+  assert.ok(app.host.querySelector(".library-options"), "controls return during search");
+  // Clearing search returns to Get started and removes the controls again.
+  await app.rerender(createElement(Library, base));
+  await settle();
+  assert.equal(app.host.querySelector(".library-options"), null, "controls vanish again");
+  await app.unmount();
+});
+
+test("a local copy holds back Get started only when the list shows it", async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    asked.push(String(url));
+    return Response.json([{ id: "weekly" }]);
+  });
+  const synced = {
+    page_id: id(90),
+    title: "Trashed plan",
+    pending: false,
+    registered: true,
+    owned: true,
+  };
+  const revoked = { ...synced, title: "Their plan", pending: true, owned: false };
+  const draft = { ...synced, title: "Draft", pending: true, registered: false };
+  for (const [props, screen] of [
+    [homeProps, "Home"],
+    [libraryProps, "All Pages"],
+  ])
+    for (const [copy, shown] of [
+      [synced, false],
+      [revoked, false],
+      [draft, true],
+    ]) {
+      asked.length = 0;
+      const app = await mount(
+        createElement(
+          Library,
+          props({
+            tool: catalogTool([], []),
+            projects: [],
+            drafts: [copy],
+            onStarter: async () => {},
+          }),
+        ),
+      );
+      await settle();
+      const at = `${copy.title} on ${screen}`;
+      assert.equal(app.host.textContent.includes(copy.title), shown, at);
+      assert.equal(!!app.host.querySelector(".get-started"), !shown, at);
+      assert.equal(asked.includes("/api/starters"), !shown, at);
+      assert.equal(app.host.querySelector(".library-empty"), null, at);
+      await app.unmount();
+    }
+});
+
+const NONE = { pages: [], next_cursor: null, principal: "user:alice" };
+for (const [screen, base] of [
+  ["Home", (props) => homeProps({ projects: [], ...props })],
+  ["All Pages", libraryProps],
+]) {
+  test(`${screen}, empty, holds its skeleton until Projects answer and offers a failed request again`, async (t) => {
+    t.mock.method(globalThis, "fetch", async () => Response.json([{ id: "weekly" }]));
+    const asked = [];
+    const props = base({
+      tool: async () => NONE,
+      onRefreshProjects: (options) => asked.push(options ?? {}),
+    });
+    const show = (more) => createElement(Library, { ...props, ...more });
+    const app = await mount(show({ projectsStatus: "idle" }));
+    const { host } = app;
+    const parts = () => ({
+      skeleton: !!host.querySelector(".library-body .nb-skeleton"),
+      failed: /Your Projects didn’t load\./.test(host.textContent),
+      line: !!host.querySelector(".library-empty"),
+      started: !!host.querySelector(".get-started"),
+    });
+    const none = { skeleton: false, failed: false, line: false, started: false };
+    assert.deepEqual(parts(), { ...none, skeleton: true }, "nothing asked yet");
+    await app.rerender(show({ projectsStatus: "loading" }));
+    assert.deepEqual(parts(), { ...none, skeleton: true });
+    await app.rerender(show({ projectsStatus: "failed" }));
+    assert.deepEqual(parts(), { ...none, failed: true });
+    button(host, "Try again").focus();
+    await click(button(host, "Try again"));
+    assert.deepEqual(asked, [{}]);
+    await app.rerender(show({ projectsStatus: "loading" }));
+    assert.deepEqual(parts(), { ...none, skeleton: true }, "the retry is in flight");
+    const focused = () => document.activeElement?.tagName;
+    assert.equal(focused(), "H1", "focus moves to the heading");
+    await app.rerender(show({ onStarter: async () => {} }));
+    await settle();
+    assert.equal(parts().started, true);
+    assert.equal(parts().line, false);
+    assert.equal(focused(), "H1", "and stays there through the answer");
+    await app.unmount();
+  });
+}
+
+// Get started draws as soon as its gate opens, so one early render would flash
+// it over a reload. The observer sees every commit, not just the settled ones.
+for (const [screen, base] of [
+  ["Home", homeProps],
+  ["All Pages", libraryProps],
+])
+  for (const [holds, pages, projects] of [
+    ["Projects and no Pages", [], PROJECTS],
+    ["Pages and no Projects", CATALOG, []],
+    ["both", CATALOG, PROJECTS],
+  ])
+    for (const first of ["list_pages", "list_projects"])
+      test(`reloading ${screen} with ${holds} never shows Get started when ${first} answers first`, async (t) => {
+        const asked = [];
+        t.mock.method(globalThis, "fetch", async (url) => {
+          asked.push(String(url));
+          return Response.json([{ id: "weekly" }]);
+        });
+        let answerPages;
+        const listed = new Promise((resolve) => (answerPages = resolve));
+        // The starter callback stays set throughout: the library's own gate
+        // holds even if the shell offers it too early.
+        const props = base({ tool: () => listed, onStarter: async () => {} });
+        const show = (more) => createElement(Library, { ...props, ...more });
+        const app = await mount(show({ projects: [], projectsStatus: "loading" }));
+        let flashed = !!app.host.querySelector(".get-started");
+        const observer = new window.MutationObserver((records) => {
+          for (const { addedNodes } of records)
+            for (const node of addedNodes)
+              if (node.matches?.(".get-started") || node.querySelector?.(".get-started"))
+                flashed = true;
+        });
+        observer.observe(app.host, { childList: true, subtree: true });
+        const steps = {
+          list_pages: () =>
+            act(() => answerPages({ pages, next_cursor: null, principal: "user:alice" })),
+          list_projects: () => app.rerender(show({ projects, projectsStatus: "ready" })),
+        };
+        const second = first === "list_pages" ? "list_projects" : "list_pages";
+        for (const step of [first, second]) {
+          await steps[step]();
+          await settle();
+        }
+        await settle();
+        observer.disconnect();
+        assert.equal(flashed, false);
+        assert.equal(asked.includes("/api/starters"), false, "nor asks for its examples");
+        await app.unmount();
+      });
+
+// No browser sign-in lacks write; this keeps the text right for a credential
+// that does, if one reaches the library.
+test("a read-only account with nothing listed isn't asked to write", async () => {
+  for (const view of [{}, { access: "owned" }]) {
+    const app = await mount(
+      createElement(Library, libraryProps({ tool: async () => NONE, view, canWrite: false })),
+    );
+    assert.equal(
+      app.host.querySelector(".library-empty").textContent,
+      "No Pages yet. Pages shared with you appear under Shared with you.",
+    );
+    await app.unmount();
+  }
+});
+
+test("Get started counts the Pages in Trash from this account's own answer", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json([{ id: "weekly" }]));
+  for (const [principal, line] of [
+    ["user:alice", "4 in Trash"],
+    ["user:mallory", undefined],
+  ]) {
+    let trash = 0;
+    const app = await mount(
+      createElement(
+        Library,
+        homeProps({
+          projects: [],
+          tool: async () => ({ ...NONE, principal, quota: { limit: 9, count: 0, trash_count: 4 } }),
+          onStarter: async () => {},
+          onTrash: () => trash++,
+        }),
+      ),
+    );
+    await settle();
+    const link = app.host.querySelector(".get-started-trash a");
+    assert.equal(link?.textContent, line);
+    if (link) {
+      await click(link);
+      assert.equal(trash, 1);
+    }
+    await app.unmount();
   }
 });

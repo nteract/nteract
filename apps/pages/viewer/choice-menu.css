@@ -1,0 +1,152 @@
+/* A choice menu (ChoiceMenu.tsx): the library's Sort. Injected by the chunk
+   that draws it (scripts/browser-lazy-styles.mjs), after app.css. */
+/* Library choice menus (ChoiceMenu.tsx, e.g. Sort). */
+.library-menu-root {
+  position: relative;
+}
+.library-menu-button svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+}
+.library-menu-button .library-menu-chevron {
+  width: 14px;
+  height: 14px;
+}
+.library-menu-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.library-menu-button[aria-expanded="true"] {
+  background: var(--accent);
+}
+.library-menu-button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.library-menu-button[aria-disabled="true"]:hover {
+  background: transparent;
+}
+.library-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 20;
+  display: grid;
+  min-width: 13rem;
+  max-width: min(20rem, calc(100vw - 2rem));
+  max-height: min(22rem, calc(100dvh - 10rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+}
+.library-menu-start {
+  left: 0;
+}
+/* The phone sheet's title (ChoiceMenu.tsx); the desktop menu sits under its
+   button, which names it. */
+.library-menu-title {
+  display: none;
+}
+.library-menu-end {
+  right: 0;
+}
+.library-menu .library-menu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  min-height: 36px;
+  padding: 0.45rem 0.6rem;
+  border: 0;
+  border-radius: 0.45rem;
+  font-size: 0.875rem;
+  text-align: start;
+}
+.library-menu .library-menu-item:focus-visible {
+  outline-offset: -2px;
+  background: var(--accent);
+}
+.library-menu-check {
+  margin-top: 0.1rem;
+  visibility: hidden;
+}
+.library-menu-item[aria-checked="true"] .library-menu-check {
+  visibility: visible;
+}
+.library-menu-item[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.library-menu-item[aria-disabled="true"] .library-menu-label {
+  color: var(--muted-foreground);
+}
+.library-menu-text {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+.library-menu-label {
+  overflow-wrap: anywhere;
+}
+.library-menu-note {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+.library-menu-separator {
+  height: 1px;
+  margin: 0.3rem 0.25rem;
+  background: var(--border);
+}
+.library-menu-action .library-menu-check {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+  visibility: visible;
+}
+.library-menu-action[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.library-menu-action[aria-disabled="true"] .library-menu-label,
+.library-menu-action[aria-disabled="true"] .library-menu-check {
+  color: var(--muted-foreground);
+  opacity: 0.6;
+}
+@media (max-width: 640px) {
+  .library-menu-button {
+    width: 100%;
+    min-height: 44px;
+    max-width: none;
+    justify-content: flex-start;
+  }
+  .library-menu-button .library-menu-chevron {
+    margin-inline-start: auto;
+  }
+  .library-menu {
+    position: fixed;
+    top: auto;
+    right: 0.75rem;
+    bottom: calc(0.75rem + env(safe-area-inset-bottom));
+    left: 0.75rem;
+    max-width: none;
+    max-height: 60dvh;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sheet);
+  }
+  .library-menu-title {
+    display: block;
+    margin: 0;
+    padding: 0.5rem 0.6rem 0.35rem;
+    color: var(--muted-foreground);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  .library-menu .library-menu-item {
+    min-height: 44px;
+    align-items: center;
+  }
+}

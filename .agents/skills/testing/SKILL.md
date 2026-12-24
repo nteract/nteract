@@ -41,7 +41,7 @@ After making changes, run the narrowest credible test first, then broader checks
 | `apps/pages/**` | `pnpm --dir apps/pages exec npx tsx --tsconfig tsconfig.runtime.json --test <file>.test.mjs` then `pnpm --dir apps/pages run typecheck && pnpm --dir apps/pages run build` |
 | `python/runtimed/src/**` | `pytest python/runtimed/tests/test_session_unit.py -v` |
 
-For `apps/pages`, run `pnpm --dir apps/pages run setup` after any install, and run unit suites and local `celld` browser E2Es one at a time unthrottled (running them concurrently or under `taskpolicy` causes false timing failures).
+For `apps/pages`, run unit suites and local `celld` browser E2Es one at a time unthrottled (running them concurrently or under `taskpolicy` causes false timing failures).
 
 Multiple crates: `cargo test -p runtimed -p notebook-doc`.
 

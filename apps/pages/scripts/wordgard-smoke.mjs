@@ -274,8 +274,9 @@ async function assertStableSelectionToolbar(page) {
       for (const name of [
         "Undo",
         "Redo",
-        "Insert table",
-        "Insert image",
+        "Insert",
+        "Strikethrough",
+        "Inline code",
         "Bulleted list",
         "Numbered list",
         "Task list",
@@ -591,6 +592,23 @@ try {
   const previewPill = a.locator(".math-preview-pill");
   await expect(inlineReveal).toBeVisible();
   await expect(previewPill).toBeVisible();
+  // The pill's Cancel discards the draft and its Done commits, on desktop too.
+  await inlineReveal.getByLabel("LaTeX equation").fill("x^9");
+  await previewPill.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(previewPill).toHaveCount(0);
+  await expect(content(a).locator(".pages-equation annotation").first()).toHaveText("x^2");
+  await expect
+    .poll(() => a.evaluate(() => !!document.activeElement?.closest("wg-content")))
+    .toBe(true);
+  await a.getByRole("button", { name: "Edit equation: x^2", exact: true }).click();
+  await inlineReveal.getByLabel("LaTeX equation").fill("x^4");
+  await previewPill.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(previewPill).toHaveCount(0);
+  await expect(content(a).locator(".pages-equation annotation").first()).toHaveText("x^4");
+  await expect
+    .poll(() => a.evaluate(() => !!document.activeElement?.closest("wg-content")))
+    .toBe(true);
+  await a.getByRole("button", { name: "Edit equation: x^4", exact: true }).click();
   await inlineReveal.getByLabel("LaTeX equation").fill("x^3");
   await expect(previewPill.locator("annotation").first()).toHaveText("x^3");
   await inlineReveal.getByLabel("LaTeX equation").press("Enter");
@@ -1074,7 +1092,8 @@ try {
   await a.keyboard.press("Shift+Enter");
   await a.keyboard.type("three");
   await selectText(a, "two");
-  await a.getByRole("combobox", { name: "Text style" }).selectOption("h1");
+  await a.getByRole("button", { name: "Text, text style" }).click();
+  await a.getByRole("menuitemradio", { name: "H1, Heading 1" }).click();
   await expect(content(a).locator("h1")).toHaveText("two");
   // `* ` starts a bulleted list, as `- ` does.
   await selectText(a, "three");
@@ -1265,10 +1284,15 @@ try {
   const expanded = a.getByRole("dialog", { name: "Diagram" });
   await expect(expanded).toBeVisible();
   await expect(expanded.locator(".diagram-viewer-stage")).toBeFocused();
-  await expect(expanded.locator("svg.pele")).toContainText("Warehouse");
+  const expandedDiagram = expanded.locator("svg.pele");
+  await expect(expandedDiagram).toContainText("Warehouse");
+  // The owner's preview action shrinks the stage. ResizeObserver refits the SVG
+  // on a later frame, so wait for the whole diagram before measuring its bounds.
+  await expect(expanded.getByRole("button", { name: "Use as link preview" })).toBeVisible();
+  await expect(expandedDiagram).toBeInViewport({ ratio: 1 });
   {
     const stageBox = await expanded.locator(".diagram-viewer-stage").boundingBox();
-    const fitted = await expanded.locator("svg.pele").boundingBox();
+    const fitted = await expandedDiagram.boundingBox();
     assert.ok(
       fitted.x >= stageBox.x && fitted.x + fitted.width <= stageBox.x + stageBox.width + 1,
       "the expanded diagram starts fitted to the viewport",
@@ -1396,7 +1420,7 @@ try {
   await a.keyboard.press("Shift+ArrowLeft");
   const codeBar = a.getByRole("toolbar", { name: "Code block actions" });
   await expect(codeBar).toHaveClass(/is-floating/);
-  await expect(codeBar.getByRole("combobox", { name: "Text style" })).toBeVisible();
+  await expect(codeBar.getByRole("button", { name: "Code, text style" })).toBeVisible();
   await expect(codeBar.getByRole("button", { name: "Bold", exact: true })).toHaveCount(0);
   const barBox = await codeBar.boundingBox(),
     codeBox = await pastedCode.boundingBox();

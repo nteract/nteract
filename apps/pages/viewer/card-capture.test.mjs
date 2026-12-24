@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { BehaviorSubject, Subject, VirtualTimeScheduler } from "rxjs";
 import { runTable } from "../shared/machine-test.ts";
 import {
+  CARD_CAPTURE_HOLD_MS,
   CARD_CAPTURE_IDLE_MS,
   CARD_CAPTURE_REST_MS,
   CARD_HASH_DEBOUNCE_MS,
@@ -16,7 +17,14 @@ import { captureAllowed } from "./card-raster.ts";
 const A = "a".repeat(64);
 const B = "b".repeat(64);
 const C = "c".repeat(64);
-const base = { hash: A, stored: null, known: true, visible: true, resting: false };
+const base = {
+  hash: A,
+  stored: null,
+  known: true,
+  visible: true,
+  resting: false,
+  declined: null,
+};
 const idle = (fields = {}) => ({ name: "idle", ...base, ...fields });
 const waiting = (fields = {}) => ({ name: "waiting", ...base, ...fields });
 const capturing = (fields = {}) => ({
@@ -115,7 +123,43 @@ const rows = [
     event: { type: "input" },
     expect: no(idle({ resting: true }), "nothing waits for quiet"),
   },
+  {
+    state: idle({ resting: true }),
+    event: { type: "declined", target: A },
+    expect: no(idle({ resting: true }), "not this capture"),
+  },
+  {
+    case: "holds",
+    label: "the hold ends during the rest: the rest still holds the capture back",
+    state: idle({ resting: true, declined: A }),
+    event: { type: "released" },
+    expect: ok(idle({ resting: true })),
+  },
+  {
+    case: "wants",
+    label: "the hold ends: the first screen gets another try after quiet",
+    state: idle({ declined: A }),
+    event: { type: "released" },
+    expect: ok(waiting(), [arm]),
+  },
+  {
+    case: "unheld",
+    state: idle(),
+    event: { type: "released" },
+    expect: no(idle(), "nothing is held"),
+  },
   // waiting
+  {
+    label: "a first screen that changed since the declined one waits on its own",
+    state: waiting({ hash: B, declined: A }),
+    event: { type: "released" },
+    expect: ok(waiting({ hash: B })),
+  },
+  {
+    state: waiting(),
+    event: { type: "declined", target: A },
+    expect: no(waiting(), "not this capture"),
+  },
   {
     case: "rearm",
     label: "any change restarts the quiet time",
@@ -230,6 +274,25 @@ const rows = [
     expect: no(capturing({ target: B, hash: B }), "not this capture"),
   },
   {
+    case: "mine",
+    label: "the first screen drew unfinished: nothing uploads, and its hash is held",
+    state: capturing(),
+    event: { type: "declined", target: A },
+    expect: ok(idle({ resting: true, declined: A }), [{ type: "hold" }]),
+  },
+  {
+    case: "stale",
+    state: capturing({ target: B, hash: B }),
+    event: { type: "declined", target: A },
+    expect: no(capturing({ target: B, hash: B }), "not this capture"),
+  },
+  {
+    label: "an earlier first screen's hold ends while a newer one captures",
+    state: capturing({ target: B, hash: B, declined: A }),
+    event: { type: "released" },
+    expect: ok(capturing({ target: B, hash: B })),
+  },
+  {
     label: "a slow capture outlives the rest: the next waits only for quiet",
     state: capturing(),
     event: { type: "rested" },
@@ -252,17 +315,19 @@ const rows = [
     { type: "elapsed" },
     { type: "captured", target: A, stored: A },
     { type: "failed", target: A },
+    { type: "declined", target: A },
     { type: "rested" },
+    { type: "released" },
     { type: "stop" },
   ].map((event) => ({ state: stopped(), event, expect: no(stopped(), "stopped") })),
 ];
 
 test("the card-capture machine covers every state and event", async () => {
   assert.deepEqual(await runTable(cardCaptureMachine, rows), {
-    rows: 50,
-    pairs: 40,
+    rows: 61,
+    pairs: 48,
     unreachable: 0,
-    cases: 19,
+    cases: 24,
   });
 });
 
@@ -404,6 +469,54 @@ test("a failed capture rests, then tries again", async () => {
   assert.equal(h.captures.length, 2);
 });
 
+/** What card-shell.ts throws when `accept` declines a mounted first screen. */
+const declinedDraw = (reason) =>
+  Object.assign(Error(`The card wasn't drawn: ${reason}`), { name: "CardDrawDeclined", reason });
+
+test("a declined capture holds its hash past the rest, then tries again", async () => {
+  const h = harness();
+  await h.tick();
+  h.hashes.next(A);
+  await h.advance(CARD_CAPTURE_IDLE_MS);
+  h.captures[0].reject(declinedDraw("waiting"));
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(
+    [h.capture.state.name, h.capture.state.declined, h.capture.state.stored],
+    ["idle", A, null],
+  );
+  // The rest ends, and an edit below the fold reports the same hash: the
+  // held first screen is not drawn again.
+  await h.advance(CARD_CAPTURE_REST_MS);
+  h.hashes.next(A);
+  await h.advance(CARD_CAPTURE_IDLE_MS * 2);
+  assert.equal(h.captures.length, 1);
+  await h.advance(CARD_CAPTURE_HOLD_MS - CARD_CAPTURE_REST_MS - CARD_CAPTURE_IDLE_MS * 2);
+  assert.equal(h.capture.state.declined, null);
+  await h.advance(CARD_CAPTURE_IDLE_MS);
+  assert.equal(h.captures.length, 2, "the hold ended: one more try");
+  h.captures[1].resolve(A);
+  await h.tick();
+  assert.equal(h.capture.state.stored, A);
+});
+
+test("a changed first screen captures while the declined one is held", async () => {
+  const h = harness();
+  await h.tick();
+  h.hashes.next(A);
+  await h.advance(CARD_CAPTURE_IDLE_MS);
+  h.captures[0].reject(declinedDraw("failed"));
+  await h.tick();
+  await h.tick();
+  h.hashes.next(B);
+  await h.advance(CARD_CAPTURE_REST_MS);
+  await h.advance(CARD_CAPTURE_IDLE_MS);
+  assert.deepEqual(
+    h.captures.map((entry) => entry.hash),
+    [A, B],
+  );
+});
+
 test("Save-Data and low-memory devices never capture", () => {
   assert.equal(captureAllowed({}), true);
   assert.equal(captureAllowed({ connection: { saveData: true } }), false);
@@ -422,7 +535,7 @@ test("Save-Data and low-memory devices never capture", () => {
 });
 
 /** captureCards over a fake session and document on virtual time. */
-function tab({ role = "owner" } = {}) {
+function tab({ role = "owner", unfinished = () => null } = {}) {
   const scheduler = new VirtualTimeScheduler();
   const listeners = new Set();
   const session = {
@@ -459,8 +572,12 @@ function tab({ role = "owner" } = {}) {
       },
     }),
     loadShell: async () => ({
+      // As card-shell.ts does: a first screen that mounted unfinished
+      // (`unfinished(draw)` names why) stops the draw before any raster.
       renderCardImages: async ({ signal, views, sources }) => {
         drawn.push({ signal, views, sources });
+        const reason = unfinished(drawn.length);
+        if (reason) throw declinedDraw(reason);
         return ["light", "dark"].map((theme) => ({
           theme,
           blob: new Blob([theme], { type: "image/webp" }),
@@ -535,6 +652,59 @@ test("captureCards: the owner's tab starts once its access shows, then captures 
   ]);
   t.stop();
   assert.equal(t.listeners.size, 0);
+});
+
+const uploads = (t) => t.requests.filter(([method]) => method === "PUT");
+
+test("captureCards: a view still loading uploads nothing, and draws again once the hold ends", async () => {
+  // The first draw finds the chart loading; by the second it has drawn.
+  const t = tab({ unfinished: (draw) => (draw === 1 ? "waiting" : null) });
+  await t.settle();
+  // The hash is built off the clock, so the quiet time starts a step later.
+  await t.advance(CARD_HASH_DEBOUNCE_MS);
+  await t.advance(CARD_CAPTURE_IDLE_MS);
+  assert.equal(t.drawn.length, 1);
+  assert.deepEqual(uploads(t), []);
+  await t.advance(CARD_CAPTURE_REST_MS);
+  await t.advance(CARD_CAPTURE_IDLE_MS);
+  assert.equal(t.drawn.length, 1, "the rest alone doesn't draw a held first screen");
+  await t.advance(CARD_CAPTURE_HOLD_MS);
+  await t.advance(CARD_CAPTURE_IDLE_MS);
+  assert.equal(t.drawn.length, 2);
+  assert.deepEqual(uploads(t), [
+    ["PUT", `/api/pages/${t.session.pageId}/card-image?hash=${A}&theme=light`],
+    ["PUT", `/api/pages/${t.session.pageId}/card-image?hash=${A}&theme=dark`],
+  ]);
+  t.stop();
+});
+
+test("captureCards: a failed view never uploads its error box", async () => {
+  const t = tab({ unfinished: () => "failed" });
+  await t.settle();
+  await t.advance(CARD_HASH_DEBOUNCE_MS);
+  await t.advance(CARD_CAPTURE_IDLE_MS);
+  assert.equal(t.drawn.length, 1);
+  // One draw per hold while the view stays broken, and never an upload.
+  for (let hold = 0; hold < 2; hold++) {
+    await t.advance(CARD_CAPTURE_HOLD_MS);
+    await t.advance(CARD_CAPTURE_IDLE_MS);
+  }
+  assert.equal(t.drawn.length, 3);
+  assert.deepEqual(uploads(t), []);
+  t.stop();
+});
+
+test("captureCards: a first screen whose views drew uploads both themes", async () => {
+  const t = tab();
+  await t.settle();
+  await t.advance(CARD_HASH_DEBOUNCE_MS);
+  await t.advance(CARD_CAPTURE_IDLE_MS);
+  assert.equal(t.drawn.length, 1);
+  assert.equal(uploads(t).length, 2);
+  // The stored hash is the local one: nothing draws again.
+  await t.advance(CARD_CAPTURE_HOLD_MS + CARD_CAPTURE_REST_MS);
+  assert.equal(t.drawn.length, 1);
+  t.stop();
 });
 
 test("captureCards: pagehide into the back/forward cache keeps the capture; a real unload stops it", async () => {

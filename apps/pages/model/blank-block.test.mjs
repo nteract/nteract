@@ -48,6 +48,7 @@ const MARK_VALUES = {
   strong: true,
   strike: true,
   highlight: "yellow",
+  color: "green",
   code: true,
 };
 const unknown = (type, parents, isEmbed) => ({

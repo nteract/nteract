@@ -1,14 +1,14 @@
 // The host-document replica's interpreter: discovery answers, lookups by a
-// derived id when something asks, lookups with a timeout, retries and the
-// look-again window on virtual time, an older host's answer, retirement, and
-// that the open document's changes reach `doc$`. Over a real host it syncs
-// the document, never sends a change for it, and finds a document the host
-// created after an earlier lookup missed, on the same connection.
+// derived id when something asks, lookups with a timeout, retries on virtual
+// time, a lookup that waits on the host after it answered "none", retirement,
+// and that the open document's changes reach `doc$`. Over a real host it
+// syncs the document, never sends a change for it, and finds a document the
+// host creates after it answered, on the same connection.
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { interpretAsDocumentId } from "../shared/automerge-url.ts";
-import { VirtualTimeScheduler, asyncScheduler } from "rxjs";
+import { VirtualTimeScheduler } from "rxjs";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { PlainHostStorage } from "../sync/plain-host-fixture.mjs";
@@ -19,15 +19,8 @@ import { PlainSync, treeOf } from "../worker/plain-sync.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { readableFormats } from "../model/document-types.ts";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
-import { MISSING_ATTEMPTS, lookAgainDelay, retryDelay } from "./host-doc-open-machine.ts";
-import {
-  LOOKUP_TIMEOUT_MS,
-  HostDocReplica,
-  UNAVAILABLE,
-  evictUnavailable,
-  monotonicClock,
-} from "./host-doc-replica.ts";
-import { monotonicNow } from "./monotonic.ts";
+import { retryDelay } from "./host-doc-open-machine.ts";
+import { LOOKUP_TIMEOUT_MS, HostDocReplica } from "./host-doc-replica.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const ID = "sources-1";
@@ -39,9 +32,10 @@ const none = { documents: { page: { id: "p", type: "pages.page", format: 3 } } }
  * as a find whose answer was already on its way does. */
 function heldFind({ ignoreAbort = false } = {}) {
   const calls = [];
-  const find = (id, { signal } = {}) =>
+  const find = (id, { signal, onMissing } = {}) =>
     new Promise((resolve, reject) => {
-      calls.push({ id, signal, resolve, reject });
+      // `miss()`: the host answers it has none, and the find stays pending.
+      calls.push({ id, signal, resolve, reject, miss: onMissing });
       if (!ignoreAbort)
         signal?.addEventListener("abort", () => reject(signal.reason ?? Error("aborted")));
     });
@@ -64,21 +58,14 @@ function handleOf(doc) {
   };
 }
 
-function replica({ link = () => 1, linked, stored, derive, ignoreAbort, clock } = {}) {
+function replica({ linked, stored, derive, ignoreAbort } = {}) {
   const scheduler = new VirtualTimeScheduler();
-  // The wall clock: the scheduler's own now(), which a test can set back.
-  let shift = 0;
-  scheduler.now = () => scheduler.frame + shift;
   const repo = heldFind({ ignoreAbort });
-  const forgotten = [];
   const derivations = [];
   const sources = new HostDocReplica({
     find: repo.find,
-    forget: async (id) => forgotten.push(id),
-    link,
     ...(linked && { linked }),
     ...(stored && { stored }),
-    ...(clock && { clock: clock(scheduler) }),
     scheduler,
     ...(derive !== null && {
       derive: async () => {
@@ -105,15 +92,14 @@ function replica({ link = () => 1, linked, stored, derive, ignoreAbort, clock } 
     scheduler,
     docs,
     advance,
-    forgotten,
     derivations,
     state: () => sources.state$.snapshot(),
-    /** Set the wall clock back `ms` without advancing any timer. */
-    setWallBack: (ms) => (shift -= ms),
   };
 }
 
 const DERIVED = "derived-1";
+// Longer than every retry and lookup timeout together.
+const PAST_EVERY_TIMER = 600_000;
 const missing = (id = DERIVED) => Error(`Document ${id} is unavailable`);
 
 const sourcesDoc = (sources = {}) => A.from({ sources });
@@ -142,7 +128,7 @@ test("an ask on an absent document looks it up by its derived id on this connect
   r.sources.discovered(none);
   r.sources.want();
   await tick();
-  assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: DERIVED, via: "derived" });
+  assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: DERIVED });
   assert.equal(r.repo.calls[0].id, DERIVED);
   // Asking again while it looks derives nothing more.
   r.sources.want();
@@ -161,156 +147,46 @@ test("an ask on an absent document looks it up by its derived id on this connect
   assert.equal(r.repo.calls.length, 1);
 });
 
-test("a derived miss is forgotten just before the next lookup, and the replica rests", async () => {
+test("a lookup the host answers none waits, however long, and finds the document when it is created", async () => {
   const r = replica();
   r.sources.discovered(none);
   r.sources.want();
   await tick();
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
-    r.repo.calls[attempt - 1].reject(missing());
-    await tick();
-    assert.equal(r.forgotten.length, attempt - 1, "nothing is evicted at the miss");
-    if (attempt === MISSING_ATTEMPTS) break;
-    r.advance(retryDelay(attempt) - 1);
-    await tick();
-    assert.equal(r.repo.calls.length, attempt, "no lookup before the delay");
-    r.advance(1);
-    await tick();
-    assert.equal(r.forgotten.length, attempt, "the retry evicts the miss first");
-    assert.equal(r.repo.calls.length, attempt + 1);
-  }
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1, cooling: true });
-  // Nobody asks: the window passes and nothing runs.
-  r.advance(lookAgainDelay(1));
+  r.repo.calls[0].miss();
+  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, attempt: 1 });
+  // Nothing polls, no timeout ends the wait, and asking again adds nothing.
+  assert.equal(r.scheduler.actions.filter((action) => !action.closed).length, 0);
+  r.advance(PAST_EVERY_TIMER);
+  for (let i = 0; i < 20; i++) r.sources.want();
   await tick();
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
-  r.advance(600_000);
+  assert.equal(r.repo.calls.length, 1);
+  assert.equal(r.repo.calls[0].signal.aborted, false);
+  // The host creates it: the same lookup opens it.
+  const handle = handleOf(sourcesDoc({ usage: {} }));
+  r.repo.calls[0].resolve(handle);
   await tick();
-  assert.equal(r.repo.calls.length, MISSING_ATTEMPTS);
-  // A later ask runs one lookup at once, evicting the last miss first.
-  r.sources.want();
-  await tick();
-  assert.equal(r.repo.calls.length, MISSING_ATTEMPTS + 1);
-  assert.equal(r.forgotten.length, MISSING_ATTEMPTS);
+  assert.deepEqual(r.state(), { name: "ready", id: DERIVED });
+  assert.equal(r.sources.doc, handle.doc());
 });
 
-test("standing demand looks a document that never appears up at fixed times, and stops with it", async () => {
+test("each connection asks once for a missing document, only while something wants it", async () => {
   const r = replica();
-  const times = [];
-  const seen = new Set();
-  r.sources.discovered(none);
   const stop = r.sources.demand();
-  await tick();
-  const run = async (deadline) => {
-    while (r.scheduler.frame <= deadline) {
-      for (const call of r.repo.calls) {
-        if (seen.has(call)) continue;
-        seen.add(call);
-        times.push(r.scheduler.frame);
-        call.reject(missing());
-      }
-      await tick();
-      r.advance(500);
-      await tick();
-    }
-  };
-  await run(200_000);
-  assert.deepEqual(times, [0, 1_000, 3_000, 13_000, 43_000, 103_000, 163_000]);
-  stop();
-  stop();
-  await run(600_000);
-  assert.equal(times.length, 7, "nothing asks once the demand stops");
-});
-
-test("a close and a new connection keep the misses and what is left of the window", async () => {
-  const r = replica();
-  r.sources.discovered(none);
-  const stop = r.sources.demand();
-  await tick();
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
-    r.repo.calls.at(-1).reject(missing());
+  for (let connection = 1; connection <= 3; connection++) {
+    r.sources.discovered(none);
     await tick();
-    if (attempt < MISSING_ATTEMPTS) r.advance(retryDelay(attempt));
-    await tick();
+    assert.equal(r.repo.calls.length, connection);
+    if (connection > 1)
+      assert.equal(r.repo.calls[connection - 2].signal.aborted, true, "the old wait stops");
+    r.repo.calls.at(-1).miss();
+    assert.equal(r.state().name, "absent");
   }
-  const rested = r.repo.calls.length;
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1, cooling: true });
-  r.advance(4_000);
-  r.sources.close();
-  assert.deepEqual(r.state(), { name: "closed", id: DERIVED, misses: 1 });
-  r.advance(1_000);
-  r.sources.connected();
-  await tick();
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1, cooling: true });
-  assert.equal(r.repo.calls.length, rested, "no new burst");
-  r.advance(lookAgainDelay(1) - 5_000 - 1);
-  await tick();
-  assert.equal(r.repo.calls.length, rested, "the window's last 5 s pass first");
-  r.advance(1);
-  await tick();
-  assert.equal(r.repo.calls.length, rested + 1, "then one lookup");
-  r.repo.calls.at(-1).reject(missing());
-  await tick();
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 2, cooling: true });
   stop();
-});
-
-/** Rest `r` after its first burst, with standing demand; returns the
- * lookup count at the rest. */
-async function restAfterBurst(r) {
+  stop();
   r.sources.discovered(none);
-  const stop = r.sources.demand();
   await tick();
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
-    r.repo.calls.at(-1).reject(missing());
-    await tick();
-    if (attempt < MISSING_ATTEMPTS) r.advance(retryDelay(attempt));
-    await tick();
-  }
-  return { rested: r.repo.calls.length, stop };
-}
-
-test("setting the wall clock back an hour doesn't stretch the rest", async () => {
-  // Deadlines read a monotonic clock (here the virtual frame, as
-  // performance.now() is in a browser); the scheduler's now() is the wall
-  // clock, which moves back an hour with no timer advancing.
-  const r = replica({ clock: (scheduler) => () => scheduler.frame });
-  const { rested, stop } = await restAfterBurst(r);
-  r.advance(2_000);
-  r.setWallBack(3_600_000);
-  r.sources.close();
-  r.sources.connected();
-  await tick();
-  r.advance(lookAgainDelay(1) - 2_000 - 1);
-  await tick();
-  assert.equal(r.repo.calls.length, rested);
-  r.advance(1);
-  await tick();
-  assert.equal(r.repo.calls.length, rested + 1, "the next lookup ends the original window");
-  stop();
-});
-
-test("a clock that jumps back can't make a rest longer than its window", async () => {
-  // A clock that misbehaves the same way: the rest is clamped to the window.
-  let back = 0;
-  const r = replica({ clock: (scheduler) => () => scheduler.frame - back });
-  const { rested, stop } = await restAfterBurst(r);
-  r.advance(2_000);
-  back = 3_600_000;
-  r.sources.close();
-  r.sources.connected();
-  await tick();
-  r.advance(lookAgainDelay(1));
-  await tick();
-  assert.equal(r.repo.calls.length, rested + 1, "one window at most, not an hour");
-  stop();
-});
-
-test("deadlines read performance.now() under the async scheduler, and the scheduler's clock otherwise", () => {
-  assert.equal(monotonicClock(asyncScheduler), monotonicNow);
-  const scheduler = new VirtualTimeScheduler();
-  scheduler.frame = 1234;
-  assert.equal(monotonicClock(scheduler)(), 1234);
+  assert.deepEqual(r.state(), { name: "absent" });
+  assert.equal(r.repo.calls.length, 3, "nothing asks once the demand stops");
 });
 
 test("standing demand made before a connection looks the document up when one is admitted", async () => {
@@ -327,113 +203,11 @@ test("standing demand made before a connection looks the document up when one is
   stop();
 });
 
-test("asks inside the look-again window run one lookup when it ends", async () => {
-  const r = replica();
-  r.sources.discovered(none);
-  r.sources.want();
-  await tick();
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
-    r.repo.calls.at(-1).reject(missing());
-    await tick();
-    r.advance(retryDelay(attempt));
-    await tick();
-  }
-  const before = r.repo.calls.length;
-  assert.equal(r.state().cooling, true);
-  for (let i = 0; i < 20; i++) r.sources.want();
-  await tick();
-  assert.equal(r.repo.calls.length, before, "asks wait for the window");
-  r.advance(lookAgainDelay(1));
-  await tick();
-  assert.equal(r.repo.calls.length, before + 1, "twenty asks are one lookup");
-  // That lookup misses too: no burst, and the next window is wider.
-  r.repo.calls.at(-1).reject(missing());
-  await tick();
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 2, cooling: true });
-  r.sources.want();
-  r.advance(lookAgainDelay(2) - 1);
-  await tick();
-  assert.equal(r.repo.calls.length, before + 1);
-  r.advance(1);
-  await tick();
-  assert.equal(r.repo.calls.length, before + 2);
-  r.repo.calls.at(-1).resolve(handleOf(sourcesDoc()));
-  await tick();
-  assert.equal(r.state().name, "ready");
-});
-
-test("an id another replica installed is never evicted, however late the eviction runs", async () => {
-  const claims = new Set();
-  const evicted = [];
-  let releaseForget;
-  const repo = heldFind();
-  const scheduler = new VirtualTimeScheduler();
-  const advance = (ms) => {
-    const target = scheduler.frame + ms;
-    scheduler.maxFrames = target;
-    scheduler.flush();
-    scheduler.frame = target;
-    scheduler.maxFrames = Infinity;
-  };
-  const make = () =>
-    new HostDocReplica({
-      find: repo.find,
-      claims,
-      // A slow eviction: it settles only when the test lets it.
-      forget: (id) =>
-        new Promise((resolve) => {
-          releaseForget = () => {
-            evicted.push(id);
-            resolve();
-          };
-        }),
-      derive: async () => DERIVED,
-      scheduler,
-    });
-  const first = make();
-  first.connected();
-  await tick();
-  repo.calls[0].reject(missing());
-  await tick();
-  // A second replica on the same repo finds and installs the same document.
-  const second = make();
-  second.connected();
-  await tick();
-  repo.calls[1].resolve(handleOf(sourcesDoc()));
-  await tick();
-  assert.equal(second.state$.snapshot().name, "ready");
-  assert.ok(claims.has(DERIVED));
-  // The first replica's retry comes due: it doesn't evict what the second holds.
-  advance(retryDelay(1));
-  await tick();
-  assert.equal(releaseForget, undefined, "no eviction was started");
-  assert.equal(repo.calls.length, 3, "the retry looks up without evicting");
-  second.close();
-  assert.ok(!claims.has(DERIVED), "closing gives up the claim");
-
-  // An eviction already under way when the lookup is cancelled stops there:
-  // no find runs after it.
-  const third = make();
-  third.connected();
-  await tick();
-  repo.calls.at(-1).reject(missing());
-  await tick();
-  advance(retryDelay(1));
-  await tick();
-  const finds = repo.calls.length;
-  third.retire();
-  releaseForget();
-  await tick();
-  assert.deepEqual(evicted, [DERIVED]);
-  assert.equal(repo.calls.length, finds, "a cancelled lookup finds nothing after evicting");
-  first.close();
-});
-
 test("a new connection looks a derived document up again at once", async () => {
   const r = replica();
   r.sources.connected();
   await tick();
-  assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: DERIVED, via: "derived" });
+  assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: DERIVED });
   r.sources.connected();
   await tick();
   assert.equal(r.repo.calls[0].signal.aborted, true, "the first connection's lookup stops");
@@ -507,7 +281,7 @@ test("a failed lookup retries on the backoff, and a reconnect retries at once", 
   assert.equal(r.repo.calls.length, 2, "the timer starts the next lookup");
   r.repo.calls[1].reject(Error("network"));
   await tick();
-  assert.deepEqual(r.state(), { name: "retrying", attempt: 2, id: ID, via: "named" });
+  assert.deepEqual(r.state(), { name: "retrying", attempt: 2, id: ID });
   // A reconnect's discovery restarts at once and clears the timer.
   r.sources.discovered(named());
   await tick();
@@ -544,31 +318,37 @@ test("a lookup running when a new connection is admitted restarts on it", async 
   // The first lookup's late handle never installs.
   r.repo.calls[0].resolve(handleOf(sourcesDoc()));
   await tick();
-  assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: ID, via: "named" });
+  assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: ID });
 });
 
-test("an older host's unknown-document answer stops; one after the connection changed retries", async () => {
-  let link = 1;
-  const r = replica({ link: () => link });
+test("a lookup that fails after the host answered none keeps the answer and stops waiting", async () => {
+  const r = replica();
   r.sources.discovered(named());
   await tick();
-  r.repo.calls[0].reject(Error(`Document ${ID} is unavailable`));
+  r.repo.calls[0].miss();
+  r.repo.calls[0].reject(Error("deleted here"));
   await tick();
-  assert.deepEqual(r.state(), { name: "unserved", id: ID });
-  r.advance(60_000);
+  assert.deepEqual(r.state(), { name: "absent" });
+  r.advance(PAST_EVERY_TIMER);
   await tick();
-  assert.equal(r.repo.calls.length, 1, "nothing retries an older host's answer");
-
-  // The next connection may be a newer host: its discovery starts over.
-  r.sources.discovered(named());
-  await tick();
-  link = undefined;
-  r.repo.calls[1].reject(Error(`Document ${ID} is unavailable`));
-  await tick();
-  assert.equal(r.state().name, "retrying", "a lost connection is not the host's answer");
-  // A discovery with no document map is an older host too.
+  assert.equal(r.repo.calls.length, 1, "nothing retries");
+  // An older host's discovery has no document map.
   r.sources.discovered({ documentId: "p" });
   assert.deepEqual(r.state(), { name: "unserved" });
+});
+
+test("a find that throws fails its lookup", async () => {
+  const r = replica();
+  const sources = new HostDocReplica({
+    find: () => {
+      throw Error("no replica");
+    },
+    scheduler: r.scheduler,
+  });
+  sources.discovered(named());
+  await tick();
+  assert.equal(sources.state$.snapshot().name, "retrying");
+  sources.close();
 });
 
 test("a document at a format this build doesn't read is never looked up", async () => {
@@ -610,9 +390,6 @@ test("retiring cancels a lookup, drops the document, and nothing opens again", a
   await tick();
   assert.equal(other.sources.doc, undefined);
 });
-
-// Longer than every retry, lookup timeout and look-again window together.
-const PAST_EVERY_TIMER = 600_000;
 
 /** A replica whose link the test drops, as the reader's disconnect does. */
 function linkedReplica(options = {}) {
@@ -682,49 +459,21 @@ test("a halt with a derivation pending steps nothing when it settles", async () 
   assert.equal(r.repo.calls.length, 0);
 });
 
-/** A replica whose derived lookups missed until it rests, cooling. */
-async function resting() {
+test("a halt while a lookup waits on the host ends the wait and keeps the answer", async () => {
   const r = linkedReplica();
   r.sources.discovered(none);
   const stop = r.sources.demand();
   await tick();
-  for (let attempt = 1; attempt <= MISSING_ATTEMPTS; attempt++) {
-    r.repo.calls.at(-1).reject(missing());
-    await tick();
-    if (attempt < MISSING_ATTEMPTS) r.advance(retryDelay(attempt));
-    await tick();
-  }
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1, cooling: true });
-  return { r, stop };
-}
-
-test("a halt while an absent replica rests ends the rest, keeps its answer and looks nothing up", async () => {
-  const { r, stop } = await resting();
+  r.repo.calls[0].miss();
   await r.halt();
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
-  await r.runOut();
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
-  assert.equal(r.repo.calls.length, MISSING_ATTEMPTS);
-  stop();
-});
-
-test("a halt drops an ask that waited for the window, so no lookup runs when it would end", async () => {
-  const { r, stop } = await resting();
-  // A second widget asks during the rest.
+  assert.deepEqual(r.state(), { name: "absent" });
+  assert.equal(r.repo.calls[0].signal.aborted, true);
+  // The document arrives after the halt, as one already on its way does.
+  r.repo.calls[0].resolve(handleOf(sourcesDoc()));
   r.sources.want();
-  await tick();
-  assert.deepEqual(r.state(), {
-    name: "absent",
-    id: DERIVED,
-    misses: 1,
-    cooling: true,
-    asked: true,
-  });
-  await r.halt();
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
   await r.runOut();
-  assert.deepEqual(r.state(), { name: "absent", id: DERIVED, misses: 1 });
-  assert.equal(r.repo.calls.length, MISSING_ATTEMPTS);
+  assert.deepEqual(r.state(), { name: "absent" });
+  assert.equal(r.repo.calls.length, 1);
   stop();
 });
 
@@ -790,16 +539,6 @@ test("the replica exposes its state and the document's value, and no handle", as
   }
   assert.equal(r.sources.find, undefined);
   assert.equal(r.sources.doc, handle.doc(), "the value, not the handle");
-});
-
-test("automerge-repo's unknown-document error is the one the replica reads as an older host", async (t) => {
-  const h = await hostWithSources(t);
-  const missing = interpretAsDocumentId(new Uint8Array(16).fill(9));
-  const error = await h.repo.find(missing).then(
-    () => assert.fail("the host doesn't serve this document"),
-    (cause) => cause,
-  );
-  assert.match(error.message, UNAVAILABLE);
 });
 
 // Over a real host: PlainSync serving the Page family, and a browser repo
@@ -939,58 +678,73 @@ test("over a real host the replica syncs the document and never sends a change f
   sources.close();
 });
 
-test("over a real host, a document it doesn't serve reads as an older host's answer", async (t) => {
-  const h = await hostWithSources(t);
-  const missing = interpretAsDocumentId(new Uint8Array(16).fill(7));
-  const sources = new HostDocReplica({ find: (id, options) => h.repo.find(id, options) });
-  sources.discovered(named(missing));
-  await until(() => sources.state$.snapshot().name !== "opening", { label: "lookup settles" });
-  assert.deepEqual(sources.state$.snapshot(), { name: "unserved", id: missing });
-  assert.equal(sources.doc, undefined);
-  sources.close();
-});
-
-test("over a real host, a document created after a derived miss opens on the same connection", async (t) => {
-  const h = await hostWithSources(t, { seed: false });
+/** A replica over `h`'s browser, looking `id` up on its connection. */
+function overHost(h, id = h.sourcesId) {
   const sources = new HostDocReplica({
-    find: (id, options) => h.repo.find(id, options),
-    forget: (id) => evictUnavailable(h.repo, id),
-    derive: async () => h.sourcesId,
+    find: (doc, options) => h.repo.find(doc, options),
+    derive: async () => id,
   });
+  return sources;
+}
+const syncFrames = (h) =>
+  h.sent.filter((frame) => frame.t === "sync" && frame.doc === treeOf(h.sourcesId)).length;
+
+test("over a real host, a document created after it answered none opens on the same connection, unasked", async (t) => {
+  const h = await hostWithSources(t, { seed: false });
+  const sources = overHost(h);
   sources.discovered(none);
   sources.want();
-  // The host answers none, and the replica waits to look again.
-  await until(() => sources.state$.snapshot().name === "retrying", { label: "first miss" });
-  // The host creates the document (an agent's first source); the retry on
-  // this same connection finds it.
+  await until(() => sources.state$.snapshot().name === "absent" && syncFrames(h) > 0, {
+    label: "the host's answer",
+  });
+  const asked = syncFrames(h);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(syncFrames(h), asked, "the browser asks once");
+  // The host creates the document (an agent's first source).
   await h.create();
   await h.write("usage", "a".repeat(64));
-  await until(() => sources.state$.snapshot().name === "ready", {
-    label: "found after the miss",
-    timeout: 10_000,
-  });
-  assert.equal(sources.doc.sources.usage.current.asset_id, "a".repeat(64));
+  await until(() => sources.doc?.sources.usage, { label: "sent by the host" });
+  assert.equal(sources.state$.snapshot().name, "ready");
+  // From then on it is an open document like any other.
+  await h.write("usage", "b".repeat(64), "1");
+  await until(() => sources.doc.sources.usage.revision === "2", { label: "a refresh" });
   sources.close();
 });
 
-test("over a real host, eviction leaves a document that has loaded since the miss", async (t) => {
-  const h = await hostWithSources(t);
-  await h.write("usage", "a".repeat(64));
-  const handle = await h.repo.find(h.sourcesId);
-  await evictUnavailable(h.repo, h.sourcesId);
-  // The handle still follows the host's writes.
-  await h.write("usage", "b".repeat(64), "1");
-  await until(() => handle.doc().sources.usage.revision === "2", { label: "a write after" });
+test("over a real host, a lookup racing the document's creation always finds it", async (t) => {
+  for (let turns = 0; turns < 24; turns++) {
+    const h = await hostWithSources(t, { seed: false });
+    const sources = overHost(h);
+    sources.connected();
+    // Create it a little later each round, through and past the lookup.
+    for (let i = 0; i < turns; i++)
+      await (i % 2 ? new Promise((resolve) => setTimeout(resolve, 0)) : Promise.resolve());
+    await h.create();
+    await until(() => sources.state$.snapshot().name === "ready", { label: `${turns} turns` });
+    sources.close();
+  }
+});
+
+test("over a real host, a wait that was cancelled and asked again still finds the document", async (t) => {
+  const h = await hostWithSources(t, { seed: false });
+  const sources = overHost(h);
+  sources.connected();
+  await until(() => sources.state$.snapshot().name === "absent", { label: "none" });
+  sources.close();
+  sources.connected();
+  await until(() => sources.state$.snapshot().name === "absent", { label: "none again" });
+  await h.create();
+  await until(() => sources.state$.snapshot().name === "ready", { label: "found" });
+  sources.close();
 });
 
 // Before a connection: an ask reads this tab's stored copy (`stored`).
 
 /** A replica whose Page is open from this tab's copy, with no connection
- * until `connect()`. `socket` holds a socket up while lookups stay closed. */
-function offline({ socket = false } = {}) {
+ * until `connect()`. */
+function offline() {
   let up = false;
   const r = replica({
-    link: () => (up || socket ? 1 : undefined),
     linked: () => up,
     stored: () => true,
   });
@@ -1006,7 +760,7 @@ test("before a connection, an ask opens the document from this tab's copy, and t
   const r = offline();
   const stop = r.sources.demand();
   await tick();
-  assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: DERIVED, via: "stored" });
+  assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: DERIVED, stored: true });
   assert.equal(r.repo.calls[0].id, DERIVED);
   const handle = handleOf(sourcesDoc({ usage: {} }));
   r.repo.calls[0].resolve(handle);
@@ -1032,30 +786,29 @@ test("before a connection, an ask opens the document from this tab's copy, and t
 });
 
 test("a stored miss is not a verdict: the replica closes, reads nothing again, and the connection looks", async () => {
-  for (const socket of [false, true]) {
-    const r = offline({ socket });
+  // No socket: the repo rejects the read. A socket that isn't admitted yet:
+  // the host may answer it. Both close the replica.
+  for (const settle of ["reject", "miss"]) {
+    const r = offline();
     const stop = r.sources.demand();
     await tick();
-    // No socket: the repo's answer reads as a failed lookup. A socket that
-    // isn't admitted yet: as an unavailable one. Both close the replica.
-    r.repo.calls[0].reject(missing());
+    r.repo.calls[0][settle](missing());
     await tick();
-    assert.deepEqual(r.state(), { name: "closed", checked: true }, `socket ${socket}`);
+    assert.deepEqual(r.state(), { name: "closed", checked: true }, settle);
     assert.deepEqual(r.docs, [undefined], "nothing is shown as missing or failed");
+    if (settle === "miss")
+      assert.equal(r.repo.calls[0].signal.aborted, true, "it waits for nobody");
     const derived = r.derivations.length;
     r.sources.want();
     r.sources.demand()();
-    r.advance(600_000);
+    r.advance(PAST_EVERY_TIMER);
     await tick();
     assert.equal(r.repo.calls.length, 1, "standing demand doesn't read the store again");
     assert.equal(r.derivations.length, derived, "an ask in that state derives nothing");
-    assert.deepEqual(r.forgotten, [], "nothing is evicted until the next lookup");
-    // The connection looks it up, evicting the stored answer first.
     r.connect();
     r.sources.connected();
     await tick();
-    assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: DERIVED, via: "derived" });
-    assert.deepEqual(r.forgotten, [DERIVED]);
+    assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: DERIVED });
     assert.equal(r.repo.calls.length, 2);
     r.repo.calls[1].resolve(handleOf(sourcesDoc()));
     await tick();
@@ -1074,7 +827,7 @@ test("a stored read that outlasts its timeout closes the replica the same way", 
   assert.deepEqual(r.state(), { name: "closed", checked: true });
 });
 
-test("a connection admitted during a stored read cancels it, evicts its answer, and looks up on the link", async () => {
+test("a connection admitted during a stored read cancels it and looks up on the link", async () => {
   const r = offline();
   r.sources.want();
   await tick();
@@ -1082,9 +835,8 @@ test("a connection admitted during a stored read cancels it, evicts its answer, 
   r.sources.discovered(named(DERIVED));
   await tick();
   assert.equal(r.repo.calls[0].signal.aborted, true, "the stored read stops");
-  assert.deepEqual(r.forgotten, [DERIVED], "its answer is evicted before the lookup");
   assert.equal(r.repo.calls.length, 2);
-  assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: DERIVED, via: "named" });
+  assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: DERIVED });
   r.repo.calls[1].resolve(handleOf(sourcesDoc()));
   await tick();
   assert.equal(r.state().name, "ready");
@@ -1094,7 +846,6 @@ test("a connection admitted while the id derives looks up on the link, not in st
   let release;
   let up = false;
   const r = replica({
-    link: () => (up ? 1 : undefined),
     linked: () => up,
     stored: () => true,
     derive: () => new Promise((resolve) => (release = resolve)),
@@ -1114,7 +865,7 @@ test("nothing reads the store until something asks, and a tab without a stored P
   await tick();
   assert.equal(r.derivations.length, 0);
   assert.equal(r.repo.calls.length, 0);
-  const fresh = replica({ link: () => undefined, linked: () => false, stored: () => false });
+  const fresh = replica({ linked: () => false, stored: () => false });
   fresh.sources.demand();
   await tick();
   assert.equal(fresh.repo.calls.length, 0);
@@ -1147,163 +898,6 @@ test("retire and close stop a stored read; a replaced backend's copy is read afr
   assert.deepEqual(other.state(), { name: "closed" }, "a close clears the read");
 });
 
-test("a replica closed mid-read evicts the read's answer before its next lookup on a link", async () => {
-  const r = offline();
-  r.sources.want();
-  await tick();
-  // A view gives its slot up mid-read; the repo may still settle the read
-  // unavailable.
-  r.sources.close();
-  r.repo.calls[0].reject(missing());
-  await tick();
-  assert.deepEqual(r.state(), { name: "closed" });
-  r.connect();
-  r.sources.connected();
-  await tick();
-  assert.deepEqual(r.forgotten, [DERIVED], "the read's answer is evicted first");
-  assert.equal(r.repo.calls.length, 2);
-  assert.deepEqual(r.state(), { name: "opening", attempt: 1, id: DERIVED, via: "derived" });
-});
-
-/** A replica with no connection until `connect()`, whose evictions wait
- * until the test settles them (or their lookup's signal aborts, unless
- * `ignoreAbort`). */
-function slowEviction({ ignoreAbort = false } = {}) {
-  let up = false;
-  const repo = heldFind();
-  const evictions = [];
-  const sources = new HostDocReplica({
-    find: repo.find,
-    forget: (id, { signal } = {}) =>
-      new Promise((resolve) => {
-        evictions.push({ id, signal, resolve });
-        if (!ignoreAbort) signal?.addEventListener("abort", () => resolve());
-      }),
-    link: () => (up ? 1 : undefined),
-    linked: () => up,
-    stored: () => true,
-    derive: async () => DERIVED,
-  });
-  return {
-    sources,
-    repo,
-    evictions,
-    connect() {
-      up = true;
-    },
-    disconnect() {
-      up = false;
-    },
-  };
-}
-
-test("an eviction interrupted by its lookup's cancellation runs again on the next lookup", async () => {
-  for (const interrupt of ["discovered", "close"]) {
-    const r = slowEviction();
-    r.sources.want();
-    await tick();
-    // A connection interrupts the stored read: the named lookup first evicts
-    // the read's answer, and the eviction waits on the still-loading entry.
-    r.connect();
-    r.sources.discovered(named(DERIVED));
-    await tick();
-    assert.equal(r.evictions.length, 1);
-    assert.equal(r.repo.calls.length, 1, "no find before the eviction completes");
-    // The eviction itself is interrupted.
-    if (interrupt === "close") r.sources.close();
-    r.sources.discovered(named(DERIVED));
-    await tick();
-    assert.equal(r.evictions[0].signal.aborted, true, interrupt);
-    assert.equal(r.evictions.length, 2, `${interrupt}: the next lookup evicts again`);
-    r.evictions[1].resolve();
-    await tick();
-    assert.equal(r.repo.calls.length, 2, "the find follows the completed eviction");
-    r.repo.calls[1].resolve(handleOf(sourcesDoc()));
-    await tick();
-    assert.equal(r.sources.state$.snapshot().name, "ready");
-    // Completed: the next lookup of the id evicts nothing.
-    r.sources.close();
-    r.sources.discovered(named(DERIVED));
-    await tick();
-    assert.equal(r.evictions.length, 2);
-    assert.equal(r.repo.calls.length, 3);
-    r.sources.close();
-  }
-});
-
-test("an earlier eviction settling late never clears an obligation a later forget set", async () => {
-  const r = slowEviction({ ignoreAbort: true });
-  r.sources.want();
-  await tick();
-  r.connect();
-  r.sources.discovered(named(DERIVED));
-  await tick();
-  assert.equal(r.evictions.length, 1);
-  // The lookup is closed mid-eviction; with no connection, a new stored
-  // read misses and sets a new obligation.
-  r.sources.close();
-  r.disconnect();
-  r.sources.want();
-  await tick();
-  // The new read evicts first (the interrupted obligation still stands),
-  // then reads, and misses.
-  assert.equal(r.evictions.length, 2);
-  r.evictions[1].resolve();
-  await tick();
-  r.repo.calls.at(-1).reject(missing());
-  await tick();
-  assert.deepEqual(r.sources.state$.snapshot(), { name: "closed", checked: true });
-  // The first eviction settles now: the miss's obligation stands.
-  r.evictions[0].resolve();
-  await tick();
-  r.connect();
-  r.sources.discovered(named(DERIVED));
-  await tick();
-  assert.equal(r.evictions.length, 3, "the stored miss's answer is evicted before the lookup");
-  r.evictions[2].resolve();
-  await tick();
-  r.repo.calls.at(-1).resolve(handleOf(sourcesDoc()));
-  await tick();
-  assert.equal(r.sources.state$.snapshot().name, "ready");
-  r.sources.close();
-});
-
-test("after a stored miss, the next lookup never evicts an id another replica installed", async () => {
-  const claims = new Set();
-  const forgotten = [];
-  const repo = heldFind();
-  let up = false;
-  const make = () =>
-    new HostDocReplica({
-      find: repo.find,
-      forget: async (id) => forgotten.push(id),
-      claims,
-      link: () => (up ? 1 : undefined),
-      linked: () => up,
-      stored: () => true,
-      derive: async () => DERIVED,
-    });
-  const first = make();
-  first.want();
-  await tick();
-  repo.calls[0].reject(missing());
-  await tick();
-  assert.deepEqual(first.state$.snapshot(), { name: "closed", checked: true });
-  const second = make();
-  second.want();
-  await tick();
-  repo.calls[1].resolve(handleOf(sourcesDoc()));
-  await tick();
-  assert.ok(claims.has(DERIVED));
-  up = true;
-  first.connected();
-  await tick();
-  assert.deepEqual(forgotten, [], "the installed id is not evicted");
-  assert.equal(repo.calls.length, 3);
-  first.close();
-  second.close();
-});
-
 /** A replica on `tab`'s repo whose Page is open from the tab's store, with
  * no connection until the test admits one. */
 function storedReplica(tab, id, { onFind = () => {} } = {}) {
@@ -1315,8 +909,6 @@ function storedReplica(tab, id, { onFind = () => {} } = {}) {
       onFind(up);
       return found;
     },
-    forget: (doc, options) => evictUnavailable(tab.repo, doc, options),
-    link: () => (up ? 1 : undefined),
     linked: () => up,
     stored: () => true,
     derive: async () => id,
@@ -1375,13 +967,8 @@ test("over a real host, a tab with no stored copy waits for the host, which find
   const stop = sources.demand();
   // With no bytes and no peer, the repo answers at once: unavailable.
   await until(() => sources.state$.snapshot().checked === true, { label: "stored miss" });
-  assert.equal(
-    tab.repo.findWithProgress(h.sourcesId).peek().state,
-    "unavailable",
-    "the repo holds that answer",
-  );
   assert.equal(sources.doc, undefined);
-  // A named discovery on the live link evicts that answer and asks the host.
+  // A named discovery on the live link asks the host.
   admit();
   await until(() => sources.state$.snapshot().name === "ready", { label: "found on the link" });
   assert.equal(sources.doc.sources.usage.current.asset_id, "a".repeat(64));
@@ -1397,7 +984,7 @@ test("over a real host, a connection admitted while a stored read settles still 
   // The repo's answer to the stored read is on its way for a few turns: admit
   // the connection a little later each round, through and past that window.
   // With `twice`, a second admission follows at once and cancels the first
-  // lookup while its eviction still waits on the read.
+  // lookup.
   for (const twice of [false, true])
     for (let round = 0; round < 24; round++) {
       const label = `round ${round}${twice ? ", admitted twice" : ""}`;

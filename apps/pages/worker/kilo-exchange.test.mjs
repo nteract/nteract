@@ -80,3 +80,44 @@ test("Kilo exchange rejects non-HTTPS, credentialed, malformed, or overlong user
     }
   }
 });
+
+test("Kilo exchange reads optional page_limit (including 0) and ignores invalid values", async () => {
+  const exchangeWith = (body) => [
+    exchangeKiloCode(async () => Response.json(body), {
+      appUrl: "https://kilo.invalid",
+      secret,
+      code: "code",
+      audience,
+      state: "state",
+    }),
+    exchangeKiloToken(async () => Response.json(body), {
+      appUrl: "https://kilo.invalid",
+      secret,
+      token: "t.t.t",
+      audience,
+    }),
+  ];
+
+  for (const limit of [0, 250, 10_000]) {
+    for (const pending of exchangeWith({
+      user: { id: "person:1", name: "Ada" },
+      organizations: [],
+      page_limit: limit,
+    })) {
+      const account = await pending;
+      assert.equal(account.pageLimit, limit);
+    }
+  }
+
+  for (const invalid of [-1, 10_001, 1.5, "500", null, true, {}]) {
+    for (const pending of exchangeWith({
+      user: { id: "person:1", name: "Ada" },
+      organizations: [],
+      page_limit: invalid,
+    })) {
+      const account = await pending;
+      assert.equal("pageLimit" in account, false, String(invalid));
+      assert.equal(account.id, "person:1");
+    }
+  }
+});

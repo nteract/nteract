@@ -10,6 +10,7 @@ import { decodeFrame, encodeFrame } from "../sync/wire.ts";
 import worker from "./index.ts";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
+import { browserSession, SESSION_SECRET } from "./browser-session-fixture.mjs";
 import { Page } from "./index.ts";
 import {
   RENDER_COOKIE,
@@ -162,6 +163,7 @@ async function setup(t, { renderLinks = true } = {}) {
   const env = {
     ...auth.env,
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    NOTEBOOK_CLOUD_APP_SESSION_SECRET: SESSION_SECRET,
     DB: sqliteD1(t).open(),
     ...(renderLinks && { PAGES_RENDER_LINKS: "true" }),
     CATALOGS: { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) },
@@ -220,11 +222,11 @@ async function setup(t, { renderLinks = true } = {}) {
     };
   };
   let nonces = 0;
-  const call = async (who, path, body) => {
+  const call = async (who, path, body, credential = { authorization: `Bearer ${tokens[who]}` }) => {
     const response = await page.fetch(
       new Request(`${origin}${path}`, {
         method: body === undefined ? "GET" : "POST",
-        headers: { authorization: `Bearer ${tokens[who]}`, "x-pages-driver": "ChatGPT" },
+        headers: { ...credential, "x-pages-driver": "ChatGPT" },
         ...(body !== undefined && { body: JSON.stringify(body) }),
       }),
     );
@@ -241,12 +243,14 @@ async function setup(t, { renderLinks = true } = {}) {
     markdown: "Some text",
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
-  const access = (args) =>
-    call("owner", "/internal/access", {
-      action: "set_role",
-      nonce: `render-socket-${++nonces}`,
-      ...args,
-    });
+  // The owner shares from the browser; their API key can't.
+  const access = async (args) =>
+    call(
+      "owner",
+      "/internal/access",
+      { action: "set_role", nonce: `render-socket-${++nonces}`, ...args },
+      await browserSession(env, owner, { origin }),
+    );
   const shared = await access({ principal: member, role: "editor", expected_revision: 0 });
   assert.equal(shared.status, 200, JSON.stringify(shared.body));
   return { env, page, storage, owner, member, tokens, hops, sent, call, tool, access, renewals };

@@ -6,8 +6,8 @@
  * Every refusal forgets what the tab remembers for the account at once. An
  * answer for another account forgets nothing: nothing remembers it (the
  * listing cache, ProjectList and the Browse picker each refuse it). Either
- * way a recovery then asks the session check who is signed in and, when it
- * is the same account, asks for the account's Projects again (`check`). One
+ * way a recovery then asks the session check who is signed in and asks for
+ * that account's Projects (`check`). One
  * check runs at a time. A refusal or another account's answer while one runs
  * (its own list_projects, or any other request) sets `rearm`: a refusal
  * forgets again, which may drop the Projects the running check asked for, so
@@ -33,7 +33,7 @@
  *
  * Effects: `forget` (the shell's forgetRefusedAccountData, which drops the
  * account's rows and Projects and leaves the Browse picker open to say why),
- * `check` (session check `generation`, then Projects for the same account),
+ * `check` (session check `generation`, then its account's Projects),
  * `done` (the recovery ended with no check left to run; it carries the last
  * check's `generation` and `outcome`, and the Browse picker, if it waits on
  * it, learns who is signed in).

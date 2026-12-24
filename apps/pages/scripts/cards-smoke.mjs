@@ -135,7 +135,7 @@ async function cardsFor(page, ids, timeout = 30_000) {
 
 /** Open the library as a grid and check that a reload remembers the shortcut. */
 async function openGrid(page) {
-  await page.goto(`${origin}/?grid=1`);
+  await page.goto(`${origin}/pages?grid=1`);
   await expect(page.getByRole("button", { name: "Grid view" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -359,7 +359,7 @@ try {
     ["wide", owner],
     ["narrow", phone],
   ]) {
-    await page.goto(`${origin}/?grid=1`);
+    await page.goto(`${origin}/pages?grid=1`);
     for (const spec of created)
       await expect(card(page, spec.title).locator(".page-card-preview")).toBeVisible({
         timeout: 30000,
@@ -427,7 +427,7 @@ try {
     await owner.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
     await expect(owner.locator(".library-view")).toBeVisible({ timeout: 60000 });
     const landed = (await probe(owner)).titles;
-    await owner.goto(`${origin}/?grid=1`);
+    await owner.goto(`${origin}/pages?grid=1`);
     await expect(owner.getByRole("heading", { name: "Get started", exact: true })).toBeVisible({
       timeout: 30000,
     });
@@ -447,8 +447,16 @@ try {
     assert.ok(!Object.values(records).some((record) => record.principal === session));
     // Sign out through the app: every record goes.
     await owner.locator("summary[aria-label=Account]").click();
+    // Signing out loads /pages again, the address it is already at, so the
+    // address can't tell the two documents apart. The old one may also draw the
+    // signed-out screen before it goes: wait for the next one, then its screen.
+    const reloaded = owner.waitForEvent("load", { timeout: 30000 });
     await owner.getByRole("button", { name: "Sign out" }).click();
-    await owner.waitForURL(`${origin}/`, { timeout: 30000 });
+    await reloaded;
+    await expect(owner.getByRole("link", { name: "Sign in", exact: true })).toBeVisible({
+      timeout: 30000,
+    });
+    assert.equal(owner.url(), `${origin}/pages`);
     await expect
       .poll(async () => Object.keys(await deviceRecords(owner)), { timeout: 10000 })
       .toEqual([]);
@@ -560,9 +568,10 @@ try {
   await localCatalog(alice, "delete", draftKey);
   complete("A revoked shared Page's pending copy never lists; a device draft still does");
 
-  // Her library lists nothing now: the listing's own check drops the row.
+  // Her library lists nothing now: the listing's own check drops the row, and
+  // an account with no Pages and no Projects sees Get started.
   await alice.reload();
-  await expect(alice.locator(".library-empty")).toBeVisible({ timeout: 30000 });
+  await expect(alice.locator(".get-started")).toBeVisible({ timeout: 30000 });
   await expect(card(alice, "Launch plan")).toHaveCount(0);
   complete("After removal, page_cards answers null on the next call and the card is gone");
 } catch (error) {

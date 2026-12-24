@@ -232,6 +232,8 @@ try {
           `Context paragraph ${index + 1}. Enough space to verify passage navigation without moving an editing caret.`,
       ),
       `Agent target: investigate the ${anchorText} carefully.`,
+      "## Closing notes",
+      "The last word.",
     ].join("\n\n"),
   });
   pageId = fixture.page_id;
@@ -482,20 +484,35 @@ try {
     );
   assert.equal(entries[0], "Share");
   assert.match(entries[1], /^Activity, \d+ active sessions?$/);
-  for (const name of ["Show formatting", "Copy link", "Move to Trash"])
+  for (const name of ["Show formatting", "Copy link", "Copy as Markdown", "Move to Trash"])
     assert.ok(entries.includes(name), `${name} is under ⋯: ${entries}`);
   await withinViewport(phoneMenu, "the ⋯ menu");
   await phone.screenshot({ path: output + "/phone-header-open.png" });
   report.screenshots.push("phone-header-open.png");
 
+  await phone.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text) => {
+          window.copiedMarkdown = text;
+        },
+      },
+    });
+  });
+  await phoneMenu.getByRole("menuitem", { name: "Copy as Markdown" }).tap();
+  await expect(phoneMenu).toHaveCount(0);
+  await expect.poll(() => phone.evaluate(() => window.copiedMarkdown)).toContain(anchorText);
+  await more.tap();
   await phoneMenu.getByRole("menuitem", { name: "Share", exact: true }).tap();
   await expect(phoneMenu).toHaveCount(0);
   const share = phone.getByRole("dialog", { name: "Share Page" });
   await expect(share).toBeVisible();
   await expect(share).toBeFocused();
   await withinViewport(share, "Share");
+  await expect(share.getByText("Copy as Markdown")).toHaveCount(0);
   // Rotating past the phone breakpoint keeps the open panel and its draft.
-  const inviteEmail = share.getByRole("textbox", { name: "Invite by email" });
+  const inviteEmail = share.getByRole("textbox", { name: "Add a person" });
   await inviteEmail.fill("rotation@example.com");
   await share.getByRole("combobox", { name: "Access" }).selectOption("editor");
   await phone.setViewportSize({ width: 700, height: 390 });
@@ -556,6 +573,198 @@ try {
   await expect(phoneMenu).toHaveCount(0);
   await phone.evaluate(() => document.documentElement.style.removeProperty("--vv-height"));
 
+  // Editing: tapping a line low on the screen brings the formatting bar up on
+  // top of it. The caret moves clear of the bar before anything is typed, and
+  // typing on a line the bar covers scrolls the Page the same way.
+  const caretAndBar = () =>
+    phone.evaluate(() => {
+      const range = getSelection().getRangeAt(0);
+      const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
+      return {
+        caret: Math.round(rect.bottom),
+        bar: Math.round(document.querySelector(".mobile-bar").getBoundingClientRect().top),
+      };
+    });
+  const clearOfBar = () =>
+    expect
+      .poll(async () => {
+        const { caret, bar } = await caretAndBar();
+        return caret <= bar;
+      })
+      .toBe(true);
+  const low = phone.locator("wg-content p", { hasText: "Context paragraph 9." });
+  // Closing the panel above can hand focus back to the editor, which shows the
+  // bar. Leave the editor until it stays away.
+  await expect(async () => {
+    await phone.evaluate(() => document.activeElement?.blur());
+    await phone.waitForTimeout(300);
+    await expect(phone.locator(".mobile-bar")).toHaveCount(0, { timeout: 100 });
+  }).toPass({ timeout: 15000 });
+  const lowLine = await low.evaluate((paragraph) => {
+    document
+      .querySelector("main.workspace.document")
+      .scrollBy(0, paragraph.getBoundingClientRect().top - innerHeight + 34);
+    const rect = paragraph.getBoundingClientRect();
+    return { x: rect.left + 24, y: rect.top + 12, height: innerHeight };
+  });
+  // The bar is 45px tall, so this line sits where it is about to appear.
+  assert.ok(lowLine.y > lowLine.height - 45 && lowLine.y < lowLine.height, JSON.stringify(lowLine));
+  await phone.touchscreen.tap(lowLine.x, lowLine.y);
+  await expect(phone.locator(".mobile-bar")).toBeVisible();
+  await clearOfBar();
+  await phone.screenshot({ path: output + "/phone-bar-editing.png" });
+  report.screenshots.push("phone-bar-editing.png");
+
+  // Every action fits on the narrowest phones.
+  for (const width of [375, 320]) {
+    await phone.setViewportSize({ width, height: 667 });
+    const right = await phone
+      .locator(".mobile-bar")
+      .getByRole("button", { name: /^Comment/ })
+      .evaluate((button) => button.getBoundingClientRect().right);
+    assert.ok(right <= width, `Comment ends at ${right}px on a ${width}px screen`);
+  }
+  await phone.setViewportSize({ width: 390, height: 844 });
+
+  // Let the last settle pass, then put the caret's line behind the bar.
+  await phone.waitForTimeout(300);
+  const above = await caretAndBar();
+  await phone.evaluate(
+    ({ caret, bar }) =>
+      document.querySelector("main.workspace.document").scrollBy(0, caret - bar - 10),
+    above,
+  );
+  const behind = await caretAndBar();
+  assert.ok(behind.caret > behind.bar, `the bar covers the caret: ${JSON.stringify(behind)}`);
+  await phone.keyboard.insertText("!");
+  await clearOfBar();
+
+  // Go to leaves the editor, so the keyboard closes, and opens without raising
+  // it again. Comments, Share and ⋯ open from there.
+  const goTo = phone.getByRole("dialog", { name: "Go to" });
+  const openGoTo = async () => {
+    const paragraph = phone.locator("wg-content p", { hasText: "Context paragraph 3." });
+    // Clear of the header, which a tap scrolled only just into view can land under.
+    await paragraph.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await paragraph.tap();
+    // A second tap on the same spot selects the word, and a selection's bar
+    // has no Go to.
+    await phone.keyboard.press("End");
+    await phone.locator(".mobile-bar").getByRole("button", { name: "Go to" }).tap();
+    await expect(goTo).toBeVisible();
+  };
+  await openGoTo();
+  await expect(phone.locator(".mobile-bar")).toHaveCount(0);
+  assert.equal(
+    await phone.evaluate(() => document.activeElement?.matches("input, [contenteditable]")),
+    false,
+    "nothing that raises a keyboard has focus",
+  );
+  // Focus starts on the close button. The field is before it in the tab
+  // order, as it is on screen.
+  await expect(goTo.getByRole("button", { name: "Close Go to" })).toBeFocused();
+  await phone.keyboard.press("Shift+Tab");
+  await expect(goTo.getByRole("combobox")).toBeFocused();
+  // Closing it leaves focus on the header's switcher: the bar's own Go to
+  // button went away with the editor's focus.
+  await phone.keyboard.press("Escape");
+  await expect(goTo).toHaveCount(0);
+  await expect(phone.locator(".app-header .document-switcher")).toBeFocused();
+  await openGoTo();
+  // A heading jumps there, and again after scrolling away from it.
+  const closing = () =>
+    phone
+      .locator("wg-content")
+      .getByRole("heading", { name: "Closing notes" })
+      .evaluate((element) => Math.round(element.getBoundingClientRect().top));
+  await phone.evaluate(() => document.querySelector("main.workspace.document").scrollTo(0, 0));
+  assert.ok((await closing()) > 844, "the heading starts below the screen");
+  await goTo.getByRole("option", { name: "Closing notes" }).tap();
+  await expect(goTo).toHaveCount(0);
+  await expect.poll(closing).toBeLessThan(800);
+  await phone.waitForTimeout(600);
+  const landed = await closing();
+  await phone.evaluate(() => document.querySelector("main.workspace.document").scrollTo(0, 0));
+  await openGoTo();
+  await goTo.getByRole("option", { name: "Closing notes" }).tap();
+  await expect.poll(closing).toBe(landed);
+  await openGoTo();
+  await phone.screenshot({ path: output + "/phone-go-to.png" });
+  report.screenshots.push("phone-go-to.png");
+  await goTo.getByRole("option", { name: /^Comments/ }).tap();
+  await expect(goTo).toHaveCount(0);
+  await expect(phone.locator("#page-comments")).toBeVisible();
+  await phone
+    .locator("#page-comments")
+    .getByRole("button", { name: /^Close/ })
+    .tap();
+  await openGoTo();
+  await goTo.getByRole("option", { name: "Share" }).tap();
+  await expect(phone.locator(".share-overview")).toBeVisible();
+  await phone.keyboard.press("Escape");
+  await openGoTo();
+  // The sheet starts with its field, and New Page stays at its foot.
+  const sheetBoxes = await goTo.evaluate((dialog) => {
+    const top = (selector) => dialog.querySelector(selector).getBoundingClientRect().top;
+    return {
+      sheet: dialog.getBoundingClientRect().top,
+      field: top(".picker-search"),
+      actions: top(".go-to-actions"),
+      footer: dialog.querySelector(".picker-footer").getBoundingClientRect().bottom,
+      screen: innerHeight,
+    };
+  });
+  assert.ok(
+    sheetBoxes.field - sheetBoxes.sheet < 24 && sheetBoxes.field < sheetBoxes.actions,
+    `the field is not the sheet's first row: ${JSON.stringify(sheetBoxes)}`,
+  );
+  assert.ok(
+    sheetBoxes.footer <= sheetBoxes.screen + 1 && sheetBoxes.footer > sheetBoxes.screen - 60,
+    `the footer is not at the foot of the sheet: ${JSON.stringify(sheetBoxes)}`,
+  );
+  // The footer holds the home indicator's space itself, so it clears the
+  // indicator wherever the sheet is scrolled.
+  const inset = await goTo.evaluate((dialog) => {
+    document.documentElement.style.setProperty("--safe-area-bottom", "34px");
+    const padding = (selector) => getComputedStyle(dialog.querySelector(selector)).paddingBottom;
+    const footer = dialog.querySelector(".picker-footer");
+    const result = {
+      footer: padding(".picker-footer"),
+      content: padding(".picker-content"),
+      lastControl: Math.max(
+        ...[...footer.querySelectorAll("a, button")].map(
+          (element) => element.getBoundingClientRect().bottom,
+        ),
+      ),
+      screen: innerHeight,
+    };
+    document.documentElement.style.removeProperty("--safe-area-bottom");
+    return result;
+  });
+  assert.ok(
+    inset.footer === "42px" && inset.content === "0px" && inset.lastControl <= inset.screen - 34,
+    `the footer does not clear the home indicator: ${JSON.stringify(inset)}`,
+  );
+  // Escape on the page actions closes the sheet, and it opens on its list
+  // again with focus on a control.
+  await goTo.getByRole("option", { name: "More page actions" }).tap();
+  await phone.keyboard.press("Escape");
+  await expect(goTo).toHaveCount(0);
+  await openGoTo();
+  await expect(goTo.getByRole("combobox")).toBeVisible();
+  await expect(goTo.getByRole("button", { name: "Close Go to" })).toBeFocused();
+  // More stays in the sheet: the page actions take the place of the search.
+  await goTo.getByRole("option", { name: "More page actions" }).tap();
+  await expect(goTo.getByRole("button", { name: "Copy link" })).toBeVisible();
+  await expect(goTo.getByRole("combobox")).toHaveCount(0);
+  await expect(phone.getByRole("menu", { name: "More page actions" })).toHaveCount(0);
+  await phone.screenshot({ path: output + "/phone-go-to-more.png" });
+  report.screenshots.push("phone-go-to-more.png");
+  await goTo.getByRole("button", { name: "Back to Go to" }).tap();
+  await expect(goTo.getByRole("option", { name: "More page actions" })).toBeFocused();
+  await goTo.getByRole("button", { name: "Close Go to" }).tap();
+  await expect(goTo).toHaveCount(0);
+
   // Editing: typing on a line the header covers scrolls the Page so the
   // caret clears the header (Wordgard coveredMargins).
   const caretTop = () =>
@@ -565,13 +774,21 @@ try {
       return {
         caret: Math.round(rect.top),
         header: Math.round(document.querySelector(".app-header").getBoundingClientRect().bottom),
-        scrollY: Math.round(scrollY),
+        scrollY: Math.round(document.querySelector("main.workspace.document").scrollTop),
       };
     });
   await phone.locator("wg-content p", { hasText: "Context paragraph 3." }).tap();
   await expect(phone.locator(".mobile-bar")).toBeVisible();
+  // For 100 ms after a touch, Wordgard places the caret from the finger's
+  // position on screen. Scrolling sooner moves the caret to the line that is
+  // now under that point.
+  await phone.waitForTimeout(150);
   const placed = await caretTop();
-  await phone.evaluate(({ caret, header }) => scrollBy(0, caret - header + 30), placed);
+  await phone.evaluate(
+    ({ caret, header }) =>
+      document.querySelector("main.workspace.document").scrollBy(0, caret - header + 30),
+    placed,
+  );
   const covered = await caretTop();
   assert.ok(
     covered.caret < covered.header,

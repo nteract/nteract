@@ -6,18 +6,17 @@ This package owns the frame lifecycle and byte transport.
 The embedding product owns authorization, source selection, revisions, and the decision to execute code.
 
 ```js
-import { mountAnywidgetOutput } from '@nteract/output-frame';
-const output = mountAnywidgetOutput(element, {
-  spec: {
-    _esm: 'code', _css: 'style', state: { time: 0 },
-    buffers: ['recording'], buffer_paths: [['recording']],
-  },
+import { mountModuleOutput } from '@nteract/output-frame';
+const output = mountModuleOutput(element, {
+  kind: 'module',
+  stylesheet: 'style',
+  state: { time: 0 },
   assets: {
-    code: { bytes: moduleBytes, mediaType: 'text/javascript' },
+    entry: { bytes: moduleBytes, mediaType: 'text/javascript' },
     style: { bytes: cssBytes, mediaType: 'text/css' },
-    recording: { bytes: wavBytes, mediaType: 'audio/wav' },
   },
 }, {
+  files: { 'data/recording': { value: wavBytes } },
   frameUrl: 'https://outputs.example/frame/v2/',
   runtime: frameRuntimeText, // the runtime from your own build, see below
   hostContext: { theme: 'light' },
@@ -117,7 +116,7 @@ Local model behavior:
 
 ## Pages authoring, deployment, and security boundaries
 
-- **Pages authoring format**: Pages authors use `application/vnd.nteract.anywidget.v2+json` with `module: {source_id, revision?}`, optional `stylesheet`, and paired `buffers: [{source: {source_id, revision?}, path: [...]}]` (child models use the same shape). This is a Pages format, not an upstream MIME type. See [the Pages spec](../../apps/pages/REFERENCE.md#anywidget-outputs).
+- **Pages authoring format**: Pages authors use `application/vnd.nteract.module-view.v1+json` via flat `set_view` fields: `module: {source_id, revision?}`, optional `stylesheet`, `state`, `imports`, `data` (file objects by default, or `as: "bytes"` / `as: "json"`), and optional child `models`. This is a Pages format, not an upstream MIME type. See [the Pages spec](../../apps/pages/REFERENCE.md#anywidget-outputs).
 - **Adapter boundary**: the Pages adapter validates and resolves references into the named-byte envelope above. This library has no source IDs, revision lookup, or authorization logic; AFM code sees the same model values. The authoring format version is independent of the frame path and port protocol.
 - **Payload bounds**: `preparePayload` requires exact asset references, validates module/CSS media types, and limits assets to 5 MiB each and 32 MiB total. Pages also enforces spec-size and source authorization limits.
 - **Separate deploys**: because the runtime travels with the page, only bootstrap changes require coordination. Add a new versioned frame path, keep serving the previous path for at least one release, and deploy the output host before the embedding app mounts the new path. Pages lists served paths in `apps/pages/shared/output-frame-paths.ts`.

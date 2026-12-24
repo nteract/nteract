@@ -66,6 +66,12 @@ export type OrganizationDirectoryAdapter = {
     credential: string;
     query: string;
   }) => Promise<DirectorySearchResult>;
+  searchByEmail?: (input: {
+    principal: string;
+    organizationId: string;
+    credential: string;
+    email: string;
+  }) => Promise<DirectorySearchResult>;
   resolve: (input: {
     principal: string;
     organizationId: string;

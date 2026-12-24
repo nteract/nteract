@@ -951,6 +951,154 @@ test("new table bindings require a source and retained revision; failed edits le
   });
 });
 
+test("dataframe source bindings derive media_type from the bound source and refuse mismatches or non-table sources", async (t) => {
+  const h = await sourcesHost(t, { store: true });
+  h.assets.head = async (key) => (key.endsWith(first) ? parquetHead(first) : null);
+  const csvSource = await h.setSource(h.host, [
+    {
+      op: "set_source",
+      source_id: "metrics-csv",
+      media_type: "text/csv",
+      text: "day,count\n2026-01-01,10\n",
+    },
+    {
+      op: "set_source",
+      source_id: "config-json",
+      media_type: "application/json",
+      text: '{"limit":10}',
+    },
+    usage(),
+  ]);
+  assert.equal(csvSource.status, 200, JSON.stringify(csvSource.body));
+
+  // Omitting media_type on insert_node takes text/csv from the bound source.
+  const read0 = await h.tool(h.host, "read_page", { include_content: false });
+  const insertArgs = {
+    revision: read0.body.revision,
+    nonce: "csv-binding-insert",
+    operations: [
+      { op: "insert_node", type: "dataframe", attrs: { binding: { source_id: "metrics-csv" } } },
+    ],
+  };
+  const inserted = await h.tool(h.host, "edit_page", insertArgs);
+  assert.equal(inserted.status, 200, JSON.stringify(inserted.body));
+  const csvNodeId = inserted.body.result.edits[0].nodes[0];
+
+  // Exact replay with omitted media_type still matches the receipt fingerprint.
+  const replayed = await h.tool(h.host, "edit_page", insertArgs);
+  assert.equal(replayed.status, 200, JSON.stringify(replayed.body));
+  assert.deepEqual(replayed.body.result.edits, inserted.body.result.edits);
+
+  const outline1 = await h.tool(h.host, "read_page", { include_content: false });
+  const csvEntry = outline1.body.outline.entries.find((n) => n.node_id === csvNodeId);
+  assert.equal(csvEntry.attrs.media_type, "text/csv");
+
+  // Rebinding a CSV dataframe to a Parquet source updates media_type automatically.
+  const reboundToParquet = await h.setSource(h.host, [
+    { op: "set_node", node_id: csvNodeId, attrs: { binding: { source_id: "usage" } } },
+  ]);
+  assert.equal(reboundToParquet.status, 200, JSON.stringify(reboundToParquet.body));
+  const outline2 = await h.tool(h.host, "read_page", { include_content: false });
+  assert.equal(
+    outline2.body.outline.entries.find((n) => n.node_id === csvNodeId).attrs.media_type,
+    PARQUET,
+  );
+
+  // Rebinding back to a pinned CSV revision whose source later became Parquet takes the pinned revision's media_type.
+  const upgraded = await h.setSource(h.host, [
+    { op: "set_source", source_id: "metrics-csv", asset_id: first, source_revision: "1" },
+  ]);
+  assert.equal(upgraded.status, 200, JSON.stringify(upgraded.body));
+  const reboundToPinnedCsv = await h.setSource(h.host, [
+    {
+      op: "set_node",
+      node_id: csvNodeId,
+      attrs: { binding: { source_id: "metrics-csv", revision: "1" } },
+    },
+  ]);
+  assert.equal(reboundToPinnedCsv.status, 200, JSON.stringify(reboundToPinnedCsv.body));
+  const outline3 = await h.tool(h.host, "read_page", { include_content: false });
+  assert.equal(
+    outline3.body.outline.entries.find((n) => n.node_id === csvNodeId).attrs.media_type,
+    "text/csv",
+  );
+
+  // Explicit media_type that disagrees with the bound source is refused with 415.
+  const mismatch = await h.setSource(h.host, [
+    {
+      op: "insert_node",
+      type: "dataframe",
+      attrs: { binding: { source_id: "metrics-csv", revision: "1" }, media_type: PARQUET },
+    },
+  ]);
+  assert.equal(mismatch.status, 415, JSON.stringify(mismatch.body));
+  assert.match(mismatch.body.error, /text\/csv/);
+
+  // Binding a JSON source to a dataframe is refused with 415 and points to views.
+  const jsonBound = await h.setSource(h.host, [
+    { op: "insert_node", type: "dataframe", attrs: { binding: { source_id: "config-json" } } },
+  ]);
+  assert.equal(jsonBound.status, 415, JSON.stringify(jsonBound.body));
+  assert.match(jsonBound.body.error, /application\/json/);
+  assert.match(jsonBound.body.error, /view/i);
+});
+
+test("set_node keeps a dataframe's media_type true to the dataset it names", async (t) => {
+  const h = await sourcesHost(t, { store: true });
+  h.assets.head = async (key) => (key.endsWith(first) ? parquetHead(first) : null);
+  const set = await h.setSource(h.host, [
+    { source_id: "metrics-csv", media_type: "text/csv", text: "day,count\n2026-01-01,10\n" },
+  ]);
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  const made = await h.setSource(h.host, [
+    { op: "insert_node", type: "dataframe", attrs: { binding: { source_id: "metrics-csv" } } },
+  ]);
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const node_id = made.body.result.edits[0].nodes[0];
+  const attrs = async () => {
+    const read = await h.tool(h.host, "read_page", { include_content: false });
+    return read.body.outline.entries.find((n) => n.node_id === node_id).attrs;
+  };
+
+  // media_type alone can't contradict the source the node keeps.
+  const relabeled = await h.setSource(h.host, [
+    { op: "set_node", node_id, attrs: { media_type: PARQUET } },
+  ]);
+  assert.equal(relabeled.status, 400, JSON.stringify(relabeled.body));
+  assert.match(relabeled.body.error, /binding/);
+  assert.equal((await attrs()).media_type, "text/csv");
+  const titled = await h.setSource(h.host, [
+    { op: "set_node", node_id, attrs: { title: "Metrics", media_type: "text/csv" } },
+  ]);
+  assert.equal(titled.status, 200, JSON.stringify(titled.body));
+
+  // A label the source has moved away from can be corrected by itself.
+  const moved = await h.setSource(h.host, [
+    { source_id: "metrics-csv", asset_id: first, source_revision: "1" },
+  ]);
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.equal((await attrs()).media_type, "text/csv");
+  const corrected = await h.setSource(h.host, [
+    { op: "set_node", node_id, attrs: { media_type: PARQUET } },
+  ]);
+  assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
+  assert.equal((await attrs()).media_type, PARQUET);
+  const repinned = await h.setSource(h.host, [
+    { op: "set_node", node_id, attrs: { binding: { source_id: "metrics-csv", revision: "1" } } },
+  ]);
+  assert.equal(repinned.status, 200, JSON.stringify(repinned.body));
+  assert.equal((await attrs()).media_type, "text/csv");
+
+  // An asset_id without media_type is checked, and stored, as Parquet.
+  const pinned = await h.setSource(h.host, [
+    { op: "set_node", node_id, attrs: { asset_id: first } },
+  ]);
+  assert.equal(pinned.status, 200, JSON.stringify(pinned.body));
+  assert.equal((await attrs()).asset_id, first);
+  assert.equal((await attrs()).media_type, PARQUET);
+  assert.equal((await attrs()).title, "Metrics");
+});
+
 test("ESM and WAV sources bind to an executable view through the real Page host", async (t) => {
   const h = await sourcesHost(t);
   h.assets.head = async (key) => ({
@@ -971,19 +1119,17 @@ test("ESM and WAV sources bind to an executable view through the real Page host"
         op: "set_view",
         view_id: "audio",
         title: "Listen",
-        media_type: "application/vnd.nteract.anywidget.v2+json",
-        spec: {
-          module: { source_id: "code" },
-          buffers: [{ source: { source_id: "recording" }, path: ["recording"] }],
-        },
+        module: { source_id: "code" },
+        data: { recording: { source_id: "recording", as: "bytes" } },
         view_revision: null,
       },
     ],
   });
   assert.equal(view.status, 200, JSON.stringify(view.body));
   const saved = await h.tool(h.host, "read_page", { view_id: "audio" });
-  assert.deepEqual(saved.body.view.spec.module, { source_id: "code" });
-  assert.equal(Object.hasOwn(saved.body.view, "data"), false);
+  assert.deepEqual(saved.body.view.module, { source_id: "code" });
+  assert.deepEqual(saved.body.view.data, { recording: { source_id: "recording", as: "bytes" } });
+  assert.equal(Object.hasOwn(saved.body.view, "spec"), false);
   const listed = await h.tool(h.host, "read_page", { views: true });
   assert.deepEqual(
     listed.body.views[0].dependencies.map((d) => d.source.source_id),
@@ -998,17 +1144,16 @@ test("ESM and WAV sources bind to an executable view through the real Page host"
       op: "set_view",
       view_id: "bad-widget",
       title: "Wrong type",
-      media_type: "application/vnd.nteract.anywidget.v2+json",
-      spec: { module: { source_id: "recording" } },
+      module: { source_id: "recording" },
       view_revision: null,
     },
   ]);
   assert.equal(bad.status, 400);
-  assert.match(bad.body.error, /spec.module.*text\/javascript/);
+  assert.match(bad.body.error, /module.*text\/javascript/);
   assert.equal((await h.tool(h.host, "read_page", { views: true })).body.views.length, 1);
   const restarted = h.page();
   const again = await h.tool(restarted, "read_page", { view_id: "audio" });
-  assert.deepEqual(again.body.view.spec, saved.body.view.spec);
+  assert.deepEqual(again.body.view, saved.body.view);
 });
 
 // set_source with inline text (inline-sources.mjs) ----------------------------

@@ -108,7 +108,9 @@ export function useDocumentPanels({
   useLayoutEffect(() => {
     const stack = statusStack.current;
     const app = stack?.parentElement;
-    if (!sidePanel || !stack || !app) return;
+    // Inline table controls and maximized tables also clear the toolbar and
+    // notices when neither side panel is open.
+    if (!session || !stack || !app) return;
     const measure = () => app.style.setProperty("--status-stack-height", `${stack.offsetHeight}px`);
     measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
@@ -117,7 +119,7 @@ export function useDocumentPanels({
       observer?.disconnect();
       app.style.removeProperty("--status-stack-height");
     };
-  }, [sidePanel]);
+  }, [session, statusStack]);
 
   function setCommentsOpen(open: boolean) {
     if (open) setPickingParagraph(false);
@@ -134,12 +136,22 @@ export function useDocumentPanels({
         if (!hasDocument(currentSession) || !current) throw Error("Page closed");
         return editorModule.sendCommentDraft(currentSession, current.draft, body);
       },
-      focusComposer: () =>
-        requestAnimationFrame(() =>
-          document
-            .querySelector<HTMLElement>('#comment-popover [role="textbox"]')
-            ?.focus({ preventScroll: true }),
-        ),
+      // The composer mounts after this call. On a phone the keyboard stays
+      // up across that frame (keyboard-handoff.ts, loaded with the editor).
+      focusComposer: () => {
+        const before = document.activeElement as HTMLElement | null;
+        // `open`: iOS may have taken focus from the editor during the tap
+        // that got here, and a composer opened from reading wants a keyboard.
+        const release = editorModule.holdKeyboard(document, { open: true });
+        requestAnimationFrame(() => {
+          // No composer after all: focus goes back where it was, so removing
+          // the stand-in doesn't close the keyboard.
+          (
+            document.querySelector<HTMLElement>('#comment-popover [role="textbox"]') ?? before
+          )?.focus({ preventScroll: true });
+          release();
+        });
+      },
       // Keyboard closes only; pointer dismissals leave focus where the
       // pointer put it. The draft's block may be gone by now.
       returnFocus: (current) =>

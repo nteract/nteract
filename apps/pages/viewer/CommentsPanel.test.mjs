@@ -789,6 +789,93 @@ test("the passage card shows the copy from the first paint, without a text fallb
   assert.equal(card.querySelector(".thread-passage-text"), null, "no fallback flash");
 });
 
+test("the table excerpt keeps row labels, highlighted empty cells and live headers without editor controls", async (t) => {
+  const page = document.body.appendChild(document.createElement("div"));
+  page.className = "document";
+  page.innerHTML = `<section class="page-block" data-block-id="block"><table>
+    <tr><th>Task</th><th>Owner</th><th>Status</th></tr>
+    <tr><td>Omitted</td><td>Mo</td><td>Ready</td></tr>
+    <tr><td>Search</td><td id="live" class="comment-passage wg-selected-cell" data-comment-thread="first" contenteditable="true"><b class="peer-selection">Jo</b></td><td class="comment-passage" data-comment-thread="first"></td></tr>
+  </table></section>`;
+  t.after(() => page.remove());
+  const item = thread("first");
+  item.target = { kind: "selection", cells: true, anchor: { blockId: "block" } };
+  item.selectionContext.table = { row: 2, column: 1, row_count: 1, column_count: 2 };
+  const f = await fixture(t, { threads: [item] });
+  await f.open("first");
+  const snippet = f.view().querySelector(".passage-snippet");
+  const values = (selector) =>
+    [...snippet.querySelectorAll(selector)].map((node) => node.textContent);
+  assert.deepEqual(values("th, td"), ["Task", "Owner", "Status", "Search", "Jo", ""]);
+  assert.deepEqual(values(".copy-passage-active"), ["Jo", ""]);
+  assert.deepEqual(values(".copy-passage-active b"), ["Jo"]);
+  assert.equal(
+    snippet.querySelector(
+      "[id], [contenteditable], [data-comment-thread], .wg-selected-cell, .peer-selection",
+    ),
+    null,
+  );
+  assert.ok(snippet.hasAttribute("inert"));
+  page.querySelector("th").textContent = "Project";
+  page.querySelector("#live b").textContent = "Lee";
+  await tick();
+  assert.deepEqual(values("th, td"), ["Project", "Owner", "Status", "Search", "Lee", ""]);
+});
+
+for (const [column, width, height, caption, visible] of [
+  [16, 4, 1, "2 of 4 selected columns", 2],
+  [16, 4, 6, "4 of 6 selected rows · 2 of 4 selected columns", 8],
+  [0, 4, 1, "3 of 4 selected columns", 3],
+  [0, 3, 1, "3 of 20 columns", 3],
+  [19, 1, 1, "3 of 20 columns", 1],
+]) {
+  test(`table excerpt counts visible selected columns for a ${height}×${width} selection at column ${column + 1}`, async (t) => {
+    const page = document.body.appendChild(document.createElement("div"));
+    t.after(() => page.remove());
+    page.className = "document";
+    page.innerHTML = '<section class="page-block"><table></table></section>';
+    const source = page.querySelector("table");
+    for (let r = 0; r <= height; r++) {
+      const row = source.insertRow();
+      for (let c = 0; c < 20; c++) {
+        const cell = row.insertCell();
+        cell.textContent = String(c + 1);
+        if (r > 0 && c >= column && c < column + width) {
+          cell.className = "comment-passage";
+          cell.dataset.commentThread = "first";
+        }
+      }
+    }
+    const item = thread("first");
+    item.target = { kind: "selection", cells: true, anchor: { blockId: "block" } };
+    item.selectionContext.table = { row: 1, column, row_count: height, column_count: width };
+    const f = await fixture(t, { threads: [item] });
+    await f.open("first");
+    const table = f.view().querySelector(".passage-table");
+    assert.equal(table.querySelectorAll(".copy-passage-active").length, visible);
+    assert.equal(table.caption.textContent, caption);
+  });
+}
+
+test("a wide table excerpt keeps the selected word and its header in view", async (t) => {
+  const page = document.body.appendChild(document.createElement("div"));
+  page.className = "document";
+  page.innerHTML = `<section class="page-block"><table>
+    <tr><th>Task</th><th>From</th><th>To</th><th>Owner</th><th>Status</th></tr>
+    <tr><td>Search</td><td>NY</td><td>SF</td><td>Jo</td><td>Needs <span class="comment-passage" data-comment-thread="first">review</span></td></tr>
+  </table></section>`;
+  t.after(() => page.remove());
+  const f = await fixture(t);
+  await f.open("first");
+  const table = f.view().querySelector(".passage-table");
+  assert.deepEqual(
+    [...table.querySelectorAll("th")].map((node) => node.textContent),
+    ["Task", "Owner", "Status"],
+  );
+  assert.equal(table.querySelector(".copy-passage-active").textContent, "review");
+  assert.equal(table.caption.textContent, "3 of 5 columns");
+});
+
 test("the passage card copies the rendered paragraph, formatting and all, read-only", async (t) => {
   const page = document.body.appendChild(document.createElement("div"));
   page.className = "document";

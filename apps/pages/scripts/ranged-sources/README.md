@@ -1,6 +1,6 @@
 # Local module views with ranged Page sources
 
-Run from `apps/pages` after the Pages setup and build. Start the local output
+Run from `apps/pages` after the Pages build. Start the local output
 host, then the Page server in another terminal. Each worktree has its own celld storage.
 
 ```sh

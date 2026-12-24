@@ -1,0 +1,561 @@
+/* Home (LibraryHome.tsx): Jump back in, Project covers, the Loose Pages card
+   and Also changed, in the library's 1200px column. Cards are neutral
+   surfaces with a 1px border; a Project's accent (library-groups.ts
+   groupAccent) colors only its dot, its folder icon and its cover's tint. */
+.home [data-accent="1"] {
+  --project-accent: var(--chart-1);
+}
+.home [data-accent="2"] {
+  --project-accent: var(--chart-2);
+}
+.home [data-accent="3"] {
+  --project-accent: var(--chart-3);
+}
+.home [data-accent="4"] {
+  --project-accent: var(--chart-4);
+}
+.home [data-accent="5"] {
+  --project-accent: var(--chart-5);
+}
+.home [data-accent="6"] {
+  --project-accent: var(--chart-6);
+}
+.home ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.home > section + section {
+  margin-top: 1.75rem;
+}
+.home-heading {
+  margin: 0 0 0.75rem;
+  font-size: 1.375rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+.home-subheading {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+/* A section's heading row: the heading, a caption, then links and actions
+   pushed to the end. It wraps before anything is cut. */
+.home-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.65rem;
+  margin: 0 0 0.75rem;
+}
+.home-head .home-heading {
+  margin: 0;
+}
+.home-caption {
+  padding-top: 0.3rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+.home-head-end {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin-inline-start: auto;
+}
+.home-link {
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.home-link:hover {
+  color: var(--foreground);
+}
+.home-none {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 0.9rem;
+}
+/* The small muted line under a title: a place, a count, an age. */
+.home-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.home-place {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.home-place-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Previews. PageCardPreview fills the box its caller sizes; the grid's 4:3
+   floor and its capture's letterboxing don't apply here. */
+.home .index-card-preview {
+  flex: none;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+.home .page-card-image {
+  object-fit: cover;
+}
+.home-card-preview {
+  aspect-ratio: 5 / 3;
+}
+.home-card-preview .page-card-preview {
+  --card-scale: 0.45;
+}
+/* A Page that opens with a picture: the capture (640x480, its content inset
+   22px from the top and 30px from each side) is enlarged and raised so about
+   6px of that margin is left, and the picture is the card's face. The
+   margin-top is a share of the box's width, as the capture's own scale is. */
+.home-card-preview [data-leads="image"] .page-card-image {
+  inset: 0 auto auto -4.05%;
+  width: 108.1%;
+  height: 112%;
+  margin-top: -2.7%;
+}
+
+/* Jump back in: five cards, each one link. */
+.home-recent {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.home-card,
+.home-project {
+  min-width: 0;
+}
+.home-card-link,
+.home-project-link,
+.home-skeleton-card {
+  display: block;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: inherit;
+  text-decoration: none;
+}
+.home-card-link:hover,
+.home-project-link:hover {
+  border-color: color-mix(in srgb, var(--foreground) 25%, var(--border));
+}
+.home-card-text {
+  display: block;
+  padding: 0.55rem 0.75rem 0.7rem;
+  border-top: 1px solid var(--border);
+}
+/* Two lines always, so the line under every title sits at the same height. */
+.home-card-title {
+  display: -webkit-box;
+  height: 2.76em;
+  overflow: hidden;
+  font-size: 0.8625rem;
+  font-weight: 600;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.home-card-text .home-meta {
+  margin-top: 0.3rem;
+}
+
+/* Project covers: two of the Project's Pages, tilted, on a tint of its
+   accent. The pages are sized in percent so they keep their overlap at any
+   column width. */
+.home-projects {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.home-cover {
+  position: relative;
+  height: 108px;
+  overflow: hidden;
+  isolation: isolate;
+  background: color-mix(
+    in srgb,
+    var(--project-accent, var(--muted-foreground)) 20%,
+    var(--background)
+  );
+}
+:root.dark .home-cover {
+  background: color-mix(
+    in srgb,
+    var(--project-accent, var(--muted-foreground)) 24%,
+    var(--background)
+  );
+}
+.home-cover-page {
+  position: absolute;
+  top: 14px;
+  left: 5%;
+  width: 47%;
+  height: 116px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--border),
+    var(--shadow-sm);
+  transform: rotate(-3deg);
+}
+.home-cover-page + .home-cover-page {
+  top: 22px;
+  left: 48%;
+  transform: rotate(2.5deg);
+}
+.home-cover-page .page-card-preview {
+  --card-scale: 0.27;
+}
+/* A sheet narrower than a card image is tall: the image keeps its start
+   edge and loses only its end, so a line is never cut where it begins. */
+.home-cover-page .page-card-image {
+  object-position: top left;
+}
+/* A sheet whose Page opens with a picture starts at the picture: the
+   capture's top margin is 4.6% of its height, and its start margin is about
+   7px at a sheet's height. */
+.home-cover-page [data-leads="image"] .page-card-image {
+  inset: -5% auto auto -6px;
+  width: calc(100% + 6px);
+  height: 105%;
+}
+/* A Project with one Page to show: one level sheet in the middle, wider
+   than a sheet of a pair. Its preview scales with it. A card image is drawn
+   at the sheet's width in the capture's own 4:3, so neither side is cut;
+   one that opens with a picture loses the capture's margins on three sides. */
+.home-cover-page:only-child {
+  left: 17.5%;
+  width: 65%;
+  transform: none;
+}
+.home-cover-page:only-child .page-card-preview {
+  --card-scale: 0.37;
+}
+.home-cover-page:only-child .page-card-image {
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+}
+.home-cover-page:only-child [data-leads="image"] .page-card-image {
+  left: -4.05%;
+  width: 108.1%;
+  margin-top: -3.7%;
+}
+.home-cover-page .index-card-preview,
+.home-thumb .index-card-preview {
+  background: var(--card);
+}
+.home-cover-page .index-card-placeholder,
+.home-thumb .index-card-placeholder {
+  width: 20px;
+  height: 20px;
+}
+.home-project-text {
+  display: block;
+  padding: 0.6rem 0.8rem 0.7rem;
+}
+.home-project-name {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.home-project-icon {
+  flex: none;
+  color: var(--project-accent, var(--muted-foreground));
+}
+.home-project-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-project-name .index-time {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+.home-project-text .home-meta {
+  margin-top: 0.15rem;
+  white-space: nowrap;
+}
+/* One line of the Project's description, on /projects. */
+.home-project-description {
+  display: block;
+  margin-top: 0.15rem;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-project-shared {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Loose Pages: one card, its name and count beside its newest Pages. */
+.home-loose {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+}
+.home-loose-head {
+  flex: none;
+  width: 12.5rem;
+}
+.home-loose-name {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 0.15rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.home-loose-name svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.home-loose-link {
+  color: inherit;
+  text-decoration: none;
+}
+.home-loose-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.home-loose-all {
+  flex: none;
+}
+/* Loose Pages as the list of an account with no Projects. */
+.home-loose-list-head {
+  margin-bottom: 0.25rem;
+}
+.home ul.home-loose-pages {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  min-width: 0;
+}
+.home-loose-page {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  text-decoration: none;
+}
+.home-loose-page:hover .home-loose-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.home-thumb {
+  flex: none;
+  width: 72px;
+  height: 56px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.home-thumb .page-card-preview {
+  --card-scale: 0.16;
+}
+.home-loose-title {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* Also changed: plain rows, each one link. */
+.home-also-head {
+  margin-bottom: 0.25rem;
+}
+.home-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 34px;
+  padding: 0 0.25rem;
+  border-bottom: 1px solid var(--border);
+  color: inherit;
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+.home-row:hover {
+  background: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.home-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-row-where {
+  display: flex;
+  flex: none;
+  width: 10rem;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+.home-row .index-time {
+  flex: none;
+  min-width: 2rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  text-align: right;
+}
+
+/* Loading: the headings' and cards' places (LibraryHomeSkeleton). */
+.home-skeleton-heading {
+  width: 9rem;
+  height: 1.5rem;
+  margin: 0 0 0.75rem;
+}
+.home-skeleton-heading-next {
+  margin-top: 1.75rem;
+}
+.home-skeleton-card {
+  pointer-events: none;
+}
+.home-skeleton-cover {
+  height: 108px;
+  border-radius: 0;
+}
+.home-skeleton-card .home-card-preview {
+  width: 100%;
+  border-radius: 0;
+}
+
+/* Home's control row: the links to the lists, then New Page at the end. */
+.library-home-actions {
+  display: flex;
+  align-items: center;
+  margin-inline-start: auto;
+  padding-bottom: 0.4rem;
+}
+
+/* A phone's touch target for Home's two buttons. */
+@media (max-width: 640px) {
+  .library-home-actions .library-create-button,
+  .home-new-project {
+    min-height: 2.75rem;
+  }
+}
+
+@media (max-width: 900px) {
+  .home-projects {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .home-loose {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+  }
+  .home-loose-head {
+    width: auto;
+  }
+  .home ul.home-loose-pages {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* A phone: Jump back in becomes rows with the preview at the start, and an
+   Also changed row puts its place and age under its title. */
+@media (max-width: 760px) {
+  .home-recent {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+  .home-card-link,
+  .home-skeleton-card {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .home-card-preview {
+    height: 100%;
+    min-height: 84px;
+    aspect-ratio: auto;
+  }
+  .home-card-preview .page-card-preview {
+    --card-scale: 0.3;
+  }
+  .home-card-text {
+    align-self: center;
+    border-top: 0;
+    border-inline-start: 1px solid var(--border);
+  }
+  .home-card-title {
+    height: auto;
+  }
+  .home-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+  }
+  .home-row {
+    flex-wrap: wrap;
+    gap: 0 0.5rem;
+    min-height: 52px;
+    padding: 0.45rem 0.25rem;
+  }
+  .home-row-title {
+    flex-basis: 100%;
+  }
+  .home-row-where {
+    width: auto;
+    max-width: 75%;
+  }
+  .home-row .index-time {
+    min-width: 0;
+  }
+  .home-row .index-time::before {
+    content: "· ";
+  }
+  /* A Loose Pages row has no place before its age. */
+  .home-row-plain .index-time::before {
+    content: none;
+  }
+}

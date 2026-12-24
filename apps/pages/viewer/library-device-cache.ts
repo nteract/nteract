@@ -27,6 +27,11 @@
 //   more than DEVICE_CARD_MAX_BYTES. A card names its image routes, so the
 //   browser's HTTP cache can serve the bytes; the bytes aren't stored here.
 //
+// Streamed images bypass the HTTP cache. A separate thumbnails/v1 record
+// keeps up to five rasters per account for one day. They are never returned
+// by read() or used for a device paint. Only a new authorized listing can
+// supply the matching Page and versioned URL (listing-cache.ts).
+//
 // Who reads it. A record is read only by key, and the key is built from the
 // principal the session named, so a read can't happen before the session
 // answers and another account on this browser never reads it. A record
@@ -48,6 +53,14 @@
 // Failure. Every operation resolves; none throws. A read that fails, stalls
 // or finds nothing leaves the library as it is without the cache (the
 // listing machine ignores a read that lands after the server's answer).
+import { FIRST_SCREEN_CARDS, THUMBNAIL_MAX_BYTES } from "../shared/card-stream.ts";
+import { Store } from "./store.ts";
+import {
+  THUMBNAIL_AGE_MS,
+  type Thumbnail,
+  type ThumbnailSlots,
+  type StreamSlot,
+} from "./thumbnail.ts";
 import { LocalStore } from "./local-store.ts";
 
 export type DeviceOwnedRow = {
@@ -119,6 +132,9 @@ const decoder = new TextDecoder();
  */
 export const deviceKey = (principal: string): string =>
   `${LIBRARY_DEVICE_PREFIX}v${LIBRARY_DEVICE_VERSION}/${encodeURIComponent(principal)}`;
+
+const THUMBNAILS = LIBRARY_DEVICE_PREFIX + "thumbnails/";
+const thumbnailKey = (principal: string) => THUMBNAILS + "v1/" + encodeURIComponent(principal);
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
@@ -361,6 +377,52 @@ export class LibraryDeviceCache {
     }
   }
 
+  async readThumbnails(principal: string) {
+    const key = thumbnailKey(principal);
+    try {
+      const bytes = await this.#store.load(key);
+      if (!bytes || bytes.length > FIRST_SCREEN_CARDS * THUMBNAIL_MAX_BYTES * 2) return;
+      const record = JSON.parse(decoder.decode(bytes));
+      if (record?.principal !== principal || !Number.isFinite(record.at)) return;
+      const age = this.#now() - record.at;
+      if (age < 0 || age >= THUMBNAIL_AGE_MS) {
+        void this.#store.remove(key).catch(() => {});
+        return;
+      }
+      if (!Array.isArray(record.images) || record.images.length > FIRST_SCREEN_CARDS) return;
+      const slots: StreamSlot[] = [];
+      for (const { id, url, theme, src } of record.images) {
+        // Storage cannot choose a network URL or an active document type.
+        if (
+          typeof id !== "string" ||
+          typeof url !== "string" ||
+          (theme !== "dark" && theme !== "light") ||
+          typeof src !== "string" ||
+          src.length > 32 + 4 * Math.ceil(THUMBNAIL_MAX_BYTES / 3) ||
+          !/^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(src)
+        )
+          continue;
+        slots.push({ id, url, theme, store: new Store<Thumbnail>({ name: "ready", theme, src }) });
+      }
+      if (slots.length) return { age, slots };
+    } catch {}
+    return undefined;
+  }
+
+  async writeThumbnails(principal: string, slots: ThumbnailSlots, age: number) {
+    const images = slots.flatMap((slot) => {
+      const state = slot?.store.snapshot();
+      return slot && state?.name === "ready"
+        ? [{ id: slot.id, url: slot.url, theme: state.theme, src: state.src }]
+        : [];
+    });
+    if (!images.length) return;
+    const record = { principal, at: this.#now() - age, images };
+    try {
+      await this.#store.save(thumbnailKey(principal), encoder.encode(JSON.stringify(record)));
+    } catch {}
+  }
+
   /**
    * Read, change and write `principal`'s record in one transaction.
    *  `change(record | null)` returns the record to store, or null to leave
@@ -462,8 +524,14 @@ export class LibraryDeviceCache {
    * Drop `pageId` from every account's record (it moved to Trash or its
    *  host hid it).
    */
-  forget(pageId: string): Promise<number> {
-    return this.#each((record) => withoutPage(record, pageId));
+  async forget(pageId: string): Promise<number> {
+    // Like the rows, clear across accounts. Discard the bounded batches
+    // rather than decoding another account's images to inspect their IDs.
+    const [count] = await Promise.all([
+      this.#each((record) => withoutPage(record, pageId)),
+      this.#removePrefix(THUMBNAILS),
+    ]);
+    return count;
   }
 
   /**
@@ -479,18 +547,23 @@ export class LibraryDeviceCache {
    *  than the deadline (a sign-out doesn't wait on a stalled database).
    */
   clear(): Promise<boolean> {
+    const removal = this.#removePrefix(LIBRARY_DEVICE_PREFIX);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), this.#clearDeadline);
+    });
+    return Promise.race([removal, deadline]).finally(() => clearTimeout(timer));
+  }
+
+  #removePrefix(prefix: string) {
     const operation: (records: IDBObjectStore, done: (value: boolean) => void) => IDBRequest = (
       records,
       done,
     ) => {
-      const request = records.openCursor(IDBKeyRange.lowerBound(LIBRARY_DEVICE_PREFIX));
+      const request = records.openCursor(IDBKeyRange.lowerBound(prefix));
       request.onsuccess = () => {
         const cursor = request.result;
-        if (
-          !cursor ||
-          typeof cursor.key !== "string" ||
-          !cursor.key.startsWith(LIBRARY_DEVICE_PREFIX)
-        ) {
+        if (!cursor || typeof cursor.key !== "string" || !cursor.key.startsWith(prefix)) {
           done(true);
           return;
         }
@@ -499,13 +572,7 @@ export class LibraryDeviceCache {
       };
       return request;
     };
-    const removal = this.#store.run("readwrite", operation).catch(() => false);
-
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), this.#clearDeadline);
-    });
-    return Promise.race([removal, deadline]).finally(() => clearTimeout(timer));
+    return this.#store.run("readwrite", operation).catch(() => false);
   }
 
   /**

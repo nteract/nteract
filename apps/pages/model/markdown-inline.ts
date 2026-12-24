@@ -9,6 +9,7 @@ import {
   Code,
   PagesLink,
   PagesHighlight,
+  PagesTextColor,
   toMarks,
 } from "./wordgard-doc.ts";
 import { imageAlt } from "./markdown-tokenizer.ts";
@@ -21,7 +22,7 @@ export type InlineRun = { text: string; marks: MarkSet };
 const inlineOnly = () =>
   Object.assign(
     Error(
-      'replacement_markdown must be inline Markdown on one line: text, **bold**, *italic*, ~~strike~~, `code`, [links](url) and <mark data-color="…">highlights</mark>. Escape a leading #, >, -, *, +, 1. or ``` with a backslash.',
+      'replacement_markdown must be inline Markdown on one line: text, **bold**, *italic*, ~~strike~~, `code`, [links](url), <span data-text-color="green">color</span> and <mark data-color="…">highlights</mark>. Escape a leading #, >, -, *, +, 1. or ``` with a backslash.',
     ),
     {
       status: 400,
@@ -37,6 +38,7 @@ const markTypes: Map<string, Mark.Type<unknown>> = new Map<string, Mark.Type<unk
   ["s", Strikethrough.type],
   ["link", PagesLink],
   ["pages_highlight", PagesHighlight],
+  ["pages_text_color", PagesTextColor],
 ]);
 
 export function parseInlineMarkdown(source: string): InlineRun[] {
@@ -83,13 +85,15 @@ export function parseInlineMarkdown(source: string): InlineRun[] {
                     href: token.attrGet("href")!,
                     title: token.attrGet("title") || null,
                   })
-                : name === "pages_highlight"
-                  ? PagesHighlight.of(token.attrGet("color")!)
-                  : name === "strong"
-                    ? Strong
-                    : name === "em"
-                      ? Emphasis
-                      : Strikethrough;
+                : name === "pages_text_color"
+                  ? PagesTextColor.of(token.attrGet("color")!)
+                  : name === "pages_highlight"
+                    ? PagesHighlight.of(token.attrGet("color")!)
+                    : name === "strong"
+                      ? Strong
+                      : name === "em"
+                        ? Emphasis
+                        : Strikethrough;
             marks = mark.addToSet(marks);
           }
         } else if (token.type === "text" || token.type === "code_inline") {

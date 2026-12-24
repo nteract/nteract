@@ -10,6 +10,15 @@
 // the first screen, a hidden tab or leaving the Page cancels it, and so does
 // input, which also gives back the rest.
 //
+// Nothing is uploaded unless the first screen drew whole (card-shell.ts
+// `unfinishedFirstScreen`): every widget finished, and every view drew. A
+// draw that is declined holds its hash for CARD_CAPTURE_HOLD_MS, then tries
+// again. The tab remembers the last declined hash only; the rest bounds the
+// draws of any other. So a view that was
+// still loading gets its picture later and one that stays broken costs a
+// draw per hold, not per rest. The stored picture, or the JSON card, stands
+// meanwhile.
+//
 // The stored image's hash comes from one `GET /api/pages/:id/card-image`
 // when the Page opens, then from each upload's answer: no request per edit.
 // A picture an editor uploaded counts as none (`owner_drew`), so the
@@ -49,6 +58,7 @@ export type CardCaptureContext = {
   known: boolean;
   visible: boolean;
   resting: boolean;
+  declined: string | null;
 };
 export type CardCaptureState =
   | (CardCaptureContext & { name: "idle" })
@@ -64,7 +74,9 @@ export type CardCaptureEvent =
   | { type: "elapsed" }
   | { type: "captured"; target: string; stored: string | null }
   | { type: "failed"; target: string }
+  | { type: "declined"; target: string }
   | { type: "rested" }
+  | { type: "released" }
   | { type: "stop" };
 export type CardCaptureEffect =
   | { type: "arm" }
@@ -72,7 +84,8 @@ export type CardCaptureEffect =
   | { type: "capture"; hash: string }
   | { type: "cancel" }
   | { type: "rest" }
-  | { type: "unrest" };
+  | { type: "unrest" }
+  | { type: "hold" };
 export type CardCaptureSessionLike = {
   pageId: string;
   doc: PageAutomergeDoc | null | undefined;
@@ -94,6 +107,8 @@ export type CardCaptureBrowserLike = {
 export const CARD_CAPTURE_IDLE_MS = 3_000;
 /** The shortest gap between two captures' starts. */
 export const CARD_CAPTURE_REST_MS = 120_000;
+/** How long a hash whose first screen didn't draw whole waits for another try. */
+export const CARD_CAPTURE_HOLD_MS = 600_000;
 /** How long the local hash waits for typing to pause before it's rebuilt. */
 export const CARD_HASH_DEBOUNCE_MS = 1_000;
 
@@ -107,6 +122,7 @@ const hashOrNull = (value: unknown, label: string) => {
 const context = (state: Record<string, unknown>) => {
   hashOrNull(state.hash, "hash");
   hashOrNull(state.stored, "stored");
+  hashOrNull(state.declined, "declined");
   for (const flag of ["known", "visible", "resting"])
     if (typeof state[flag] !== "boolean") throw Error(`${flag} must be a boolean`);
 };
@@ -125,7 +141,8 @@ export const wantsCapture = (state: CardCaptureContext): boolean =>
   !state.resting &&
   state.known &&
   state.hash !== null &&
-  state.hash !== state.stored;
+  state.hash !== state.stored &&
+  state.hash !== state.declined;
 
 /**
  * Settle an idle or waiting state (no capture running) after its context
@@ -152,6 +169,7 @@ const INITIAL_CAPTURE_STATE: CardCaptureState = {
   known: false,
   visible: false,
   resting: false,
+  declined: null,
 };
 
 /**
@@ -160,8 +178,11 @@ const INITIAL_CAPTURE_STATE: CardCaptureState = {
  * Every state carries `hash` (the local card hash, null while the first
  * screen is empty or not built yet), `stored` (the stored image's hash, null
  * when none), `known` (whether `stored` has been learned), `visible` (the
- * tab is visible and its account may capture), and `resting` (a capture
- * started less than CARD_CAPTURE_REST_MS ago).
+ * tab is visible and its account may capture), `resting` (a capture
+ * started less than CARD_CAPTURE_REST_MS ago), and `declined` (the hash
+ * whose first screen this tab drew unfinished less than
+ * CARD_CAPTURE_HOLD_MS ago, null when none: it isn't captured again until
+ * the hold ends).
  *
  * States: idle (nothing to do, or something holds it back), waiting (the
  * quiet timer runs), capturing (`target` is the hash being drawn), stopped
@@ -171,11 +192,13 @@ const INITIAL_CAPTURE_STATE: CardCaptureState = {
  * `stored` (the stored hash, `hash`), `visible`, `hidden`, `input` (the
  * person pointed, typed, wheeled or scrolled), `elapsed` (the
  * quiet timer fired), `captured` (`target` uploaded; `stored` is the
- * server's answer), `failed` (`target` didn't upload), `rested` (the rest
- * ended), `stop`.
+ * server's answer), `failed` (`target` didn't upload), `declined` (`target`
+ * drew unfinished, so nothing was uploaded), `rested` (the rest ended),
+ * `released` (the hold ended), `stop`.
  *
  * Effects: `arm` and `disarm` the quiet timer, `capture` (`hash`), `cancel`
- * the running capture, `rest` (start the rest timer), `unrest` (drop it).
+ * the running capture, `rest` (start the rest timer), `unrest` (drop it),
+ * `hold` (start the hold timer).
  */
 export const cardCaptureMachine = defineMachine({
   name: "card-capture",
@@ -189,7 +212,9 @@ export const cardCaptureMachine = defineMachine({
     "elapsed",
     "captured",
     "failed",
+    "declined",
     "rested",
+    "released",
     "stop",
   ],
   initial: INITIAL_CAPTURE_STATE,
@@ -203,6 +228,8 @@ export const cardCaptureMachine = defineMachine({
     "idle/rested": ["holds", "wants", "unrested"],
     "capturing/captured": ["mine", "stale"],
     "capturing/failed": ["mine", "stale"],
+    "capturing/declined": ["mine", "stale"],
+    "idle/released": ["holds", "wants", "unheld"],
   },
   validate: {
     states: {
@@ -232,6 +259,8 @@ export const cardCaptureMachine = defineMachine({
       },
 
       failed: (event: Record<string, unknown>) => hashOrNull(event.target, "target"),
+
+      declined: (event: Record<string, unknown>) => hashOrNull(event.target, "target"),
     },
     effects: {
       arm: () => {},
@@ -241,6 +270,7 @@ export const cardCaptureMachine = defineMachine({
       cancel: () => {},
       rest: () => {},
       unrest: () => {},
+      hold: () => {},
     },
   },
 
@@ -315,6 +345,22 @@ export const cardCaptureMachine = defineMachine({
             : { ...state, name: "idle" };
         return { state: settle(next, effects), effects };
       }
+      case "declined": {
+        if (state.name !== "capturing" || event.target !== state.target)
+          return reject(state, "not this capture");
+        // A changed first screen cancels its capture, so `hash` is `target`
+        // here and the state settles idle until the hold ends.
+        effects.push({ type: "hold" });
+        return {
+          state: settle({ ...state, name: "idle", declined: event.target }, effects),
+          effects,
+        };
+      }
+      case "released": {
+        if (state.declined === null) return reject(state, "nothing is held");
+        if (state.name === "capturing") return { state: { ...state, declined: null }, effects };
+        return { state: settle({ ...state, declined: null }, effects), effects };
+      }
       case "rested": {
         if (!state.resting) return reject(state, "not resting");
         if (state.name === "capturing") return { state: { ...state, resting: false }, effects };
@@ -331,6 +377,7 @@ export const cardCaptureMachine = defineMachine({
             known: state.known,
             visible: false,
             resting: state.resting,
+            declined: state.declined,
           },
           effects,
         };
@@ -348,8 +395,10 @@ export const cardCaptureMachine = defineMachine({
  * - `input$`: an Observable that emits on the person's input.
  * - `readStored()`: resolves with the stored image's hash, or null.
  * - `capture(hash, signal)`: draws and uploads both themes; resolves with
- *   the server's stored hash. It must stop when `signal` aborts.
- * - `scheduler`: the RxJS scheduler for both timers.
+ *   the server's stored hash. It must stop when `signal` aborts. It rejects
+ *   with a CardDrawDeclined (card-shell.ts) when the first screen drew
+ *   unfinished and nothing was uploaded.
+ * - `scheduler`: the RxJS scheduler for every timer.
  */
 export class CardCapture {
   declare capture;
@@ -360,6 +409,8 @@ export class CardCapture {
   #idle: Subject<boolean> = new Subject();
 
   #rest: Subject<boolean> = new Subject();
+
+  #hold: Subject<void> = new Subject();
   #subscription = new Subscription();
 
   #abort: AbortController | null = null;
@@ -377,6 +428,7 @@ export class CardCapture {
     scheduler,
     idleMs = CARD_CAPTURE_IDLE_MS,
     restMs = CARD_CAPTURE_REST_MS,
+    holdMs = CARD_CAPTURE_HOLD_MS,
     onError = () => {},
   }: {
     hashes$: import("rxjs").Observable<string | null>;
@@ -387,6 +439,7 @@ export class CardCapture {
     scheduler?: import("rxjs").SchedulerLike;
     idleMs?: number;
     restMs?: number;
+    holdMs?: number;
     onError?: (error: unknown) => void;
   }) {
     this.capture = capture;
@@ -400,6 +453,11 @@ export class CardCapture {
       this.#rest
         .pipe(switchMap((resting) => (resting ? timer(restMs, scheduler) : EMPTY)))
         .subscribe(() => this.dispatch({ type: "rested" })),
+    );
+    this.#subscription.add(
+      this.#hold
+        .pipe(switchMap(() => timer(holdMs, scheduler)))
+        .subscribe(() => this.dispatch({ type: "released" })),
     );
     this.#subscription.add(hashes$.subscribe((hash) => this.dispatch({ type: "changed", hash })));
     this.#subscription.add(
@@ -442,6 +500,8 @@ export class CardCapture {
         return this.#rest.next(true);
       case "unrest":
         return this.#rest.next(false);
+      case "hold":
+        return this.#hold.next();
       case "cancel":
         this.#abort?.abort();
         this.#abort = null;
@@ -464,7 +524,8 @@ export class CardCapture {
           } catch (error) {
             if (abort.signal.aborted) return;
             this.onError(error);
-            this.dispatch({ type: "failed", target });
+            const declined = (error as { name?: unknown } | null)?.name === "CardDrawDeclined";
+            this.dispatch({ type: declined ? "declined" : "failed", target });
           }
         });
         return;

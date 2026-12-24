@@ -42,25 +42,20 @@ test("Project links resolve and stay distinct from Page links", () => {
   assert.deepEqual(calls, [`/project/${projectId}`]);
 });
 
-test("Project IDs from before the rename and /s/ links still open the Project", () => {
+test("legacy sp_ Project IDs and /s/ links are rejected as missing", () => {
   const legacyId = "sp_1a160b47-6df1-4983-81eb-489ca5a26812";
-  const expected = {
-    kind: "project",
-    projectId: legacyId,
-    path: `/project/${legacyId}`,
-    slug: null,
-  };
-  assert.deepEqual(readPageRoute(`/project/${legacyId}`), expected);
-  assert.deepEqual(readPageRoute(`/s/${legacyId}`), expected);
-  assert.deepEqual(readPageRoute(`/s/${projectId}`).path, `/project/${projectId}`);
+  assert.equal(readPageRoute(`/project/${legacyId}`).kind, "missing");
+  assert.equal(readPageRoute(`/s/${legacyId}`).kind, "missing");
+  assert.equal(readPageRoute(`/s/${projectId}`).kind, "missing");
   assert.equal(readPageRoute(`/s/${page(1)}`).kind, "missing");
-  const calls = [];
-  writePageRoute(legacyId, {
-    history: { replaceState: (_, __, path) => calls.push(path) },
-    location: { pathname: `/s/${legacyId}`, search: "", hash: "" },
-    replace: true,
-  });
-  assert.deepEqual(calls, [`/project/${legacyId}`]);
+  assert.throws(() => projectPath(legacyId), /Invalid Project/);
+  assert.throws(() =>
+    writePageRoute(legacyId, {
+      history: { replaceState: () => {} },
+      location: { pathname: `/project/${legacyId}/`, search: "", hash: "" },
+      replace: true,
+    }),
+  );
 });
 
 test("a Project tree nests Pages by position, with missing parents at the top level", () => {
@@ -213,10 +208,13 @@ test("the Project eyebrow identifies the Project without rendering a clickable l
   assert.doesNotMatch(html, /<a\b/);
 });
 
-test("the picker offers New Page in the current Project and in Your items", () => {
+test("the picker has one New Page, with or without a Project to add to", () => {
   const props = { open: false, pages: [], onClose() {}, onOpen() {}, onCreate() {} };
+  const count = (html) => html.match(/New Page/g)?.length ?? 0;
   const plain = renderToStaticMarkup(createElement(PagePicker, props));
-  assert.doesNotMatch(plain, /In Your items/);
+  assert.equal(count(plain), 1);
+  // The places are asked for when New Page is pressed (PagePicker.test.mjs),
+  // so the resting markup names neither.
   const split = renderToStaticMarkup(
     createElement(PagePicker, {
       ...props,
@@ -224,8 +222,8 @@ test("the picker offers New Page in the current Project and in Your items", () =
       onCreateInProject() {},
     }),
   );
-  assert.match(split, /In Launch/);
-  assert.match(split, /In Your items/);
+  assert.equal(count(split), 1);
+  assert.doesNotMatch(split, /Launch|Without a project/);
 });
 
 test("a Page's location is asked for again as its session registers and connects", async () => {

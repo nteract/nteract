@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { outputFrameAssets } from "./output-frame-config.ts";
 import { libraryOrigin, outputFrameUrl } from "../shared/output-frame-config.ts";
-import { OUTPUT_FRAME_URL } from "../shared/anywidget-view.ts";
+import { OUTPUT_FRAME_URL } from "../shared/output-view.ts";
 import { VIEWER_CSP } from "../scripts/viewer-chunks.mjs";
 import worker from "./index.ts";
 

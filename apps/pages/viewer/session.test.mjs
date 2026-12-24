@@ -32,7 +32,7 @@ test("the sync address pins the freshly discovered activity epoch, and names pla
   assert.equal(address.searchParams.get("sync"), "automerge");
   assert.equal(
     address.searchParams.get("formats"),
-    "pages.comments:2,pages.page:3,pages.sources:1,pages.view:1",
+    "pages.comments:2,pages.page:3,pages.sources:1,pages.state:1,pages.view:1",
   );
   const legacy = pageSyncAddress("fixture", "http://localhost:8910/", null);
   assert.equal(legacy.protocol, "ws:");
@@ -958,4 +958,22 @@ test("session tracks thread activity stale/expiry transitions and browser commen
   assert.equal(session.threadActivity.size, 1);
   t.mock.timers.tick(255_000);
   assert.equal(session.threadActivity.size, 0, "5m expiry clears thread activity");
+});
+
+test("saveViewState passes the host's live state and its seq on", async (t) => {
+  const session = new PageSession("fixture");
+  session.canWrite = true;
+  const live_state = { shared: { threshold: 0.8 }, channels: {} };
+  const sent = [];
+  let answer = { ok: true, changed: true, state_seq: 3, live_state };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    sent.push([String(url), JSON.parse(init.body)]);
+    return Response.json(answer);
+  });
+  const write = { view_id: "chart", view_revision: "2", patch: { threshold: 0.8 } };
+  assert.deepEqual(await session.saveViewState(write), { status: "ok", live_state, state_seq: 3 });
+  assert.deepEqual(sent, [["/api/pages/fixture/view-state", write]]);
+  // A host that doesn't number its state leaves the field out.
+  answer = { ok: true, changed: true, live_state };
+  assert.deepEqual(await session.saveViewState(write), { status: "ok", live_state });
 });

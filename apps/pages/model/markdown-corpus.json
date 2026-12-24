@@ -64,7 +64,7 @@
     {"id":"highlight-table","markdown":"| A | B |\n| --- | --- |\n| <mark data-color=\"blue\">x</mark> | y<br><mark>z</mark> |"},
     {"id":"highlight-nested-literal","markdown":"<mark>a <mark data-color=\"pink\">b</mark> c</mark>"},
     {"id":"highlight-unbalanced-literal","markdown":"Close </mark> first, then <mark>never closed."},
-    {"id":"highlight-invalid-color-literal","markdown":"An <mark data-color=\"red\">invalid</mark>, <mark data-color=\"\">empty</mark> and <mark data-color=green>unquoted</mark> color."},
+    {"id":"highlight-invalid-color-literal","markdown":"An <mark data-color=\"tan\">invalid</mark>, <mark data-color=\"\">empty</mark> and <mark data-color=green>unquoted</mark> color."},
     {"id":"highlight-escaped-literal","markdown":"Write \\<mark> tags as text."},
     {"id":"highlight-image-alt","markdown":"![<mark>x</mark> y](cat.png)"},
     {"id":"literal-marker-html","markdown":"<marker>not a highlight</marker>"},

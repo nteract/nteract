@@ -11,7 +11,8 @@
  * 1. a `principal` rule equal to the authenticated account ID;
  * 2. an `email` rule equal to the account's server-verified email;
  * 3. a `domain` rule equal to that email's domain, lowercased;
- * 4. the deploy target's default, `PAGES_DEFAULT_PAGE_QUOTA` (250 when unset).
+ * 4. an identity-provider `entitlement` (`entitledPageLimit`, when valid);
+ * 5. the deploy target's default, `PAGES_DEFAULT_PAGE_QUOTA` (250 when unset).
  *
  * A matching rule replaces the default, so it may be lower, including 0,
  * which pauses the account: it can't create or restore Pages, but it can still
@@ -26,7 +27,8 @@
  * caller sends is read as an email.
  *
  * Rules live in D1 (`pages_quota_rules`). The gateway reads the whole table,
- * at most QUOTA_RULE_LIMIT rows, once per isolate per `pageQuotaBounds.rulesMs`
+ * at most QUOTA_RULE_LIMIT rows, once per isolate per `pageQuotaBounds.rulesMs`,
+ * from a D1 replica when one is nearer (a changed rule already takes that long),
  * and caches each account's answer against that snapshot. Only settled values
  * are cached, so no request awaits work another request started
  * (isolate-setup.ts). When D1 is missing, slow or failing, every account gets
@@ -41,7 +43,9 @@ import {
 import { normalizeInviteEmail } from "@nteract/identity";
 import { HttpError, logFailure } from "./auth.ts";
 import { migrateSchema, withTimeout } from "./catalog-index.ts";
+import { readReplica, timeQuery } from "./d1-sessions.ts";
 import { isolateSetup } from "./isolate-setup.ts";
+import { NO_TIMING } from "./server-timing.ts";
 import {
   MAX_PAGE_QUOTA,
   QUOTA_RULE_LIMIT,
@@ -65,6 +69,7 @@ export type QuotaEmailProof = {
 export type QuotaIdentity = PagesIdentity & {
   verifiedEmail?: string;
   emailProof?: Partial<Omit<QuotaEmailProof, "provider">> & { provider?: string };
+  entitledPageLimit?: number;
 };
 export type QuotaRuleSet = {
   principal: Map<string, number>;
@@ -73,7 +78,7 @@ export type QuotaRuleSet = {
 };
 export type ResolvedPageQuota = {
   limit: number;
-  source: "principal" | "email" | "domain" | "default";
+  source: "principal" | "email" | "domain" | "entitlement" | "default";
   fallbackLimit?: number;
 };
 export type QuotaSnapshot = {
@@ -187,29 +192,50 @@ const ready = isolateSetup((db: PagesD1Database) => migrateQuotaRules(db));
  * db → { rules, expiresAt, answers }. `rules` is null after a failed read.
  */
 const snapshots: WeakMap<PagesD1Database, QuotaSnapshot> = new WeakMap();
+/**
+ * db → monotonic invalidation generation. An in-flight read started before
+ * `invalidatePageQuotaCache(db)` discards its result instead of overwriting
+ * the cache with stale rules.
+ */
+const generations: WeakMap<PagesD1Database, number> = new WeakMap();
 
-async function readRules(db: PagesD1Database): Promise<QuotaRuleSet> {
+const generationOf = (db: PagesD1Database): number => generations.get(db) ?? 0;
+
+async function readRules(db: PagesD1Database, timing: typeof NO_TIMING): Promise<QuotaRuleSet> {
   await ready(db);
-  const result = await db
-    .prepare(
-      `SELECT match_kind, match_value, page_limit, updated_at FROM pages_quota_rules
+  const result = await readReplica(db, (from) =>
+    timeQuery(timing, () =>
+      from
+        .prepare(
+          `SELECT match_kind, match_value, page_limit, updated_at FROM pages_quota_rules
       ORDER BY match_kind, match_value LIMIT ?`,
-    )
-    .bind(QUOTA_RULE_LIMIT + 1)
-    .all();
+        )
+        .bind(QUOTA_RULE_LIMIT + 1)
+        .all(),
+    ),
+  );
   const rows = result.results ?? [];
   if (rows.length > QUOTA_RULE_LIMIT)
     throw new Error(`pages_quota_rules holds more than ${QUOTA_RULE_LIMIT} rules`);
   return ruleSet(rows);
 }
 
-async function snapshot(db: PagesD1Database, now: number): Promise<QuotaSnapshot> {
+async function snapshot(
+  db: PagesD1Database,
+  now: number,
+  timing: typeof NO_TIMING,
+): Promise<QuotaSnapshot> {
   const cached = snapshots.get(db);
   if (cached && cached.expiresAt > now) return cached;
 
+  const gen = generationOf(db);
   let rules: QuotaRuleSet | null = null;
   try {
-    rules = await withTimeout(readRules(db), pageQuotaBounds.readMs, "Quota rules read timed out");
+    rules = await withTimeout(
+      readRules(db, timing),
+      pageQuotaBounds.readMs,
+      "Quota rules read timed out",
+    );
   } catch (error) {
     logFailure(error, "page-quota");
   }
@@ -219,7 +245,7 @@ async function snapshot(db: PagesD1Database, now: number): Promise<QuotaSnapshot
     expiresAt: now + (rules ? pageQuotaBounds.rulesMs : pageQuotaBounds.failureMs),
     answers: new Map(),
   };
-  snapshots.set(db, next);
+  if (generationOf(db) === gen) snapshots.set(db, next);
   return next;
 }
 
@@ -297,10 +323,14 @@ async function credentialQuota(
   identity: QuotaIdentity,
   current: QuotaSnapshot & { rules: QuotaRuleSet },
   fallback: ResolvedPageQuota,
+  errorFallback: ResolvedPageQuota,
 ): Promise<ResolvedPageQuota> {
   const evidence = quotaEvidence(identity);
   if (!evidence) return fallback;
-  const key = `${identity.principal}\u0000${evidence.key}`;
+  const entitlementKey = validPageLimit(identity.entitledPageLimit)
+    ? String(identity.entitledPageLimit)
+    : "";
+  const key = `${identity.principal}\u0000${evidence.key}\u0000${entitlementKey}`;
   const known = current.answers.get(key);
   if (known) return known;
   try {
@@ -310,7 +340,7 @@ async function credentialQuota(
     return answer;
   } catch (error) {
     logFailure(error, "page-quota");
-    return fallback;
+    return errorFallback;
   }
 }
 
@@ -322,20 +352,40 @@ export async function resolvePageQuota(
   env: PagesEnv | null | undefined,
   identity: QuotaIdentity | null | undefined,
   now: number = Date.now(),
-  { includeFallback = false }: { includeFallback?: boolean } = {},
+  {
+    includeFallback = false,
+    timing = NO_TIMING,
+  }: { includeFallback?: boolean; timing?: typeof NO_TIMING } = {},
 ): Promise<ResolvedPageQuota> {
-  const fallback: ResolvedPageQuota = { limit: defaultPageQuota(env), source: "default" };
+  const defaultLimit = defaultPageQuota(env);
+  const entitlement = validPageLimit(identity?.entitledPageLimit)
+    ? (identity!.entitledPageLimit as number)
+    : undefined;
+  const fallback: ResolvedPageQuota =
+    entitlement !== undefined
+      ? { limit: entitlement, source: "entitlement" }
+      : { limit: defaultLimit, source: "default" };
+  // When D1 is unavailable, never elevate above `defaultLimit` (an operator
+  // rule may have capped or frozen the account), while keeping any lower
+  // provider entitlement such as a 0 freeze.
+  const unavailableFallback: ResolvedPageQuota =
+    entitlement !== undefined && entitlement < defaultLimit
+      ? { limit: entitlement, source: "entitlement" }
+      : { limit: defaultLimit, source: "default" };
   const db = env?.DB as PagesD1Database | undefined;
-  if (!identity?.principal || !env || !db?.prepare) return fallback;
-  const current = await snapshot(db, now);
-  if (!current.rules) return fallback;
+  if (!identity?.principal || !env || !db?.prepare) return unavailableFallback;
+  const current = await snapshot(db, now, timing);
+  if (!current.rules) return unavailableFallback;
   const loaded = current as QuotaSnapshot & { rules: QuotaRuleSet };
   const limit = loaded.rules.principal.get(identity.principal);
-  if (limit === undefined) return credentialQuota(env, identity, loaded, fallback);
+  if (limit === undefined)
+    return credentialQuota(env, identity, loaded, fallback, unavailableFallback);
 
   const quota: ResolvedPageQuota = { limit, source: "principal" };
   if (includeFallback)
-    quota.fallbackLimit = (await credentialQuota(env, identity, loaded, fallback)).limit;
+    quota.fallbackLimit = (
+      await credentialQuota(env, identity, loaded, fallback, unavailableFallback)
+    ).limit;
   return quota;
 }
 
@@ -381,8 +431,17 @@ export function quotaError(prefix: string, quota: { limit: number; count: number
 }
 
 /**
+ * Drop the isolate's cached rule snapshot so the next resolution reads fresh D1 rows.
+ */
+export function invalidatePageQuotaCache(db: PagesD1Database | null | undefined): void {
+  if (!db) return;
+  generations.set(db, generationOf(db) + 1);
+  snapshots.delete(db);
+}
+
+/**
  * Drop cached rule snapshots; tests call this between cases.
  */
 export function resetPageQuotaCache(db: PagesD1Database) {
-  snapshots.delete(db);
+  invalidatePageQuotaCache(db);
 }

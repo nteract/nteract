@@ -24,6 +24,8 @@ import {
   catalogSource,
   childIdSource,
   coolIndex,
+  forgetIndexBookmark,
+  indexReader,
   indexSource,
   listScope,
   markCatalogIndexDirty,
@@ -56,6 +58,7 @@ import {
   tagsUnavailable,
 } from "./host-support.ts";
 import { deliverOffers, listingQuery, readMemberRows, type MemberRows } from "./member-listing.ts";
+import { attachOwners, listedOwnerName, listedRole, type Sharers } from "./listing-owners.ts";
 import { identityAudienceKeys } from "./organization-access.ts";
 import {
   pageTagsDatabase as openPageTags,
@@ -65,7 +68,6 @@ import {
 import {
   LOCATION_SCAN_HEADER,
   CHILD_PROJECT_HEADER,
-  PROJECT_ACCESS_LEASE_MS,
   listingProject,
   readProjectPolicy,
   type ListingProject,
@@ -94,6 +96,9 @@ export type ListingScope = {
   exhaustive: boolean;
   listing?: ListingProject;
   memberRows?: MemberRows;
+  /** The checks know only part of the caller's access, so rows carry no
+   * `role` (listSharedProjectPages). */
+  partialAccess?: boolean;
   keepVerified: ((ids: string[]) => Promise<Set<string>>) | null;
 };
 
@@ -166,6 +171,24 @@ async function currentScan(host: CatalogListingHost, listing: ListingProject) {
  * come back in the candidate source's order; a title sort orders by the
  * source's title snapshot, not the verified title shown.
  */
+// One count for each held scan: a write that could change it drops the scan.
+const looseCounts = new WeakMap<object, number>();
+
+/**
+ * How many of this account's active Pages are in no Project, at any depth
+ * under a top-level Page. A listing from this account's Catalog answers it
+ * as `loose_count`; a listing of a Project another account owns does not.
+ */
+export function looseCount(token: object, locations: Map<string, LocationEntry>): number {
+  const kept = looseCounts.get(token);
+  if (kept !== undefined) return kept;
+  let count = 0;
+  for (const [pageId, entry] of locations)
+    if (entry.state === "active" && projectOf(locations, pageId) === null) count += 1;
+  looseCounts.set(token, count);
+  return count;
+}
+
 export async function listPages(
   host: CatalogListingHost,
   request: Request,
@@ -245,7 +268,12 @@ export async function listPages(
           directMember ? identity : undefined,
         );
         sharedChildren = children;
-        memberRows = delegated;
+        // A delegated child has no grants of its own, so the caller holds on
+        // it exactly what the parent's check just reported.
+        memberRows = delegated && {
+          ...delegated,
+          role: shared.page.role_partial ? undefined : shared.page.role,
+        };
         const uncached = sharedChildren.some((id) => !memberRows?.rows.has(id));
         // The same immutable owner scan placed the parent on both sides
         // of the policy read and names these direct children. A move (even
@@ -253,19 +281,10 @@ export async function listPages(
         // Skip batching confirmation when every child is already delegated
         // from that same held scan.
         if (batch && stamp && shared.page.owner && uncached) {
-          if (project === "none")
-            listing = {
-              owner: shared.page.owner,
-              principal: identity.principal,
-              scan: stamp,
-              space_id: null,
-              revision: 0,
-              member: null,
-              valid_until: Date.now() + PROJECT_ACCESS_LEASE_MS,
-            };
-          else if (
+          const expectedSpace = project === "none" ? null : project;
+          if (
             shared.page.listing?.scan === stamp &&
-            shared.page.listing.space_id === project &&
+            shared.page.listing.space_id === expectedSpace &&
             shared.page.listing.owner === shared.page.owner
           )
             listing = shared.page.listing;
@@ -279,11 +298,12 @@ export async function listPages(
     const entry = locations.get(pageId);
     if (!entry) return false;
     if (options.spaceId && projectOf(locations, pageId) !== options.spaceId) return false;
+    if (options.loose && projectOf(locations, pageId) !== null) return false;
     if (options.parentId === null && entry.parent_id !== null) return false;
     if (options.parentId && entry.parent_id !== options.parentId) return false;
     return true;
   };
-  const filtered = options.spaceId !== null || options.parentId !== undefined;
+  const filtered = options.spaceId !== null || options.loose || options.parentId !== undefined;
   // Children of a shared parent come from its owner's Catalog, so a
   // rejected one may be a Page the caller can't see at all. That listing
   // checks every child before it paginates or filters by tag; see
@@ -313,6 +333,7 @@ export async function listPages(
       limit: options.limit,
       next_cursor: null,
       quota,
+      ...(!options.inTrash && { loose_count: looseCount(scanned.token, locations) }),
       principal: identity.principal,
       account: accountIdentity(identity),
     });
@@ -343,6 +364,7 @@ export async function listPages(
           principal: identity.principal,
           epoch,
           verify: (pageId) => host.verifyShared(request, pageId),
+          timing,
         }),
       );
       // While D1 may miss a Catalog write, a walk over it would end
@@ -352,8 +374,8 @@ export async function listPages(
       // shared rows differently (LIST_SOURCES). A walk that began on a
       // ready D1 misses at most rows written since it began. If D1 can't
       // serve a walk that began there, it restarts (below).
-      if (pinned === "index" || (pinned === null && ready))
-        source = indexSource(db, {
+      if (pinned === "index" || (pinned === null && ready)) {
+        const query = {
           principal: identity.principal,
           audiences: identityAudienceKeys(identity),
           inTrash: options.inTrash,
@@ -361,10 +383,16 @@ export async function listPages(
           access: options.access,
           sort: options.sort,
           tags: options.tags?.ast ?? null,
-        });
+        };
+        // A tag filter reads `page_tags` in the same query. Tags carry no
+        // bookmark, so that query stays on the primary.
+        const first = options.tags || after ? db : await indexReader(db, storage, epoch);
+        source = indexSource(db, query, timing, first);
+      }
     } catch (error) {
       // Listing degrades to the Catalog entries; editing never waits on D1.
       logFailure(error, "catalog-index");
+      await forgetIndexBookmark(storage);
     }
   }
   let result;
@@ -379,6 +407,7 @@ export async function listPages(
     } catch (error) {
       if (!(error instanceof CatalogIndexUnavailable)) throw error;
       logFailure(error, "catalog-index");
+      await forgetIndexBookmark(storage);
     }
   }
   // A walk that began on D1 never continues on the Catalog entries: its
@@ -415,7 +444,10 @@ export async function listPages(
               // Shared Pages are never in a Project here, and never under a
               // parent this account owns.
               shared:
-                options.access !== "owned" && !options.spaceId && options.parentId === undefined,
+                options.access !== "owned" &&
+                !options.spaceId &&
+                !options.loose &&
+                options.parentId === undefined,
             }),
         options,
         scope,
@@ -437,6 +469,7 @@ export async function listPages(
     await deliverOffers(host.env, memberRows);
   if (options.tags || options.includeTags)
     await timing.measure("tags", () => attachTags(host, result.pages, tagDb, !!options.tags));
+  await attachOwners(host.env, identity.principal, result.pages, result.sharers, timing);
   const response = json({
     pages: result.pages,
     limit: options.limit,
@@ -449,6 +482,7 @@ export async function listPages(
         )
       : null,
     quota,
+    ...(!options.inTrash && { loose_count: looseCount(scanned.token, locations) }),
     principal: identity.principal,
     account: accountIdentity(identity),
     ...(options.tags && { tag_filter: options.tags.canonical }),
@@ -532,7 +566,10 @@ export async function listSharedProjectPages(
       forwarded(request, "/internal/space/read", { space_id: options.spaceId }),
     ),
   );
-  if (!response.ok) throw spaceNotFound();
+  // A Project host outage must stay retryable. The Library stops refreshing
+  // a filter once the host says the Project is missing.
+  if ([403, 404, 409].includes(response.status)) throw spaceNotFound();
+  if (!response.ok) throw new HttpError(503, "Project access is temporarily unavailable");
   const project = await response.json();
   const locations = await timing.measure("location", () =>
     host.env.CATALOGS.getByName(project.owner).fetch(
@@ -595,7 +632,8 @@ export async function listSharedProjectPages(
         ))
     )
       throw spaceNotFound();
-    if (policy) listing = listingProject({ ...policy, scan: stamp }, identity.principal);
+    if (policy)
+      listing = listingProject({ ...policy, scan: stamp }, identity.principal, { parents: [] });
   }
   if (listing && !(await currentScan(host, listing)))
     return listSharedProjectPages(host, request, identity, options, false);
@@ -612,6 +650,10 @@ export async function listSharedProjectPages(
       exhaustive: true,
       listing,
       memberRows,
+      // A batched check and a delegated row know the Project's grant alone,
+      // which a grant on an ancestor Page or through an organization can
+      // exceed. No row here claims a role.
+      partialAccess: true,
       // Filtered after each Page's access check, never before it.
       keepVerified: keep,
     },
@@ -631,6 +673,7 @@ export async function listSharedProjectPages(
     parent_id: entries.find((entry) => entry.page_id === page.page_id)?.parent_id,
   }));
   if (options.tags || options.includeTags) await attachTags(host, pages, tagDb, !!options.tags);
+  await attachOwners(host.env, identity.principal, pages, result.sharers, timing);
   return json({
     pages,
     limit: options.limit,
@@ -655,6 +698,9 @@ export async function scanCandidates(
   const storage = host.storage;
   const resumeAt = (row: ListingRow) => positionOf(options.sort, row);
   const pruned: PruneIndexRow[] = [];
+  // Each shared row's owner, kept beside the rows: a principal is never a
+  // row field (listing-owners.ts).
+  const sharers: Sharers = new Map();
   let stale = false;
   const check = async (row: CandidateRow) => {
     // A D1 row that matched only the cut search pattern (likePattern): it
@@ -702,7 +748,7 @@ export async function scanCandidates(
     // Pages in a Project belong to its owner in this build, and only owned
     // Pages hold sub-pages: a shared Page is listed under a parent only
     // when that parent's owner lists it as a child.
-    if (options.inTrash || options.spaceId) return null;
+    if (options.inTrash || options.spaceId || options.loose) return null;
     if (options.parentId !== undefined && !scope.sharedChildren?.has(row.page_id)) return null;
     const delegated = scope.memberRows?.rows.get(row.page_id);
     const result: VerifySharedResult & { overloaded?: boolean } =
@@ -731,6 +777,19 @@ export async function scanCandidates(
     // A child found through its parent's owner has no discovery time; the
     // host's title observation stands in.
     const observed = row.updated_at || result.page.title_observed_at;
+    // The Page host names its owner and the caller's role in its check. A
+    // delegated row carries the owner's name; its owner is the Catalog that
+    // released it, and its role the one its parent's check reported.
+    const owner = delegated ? scope.memberRows?.owner : result.page.owner;
+    if (typeof owner === "string")
+      sharers.set(row.page_id, {
+        principal: owner,
+        name: listedOwnerName(result.page.owner_name, owner),
+      });
+    const role =
+      scope.partialAccess || (!delegated && result.page.role_partial)
+        ? null
+        : listedRole(delegated ? scope.memberRows?.role : result.page.role);
     return {
       page_id: row.page_id,
       title,
@@ -742,6 +801,7 @@ export async function scanCandidates(
         ? result.page.content_updated_at
         : null,
       shared: true,
+      ...(role && { role }),
       ...(options.parentId !== undefined && { parent_id: options.parentId }),
     };
   };
@@ -798,8 +858,9 @@ export async function scanCandidates(
     return {
       pages: verified.slice(0, limit).map(({ page }) => page),
       next: resumeAt(verified[limit - 1].row),
+      sharers,
     };
   // Only a scan stopped by its bound, not by the end of the candidates,
   // continues from the last scanned row.
-  return { pages: verified.map(({ page }) => page), next: exhausted ? null : position };
+  return { pages: verified.map(({ page }) => page), next: exhausted ? null : position, sharers };
 }

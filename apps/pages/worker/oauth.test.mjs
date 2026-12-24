@@ -15,10 +15,11 @@ import {
   SERVER_SESSION_COOKIE,
 } from "@nteract/session";
 import worker from "./index.ts";
+import { authenticate } from "./auth.ts";
 import { handleOAuth, mcpAuthChallenge } from "./oauth.ts";
 import { structuralConfig } from "../scripts/cloudflare-stage.mjs";
 import { metadataFetchTimeouts } from "./oauth-clients.ts";
-import { FAVICON_LINK } from "../shared/brand-mark.ts";
+import { BRAND_MARK_HTML, FAVICON_LINK } from "../shared/brand-mark.ts";
 import { readAccessToken } from "./oauth-store.ts";
 
 class SqliteD1 {
@@ -117,6 +118,7 @@ async function session(
     principal = "user:anaconda:person",
     displayName = "Example Person",
     expiresAt = Math.floor(Date.now() / 1000) + 3600,
+    entitledPageLimit,
   } = {},
 ) {
   await oidcDatabase(env);
@@ -126,7 +128,15 @@ async function session(
   const context = serverSessionContext(env, env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN);
   const app = await createServerAppSession(
     env,
-    { principal, metadata: { provider: "oidc", principalNamespace: "user:anaconda", displayName } },
+    {
+      principal,
+      metadata: {
+        provider: "oidc",
+        principalNamespace: "user:anaconda",
+        displayName,
+        ...(entitledPageLimit !== undefined ? { entitledPageLimit } : {}),
+      },
+    },
     id,
     expiresAt,
     now,
@@ -235,6 +245,7 @@ async function consent(env, login, overrides = {}) {
   assert.equal(result.status, 200, await result.clone().text());
   const text = await result.text();
   assert.ok(text.includes(FAVICON_LINK), "the consent page carries the inlined tab icon");
+  assert.ok(text.includes(BRAND_MARK_HTML), "the consent page renders the inlined brand mark");
   assert.match(result.headers.get("content-security-policy"), / img-src data:; /);
   const fields = Object.fromEntries(
     ["consent_id", "csrf_token"].map((name) => [
@@ -304,7 +315,7 @@ test("metadata and challenge use configured public origin; unknown OAuth routes 
   assert.deepEqual(await prm.json(), {
     resource: origin + "/mcp",
     authorization_servers: [origin],
-    scopes_supported: ["pages:read", "pages:write", "pages:share"],
+    scopes_supported: ["pages:read", "pages:write"],
     bearer_methods_supported: ["header"],
     resource_name: "Pages",
     resource_documentation: origin + "/connect",
@@ -313,7 +324,7 @@ test("metadata and challenge use configured public origin; unknown OAuth routes 
   assert.equal(as.issuer, origin);
   assert.deepEqual(as.token_endpoint_auth_methods_supported, ["none"]);
   assert.deepEqual(as.code_challenge_methods_supported, ["S256"]);
-  assert.ok(as.scopes_supported.includes("offline_access"));
+  assert.deepEqual(as.scopes_supported, ["pages:read", "pages:write", "offline_access"]);
   assert.equal(as.registration_endpoint, undefined);
   assert.equal(as.authorization_response_iss_parameter_supported, true);
   assert.equal(as.client_id_metadata_document_supported, true);
@@ -367,8 +378,9 @@ test("explicit consent escapes identity, grants only Pages tokens, rotates, narr
   const env = fixture(t),
     login = await session(env, { displayName: "<img src=x onerror=alert(1)>" });
   const screen = await consent(env, login);
-  assert.match(screen.text, /&lt;img/);
-  assert.doesNotMatch(screen.text, /<img/);
+  const main = screen.text.slice(screen.text.indexOf("<main"));
+  assert.match(main, /&lt;img/);
+  assert.doesNotMatch(main, /<img/);
   assert.match(screen.text, /delete Pages you own/);
   assert.match(screen.text, /Stay connected for up to 30 days/);
   assert.match(screen.text, /<script src="\/theme[.]js"><\/script>/);
@@ -737,7 +749,7 @@ test("Claude connects by its metadata document: consent, code, refresh and revok
     screen.result.headers.get("content-security-policy").match(/form-action ([^;]+)/)[1],
     "'self'",
   );
-  const approved = await approve(env, login, screen.fields);
+  const approved = await approve(env, login, { ...screen.fields, allow_sharing: "yes" });
   const target = await consentReturn(approved);
   assert.equal(target.origin + target.pathname, claudeCallback);
   assert.equal(target.searchParams.get("iss"), origin);
@@ -782,6 +794,52 @@ test("Claude connects by its metadata document: consent, code, refresh and revok
   assert.equal((await refresh(claude, next.refresh_token)).status, 400);
   // One fetch, for the consent screen. Token requests made none.
   assert.equal(calls.length, 1);
+});
+
+test("a person grants sharing with a separate unchecked box, whatever the client asked for", async (t) => {
+  const env = fixture(t),
+    login = await session(env);
+  const full = "pages:read pages:write pages:share";
+  for (const [scope, box, allow_sharing, granted] of [
+    ["pages:read pages:write", "manage", undefined, "pages:read pages:write"],
+    ["pages:read pages:write", "manage", "yes", "pages:read pages:share pages:write"],
+    [full, "manage", undefined, "pages:read pages:write"],
+    [full, "manage", "yes", "pages:read pages:share pages:write"],
+    ["pages:read pages:share", "see", undefined, "pages:read"],
+    ["pages:read pages:share", "see", "yes", "pages:read pages:share"],
+    ["pages:read", null, undefined, "pages:read"],
+  ]) {
+    const label = `${scope} / ${allow_sharing}`;
+    const screen = await consent(env, login, { scope });
+    const input = screen.text.match(/<input type="checkbox"[^>]*>/)?.[0];
+    assert.equal(input !== undefined, box !== null, label);
+    if (box) {
+      assert.doesNotMatch(input, /\bchecked\b/, label);
+      assert.ok(screen.text.includes(`Also let this agent ${box} sharing`), label);
+    }
+    const target = await consentReturn(
+      await approve(env, login, { ...screen.fields, ...(allow_sharing && { allow_sharing }) }),
+    );
+    const tokens = await (await exchange(env, target.searchParams.get("code"))).json();
+    assert.equal(tokens.scope, granted, label);
+    const access = await readAccessToken(env, tokens.access_token, { resource: origin + "/mcp" });
+    assert.equal(access.scope, granted, label);
+  }
+});
+
+test("a sharing choice the consent screen did not offer issues no code", async (t) => {
+  const env = fixture(t),
+    login = await session(env);
+  // A read-only request offers no box, so a posted one is not a person's choice.
+  const readOnly = await consent(env, login, { scope: "pages:read" });
+  const refused = await consentReturn(
+    await approve(env, login, { ...readOnly.fields, allow_sharing: "yes" }),
+  );
+  assert.equal(refused.searchParams.get("error"), "invalid_request");
+  assert.equal(refused.searchParams.has("code"), false);
+  const editing = await consent(env, login);
+  const malformed = await approve(env, login, { ...editing.fields, allow_sharing: "maybe" });
+  assert.equal(malformed.status, 400);
 });
 
 test("Claude Code returns to a loopback port it chose, and the consent screen says so", async (t) => {
@@ -927,7 +985,9 @@ test("a client Pages has no name for is shown by its host; the name it claims is
     ),
     screen.text,
   );
-  assert.doesNotMatch(screen.text, /<img|<strong>Claude|logo\.png/);
+  const main = screen.text.slice(screen.text.indexOf("<main"));
+  assert.doesNotMatch(main, /<img|<strong>Claude|logo\.png/);
+  assert.doesNotMatch(screen.text, /logo\.png/);
   // The consent form only posts to Pages, even for an external callback.
   assert.equal(
     screen.result.headers.get("content-security-policy"),
@@ -1492,4 +1552,80 @@ test("refresh_token allows omitting resource while still enforcing explicit reso
   );
   assert.equal(narrowed.status, 200);
   assert.equal((await narrowed.json()).scope, "pages:read");
+});
+
+test("Pages-issued OAuth tokens preserve entitledPageLimit (elevated, 0, and absent)", async (t) => {
+  const env = fixture(t);
+  for (const expected of [1000, 0, undefined]) {
+    const user = await session(env, {
+      principal: `user:anaconda:entitled-${expected ?? "none"}`,
+      ...(expected !== undefined ? { entitledPageLimit: expected } : {}),
+    });
+    const screen = await handleOAuth(
+      get("/oauth/authorize?" + (await authorization(env)), user.cookie),
+      env,
+    );
+    assert.equal(screen.status, 200);
+    const body = await screen.text();
+    const consentId = /name="consent_id" value="([^"]+)"/.exec(body)[1];
+    const csrfToken = /name="csrf_token" value="([^"]+)"/.exec(body)[1];
+    const approved = await handleOAuth(
+      post(
+        "/oauth/authorize",
+        { consent_id: consentId, csrf_token: csrfToken, decision: "approve" },
+        { cookie: user.cookie, origin },
+      ),
+      env,
+    );
+    assert.equal(approved.status, 200);
+    const code = (await consentReturn(approved)).searchParams.get("code");
+    const exchanged = await handleOAuth(
+      post("/oauth/token", {
+        grant_type: "authorization_code",
+        client_id: "pages-chatgpt",
+        redirect_uri: callback,
+        resource: origin + "/mcp",
+        code,
+        code_verifier: verifier,
+      }),
+      env,
+    );
+    assert.equal(exchanged.status, 200);
+    const tokens = await exchanged.json();
+    const grant = await readAccessToken(env, tokens.access_token, { resource: origin + "/mcp" });
+    assert.equal(grant.identity.entitledPageLimit, expected);
+
+    const identity = await authenticate(
+      new Request(`${origin}/mcp`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tokens.access_token}` },
+      }),
+      env,
+    );
+    assert.equal(identity.credentialKind, "oauth");
+    assert.equal(identity.entitledPageLimit, expected);
+    if (expected === undefined) {
+      assert.equal("entitledPageLimit" in identity, false);
+    }
+
+    // Refresh rotation preserves entitledPageLimit too.
+    const refreshed = await handleOAuth(
+      post("/oauth/token", {
+        grant_type: "refresh_token",
+        client_id: "pages-chatgpt",
+        refresh_token: tokens.refresh_token,
+      }),
+      env,
+    );
+    assert.equal(refreshed.status, 200);
+    const rotated = await refreshed.json();
+    const refreshedIdentity = await authenticate(
+      new Request(`${origin}/mcp`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${rotated.access_token}` },
+      }),
+      env,
+    );
+    assert.equal(refreshedIdentity.entitledPageLimit, expected);
+  }
 });

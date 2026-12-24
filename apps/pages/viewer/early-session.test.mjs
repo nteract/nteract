@@ -82,6 +82,7 @@ test("the head script starts the viewer's exact session request on viewer routes
     "/project/prj_5f0c4a5e-6c1e-4b0e-9a8f-0d0d4c5e6f70",
     "/projects",
     "/pages?q=roadmap",
+    "/trash",
   ]) {
     const { win, calls } = browser(pathname, () => new Promise(() => {}));
     startEarlySession(win);
@@ -102,6 +103,7 @@ test("the head script leaves pages that never check the session alone", () => {
     "/p/not-a-page",
     "/other",
     "/pages/x",
+    "/trash/x",
   ]) {
     const { win, calls } = browser(pathname, () => new Promise(() => {}));
     startEarlySession(win);
@@ -364,10 +366,9 @@ test("the head script starts connection discovery on Page and Project routes onl
     [`/p/${PAGE}`, { key: PAGE, url: `${connectUrl(PAGE)}&preview=1` }],
     [`/?page=${PAGE}`, { key: PAGE, url: `${connectUrl(PAGE)}&preview=1` }],
     [`/project/${PROJECT}`, { key: PROJECT, url: `${projectConnectUrl(PROJECT)}&preview=1` }],
-    [
-      `/s/${LEGACY_PROJECT}`,
-      { key: LEGACY_PROJECT, url: `${projectConnectUrl(LEGACY_PROJECT)}&preview=1` },
-    ],
+    [`/project/${LEGACY_PROJECT}`, null],
+    [`/s/${LEGACY_PROJECT}`, null],
+    [`/s/${PROJECT}`, null],
     ["/", null],
     ["/projects", null],
     ["/project/not-a-project", null],

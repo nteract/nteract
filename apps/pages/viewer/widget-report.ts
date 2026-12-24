@@ -28,14 +28,22 @@ export const DATA_CELL = ".sift-row:not(.sift-row-placeholder) .sift-cell:not(.s
 const text = (element: Element | null | undefined) =>
   (element?.textContent ?? "").trim().slice(0, MESSAGE_CHARACTERS);
 
+const EMPTY_OUTPUT_FRAME = 'iframe[data-output-empty="true"]';
+const EMPTY_VIEW_MESSAGE = "View rendered empty (0px height).";
+
+/** A renderer chunk that didn't load (view-output.ts `data-view-load`). */
+const LOAD_FAILED = "[data-view-load=failed]";
+
 /**
  * Whether a view embed (wordgard-views.ts) is done: its chart finished
  * (vega-chart.ts `data-chart-status` past "drawing", drawn or in its error
  * state), or it shows a sentence that stays: a blocked view or data that
- * couldn't load (view-draw.ts), or a chart chunk that didn't load.
+ * couldn't load (view-draw.ts), or a renderer or chart chunk that didn't
+ * load.
  */
 export function viewSettled(embed: Element): boolean {
   if (embed.querySelector("[data-widget-caption]")) return true;
+  if (embed.querySelector(LOAD_FAILED)) return true;
   const view = embed.querySelector(".pages-view") as HTMLElement | null;
   const state = view?.dataset.viewState;
   // An executable view drawn as its frame's snapshot image.
@@ -51,7 +59,11 @@ export function viewSettled(embed: Element): boolean {
   return status?.textContent === VIEW_EMBED_UNAVAILABLE;
 }
 
-/** The view embed's own widget: state and message from what it shows. */
+/**
+ * The view embed's own widget: state and message from what it shows. A
+ * chart that drew its error box, and a renderer that didn't load, have
+ * failed: a card must not take either for a drawn view.
+ */
 export function viewWidget(embed: HTMLElement): MountedWidget {
   const id = embed.dataset.viewId ?? "";
   const caption = embed.querySelector("[data-widget-caption]");
@@ -63,9 +75,23 @@ export function viewWidget(embed: HTMLElement): MountedWidget {
       message: caption.textContent ?? "",
       renderer: "caption",
     };
+  const load = embed.querySelector(LOAD_FAILED);
+  if (load) return { kind: "view", id, state: "failed", message: text(load), renderer: "chart" };
   const view = embed.querySelector(".pages-view") as HTMLElement | null;
   const state = view?.dataset.viewState;
   const status = embed.querySelector(":scope > .wordgard-view-status");
+  const chart = view?.querySelector(".pages-view-chart:not([hidden]) .pages-chart") as
+    | HTMLElement
+    | null
+    | undefined;
+  if (state === "drawn" && chart?.dataset.chartStatus === "error")
+    return {
+      kind: "view",
+      id,
+      state: "failed",
+      message: text(chart.querySelector(".pages-chart-message")),
+      renderer: "chart",
+    };
   const message = (
     view?.querySelector("[role=status], p")?.textContent ??
     status?.textContent ??
@@ -87,11 +113,8 @@ export function viewWidget(embed: HTMLElement): MountedWidget {
   };
 }
 
-const EMPTY_OUTPUT_FRAME = 'iframe[data-output-empty="true"]';
-const EMPTY_VIEW_MESSAGE = "View rendered empty (0px height).";
-
 /**
- * A live executable view (anywidget-view.ts outside card mode) draws a
+ * A live executable view (module-view.ts outside card mode) draws a
  * `figure.pages-anywidget-view` and says how far it got in
  * `data-output-state`: `ready` has drawn, `failed` and `unavailable` have
  * given up with a message, unless `data-output-pending` says its view is
@@ -120,19 +143,18 @@ function liveViewState(
 /**
  * What a render page reads in a view embed beyond what a card reads
  * (viewWidget), or null when the card's reading stands:
- * - a renderer chunk that didn't load (view-output.ts `data-view-load`);
  * - the placeholder view-output.ts draws until it knows the renderer:
  *   `blocked` with its sentence when the view isn't on the Page, else
  *   waiting;
  * - `unreachable` data, which nothing on a render page reconnects to fetch;
- * - a chart that drew its error (vega-chart.ts `data-chart-status`).
+ * - a chart that rendered into an empty output frame. A card never holds
+ *   that frame: its chart draws in a frame outside the shell and shows the
+ *   snapshot, and a snapshot with nothing in it is the chart's error.
  */
 function renderViewState(
   embed: HTMLElement,
   emptyAsFailed: boolean,
 ): { state: WidgetState; message: string } | null {
-  const load = embed.querySelector("[data-view-load=failed]");
-  if (load) return { state: "failed", message: text(load) };
   const view = embed.querySelector(".pages-view") as HTMLElement | null;
   const placeholder = embed.querySelector(".pages-view-placeholder") as HTMLElement | null;
   if (!view && placeholder)
@@ -145,8 +167,6 @@ function renderViewState(
     | HTMLElement
     | null
     | undefined;
-  if (view?.dataset.viewState === "drawn" && chart?.dataset.chartStatus === "error")
-    return { state: "failed", message: text(chart.querySelector(".pages-chart-message")) };
   if (
     view?.dataset.viewState === "drawn" &&
     chart?.dataset.chartStatus === "rendered" &&
@@ -165,6 +185,24 @@ const emptyTable = (canvas: Element | null | undefined) => {
 };
 
 const height = (element: Element) => Math.round(element.getBoundingClientRect().height);
+
+/**
+ * What a dataframe table (`.wordgard-dataframe-table`) shows. It has drawn
+ * when a cell holds data or Sift shows its zero-row state. It has failed
+ * when Sift shows its own error box, the table follows a source the Page
+ * doesn't hold, or the lifecycle's sentence says it can't be shown. Anything
+ * else is still loading. The card shell and the render page both read this.
+ */
+export function dataframeState(table: Element): { state: WidgetState; message: string } {
+  const canvas = table.querySelector(".wordgard-dataframe-canvas");
+  const status = table.querySelector(".wordgard-dataframe-body > p") as HTMLElement | null;
+  const shown = status && !status.hidden ? text(status) : "";
+  const refusal = canvas?.querySelector("[role=alert], .wordgard-dataframe-missing");
+  if (canvas?.querySelector(DATA_CELL) || emptyTable(canvas))
+    return { state: "drawn", message: "" };
+  if (refusal) return { state: "failed", message: text(refusal) };
+  return { state: /unavailable|can't show/i.test(shown) ? "failed" : "waiting", message: shown };
+}
 
 /**
  * Each widget a render page drew under `root`, by kind in document order:
@@ -201,17 +239,10 @@ export function renderWidgets(
   });
   root.querySelectorAll(".wordgard-dataframe-table").forEach((table, index) => {
     const canvas = table.querySelector(".wordgard-dataframe-canvas") as HTMLElement | null;
-    const status = table.querySelector(".wordgard-dataframe-body > p") as HTMLElement | null;
-    const shown = status && !status.hidden ? text(status) : "";
-    // Sift's own error box, and a followed source the Page doesn't hold.
-    const refusal = canvas?.querySelector("[role=alert], .wordgard-dataframe-missing");
-    const drawn = !!canvas?.querySelector(DATA_CELL) || emptyTable(canvas);
-    const failed = !drawn && (!!refusal || /unavailable|can't show/i.test(shown));
     widgets.push({
       kind: "dataframe",
       id: canvas?.dataset.sourceId ?? canvas?.dataset.assetId ?? String(index),
-      state: drawn ? "drawn" : failed ? "failed" : "waiting",
-      message: drawn ? "" : refusal ? text(refusal) : shown,
+      ...dataframeState(table),
       height: height(table),
     });
   });

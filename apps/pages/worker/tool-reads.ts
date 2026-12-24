@@ -9,6 +9,11 @@ import { listSources, readSource } from "../model/sources-doc.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 import { readView, viewSummary } from "../model/view-doc.ts";
+import {
+  readViewLiveState,
+  viewStateMetaFromRecord,
+  type ViewStateDocShape,
+} from "../shared/view-state.ts";
 import { validViewId, viewType } from "../shared/views.ts";
 import { presenceFor } from "./read-presence.ts";
 import { fitActiveNodes } from "./active-nodes.ts";
@@ -53,6 +58,7 @@ export type ReadToolOptions = {
   getPresence?: (doc: A.Doc<PageDoc>) => PresenceSnapshot | null | undefined;
   commentsDoc?: A.Doc<Record<string, unknown>> | null;
   sourcesDoc?: A.Doc<SourcesDoc> | null;
+  stateDoc?: ViewStateDocShape | null;
   views?: ViewReads | null;
   datasetSummary?: (assetId: string) => Promise<DatasetSummary | null>;
   sourceText?: (assetId: string, maxBytes: number) => Promise<SourceText | null>;
@@ -270,14 +276,7 @@ function authorView(record: Record<string, unknown> | null | undefined) {
   if (!view_type) return record;
   if (view_type === "module" && fields.spec && typeof fields.spec === "object") {
     const { spec, ...rest } = fields;
-    const moduleSpec = spec as { module?: unknown; files?: unknown; imports?: unknown };
-    return {
-      ...rest,
-      view_type,
-      module: moduleSpec.module,
-      ...(moduleSpec.files ? { data: moduleSpec.files } : {}),
-      ...(moduleSpec.imports ? { imports: moduleSpec.imports } : {}),
-    };
+    return { ...rest, view_type, ...(spec as Record<string, unknown>) };
   }
   return { ...fields, view_type };
 }
@@ -303,13 +302,25 @@ function viewsRead(
   views: ViewReads | null | undefined,
   { views: list, view_id }: { views?: unknown; view_id?: unknown },
   snapshot?: ReadToolOptions["viewSnapshot"],
+  stateDoc?: ViewStateDocShape | null,
 ) {
-  const view = () => authorView(requireView(views, view_id));
+  const view = () => {
+    const raw = requireView(views, view_id);
+    const authored = authorView(raw);
+    const meta = viewStateMetaFromRecord(raw);
+    const hasPersistence = Object.keys(meta.persistence).length > 0;
+    const live_state = hasPersistence ? readViewLiveState(stateDoc, meta) : undefined;
+    return {
+      ...authored,
+      ...(live_state && { live_state }),
+      ...(snapshot && { snapshot }),
+    };
+  };
   return {
     ...(list === true && {
       views: (views?.ids() ?? []).map((id) => authorView(viewSummary(views?.doc(id), id))),
     }),
-    ...(view_id !== undefined && { view: { ...view(), ...(snapshot && { snapshot }) } }),
+    ...(view_id !== undefined && { view: view() }),
   };
 }
 
@@ -350,6 +361,7 @@ export async function readTool(
     activeNodes,
     commentsDoc,
     sourcesDoc,
+    stateDoc,
     views,
     viewSnapshot,
     datasetSummary,
@@ -384,7 +396,7 @@ export async function readTool(
         sourceText,
         settings.maxBytes,
       ))),
-    ...(readsViews && viewsRead(views, viewSelector, viewSnapshot)),
+    ...(readsViews && viewsRead(views, viewSelector, viewSnapshot, stateDoc)),
   });
   const summaries = {
     viewSummary: (id: string) =>

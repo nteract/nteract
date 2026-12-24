@@ -264,7 +264,7 @@ if (VIEWS) {
       spec: {
         module: { source_id: id },
         ...(shared && { imports: { chart: { source_id: "chart" } } }),
-        files: { sample: { source_id: "sample" } },
+        data: { sample: { source_id: "sample" } },
       },
     });
     await edit({
