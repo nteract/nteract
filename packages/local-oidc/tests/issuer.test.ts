@@ -637,6 +637,126 @@ describe("createLocalOidcIssuer", () => {
     expect(response.status).toBe(400);
   });
 
+  describe("the accounts page", () => {
+    const users = [
+      { email: "first@localhost", givenName: "First", familyName: "<One>" },
+      { email: "second@localhost", givenName: "Second" },
+    ];
+    const authorize = () => {
+      const url = new URL(`${ISSUER_URL}/authorize`);
+      url.searchParams.set("response_type", "code");
+      url.searchParams.set("client_id", CLIENT_ID);
+      url.searchParams.set("redirect_uri", REDIRECT_URI);
+      return url;
+    };
+    const grantedEmail = async (issuer: ReturnType<typeof makeIssuer>, request: Request) => {
+      const granted = expectResponse(await issuer.handle(request));
+      const code = new URL(granted.headers.get("location") ?? "").searchParams.get("code");
+      const token = expectResponse(
+        await issuer.handle(
+          tokenRequest({
+            grant_type: "authorization_code",
+            code: code ?? "",
+            client_id: CLIENT_ID,
+            redirect_uri: REDIRECT_URI,
+          }),
+        ),
+      );
+      const body = (await token.json()) as { access_token: string };
+      return jose.decodeJwt(body.access_token).email;
+    };
+
+    it("lists every dev user, escaped, and marks the one this browser signs in as", async () => {
+      const issuer = makeIssuer({ users });
+      const page = expectResponse(
+        await issuer.handle(new Request(`${ISSUER_URL}/accounts?next=/api/auth/login`)),
+      );
+      expect(page.headers.get("content-type")).toContain("text/html");
+      const html = await page.text();
+      expect(html).toContain("First &lt;One&gt;");
+      expect(html).toContain(
+        'href="accounts/choose?email=second%40localhost&amp;next=%2Fapi%2Fauth%2Flogin"',
+      );
+      // No choice yet: the default is current.
+      expect(html).toMatch(/email=first%40localhost[^>]*aria-current="true"/);
+      expect(html).not.toMatch(/email=second%40localhost[^>]*aria-current/);
+    });
+
+    it("remembers a choice in a cookie, which later sign-ins use", async () => {
+      const issuer = makeIssuer({ users });
+      const chosen = expectResponse(
+        await issuer.handle(
+          new Request(`${ISSUER_URL}/accounts/choose?email=SECOND@localhost&next=/api/auth/login`),
+        ),
+      );
+      expect(chosen.status).toBe(302);
+      expect(chosen.headers.get("location")).toBe("/api/auth/login");
+      const cookie = (chosen.headers.get("set-cookie") ?? "").split(";")[0];
+      expect(cookie).toBe("local_oidc_account_9911=second%40localhost");
+
+      expect(await grantedEmail(issuer, new Request(authorize()))).toBe("first@localhost");
+      const withCookie = { headers: { cookie: `other=1; ${cookie}` } };
+      expect(await grantedEmail(issuer, new Request(authorize(), withCookie))).toBe(
+        "second@localhost",
+      );
+      // A login_hint on the request wins over the browser's choice.
+      const hinted = authorize();
+      hinted.searchParams.set("login_hint", "first@localhost");
+      expect(await grantedEmail(issuer, new Request(hinted, withCookie))).toBe("first@localhost");
+      const page = expectResponse(
+        await issuer.handle(new Request(`${ISSUER_URL}/accounts`, withCookie)),
+      );
+      expect(await page.text()).toMatch(/email=second%40localhost[^>]*aria-current="true"/);
+    });
+
+    it("refuses an unknown user, and never redirects off this origin", async () => {
+      const issuer = makeIssuer({ users });
+      const unknown = expectResponse(
+        await issuer.handle(new Request(`${ISSUER_URL}/accounts/choose?email=nobody@localhost`)),
+      );
+      expect(unknown.status).toBe(400);
+      expect(unknown.headers.get("set-cookie")).toBeNull();
+      for (const next of ["https://example.com/", "//example.com/", "/\\example.com", "login"]) {
+        const chosen = expectResponse(
+          await issuer.handle(
+            new Request(
+              `${ISSUER_URL}/accounts/choose?email=second@localhost&next=${encodeURIComponent(next)}`,
+            ),
+          ),
+        );
+        expect(chosen.headers.get("location")).toBe("../accounts");
+      }
+      // A request a page on another site made chooses nothing.
+      for (const site of ["cross-site", "same-site", "none"]) {
+        const foreign = expectResponse(
+          await issuer.handle(
+            new Request(`${ISSUER_URL}/accounts/choose?email=second@localhost`, {
+              headers: { "sec-fetch-site": site },
+            }),
+          ),
+        );
+        expect(foreign.status).toBe(403);
+        expect(foreign.headers.get("set-cookie")).toBeNull();
+      }
+      const own = expectResponse(
+        await issuer.handle(
+          new Request(`${ISSUER_URL}/accounts/choose?email=second@localhost`, {
+            headers: { "sec-fetch-site": "same-origin" },
+          }),
+        ),
+      );
+      expect(own.status).toBe(302);
+      // A choice made on another port's server is not this server's.
+      const otherPort = { headers: { cookie: "local_oidc_account_9894=second%40localhost" } };
+      expect(await grantedEmail(issuer, new Request(authorize(), otherPort))).toBe(
+        "first@localhost",
+      );
+      // A cookie that names nobody falls back to the default user.
+      const stale = { headers: { cookie: "local_oidc_account_9911=gone%40localhost" } };
+      expect(await grantedEmail(issuer, new Request(authorize(), stale))).toBe("first@localhost");
+    });
+  });
+
   it("selects a configured user by login_hint", async () => {
     const issuer = makeIssuer({
       users: [{ email: "first@localhost" }, { email: "second@localhost", givenName: "Second" }],

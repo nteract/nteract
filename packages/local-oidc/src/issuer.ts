@@ -255,7 +255,7 @@ export function createLocalOidcIssuer(options: LocalOidcOptions): LocalOidcIssue
     };
   }
 
-  async function handleAuthorize(url: URL): Promise<Response> {
+  async function handleAuthorize(request: Request, url: URL): Promise<Response> {
     const params = url.searchParams;
     if (params.get("response_type") !== "code") {
       return errorResponse(
@@ -286,8 +286,10 @@ export function createLocalOidcIssuer(options: LocalOidcOptions): LocalOidcIssue
       return errorResponse("invalid_request", "code_challenge_method requires code_challenge", 400);
     }
 
-    // Auto-grant: no login challenge, just hand back a code for the dev user.
-    const user = selectUser(users, params.get("login_hint"));
+    // Auto-grant: no login challenge, just hand back a code for a dev user:
+    // the request's login_hint, else the one this browser chose on the
+    // accounts page, else the default.
+    const user = selectUser(users, params.get("login_hint") ?? chosenAccount(request));
     const location = new URL(redirectUri);
     location.searchParams.set(
       "code",
@@ -449,6 +451,52 @@ export function createLocalOidcIssuer(options: LocalOidcOptions): LocalOidcIssue
     return sign(claims, opts?.ttlSeconds ?? accessTtl, key);
   }
 
+  // The accounts page: every dev user, each a link that makes them this
+  // browser's choice. `next` is where the choice leads, such as the path
+  // that starts the host's sign-in.
+  function handleAccounts(request: Request, url: URL): Response {
+    const next = localPath(url.searchParams.get("next"));
+    const chosen = selectUser(users, chosenAccount(request));
+    const items = users
+      .map((user) => {
+        const choose = new URLSearchParams({ email: user.email });
+        if (next) choose.set("next", next);
+        const current = user === chosen ? ' aria-current="true"' : "";
+        const name = user.name ?? [user.givenName, user.familyName].filter(Boolean).join(" ");
+        return `<li><a href="${escapeHtml(`accounts/choose?${choose}`)}"${current}><strong>${escapeHtml(name || user.email)}</strong><span>${escapeHtml(user.email)}</span></a></li>`;
+      })
+      .join("");
+    return new Response(accountsPage(items), {
+      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
+
+  // Remembers the chosen dev user in a cookie, then goes to `next`, or back
+  // to the accounts page. Links and the way back are relative, and the
+  // cookie is for the whole origin: a host may mount the issuer under a
+  // public path that differs from the issuer URL's.
+  function handleChooseAccount(request: Request, url: URL): Response {
+    // Only the accounts page, or a request no browser made, may choose: a
+    // page on another site must not change who this browser signs in as.
+    const site = request.headers.get("sec-fetch-site");
+    if (site !== null && site !== "same-origin") {
+      return errorResponse("access_denied", "choose an account from the accounts page", 403);
+    }
+    const email = url.searchParams.get("email");
+    const user = users.find((entry) => entry.email.toLowerCase() === email?.toLowerCase());
+    if (!user) {
+      return errorResponse("invalid_request", "unknown dev user", 400);
+    }
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: localPath(url.searchParams.get("next")) ?? "../accounts",
+        "set-cookie": `${accountCookie(url)}=${encodeURIComponent(user.email)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`,
+        "cache-control": "no-store",
+      },
+    });
+  }
+
   async function handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url);
     const rel = relativePath(url.pathname);
@@ -464,7 +512,11 @@ export function createLocalOidcIssuer(options: LocalOidcOptions): LocalOidcIssue
       case "/.well-known/jwks.json":
         return jsonResponse(await jwks());
       case "/authorize":
-        return handleAuthorize(url);
+        return handleAuthorize(request, url);
+      case "/accounts":
+        return handleAccounts(request, url);
+      case "/accounts/choose":
+        return handleChooseAccount(request, url);
       case "/token":
         return handleToken(request);
       case "/userinfo":
@@ -546,6 +598,66 @@ function normalizeUser(user: LocalOidcUser): LocalOidcUser {
   const fullName = [user.givenName, user.familyName].filter(Boolean).join(" ");
   const name = user.name ?? (fullName.length > 0 ? fullName : undefined);
   return { ...user, sub: user.sub ?? user.email, name };
+}
+
+/**
+ * The cookie that holds the dev user a browser chose on the accounts page.
+ * Cookies ignore the port, so the name carries it: each local server on a
+ * host keeps its own choice.
+ */
+const accountCookie = (url: URL): string =>
+  `local_oidc_account_${url.port || (url.protocol === "https:" ? "443" : "80")}`;
+
+/** The email in a request's account cookie, or null. */
+function chosenAccount(request: Request): string | null {
+  const name = accountCookie(new URL(request.url));
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const at = part.indexOf("=");
+    if (at < 0 || part.slice(0, at).trim() !== name) continue;
+    try {
+      return decodeURIComponent(part.slice(at + 1).trim()) || null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** `value` when it is a path on this origin, else null: never another site. */
+function localPath(value: string | null): string | null {
+  return value && /^\/(?![/\\])/.test(value) ? value : null;
+}
+
+const HTML_ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
+
+function accountsPage(items: string): string {
+  return `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Local accounts</title>
+<style>
+  body { max-width: 28rem; margin: 3rem auto; padding: 0 1rem; font: 15px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 1.25rem; margin: 0 0 0.25rem; }
+  p { margin: 0 0 1.25rem; opacity: 0.7; }
+  ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
+  a { display: grid; padding: 0.6rem 0.8rem; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 6px; color: inherit; text-decoration: none; }
+  a:hover, a[aria-current] { border-color: currentColor; }
+  a[aria-current] strong::after { content: " (current)"; font-weight: 400; opacity: 0.7; }
+  span { font-size: 0.85rem; opacity: 0.7; }
+</style>
+<h1>Local accounts</h1>
+<p>Development only. Choose who this browser signs in as.</p>
+<ul>${items}</ul>
+</html>`;
 }
 
 function selectUser(users: LocalOidcUser[], loginHint: string | null): LocalOidcUser {

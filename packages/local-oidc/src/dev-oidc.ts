@@ -23,7 +23,12 @@
 // restart rotates the key and invalidates every previously issued token. A host
 // that runs more than one isolate passes a shared `store` instead.
 
-import { createLocalOidcIssuer, type LocalOidcIssuer, type LocalOidcStore } from "./issuer";
+import {
+  createLocalOidcIssuer,
+  type LocalOidcIssuer,
+  type LocalOidcStore,
+  type LocalOidcUser,
+} from "./issuer";
 
 export interface LocalOidcMountEnvironment {
   NOTEBOOK_CLOUD_LOCAL_OIDC?: string;
@@ -37,16 +42,23 @@ export const NOTEBOOK_CLOUD_LOCAL_OIDC_MOUNT_PATH = "/dev/oidc";
 export const NOTEBOOK_CLOUD_LOCAL_OIDC_CLIENT_ID = "local-oidc-client";
 export const NOTEBOOK_CLOUD_LOCAL_OIDC_DEFAULT_TTL_SECONDS = 300;
 
-// Multiple dev identities so local multi-user flows (sharing, presence,
-// cross-user gating) are drivable against one issuer. The first is the default
-// when the authorize request carries no login_hint; reach the others with
-// `?login_hint=<email>` on the sign-in URL (the viewer forwards it only for this
-// local issuer).
-const DEV_USERS = [
+// The dev identities every mounted issuer grants, so local multi-user flows
+// (sharing, presence, cross-user gating) run against one issuer. The first
+// is the default. A sign-in picks another by `login_hint=<email>` on the
+// authorize request, or by the choice a browser made on the accounts page
+// (`<mount>/accounts`). The first three are the ones tests sign in as; the
+// rest are people to fill a demo with. The last has a handle for a name,
+// which a host that shows only real names leaves unnamed.
+export const LOCAL_DEV_USERS: readonly LocalOidcUser[] = Object.freeze([
   { email: "dev@localhost", givenName: "Local", familyName: "Developer" },
   { email: "alice@localhost", givenName: "Alice", familyName: "Example" },
   { email: "bob@localhost", givenName: "Bob", familyName: "Example" },
-] as const;
+  { email: "dana@localhost", givenName: "Dana", familyName: "Okafor" },
+  { email: "priya@localhost", givenName: "Priya", familyName: "Raman" },
+  { email: "sam@localhost", givenName: "Sam", familyName: "Whitlock" },
+  { email: "ines@localhost", givenName: "Ines", familyName: "Duarte" },
+  { email: "quietfox7@localhost", name: "quietfox7" },
+]);
 
 // One issuer instance per store and resolved issuer URL, held for the worker's
 // boot. Every restart starts with an empty cache; with the default store that
@@ -118,7 +130,7 @@ function localOidcIssuer(
     issuerUrl,
     clientId: env.NOTEBOOK_CLOUD_OIDC_CLIENT_ID?.trim() || NOTEBOOK_CLOUD_LOCAL_OIDC_CLIENT_ID,
     defaultTokenTtlSeconds: localOidcTtlSeconds(env),
-    users: [...DEV_USERS],
+    users: [...LOCAL_DEV_USERS],
     store,
   });
   cache.set(issuerUrl, issuer);

@@ -39,6 +39,18 @@ userinfo, and end-session endpoints under the issuer mount path, and returns
 `null` for anything outside it. `mintToken(claims, { ttlSeconds })` signs a token
 directly, and `jwks()` returns the public key set for verification.
 
+The authorize endpoint grants the first configured user. A request's
+`login_hint=<email>` picks another, which is how scripts sign in as someone.
+A person picks one at `<mount>/accounts`: the page lists the users, and
+choosing one stores it in a `local_oidc_account_<port>` cookie that later authorize
+requests from that browser use. A `login_hint` wins over the cookie. Pass
+`?next=<path>` to go somewhere after the choice, such as the path that starts
+the host's sign-in; only a path on the same origin is followed.
+
+`handleLocalOidcRequest` mounts the issuer with `LOCAL_DEV_USERS`: the three
+accounts tests sign in as, then more people for demos. The last has a handle
+for a name.
+
 Codes and the signing key live in a `LocalOidcStore`. The default,
 `createMemoryLocalOidcStore()`, is private to one instance. When several
 isolates serve one issuer URL, pass a shared `store`: a code issued by one

@@ -74,7 +74,11 @@ const host = await localWorkerd({ project: path.join(app, "dist"), port, vars })
 console.log(
   `Pages: ${origin}. ${
     authsuUrl ? `Signs in with authsu at ${authsuUrl}.` : "Local OIDC signs in as dev@localhost."
-  } State persists under dist/${STATE_DIRECTORY}.`,
+  } State persists under dist/${STATE_DIRECTORY}.` +
+    (authsuUrl
+      ? ""
+      : `\nSign in as someone else: ${origin}/dev/oidc/accounts?next=${encodeURIComponent("/api/auth/login")}\n` +
+        "Demo data: pnpm run seed"),
 );
 const child = spawn(host.command, host.args, { cwd: app, env: host.env, stdio: "inherit" });
 for (const signal of /** @type {const} */ (["SIGINT", "SIGTERM"]))
