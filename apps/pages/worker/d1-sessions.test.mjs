@@ -13,6 +13,7 @@ import {
   markSpaceIndexDirty,
   reportContentActivity,
   migrateCatalogIndex,
+  positionOf,
   reconcileSpaceIndex,
   spaceIndexSource,
 } from "./catalog-index.ts";
@@ -287,6 +288,21 @@ test("without serving metadata only the binding itself proves a full batch came 
   assert.deepEqual(result, rows);
   assert.deepEqual(by, ["primary"]);
   assert.equal(binding.calls - before, 3, "unidentified session, then the binding");
+});
+
+test("a scan that restarted on the primary stays there for its next batch", async (t) => {
+  const { db, storage } = await editedLibrary(t);
+  const reader = await indexReader(db, storage, "1");
+  const source = indexSource(db, { principal: owner }, NO_TIMING, reader);
+  const pageIds = (rows) => rows.map((row) => row.page_id);
+  const first = await served(db, () => source.next(null, 2));
+  assert.deepEqual(first.by, ["replica", "primary"], "a full batch from the replica is reread");
+  assert.deepEqual(pageIds(first.result), [id(1), id(3)]);
+  // The replica still puts Page 1 last, so its next batch would repeat it.
+  const after = positionOf("activity", first.result.at(-1));
+  const next = await served(db, () => source.next(after, 2));
+  assert.deepEqual(next.by, ["primary"]);
+  assert.deepEqual(pageIds(next.result), [id(2)]);
 });
 
 test("a walk never goes back to an older order", async (t) => {
