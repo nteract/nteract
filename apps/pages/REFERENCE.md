@@ -3809,12 +3809,12 @@ and content-hashed chunks under `/chunks/`:
 
 - **Boot & preloading (`viewer/editor-load-machine.ts`, `viewer/wasm-preload.ts`):**
   document routes (Pages, Project content) start the editor chunk and WASM
-  preload in `<head>` at boot. Home (`/`) starts both once the session names an
-  account, with the Automerge WASM at `fetchpriority="low"` so library card
-  images keep bandwidth. A signed-out visitor to Home downloads neither. Index
-  routes (`/projects`, `/pages`) render from the shell alone
-  and defer editor and WASM loading until a Page opens, a new Page is created,
-  or pointer-down on a Page row (fetching both together). The grid's first row
+  preload in `<head>` at boot. Home (`/`), `/pages`, `/projects` and `/inbox`
+  render from the shell and start both once the session names an account, with
+  the Automerge WASM at `fetchpriority="low"` so library card images keep
+  bandwidth. A signed-out visitor to them downloads neither. `/trash` defers
+  editor and WASM loading until a Page opens, a new Page is created, or a
+  pointer goes down on a Page row. The grid's first row
   of 5 card images loads eagerly at high priority; hidden-theme images never
   load.
 - **On-demand feature chunks:** the Mermaid renderer loads only when a diagram

@@ -3,8 +3,9 @@
  *
  * app.js renders the shell without the editor. It imports the editor chunk,
  * and with it the WASM runtimes, once per tab: at boot for routes that show a
- * Page, and on first use for the index routes (/projects, /pages), which only
- * list. A tab never imports it twice: a chunk that failed to load usually
+ * Page, once the session names an account for Home and the list routes
+ * (wasm-preload.ts editorStart), and on first use otherwise. A tab never
+ * imports it twice: a chunk that failed to load usually
  * belongs to a build the server no longer serves, so only a reload can fix it.
  *
  * States:

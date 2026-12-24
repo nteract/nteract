@@ -828,7 +828,7 @@ try {
   complete("Switching to an empty list and back moves no control, and the results stay put");
 
   // On a phone /pages lists from the shell. /projects also loads its index
-  // panel. Both routes defer the editor until a Page opens.
+  // panel. Both start the editor once the session names an account.
   const phoneContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 3,
@@ -848,7 +848,7 @@ try {
     if (/^\/chunks\/[A-Z2-7]{8}\.js$/.test(pathname)) chunks.push(pathname);
   });
   // An agent edits the Page the phone opened from an index route; its caret
-  // must show, with the editor chunk loaded on demand rather than at boot.
+  // must show, with the editor the list warmed.
   const agentEdits = async (tab, pageId, matchText, replacement) => {
     const read = await ok("owner", "read_page", { page_id: pageId });
     const block = read.blocks.find((entry) => entry.markdown.includes(matchText));
@@ -909,17 +909,22 @@ try {
   await expect(pageRow(title)).toHaveCount(0);
   await fitsScreen("/pages");
   await minimumRowHeight(allPages);
-  // /pages loads the list's own chunk (LibraryList.tsx) on demand. None of
-  // what it fetched is the editor.
-  for (const chunk of new Set(nonShellChunks())) {
-    const source = await (await phoneContext.request.get(origin + chunk)).text();
-    assert.ok(
-      !/export\s*\{[^}]*\bPageSession\b/.test(source),
-      `loading /pages fetched the editor chunk ${chunk}`,
-    );
-  }
+  // Identify the editor from the modules /pages requested: the list
+  // (LibraryList.tsx) is a lazy module too, so a non-shell URL alone is
+  // ambiguous.
+  const findEditor = async () => {
+    for (const chunk of new Set(nonShellChunks())) {
+      const source = await (await phoneContext.request.get(origin + chunk)).text();
+      if (/export\s*\{[^}]*\bPageSession\b/.test(source)) return chunk;
+    }
+    return null;
+  };
+  let editorChunk = null;
+  await expect
+    .poll(async () => (editorChunk = await findEditor()), { timeout: 30000 })
+    .not.toBeNull();
   await phone.screenshot({ path: `${output}/pages-mobile.png` });
-  complete("/pages on a phone lists Pages by Name and Last activity, without the editor chunk");
+  complete("/pages on a phone lists Pages by Name and Last activity, and warms the editor");
 
   await phone.getByRole("searchbox", { name: "Search Pages" }).fill("Q4");
   await expect(phone).toHaveURL(`${origin}/pages?q=Q4`);
@@ -934,17 +939,6 @@ try {
   await expect(phone.locator("wg-content").first()).toContainText("The fourth quarter.", {
     timeout: 30000,
   });
-  // Identify the actual editor from the modules this Page requested. The
-  // Projects index also has a lazy module, so a non-shell URL alone is ambiguous.
-  let editorChunk;
-  for (const chunk of new Set(nonShellChunks())) {
-    const source = await (await phoneContext.request.get(origin + chunk)).text();
-    if (/export\s*\{[^}]*\bPageSession\b/.test(source)) {
-      editorChunk = chunk;
-      break;
-    }
-  }
-  assert.ok(editorChunk, "opening a Page loads the PageSession editor chunk");
   await agentEdits(phone, plan.page_id, "The fourth quarter.", "The fourth quarter, revised.");
   await phone.screenshot({ path: `${output}/agent-caret-from-pages-mobile.png` });
   await phone.goBack();
@@ -1823,9 +1817,9 @@ try {
     .getByRole("list", { name: "Projects" })
     .getByRole("link", { name: title });
   await expect(freshCover).toBeVisible({ timeout: 60000 });
-  assert.ok(!freshChunks.includes(editorChunk), "loading /projects fetched the editor chunk");
-  // From that fresh /projects load, into the Project and one of its Pages: the
-  // editor loads on demand there, and an agent's caret shows.
+  await expect.poll(() => freshChunks.includes(editorChunk), { timeout: 30000 }).toBe(true);
+  // From that fresh /projects load, which warms the editor, into the Project
+  // and one of its Pages: an agent's caret shows.
   await freshCover.tap();
   const inProject = fresh.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(fresh.locator("wg-content").first()).toContainText("Where the launch lives.");
@@ -1835,10 +1829,6 @@ try {
   await expect(fresh.locator("wg-content").first()).toContainText("What ships when.", {
     timeout: 30000,
   });
-  assert.ok(
-    freshChunks.includes(editorChunk),
-    "opening a Page from /projects loads the editor chunk",
-  );
   await agentEdits(fresh, roadmap.page_id, "What ships when.", "What ships when, and why.");
   await fresh.goBack();
   await expect(fresh).toHaveURL(projectUrl(origin, project));
@@ -1858,7 +1848,7 @@ try {
   await fresh.screenshot({ path: `${output}/pages-library-mobile.png` });
   await phoneContext.close();
   complete(
-    "A fresh /projects load lists without the editor, a Page in its Project shows an agent's caret, and / opens the Pages library",
+    "A fresh /projects load starts the editor after the session answer, a Page in its Project shows an agent's caret, and / opens the Pages library",
   );
 
   // Agent caret glide (viewer/caret-glide.ts), an experiment behind ?glide=1.
