@@ -34,6 +34,9 @@ export type ViewProjectionStream = import("rxjs").Observable<
 export type SourcesAnswerStream = import("rxjs").Observable<
   import("./page-source-store.ts").SourcesAnswerState
 >;
+export type StateDocStream = import("rxjs").Observable<
+  import("../shared/view-state.ts").ViewStateDocShape | undefined
+>;
 export type SchedulerLike = import("rxjs").SchedulerLike;
 export type EmbedComments = import("./embed-discussion.ts").EmbedComments;
 export type PageSourceStore = import("./page-source-store.ts").PageSourceStore;
@@ -61,6 +64,7 @@ export type ViewEmbedValue = {
   views: ViewReplicasLike | null;
   sources: PageSourceStore | null;
   sourcesAnswer$: SourcesAnswerStream | null;
+  stateDoc$: StateDocStream | null;
   eager: boolean;
   card: boolean;
   snapshotRasterizer: SnapshotRasterizer | null;
@@ -157,6 +161,7 @@ export function viewLifecycle({
   views,
   sources,
   sourcesAnswer$ = null,
+  stateDoc$ = null,
   frame,
   load = VIEW_RENDERER,
   onUnavailable = reportRendererUnavailable,
@@ -171,6 +176,7 @@ export function viewLifecycle({
   views: ViewReplicasLike | null | undefined;
   sources: PageSourceStore | null | undefined;
   sourcesAnswer$?: SourcesAnswerStream | null;
+  stateDoc$?: StateDocStream | null;
   frame: ViewFrame;
   load?: () => Promise<ViewRendererModule>;
   onUnavailable?: (() => void) | null;
@@ -214,6 +220,7 @@ export function viewLifecycle({
           const held = views.hold(viewId);
 
           let chart: { destroy(): void };
+          const resolvedStateDoc$ = stateDoc$ ?? session?.viewState?.doc$ ?? null;
           try {
             chart = chunk.mount(canvas, {
               view$: held.view$,
@@ -223,8 +230,8 @@ export function viewLifecycle({
               ...(theme && { theme }),
               sources,
               ...(sourcesAnswer$ && { sourcesAnswer$ }),
+              ...(resolvedStateDoc$ && { stateDoc$: resolvedStateDoc$ }),
               ...(session?.viewState && {
-                stateDoc$: session.viewState.doc$,
                 demandState: () => session.viewState!.demand(),
               }),
               ...(session?.saveViewState &&
@@ -379,6 +386,7 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
     a.views === b.views &&
     a.sources === b.sources &&
     a.sourcesAnswer$ === b.sourcesAnswer$ &&
+    a.stateDoc$ === b.stateDoc$ &&
     a.eager === b.eager &&
     a.heights === b.heights &&
     a.comments === b.comments &&
@@ -399,6 +407,7 @@ const viewEmbed: Widget.Type<ViewEmbedValue> = Widget.define({
         views: attrs.views,
         sources: attrs.sources,
         sourcesAnswer$: attrs.sourcesAnswer$,
+        stateDoc$: attrs.stateDoc$,
         comments: attrs.comments,
         card: attrs.card,
         snapshotRasterizer: attrs.snapshotRasterizer,
@@ -455,6 +464,7 @@ export function wordgardViews({
   views = null,
   sources = null,
   sourcesAnswer$ = null,
+  stateDoc$ = null,
   eager = false,
   card = false,
   snapshotRasterizer = null,
@@ -466,6 +476,7 @@ export function wordgardViews({
   views?: ViewReplicasLike | null;
   sources?: PageSourceStore | null;
   sourcesAnswer$?: SourcesAnswerStream | null;
+  stateDoc$?: StateDocStream | null;
   eager?: boolean;
   card?: boolean;
   snapshotRasterizer?: SnapshotRasterizer | null;
@@ -487,6 +498,7 @@ export function wordgardViews({
             views,
             sources,
             sourcesAnswer$,
+            stateDoc$,
             eager,
             card,
             snapshotRasterizer,

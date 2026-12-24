@@ -93,6 +93,7 @@ export function readOnlyPageConfig({
   assets = null,
   theme = null,
   sourcesAnswer$ = null,
+  stateDoc$ = null,
 }: {
   pageId: string;
   eagerDataframes?: boolean;
@@ -106,6 +107,7 @@ export function readOnlyPageConfig({
   sourcesAnswer$?:
     | import("rxjs").Observable<import("./page-source-store.ts").SourcesAnswerState>
     | null;
+  stateDoc$?: import("./wordgard-views.ts").StateDocStream | null;
 }) {
   const images =
     eager || assets || theme ? { eager, address: assets?.address ?? null, theme } : null;
@@ -124,7 +126,18 @@ export function readOnlyPageConfig({
       ...(assets && { request: assets.request }),
     }),
     ...(views && sources
-      ? [wordgardViews({ views, sources, sourcesAnswer$, card, snapshotRasterizer, eager, theme })]
+      ? [
+          wordgardViews({
+            views,
+            sources,
+            sourcesAnswer$,
+            stateDoc$,
+            card,
+            snapshotRasterizer,
+            eager,
+            theme,
+          }),
+        ]
       : []),
     wordgardImages({ loading: images }),
     wordgardCodeNewlines,

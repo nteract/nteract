@@ -59,6 +59,24 @@ class Bucket {
     const keys = [...this.objects.keys()].filter((key) => key.startsWith(prefix));
     return { objects: keys.map((key) => ({ key })), truncated: false };
   }
+  async put(key, value, options = {}) {
+    const bytes =
+      value instanceof Uint8Array
+        ? value
+        : typeof value === "string"
+          ? new TextEncoder().encode(value)
+          : new Uint8Array(await new Response(value).arrayBuffer());
+    const stored = {
+      key,
+      bytes,
+      size: bytes.byteLength,
+      httpEtag: '"etag"',
+      httpMetadata: options.httpMetadata ?? {},
+      customMetadata: options.customMetadata ?? {},
+    };
+    this.objects.set(key, stored);
+    return stored;
+  }
   async delete(keys) {
     for (const key of [keys].flat()) this.objects.delete(key);
   }
@@ -441,6 +459,7 @@ test("connect answers the minter's read-only view without comments, presence or 
   assert.deepEqual(answer.access, { canRead: true, canWrite: false, canComment: false });
   assert.equal(answer.documents.page.id, answer.documentId);
   assert.equal(Object.hasOwn(answer.documents, "comments"), false);
+  assert.equal(Object.hasOwn(answer.documents, "state"), false);
   // The viewer's own connect, for the same owner, names its comments.
   const viewer = await w.page(pageId).fetch(
     new Request(`${origin}/api/connect?page=${pageId}`, {
@@ -455,6 +474,75 @@ test("connect answers the minter's read-only view without comments, presence or 
   // The host hop carries the cookie's value in its own header and nothing else.
   assert.equal(hops.length, 1);
   assert.deepEqual([...hops[0].headers.keys()].sort(), ["content-type", "x-pages-render"]);
+});
+
+test("connect advertises documents.state once pages.state exists and keeps comments excluded", async (t) => {
+  const { w, pageId } = await setup(t);
+  const page = w.page(pageId);
+  const comments = newCommentsDoc();
+  page.commentsUuid ??= crypto.randomUUID();
+  page.commentsHandle = { doc: () => comments, update: async () => {}, broadcast() {} };
+
+  const source = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision: await pageRevision(w, pageId),
+    nonce: w.key(),
+    operations: [
+      {
+        op: "set_source",
+        source_id: "code",
+        name: "Code",
+        media_type: "text/javascript",
+        text: "export default { render() {} };\n",
+        source_revision: null,
+      },
+    ],
+  });
+  assert.equal(source.status, 200, JSON.stringify(source.body));
+  const view = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision: await pageRevision(w, pageId),
+    nonce: w.key(),
+    operations: [
+      {
+        op: "set_view",
+        view_id: "v1",
+        title: "Region View",
+        module: { source_id: "code" },
+        state: { region: "All" },
+        persistence: {
+          region: { scope: "channel", name: "region", mode: "read-write" },
+        },
+        view_revision: null,
+      },
+    ],
+  });
+  assert.equal(view.status, 200, JSON.stringify(view.body));
+  const stateWrite = await w.call("owner", "edit_page", {
+    page_id: pageId,
+    revision: await pageRevision(w, pageId),
+    nonce: w.key(),
+    operations: [{ op: "set_view_state", channel: "region", patch: { value: "North" } }],
+  });
+  assert.equal(stateWrite.status, 200, JSON.stringify(stateWrite.body));
+
+  const cookie = await opened(w, pageId, await mint(w, pageId));
+  const response = await read(w, pageId, cookie);
+  assert.equal(response.status, 200, await response.clone().text());
+  const answer = await body(response);
+  assert.equal(answer.canWrite, false);
+  assert.equal(Object.hasOwn(answer.documents, "comments"), false);
+  assert.equal(answer.documents.state?.type, "pages.state");
+  assert.equal(answer.documents.state?.format, 1);
+  assert.ok(typeof answer.documents.state?.id === "string" && answer.documents.state.id.length > 0);
+  // Matches the viewer's own connect descriptor for pages.state.
+  const viewer = await w.page(pageId).fetch(
+    new Request(`${origin}/api/connect?page=${pageId}`, {
+      headers: { authorization: `Bearer ${w.token("owner")}` },
+    }),
+  );
+  const full = await viewer.json();
+  assert.deepEqual(answer.documents.state, full.documents.state);
 });
 
 test("a render cookie reads as its minter, whatever other credential the request carries", async (t) => {

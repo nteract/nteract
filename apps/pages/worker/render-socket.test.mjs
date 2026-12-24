@@ -5,6 +5,7 @@ import { BUILD_FORMATS } from "../model/document-types.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { nodeAddresses } from "../model/addresses.ts";
 import { cbor } from "../shared/cbor.ts";
+import { channelStateKey } from "../shared/view-state.ts";
 import { hostTreeOf } from "../sync/host-handle.ts";
 import { decodeFrame, encodeFrame } from "../sync/wire.ts";
 import worker from "./index.ts";
@@ -404,7 +405,7 @@ test("a render cookie opens a socket that syncs the Page through the gateway", a
   const [conn] = [...h.page.plain.host.connections()].filter((conn) => !conn.trusted);
   assert.equal(conn.identity.credentialKind, RENDER_CREDENTIAL);
   assert.equal(conn.ephemeral, false);
-  assert.deepEqual([...conn.readableKinds].sort(), ["page", "sources", "view"]);
+  assert.deepEqual([...conn.readableKinds].sort(), ["page", "sources", "state", "view"]);
 });
 
 test("a render socket never takes a member's sender, and a member never takes its own", async (t) => {
@@ -695,6 +696,79 @@ test("a render socket writes nothing: every change it sends is dropped unrefused
   }
   assert.ok(h.page.plain.host.stats.stripped > stripped, "the changes were stripped");
   assert.equal(h.page.handle.doc().title, "Rendered");
+  assert.equal(render.socket.closed, null);
+});
+
+test("a render socket reads pages.state read-only and drops writes to it", async (t) => {
+  const h = await setup(t);
+  const src = await h.tool("member", "edit_page", {
+    revision: (await h.tool("member", "read_page", { include_content: false })).body.revision,
+    operations: [
+      {
+        op: "set_source",
+        source_id: "mod",
+        name: "Mod",
+        media_type: "text/javascript",
+        text: "export default { render() {} };\n",
+        source_revision: null,
+      },
+    ],
+  });
+  assert.equal(src.status, 200, JSON.stringify(src.body));
+  const view = await h.tool("member", "edit_page", {
+    revision: (await h.tool("member", "read_page", { include_content: false })).body.revision,
+    operations: [
+      {
+        op: "set_view",
+        view_id: "region",
+        title: "Region",
+        module: { source_id: "mod" },
+        state: { region: "All" },
+        persistence: {
+          region: { scope: "channel", name: "region", mode: "read-write" },
+        },
+        view_revision: null,
+      },
+    ],
+  });
+  assert.equal(view.status, 200, JSON.stringify(view.body));
+  const stateWrite = await h.tool("member", "edit_page", {
+    revision: (await h.tool("member", "read_page", { include_content: false })).body.revision,
+    operations: [{ op: "set_view_state", channel: "region", patch: { value: "North" } }],
+  });
+  assert.equal(stateWrite.status, 200, JSON.stringify(stateWrite.body));
+
+  const { documents } = (await h.call("member", `/api/connect?page=${pageId}`)).body;
+  const stateId = documents.state?.id;
+  assert.ok(stateId, JSON.stringify(documents));
+
+  const member = await opened(await viewerUpgrade(h));
+  await member.sync(stateId);
+  const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h) }));
+  const key = channelStateKey("region");
+  const synced = await render.sync(stateId);
+  assert.notDeepEqual(A.getHeads(synced.doc), [], "pages.state is readable on render sockets");
+  assert.equal(String(synced.doc.values[key]), JSON.stringify("North"));
+
+  // Writes to pages.state from a render socket are stripped unrefused.
+  const before = await storedHeads(h, stateId);
+  const heard = member.of(stateId, "sync").length;
+  const stripped = h.page.plain.host.stats.stripped;
+  const tampered = A.change(synced.doc, (draft) => {
+    draft.values[key] = JSON.stringify("South");
+  });
+  await render.sync(stateId, tampered, synced.state);
+  assert.deepEqual(await storedHeads(h, stateId), before, "pages.state is unchanged");
+  assert.deepEqual(
+    member
+      .of(stateId, "sync")
+      .slice(heard)
+      .filter((frame) => frame.m),
+    [],
+    "the member hears nothing of the render socket's state write",
+  );
+  assert.deepEqual(render.of(stateId, "refused"), []);
+  assert.ok(h.page.plain.host.stats.stripped > stripped);
   assert.equal(render.socket.closed, null);
 });
 

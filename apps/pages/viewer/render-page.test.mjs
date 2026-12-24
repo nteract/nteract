@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { JSDOM } from "jsdom";
-import { NEVER, VirtualTimeScheduler } from "rxjs";
+import { BehaviorSubject, NEVER, VirtualTimeScheduler, of } from "rxjs";
 import { until } from "../sync/test-helpers.mjs";
 import { applyPageOperation, createPageData, initializePage } from "../model/page.ts";
 
@@ -160,6 +160,7 @@ test("a fresh link is spent, then connect and the reader follow over the render 
   assert.equal(opened.length, 1);
   const [options] = opened;
   assert.equal(options.awaitSources, true, "the reader waits for the sources document's answer");
+  assert.equal(options.awaitState, true, "the reader waits for pages.state when advertised");
   assert.equal(options.signal, signals[0]);
   assert.deepEqual(options.answer, {
     documentId: "doc",
@@ -251,7 +252,7 @@ function pageDoc(markdown) {
 }
 /** A reader over `doc`. Its views never answer; `held` records the id of
  * each view a widget holds. */
-const reader = (doc, { sources = null } = {}) => {
+const reader = (doc, { sources = null, stateDoc$ = of(undefined) } = {}) => {
   let closed = 0;
   let disconnected = 0;
   const held = [];
@@ -272,6 +273,7 @@ const reader = (doc, { sources = null } = {}) => {
       },
     },
     sources,
+    stateDoc$,
     close: () => closed++,
   };
 };
@@ -583,4 +585,94 @@ test("a reader refusal with a 2,500-character message is written cut to the read
   });
   assert.equal(report.state, "failed");
   assert.equal(report.error.message, long.slice(0, RENDER_REPORT_LIMITS.message));
+});
+
+test("?view= passes the reader's stateDoc$ into a persisted module view on render", async () => {
+  const { setSources, sourcesGenesis } = await import("../model/sources-doc.ts");
+  const { readView, setView, viewGenesis } = await import("../model/view-doc.ts");
+  const { channelStateKey } = await import("../shared/view-state.ts");
+  const { PageSourceStore } = await import("./page-source-store.ts");
+
+  const entryBytes = new TextEncoder().encode("export default { render() {} };");
+  const entryId = [...new Uint8Array(await crypto.subtle.digest("SHA-256", entryBytes))]
+    .map((v) => v.toString(16).padStart(2, "0"))
+    .join("");
+  const sourcesDoc = A.change(sourcesGenesis(PAGE), (draft) =>
+    setSources(
+      draft,
+      [
+        {
+          op: "set_source",
+          source_id: "mod",
+          name: "mod.js",
+          source_revision: null,
+          asset_id: entryId,
+        },
+      ],
+      {
+        by: { principal: "account:test", displayName: "Test", driver: "Agent" },
+        mediaTypes: new Map([[entryId, "text/javascript"]]),
+      },
+    ),
+  );
+  const viewDoc = A.change(viewGenesis(PAGE), (draft) =>
+    setView(
+      draft,
+      {
+        op: "set_view",
+        view_id: "v1",
+        title: "Channel View",
+        view_type: "module",
+        module: { source_id: "mod" },
+        state: { region: "All" },
+        persistence: {
+          region: { scope: "channel", name: "region", mode: "read-write" },
+        },
+        view_revision: null,
+      },
+      {
+        by: { principal: "account:test", displayName: "Test", driver: "Agent" },
+        sourcesDoc,
+      },
+    ),
+  );
+  const store = new PageSourceStore({
+    pageId: PAGE,
+    doc$: of(sourcesDoc),
+    request: async () =>
+      new Response(entryBytes, { headers: { "content-type": "text/javascript" } }),
+  });
+  const liveState$ = new BehaviorSubject({
+    seq: 1,
+    values: { [channelStateKey("region")]: JSON.stringify("North") },
+  });
+  let stateReads = 0;
+  const trackedState$ = liveState$.pipe();
+  const originalSubscribe = trackedState$.subscribe.bind(trackedState$);
+  trackedState$.subscribe = (...args) => {
+    stateReads++;
+    return originalSubscribe(...args);
+  };
+  const opened = reader(placed("Channel test.", "v1"), {
+    sources: store,
+    stateDoc$: trackedState$,
+  });
+  opened.views = {
+    hold: (viewId) => {
+      opened.held.push(viewId);
+      return { view$: of({ status: "ready", view: readView(viewDoc, "v1") }), release() {} };
+    },
+  };
+  try {
+    await render({
+      token: null,
+      search: "?view=v1",
+      routes: { [CONNECT]: ok(withViews("v1")) },
+      openReader: () => opened,
+      deadlineMs: 250,
+    });
+    assert.ok(stateReads > 0, "the rendered module view subscribed to reader.stateDoc$");
+  } finally {
+    store.destroy();
+  }
 });
