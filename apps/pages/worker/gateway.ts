@@ -1530,8 +1530,7 @@ const gateway = {
         });
       if (url.pathname === "/llms.txt" || url.pathname.startsWith("/llms/"))
         return agentGuideResponse(request, env);
-      if (url.pathname === "/health")
-        return json({ ok: true, prototype: "pages-celld-native", ...buildAdvertisement() });
+      if (url.pathname === "/health") return json({ ok: true, ...buildAdvertisement() });
       // Only a browser opening the bare home URL should enter the sign-in flow.
       const signInHome =
         env.PAGES_SIGNED_OUT_HOME === "sign-in" &&
