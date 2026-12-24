@@ -226,8 +226,6 @@ export type LibraryRowsProps = {
   backfill: CardBackfillOffers;
   /** How many of the grid's first cards load their images eagerly. */
   eager: number;
-  /** Grid cards show each Page's age (the Loose Pages view). */
-  aged?: boolean;
   /** Shared rows say what the account may do with them (Shared with you). */
   access?: boolean;
   /** The sections are people (ownerSections): the grid is a table for each. */
@@ -1203,7 +1201,6 @@ export function Library({
             {list ? (
               <list.LibraryRows
                 display={shownDisplay}
-                aged={loose}
                 access={shared}
                 people={byPerson}
                 complete={complete}

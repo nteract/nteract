@@ -822,6 +822,7 @@ function GridCard({
           <PageCardPreview card={null} />
           <span className="index-card-body">
             <span className="index-card-title">{"\u00a0"}</span>
+            <span className="index-card-meta">{"\u00a0"}</span>
           </span>
         </div>
       </li>

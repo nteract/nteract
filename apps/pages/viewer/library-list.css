@@ -114,13 +114,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A list's controls sit at the end of their row, under the head. */
+/* A list's controls now sit in ListHeader; this bar holds only the loading progress strip. */
 .library-controls-plain {
   justify-content: flex-end;
-  border-bottom: 0;
-}
-.library-controls-plain:not(:has(.library-options)) {
   margin-bottom: 0;
+  border-bottom: 0;
 }
 .library-project-banner-info {
   display: flex;

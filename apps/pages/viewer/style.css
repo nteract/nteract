@@ -312,6 +312,14 @@ button.icon-button.header-search-clear {
   flex-shrink: 0;
   color: var(--muted-foreground);
 }
+@media (max-width: 640px), (pointer: coarse) {
+  button.icon-button.header-search-clear {
+    width: 38px;
+    height: 38px;
+    min-height: 38px;
+    margin: -0.35rem -0.45rem -0.35rem 0;
+  }
+}
 button.icon-button.header-search-clear svg {
   width: 14px;
   height: 14px;
@@ -2327,24 +2335,6 @@ details.account-actions > div a:hover {
   gap: 0.35rem;
   min-width: 0;
 }
-.index-card-place[data-accent="1"] {
-  --project-accent: var(--chart-1);
-}
-.index-card-place[data-accent="2"] {
-  --project-accent: var(--chart-2);
-}
-.index-card-place[data-accent="3"] {
-  --project-accent: var(--chart-3);
-}
-.index-card-place[data-accent="4"] {
-  --project-accent: var(--chart-4);
-}
-.index-card-place[data-accent="5"] {
-  --project-accent: var(--chart-5);
-}
-.index-card-place[data-accent="6"] {
-  --project-accent: var(--chart-6);
-}
 .index-card-place-name {
   min-width: 0;
   overflow: hidden;
@@ -2367,7 +2357,7 @@ details.account-actions > div a:hover {
 /* A card preview (PageCardPreview.tsx): the Page's first content laid out at
    a reading width (the card's width divided by --card-scale) and scaled down
    with a transform, so every card shows the same small type. It is absolutely
-   placed, so the card keeps its 4:3 body however long the content runs, and
+   placed, so the card keeps its 5:3 body however long the content runs, and
    the last lines fade out. It is decoration: no pointer events, no
    selection, hidden from assistive tech by the component. */
 .page-card-preview {
@@ -2696,22 +2686,22 @@ html:has(main.workspace.document) {
   white-space: nowrap;
 }
 
-:is(.library-project-banner, .library-matching-project)[data-accent="1"] {
+:is(.library-project-banner, .library-matching-project, .index-card-place)[data-accent="1"] {
   --project-accent: var(--chart-1);
 }
-:is(.library-project-banner, .library-matching-project)[data-accent="2"] {
+:is(.library-project-banner, .library-matching-project, .index-card-place)[data-accent="2"] {
   --project-accent: var(--chart-2);
 }
-:is(.library-project-banner, .library-matching-project)[data-accent="3"] {
+:is(.library-project-banner, .library-matching-project, .index-card-place)[data-accent="3"] {
   --project-accent: var(--chart-3);
 }
-:is(.library-project-banner, .library-matching-project)[data-accent="4"] {
+:is(.library-project-banner, .library-matching-project, .index-card-place)[data-accent="4"] {
   --project-accent: var(--chart-4);
 }
-:is(.library-project-banner, .library-matching-project)[data-accent="5"] {
+:is(.library-project-banner, .library-matching-project, .index-card-place)[data-accent="5"] {
   --project-accent: var(--chart-5);
 }
-:is(.library-project-banner, .library-matching-project)[data-accent="6"] {
+:is(.library-project-banner, .library-matching-project, .index-card-place)[data-accent="6"] {
   --project-accent: var(--chart-6);
 }
 .project-chit-dot {

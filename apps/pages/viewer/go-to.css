@@ -311,7 +311,7 @@
   }
   .go-to-field-project {
     flex: 0 2 auto;
-    min-width: 11ch;
+    min-width: 0;
     max-width: 55%;
   }
   .go-to-field-separator {

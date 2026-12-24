@@ -534,7 +534,10 @@
     --card-scale: 0.29;
   }
   .home-recent .home-card-text {
-    align-self: center;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-self: stretch;
     min-width: 0;
     border-top: 0;
     border-inline-start: 1px solid var(--border);
