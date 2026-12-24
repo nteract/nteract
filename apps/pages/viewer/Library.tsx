@@ -66,8 +66,6 @@ import { ListSkeleton } from "./ListSkeleton.tsx";
 import type { StarterId } from "../shared/starter-pages.ts";
 import { ViewerProfile } from "./ProfilePicture.tsx";
 import {
-  lazy,
-  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -77,7 +75,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { listChunk } from "./list-chunk.ts";
+import { createListChunk, listChunk } from "./list-chunk.ts";
 import { Inbox as InboxIcon, Plus, Search, Trash2 } from "lucide-react";
 import {
   INBOX_PATH,
@@ -157,7 +155,10 @@ export type ListingParams = import("./listing-machine.ts").ListingParams;
 export type LibraryOpenOptions = { slug?: string | null; anchor?: string | null };
 export type LibraryViewChangeOptions = { replace?: boolean };
 export type LibraryListInfo = { id: string | undefined; folded: boolean };
-const GetStarted = lazy(() => import("./GetStarted.tsx"));
+// The Get started screen's chunk, as an explicit load like the list's. React
+// holds a Suspense boundary's content for 300 ms after its fallback paints,
+// and the screen asks for its examples only once it mounts.
+const getStartedChunk = createListChunk(() => import("./GetStarted.tsx"));
 export type LibraryProps = {
   tool: ToolCaller;
   principal?: string | null;
@@ -850,6 +851,16 @@ export function Library({
     nothingYet && projectsStatus === "ready" && !projects?.length && !view.canLoadMore
       ? onStarter
       : undefined;
+  // Its chunk loads once no Page is listed, while list_projects may still be
+  // out. The skeleton holds until both are in. If the chunk fails, the
+  // ordinary empty state shows instead.
+  const mayGetStarted = nothingYet && !projects?.length && !!onStarter;
+  const startedState = useSyncExternalStore(getStartedChunk.subscribe, getStartedChunk.snapshot);
+  const GetStarted = startedState.name === "ready" ? startedState.module.default : null;
+  useEffect(() => {
+    if (mayGetStarted && getStartedChunk.snapshot().name === "idle") getStartedChunk.request();
+  }, [mayGetStarted]);
+  const awaitingStarted = !!getStarted && !GetStarted && startedState.name !== "failed";
   // A request for another view: the bar runs and the rows it replaces dim.
   const pending = view.loading || view.searching;
   // The host allows only the Project owner and editors to add Pages to a Project.
@@ -1086,7 +1097,10 @@ export function Library({
         {/* Only over an empty body: above rows (pending copies on this
             device) it would push them down when the first page lands. The
             bar along the control row still runs. */}
-        {((pending && listRows.length === 0) || homeRowsStale || awaitingProjects) &&
+        {((pending && listRows.length === 0) ||
+          homeRowsStale ||
+          awaitingProjects ||
+          awaitingStarted) &&
           (overview ? (
             <LibraryHomeSkeleton className="library-state" />
           ) : (
@@ -1127,20 +1141,18 @@ export function Library({
             </Button>
           </p>
         )}
-        {getStarted ? (
-          <Suspense fallback={null}>
-            <GetStarted
-              fallback={emptyState}
-              onCopy={getStarted}
-              onBlank={onCreate}
-              disabled={creating}
-              account={viewerProfile}
-              trashed={trashed}
-              onTrash={onTrash}
-            />
-          </Suspense>
+        {getStarted && GetStarted ? (
+          <GetStarted
+            fallback={emptyState}
+            onCopy={getStarted}
+            onBlank={onCreate}
+            disabled={creating}
+            account={viewerProfile}
+            trashed={trashed}
+            onTrash={onTrash}
+          />
         ) : (
-          !showHome && emptyState
+          !showHome && !awaitingStarted && emptyState
         )}
         {showHome && homeView && (
           <LibraryHome
