@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   BRAND_MARK_DARK_SVG,
   BRAND_MARK_HTML,
+  WAITING_MARK_HTML,
   BRAND_MARK_SVG,
   FAVICON_LINK,
 } from "../shared/brand-mark.ts";
@@ -21,7 +22,8 @@ import {
 const sampleShell = () =>
   `<!doctype html><html><head><title>Pages</title>${FAVICON_LINK}` +
   `<meta property="og:site_name" content="Pages"><meta property="og:title" content="Pages"><meta name="twitter:title" content="Pages"></head>` +
-  `<body><header class="app-header"><a href="/" class="brand">${BRAND_MARK_HTML}Pages</a></header></body></html>`;
+  `<body><header class="app-header"><a href="/" class="brand">${BRAND_MARK_HTML}Pages</a></header>` +
+  `<div class="session-gate-emblem">${WAITING_MARK_HTML}</div></body></html>`;
 
 test("resolveDeploymentBrand validates name and HTTPS mark URLs, falling back dark mark to light mark", () => {
   const reqUrl = new URL("https://draft.quill.pub/");
@@ -163,6 +165,8 @@ test("injectDeploymentBrand is zero-overhead when unset, rewrites brand safely, 
   assert.match(html, /src="\/brand-mark\.svg\?v=[0-9a-f]{8}"/);
   assert.match(html, /src="\/brand-mark-dark\.svg\?v=[0-9a-f]{8}"/);
   assert.match(html, /<meta name="pages-brand" content="[^"]+">/);
+  assert.equal(html.includes(WAITING_MARK_HTML), false, "the wait shows the operator's mark");
+  assert.match(html, /class="brand-mark session-gate-mark" src="\/brand-mark\.svg\?v=/);
   assert.doesNotMatch(html, /<3<\/title>/, "HTML-escapes brand name");
 
   // OAuth responses restrict img-src to data: only and use text-only header brand.
@@ -214,6 +218,7 @@ test("injectDeploymentBrand is zero-overhead when unset, rewrites brand safely, 
   assert.match(strictHtml, /<title>Quill &amp; &quot;Co&quot; &lt;3<\/title>/);
   assert.doesNotMatch(strictHtml, /\/brand-mark\.svg/, "respects default-src 'none' fallback");
   assert.ok(!strictHtml.includes(BRAND_MARK_HTML));
+  assert.ok(!strictHtml.includes(WAITING_MARK_HTML));
 
   // Bodyless HEAD response passes through untouched.
   const headRes = new Response(null, {

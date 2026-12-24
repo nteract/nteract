@@ -1,6 +1,8 @@
 // main.tsx's real session startup, mounted in jsdom: the shell, browser
 // session maintenance and the banner region, with only the network and the
 // editor chunk replaced.
+import { readFile } from "node:fs/promises";
+import { withWaitingMark } from "../scripts/viewer-chunks.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -292,7 +294,7 @@ async function boot(session, tools = {}, { connect, head, paths = {} } = {}) {
   await act(() => import(`${bundleUrl}?${instance}#${instance}`));
   for (
     let i = 0;
-    i < 20 && document.querySelector('[role="status"]')?.textContent === "Checking your session…";
+    i < 20 && document.querySelector('[role="status"]')?.textContent === "Opening…";
     i++
   )
     await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
@@ -331,6 +333,32 @@ test("a first visit whose session check answers 401 lands signed out with no ban
   assert.equal(connect?.getAttribute("href"), "/connect");
   assert.equal(document.title, PRODUCT_NAME);
   assert.equal(document.querySelector(".brand")?.textContent, PRODUCT_NAME);
+});
+
+test("Sign in shows the wait at once, and Back brings the page as it was", async () => {
+  await boot(() => Response.json({ error: "Sign in required" }, { status: 401 }));
+  const signIn = () =>
+    [...document.querySelectorAll("a")].find((link) => link.textContent === "Sign in");
+  const click = (init) =>
+    act(async () => {
+      const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+      signIn().dispatchEvent(event);
+      assert.equal(event.defaultPrevented, false, "the browser follows the link");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+  await click({ metaKey: true });
+  assert.ok(signIn(), "a new tab leaves this one alone");
+  await click({});
+  assert.equal(document.querySelector("main.session-gate")?.dataset.state, "pending");
+  assert.equal(signIn(), undefined);
+  const shown = (persisted) =>
+    act(() => {
+      window.dispatchEvent(Object.assign(new window.Event("pageshow"), { persisted }));
+    });
+  await shown(false);
+  assert.equal(signIn(), undefined);
+  await shown(true);
+  assert.ok(signIn());
 });
 
 test("a signed-out visit to a Page link asks to sign in to that Page and returns to it", async () => {
@@ -418,7 +446,24 @@ test("a slow first session check offers reload at the shared address, then settl
   });
   try {
     const app = await boot(() => pending);
-    assert.equal(document.querySelector('[role="status"]')?.textContent, "Checking your session…");
+    assert.equal(document.querySelector('[role="status"]')?.textContent, "Opening…");
+    // index.html draws the same screen, so the app starting changes nothing.
+    const shell = new window.DOMParser().parseFromString(
+      withWaitingMark(await readFile(new URL("./index.html", import.meta.url), "utf8")),
+      "text/html",
+    );
+    const drawn = (root) => {
+      const screen = root.querySelector("main.session-gate").cloneNode(true);
+      for (const node of screen.querySelectorAll("noscript")) node.remove();
+      for (const link of screen.querySelectorAll("a")) link.replaceWith(link.textContent);
+      const flat = root.createElement("div");
+      flat.append(screen);
+      return flat.innerHTML
+        .replace(/<!--[^]*?-->/g, "")
+        .replace(/\s+/g, " ")
+        .replace(/> | </g, (gap) => gap.trim());
+    };
+    assert.equal(drawn(document), drawn(shell));
     assert.equal(document.querySelector('a[href^="/api/auth/login"]'), null);
     assert.equal(document.querySelector("main.session-gate")?.dataset.state, "pending");
     assert.equal(document.querySelector(".session-gate-badge"), null);

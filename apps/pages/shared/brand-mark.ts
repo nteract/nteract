@@ -35,6 +35,10 @@ ${BRAND_MARK_FOREGROUND}
 </svg>
 `;
 
+/** The mark over a wait (viewer/SessionGate.tsx), inline so its cursors can
+ * move. The page served before app.js draws the same one. */
+export const WAITING_MARK_HTML = `<span class="session-cursors">${BRAND_MARK_DARK_SVG}</span>`;
+
 const svgDataUrl = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
 
 export const BRAND_MARK_HREF = svgDataUrl(BRAND_MARK_SVG);
