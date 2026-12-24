@@ -1,6 +1,6 @@
 // A Page stored in a format this build doesn't open, in the browser. The
 // fixture Worker (fixtures/local-unopened-worker.mjs) stamps two Pages' host
-// records with an unwritten format and the harness restarts celld, so their
+// records with an unwritten format and the harness restarts the host, so their
 // hosts start cold over those records. Then:
 // - a collaborator opening one sees the refusal and no action;
 // - its owner moves it to Trash from the stopped screen, opens it from Trash
@@ -16,7 +16,7 @@ import {
   api,
   createStepLogger,
   launchSmokeBrowser,
-  restartCelld,
+  restartHost,
   signIn as signInLocal,
   smokeEnv,
   tool,
@@ -170,7 +170,7 @@ try {
 
   await unopen(pageId);
   await unopen(openId);
-  await restartCelld();
+  await restartHost();
   const connect = await api(owner, `/api/connect?page=${pageId}`);
   assert.equal(connect.status, 409);
   assert.equal(connect.body.code, "document_format_unsupported");

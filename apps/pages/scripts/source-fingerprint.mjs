@@ -20,7 +20,7 @@ const excluded = new Set([
   ".source-cache",
   "test-results",
   "playwright-report",
-  ".celld",
+  ".cloudflare",
   ".git",
 ]);
 /** @param {string | Uint8Array} bytes */

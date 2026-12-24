@@ -80,7 +80,7 @@ Follow the ratified **Design Law** in `src/components/ui/AGENTS.md`:
   other products.
 - **Verify visually before opening or queuing any UI PR:**
   - Capture **both light and dark mode** and **both wide (1280px–1440px) and
-    narrow (390px)** viewports via Playwright / local `celld` (`--dashboard`,
+    narrow (390px)** viewports via Playwright / local `workerd` (`--dashboard`,
     `--trash`, `--projects`) or Elements.
   - Inspect rendered screenshots directly (checking contrast, shadows, wrapping,
     and touch targets) and attach `r2up` comparisons to the PR when visible

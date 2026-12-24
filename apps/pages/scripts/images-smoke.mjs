@@ -1,4 +1,4 @@
-// Local-only OIDC + real celld R2 + Wordgard image qualification.
+// Local-only OIDC + local R2 + Wordgard image qualification.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";

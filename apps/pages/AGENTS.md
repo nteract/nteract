@@ -192,7 +192,7 @@ units, labels and selection.
 
 Install workspace dependencies from the repository root (`pnpm install`), then
 run the Pages build from `apps/pages`
-([Run locally](README.md#run-locally)). Pages uses celld and a loopback OIDC
+([Run locally](README.md#run-locally)). Pages uses a pinned workerd and a loopback OIDC
 issuer; `cargo xtask dev` doesn't start it.
 
 1. Run the narrow tests for the contract you changed.

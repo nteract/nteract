@@ -63,7 +63,7 @@
     "upstream",
     ".source-cache",
     ".output-dist",
-    ".celld",
+    ".cloudflare",
     ".wrangler"
   ]
 }

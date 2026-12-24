@@ -2,11 +2,11 @@
 // block stats projection each Page host writes into the catalog D1
 // (worker/block-stats.ts). Read-only: one SELECT, and nothing is written.
 //
-// Local celld: copies the catalog D1's SQLite file (and WAL) into a temporary
-// directory and reads the copy.
+// Local: copies the catalog D1's SQLite file (and WAL) from the state that
+// `pnpm run dev` keeps under dist into a temporary directory and reads the copy.
 //
 //   tsx --tsconfig tsconfig.runtime.json scripts/block-census.ts \
-//     --celld ~/.local/share/pages-tailnet/app/.celld/dev [--json census.json]
+//     --local dist [--json census.json]
 //
 // Cloudflare: runs `wrangler d1 execute --remote --json` against the catalog
 // database (the one bound as DB). Wrangler uses whatever login its
@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import type { BlockReport } from "../model/block-stats.ts";
+import { STATE_DIRECTORY } from "./local-workerd.mjs";
 
 export type PageCensus =
   | ({ page_id: string; state: string; read: "ok"; stats_version: number } & BlockReport)
@@ -108,24 +109,6 @@ export function summarize(pages: readonly PageCensus[]): CensusSummary {
   return summary;
 }
 
-/** A celld D1 database's newest SQLite file, by epoch. */
-async function newestEpoch(dir: string): Promise<string | null> {
-  const epochs = (await readdir(join(dir, "ltx")).catch(() => []))
-    .filter((name) => /^e\d+$/.test(name))
-    .sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)));
-  for (const epoch of epochs) {
-    const file = join(dir, "ltx", epoch, "db.sqlite");
-    if (
-      await stat(file).then(
-        () => true,
-        () => false,
-      )
-    )
-      return file;
-  }
-  return null;
-}
-
 /** Size and modification time of a file and its WAL, to see whether they changed. */
 async function fingerprint(file: string): Promise<string> {
   const parts = [];
@@ -154,15 +137,15 @@ async function openCopy(file: string, into: string, attempts = 5): Promise<Datab
   throw new Error(`${file} kept changing while it was copied; try again`);
 }
 
-/** Rows from the celld D1 database that holds the catalog tables. */
-export async function celldRows(dataDir: string): Promise<CensusRow[]> {
-  const runtime = join(dataDir, "runtime");
+/** Rows from the D1 database of a local `project` that holds the catalog tables.
+ * workerd keeps each D1 database in one SQLite file, named by an opaque id. */
+export async function localRows(project: string): Promise<CensusRow[]> {
+  const databases = join(project, STATE_DIRECTORY, "workerd/v1/d1/D1Database");
   const scratch = await mkdtemp(join(tmpdir(), "pages-block-census-"));
   try {
-    for (const name of (await readdir(runtime)).filter((n) => n.startsWith("__D1Database:"))) {
-      const file = await newestEpoch(join(runtime, name));
-      if (!file) continue;
-      const db = await openCopy(file, await mkdtemp(join(scratch, "d1-")));
+    for (const name of await readdir(databases)) {
+      if (!name.endsWith(".sqlite") || name === "metadata.sqlite") continue;
+      const db = await openCopy(join(databases, name), await mkdtemp(join(scratch, "d1-")));
       try {
         const tables = db
           .prepare(
@@ -179,7 +162,7 @@ export async function celldRows(dataDir: string): Promise<CensusRow[]> {
     await rm(scratch, { recursive: true, force: true });
   }
   throw new Error(
-    "No celld D1 database holds pages_catalog_page_blocks; the deployment runs an older build",
+    `No D1 database under ${databases} holds pages_catalog_page_blocks; start Pages there first`,
   );
 }
 
@@ -227,11 +210,12 @@ function option(args: readonly string[], name: string): string | undefined {
 }
 
 async function main(args: readonly string[]) {
-  const celld = option(args, "--celld");
+  const local = option(args, "--local");
   const database = option(args, "--wrangler");
-  if (!celld === !database) throw new Error("Pass one of --celld <dir> or --wrangler <database>");
-  const rows = celld
-    ? await celldRows(celld)
+  if (!local === !database)
+    throw new Error("Pass one of --local <project> or --wrangler <database>");
+  const rows = local
+    ? await localRows(local)
     : await wranglerRows(database as string, option(args, "--config"));
   const pages = rows.map(censusFromRow);
   const summary = summarize(pages);

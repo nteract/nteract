@@ -1,4 +1,4 @@
-// Local-only OIDC + real celld qualification for a Page's layout while its
+// Local-only OIDC + real workerd qualification for a Page's layout while its
 // charts draw: a Page with two view embeds and text below them is opened,
 // then reloaded, and the layout shift the browser reports (layout-shift
 // entries without recent input) is summed for each. The reload reserves each
