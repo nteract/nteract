@@ -16,7 +16,6 @@ test("/health advertises the build and the oldest viewer protocol it serves", as
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
     ok: true,
-    prototype: "pages-celld-native",
     build: PAGES_BUILD,
     minViewerProtocol: MIN_VIEWER_PROTOCOL,
   });
