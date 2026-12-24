@@ -233,8 +233,8 @@ if (!render) {
 }
 
 // The editor, and the WASM runtime it waits for, load beside the shell from
-// boot on a Page and Project content. Home (/) warms them once the session
-// names an account; on the index routes (/pages, /projects) the first Page
+// boot on a Page and Project content. Home (/) and the Page, Project and Inbox
+// lists warm them once the session names an account; elsewhere the first Page
 // open or creation starts them (wasm-preload.ts editorStart, which theme.js
 // reads too). A Page session
 // exists only once it has loaded, so code that holds a session reads
@@ -250,13 +250,13 @@ const editor = new EditorLoader({
       return module;
     });
   },
-  // Home warms the editor code. Only opening or creating a Page needs its styles.
+  // A list warms the editor code. Only opening or creating a Page needs its styles.
   loadStyles: () => import("./wordgard.css"),
   checkBuild: () => render || buildMonitor.check(),
 });
 const editorStarts = editorStart(readPageRoute(location.href));
 if (editorStarts === "boot") editor.start();
-/** Home's warm-up, on each session answer that names an account. */
+/** The lists' warm-up, on each session answer that names an account. */
 const warmForAccount = () => {
   if (editorStarts !== "account" || editor.store.snapshot().name !== "idle") return;
   preloadWasm(document, { priority: "low" });

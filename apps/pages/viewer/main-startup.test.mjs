@@ -511,7 +511,23 @@ test("initial session error detail stays in disclosure while signed-in renewal b
   assert.deepEqual(app.banners(), [SESSION_ENDED]);
 });
 
-test("/pages and /projects render from the shell without importing the editor", async () => {
+test("the lists import the editor once a session names an account, and never signed out", async () => {
+  for (const path of ["/pages", "/projects", "/inbox"]) {
+    history.replaceState(null, "", path);
+    const before = globalThis.__editorImports ?? 0;
+    await boot(() => Response.json({ error: "Sign in required" }, { status: 401 }));
+    await settle();
+    assert.equal(globalThis.__editorImports ?? 0, before, `${path} signed out`);
+    let answer;
+    await boot(() => new Promise((resolve) => (answer = resolve)), catalog);
+    assert.equal(globalThis.__editorImports ?? 0, before, `${path} before the session answers`);
+    await act(() => answer(signedIn()));
+    await settle();
+    assert.equal(globalThis.__editorImports, before + 1, `${path} signed in`);
+  }
+});
+
+test("/pages and /projects render from the shell and warm the editor", async () => {
   for (const [path, heading, tab, listing] of [
     ["/pages", "All Pages", "Pages", "list_pages"],
     ["/projects/", "Projects", "Projects · Pages", "list_projects"],
@@ -523,7 +539,7 @@ test("/pages and /projects render from the shell without importing the editor", 
     assert.equal(document.querySelector("main h1")?.textContent, heading, path);
     assert.equal(document.title, tab, `${path} tab title`);
     assert.ok(app.requests.includes(listing), path);
-    assert.equal(globalThis.__editorImports ?? 0, before, `${path} imported the editor`);
+    assert.equal(globalThis.__editorImports, before + 1, `${path} warms the editor`);
     assert.deepEqual(app.banners(), []);
   }
   assert.equal(location.pathname, "/projects", "the trailing slash is dropped");
@@ -575,7 +591,7 @@ test("/inbox renders from the shell, keeps its filter in the address, and the li
       document.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
       "Resolved",
     );
-    assert.equal(globalThis.__editorImports ?? 0, before, "/inbox imported the editor");
+    assert.equal(globalThis.__editorImports, before + 1, "/inbox warms the editor");
     await act(() => [...document.querySelectorAll('[role="tab"]')][2].click());
     await settle();
     assert.equal(location.pathname + location.search, "/inbox?view=open");

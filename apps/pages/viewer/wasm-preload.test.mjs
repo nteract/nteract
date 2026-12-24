@@ -35,12 +35,19 @@ const DOCUMENTS = [
   `/?page=${pageId}`,
   `/project/${projectId}`,
 ];
-const HOMES = ["/", "/?show=shared&group=project"];
-const WAITING = ["/pages", "/projects", "/connect", "/oauth/authorize"];
+const LISTS = [
+  "/",
+  "/?show=shared&group=project",
+  "/pages",
+  "/pages?show=shared",
+  "/projects",
+  "/inbox",
+];
+const WAITING = ["/trash", "/connect", "/oauth/authorize"];
 
-test("a document starts the editor at boot, Home for an account, and nothing else", () => {
+test("a document starts the editor at boot, a list for an account, and nothing else", () => {
   for (const path of DOCUMENTS) assert.equal(editorStart(readPageRoute(path)), "boot", path);
-  for (const path of HOMES) assert.equal(editorStart(readPageRoute(path)), "account", path);
+  for (const path of LISTS) assert.equal(editorStart(readPageRoute(path)), "account", path);
   for (const path of WAITING) assert.equal(editorStart(readPageRoute(path)), "open", path);
   assert.equal(editorStart(null), "open");
 });
@@ -107,6 +114,6 @@ test("theme.js preloads the WASM in <head> where the editor starts at boot", () 
     );
 });
 
-test("theme.js leaves the WASM to app.js on Home, the index routes and the Worker's pages", () => {
-  for (const path of [...HOMES, ...WAITING]) assert.deepEqual(headAfterTheme(path), [], path);
+test("theme.js leaves the WASM to app.js on the lists, Trash and the Worker's pages", () => {
+  for (const path of [...LISTS, ...WAITING]) assert.deepEqual(headAfterTheme(path), [], path);
 });

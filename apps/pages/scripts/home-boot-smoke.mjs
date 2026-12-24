@@ -1,10 +1,10 @@
 // When the library and a Page load the editor, on a real local host
 // (viewer/wasm-preload.ts editorStart). Home (/) starts the editor once the
 // session names an account, preloading Automerge's WASM at
-// fetchpriority="low"; signed out, it loads neither. /pages lists from the shell alone: neither the editor chunk nor the
-// WASM loads until a Page opens, and a click on a row opens it. A direct Page
-// load preloads the WASM from theme.js at the default priority. Each WASM
-// downloads once. Each load is a fresh browser context, so nothing comes from
+// fetchpriority="low"; signed out, it loads neither. /pages, /projects and /inbox
+// do the same. /trash loads neither until a Page opens. A direct Page load
+// preloads the WASM from theme.js at the default priority. Each WASM downloads
+// once. Each load is a fresh browser context, so nothing comes from
 // the HTTP cache. Records request start times in report.json.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -165,23 +165,45 @@ try {
   }
   complete("/ loads neither the editor nor the WASM for a signed-out visitor");
 
-  {
+  for (const list of ["/pages", "/projects", "/inbox"]) {
     const page = await fresh(storageState, NARROW);
-    await page.goto(`${origin}/pages`, { waitUntil: "domcontentloaded" });
-    const row = page.locator(".index-row-link, .index-card-link").first();
-    await expect(row).toBeVisible({ timeout: 30000 });
-    await page.waitForTimeout(1000);
-    assert.deepEqual(await entries(page, editorChunk), [], "no editor before an open");
-    assert.deepEqual(await entries(page, wasm), [], "no WASM before an open");
-    await row.click();
-    await expect(page).toHaveURL(/\/p\//, { timeout: 30000 });
-    await expect(page.locator("wg-content").first()).toBeVisible({ timeout: 30000 });
-    await expect(page.locator('style[data-pages-style="wordgard.css"]')).toHaveCount(1);
-    assert.ok((await entries(page, editorChunk)).length > 0);
-    assert.equal((await entries(page, wasm)).length, 1, "the open downloads the WASM once");
+    await page.goto(`${origin}${list}`, { waitUntil: "domcontentloaded" });
+    const editorStart = await firstStart(page, editorChunk);
+    const wasmStart = await firstStart(page, wasm);
+    const [session] = await entries(page, "/api/auth/session");
+    assert.ok(editorStart >= session.responseEnd, `${list}: the editor waits for the session`);
+    assert.ok(wasmStart >= session.responseEnd, `${list}: and so does the WASM`);
+    assert.equal(await preloadPriority(page), "low", `${list} asks for the WASM at low priority`);
+    if (list === "/pages") {
+      const row = page.locator(".index-row-link, .index-card-link").first();
+      await row.click();
+      await expect(page).toHaveURL(/\/p\//, { timeout: 30000 });
+      await expect(page.locator("wg-content").first()).toBeVisible({ timeout: 30000 });
+      await expect(page.locator('style[data-pages-style="wordgard.css"]')).toHaveCount(1);
+    }
+    assert.equal((await entries(page, wasm)).length, 1, `${list} downloads the WASM once`);
     await page.context().close();
   }
-  complete("/pages loads neither the editor nor the WASM until a row opens a Page");
+  complete("/pages, /projects and /inbox start the editor for an account, and a row opens a Page");
+
+  for (const [address, state] of [
+    ["/pages", undefined],
+    ["/projects", undefined],
+    ["/inbox", undefined],
+    ["/trash", storageState],
+  ]) {
+    const page = await fresh(state, NARROW);
+    const session = page.waitForResponse((response) =>
+      response.url().endsWith("/api/auth/session"),
+    );
+    await page.goto(`${origin}${address}`, { waitUntil: "domcontentloaded" });
+    await session;
+    await page.waitForTimeout(1000);
+    assert.deepEqual(await entries(page, editorChunk), [], `${address}: no editor`);
+    assert.deepEqual(await entries(page, wasm), [], `${address}: no WASM`);
+    await page.context().close();
+  }
+  complete("The lists signed out, and /trash signed in, load neither the editor nor the WASM");
 
   {
     const page = await fresh(storageState, WIDE);
