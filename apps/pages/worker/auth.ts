@@ -967,6 +967,14 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "unknown_source_revision",
   "view_limit",
   "unknown_view",
+  "unknown_table",
+  "unknown_column",
+  "invalid_column",
+  "invalid_cell",
+  "invalid_row_id",
+  "invalid_table_title",
+  "invalid_table_query",
+  "table_limit",
   "document_conflict",
   "upload_capability_invalid",
   "upload_capability_expired",
@@ -1224,6 +1232,22 @@ export function errorResponse(error: unknown, stage: string = "request"): Respon
       ...(["view_limit", "unknown_view"].includes(code) &&
         Array.isArray(details?.view_ids) && {
           view_ids: details.view_ids.slice(0, 10).map((id) => String(id).slice(0, 64)),
+        }),
+      // A refused table read or write names what the Page or table holds, and
+      // the cell at fault.
+      ...(["unknown_table", "table_limit"].includes(code) &&
+        Array.isArray(details?.table_ids) && {
+          table_ids: details.table_ids.slice(0, 10).map((id) => String(id).slice(0, 64)),
+        }),
+      ...(["unknown_column", "invalid_table_query"].includes(code) &&
+        Array.isArray(details?.columns) && {
+          columns: details.columns.slice(0, 64).map((id) => String(id).slice(0, 64)),
+        }),
+      ...(code === "invalid_cell" &&
+        typeof details?.row_id === "string" &&
+        typeof details.column === "string" && {
+          row_id: details.row_id.slice(0, 256),
+          column: details.column.slice(0, 64),
         }),
       ...(code === "invalid_comment_selector" &&
         Number.isSafeInteger(details?.match_count) && {

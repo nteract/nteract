@@ -34,6 +34,11 @@ import {
 import { wordgardWidgets } from "./wordgard-widgets.ts";
 import { wordgardDataframes } from "./wordgard-dataframes.ts";
 import { wordgardViews } from "./wordgard-views.ts";
+import {
+  readOnlyTables,
+  wordgardLiveTables,
+  type LiveTableSession,
+} from "./wordgard-live-tables.ts";
 import { wordgardImages } from "./wordgard-images.ts";
 import { codeHighlighting } from "./code-highlight.ts";
 
@@ -88,6 +93,7 @@ export function readOnlyPageConfig({
   pageId,
   eagerDataframes = false,
   views = null,
+  tables: liveTables = null,
   sources = null,
   snapshotRasterizer = null,
   card = true,
@@ -100,6 +106,7 @@ export function readOnlyPageConfig({
   pageId: string;
   eagerDataframes?: boolean;
   views?: ViewReplicasLike | null;
+  tables?: LiveTableSession["tables"] | null;
   sources?: PageSourceStore | null;
   snapshotRasterizer?: SnapshotRasterizer | null;
   card?: boolean;
@@ -140,6 +147,9 @@ export function readOnlyPageConfig({
             theme,
           }),
         ]
+      : []),
+    ...(liveTables
+      ? [wordgardLiveTables({ pageId, eager, session: readOnlyTables(liveTables) })]
       : []),
     wordgardImages({ loading: images }),
     wordgardCodeNewlines,

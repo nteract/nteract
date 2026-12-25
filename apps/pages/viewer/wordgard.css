@@ -4,7 +4,9 @@
 /* Each Page block is its own editor, and an editor keeps its selection when
    focus moves to another block. Only the focused editor draws its node
    selection, so clicking elsewhere visibly deselects a table or image. */
-.wordgard-editor:not(:focus-within) .wg-selected-node {
+.wordgard-editor:not(:focus-within) .wg-selected-node,
+/* Focus in a live table's cells is on the cell, not the table. */
+.wordgard-editor .wg-selected-node:has(.live-table-canvas :focus) {
   outline-color: transparent;
 }
 .wordgard-editor wg-dropcursor.wg-vertical,
@@ -430,6 +432,30 @@
   gap: 6px;
   margin: 0;
   min-width: 0;
+}
+/* A live table node (viewer/wordgard-live-tables.ts): the dataframe's title
+   row over the grid (viewer/LiveTable.tsx, styled at the end of this
+   file). */
+.wordgard-live-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+  cursor: default;
+}
+.wordgard-live-table-node {
+  margin: 16px 0 24px;
+}
+.live-table-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.live-table-canvas {
+  min-width: 0;
+  min-height: 120px;
+  cursor: auto;
 }
 .wordgard-dataframe-body {
   position: relative;
@@ -2341,4 +2367,416 @@ span.unknown-node {
 }
 .render-failure {
   color: var(--foreground);
+}
+
+/* A live table's grid (viewer/LiveTable.tsx) inside its node's canvas. It
+   reads as the Page's own tables do (wordgard-prose.css), with room for the
+   controls a table people keep editing needs. */
+.live-table {
+  position: relative;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.live-table-scroll {
+  overflow: auto;
+  max-height: clamp(440px, 65svh, 720px);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  overscroll-behavior-x: contain;
+}
+.live-table table[role="grid"] {
+  width: 100%;
+  min-width: var(--live-table-width);
+  margin: 0;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: inherit;
+  line-height: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.live-table table[role="grid"] :is(td, th) {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.live-table table[role="grid"] tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+.live-table table[role="grid"] thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: color-mix(in oklab, var(--muted) 72%, var(--background));
+  border-bottom: 1px solid var(--border);
+}
+.live-table thead button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.86em;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  text-align: left;
+  cursor: pointer;
+}
+.live-table thead button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-table thead button > svg {
+  flex-shrink: 0;
+}
+.live-table thead th[data-type="number"] button {
+  justify-content: flex-end;
+}
+.live-table-hint {
+  opacity: 0;
+}
+.live-table thead button:is(:hover, :focus-visible) {
+  color: var(--foreground);
+}
+.live-table thead button:is(:hover, :focus-visible) .live-table-hint {
+  opacity: 1;
+}
+.live-table :is(col, th, td).live-table-gutter {
+  width: 36px;
+}
+.live-table :is(col, th, td).live-table-add {
+  width: 36px;
+}
+.live-table thead .live-table-add button {
+  justify-content: center;
+  padding-inline: 0;
+}
+td.live-table-gutter button {
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: color-mix(in oklab, var(--muted-foreground) 60%, transparent);
+  font: inherit;
+  font-size: 11px;
+  text-align: center;
+  cursor: pointer;
+}
+tr:hover > td.live-table-gutter button,
+td.live-table-gutter button:focus-visible {
+  color: var(--foreground);
+}
+.live-table tbody > tr:hover > td {
+  background: color-mix(in oklab, var(--muted) 36%, transparent);
+}
+
+.live-table td[data-column] {
+  position: relative;
+  cursor: text;
+}
+.live-table table[aria-readonly="true"] td[data-column] {
+  cursor: default;
+}
+.live-table-value,
+.live-table-editor::after,
+.live-table-editor > textarea {
+  min-height: 36px;
+  padding: 8px 10px;
+  font: inherit;
+  font-variant-numeric: inherit;
+  letter-spacing: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+/* A long cell is cut short until it is the active one. */
+td:not([data-active]) > .live-table-value {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+/* Padding inside a clamped box shows the next line; this covers it. */
+td:not([data-active]) > .live-table-value {
+  padding-bottom: 0;
+  border-bottom: 8px solid transparent;
+  min-height: 36px;
+}
+.live-table td[data-type="number"]:not([data-mismatch]) > .live-table-value,
+.live-table td[data-type="number"] textarea {
+  text-align: right;
+}
+.live-table td[data-type="checkbox"] {
+  cursor: default;
+}
+.live-table td > input[type="checkbox"] {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 10px;
+  accent-color: var(--primary);
+}
+.live-table td[data-mismatch] > .live-table-value {
+  text-decoration: underline dotted var(--warning);
+  text-underline-offset: 3px;
+}
+.live-table table[role="grid"] td a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 35%, transparent);
+  text-underline-offset: 3px;
+}
+.live-table-tag {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: oklch(0.93 0.045 var(--tag-hue));
+  color: oklch(0.38 0.09 var(--tag-hue));
+  font-size: 0.88em;
+  line-height: 1.6;
+}
+.dark .live-table-tag {
+  background: oklch(0.34 0.05 var(--tag-hue));
+  color: oklch(0.88 0.06 var(--tag-hue));
+}
+
+.live-table td[data-column]:focus {
+  outline: none;
+}
+.live-table td[data-active] {
+  z-index: 1;
+  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--sift-color-accent) 80%, transparent);
+}
+.live-table-editor {
+  display: grid;
+}
+.live-table-editor::after {
+  content: attr(data-text);
+  visibility: hidden;
+}
+.live-table-editor::after,
+.live-table-editor > textarea {
+  grid-area: 1 / 1 / 2 / 2;
+  min-width: 0;
+}
+.live-table-editor > textarea {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  resize: none;
+  overflow: hidden;
+}
+
+.live-table-note {
+  margin: 0;
+  padding: 14px 12px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.live-table-problem {
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in oklab, var(--destructive) 30%, var(--border));
+  border-radius: 6px;
+  background: var(--error-soft);
+  font-size: 13px;
+}
+.live-table-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 34px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.live-table-foot button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.live-table-foot button:is(:hover, :focus-visible) {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.live-table-count {
+  margin-left: auto;
+  padding-right: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* In the node's title row, beside Widen. */
+.live-table-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--muted-foreground);
+}
+.live-table-search input {
+  width: min(200px, 40vw);
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+}
+.live-table-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.live-table-search:focus-within {
+  border-color: var(--ring);
+}
+.live-table-search button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.live-table-menu {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 16px));
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.live-table-menu > button {
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.live-table-menu > button:is(:hover, :focus-visible) {
+  background: var(--accent);
+  outline: none;
+}
+.live-table-menu > button.is-destructive {
+  color: var(--destructive);
+}
+.live-table-menu code {
+  display: block;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-table-field {
+  display: grid;
+  gap: 3px;
+  padding: 4px 8px 8px;
+}
+.live-table-field > span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.live-table-field :is(input, select) {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--input, var(--border));
+  border-radius: 6px;
+  background: var(--background);
+  color: inherit;
+  font: inherit;
+}
+
+@media (pointer: coarse) {
+  /* Below 16px, iOS zooms the Page when a field takes focus. */
+  .live-table-editor > textarea,
+  .live-table-editor::after,
+  .live-table-search input,
+  .live-table-field :is(input, select) {
+    font-size: 16px;
+  }
+  .live-table-menu > button,
+  .live-table-foot button {
+    min-height: 44px;
+  }
+  .live-table thead button,
+  td.live-table-gutter button {
+    min-height: 44px;
+  }
+  .live-table td > input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    margin: 12px 10px;
+  }
+}
+@media (max-width: 640px) {
+  .live-table-scroll {
+    max-height: clamp(360px, 60svh, 560px);
+  }
+}
+/* A render link's picture shows every row it drew. */
+.render-page .live-table-scroll {
+  max-height: none;
+}
+.render-page :is(.live-table-controls, .live-table-foot button) {
+  display: none;
+}
+@media print {
+  .live-table-scroll {
+    max-height: none;
+    overflow: visible;
+  }
+  .live-table-foot button,
+  .live-table .live-table-add {
+    display: none;
+  }
 }

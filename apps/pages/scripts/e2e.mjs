@@ -93,6 +93,12 @@ const SUITES = Object.freeze([
     weight: 16,
   },
   {
+    name: "live-tables",
+    script: "scripts/live-tables-smoke.mjs",
+    timeout: 3 * minute,
+    weight: 16,
+  },
+  {
     name: "navigation",
     script: "scripts/navigation-smoke.mjs",
     timeout: 3 * minute,

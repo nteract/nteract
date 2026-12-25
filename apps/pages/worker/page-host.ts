@@ -74,6 +74,7 @@ import {
   PAGE_MODULE,
   SOURCES_MODULE,
   STATE_MODULE,
+  TABLE_MODULE,
   VIEW_MODULE,
   keyedDoc,
 } from "./document-modules.ts";
@@ -218,6 +219,7 @@ import * as pageRender from "./page-render.ts";
 import * as pageRouter from "./page-router.ts";
 import * as pageSyncConnect from "./page-sync-connect.ts";
 import * as pageTools from "./page-tools.ts";
+import { PageTables } from "./page-tables.ts";
 import * as pageLifecycleHost from "./page-lifecycle-host.ts";
 
 type HostChange = import("../sync/host-handle.ts").HostHandleEventMap["change"];
@@ -256,6 +258,11 @@ export class Page {
   declare searchPush?: SearchPushWriter | null;
   declare commentInbox?: CommentInboxWriter | null;
   declare views?: Map<string, ViewEntry>;
+  /** The Page's live tables (page-tables.ts). */
+  get tables(): PageTables {
+    return (this.liveTables ??= new PageTables(this.tableHost()));
+  }
+  declare liveTables?: PageTables;
   declare contentReadProjection?: RoomReadProjection;
   declare readHeadsChanged?: () => void;
 
@@ -1007,6 +1014,7 @@ export class Page {
     await this.loadComments();
     await this.sourcesEvent({ type: "boot", recorded: recordNamesSources(this.metadata) });
     await this.loadStateIfStored();
+    await this.tables.boot();
     for (const [viewId, format] of await this.storedViews()) {
       // A view in a format this build doesn't write is never opened: not
       // served, replayed, rewritten or released. It still counts toward the
@@ -1555,6 +1563,7 @@ export class Page {
       | typeof COMMENTS_MODULE
       | typeof SOURCES_MODULE
       | typeof STATE_MODULE
+      | typeof TABLE_MODULE
       | typeof VIEW_MODULE,
     uuid: string,
   ) {
@@ -1996,6 +2005,22 @@ export class Page {
         .filter(([viewId]) => this.viewDoc(viewId)?.revision !== undefined)
         .map(([viewId, entry]) => [viewId, derivedDocumentId(entry.uuid)]),
     );
+  }
+
+  /** What the live tables use of this host (page-tables.ts). */
+  tableHost(): import("./page-tables.ts").TableHost {
+    const host = this;
+    return {
+      get storage() {
+        return host.ctx.storage;
+      },
+      pageId: () => loadedPageValue(host.metadata, "metadata").pageId,
+      open: (uuid) => host.importDerived(TABLE_MODULE, uuid),
+      flush: (ids) => loadedPageValue(host.plain, "sync host").flush(ids),
+      flushAll: () => host.flush(),
+      editable: () => host.pageEditable(),
+      assertNotAbandoned: () => host.assertNotAbandoned(),
+    };
   }
 
   /** What a read sees of the Page's views: the ids of the views that hold
@@ -2636,7 +2661,7 @@ export class Page {
   }
 
   /** The repo document IDs this Page host holds: the Page and, once open,
-   * its comments and sources documents and its views. A record in a format this build
+   * its comments and sources documents, its views and its live tables. A record in a format this build
    * doesn't write holds none. */
   documentIds() {
     if (this.formatRefusal()) return [];
@@ -2650,6 +2675,7 @@ export class Page {
         : []),
       ...(this.stateHandle ? [derivedDocumentId(loadedPageValue(this.stateUuid, "state ID"))] : []),
       ...this.servedViews().map(([, entry]) => derivedDocumentId(entry.uuid)),
+      ...this.tables.documentIds(),
     ];
   }
 
@@ -2998,6 +3024,10 @@ export class Page {
 
   writeView(request: Request, identity: PageIdentity, body: PageToolCall) {
     return pageTools.writeView(this, request, identity, body);
+  }
+
+  writeTable(request: Request, identity: PageIdentity, body: PageToolCall) {
+    return pageTools.writePageTable(this, request, identity, body);
   }
 
   writeViewState(request: Request, identity: PageIdentity, body: PageToolCall) {

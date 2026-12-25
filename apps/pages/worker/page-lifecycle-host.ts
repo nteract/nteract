@@ -56,6 +56,7 @@ import {
   LIFECYCLE_RECEIPT_LIMIT,
   PROJECTION_PENDING,
   TITLE_PROJECTION_KEY,
+  TABLE_KEY_PREFIX,
   VIEW_KEY_PREFIX,
   commentHeadsCheck,
   headsCheck,
@@ -123,6 +124,7 @@ export interface PageLifecycleHost {
   dropSources(): void;
   dropState(): void;
   dropViews(): void;
+  readonly tables: import("./page-tables.ts").PageTables;
   deleteAssets(): Promise<unknown>;
   purgeConvertedRecords(): Promise<unknown>;
   documentIds(): string[];
@@ -558,8 +560,8 @@ async function lifecycleEffect(
       return;
     case "deleteDocument": {
       await host.forgetContent();
-      // Every document goes together: the Page, its comments, its sources
-      // and its views. From metadata and the view list, not loaded
+      // Every document goes together: the Page, its comments, its sources,
+      // its views and its tables. From metadata and their lists, not loaded
       // handles: a deleted Page boots without them.
       const sourcesId =
         (recordNamesSources(host.metadata) || host.sourcesHandle) &&
@@ -577,6 +579,7 @@ async function lifecycleEffect(
               (await viewDocUuid(loadedPageValue(host.metadata, "metadata").pageId, viewId)),
           ),
         );
+      const tableDocumentIds = await host.tables.allDocumentIds();
       await loadedPageValue(host.repo, "document repository").delete(
         loadedPageValue(host.metadata, "metadata").documentId,
       );
@@ -591,11 +594,12 @@ async function lifecycleEffect(
         );
         await host.ctx.storage.delete("host/state");
       }
-      for (const documentId of viewDocumentIds)
+      for (const documentId of [...viewDocumentIds, ...tableDocumentIds])
         await loadedPageValue(host.repo, "document repository").delete(documentId);
       host.dropSources();
       host.dropState();
       host.dropViews();
+      host.tables.drop();
       // Before the asset prefix goes, so no summary or cached bytes land after it.
       host.datasetSummariesClosed = true;
       host.datasetSummaries?.close();
@@ -608,12 +612,14 @@ async function lifecycleEffect(
           host.commentsUuid && commentsDocumentId(host.commentsUuid),
           sourcesId,
           ...viewDocumentIds,
+          ...tableDocumentIds,
         ].filter((id): id is string => typeof id === "string" && id.length !== 0),
       );
       // After the documents: a restart that still finds the list repeats
       // the deletes above.
       await clearPrefixes(host.ctx.storage, [
         VIEW_KEY_PREFIX,
+        TABLE_KEY_PREFIX,
         VIEW_SNAPSHOT_PREFIX,
         RENDER_LINK_PREFIX,
       ]);
@@ -639,6 +645,7 @@ async function lifecycleEffect(
       host.dropSources();
       host.dropState();
       host.dropViews();
+      host.tables.drop();
       return;
     case "loadDocument":
       await host.loadDocument();

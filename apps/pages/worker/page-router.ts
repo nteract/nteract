@@ -15,6 +15,7 @@ import {
   initializePage,
   applyPageOperation,
   insertedAssets,
+  insertedTables,
   insertedViews,
 } from "../model/page.ts";
 import { atOperation, refusingOperation, withRefusal } from "../model/edit-refusals.ts";
@@ -110,6 +111,8 @@ import { spaceNotFound } from "./spaces.ts";
 import { AfterQueue } from "./serial-queue.ts";
 import { BLOCK_STATS_ROUTE, blockStatsEnabled } from "./block-stats.ts";
 import { readTool } from "./tool-reads.ts";
+import { MAX_TABLES } from "../shared/live-tables.ts";
+import { queryTable, tableSummary, unknownTable } from "./table-tools.ts";
 import type { RoomReadProjection } from "../model/room-read-projection.ts";
 import { readChangesTool } from "./tool-changes.ts";
 import { resolveWriters } from "./host-writers.ts";
@@ -292,6 +295,8 @@ export interface PageRouterHost {
     request: import("../model/view-state-doc.ts").StatePatchRequest,
   ): Promise<unknown>;
   writeViewState(request: Request, identity: PageIdentity, body: PageToolCall): Promise<unknown>;
+  writeTable(request: Request, identity: PageIdentity, body: PageToolCall): Promise<unknown>;
+  readonly tables: import("./page-tables.ts").PageTables;
   viewDocumentIds(): Record<string, string>;
   profiles(): Record<string, unknown>;
   actorSnapshot(): Record<string, unknown>;
@@ -1138,11 +1143,23 @@ export async function run(
       return withOpenTiming(host.connect(request, identity), timingFor(request));
     }
     if (url.pathname === "/api/saved" && request.method === "POST") {
-      const { heads, comment_heads, schema_features } = await pageArguments(request);
+      const { heads, comment_heads, table_heads, schema_features } = await pageArguments(request);
       await host.waitForHeads(heads, schema_features);
       // A viewer that wrote comments waits for those heads too.
       if (comment_heads !== undefined && host.commentsHandle)
         await host.waitForHeads(comment_heads, schema_features, host.commentsHandle);
+      // And one that edited live tables, for each table's.
+      if (table_heads !== undefined) {
+        if (!isMap(table_heads) || Object.keys(table_heads).length > MAX_TABLES)
+          throw new HttpError(400, "Invalid table_heads");
+        await Promise.all(
+          Object.entries(table_heads).map(([tableId, wanted]) => {
+            const table = host.tables.handle(tableId);
+            if (!table) throw new HttpError(409, "This Page doesn't hold that table");
+            return host.waitForHeads(wanted, schema_features, table);
+          }),
+        );
+      }
       loadedPageValue(host.policy, "access policy").account(await authenticate(request, host.env));
       const durableHeads = A.getHeads(
         pageDocument(loadedPageValue(host.handle, "document handle").doc()),
@@ -1223,6 +1240,13 @@ export async function run(
         Object.hasOwn(body.arguments, "render")
       )
         return json(await host.renderLink(identity, body.arguments));
+      if (body.operation === "query_table") {
+        loadedPageValue(host.policy, "access policy").account(identity, false);
+        return json({
+          page_id: loadedPageValue(host.metadata, "metadata").pageId,
+          ...queryTable(host.tables, body.arguments ?? {}),
+        });
+      }
       if (["read_page", "read_page_changes", "list_page_comments"].includes(body.operation)) {
         host.cacheTitle(identity);
         const options: import("./tool-reads.ts").ReadToolOptions &
@@ -1246,6 +1270,10 @@ export async function run(
           datasetSummary: (assetId) => host.datasetSummary(assetId),
           sourceText: (assetId, maxBytes) => host.sourceText(assetId, maxBytes),
           views: host.viewReads(),
+          tableSummary: (tableId) => {
+            const table = host.tables.read(tableId);
+            return table && tableSummary(table);
+          },
           revisions: host.revisionTable(),
           writers: (changes) =>
             resolveWriters(
@@ -1386,6 +1414,8 @@ export async function run(
               ),
           }),
         );
+      if (body.operation === "write_table")
+        return json(await host.writeTable(request, identity, body));
       if (body.operation !== "edit_page") throw new HttpError(400, "Unknown document operation");
       const editArgs = body.arguments ?? {};
       const ops = Array.isArray(body.arguments?.operations) ? body.arguments.operations : [];
@@ -1539,6 +1569,8 @@ export async function run(
                     { details: { view_ids: held } },
                   );
                 }
+              for (const tableId of insertedTables(inserts))
+                if (!host.tables.read(tableId)) throw unknownTable(tableId, host.tables.ids());
               // The Page queue orders ACL changes; OAuth/key expiry and revocation
               // can still happen while immutable object metadata is being read.
               loadedPageValue(host.policy, "access policy").account(

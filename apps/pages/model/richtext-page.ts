@@ -6,6 +6,7 @@ import { updateSpansConfig } from "./marks.ts";
 import { stampSpans } from "./schema-features.ts";
 import { DATAFRAME_BLOCK, dataframeAttrs } from "../shared/dataset-assets.ts";
 import { VIEW_BLOCK, readViewNode } from "../shared/views.ts";
+import { LIVE_TABLE_BLOCK, readLiveTableNode } from "../shared/live-tables.ts";
 import {
   decode,
   schema,
@@ -13,6 +14,7 @@ import {
   PagesImage,
   PagesDataframe,
   PagesView,
+  PagesLiveTable,
 } from "./wordgard-doc.ts";
 import { parseAgentMarkdown, parseMarkdown } from "./markdown-import.ts";
 import { textPath, updateSpansExactly } from "./richtext-format.ts";
@@ -89,17 +91,20 @@ export function imageSpans({
 }
 
 /**
- * The encoded spans of one node with no Markdown form: a dataframe or a
- * view.
+ * The encoded spans of one node with no Markdown form: a dataframe, a view
+ * or a live table.
  */
 export function nodeSpans({ type, attrs }: { type: string; attrs: unknown }): A.Span[] {
   const view = type === VIEW_BLOCK ? readViewNode(attrs) : null;
+  const table = type === LIVE_TABLE_BLOCK ? readLiveTableNode(attrs) : null;
   const node =
     type === DATAFRAME_BLOCK
       ? PagesDataframe.of(dataframeAttrs(attrs))
       : view
         ? PagesView.of(view)
-        : null;
+        : table
+          ? PagesLiveTable.of(table)
+          : null;
   if (!node) throw Error(`Unsupported node type: ${type}`);
   return pageSpans(schema.doc([node]));
 }

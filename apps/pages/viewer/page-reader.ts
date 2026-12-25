@@ -38,12 +38,14 @@ import {
   derivedDocumentId,
   sourcesDocUuid,
   stateDocUuid,
+  tableDocumentId,
   viewDocumentId,
 } from "../shared/document-ids.ts";
 import { admissionCloseOutcome } from "../shared/admission.ts";
 import { HostDocReplica } from "./host-doc-replica.ts";
 import { PageSourceStore, sourcesAnswer$ } from "./page-source-store.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
+import { TableReplicas } from "./table-replicas.ts";
 import { connectUrl } from "./early-session.ts";
 import { connectionAccess, pageSyncAddress, socketOpened } from "./page-connection.ts";
 import { request } from "./request.ts";
@@ -52,6 +54,8 @@ export type PageReaderRefusal = "not_owner" | "busy" | "stale" | "unavailable";
 export type PageReader = {
   doc: import("@automerge/automerge/slim").Doc<import("../types/pages.d.ts").PageDoc>;
   views: ViewReplicas;
+  /** The Page's live tables (table-replicas.ts), for drawing. */
+  tables: Pick<TableReplicas<import("./table-replicas.ts").TableHandle>, "hold">;
   sources: PageSourceStore;
   /** What the reader knows about the Page's sources document
    * (page-source-store.ts `sourcesAnswer$`), for views that draw from it. */
@@ -236,6 +240,15 @@ export async function connectPageReader({
     viewDocumentId,
     closeDelay: VIEW_CLOSE_DELAY_MS,
   });
+  const tables = new TableReplicas({
+    ...lookups,
+    find: (id, options) => backend.find(id, options),
+    // A reader edits nothing, so nothing here is refused or awaits a receipt.
+    forget: async () => {},
+    changed: () => {},
+    pageId,
+    tableDocumentId,
+  });
   const store = new PageSourceStore({
     pageId,
     doc$: sources.doc$,
@@ -252,6 +265,7 @@ export async function connectPageReader({
     sources.halt();
     viewState.halt();
     views.halt();
+    tables.halt();
   };
   let closed = false;
   const close = () => {
@@ -260,6 +274,7 @@ export async function connectPageReader({
     signal.removeEventListener("abort", close);
     store.destroy();
     views.close();
+    tables.close();
     viewState.close();
     sources.close();
     disconnect();
@@ -297,6 +312,7 @@ export async function connectPageReader({
         "pages.state",
       );
     views.connected();
+    tables.connected();
 
     const caughtUp = async () => {
       const doc = handle.doc();
@@ -341,6 +357,7 @@ export async function connectPageReader({
     return {
       doc: doc as PageReaderDoc,
       views,
+      tables,
       sources: store,
       sourcesAnswer$: answer$,
       stateDoc$: viewState.doc$,
