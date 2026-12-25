@@ -2932,8 +2932,18 @@ and views.
 
 A table whose document or journal can't be opened doesn't keep its Page from
 opening. Requests that name it get `503 table_unavailable`, and each tries again
-to open it. A table whose history has no room left is read-only and refuses
-writes with `409 table_full`, before anything is journaled.
+to open it.
+
+A table's stored history is held to 6 MiB (`TABLE_LIMITS.history`), because a
+loaded table takes about ten times its stored size out of a Page host's memory.
+A write that would pass the limit first has the history rewritten as one
+snapshot. If it still doesn't fit, the host refuses it with `409 table_full`
+before anything is journaled, and the table is read-only from then on.
+
+Automerge copies much of a freshly loaded document for each row a change touches.
+`spreadRows` ([table-doc.ts](model/table-doc.ts)) runs when the host or a browser
+loads a table, so a rewrite of every row takes a small multiple of the table's
+size and not hundreds of megabytes.
 
 ### Table writes
 
@@ -2983,7 +2993,9 @@ Adding, renaming, retyping and deleting rows and columns are operations
 the host has answered. Each request is worked out from the synced copy and sent
 with its `if_seq`, and worked out again if the table has moved on. So a delete
 records exactly what it took, and the undo of an operation, or its redo, leaves a
-row or column that someone has written in since. Undo and redo (Ctrl or Cmd with
+row or column that someone has changed since. An undo that no longer applies is
+dropped with a message, so the edit before it can still be undone; one that
+couldn't be sent stays. Undo and redo (Ctrl or Cmd with
 Z, while the table has the focus) are this tab's own and separate from the
 Page's.
 

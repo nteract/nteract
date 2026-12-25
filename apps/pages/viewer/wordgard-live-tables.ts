@@ -126,7 +126,8 @@ export async function insertLiveTable(
     ).join("")}`;
   const held = tables.hold(tableId);
   if (!held) throw Error("This Page can't hold live tables.");
-  unplaced.set(tables, tableId);
+  // A second insert while this one waits asks for a table of its own.
+  unplaced.delete(tables);
   const create = () =>
     held.edits.run({
       title: "Untitled table",
@@ -137,13 +138,17 @@ export async function insertLiveTable(
       ],
       upsert_rows: [{ row_id: "row_1" }, { row_id: "row_2" }, { row_id: "row_3" }],
     });
+  const keep = () => unplaced.set(tables, tableId);
   let outcome = await create();
   for (let tries = 1; outcome.status === "retryable" && tries < CREATE_TRIES; tries++) {
     await new Promise((done) => setTimeout(done, 500 * 2 ** tries));
     outcome = await create();
   }
-  if (outcome.status !== "ok")
+  if (outcome.status !== "ok") {
+    keep();
     throw Error("message" in outcome ? outcome.message : "The table couldn't be created.");
+  }
+  if (!editor.dom.isConnected || !editor.editable) keep();
   if (!editor.dom.isConnected) return;
   if (!editor.editable) throw Error("You can't edit this Page now, so the table wasn't placed.");
   const { from, to } = editor.state.selection;
@@ -156,5 +161,4 @@ export async function insertLiveTable(
     scrollIntoView: true,
     userEvent: "insert.table",
   });
-  unplaced.delete(tables);
 }

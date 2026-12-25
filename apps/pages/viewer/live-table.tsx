@@ -206,12 +206,12 @@ function LiveTable({
   latest.current = { rows, table, columns: table.columns, editable };
 
   const perform = useCallback(
-    async (operation: TableOperation): Promise<boolean> => {
+    async (operation: TableOperation) => {
       setProblem(null);
       setUndoable(null);
-      const { done, message } = await edits.perform(operation);
-      setProblem(message);
-      return done;
+      const outcome = await edits.perform(operation);
+      setProblem(outcome.message);
+      return outcome;
     },
     [edits],
   );
@@ -231,7 +231,7 @@ function LiveTable({
     async (after?: string | null) => {
       const rowId = newId("row");
       setQuery("");
-      const done = await perform(addRow(rowId, after));
+      const { done } = await perform(addRow(rowId, after));
       const columnId = latest.current.columns[0]?.id;
       if (done && columnId) setActive({ rowId, columnId });
     },
@@ -245,13 +245,14 @@ function LiveTable({
     const beside = rows[at + 1] ?? rows[at - 1];
     // The menu's button goes with its row, so the focus moves to the next one.
     focusCell(root.current, beside?.id, table.columns[0]?.id ?? "");
-    if (await perform(deleteRow(row.id))) setUndoable("Row deleted.");
+    if ((await perform(deleteRow(row.id))).recorded) setUndoable("Row deleted.");
   };
   const changeColumn = async (column: TableColumn, change: ColumnChange) => {
     if (change === "delete") {
       // The menu's button goes with its column.
       root.current?.focus({ preventScroll: true });
-      if (await perform(deleteColumn(column.id))) setUndoable(`Column “${column.name}” deleted.`);
+      if ((await perform(deleteColumn(column.id))).recorded)
+        setUndoable(`Column “${column.name}” deleted.`);
     } else if ("name" in change) await perform(rename(column.id, change.name));
     else await perform(retype(column.id, change.type));
   };
@@ -262,6 +263,19 @@ function LiveTable({
     pending.current = null;
     if (target) focusCell(root.current, target.rowId, target.columnId);
   }, [active]);
+  // Someone deleted the row or column under an open editor, and the focus with it.
+  // A row just added is active before the synced copy has it.
+  const seen = useRef<Target | null>(null);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const held =
+      table.rows.some(({ id }) => id === active.rowId) &&
+      table.columns.some(({ id }) => id === active.columnId);
+    if (held) seen.current = active;
+    if (held || seen.current !== active) return;
+    setActive(null);
+    if (document.activeElement === document.body) root.current?.focus({ preventScroll: true });
+  }, [active, table]);
   const actions = useMemo<Actions>(
     () => ({
       edits,
@@ -328,6 +342,8 @@ function LiveTable({
       ref={root}
       // Holds the focus when what had it is gone, so the keys still reach undo.
       tabIndex={-1}
+      role="group"
+      aria-label={table.title}
       data-layout={layout}
       onKeyDown={(event) => {
         // A field has its own undo until it is committed.
@@ -865,7 +881,9 @@ const TableCell = memo(function TableCell({
               base: opened,
               message: `A ${column.type} cell ${problem}.`,
             });
-          else if (next !== opened) step({ type: "commit", value: next, base: opened });
+          // A refused value sent again as it is may be taken now.
+          else if (next !== opened || state.name === "refused")
+            step({ type: "commit", value: next, base: opened });
           actions.close(target, move);
         }}
         onCancel={() => actions.close(target, "stay")}

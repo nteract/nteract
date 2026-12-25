@@ -3,11 +3,12 @@ import { commentsGenesis } from "../model/comments-doc.ts";
 import { documentFeatures } from "../model/schema-features.ts";
 import { sourcesGenesis } from "../model/sources-doc.ts";
 import { stateGenesis } from "../model/view-state-doc.ts";
-import { tableGenesis } from "../model/table-doc.ts";
+import { spreadRows, tableGenesis } from "../model/table-doc.ts";
 import { viewGenesis } from "../model/view-doc.ts";
 import { SOURCES_LABEL, STATE_LABEL, TABLE_LABEL, VIEW_LABEL } from "../shared/document-ids.ts";
 import { BLOCKING, commentAdmission } from "../sync/comments.ts";
 import { Refusal } from "../sync/host.ts";
+import type { ReadyForChanges } from "../sync/load-stored.ts";
 import { COMMENTS_LABEL } from "./comments-store.ts";
 
 export type HostAutomergeDoc = import("../sync/host.ts").HostAutomergeDoc;
@@ -36,6 +37,8 @@ export type DocumentModule = {
   hostMessages: boolean;
   keyed?: boolean;
   derived?: Readonly<{ label: string; genesis: (uuid: string) => unknown }>;
+  /** Run on the document when it is loaded (sync/load-stored.ts). */
+  readyForChanges?: ReadyForChanges;
   featureStamps?: (live: HostAutomergeDoc) => string[][];
   admit?: (
     conn: HostConnection,
@@ -251,6 +254,7 @@ export const TABLE_MODULE = Object.freeze({
   hostMessages: false,
   keyed: true,
   derived: Object.freeze({ label: TABLE_LABEL, genesis: tableGenesis }),
+  readyForChanges: spreadRows,
 } satisfies Readonly<DocumentModule>);
 
 /**

@@ -282,7 +282,7 @@ export class PageTables {
     await this.#reopen(tableId);
     if (this.#unsettled.has(tableId)) await this.#recover(tableId);
     await this.#open(request, identity, tableId, edit);
-    this.#requireRoom(tableId, edit);
+    await this.#requireRoom(tableId, edit);
     const handle = loadedPageValue(this.#entries.get(tableId)?.handle, "table handle");
     let prepared: PreparedTableMutation | undefined;
     try {
@@ -354,7 +354,7 @@ export class PageTables {
         prepare: async () => {
           this.#requireWritable(identity);
           await this.#open(request, identity, tableId, edit);
-          this.#requireRoom(tableId, edit);
+          await this.#requireRoom(tableId, edit);
           this.#unsettled.add(tableId);
         },
         apply: (draft) => {
@@ -403,16 +403,22 @@ export class PageTables {
     }
   }
 
-  /** Refuse an edit the sync gate would, before the journal takes it. An edit's
-   * history is smaller than twice its request. */
-  #requireRoom(tableId: string, edit: unknown) {
+  /** Refuse an edit that would take the table's history past its limit, before
+   * the journal takes it. The limit is well under the sync gate's, so an edit
+   * that passes here passes there. An edit's history is smaller than twice its
+   * request, but for what a column's new type or removal does to each row. */
+  async #requireRoom(tableId: string, edit: unknown) {
     const entry = this.#entries.get(tableId);
     if (!entry?.handle) return;
-    const room = loadedPageValue(this.#host.plain, "sync host").historyRoom(
-      derivedDocumentId(entry.uuid),
-    );
-    if (this.#full.has(tableId) || room < 2 * JSON.stringify(edit).length + 65_536)
-      throw this.#noRoom(tableId);
+    if (this.#full.has(tableId)) throw this.#noRoom(tableId);
+    const plain = loadedPageValue(this.#host.plain, "sync host");
+    const document = derivedDocumentId(entry.uuid);
+    const rows = Object.keys(this.doc(tableId)?.rows ?? {}).length;
+    const needs = 2 * JSON.stringify(edit).length + 64 * rows;
+    const fits = () => plain.historyBytes(document) + needs <= TABLE_LIMITS.history;
+    if (fits()) return;
+    await plain.compact(document);
+    if (!fits()) throw this.#noRoom(tableId);
   }
 
   #noRoom(tableId: string) {

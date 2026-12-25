@@ -146,6 +146,29 @@ test("undo goes back one edit at a time, and a new edit ends redo", async () => 
   assert.equal(await h.undo(), null, "nothing left to undo");
 });
 
+test("an undo that no longer applies gives way to the one before it", async () => {
+  const h = table();
+  await h.type("a", "name", "Mine");
+  await h.perform(addRow("d"));
+  h.write({ patch_rows: [{ row_id: "d", cells: { name: "Ann" } }] });
+  await settle();
+  assert.match(await h.undo(), /changed that row since/);
+  assert.equal(await h.undo(), null);
+  assert.equal(h.cells("a").name, "A");
+
+  // A cell undo the host refuses goes too.
+  const g = table();
+  await g.type("a", "name", "First");
+  await g.type("a", "code", "8");
+  g.write({ columns: [{ column_id: "code", type: "number" }] });
+  await settle();
+  await g.undo();
+  assert.equal(g.edits.state("a", "code").name, "refused");
+  g.edits.step("a", "code", { type: "discard" });
+  await g.undo();
+  assert.equal(g.cells("a").name, "A");
+});
+
 test("undo of a cell someone else changed asks instead", async () => {
   const h = table();
   await h.type("a", "name", "Mine");
@@ -210,6 +233,16 @@ test("a deleted row comes back as the host last held it, not as this tab saw it"
   assert.equal(h.cells("b"), undefined);
   await h.undo();
   assert.equal(h.cells("b").name, "Ann's");
+});
+
+test("an operation gives up on a table that never holds still, and says why", async () => {
+  const h = table();
+  let n = 0;
+  h.script = Array.from({ length: 40 }, () => () => h.write({ title: `Title ${n++}` }));
+  const { done, message } = await h.perform(deleteRow("b"));
+  assert.equal(done, false);
+  assert.match(message, /Other people are changing this table/);
+  assert.equal(h.cells("b").name, "B");
 });
 
 test("undo and redo leave rows and columns that others have written in since", async () => {
@@ -320,6 +353,71 @@ test("correcting a refused value asks if the cell changed underneath it", async 
   h.edits.step("b", "name", { type: "invalid", value: "bad", base: "B", message: "No." });
   await h.type("b", "name", null, "bad");
   assert.equal(h.cells("b").name, undefined);
+});
+
+test("a delete that lands while its answers are lost can still be undone", async () => {
+  const h = table();
+  await settle();
+  h.lagging = true;
+  h.script = ["lose", ...Array(20).fill("fail")];
+  const outcome = await h.perform(deleteRow("b"));
+  assert.deepEqual([outcome.done, outcome.recorded], [false, false]);
+  h.script = [];
+  h.lagging = false;
+  h.sync();
+  await settle();
+  assert.equal(await h.undo(), null);
+  assert.equal(h.cells("b").notes, "Kept");
+});
+
+test("someone else's delete isn't this person's to undo", async () => {
+  const h = table();
+  await h.type("a", "name", "Mine");
+  h.script = [() => h.write({ delete_rows: ["b"] })];
+  const outcome = await h.perform(deleteRow("b"));
+  assert.deepEqual([outcome.done, outcome.recorded], [true, false]);
+  await h.undo();
+  assert.equal(h.cells("b"), undefined);
+  assert.equal(h.cells("a").name, "A", "the edit before it is undone instead");
+});
+
+test("undoing an added column leaves one that someone has renamed", async () => {
+  const h = table();
+  await h.perform(addColumn("new", "New"));
+  h.write({ columns: [{ column_id: "new", name: "Ann's budget" }] });
+  await settle();
+  assert.match(await h.undo(), /changed that column since/);
+  assert.ok(h.read().columns.some(({ id }) => id === "new"));
+});
+
+test("redoing a row delete doesn't mind a column removed since", async () => {
+  const h = table();
+  await h.perform(deleteRow("b"));
+  await h.undo();
+  h.write({ delete_columns: ["notes"] });
+  await settle();
+  assert.equal(await h.redo(), null);
+  assert.equal(h.cells("b"), undefined);
+});
+
+test("rows and columns count as unsaved until the operation is over", async () => {
+  const h = table(many);
+  await h.perform(deleteColumn("code"));
+  assert.equal(h.edits.unsaved, false);
+  const undone = h.edits.replay("undo");
+  await Promise.resolve();
+  assert.equal(h.edits.unsaved, true);
+  await undone;
+  assert.equal(h.edits.unsaved, false);
+});
+
+test("closing leaves a value that landed to whoever changes it next", async () => {
+  const h = table();
+  h.edits.step("a", "name", { type: "commit", value: "Mine", base: "A" });
+  h.write({ patch_rows: [{ row_id: "a", cells: { name: "A" } }] });
+  h.edits.close();
+  await settle();
+  assert.equal(h.cells("a").name, "A");
 });
 
 for (const [name, first] of [

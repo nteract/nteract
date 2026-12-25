@@ -42,9 +42,14 @@ export type SaveTable = (request: TableEdit) => Promise<TableSaveOutcome>;
 /** How often one request of an operation is sent again, after no answer or after
  * the table moved, before the person hears about it. */
 const OPERATION_TRIES = 8;
+/** And how often it is worked out again because the table had moved. */
+const OPERATION_MOVES = 25;
+/** How long an operation given up on is watched for having landed after all. */
+const LATE_MS = 120_000;
 /** How long an operation waits for the synced copy to reach the host's. */
 const CATCH_UP_MS = 10_000;
 const BEHIND = "This table is still catching up. Try again in a moment.";
+const BUSY = "Other people are changing this table right now. Try again in a moment.";
 
 export const cellKey = (rowId: string, columnId: string) => `${rowId}\0${columnId}`;
 
@@ -56,6 +61,8 @@ export class TableEdits {
   readonly lost$ = new Store<readonly string[]>([]);
   /** Whether an open editor holds text that isn't committed. */
   readonly typing$ = new Store(false);
+  /** Whether an operation on rows or columns is part-way. */
+  readonly working$ = new Store(false);
   readonly #tableId: string;
   readonly #save: SaveTable;
   readonly #scheduler: SchedulerLike;
@@ -64,6 +71,8 @@ export class TableEdits {
   /** The undo or redo a cell's write is part of, by cellKey. */
   readonly #replays = new Map<string, { direction: Direction; step: TableStep }>();
   readonly #sending = new Set<Promise<unknown>>();
+  /** The write in flight for a cell, by cellKey. */
+  readonly #inFlight = new Map<string, Promise<TableSaveOutcome>>();
   #operations: Promise<unknown> = Promise.resolve();
   /** The last mutation the host said it holds. */
   #confirmed = 0;
@@ -91,7 +100,11 @@ export class TableEdits {
 
   /** Whether any value exists only in this tab. */
   get unsaved(): boolean {
-    return this.typing$.snapshot() || [...this.cells$.snapshot().values()].some(unsaved);
+    return (
+      this.typing$.snapshot() ||
+      this.working$.snapshot() ||
+      [...this.cells$.snapshot().values()].some(unsaved)
+    );
   }
 
   step(rowId: string, columnId: string, event: CellEvent) {
@@ -138,20 +151,29 @@ export class TableEdits {
     return this.#send(request);
   }
 
-  /** Do `operation`, after any before it. Resolves to a sentence for the person
-   * when it couldn't be done, or its note, or null. */
-  perform(operation: TableOperation): Promise<{ done: boolean; message: string | null }> {
+  /** Do `operation`, after any before it. `recorded` says whether there is
+   * something of it to undo, and `message` why it couldn't be done, or its
+   * note. */
+  perform(
+    operation: TableOperation,
+  ): Promise<{ done: boolean; recorded: boolean; message: string | null }> {
     return this.#queue(async () => {
-      const problem = await this.#complete(operation);
-      if (problem !== null) return { done: false, message: problem };
-      const inverse = operation.inverse();
-      if (inverse) this.#history.record({ type: "operation", operation: inverse });
-      return { done: true, message: operation.note ?? null };
+      const { problem, late } = await this.#complete(operation);
+      const record = () => {
+        const inverse = operation.inverse();
+        if (inverse) this.#history.record({ type: "operation", operation: inverse });
+        return !!inverse;
+      };
+      if (problem === null)
+        return { done: true, recorded: record(), message: operation.note ?? null };
+      if (late) void this.#landed(operation).then((landed) => landed && record());
+      return { done: false, recorded: false, message: problem };
     });
   }
 
   /** Undo or redo the last edit the host confirmed. Resolves as `perform` does.
-   * One that couldn't be done stays, to be tried again. */
+   * One that couldn't be sent stays, to be tried again. One that no longer
+   * applies goes, so the one before it can be undone. */
   replay(direction: Direction): Promise<string | null> {
     return this.#queue(async () => {
       // An edit made a moment ago counts once its answer is in.
@@ -173,9 +195,9 @@ export class TableEdits {
         this.#step(rowId, columnId, { type: "commit", value: to, base: from });
         return null;
       }
-      const problem = await this.#complete(step.operation);
+      const { problem, again } = await this.#complete(step.operation);
       if (problem !== null) {
-        this.#history.giveBack(direction, step);
+        if (again) this.#history.giveBack(direction, step);
         return problem;
       }
       const inverse = step.operation.inverse();
@@ -185,7 +207,14 @@ export class TableEdits {
   }
 
   #queue<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.#operations.then(work);
+    const next = this.#operations.then(async () => {
+      this.working$.update(() => true);
+      try {
+        return await work();
+      } finally {
+        this.working$.update(() => false);
+      }
+    });
     this.#operations = next.catch(() => {});
     return next;
   }
@@ -193,30 +222,64 @@ export class TableEdits {
   /** Send `operation`'s requests until none is left. Each is worked out from
    * the synced copy once that holds all the host has confirmed, and sent with
    * its count, so the host takes it only from the same table. Sending one again
-   * after a lost answer is safe for the same reason. */
-  async #complete(operation: TableOperation): Promise<string | null> {
+   * after a lost answer is safe for the same reason. Resolves to a null
+   * `problem` once done; otherwise `again` says whether trying later may help,
+   * and `late` whether a request may have landed unheard. */
+  async #complete(
+    operation: TableOperation,
+  ): Promise<{ problem: string | null; again: boolean; late: boolean }> {
     let tries = 0;
+    let moves = 0;
+    let late = false;
     let problem = BEHIND;
-    while (tries < OPERATION_TRIES && !this.#closed) {
+    const over = (problem: string | null) => ({ problem, again: false, late: false });
+    while (tries < OPERATION_TRIES && moves < OPERATION_MOVES && !this.#closed) {
       const now = await this.#caughtUp();
-      if (!now) return BEHIND;
+      if (!now) return { problem: BEHIND, again: true, late };
       const request = operation.next(now);
-      if (request === null || typeof request === "string") return request;
+      if (request === null || typeof request === "string") return over(request);
       const outcome = await this.#send({ ...request, if_seq: now.seq }).catch(
         (): TableSaveOutcome => ({ status: "retryable", message: "The table couldn't be saved." }),
       );
+      if (outcome.status === "refused") return over(outcome.message);
       if (outcome.status === "ok") {
-        if (!operation.parts) return null;
-        tries = 0;
-        continue;
+        if (!operation.parts) return over(null);
+        tries = moves = 0;
+        late = false;
+      } else if (outcome.status === "retryable") {
+        tries++;
+        late = true;
+        problem = outcome.message;
+        await this.#wait(Math.min(250 * 2 ** tries, 5_000));
+      } else {
+        moves++;
+        // Unless an earlier try may be what moved it.
+        if (!late) operation.missed?.();
+        problem = BUSY;
+        await this.#wait(20 * moves);
       }
-      if (outcome.status === "refused") return outcome.message;
-      tries++;
-      if (outcome.status !== "retryable") continue;
-      problem = outcome.message;
-      await firstValueFrom(timer(Math.min(250 * 2 ** tries, 5_000), this.#scheduler));
     }
-    return problem;
+    return { problem, again: true, late };
+  }
+
+  #wait(ms: number) {
+    return firstValueFrom(timer(ms, this.#scheduler));
+  }
+
+  /** Whether an operation given up on turns out to have landed, as the synced
+   * copy catches up. One of several parts goes on when it is undone. */
+  #landed(operation: TableOperation): Promise<boolean> {
+    if (operation.parts) return Promise.resolve(false);
+    const from = this.#table$.value;
+    return firstValueFrom(
+      merge(
+        this.#table$.pipe(
+          filter((table) => !!table && table !== from && operation.next(table) === null),
+          map(() => true),
+        ),
+        timer(LATE_MS, this.#scheduler).pipe(map(() => false)),
+      ),
+    );
   }
 
   /** The synced table, once it holds every mutation the host has confirmed.
@@ -234,34 +297,27 @@ export class TableEdits {
     this.lost$.update(() => []);
   }
 
-  /** Stop. A value still on its way, or behind one that is, is sent once more,
-   * since nothing here will hold it. */
+  /** Stop. Nothing here will hold a value whose write goes unanswered, or one
+   * typed behind it, so those are sent once more. */
   close() {
     if (this.#closed) return;
     this.#closed = true;
     for (const pending of this.#timers.values()) pending.unsubscribe();
     this.#timers.clear();
-    for (const [key, state] of this.cells$.snapshot()) {
-      const [rowId, columnId] = key.split("\0");
-      // The value sent last may have landed. What follows builds on it.
-      const send = (value: Cell, base: Cell) => this.#send(patch(rowId, columnId, value, base));
-      const follow = (value: Cell, base: Cell) => () =>
-        value === base ? undefined : send(value, base);
-      if (state.name === "retrying")
-        send(state.landed, state.base)
-          .then(follow(state.message === undefined ? state.value : state.landed, state.landed))
-          .catch(() => {});
-      else if (state.name === "saving")
-        Promise.allSettled(this.#sending)
-          .then(() => send(state.value, state.base))
-          .then(
-            follow(
-              state.queued && state.queued.message === undefined ? state.queued.value : state.value,
-              state.value,
-            ),
-          )
-          .catch(() => {});
-    }
+    for (const [key, state] of this.cells$.snapshot())
+      if (state.name === "retrying" || state.name === "saving")
+        void this.#finish(key, state).catch(() => {});
+  }
+
+  async #finish(key: string, state: Extract<CellState, { name: "retrying" | "saving" }>) {
+    const [rowId, columnId] = key.split("\0");
+    const send = (value: Cell, base: Cell) => this.#send(patch(rowId, columnId, value, base));
+    const sent = state.name === "retrying" ? state.landed : state.value;
+    const last = state.name === "retrying" ? state : state.queued;
+    let outcome = await this.#inFlight.get(key)?.catch(() => undefined);
+    if (!outcome || outcome.status === "retryable") outcome = await send(sent, state.base);
+    if (outcome.status === "ok" && last && last.message === undefined && last.value !== sent)
+      await send(last.value, sent);
   }
 
   #gone(rowId: string, columnId: string) {
@@ -310,9 +366,17 @@ export class TableEdits {
       return;
     }
     const { value: after, expected: before } = effect;
-    this.#send(patch(rowId, columnId, after, before)).then(
+    const sending = this.#send(patch(rowId, columnId, after, before));
+    this.#inFlight.set(key, sending);
+    const answered = () => {
+      if (this.#inFlight.get(key) === sending) this.#inFlight.delete(key);
+    };
+    sending.then(answered, answered);
+    sending.then(
       (outcome) => {
         const replay = this.#replays.get(key);
+        // An undo the host refuses is over: the cell says why, and the next
+        // undo goes on to the edit before it.
         if (outcome.status !== "retryable") this.#replays.delete(key);
         if (outcome.status === "ok") {
           if (replay) this.#history.settle(replay.direction, replay.step);
@@ -326,7 +390,6 @@ export class TableEdits {
         } else if (outcome.status === "changed")
           this.#step(rowId, columnId, { type: "changed", current: outcome.current });
         else if (outcome.status === "refused") {
-          if (replay) this.#history.giveBack(replay.direction, replay.step);
           this.#step(rowId, columnId, { type: "refused", message: outcome.message });
         } else this.#step(rowId, columnId, { type: "failed" });
       },
