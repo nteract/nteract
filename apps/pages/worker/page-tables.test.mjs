@@ -393,8 +393,8 @@ test("an agent's edit builds on a person's whose storage failed", async (t) => {
 test("a table with no room for more history is read-only, and its Page still opens", async (t) => {
   const h = await tableHost(t);
   await create(h, [{ row_id: "a", cells: { name: "One" } }]);
-  let room = 1000;
-  t.mock.method(PlainSync.prototype, "historyRoom", () => room);
+  let stored = TABLE_LIMITS.history;
+  t.mock.method(PlainSync.prototype, "historyBytes", () => stored);
   const edit = { upsert_rows: [{ row_id: "b" }] };
   for (const write of [h.agent, h.person]) {
     const refused = await write(edit);
@@ -405,7 +405,7 @@ test("a table with no room for more history is read-only, and its Page still ope
   assert.deepEqual(await h.rows(), { a: { name: "One" } });
 
   // An edit an earlier build journaled and the gate refuses.
-  room = 1e9;
+  stored = 0;
   dies(t, h.storage, (key, value) => key.startsWith("host/operation/") && value?.pending, true);
   await h.agent({ nonce: "cut", ...edit });
   const table = h.host.tables.servedDocumentIds()[0];
@@ -418,6 +418,26 @@ test("a table with no room for more history is read-only, and its Page still ope
   assert.equal((await h.tool("read_page")).status, 200);
   assert.deepEqual(await h.rows(), { a: { name: "One" } });
   assert.equal((await h.person(edit)).body.code, "table_full");
+});
+
+test("a table near its limit is compacted before it is called full", async (t) => {
+  const h = await tableHost(t);
+  await create(h, [{ row_id: "a" }]);
+  const real = PlainSync.prototype.historyBytes;
+  const compacted = [];
+  const compact = PlainSync.prototype.compact;
+  t.mock.method(PlainSync.prototype, "compact", async function (id) {
+    await compact.call(this, id);
+    compacted.push(id);
+  });
+  // Past the limit in changes, and small as a snapshot.
+  t.mock.method(PlainSync.prototype, "historyBytes", function (id) {
+    return compacted.length ? real.call(this, id) : TABLE_LIMITS.history;
+  });
+  ok(await h.person({ patch_rows: [{ row_id: "a", cells: { name: "One" } }] }));
+  assert.equal(compacted.length, 1);
+  await h.restart();
+  assert.deepEqual(await h.rows(), { a: { name: "One" } });
 });
 
 test("if_seq takes a person's edit only at that count", async (t) => {

@@ -149,6 +149,7 @@ test("cells save apart, and closing sends a waiting write once more", async () =
   assert.equal(h.edits.state("b", "name").name, "retrying");
   h.edits.close();
   h.scheduler.flush();
+  await new Promise((done) => setImmediate(done));
   assert.deepEqual(
     h.sent.map(({ row_id }) => row_id),
     ["a", "b", "b"],
