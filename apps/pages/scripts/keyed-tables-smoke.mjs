@@ -74,6 +74,8 @@ try {
     "| PAY-9 | Open |  | 30 |",
     "| PAY-31 | Blocked | bob | 415 |",
     "| WEB-2 | Open | carol | 88 |",
+    "",
+    "Costs are in dollars.",
   ].join("\n");
   const created = await tool(a, "create_page", {
     title: "Release tracker",
@@ -177,6 +179,26 @@ try {
   assert.deepEqual(await drawn(b), stored);
   await a.mouse.move(0, 0);
   await a.screenshot({ path: `${output}/keyed-table-sorted.png` });
+  // Arrow keys follow the rows as drawn, and pass over the ones left out.
+  const caretKey = () =>
+    a.evaluate(() => {
+      const { focusNode } = getSelection();
+      const element = focusNode instanceof Element ? focusNode : focusNode?.parentElement;
+      return element?.closest("tr")?.cells[0].textContent ?? null;
+    });
+  await caretAtEnd(a, cell(a, "PAY-14", 2));
+  for (const [key, expected] of [
+    ["ArrowDown", "PAY-31"],
+    ["ArrowDown", "PAY-9"],
+    ["ArrowDown", null],
+    ["ArrowUp", "PAY-9"],
+    ["ArrowUp", "PAY-31"],
+    ["ArrowUp", "PAY-14"],
+    ["ArrowUp", "ID"],
+  ]) {
+    await a.keyboard.press(key);
+    await expect.poll(caretKey, { message: key }).toBe(expected);
+  }
   await caretAtEnd(a, cell(a, "PAY-9", 2));
   await a.keyboard.type("frank");
   await expect(cell(b, "PAY-9", 2)).toHaveText("frank");
