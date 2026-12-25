@@ -378,6 +378,7 @@ test("a pass asks at most one batch, and a backlog arms the next pass after a pa
 test("with the gate off the alarm does nothing", async (t) => {
   const f = await catalogFixture(t, { sql: true });
   f.env.PAGES_SEARCH_INDEX = "false";
+  f.env.PAGES_MCP_EVENTS = "false";
   const catalog = f.catalog(owner);
   await catalog.ctx.storage.put(`page/${id(1)}`, { page_id: id(1), title: "Plan" });
   await catalog.alarm();

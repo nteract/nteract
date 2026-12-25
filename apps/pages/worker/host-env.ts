@@ -16,6 +16,8 @@ export type HostEnv = ProjectContentEnv & {
     PAGES_RENDER_LINKS?: string;
     PAGES_ACTIVE_NODES?: string;
     PAGES_COMMENT_INBOX?: string;
+    PAGES_MCP_EVENTS?: string;
+    PAGES_OAUTH_METADATA_EGRESS?: string;
     PAGES_AUDIT_LOG?: string;
   };
 

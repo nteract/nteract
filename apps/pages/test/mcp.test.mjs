@@ -1914,11 +1914,15 @@ test("list_page_comments without a Page reads the agents queue, with links and n
 
   // Arguments of the other form are refused before anything runs.
   for (const [args, pattern] of [
-    [{ state: "open" }, /reads your queue and takes only after, before, limit, not `state`/],
+    [
+      { state: "open" },
+      /reads your queue and takes only after, before, limit, wait_seconds, not `state`/,
+    ],
     [{ node_id: "n1" }, /not `node_id`/],
     [{ thread_ids: ["thread-1"] }, /not `thread_ids`/],
     [{ view: "unread" }, /not `view`/],
     [{ page_id: pageId, after: 3 }, /only without page_id or project_id/],
+    [{ page_id: pageId, wait_seconds: 5 }, /only without page_id or project_id/],
     [{ project_id: "prj_1", limit: 5 }, /only without page_id or project_id/],
   ]) {
     const refused = (
@@ -1953,25 +1957,6 @@ test("list_page_comments without a Page reads the agents queue, with links and n
   assert.equal(off.isError, true);
   assert.equal(off.structuredContent.code, "comment_inbox_unavailable");
   assert.doesNotMatch(off.structuredContent.error, /list_comment_inbox/);
-});
-
-test("MCP Events stays unavailable until durable delivery and safe transport are integrated", async () => {
-  const invoke = async () => assert.fail("event groundwork must not invoke a tool");
-  const response = await handleMcp(
-    request("initialize", {
-      protocolVersion: "2025-03-26",
-      capabilities: {},
-      clientInfo: { name: "event-boundary-test", version: "1" },
-    }),
-    invoke,
-  );
-  const initialized = (await response.json()).result;
-  assert.ok(initialized.capabilities.tools);
-  assert.equal(Object.hasOwn(initialized.capabilities, "events"), false);
-  for (const method of ["events/list", "events/subscribe", "events/unsubscribe"]) {
-    const result = await handleMcp(request(method), invoke);
-    assert.equal((await result.json()).error.code, -32601, method);
-  }
 });
 
 test("MCP treats empty strings as omitted for optional string arguments without dropping meaningful empties or guards", async () => {

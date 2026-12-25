@@ -52,8 +52,13 @@
  *   waiting for it. A listing awaits Page hosts (the shared-Page check),
  *   and a Page host may push into this lane while it waits, so nothing here
  *   may wait for the serial queue or for another request in this lane. A
- *   mark awaits nothing. The Catalog checks that a `/internal/catalog` request in this
- *   lane names one of INBOX_OPERATIONS and refuses anything else.
+ *   mark awaits nothing. A listing with `wait_seconds` also awaits the next
+ *   push, for a bounded time, and no push waits for a listing
+ *   (inbox-wait.ts). MCP Events (mcp-events.ts) runs here too: its
+ *   source is this inbox, it writes only its own tables, it reads `page/`
+ *   keys without writing them, and a subscribe awaits the callback it checks.
+ *   The Catalog checks that a `/internal/catalog` request in this lane names
+ *   one of INBOX_OPERATIONS or EVENT_OPERATIONS and refuses anything else.
  *
  * An account's own first request also records that its Catalog exists
  * (`Catalog.place`). That writes Catalog keys, so from the `cards`, `search`
@@ -78,6 +83,13 @@ export const OPEN_CATALOG_PATH = "/internal/open";
 
 /** The `/internal/catalog` operations of the `inbox` lane. */
 export const INBOX_OPERATIONS = Object.freeze(["list_comment_inbox", "mark_comment_inbox_read"]);
+/** MCP Events' operations (mcp-events.ts), also in the `inbox` lane. Only
+ * /mcp's `events/*` methods reach them. */
+export const EVENT_OPERATIONS = Object.freeze([
+  "poll_events",
+  "subscribe_events",
+  "unsubscribe_events",
+]);
 
 /** Host-only routes of the `discovery` lane. */
 const DISCOVERY_PATHS = new Set([

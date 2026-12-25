@@ -27,12 +27,22 @@ import { renderLinksEnabled } from "./worker/render-links.ts";
 import { SEARCH_SORTS } from "./worker/search-text.ts";
 import { ASSET_UPLOAD_OPERATION, ASSET_UPLOAD_TYPES } from "./worker/asset-uploads.ts";
 import {
+  EVENTS_EXTENSION_ID,
+  eventDescriptors,
+  refusalFromBody,
+  type EventsDialect,
+} from "./worker/mcp-event-types.ts";
+import { mcpEventsEnabled } from "./worker/mcp-events-gate.ts";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
   CLIENT_INFO_META_KEY,
+  ProtocolError,
   SERVER_INFO_META_KEY,
   Server,
   WebStandardStreamableHTTPServerTransport,
   createMcpHandler,
   isLegacyRequest,
+  type StandardSchemaV1,
 } from "@modelcontextprotocol/server";
 
 export type SettableAttrEntry = import("./model/node-registry.ts").SettableAttrEntry;
@@ -44,6 +54,9 @@ export type JsonSchema = Extract<
 export type McpEnv = {
   NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string;
   PAGES_SEARCH_INDEX?: string;
+  PAGES_COMMENT_INBOX?: string;
+  PAGES_MCP_EVENTS?: string;
+  PAGES_OAUTH_METADATA_EGRESS?: string;
   [key: string]: unknown;
 };
 export type ToolAnnotations = {
@@ -65,7 +78,7 @@ export type McpToolDescriptor = {
   _meta?: Record<string, unknown>;
 };
 export type McpInvokeOptions = {
-  kind?: "tool" | "resource";
+  kind?: "tool" | "resource" | "event";
   agent?: ReturnType<typeof normalizeAgentAssertions>;
   client?: Record<string, unknown> | null;
 };
@@ -495,10 +508,11 @@ export const tools: McpToolDescriptor[] = [
       thread_ids: { type: "array", items: string },
       include_messages: boolean,
       max_bytes: readBudget,
-      revision: { ...string, description: "Optional Page revision guard (r…)." },
-      after: { ...integer, description: "Queue: cursor from previous response." },
-      before: { ...integer, description: "Queue: next_before cursor from previous response." },
+      revision: { ...string, description: "Page revision guard (r…)." },
+      after: { ...integer, description: "Queue: prior cursor." },
+      before: { ...integer, description: "Queue: prior next_before." },
       limit: { ...integer, description: "Queue: 1-100." },
+      wait_seconds: { ...integer, description: "Queue: await a thread, max 50." },
     },
     ["page_id"],
     READ,
@@ -875,7 +889,7 @@ export const MCP_RENAMED_TOOLS: Readonly<Record<string, string>> = Object.freeze
  * only QUEUE_ARGUMENTS, and the one-Page form takes none of them.
  */
 export const QUEUE_OPERATION = "list_comment_inbox";
-export const QUEUE_ARGUMENTS = Object.freeze(["after", "before", "limit"]);
+export const QUEUE_ARGUMENTS = Object.freeze(["after", "before", "limit", "wait_seconds"]);
 
 /**
  * A list_page_comments call as the host operation it runs as.
@@ -1198,8 +1212,17 @@ export async function handleMcp(
           _meta: { ...result._meta, [SERVER_INFO_META_KEY]: serverInfo },
         })
       : (result) => result;
+    const eventsOn = mcpEventsEnabled(env);
     const server = new Server(serverInfo, {
-      capabilities: { tools: {}, resources: {} },
+      capabilities: {
+        tools: {},
+        resources: {},
+        ...(eventsOn && {
+          // The key ChatGPT reads (mcp-event-types.ts EventsDialect).
+          events: {},
+          ...(modern && { extensions: { [EVENTS_EXTENSION_ID]: {} } }),
+        }),
+      },
       instructions:
         `Start with list_pages or list_projects. Guides: ${origin}/llms.txt (/llms/views.txt, /llms/assets-and-sources.txt).\n` +
         "Pages documents, named sources, and views sync live to open browsers via Automerge.\n" +
@@ -1427,6 +1450,7 @@ export async function handleMcp(
         );
       }
     });
+    if (eventsOn) serveEvents(server, modern, withClient);
     server.setRequestHandler("resources/list", async ({ params }, ctx) => {
       const result = await invoke(
         "list_pages",
@@ -1482,6 +1506,85 @@ export async function handleMcp(
       };
     });
     return server;
+  }
+
+  /** The `events/*` methods (worker/mcp-events.ts). The SDK's own Events
+   * extension answers only 2026-07-28 clients and keeps deliveries in process
+   * memory, so these run on the plain request handlers instead. */
+  function serveEvents(
+    server: Server,
+    modern: boolean,
+    withClient: (
+      options: McpInvokeOptions | undefined,
+      ctx: { mcpReq: { envelope?: Record<string, unknown> } },
+    ) => McpInvokeOptions | undefined,
+  ) {
+    server.setRequestHandler("events/list", { params: ANY_PARAMS }, async () => ({
+      events: eventDescriptors(env),
+    }));
+    for (const [method, operation] of Object.entries(EVENT_METHODS))
+      server.setRequestHandler(method, { params: ANY_PARAMS }, async (params, ctx) => {
+        const named = request.headers.get("Mcp-Name");
+        // The beta asks for this header. A client that leaves it out is still
+        // served, because ChatGPT's draft never mentions it.
+        if (modern && named !== null && headerText(named) !== params["name"])
+          throw new ProtocolError(HEADER_MISMATCH, "Mcp-Name does not match params.name");
+        const envelope: Record<string, unknown> = ctx.mcpReq.envelope ?? {};
+        const capabilities = envelope[CLIENT_CAPABILITIES_META_KEY] as
+          | { extensions?: Record<string, unknown> }
+          | undefined;
+        const dialect: EventsDialect =
+          modern && capabilities?.extensions?.[EVENTS_EXTENSION_ID] ? "beta" : "draft";
+        const response = await invoke(
+          operation,
+          { dialect, params },
+          withClient({ kind: "event" }, ctx),
+        );
+        const body = (await response.json()) as Record<string, unknown>;
+        if (response.ok) return body;
+        const refused = refusalFromBody(body, dialect);
+        if (refused) throw new ProtocolError(refused.code, refused.message, refused.data);
+        throw new ProtocolError(
+          INTERNAL_ERROR,
+          "Pages could not answer. Try again.",
+          typeof body["code"] === "string" ? { reason: body["code"] } : undefined,
+        );
+      });
+  }
+}
+
+/** The operation each `events/*` method runs (worker/catalog-lanes.ts
+ * EVENT_OPERATIONS). */
+const EVENT_METHODS = Object.freeze({
+  "events/poll": "poll_events",
+  "events/subscribe": "subscribe_events",
+  "events/unsubscribe": "unsubscribe_events",
+});
+const INTERNAL_ERROR = -32603;
+const HEADER_MISMATCH = -32020;
+
+/** Accepts any params object: worker/mcp-events.ts checks them, and refuses
+ * with the codes the extension defines. */
+const ANY_PARAMS: StandardSchemaV1<Record<string, unknown>> = {
+  "~standard": {
+    version: 1,
+    vendor: "nteract-pages",
+    validate: (value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? { value: value as Record<string, unknown> }
+        : { issues: [{ message: "params must be an object" }] },
+  },
+};
+
+/** A header value, out of the transport's `=?base64?…?=` form when it is in
+ * it. */
+function headerText(value: string): string {
+  const encoded = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/.exec(value.trim())?.[1];
+  if (encoded === undefined) return value.trim();
+  try {
+    return new TextDecoder().decode(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)));
+  } catch {
+    return value;
   }
 }
 

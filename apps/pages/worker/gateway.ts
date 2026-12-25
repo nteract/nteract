@@ -205,6 +205,7 @@ import {
   CARDS_LANE,
   CARDS_LANE_HEADER,
   CATALOG_LANE_HEADER,
+  EVENT_OPERATIONS,
   INBOX_LANE,
   INBOX_OPERATIONS,
   SEARCH_LANE,
@@ -307,6 +308,9 @@ const operations = new Set([
 /** Operations only the REST routes call (`PUT` and `DELETE`
  * /api/pages/<id>/tags/<tag>). Neither /mcp nor /api/tools names them. */
 const REST_OPERATIONS = new Set(["put_page_tag", "delete_page_tag"]);
+/** Operations only /mcp's `events/*` methods call (mcp-events.ts). No tool
+ * and no other route names them. */
+const EVENTS_TRANSPORT = "mcp-events";
 /** Project operations, under their stored Space names where a rollback build
  * reads the same records (project-api.ts maps callers' Project names onto
  * these); delete_project has no older name. Each goes through the caller's
@@ -439,6 +443,9 @@ const READ_OPERATIONS = [
   "page_cards",
   "search_pages",
   "list_comment_inbox",
+  // A subscription changes no Page. It hands its owner what this credential
+  // can already read, so it needs no more than a read does.
+  ...EVENT_OPERATIONS,
   "read_page",
   "read_asset",
   "read_page_changes",
@@ -479,7 +486,8 @@ async function invoke(
   call?: Parameters<typeof checkArguments>[0],
 ) {
   const rest = call?.transport === "http-rest";
-  if (!operations.has(operation) && !(rest && REST_OPERATIONS.has(operation)))
+  const events = call?.transport === EVENTS_TRANSPORT && EVENT_OPERATIONS.includes(operation);
+  if (!operations.has(operation) && !(rest && REST_OPERATIONS.has(operation)) && !events)
     throw unknownOperation(operation, operations);
   if (!isMap(input)) throw invalidArguments();
   let args = hostArguments(operation, input);
@@ -520,7 +528,7 @@ async function invoke(
     requireSpaceIdArgument(args.space_id);
   if (operation === "page_cards") return await pageCards(request, env, identity, args);
   if (operation === "search_pages") return await searchPages(request, env, identity, args);
-  if (INBOX_OPERATIONS.includes(operation))
+  if (INBOX_OPERATIONS.includes(operation) || events)
     return await commentInbox(request, env, identity, operation, args);
   if (
     [
@@ -956,6 +964,9 @@ async function searchPages(request: Request, env: GatewayEnv, identity: Identity
  * repeat reads nothing the first did not. A repeat can count as a thread's
  * latest mark (user-comment-inbox.ts pruneMarks); the mark naming a row's
  * newest message is kept whatever its age, so a read row stays read.
+ *
+ * MCP Events' operations (EVENT_OPERATIONS) take the same way. Each is safe to
+ * send again too: a subscription's identity is what it names.
  */
 async function commentInbox(
   request: Request,
@@ -1316,6 +1327,7 @@ async function locationView(
 const USAGE_OPERATIONS = new Set([
   ...operations,
   ...REST_OPERATIONS,
+  ...EVENT_OPERATIONS,
   ...Object.values(RENAMED_TOOLS),
   "register_page",
 ]);
@@ -1786,7 +1798,7 @@ const gateway = {
               response = await invokeProjectApi(
                 (internal, internalArgs) =>
                   invoke(invocationRequest, env, internal, internalArgs, usage.seen, {
-                    transport: "mcp",
+                    transport: kind === "event" ? EVENTS_TRANSPORT : "mcp",
                     operation,
                     args,
                   }),

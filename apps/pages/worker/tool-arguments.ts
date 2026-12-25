@@ -16,7 +16,7 @@ import { SETTABLE_ATTRS } from "../model/node-registry.ts";
 import { HttpError } from "./auth.ts";
 
 export type PagesCompactIdentity = import("../types/pages.d.ts").PagesCompactIdentity;
-export type ToolTransport = "mcp" | "http-tools" | "http-rest";
+export type ToolTransport = "mcp" | "mcp-events" | "http-tools" | "http-rest";
 
 // SEARCH_TOOL is listed only where search is on; its operation
 // takes the same arguments wherever it is called. list_page_comments'
@@ -141,8 +141,12 @@ export const REST_ARGUMENTS: Readonly<Record<string, readonly string[]>> = Objec
   delete_page_tag: ["page_id", "tag"],
 });
 
+/** What mcp.ts sends for an `events/*` method: the client's params, checked by
+ * mcp-events.ts, and the dialect it speaks (mcp-event-types.ts). */
+const EVENT_ARGUMENTS: readonly string[] = Object.freeze(["dialect", "params"]);
+
 /**
- * The argument names `operation` takes over `transport` ("mcp",
+ * The argument names `operation` takes over `transport` ("mcp", "mcp-events",
  * "http-tools" or "http-rest") from `identity`. `GET /api/pages` takes
  * `list_pages`' schema, like MCP.
  */
@@ -151,6 +155,7 @@ export function allowedArguments(
   transport: ToolTransport | string,
   identity?: Partial<PagesCompactIdentity> | null | undefined,
 ): Set<string> {
+  if (transport === "mcp-events") return new Set(EVENT_ARGUMENTS);
   const names = new Set(SCHEMA_ARGUMENTS.get(operation) ?? []);
   if (transport === "http-tools")
     for (const name of API_ARGUMENTS[operation] ?? []) names.add(name);

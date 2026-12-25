@@ -97,7 +97,8 @@ export class OAuthError extends Error {
   }
 }
 
-function publicHostname(hostname: string): boolean {
+/** Whether a parsed URL's hostname is a public DNS name, never an IP literal. */
+export function publicHostname(hostname: string): boolean {
   if (hostname.length > 253) return false;
   const labels = hostname.split(".");
   const last = labels.at(-1);

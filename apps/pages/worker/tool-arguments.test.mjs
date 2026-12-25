@@ -278,6 +278,6 @@ test("every /api/tools operation declares the arguments it takes", () => {
   );
   assert.deepEqual(
     [...allowedArguments(QUEUE_OPERATION, "http-tools", { credentialKind: "oidc" })].sort(),
-    ["after", "before", "limit", "view"],
+    ["after", "before", "limit", "view", "wait_seconds"],
   );
 });

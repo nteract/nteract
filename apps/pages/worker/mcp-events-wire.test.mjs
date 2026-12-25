@@ -40,8 +40,11 @@ test("wire parsing is strict and returns detached arguments", () => {
     { arguments: { bad: new Date() } },
     { arguments: { bad: sparse } },
     { arguments: { large: "é".repeat(8192) } },
-    { extra: "ignored?" },
-    { cursor: "cannot-replay" },
+    { cursor: "" },
+    { cursor: "x".repeat(65) },
+    { cursor: 4 },
+    { maxAgeMs: 0 },
+    { maxAgeMs: "1000" },
     { ttlMs: 0 },
     { ttlMs: -1 },
     { ttlMs: 1.5 },
@@ -50,6 +53,13 @@ test("wire parsing is strict and returns detached arguments", () => {
     { ttlMs: Number.MAX_SAFE_INTEGER + 1 },
   ])
     invalid(() => parseWebhookSubscription({ ...subscription(), ...change }));
+  // A later revision may add a field, so one nobody reads is ignored.
+  assert.deepEqual(parseWebhookSubscription({ ...subscription(), extra: "ignored" }), {
+    ...subscription(),
+    cursor: null,
+  });
+  const { arguments: _, ...bare } = subscription();
+  assert.deepEqual(parseWebhookSubscription(bare).arguments, {});
   const cyclic = {};
   cyclic.self = cyclic;
   invalid(() => parseWebhookSubscription({ ...subscription(), arguments: cyclic }));
@@ -86,7 +96,6 @@ test("webhook URL checks are syntax only, not SSRF protection", () => {
   for (const delivery of [
     null,
     { mode: "polling", url: "https://receiver.example/", secret },
-    { ...subscription().delivery, unknown: true },
     { mode: "webhook", secret },
   ])
     invalid(() => parseWebhookSubscription({ ...subscription(), delivery }));
@@ -151,7 +160,11 @@ test("subscription IDs use canonical arguments and bind every ownership/filter c
     ),
     first,
   );
-  invalid(() => parseWebhookSubscription(input, "unsubscribe"));
+  // The beta's unsubscribe leaves the mode out. It names the same subscription.
+  assert.equal(
+    await webhookSubscriptionId("principal-A", { ...input, delivery: { url: input.delivery.url } }),
+    first,
+  );
   await assert.rejects(webhookSubscriptionId("", input), /Invalid MCP Events wire value/);
 });
 

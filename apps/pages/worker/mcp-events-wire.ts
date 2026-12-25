@@ -1,9 +1,9 @@
-/** Internal wire primitives for OpenAI MCP Events, not an enabled endpoint.
- * https://developers.openai.com/plugins/build/mcp-events
+/** Wire primitives for MCP Events webhooks: request parsing, subscription
+ * identity, leases and signatures.
  *
  * These helpers do not authorize filters, verify callbacks, store subscriptions,
- * or deliver events. URL parsing is NOT SSRF protection. A future transport must
- * validate DNS at connection time and pin the address with TLS hostname checks.
+ * or deliver events (mcp-events.ts does). URL parsing is NOT SSRF protection:
+ * the runtime's public-only fetch is (mcp-events-gate.ts eventWebhooksEnabled).
  */
 
 export type WebhookDelivery = { mode: "webhook"; url: string; secret?: string };
@@ -11,7 +11,8 @@ export type ParsedWebhookSubscription = {
   name: string;
   arguments: Record<string, unknown>;
   delivery: WebhookDelivery;
-  cursor?: null;
+  cursor?: string | null;
+  maxAgeMs?: number;
   ttlMs?: number | null;
 };
 
@@ -46,17 +47,10 @@ function text(value: unknown, max: number = 1024): string {
   return value;
 }
 
-function exact(
-  value: unknown,
-  allowed: readonly string[],
-  required: readonly string[],
-): Record<string, unknown> {
-  if (
-    !record(value) ||
-    Object.keys(value).some((key) => !allowed.includes(key)) ||
-    required.some((key) => !Object.hasOwn(value, key))
-  )
-    invalid();
+/** `value` as an object with every `required` field. Fields nobody reads are
+ * ignored, as MCP does, so a later revision may add one. */
+function fields(value: unknown, required: readonly string[]): Record<string, unknown> {
+  if (!record(value) || required.some((key) => !Object.hasOwn(value, key))) invalid();
   return value;
 }
 
@@ -135,8 +129,9 @@ export function webhookKey(secret: unknown): Uint8Array {
  * Parse wire shape only. The host must validate name/arguments against its
  * advertised event schema and authorize the authenticated account separately.
  * Preserve the callback URL exactly for identity; do not normalize signed URLs.
- * No callback, including one accepted here, is safe to fetch without the pinned
- * public-address transport described above.
+ * No callback, including one accepted here, is safe to fetch without the
+ * public-only egress described above. `arguments` may be absent, and an
+ * unsubscribe's `delivery` may leave out its `mode`.
  */
 export function parseWebhookSubscription(
   params: unknown,
@@ -144,13 +139,7 @@ export function parseWebhookSubscription(
 ): ParsedWebhookSubscription {
   if (method !== "subscribe" && method !== "unsubscribe") invalid();
   const subscribing = method === "subscribe";
-  const input = exact(
-    params,
-    subscribing
-      ? ["name", "arguments", "delivery", "cursor", "ttlMs", "_meta"]
-      : ["name", "arguments", "delivery", "_meta"],
-    ["name", "arguments", "delivery"],
-  );
+  const input = fields(params, ["name", "delivery"]);
   // MCP request metadata is accepted but cannot affect subscription identity.
   if (input._meta !== undefined) {
     if (!record(input._meta)) invalid();
@@ -158,15 +147,13 @@ export function parseWebhookSubscription(
   }
   const name = text(input.name, 128);
   if (!/^[a-z][a-z0-9_.-]{0,127}$/.test(name)) invalid();
-  if (!record(input.arguments)) invalid();
+  const given = input.arguments === undefined ? {} : input.arguments;
+  if (!record(given)) invalid();
   // Parse the canonical representation to detach all retained caller objects.
-  const args = JSON.parse(canonical(input.arguments)) as Record<string, unknown>;
-  const deliveryInput = exact(
-    input.delivery,
-    subscribing ? ["mode", "url", "secret"] : ["mode", "url"],
-    subscribing ? ["mode", "url", "secret"] : ["mode", "url"],
-  );
-  if (deliveryInput.mode !== "webhook") invalid();
+  const args = JSON.parse(canonical(given)) as Record<string, unknown>;
+  const deliveryInput = fields(input.delivery, subscribing ? ["mode", "url", "secret"] : ["url"]);
+  if (deliveryInput.mode !== "webhook" && (subscribing || deliveryInput.mode !== undefined))
+    invalid();
   const url = text(deliveryInput.url, 4096);
   let parsed;
   try {
@@ -190,8 +177,15 @@ export function parseWebhookSubscription(
   if (subscribing) {
     webhookKey(deliveryInput.secret);
     delivery.secret = deliveryInput.secret as string;
-    // The first implementation has no replay. Never silently discard a cursor.
-    if (input.cursor !== undefined && input.cursor !== null) invalid();
+    if (input.cursor !== undefined && input.cursor !== null) text(input.cursor, 64);
+    if (
+      input.maxAgeMs !== undefined &&
+      input.maxAgeMs !== null &&
+      (typeof input.maxAgeMs !== "number" ||
+        !Number.isSafeInteger(input.maxAgeMs) ||
+        input.maxAgeMs <= 0)
+    )
+      invalid();
     if (
       input.ttlMs !== undefined &&
       input.ttlMs !== null &&
@@ -205,7 +199,8 @@ export function parseWebhookSubscription(
     delivery,
     ...(subscribing
       ? {
-          cursor: null,
+          cursor: (input.cursor ?? null) as string | null,
+          ...(typeof input.maxAgeMs === "number" ? { maxAgeMs: input.maxAgeMs } : {}),
           ...(input.ttlMs === undefined ? {} : { ttlMs: input.ttlMs as number | null }),
         }
       : {}),
@@ -245,7 +240,7 @@ export async function webhookSubscriptionId(
 }
 
 /**
- * Finite leases only, with policy supplied by the future subscription owner.
+ * Finite leases only, with policy supplied by the subscription's owner.
  * null asks for indefinite retention; we instead grant the finite default.
  * A short requested lease is never silently increased.
  */
@@ -279,8 +274,8 @@ function wellFormed(value: string): boolean {
 
 /**
  * Sign already-serialized bytes once. Return that same body with its headers;
- * never stringify again at delivery. The owner supplies eventId as messageId,
- * or a fresh unique verification ID, and enforces any old-key rotation deadline.
+ * never stringify again at delivery. The owner supplies the messageId, which
+ * every retry repeats, and enforces any old-key rotation deadline.
  * No network access, challenge verification or retry is performed here.
  */
 export async function signWebhookBody({

@@ -44,7 +44,7 @@ export type UsageAction =
   | "render.link"
   | "render.open";
 export type UsageSurface = "mcp" | "http-tools" | "http-rest" | "browser-sync";
-export type UsageKind = "tool" | "resource";
+export type UsageKind = "tool" | "resource" | "event";
 export type UsageLabels = { client?: string; mcp_client?: string; model?: string };
 export type UsageIdentityLike = Partial<Omit<PagesCompactIdentity, "agent">> & { agent?: unknown };
 export type UsageEventInput = {
@@ -120,7 +120,7 @@ export const USAGE_ACTIONS = Object.freeze([
 ]);
 export const USAGE_SURFACES = Object.freeze(["mcp", "http-tools", "http-rest", "browser-sync"]);
 /** What an MCP or HTTP call asked for: a tool, or an MCP resource list/read. */
-export const USAGE_KINDS = Object.freeze(["tool", "resource"]);
+export const USAGE_KINDS = Object.freeze(["tool", "resource", "event"]);
 /** Set by the Catalog on a create or register response that replays a stored
  * receipt, so the gateway counts each Page creation once. Internal: the
  * gateway strips it before a response leaves. */
