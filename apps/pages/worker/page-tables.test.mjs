@@ -2,6 +2,7 @@
 // browser's /internal/table, restarts, and purge, over real PlainSync and an
 // in-memory Durable Object store.
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
@@ -438,6 +439,29 @@ test("a table near its limit is compacted before it is called full", async (t) =
   assert.equal(compacted.length, 1);
   await h.restart();
   assert.deepEqual(await h.rows(), { a: { name: "One" } });
+});
+
+test("large writes are taken until the history limit, then refused", async (t) => {
+  const h = await tableHost(t);
+  await create(h);
+  // Text that doesn't compress, near the largest request.
+  const fill = (n) => ({
+    upsert_rows: Array.from({ length: 200 }, (_, i) => ({
+      row_id: `r${n}_${i}`,
+      cells: { name: randomBytes(3000).toString("base64").slice(0, 4000) },
+    })),
+  });
+  let taken = 0;
+  let last;
+  for (let n = 0; n < 8; n++) {
+    last = await h.agent(fill(n));
+    if (last.status !== 200) break;
+    taken++;
+  }
+  assert.ok(taken >= 3 && taken <= 5, `${taken} writes taken`);
+  assert.equal(last.body.code, "table_full");
+  await h.restart();
+  assert.equal((await h.tool("read_table", { table_id: "evals", limit: 1 })).status, 200);
 });
 
 test("if_seq takes a person's edit only at that count", async (t) => {

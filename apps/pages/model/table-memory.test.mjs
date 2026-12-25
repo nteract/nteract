@@ -68,6 +68,9 @@ if (process.env.TABLE_MEMORY) {
     // Other documents, and small tables, are left alone.
     spreadRows(A.from({ rows: { a: { b: 1 } } }));
     spreadRows(A.init());
+    // A table it can't cut still loads.
+    const odd = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`r${i}`, i]));
+    spreadRows(A.from({ format: 1, seq: 1, rows: odd }));
   });
 
   test("rewriting every row of a loaded table takes a small multiple of its size", async () => {

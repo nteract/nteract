@@ -73,9 +73,13 @@ export class TableEdits {
   readonly #sending = new Set<Promise<unknown>>();
   /** The write in flight for a cell, by cellKey. */
   readonly #inFlight = new Map<string, Promise<TableSaveOutcome>>();
+  /** Operations of which a request may have landed unheard. */
+  readonly #doubtful = new WeakSet<TableOperation>();
   #operations: Promise<unknown> = Promise.resolve();
   /** The last mutation the host said it holds. */
   #confirmed = 0;
+  /** The mutations known to be this tab's. */
+  readonly #own = new Set<number>();
   readonly #table$ = new BehaviorSubject<TableSnapshot | undefined>(undefined);
   #rows: ReadonlySet<string> = new Set();
   #closed = false;
@@ -166,7 +170,7 @@ export class TableEdits {
       };
       if (problem === null)
         return { done: true, recorded: record(), message: operation.note ?? null };
-      if (late) void this.#landed(operation).then((landed) => landed && record());
+      if (late !== null) void this.#landed(operation, late, record);
       return { done: false, recorded: false, message: problem };
     });
   }
@@ -195,13 +199,17 @@ export class TableEdits {
         this.#step(rowId, columnId, { type: "commit", value: to, base: from });
         return null;
       }
-      const { problem, again } = await this.#complete(step.operation);
+      const { problem, again, late } = await this.#complete(step.operation);
+      const settle = () => {
+        const inverse = step.operation.inverse();
+        if (inverse) this.#history.settle(direction, { type: "operation", operation: inverse });
+      };
       if (problem !== null) {
         if (again) this.#history.giveBack(direction, step);
+        else if (late !== null) void this.#landed(step.operation, late, settle);
         return problem;
       }
-      const inverse = step.operation.inverse();
-      if (inverse) this.#history.settle(direction, { type: "operation", operation: inverse });
+      settle();
       return step.operation.note ?? null;
     });
   }
@@ -224,15 +232,16 @@ export class TableEdits {
    * its count, so the host takes it only from the same table. Sending one again
    * after a lost answer is safe for the same reason. Resolves to a null
    * `problem` once done; otherwise `again` says whether trying later may help,
-   * and `late` whether a request may have landed unheard. */
+   * and `late` the count of the table that a request which may have landed
+   * unheard was sent for. */
   async #complete(
     operation: TableOperation,
-  ): Promise<{ problem: string | null; again: boolean; late: boolean }> {
+  ): Promise<{ problem: string | null; again: boolean; late: number | null }> {
     let tries = 0;
     let moves = 0;
-    let late = false;
+    let late: number | null = null;
     let problem = BEHIND;
-    const over = (problem: string | null) => ({ problem, again: false, late: false });
+    const over = (problem: string | null) => ({ problem, again: false, late });
     while (tries < OPERATION_TRIES && moves < OPERATION_MOVES && !this.#closed) {
       const now = await this.#caughtUp();
       if (!now) return { problem: BEHIND, again: true, late };
@@ -245,16 +254,17 @@ export class TableEdits {
       if (outcome.status === "ok") {
         if (!operation.parts) return over(null);
         tries = moves = 0;
-        late = false;
+        late = null;
       } else if (outcome.status === "retryable") {
         tries++;
-        late = true;
+        late = now.seq;
+        this.#doubtful.add(operation);
         problem = outcome.message;
         await this.#wait(Math.min(250 * 2 ** tries, 5_000));
       } else {
         moves++;
         // Unless an earlier try may be what moved it.
-        if (!late) operation.missed?.();
+        if (!this.#doubtful.has(operation)) operation.missed?.();
         problem = BUSY;
         await this.#wait(20 * moves);
       }
@@ -266,20 +276,23 @@ export class TableEdits {
     return firstValueFrom(timer(ms, this.#scheduler));
   }
 
-  /** Whether an operation given up on turns out to have landed, as the synced
-   * copy catches up. One of several parts goes on when it is undone. */
-  #landed(operation: TableOperation): Promise<boolean> {
-    if (operation.parts) return Promise.resolve(false);
-    const from = this.#table$.value;
-    return firstValueFrom(
+  /** Record an operation given up on if it turns out to have landed. Sent for
+   * the table at count `late`, it can only be the mutation after that, so one of
+   * this tab's own there means it didn't. One of several parts goes on when it
+   * is undone. */
+  async #landed(operation: TableOperation, late: number, record: () => void) {
+    if (operation.parts) return;
+    const table = await firstValueFrom(
       merge(
-        this.#table$.pipe(
-          filter((table) => !!table && table !== from && operation.next(table) === null),
-          map(() => true),
-        ),
-        timer(LATE_MS, this.#scheduler).pipe(map(() => false)),
+        this.#table$.pipe(filter((table) => !!table && table.seq > late)),
+        timer(LATE_MS, this.#scheduler).pipe(map(() => undefined)),
       ),
     );
+    if (!table) return;
+    // After any operation under way, whose answer may not be in.
+    await this.#queue(async () => {
+      if (!this.#own.has(late + 1) && operation.next(table) === null) record();
+    });
   }
 
   /** The synced table, once it holds every mutation the host has confirmed.
@@ -345,6 +358,7 @@ export class TableEdits {
       (outcome) => {
         this.#sending.delete(sending);
         if ("seq" in outcome) this.#confirmed = Math.max(this.#confirmed, outcome.seq);
+        if (outcome.status === "ok") this.#own.add(outcome.seq);
       },
       () => this.#sending.delete(sending),
     );

@@ -103,9 +103,9 @@ export function wordgardLiveTables({
   ];
 }
 
-/** The table each Page session has asked for and not placed yet. A Page holds
- * few tables, so trying again asks for the same one. */
-const unplaced = new WeakMap<Tables, string>();
+/** The tables each Page session has asked for and not placed. A Page holds few
+ * tables, so the next insert asks for one of these before a new one. */
+const unplaced = new WeakMap<Tables, string[]>();
 const CREATE_TRIES = 3;
 
 /**
@@ -119,15 +119,15 @@ export async function insertLiveTable(
 ): Promise<void> {
   if (!editor.editable || editor.state.selection instanceof GardSelection.Node) return;
   if (!tables) throw Error("This Page can't hold live tables.");
+  const waiting = unplaced.get(tables) ?? [];
+  unplaced.set(tables, waiting);
   const tableId =
-    unplaced.get(tables) ??
+    waiting.pop() ??
     `table_${Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) =>
       byte.toString(16).padStart(2, "0"),
     ).join("")}`;
   const held = tables.hold(tableId);
   if (!held) throw Error("This Page can't hold live tables.");
-  // A second insert while this one waits asks for a table of its own.
-  unplaced.delete(tables);
   const create = () =>
     held.edits.run({
       title: "Untitled table",
@@ -138,7 +138,7 @@ export async function insertLiveTable(
       ],
       upsert_rows: [{ row_id: "row_1" }, { row_id: "row_2" }, { row_id: "row_3" }],
     });
-  const keep = () => unplaced.set(tables, tableId);
+  const keep = () => waiting.push(tableId);
   let outcome = await create();
   for (let tries = 1; outcome.status === "retryable" && tries < CREATE_TRIES; tries++) {
     await new Promise((done) => setTimeout(done, 500 * 2 ** tries));
