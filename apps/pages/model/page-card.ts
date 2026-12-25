@@ -196,6 +196,8 @@ const CARD_OVERRIDES: Readonly<PreviewOverrides> = Object.freeze({
       // and `view_titles` carries the title (pageCard).
       case "view":
         return [["div", { "data-card-placeholder": "view" }, cut(String(param?.view_id))]];
+      case "live-table":
+        return [["div", { "data-card-placeholder": "dataframe" }, "Live table"]];
       case "code-block": {
         const language = codeLanguage(attrs.params);
         return [

@@ -78,7 +78,7 @@ const stamped = (features) =>
     draft.schema = { features };
   });
 
-test("today's registry: strikethrough, horizontal rules, dataframes, views and the preserved-block conversion", () => {
+test("today's registry: strikethrough, horizontal rules, dataframes, views, live tables and the preserved-block conversion", () => {
   assert.deepEqual(BUILD_FEATURES, [
     "comment-agent",
     "comment-cells",
@@ -91,6 +91,7 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
     "icons",
     "image-theme-variants",
     "latex-math",
+    "live-table",
     "preserved-markdown-converted",
     "strike",
     "view",
@@ -109,6 +110,7 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
       ["horizontal-rule", "horizontal-rule"],
       ["dataframe", "dataframe"],
       ["view", "view"],
+      ["live-table", "live-table"],
       ["icon", "icons"],
     ],
   );

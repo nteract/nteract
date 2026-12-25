@@ -28,7 +28,8 @@
 //   `nullable` lets null clear it.
 // - `insert`: how agents create it (`op`), and what the host checks before
 //   the change (worker/index.ts prepare): the stored asset kind it names
-//   (`asset`), or that it names one of the Page's views (`view: true`).
+//   (`asset`), or that it names one of the Page's views (`view: true`) or
+//   live tables (`table: true`).
 //   Several types may share an op; insert_node picks one by node.type.
 //
 // Agent-facing names are the same everywhere: a node's `type` is its stored
@@ -58,6 +59,7 @@ export type NodeInsertSpec = {
   op: string;
   asset: string | null;
   view?: boolean;
+  table?: boolean;
 };
 export type NodeTypeEntry = {
   block: string;
@@ -70,7 +72,11 @@ export type NodeTypeEntry = {
   attrs: Readonly<Record<string, NodeAttrSpec>>;
   insert: Readonly<NodeInsertSpec> | null;
 };
-export type InsertOperationTarget = Readonly<{ asset: string | null; view: boolean }>;
+export type InsertOperationTarget = Readonly<{
+  asset: string | null;
+  view: boolean;
+  table: boolean;
+}>;
 export type SettableAttrEntry = { spec: NodeAttrSpec; stored: string; blocks: readonly string[] };
 
 export const ALIGNMENTS: readonly Alignment[] = Object.freeze(["left", "center", "right"]);
@@ -232,6 +238,13 @@ export const NODE_TYPES = Object.freeze([
     attrs: Object.freeze({ view_id: { type: "string" } }),
     insert: Object.freeze({ op: "insert_node", asset: null, view: true }),
   }),
+  entry("live-table", {
+    kind: "leaf",
+    feature: "live-table",
+    label: "a live table",
+    attrs: Object.freeze({ table_id: { type: "string" } }),
+    insert: Object.freeze({ op: "insert_node", asset: null, table: true }),
+  }),
 ]);
 
 const BY_BLOCK: Map<string, Readonly<NodeTypeEntry>> = new Map(
@@ -311,6 +324,7 @@ export const INSERT_OPERATIONS: Readonly<
       (out[type.insert.op] ??= {})[type.block] = Object.freeze({
         asset: type.insert.asset,
         view: !!type.insert.view,
+        table: !!type.insert.table,
       });
     }
     for (const value of Object.values(out)) Object.freeze(value);
@@ -318,10 +332,10 @@ export const INSERT_OPERATIONS: Readonly<
   })(),
 );
 
-/** Leaf blocks that draw stored data (a dataframe, a view): no Pages writer
+/** Leaf blocks that draw stored data (a dataframe, a view, a live table): no Pages writer
  * stores one inside a text container, and every reader draws one there as a
  * notice. */
-export const DATA_LEAVES = Object.freeze(new Set(["dataframe", "view"]));
+export const DATA_LEAVES = Object.freeze(new Set(["dataframe", "view", "live-table"]));
 
 /**
  * The node-creating operation `name`, as `{ block: { asset, view } }`, or

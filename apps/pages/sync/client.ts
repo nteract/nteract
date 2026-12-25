@@ -22,6 +22,7 @@ const TERMINAL_REFUSALS = new Set([
   "actor_claimed",
   "history_capacity",
   "invalid_block",
+  "invalid_table",
   "malformed_change",
 ]);
 

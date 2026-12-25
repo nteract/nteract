@@ -18,9 +18,9 @@ export type PagesSocketAttachment = import("../types/pages.d.ts").PagesSocketAtt
  * sockets and attachments that don't fit when accepted stay on the resident
  * fallback path.
  *
- * A socket joins the Page's document, its comments, its sources and one
- * document per view, up to `MAX_VIEWS`: 13 ids at most at a time, about 450
- * bytes. `joined` also holds what it awaits (sync/host.ts `awaited`): ids of
+ * A socket joins the Page's document, its comments, its sources, its view
+ * state and one document per view and live table, up to `MAX_VIEWS` and
+ * `MAX_TABLES`: 24 ids at most at a time, about 800 bytes. `joined` also holds what it awaits (sync/host.ts `awaited`): ids of
  * documents the host doesn't have, or AWAITS_ANY. A version 1 attachment
  * carries them in `joined`. With a large
  * identity they don't fit; reserving room for them at accept would send those
@@ -35,7 +35,7 @@ export const ATTACHMENT_VERSION = 1;
 export const ATTACHMENT_JOINED_STORED_VERSION = 2;
 export const ATTACHMENT_MAX_BYTES = 1_900;
 export const OIDC_REAUTH_MS = 60_000;
-/** A sanity bound on one socket's stored join list. A Page serves at most 13
+/** A sanity bound on one socket's stored join list. A Page serves at most 24
  * documents at a time, but `joined` never shrinks while the socket is open, so
  * views deleted and created during a long session add ids. A longer list is
  * read as malformed, and the socket reconnects on wake. */

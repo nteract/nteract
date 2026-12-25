@@ -15,6 +15,7 @@ import { LineBreak, Paragraph, decode, encode, schema } from "./wordgard-doc.ts"
 import { stampSpans } from "./schema-features.ts";
 import { DATAFRAME_BLOCK } from "../shared/dataset-assets.ts";
 import { VIEW_BLOCK } from "../shared/views.ts";
+import { LIVE_TABLE_BLOCK } from "../shared/live-tables.ts";
 import {
   COMMENT_MAX_BYTES,
   COMMENT_MAX_LENGTH,
@@ -279,6 +280,8 @@ export function validateCommentSpans(spans: unknown): void {
       if (markerType(span.value) === DATAFRAME_BLOCK)
         throw Error("Comments can't hold a dataframe");
       if (markerType(span.value) === VIEW_BLOCK) throw Error("Comments can't hold a view");
+      if (markerType(span.value) === LIVE_TABLE_BLOCK)
+        throw Error("Comments can't hold a live table");
       const attrs = span.value?.attrs as Record<string, unknown> | undefined;
       if (markerType(span.value) === "image" && attrs?.dark_src != null)
         throw Error("Comments can't hold theme image variants; use a Page image instead");

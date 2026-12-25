@@ -18,6 +18,9 @@ export const DOCUMENT_TYPES = Object.freeze({
   "pages.state": Object.freeze({
     1: Object.freeze({ type: "pages.state" as const, format: 1 }),
   }),
+  "pages.table": Object.freeze({
+    1: Object.freeze({ type: "pages.table" as const, format: 1 }),
+  }),
 });
 
 export type DocumentTypeName = keyof typeof DOCUMENT_TYPES;

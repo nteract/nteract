@@ -17,6 +17,8 @@ export const PROJECT_CONTENT_OPERATIONS = new Set([
   "read_asset",
   "read_page_changes",
   "edit_page",
+  "query_table",
+  "write_table",
   "list_page_comments",
   "manage_page_comment",
   "read_page_presence",

@@ -68,6 +68,8 @@ export type ReadToolOptions = {
   sourcesDoc?: A.Doc<SourcesDoc> | null;
   stateDoc?: ViewStateDocShape | null;
   views?: ViewReads | null;
+  /** A live table's title, size and columns, for the nodes that place it. */
+  tableSummary?: import("../model/read-content.ts").TableSummary;
   datasetSummary?: (assetId: string) => Promise<DatasetSummary | null>;
   sourceText?: (assetId: string, maxBytes: number) => Promise<SourceText | null>;
 };
@@ -419,6 +421,7 @@ export async function readTool(
     viewSnapshot,
     datasetSummary,
     sourceText,
+    tableSummary,
   }: ReadToolOptions = {} as ReadToolOptions,
 ): Promise<{ status: number; body: Record<string, unknown>; heads: string[] }> {
   // Capture every owner before the first await. These versions are a read
@@ -452,6 +455,7 @@ export async function readTool(
     ...(readsViews && viewsRead(views, viewSelector, viewSnapshot, stateDoc)),
   });
   const summaries = {
+    tableSummary,
     viewSummary: (id: string) =>
       views?.ids().includes(id) ? viewSummary(views.doc(id), id) : undefined,
   };

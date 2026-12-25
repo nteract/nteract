@@ -8,6 +8,7 @@ import { tableRowsInBlock } from "./table-rows.ts";
 import { listItemsInBlock } from "./list-items.ts";
 import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
 import { readViewNode } from "../shared/views.ts";
+import { readLiveTableNode } from "../shared/live-tables.ts";
 import { headingAnchorsByBlock } from "./heading-anchors.ts";
 import { quotableNodeType } from "./richtext-notices.ts";
 import {
@@ -60,6 +61,8 @@ type SearchMatch = {
   heading_path: string[];
   snippet: string;
 };
+/** A live table's title, size and columns, by table id. */
+export type TableSummary = (tableId: string) => Record<string, unknown> | undefined;
 type ViewSummary = (id: string) => { title?: unknown; media_type?: unknown } | undefined | null;
 type FieldsOptions = {
   pageId?: string;
@@ -69,6 +72,7 @@ type FieldsOptions = {
   tableRowIds?: (string | null)[];
   listItemIds?: (string | null)[];
   viewSummary?: ViewSummary;
+  tableSummary?: TableSummary;
 };
 type NodeEntry = {
   node: Node;
@@ -423,7 +427,7 @@ function tableRowRef(node_id: string | null, rowIndex: number) {
 
 function ownNodeFields(
   node: Node,
-  { pageId, tableRowIds, listItemIds, metadata, viewSummary }: FieldsOptions,
+  { pageId, tableRowIds, listItemIds, metadata, viewSummary, tableSummary }: FieldsOptions,
   maxItems: number,
 ): NodeFields {
   switch (readKind(node)) {
@@ -435,6 +439,12 @@ function ownNodeFields(
         attrs: { view_id: value.view_id },
         ...(view && { summary: { title: view.title, media_type: view.media_type } }),
       };
+    }
+    case "live-table": {
+      const value = readLiveTableNode(node.tag.param);
+      if (!value) return { readable: false };
+      const table = tableSummary?.(value.table_id);
+      return { attrs: { table_id: value.table_id }, ...(table && { summary: table }) };
     }
     case "heading":
       return { attrs: { level: node.tag.param } };
@@ -563,7 +573,12 @@ export function tableOfContents(nodes: readonly NodeEntry[]): TocEntry[] {
   return toc;
 }
 
-function outlineEntry(entry: NodeEntry, pageId?: string, viewSummary?: ViewSummary) {
+function outlineEntry(
+  entry: NodeEntry,
+  pageId?: string,
+  viewSummary?: ViewSummary,
+  tableSummary?: TableSummary,
+) {
   return {
     // Stable across edits. Null for a paragraph of unmarked text, which a
     // merge can leave and the next write to the block marks, and in a block
@@ -589,6 +604,7 @@ function outlineEntry(entry: NodeEntry, pageId?: string, viewSummary?: ViewSumma
       listItemIds: entry.listItemIds,
       metadata: entry.metadata,
       viewSummary,
+      tableSummary,
     }),
   };
 }
@@ -712,7 +728,12 @@ function projectedSlices(doc: PageDoc, nodes: readonly NodeEntry[]) {
 
 /** A node node_ids names, read whole: its Markdown and every typed field,
  * with no per-item cap, as the change feed reports a node. */
-const namedNode = (entry: NodeEntry, pageId?: string, viewSummary?: ViewSummary) => ({
+const namedNode = (
+  entry: NodeEntry,
+  pageId?: string,
+  viewSummary?: ViewSummary,
+  tableSummary?: TableSummary,
+) => ({
   node_id: entry.nodeId,
   type: readKind(entry.node),
   heading_path: [...entry.headingPath],
@@ -724,6 +745,7 @@ const namedNode = (entry: NodeEntry, pageId?: string, viewSummary?: ViewSummary)
     listItemIds: entry.listItemIds,
     metadata: entry.metadata,
     viewSummary,
+    tableSummary,
   }),
 });
 
@@ -770,6 +792,7 @@ function namedEntries(
   named: NamedAddresses,
   pageId: string | undefined,
   viewSummary: ViewSummary | undefined,
+  tableSummary: TableSummary | undefined,
   content: boolean,
 ) {
   const out = [];
@@ -777,7 +800,7 @@ function namedEntries(
   for (const entry of nodes) {
     if (named.nodes.has(entry.nodeId)) {
       found++;
-      if (content) out.push(namedNode(entry, pageId, viewSummary));
+      if (content) out.push(namedNode(entry, pageId, viewSummary, tableSummary));
     }
     const children = named.children.get(parentKey(entry.blockId, entry.nodeIndex));
     if (!children) continue;
@@ -906,8 +929,13 @@ export function projectReadContent(
   args: unknown = {},
   {
     viewSummary,
+    tableSummary,
     projection,
-  }: { viewSummary?: ViewSummary; projection?: ReadContentProjection } = {},
+  }: {
+    viewSummary?: ViewSummary;
+    tableSummary?: TableSummary;
+    projection?: ReadContentProjection;
+  } = {},
 ) {
   validateReadSelectors(args);
   const prepared = projection ?? prepareReadContent(doc);
@@ -921,7 +949,7 @@ export function projectReadContent(
     content = args.include_content !== false,
     outline =
       args.outline === undefined || args.outline === "nodes"
-        ? chosen.nodes.map((entry) => outlineEntry(entry, doc.page_id, viewSummary))
+        ? chosen.nodes.map((entry) => outlineEntry(entry, doc.page_id, viewSummary, tableSummary))
         : undefined,
     toc =
       args.outline === "toc" || (args.outline === undefined && !content)
@@ -931,7 +959,7 @@ export function projectReadContent(
       ? named.nodes.size + [...named.children.values()].reduce((n, ids) => n + ids.length, 0)
       : 0,
     selected = named
-      ? namedEntries(nodes, named, doc.page_id, viewSummary, content)
+      ? namedEntries(nodes, named, doc.page_id, viewSummary, tableSummary, content)
       : { entries: [], found: 0 };
   if (selected.found !== namedCount)
     missing("A node in node_ids has no id in this build's reading of its block");

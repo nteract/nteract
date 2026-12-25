@@ -116,13 +116,17 @@ import {
 import {
   PagesDataframe,
   PagesImage,
+  PagesLiveTable,
   PagesView,
   PagesLink,
   TaskList,
   elements,
   pastedPageHTML,
 } from "./wordgard-model.ts";
+import { ChangeSet } from "wordgard/doc";
+import { createLiveTable } from "./live-table-create.ts";
 import { wordgardViews } from "./wordgard-views.ts";
+import { wordgardLiveTables, type LiveTableSession } from "./wordgard-live-tables.ts";
 import { viewHeights } from "./view-heights.ts";
 import { sourcesAnswer$ } from "./page-source-store.ts";
 import { DATASET_ACCEPT } from "../shared/dataset-assets.ts";
@@ -281,6 +285,9 @@ export type WordgardReplica = {
   } | null;
   pageSources?: import("./page-source-store.ts").PageSourceStore | null;
   views?: import("./wordgard-views.ts").ViewReplicasLike | null;
+  tables?: LiveTableSession["tables"] | null;
+  changeTable?: LiveTableSession["changeTable"];
+  subscribe?: LiveTableSession["subscribe"];
   identity?: { principal?: string | null } | null;
   presenceValue?: { block_id?: string } | null;
   publishPresence: (
@@ -446,6 +453,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
   const refresh = useRef(() => {});
   const positionToolbar = useRef(() => {});
 
+  const creatingTable = useRef(false);
   const report = (error: unknown) => latest.current.onError(exceptionMessage(error));
   // Answer a held paste's question for the token it was shown with. The
   // answer buttons go away with the question; if one of them still has
@@ -735,6 +743,12 @@ export function WordgardEditor(props: WordgardEditorProps) {
           pageId: replica.doc.page_id,
           sources: replica.pageSources ?? null,
           binding: storedBinding,
+        }),
+        // Every live table draws its grid from its own document, which the
+        // person edits in place.
+        wordgardLiveTables({
+          pageId: replica.doc.page_id ?? null,
+          session: replica.tables && replica.changeTable ? (replica as LiveTableSession) : null,
         }),
         // Every view node draws its chart from the Page's view and source
         // documents; the chart chunk loads near the viewport. Each embed
@@ -1352,7 +1366,8 @@ export function WordgardEditor(props: WordgardEditorProps) {
         imageAlign: validAlignment(imageParam?.align) ? String(imageParam?.align) : "inline",
         // A selected image or dataframe: text style, marks and lists don't apply.
         atom:
-          selectedAtom(state)?.node.type === PagesDataframe
+          selectedAtom(state)?.node.type === PagesDataframe ||
+          selectedAtom(state)?.node.type === PagesLiveTable
             ? "dataframe"
             : selectedAtom(state)?.node.type === PagesView
               ? "chart"
@@ -1723,6 +1738,27 @@ export function WordgardEditor(props: WordgardEditorProps) {
     }
   };
 
+  /** Create a live table on the Page, then place it where the caret was. */
+  async function insertLiveTable(editor: Wordgard) {
+    const bound = binding.current;
+    if (!bound || creatingTable.current || selectedTable(editor.state)) return;
+    creatingTable.current = true;
+    try {
+      const target = captureImageInsertion(replica, id, editor, bound.current.map);
+      const table_id = await createLiveTable(target.pageId);
+      if (view.current !== editor || binding.current !== bound || !editor.editable) return;
+      const at = resolveImageInsertion(replica, target, bound.current.map);
+      const changes = ChangeSet.create(editor.state.doc, {
+        from: at,
+        fit: [PagesLiveTable.of({ table_id })],
+      });
+      editor.dispatch({ changes, scrollIntoView: true, userEvent: "insert.live-table" });
+    } catch (error) {
+      report(error);
+    } finally {
+      creatingTable.current = false;
+    }
+  }
   function run(name: string) {
     const editor = view.current;
     if (editor && name === "comment" && commentable) return comment();
@@ -1734,6 +1770,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
     try {
       if (name === "link") return openLink();
       const tableCommand = TABLE_COMMANDS[name];
+      if (name === "live-table") return void insertLiveTable(editor);
       if (name === "table") insertTable(editor);
       else if (tableCommand) {
         if (!selectedTable(editor.state)) return;

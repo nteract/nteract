@@ -208,7 +208,8 @@ export function dataframeState(table: Element): { state: WidgetState; message: s
  * Each widget a render page drew under `root`, by kind in document order:
  * views, then diagrams, dataframes and images. Ids are the view id for a
  * view; for a dataframe, the source id of a source-bound table, else the
- * asset id of the asset it drew; the asset id for an image; and otherwise
+ * asset id of the asset it drew; the table id for a live table, which reports
+ * as a dataframe; the asset id for an image; and otherwise
  * the widget's index among its kind. A zero-row table has drawn.
  */
 export function renderWidgets(
@@ -246,6 +247,19 @@ export function renderWidgets(
       height: height(table),
     });
   });
+  for (const table of root.querySelectorAll<HTMLElement>(".wordgard-live-table")) {
+    const note = text(table.querySelector(".live-table-canvas > .live-table-note"));
+    const status = table.querySelector<HTMLElement>(".wordgard-dataframe-body > p");
+    const shown = note || (status && !status.hidden ? text(status) : "");
+    const drawn = !!table.querySelector(".live-table");
+    widgets.push({
+      kind: "dataframe",
+      id: table.dataset.tableId ?? "",
+      state: drawn ? "drawn" : !shown || /load(s|ing)\b/i.test(shown) ? "waiting" : "failed",
+      message: drawn ? "" : shown,
+      height: height(table),
+    });
+  }
   root.querySelectorAll(".pages-image").forEach((node, index) => {
     const image = node as HTMLElement;
     const phase = image.dataset.imageState;
