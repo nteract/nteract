@@ -6733,7 +6733,8 @@ mix is 400 `invalid_arguments` before anything runs.
 one arrives or the time is up ([inbox-wait.ts](worker/inbox-wait.ts)). It is for
 a client that can run a call in the background and has no
 [MCP Events](#mcp-events). An account holds at most 16 such reads; one more
-answers at once.
+answers at once. It also takes the number as text, since a client whose cached
+tool list lacks the argument may send a string.
 
 The read answers:
 

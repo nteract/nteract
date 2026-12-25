@@ -47,8 +47,12 @@ test("a wait ends with its time, and past the limit nothing waits", async () => 
 
 test("wait_seconds is a whole number of seconds up to 50", () => {
   assert.deepEqual([undefined, null, 0, 50].map(inboxWaitMs), [0, 0, 0, 50_000]);
-  for (const value of [-1, 51, 1.5, "10", true])
-    assert.throws(() => inboxWaitMs(value), { code: "invalid_comment_inbox" });
+  assert.deepEqual(["0", "8", "50"].map(inboxWaitMs), [0, 8_000, 50_000], "digits as text");
+  for (const value of [-1, 51, 1.5, true, "", " 8", "-1", "51", "1.5", "1e1", "8s"])
+    assert.throws(() => inboxWaitMs(value), {
+      code: "invalid_comment_inbox",
+      message: "wait_seconds must be a whole number from 0 to 50",
+    });
 });
 
 test("a held queue read answers when a Page host pushes a comment", async (t) => {
@@ -64,7 +68,7 @@ test("a held queue read answers when a Page host pushes a comment", async (t) =>
     return { status: response.status, body: await response.json() };
   };
   const { cursor } = (await list({})).body;
-  const held = list({ after: cursor, wait_seconds: 50 });
+  const held = Promise.all([50, "50"].map((wait) => list({ after: cursor, wait_seconds: wait })));
   await new Promise((resolve) => setTimeout(resolve, 20));
   const author = { principal: "user:fixture:guest", displayName: "Gus", driver: "Browser" };
   await f.catalog(owner).fetch(
@@ -100,12 +104,13 @@ test("a held queue read answers when a Page host pushes a comment", async (t) =>
       }),
     }),
   );
-  const { status, body } = await held;
-  assert.equal(status, 200);
-  assert.deepEqual(
-    body.threads.map((row) => row.thread_id),
-    ["t1"],
-  );
+  for (const { status, body } of await held) {
+    assert.equal(status, 200);
+    assert.deepEqual(
+      body.threads.map((row) => row.thread_id),
+      ["t1"],
+    );
+  }
   assert.equal((await list({ wait_seconds: 51 })).status, 400);
 });
 
