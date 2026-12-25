@@ -209,6 +209,32 @@ export function pasteOps(
   });
 }
 
+/** The most text one change to a table carries, as JSON. The stored change is
+ * at most about twice this, so it stays under the 900 KiB one record may hold
+ * (model/limits.ts). */
+export const CHANGE_JSON_BYTES = 400 * 1024;
+
+/** `ops` in order, in runs that each fit one change: a large paste, or taking
+ * one back, is several. */
+export function splitOps(
+  ops: readonly TableOp[],
+  limit = CHANGE_JSON_BYTES,
+): (readonly TableOp[])[] {
+  const encoder = new TextEncoder();
+  const runs: TableOp[][] = [[]];
+  let held = 0;
+  for (const op of ops) {
+    const size = encoder.encode(JSON.stringify(op)).byteLength;
+    if (held && held + size > limit) {
+      runs.push([]);
+      held = 0;
+    }
+    runs.at(-1)!.push(op);
+    held += size;
+  }
+  return runs;
+}
+
 // --- Undo -------------------------------------------------------------------
 
 /** One undoable edit. `seen` is the table as the edit (or its undo) left it:

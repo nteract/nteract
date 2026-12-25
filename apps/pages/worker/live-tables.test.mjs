@@ -250,6 +250,18 @@ test("a retry returns its receipt, even after a restart, and never repeats the w
   assert.equal(other.body.code, "nonce_conflict");
 });
 
+test("a row's values read beside its id or under cells, and a row with none says so", async (t) => {
+  const h = await tablesHost(t);
+  await h.make();
+  const nested = await h.write(h.host, { rows: [{ id: "arxiv:1", cells: { score: 7 } }] });
+  assert.equal(nested.body.result.updated, 1, JSON.stringify(nested.body));
+  const empty = await h.write(h.host, { rows: [{ id: "arxiv:1" }, { id: "arxiv:new" }] });
+  assert.deepEqual([empty.body.result.unchanged, empty.body.result.created], [1, 1]);
+  assert.equal(empty.body.result.warnings.length, 1);
+  assert.match(empty.body.result.warnings[0], /row arxiv:1, so nothing changed/);
+  assert.equal((await h.query(h.host, { filter: { id: "arxiv:1" } })).rows[0].score, 7);
+});
+
 test("a refused write changes nothing, creates no table and names what was wrong", async (t) => {
   const h = await tablesHost(t);
   for (const [args, status, code] of [
@@ -501,4 +513,14 @@ test("a full journal refuses a new table before it exists", async (t) => {
   const refused = await h.write(h.host, { columns: COLUMNS, rows: ROWS });
   assert.equal(refused.status, 429, JSON.stringify(refused.body));
   assert.deepEqual(await h.keys("host/table/"), []);
+});
+
+test("a table whose document id is the Page's own is refused, and nothing is recorded", async (t) => {
+  const h = await tablesHost(t);
+  // An imported Page can name any document id for itself.
+  h.host.plain.serve(await tableDocumentId(pageId, "papers"), "page");
+  const refused = await h.write(h.host, { columns: COLUMNS, rows: ROWS });
+  assert.deepEqual([refused.status, refused.body.code], [409, "document_conflict"]);
+  assert.deepEqual(await h.keys("host/table/"), []);
+  assert.equal((await h.write(h.host, { table_id: "other", columns: COLUMNS })).status, 200);
 });

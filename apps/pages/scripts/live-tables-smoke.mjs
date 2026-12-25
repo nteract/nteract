@@ -333,6 +333,30 @@ try {
   report.typingMsPerKey = typing;
   checkpoint();
 
+  stage = "a paste too large for one change lands whole, and one undo takes it back";
+  const pasteId = await create("Live table paste");
+  await a.evaluate(() => {
+    const noise = () => crypto.randomUUID().repeat(4);
+    return navigator.clipboard.writeText(
+      Array.from({ length: 2500 }, (_, n) => `Pasted ${n}\t${noise()}\t${n}\t\t${noise()}`).join(
+        "\n",
+      ),
+    );
+  });
+  await grid(a).getByRole("button", { name: "New row" }).click();
+  await a.keyboard.press("ControlOrMeta+V");
+  await expect(a.locator(".live-table-count")).toHaveText("2,503 rows", { timeout: 20000 });
+  await saved(a);
+  await expect(b.locator(".live-table-count")).toHaveText("2,503 rows", { timeout: 20000 });
+  assert.equal(
+    (await call(a, "query_table", { page_id: pasteId, table_id: "papers", limit: 1 })).total_rows,
+    2503,
+  );
+  await a.keyboard.press("ControlOrMeta+Z");
+  await expect(b.locator(".live-table-count")).toHaveText("4 rows", { timeout: 20000 });
+  await saved(a);
+  checkpoint();
+
   stage = "a person inserts a live table from the Insert menu and fills it in";
   for (const page of [a, b]) {
     await page.goto(origin + "/p/" + page_id);

@@ -262,7 +262,13 @@ function filterTest(column: string, type: ColumnType, condition: unknown): Test 
     for (const wanted of condition) same("", wanted);
     return (row) => condition.some((wanted) => same(columnValue(row, column), wanted));
   }
-  const tests = Object.entries(condition).map(([operator, wanted]): Test => {
+  // Some callers write {op: "gt", value: 3} for {gt: 3}.
+  const { op, value: operand, ...rest } = condition as Record<string, unknown>;
+  const conditions: Record<string, unknown> =
+    typeof op === "string" && operand !== undefined && !Object.keys(rest).length
+      ? { [op]: operand }
+      : (condition as Record<string, unknown>);
+  const tests = Object.entries(conditions).map(([operator, wanted]): Test => {
     if (!(FILTER_OPERATORS as readonly string[]).includes(operator))
       throw invalid(
         `filter.${column} takes ${FILTER_OPERATORS.join(", ")}, not "${operator.slice(0, 32)}"`,
