@@ -358,6 +358,55 @@ test("when sign-in can't prepare the index, the first Home still answers", async
   assert.deepEqual(synced(f.db), [member]);
 });
 
+test("a Projects listing with nothing to repair doesn't hold the queue", async (t) => {
+  const f = await catalogFixture(t);
+  await openCatalog(f.env, member);
+  const { storage } = f.catalog(member).ctx;
+  await storage.put("space/prj_00000000-0000-4000-8000-000000000001", {
+    space_id: "prj_00000000-0000-4000-8000-000000000001",
+    title: "Kept",
+    created_at: at(1),
+    updated_at: at(1),
+  });
+  // It stops where it reads its hints, which is past the queue.
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const list = storage.list.bind(storage);
+  t.mock.method(storage, "list", async (options) => {
+    if (options?.prefix === "project-discovery/") await held;
+    return list(options);
+  });
+  const projects = f.ask(member, "list_spaces");
+  assert.deepEqual((await f.list(member)).body.pages, []);
+  release();
+  const response = await projects;
+  assert.equal(response.status, 200);
+  assert.deepEqual(
+    (await response.json()).spaces.map((space) => space.title),
+    ["Kept"],
+  );
+});
+
+test("a Projects listing that has rows to repair does it in the queue", async (t) => {
+  const f = await catalogFixture(t);
+  await openCatalog(f.env, member);
+  const { storage } = f.catalog(member).ctx;
+  await storage.put("host/index/spaces-dirty", "a change");
+  const order = [];
+  const batch = f.db.batch.bind(f.db);
+  t.mock.method(f.db, "batch", async (statements) => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    order.push("repaired");
+    return batch(statements);
+  });
+  const projects = f.ask(member, "list_spaces");
+  await f.list(member);
+  order.push("Pages listed");
+  assert.equal((await projects).status, 200);
+  assert.deepEqual(order, ["repaired", "Pages listed"]);
+  assert.equal(await storage.get("host/index/spaces-dirty"), undefined);
+});
+
 test("search and comment pushes wait for a newcomer's Catalog", async (t) => {
   const f = await catalogFixture(t);
   const watched = watchCatalogs(t, f.env);

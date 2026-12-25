@@ -4,7 +4,8 @@
  *
  * - `queued`: the Catalog's serial queue (serial-queue.ts). Every request
  *   that can write this Catalog's storage, or store an operation intent,
- *   runs here, one at a time.
+ *   runs here, one at a time. `list_spaces` leaves it once it knows that
+ *   this Catalog's Project rows in D1 need no repair (`AfterQueue`).
  * - `location`: `/internal/location`, a host-only read (catalog-location.ts).
  *   A Catalog listing a shared parent asks the owner's Catalog from inside
  *   its own queue; two Catalogs doing that to each other must not wait on
