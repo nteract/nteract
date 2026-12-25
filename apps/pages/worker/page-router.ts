@@ -1,4 +1,5 @@
 import { LISTING_FENCE, memberListingEnabled } from "./member-listing.ts";
+import { timingFor, withOpenTiming } from "./server-timing.ts";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import * as A from "@automerge/automerge";
 import type { HostEnv } from "./host-env.ts";
@@ -350,7 +351,7 @@ export async function run(
   const admissionRoute = ADMISSION_ROUTES.includes(url.pathname);
   let admissionIdentity: PageIdentity | undefined;
   try {
-    await host.ready;
+    await timingFor(request).measure("start", () => host.ready);
     // A link preview's check (link-previews.ts) never reaches the code
     // below: it records no usage, claims no invitation, writes no
     // projection or Catalog entry, and boots only for a reader it admitted.
@@ -449,8 +450,10 @@ export async function run(
       const answer = await host.catalogFromRecord(request, listing);
       if (answer) return answer;
     }
-    await host.documentReady();
-    await host.ensureRehydrated();
+    await timingFor(request).measure("boot", async () => {
+      await host.documentReady();
+      await host.ensureRehydrated();
+    });
     // This request is live: content effects deferred from the repository's
     // loop, or a coalesced time whose timer never fired, run now, and so
     // does a search push pass that is queued or due for its retry.
@@ -1069,12 +1072,14 @@ export async function run(
         state === "active" &&
         !host.recoveryBlocked &&
         loadedPageValue(host.policy, "access policy").account(identity).canRead
-          ? await currentSnapshots(host, Object.keys(viewIds)).catch(() => undefined)
+          ? await timingFor(request)
+              .measure("snapshots", () => currentSnapshots(host, Object.keys(viewIds)))
+              .catch(() => undefined)
           : undefined;
       const commentsId = host.commentsHandle
         ? commentsDocumentId(loadedPageValue(host.commentsUuid, "comments UUID"))
         : undefined;
-      return json({
+      const answer = json({
         page_id: loadedPageValue(host.metadata, "metadata").pageId,
         documentId: loadedPageValue(host.metadata, "metadata").documentId,
         // The comments document syncs on the same socket.
@@ -1125,10 +1130,12 @@ export async function run(
             previewHeads: A.getHeads(doc),
           }),
       });
+      return withOpenTiming(answer, timingFor(request));
     }
     if (url.pathname === "/api/sync" && request.method === "GET") {
-      if (host.metadata?.memberListing === 1) await host.prepareListingSocket();
-      return host.connect(request, identity);
+      if (host.metadata?.memberListing === 1)
+        await timingFor(request).measure("listing", () => host.prepareListingSocket());
+      return withOpenTiming(host.connect(request, identity), timingFor(request));
     }
     if (url.pathname === "/api/saved" && request.method === "POST") {
       const { heads, comment_heads, schema_features } = await pageArguments(request);
