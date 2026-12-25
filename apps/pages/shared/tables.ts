@@ -239,7 +239,7 @@ export const cellText = (value: CellValue | null | undefined): string =>
   value === null || value === undefined ? "" : String(value);
 
 /** A stored value carried over to a column's new type. */
-function retyped(type: ColumnType, value: CellValue): CellValue | null {
+export function retypedCell(type: ColumnType, value: CellValue): CellValue | null {
   return typeof value === "string" || !["number", "checkbox"].includes(type)
     ? parseCell(type, String(value))
     : value;
@@ -267,11 +267,11 @@ function label(value: unknown, where: string, limit: number): string {
 }
 
 /**
- * Positions for the ids in `placed`, inserted in order into `order` (ids in
- * display order, `placed` ids left out). `after` maps an id to its anchor:
- * undefined appends, null prepends. Entries that name each other as anchors
- * work, since each is placed before the next is looked up. The host is the
- * only writer, so stored positions are distinct and a gap always exists.
+ * Positions for the ids in `placed`, put into `order` (ids in display order,
+ * `placed` ids left out). Each entry names its anchor: undefined appends, null
+ * prepends. An anchor may be another entry, listed before or after, and
+ * entries that share an anchor keep the order they were sent in. The host is
+ * the only writer, so stored positions are distinct and a gap always exists.
  */
 function placements(
   order: string[],
@@ -281,25 +281,35 @@ function placements(
 ): Map<string, string> {
   const out = new Map<string, string>();
   if (!placed.length) return out;
-  const sequence = [...order];
+  const followers = new Map<string | null, string[]>();
+  const ends: string[] = [];
+  const known = new Set([...order, ...placed.map(([id]) => id)]);
   for (const [id, after] of placed) {
-    if (after === undefined) sequence.push(id);
-    else if (after === null) sequence.unshift(id);
-    else {
-      const at = sequence.indexOf(after);
-      if (at < 0) missing(after);
-      sequence.splice(at + 1, 0, id);
-    }
+    if (after === undefined) ends.push(id);
+    else if (after !== null && !known.has(after)) missing(after);
+    else followers.set(after, [...(followers.get(after) ?? []), id]);
   }
+  // Each id, then what was placed after it. The stack holds what is left to
+  // draw, last first.
+  const sequence: string[] = [];
+  const left = [...(followers.get(null) ?? []), ...order, ...ends].reverse();
+  while (left.length) {
+    const id = left.pop()!;
+    sequence.push(id);
+    const after = followers.get(id);
+    if (after) for (let at = after.length - 1; at >= 0; at--) left.push(after[at]);
+  }
+  // Entries that only name each other are never reached.
+  if (sequence.length < known.size) missing(placed.find(([id]) => !sequence.includes(id))![1]!);
   // One key run per stretch of new ids, between the stored keys around it.
   const fresh = new Set(placed.map(([id]) => id));
   for (let at = 0; at < sequence.length; at++) {
     if (!fresh.has(sequence[at])) continue;
     let end = at;
     while (end < sequence.length && fresh.has(sequence[end])) end++;
-    const left = at > 0 ? (positionOf(sequence[at - 1]) ?? null) : null;
+    const before = at > 0 ? (positionOf(sequence[at - 1]) ?? null) : null;
     const right = end < sequence.length ? (positionOf(sequence[end]) ?? null) : null;
-    const keys = generateNKeysBetween(left, right, end - at);
+    const keys = generateNKeysBetween(before, right, end - at);
     keys.forEach((key, index) => out.set(sequence[at + index], key));
     at = end;
   }
@@ -402,7 +412,7 @@ export function prepareTableMutation(table: TableReader, request: unknown): Prep
       if (deletedRows.has(rowId)) continue;
       const value = table.cell(rowId, columnId);
       if (value === undefined) continue;
-      const next = retyped(change.type, value);
+      const next = retypedCell(change.type, value);
       const problem = next === null ? null : cellProblem(change.type, next);
       if (problem)
         throw new TableRefusal(
@@ -484,16 +494,17 @@ export function prepareTableMutation(table: TableReader, request: unknown): Prep
       }
       if (after !== undefined) placedRows.push([id, after]);
       if (!writes.size && after === undefined) {
-        out.counts.unchanged++;
+        if (!out.rows.has(id)) out.counts.unchanged++;
         continue;
       }
-      out.counts.updated++;
       const target = cellsOf(out, id);
       for (const [columnId, value] of writes) target.set(columnId, value);
     }
   };
   rowEdits(input.upsert_rows, "upsert_rows");
   rowEdits(input.patch_rows, "patch_rows");
+  // Rows whose cells a column's new type converted are updates too.
+  out.counts.updated = out.rows.size - out.counts.inserted;
   if (table.rowCount - out.counts.deleted + out.counts.inserted > TABLE_LIMITS.rows)
     invalid(`A table holds at most ${TABLE_LIMITS.rows} rows`);
   if (placedRows.length) {
@@ -559,7 +570,14 @@ export const TABLE_QUERY_FIELDS = Object.freeze([
   "limit",
   "offset",
 ] as const);
-export const QUERY_LIMITS = Object.freeze({ default: 100, max: 1_000, bytes: 128 * 1024 });
+export const QUERY_LIMITS = Object.freeze({
+  default: 100,
+  max: 1_000,
+  bytes: 128 * 1024,
+  /** Code units in `search`, and in a `contains` value. Each is looked for in
+   * every row. */
+  text: 500,
+});
 
 // Code-unit order, so a sort is the same on every host and in every browser.
 // Dates are ISO text, which this orders correctly within one precision.
@@ -614,8 +632,11 @@ export function queryTable(table: TableSnapshot, input: TableQuery) {
       continue;
     }
     if (op === "contains") {
-      if (typeof value !== "string" || !value) invalid("contains takes text");
-      const needle = String(value).toLowerCase();
+      // Part of a cell's text, so not read as a value of the column's type.
+      const needle = cellText(condition.value as CellValue | undefined).toLowerCase();
+      if (!needle) invalid("contains takes text");
+      if (needle.length > QUERY_LIMITS.text)
+        invalid(`contains takes at most ${QUERY_LIMITS.text} characters`);
       tests.push(({ cells }) => cellText(cells[id]).toLowerCase().includes(needle));
       continue;
     }
@@ -635,7 +656,9 @@ export function queryTable(table: TableSnapshot, input: TableQuery) {
   }
   if (query.search !== undefined) {
     if (typeof query.search !== "string" || !query.search.trim()) invalid("search takes text");
-    const words = query.search!.toLowerCase().trim().split(/\s+/);
+    if (query.search!.length > QUERY_LIMITS.text)
+      invalid(`search takes at most ${QUERY_LIMITS.text} characters`);
+    const words = [...new Set(query.search!.toLowerCase().trim().split(/\s+/))];
     tests.push(({ cells }) => {
       const text = Object.values(cells).map(cellText).join("\n").toLowerCase();
       return words.every((word) => text.includes(word));

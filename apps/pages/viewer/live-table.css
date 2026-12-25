@@ -21,6 +21,9 @@
   padding: 0;
   cursor: pointer;
 }
+.live-table:focus {
+  outline: 0;
+}
 .live-table :is(button, input, textarea, a, .live-cell):focus-visible {
   outline: 1px solid var(--ring);
   outline-offset: 0;
@@ -264,6 +267,18 @@
 .live-table-problem {
   margin: 8px 0 0;
   font-size: 13px;
+}
+.live-table-problem p {
+  margin: 0;
+}
+.live-table-problem blockquote {
+  max-height: 30svh;
+  overflow-y: auto;
+  margin: 6px 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 /* A column's or row's menu, in the top layer so the scroller can't clip it. */
 .live-table .live-table-menu {

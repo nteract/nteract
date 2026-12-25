@@ -323,7 +323,15 @@ const tableRow = {
   },
   required: ["row_id"],
 };
-const tableRows = (description: string) => ({ type: "array", items: tableRow, description });
+const tableRows = (description: string, items = tableRow) => ({
+  type: "array",
+  items,
+  description,
+});
+const patchRow = {
+  ...tableRow,
+  properties: { ...tableRow.properties, expected: { type: "object" } },
+};
 /** MCP clients treat an absent hint as its default: a write that is
  * destructive, non-idempotent and open-world. Every tool states all four. */
 
@@ -638,7 +646,10 @@ export const tools: McpToolDescriptor[] = [
       },
       delete_columns: { type: "array", items: string },
       upsert_rows: tableRows("Create or merge. cells: column_id -> value; null clears."),
-      patch_rows: tableRows("Merge into existing rows only."),
+      patch_rows: tableRows(
+        "Merge into existing rows only. expected: values you last read; refused if changed.",
+        patchRow,
+      ),
       delete_rows: { type: "array", items: string },
       nonce,
     },

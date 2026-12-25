@@ -6,8 +6,9 @@
  *
  * The renderer (live-table.tsx) is part of the editor chunk, since nearly all it
  * imports already is and a chunk of its own would split that code into many.
- * It mounts near the viewport, under dataframeLifecycle's rules. An unconfirmed edit lives with the session, not
- * the widget, so redrawing or scrolling away doesn't lose it.
+ * It mounts near the viewport, under dataframeLifecycle's rules. An unconfirmed
+ * edit lives with the session, not the widget, so redrawing or scrolling away
+ * doesn't lose it.
  */
 import { ChangeSet, Elt } from "wordgard/doc";
 import { Decoration, Widget } from "wordgard/editor";
@@ -15,6 +16,7 @@ import { GardSelection } from "wordgard/state";
 import { PagesLiveTable } from "../model/wordgard-doc.ts";
 import { readTableNode } from "../shared/tables.ts";
 import * as renderer from "./live-table.tsx";
+import { Store, type ReadableStore } from "./store.ts";
 import type { TableReplicas } from "./table-replicas.ts";
 import { dataframeLifecycle } from "./wordgard-dataframes.ts";
 import type { DataframeLifecycleHandle } from "./wordgard-dataframes.ts";
@@ -25,14 +27,15 @@ type LiveTableValue = {
   tableId: string;
   pageId: string;
   tables: Tables | null;
-  canWrite: () => boolean;
+  editable$: ReadableStore<boolean>;
 };
 
+const READ_ONLY = new Store(false);
 const lifecycles = new WeakMap<Node, DataframeLifecycleHandle>();
 
 const liveTable: Widget.Type<LiveTableValue> = Widget.define({
   eq: (a, b) => a.tableId === b.tableId && a.pageId === b.pageId && a.tables === b.tables,
-  render({ tableId, pageId, tables, canWrite }) {
+  render({ tableId, pageId, tables, editable$ }) {
     const dom = document.createElement("section");
     dom.className = "wordgard-widget wordgard-live-table";
     dom.dataset.tableId = tableId;
@@ -51,7 +54,7 @@ const liveTable: Widget.Type<LiveTableValue> = Widget.define({
         canvas,
         status,
         announce,
-        attrs: { held: tables?.hold(tableId) ?? null, pageId, tableId, canWrite },
+        attrs: { held: tables?.hold(tableId) ?? null, pageId, tableId, editable$ },
         load: async () => renderer,
         onUnavailable: reportRendererUnavailable,
       }),
@@ -76,11 +79,12 @@ const liveTable: Widget.Type<LiveTableValue> = Widget.define({
 export function wordgardLiveTables({
   pageId,
   tables = null,
-  canWrite = () => false,
+  editable$ = READ_ONLY,
 }: {
   pageId: string;
   tables?: Tables | null;
-  canWrite?: () => boolean;
+  /** Whether this person may edit now. An open table follows it. */
+  editable$?: ReadableStore<boolean>;
 }) {
   return [
     Decoration.Tag.shape(
@@ -91,7 +95,7 @@ export function wordgardLiveTables({
             tableId: readTableNode(tag.param)?.table_id ?? "",
             pageId,
             tables,
-            canWrite,
+            editable$,
           }),
         ]),
       { atom: true },

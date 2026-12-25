@@ -14,6 +14,14 @@ test("the table-cell table runs through the pure machine", async () => {
   assert.deepEqual([pairs, unreachable], [60, 0]);
 });
 
+/** The synced copy at mutation `seq`, holding the rows these tests edit. */
+const held = (seq) => ({
+  title: "Evals",
+  seq,
+  columns: [{ id: "name", name: "Name", type: "text", position: "a0" }],
+  rows: ["a", "b"].map((id) => ({ id, position: id, cells: {} })),
+});
+
 /** TableEdits over a host whose answers the test gives one at a time. */
 function harness() {
   const scheduler = new VirtualTimeScheduler();
@@ -48,9 +56,9 @@ test("a cell keeps the person's value until the synced copy holds it", async () 
   await h.answer({ status: "ok", seq: 4 });
   assert.equal(h.shown("Old"), "New", "confirmed, and the copy is behind");
   assert.equal(h.edits.unsaved, false);
-  h.edits.synced(3);
+  h.edits.synced(held(3));
   assert.equal(h.shown("Old"), "New");
-  h.edits.synced(4);
+  h.edits.synced(held(4));
   assert.equal(h.shown("New"), "New");
   assert.equal(h.edits.cells$.snapshot().size, 0);
 });
@@ -58,7 +66,7 @@ test("a cell keeps the person's value until the synced copy holds it", async () 
 test("a copy that syncs before the answer needs no second look", async () => {
   const h = harness();
   h.commit("New");
-  h.edits.synced(4);
+  h.edits.synced(held(4));
   assert.equal(h.shown("New"), "New");
   await h.answer({ status: "ok", seq: 4 });
   assert.equal(h.edits.cells$.snapshot().size, 0);
@@ -113,7 +121,17 @@ test("someone else's change asks, and keeping mine writes over the value shown",
   assert.deepEqual([h.sent[1].cells.name, h.sent[1].expected.name], ["Mine", "Theirs"]);
 });
 
-test("cells save apart, and closing drops the retry timers", async () => {
+test("bad text typed while a write is unanswered is kept and explained", async () => {
+  const h = harness();
+  h.commit("One");
+  h.edits.step("a", "name", { type: "invalid", value: "bad", message: "No." });
+  assert.equal(h.shown(null), "bad");
+  await h.answer({ status: "ok", seq: 1 });
+  assert.deepEqual(h.edits.state("a", "name"), { name: "refused", value: "bad", message: "No." });
+  assert.equal(h.sent.length, 1);
+});
+
+test("cells save apart, and closing sends a waiting write once more", async () => {
   const h = harness();
   h.commit("A");
   h.commit("B", null, "b");
@@ -126,5 +144,8 @@ test("cells save apart, and closing drops the retry timers", async () => {
   assert.equal(h.edits.state("b", "name").name, "retrying");
   h.edits.close();
   h.scheduler.flush();
-  assert.equal(h.sent.length, 2);
+  assert.deepEqual(
+    h.sent.map(({ row_id }) => row_id),
+    ["a", "b", "b"],
+  );
 });

@@ -27,28 +27,37 @@
       "synced",
       "behind",
       "queued",
-      "queued-same"
+      "queued-same",
+      "queued-invalid"
     ],
     "saving/changed": [
       "sent",
-      "queued"
+      "queued",
+      "queued-invalid"
     ],
     "saving/refused": [
       "sent",
-      "queued"
+      "queued",
+      "queued-invalid"
     ],
     "saving/failed": [
       "sent",
-      "queued"
+      "queued",
+      "queued-invalid"
     ],
     "retrying/timer": [
       "same",
       "newer",
+      "invalid",
       "stale"
     ],
     "settling/synced": [
       "reached",
       "behind"
+    ],
+    "retrying/commit": [
+      "valid",
+      "invalid"
     ]
   },
   "rows": [
@@ -472,7 +481,8 @@
           "landed": "B"
         },
         "effects": []
-      }
+      },
+      "case": "valid"
     },
     {
       "label": "the same write goes again",
@@ -952,30 +962,6 @@
       }
     },
     {
-      "label": "invalid doesn't apply in saving",
-      "state": {
-        "name": "saving",
-        "value": "B",
-        "base": "A",
-        "attempt": 1
-      },
-      "event": {
-        "type": "invalid",
-        "value": "y",
-        "message": "No."
-      },
-      "expect": {
-        "state": {
-          "name": "saving",
-          "value": "B",
-          "base": "A",
-          "attempt": 1
-        },
-        "effects": [],
-        "rejected": "invalid doesn't apply in saving"
-      }
-    },
-    {
       "label": "timer doesn't apply in saving",
       "state": {
         "name": "saving",
@@ -1063,32 +1049,6 @@
         },
         "effects": [],
         "rejected": "discard doesn't apply in saving"
-      }
-    },
-    {
-      "label": "invalid doesn't apply in retrying",
-      "state": {
-        "name": "retrying",
-        "value": "B",
-        "base": "A",
-        "attempt": 2,
-        "landed": "B"
-      },
-      "event": {
-        "type": "invalid",
-        "value": "y",
-        "message": "No."
-      },
-      "expect": {
-        "state": {
-          "name": "retrying",
-          "value": "B",
-          "base": "A",
-          "attempt": 2,
-          "landed": "B"
-        },
-        "effects": [],
-        "rejected": "invalid doesn't apply in retrying"
       }
     },
     {
@@ -1679,6 +1639,235 @@
         },
         "effects": [],
         "rejected": "keep doesn't apply in refused"
+      }
+    },
+    {
+      "label": "bad text waits for the write before it",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "invalid",
+        "value": "y",
+        "message": "No."
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 1,
+          "queued": {
+            "value": "y",
+            "message": "No."
+          }
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "bad text during the wait is kept",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "invalid",
+        "value": "y",
+        "message": "No."
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "y",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B",
+          "message": "No."
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the waiting bad text is refused once the write lands",
+      "case": "queued-invalid",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "y",
+          "message": "No."
+        }
+      },
+      "event": {
+        "type": "saved",
+        "seq": 7,
+        "synced": 6
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "y",
+          "message": "No."
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "bad text hides a conflict it would replace",
+      "case": "queued-invalid",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "y",
+          "message": "No."
+        }
+      },
+      "event": {
+        "type": "changed",
+        "current": "T"
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "y",
+          "message": "No."
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "bad text replaces the refused value",
+      "case": "queued-invalid",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "y",
+          "message": "No."
+        }
+      },
+      "event": {
+        "type": "refused",
+        "message": "Too long."
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "y",
+          "message": "No."
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the retry keeps the bad text",
+      "case": "queued-invalid",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "y",
+          "message": "No."
+        }
+      },
+      "event": {
+        "type": "failed"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "y",
+          "base": "A",
+          "attempt": 1,
+          "landed": "B",
+          "message": "No."
+        },
+        "effects": [
+          {
+            "type": "schedule",
+            "attempt": 1,
+            "delay": 500
+          }
+        ]
+      }
+    },
+    {
+      "label": "a good value replaces the bad text",
+      "case": "invalid",
+      "state": {
+        "name": "retrying",
+        "value": "y",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B",
+        "message": "No."
+      },
+      "event": {
+        "type": "commit",
+        "value": "D",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "D",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the retry sends what may have landed, never the bad text",
+      "case": "invalid",
+      "state": {
+        "name": "retrying",
+        "value": "y",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B",
+        "message": "No."
+      },
+      "event": {
+        "type": "timer",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 3,
+          "queued": {
+            "value": "y",
+            "message": "No."
+          }
+        },
+        "effects": [
+          {
+            "type": "send",
+            "value": "B",
+            "expected": "A",
+            "attempt": 3
+          }
+        ]
       }
     }
   ]
