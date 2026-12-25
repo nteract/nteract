@@ -21,7 +21,7 @@
 import * as A from "@automerge/automerge/slim";
 import { addressIndex, resolveAddressFor } from "./addresses.ts";
 import { blockReads } from "./block-reads.ts";
-import { refused } from "./edit-refusals.ts";
+import { forOperation, refused } from "./edit-refusals.ts";
 import { normalizeKey, ROW_OPS } from "./keyed-tables-shape.ts";
 import { parseInlineMarkdown } from "./markdown-inline.ts";
 import { isKnownMark, markExpand, updateSpansConfig } from "./marks.ts";
@@ -145,6 +145,11 @@ function columnOf(columns: Map<string, number>, name: string, field: string): nu
 
 /** Check a row operation's own fields, before anything is read. */
 export function validateRowOperation(op: RowOperation): void {
+  if (typeof op.node_id !== "string")
+    throw badField(
+      `${String(op.op)} needs node_id, the table's id: table.node_id in a read_page rows answer`,
+      "node_id",
+    );
   if (op.key !== undefined && (typeof op.key !== "string" || !op.key.trim()))
     throw badField("key must be the header text of the column that identifies a row", "key");
   if (op.op === "delete_rows") {
@@ -556,9 +561,9 @@ const placeOf = (
 };
 
 /**
- * Check row operations that read `base` against `current`, the Page now. They
- * depend on the rows and columns they name and on nothing else, so prose and
- * other rows may change freely. Returns false when a table the operations
+ * Check a batch's row operations, which read `base`, against `current`, the
+ * Page now. They depend on the rows and columns they name and on nothing
+ * else, so prose and other rows may change freely. Returns false when a table the operations
  * name wasn't in `base`: page scope decides that request.
  *
  * Throws edit_conflict, naming each row, when since `base`:
@@ -574,14 +579,14 @@ const placeOf = (
 export function guardRowEdits(
   current: A.Doc<PageDoc>,
   base: A.Doc<PageDoc>,
-  ops: readonly RowOperation[],
+  operations: readonly RowOperation[],
 ): boolean {
   const now = { doc: current, reads: blockReads(current) };
   const was = { doc: base, reads: blockReads(base) };
   const nowIndex = addressIndex(current, now.reads);
   const wasIndex = addressIndex(base, was.reads);
   const conflicts: RowConflict[] = [];
-  for (const op of ops) {
+  const check = (op: RowOperation): boolean => {
     validateRowOperation(op);
     const { node_id } = op;
     const wasPlace = placeOf(base, wasIndex, op);
@@ -589,7 +594,7 @@ export function guardRowEdits(
     const nowPlace = placeOf(current, nowIndex, op);
     if (!nowPlace) {
       conflicts.push({ node_id, reason: "table_deleted" });
-      continue;
+      return true;
     }
     const wasRows = tableRows(base, wasPlace, was.reads);
     const nowRows = tableRows(current, nowPlace, now.reads);
@@ -602,7 +607,7 @@ export function guardRowEdits(
     const wasKey = keyOf(wasRows),
       nowKey = keyOf(nowRows);
     // Neither names a key column: the operation itself refuses that.
-    if (wasKey < 0 && nowKey < 0) continue;
+    if (wasKey < 0 && nowKey < 0) return true;
     const cellId = (doc: A.Doc<PageDoc>, place: TablePlace, cell: TableCellInfo | undefined) =>
       cell?.hasMarker ? A.getCursor(doc, textPath(place.key), cell.start) : null;
     const wasHeader = wasRows[0].cells,
@@ -613,7 +618,7 @@ export function guardRowEdits(
       cellId(base, wasPlace, wasHeader[wasKey]) !== cellId(current, nowPlace, nowHeader[nowKey])
     ) {
       conflicts.push({ node_id, reason: "key_column_changed" });
-      continue;
+      return true;
     }
     const wasColumns = columnsByName(wasRows[0]),
       nowColumns = columnsByName(nowRows[0]);
@@ -657,7 +662,10 @@ export function guardRowEdits(
           conflicts.push({ node_id, reason: "cell_changed", key, column: name.trim() });
       }
     }
-  }
+    return true;
+  };
+  for (const [index, op] of operations.entries())
+    if (ROW_OPS.has(op.op) && !forOperation(index, op, () => check(op))) return false;
   if (conflicts.length) conflict(A.getHeads(current), conflicts);
   return true;
 }

@@ -210,6 +210,30 @@ test("refusals name what is wrong with a request", () => {
       () => edit(target, [op]),
       (error) => assert.equal(error.editReason, reason, `${JSON.stringify(op)}: ${error.message}`),
     );
+  // At a revision the Page has moved past, the same request gets the same answer.
+  const moved = type(A.clone(doc, { actor: PERSON }), "A-3", 2, "!");
+  for (const [op, reason] of [
+    [{ op: "patch_rows", rows: [{ ID: "A-1" }] }, "field_invalid"],
+    [{ op: "patch_rows", node_id: "table", rows: [{ ID: "A-1" }] }, "address_malformed"],
+    [{ op: "upsert_rows", node_id, rows: [] }, "field_invalid"],
+    [{ op: "upsert_rows", node_id, rows: [{ Status: "x" }] }, "field_invalid"],
+    [{ op: "upsert_rows", node_id, rows: [{ ID: "A-1", Owner: "a\nb" }] }, "field_invalid"],
+    [{ op: "delete_rows", node_id, keys: ["A-1", "A-1"] }, "field_invalid"],
+  ]) {
+    const batch = [{ op: "insert_markdown", markdown: "More" }, op];
+    const named = (error) => {
+      assert.equal(error.editReason, reason, error.message);
+      assert.equal(error.editAt.index, 1);
+    };
+    refusal(() => edit(doc, batch), named);
+    refusal(
+      () => rebaseEdits(moved, A.getHeads(doc), batch),
+      (error) => {
+        named(error);
+        assert.deepEqual([error.status, error.code], [400, "invalid_edit_selector"]);
+      },
+    );
+  }
 });
 
 test("duplicate and empty keys are kept, read with an address, and never guessed at", () => {

@@ -40,6 +40,7 @@ import {
   rebasePassageEdits,
   revisionHeads,
   revisionSnapshot,
+  selectorRefusal,
 } from "./passage-edits.ts";
 
 type PageDoc = import("../types/pages.d.ts").PageDoc;
@@ -197,7 +198,11 @@ export function rebaseEdits(
   if (rowEdits.length) {
     const snapshot = revisionSnapshot(current, heads);
     try {
-      if (!guardRowEdits(current, snapshot.doc, rowEdits)) return null;
+      if (!guardRowEdits(current, snapshot.doc, ops)) return null;
+    } catch (error) {
+      // A malformed operation is refused as it is at a current revision.
+      const { code, editReason } = error as { code?: unknown; editReason?: unknown };
+      throw code === undefined && editReason !== undefined ? selectorRefusal(error) : error;
     } finally {
       snapshot.free();
     }

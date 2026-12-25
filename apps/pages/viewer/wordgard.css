@@ -1082,6 +1082,15 @@
 .wordgard-document wg-content .pages-table-block[data-table-large] td {
   contain: layout;
 }
+/* The row without a line below it is the last one drawn, not the last stored. */
+.wordgard-document wg-content [data-table-view] tr {
+  & > :is(td, th) {
+    border-bottom: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  }
+  &[data-row-last] > :is(td, th) {
+    border-bottom: 0;
+  }
+}
 /* Rows drawn in another order need a flex parent, and so columns of their
    own: a grid with the column widths the table was given. */
 .wordgard-document wg-content [data-table-view="sorted"] table {

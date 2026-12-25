@@ -155,8 +155,14 @@ test("sorting and filtering change the drawing and not the document", () => {
   const tools = wg.contentDOM.querySelector(".pages-table-tools");
   change(tools.querySelector("select"), "0");
   assert.deepEqual(drawn(wg), ["ID", "a", "b", "c", "c"]);
+  const last = () => wg.contentDOM.querySelectorAll("tr[data-row-last]");
+  assert.deepEqual(
+    [...last()].map((row) => row.cells[1].textContent),
+    ["4"],
+  );
   tools.querySelector("button").click();
   assert.deepEqual(drawn(wg), ["ID", "c", "c", "b", "a"]);
+  assert.equal(last()[0].cells[0].textContent, "a");
   change(tools.querySelector("input"), "C");
   assert.deepEqual(drawn(wg), ["ID", "c", "c"]);
   assert.match(tools.textContent, /2 of 4 rows/);
@@ -165,6 +171,7 @@ test("sorting and filtering change the drawing and not the document", () => {
   change(tools.querySelector("input"), "");
   change(tools.querySelector("select"), "");
   assert.deepEqual(drawn(wg), ["ID", "b", "a", "c", "c"]);
+  assert.equal(last().length, 0);
   wg.dom.remove();
 });
 
