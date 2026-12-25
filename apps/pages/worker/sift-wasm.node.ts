@@ -17,6 +17,7 @@ export {
   parquet_row_group_ranges,
   parquet_append_row_group,
   get_viewport,
+  parquet_to_ipc_bounded,
   free,
   allocated_bytes,
   set_allocation_cap,

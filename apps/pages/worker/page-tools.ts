@@ -12,6 +12,7 @@ import { checkValidatedSources, setSources, validatedSourceBatch } from "../mode
 import { checkViewBindings, readView, setView, validateViewOperation } from "../model/view-doc.ts";
 import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.ts";
 import { inlineSourceArguments, storeInlineSources } from "./inline-sources.ts";
+import { keyedAssets, keyedOperations } from "./source-rows.ts";
 import type { SourceBytesCache } from "./source-bytes.ts";
 import { MAX_VIEWS, validViewId } from "../shared/views.ts";
 import { viewDocUuid } from "../shared/document-ids.ts";
@@ -383,6 +384,7 @@ export async function writeSources(
   }
 
   const mediaTypes = new Map<string, string>();
+  let keyed: Awaited<ReturnType<typeof keyedAssets>> | undefined;
   let importWarnings: Awaited<ReturnType<typeof sourceImportWarnings>> = [];
   // Stored on the source as its writer's agent, so the retry fingerprint
   // covers it, as a comment's does.
@@ -433,10 +435,10 @@ export async function writeSources(
       schemaDoc: () => loadedPageValue(host.handle, "document handle").doc(),
       pageHeads: () => A.getHeads(loadedPageValue(host.handle, "document handle").doc()),
       prepare: async () => {
-        let checkedBatch;
+        let checkedBatch, previous;
         try {
           checkedBatch = validatedSourceBatch(args.operations);
-          checkValidatedSources(handle.doc(), checkedBatch.operations);
+          previous = checkValidatedSources(handle.doc(), checkedBatch.operations);
         } catch (error) {
           throw sourceRefusal(error);
         }
@@ -495,6 +497,19 @@ export async function writeSources(
           if (cache) for (const [assetId, { bytes }] of inline) cache.put(assetId, bytes);
           for (const assetId of inline.keys()) await checkAsset({ assetId });
         }
+        const withKeys = keyedOperations(checkedBatch.operations, previous);
+        if (withKeys.length) {
+          // A Parquet file's rows are stored as CSV, so access comes first.
+          loadedPageValue(host.policy, "access policy").account(await host.identify(request), true);
+          keyed = await keyedAssets(
+            host,
+            withKeys.map((op) => ({
+              ...op,
+              asset_id: op.asset_id ?? resolvedCopies.get(op.source_id)?.asset_id ?? "",
+            })),
+            mediaTypes,
+          );
+        }
         // Each loaded view that follows a module this batch changes is
         // checked against the new code; its findings are warnings.
         const resolvedOps = checkedBatch.operations.map((op) => {
@@ -528,6 +543,7 @@ export async function writeSources(
               mediaTypes,
               by: authorOf(publicIdentity(identity), agent),
               resolvedCopies: parseSourceCopies(body.source_copies),
+              keyed,
             }).map((edit, index) =>
               importWarnings[index]?.length ? { ...edit, warnings: importWarnings[index] } : edit,
             ),

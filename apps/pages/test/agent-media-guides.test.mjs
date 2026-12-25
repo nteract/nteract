@@ -10,6 +10,7 @@ import {
   mediaGuide,
 } from "../agent-media-guides.ts";
 import { agentSubGuide, CONNECT_CLIENT_GUIDES, CORE_GUIDES } from "../agent-guide.ts";
+import { ROW_OPS, checkRowOperation } from "../model/source-rows.ts";
 import { validateSourceOperation } from "../model/sources-doc.ts";
 import { inspectOutputAsset } from "../shared/output-assets.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
@@ -222,6 +223,8 @@ test("published tool examples pass current source and view validators", () => {
           } else if (op.op === "set_view") {
             validateViewOperation(op);
             views++;
+          } else if (ROW_OPS.includes(op.op)) {
+            checkRowOperation(op);
           } else if (op.op === "insert_markdown") {
             // The new-Page recipe appends prose between views.
             validateEditFields(op);

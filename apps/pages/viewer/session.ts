@@ -988,6 +988,23 @@ export class PageSession {
     this.views.connected();
   }
 
+  /** Send one row edit of a keyed source to the Page host, which answers with
+   * the source revision that holds it. `nonce` names the edit, so sending it
+   * again after a lost answer writes it once. */
+  async saveSourceRows(
+    op: import("../model/source-rows.ts").RowOperation,
+    nonce: string,
+  ): Promise<number> {
+    const receipt = (await request(`/api/pages/${encodeURIComponent(this.pageId)}/source-rows`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ nonce, operations: [op] }),
+    })) as { result?: { edits?: { source_revision?: string }[] } } | null;
+    const revision = Number(receipt?.result?.edits?.[0]?.source_revision);
+    if (!Number.isSafeInteger(revision)) throw Error("The host didn't confirm this edit");
+    return revision;
+  }
+
   /** Send an authenticated shared view state mutation to `PageHost`. */
   async saveViewState(
     patchRequest: import("../shared/view-state.ts").StatePatchRequest,

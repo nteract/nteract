@@ -26,6 +26,7 @@ export const LAZY_STYLES = Object.freeze({
   "formatting-toolbar.css": "after",
   "get-started.css": "after",
   "go-to.css": "after",
+  "keyed-grid.css": "after",
   "library-list.css": "after",
   "page-menu.css": "after",
   "page-outline.css": "after",

@@ -18,6 +18,10 @@ import {
 } from "./sift-dataset.ts";
 import { followSource, markDrawnVersion } from "./source-follow.ts";
 
+// The editable grid shares this chunk. The build's _headers file has a rule per
+// lazy chunk and no room for another.
+export { mountKeyed } from "./keyed-grid.tsx";
+
 export type DataframeBinding = { source_id?: string; revision?: string; asset_id?: string };
 export type MountOptions = {
   src?: string;
@@ -26,6 +30,7 @@ export type MountOptions = {
   sources?: import("./page-source-store.ts").PageSourceStore | null;
   media_type?: string;
   request?: typeof fetch;
+  rows?: import("./wordgard-dataframes.ts").RowWriter | null;
 };
 
 setWasmUrl(SIFT_WASM_URL);

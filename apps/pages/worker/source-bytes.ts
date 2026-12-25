@@ -116,6 +116,14 @@ export class SourceBytesCache {
     this.#evict();
   }
 
+  /** Forget `assetId`, so the versions row writes replace don't push modules
+   * out. A later read of a pinned revision fetches it again. */
+  drop(assetId: string): void {
+    const entry = this.#entries.get(assetId);
+    if (entry) this.#totalBytes -= entry.bytes.byteLength;
+    this.#entries.delete(assetId);
+  }
+
   /** Read UTF-8 text for `assetId` bounded to `maxBytes`. Serves from memory
    * when a complete copy or a prefix of at least `maxBytes` is held; otherwise
    * fetches a bounded R2 range and caches/upgrades the entry. */

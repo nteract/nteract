@@ -13,11 +13,14 @@ import {
   INLINE_SOURCE_MEDIA_TYPES,
   INLINE_SOURCE_MAX_BYTES,
   INLINE_SOURCE_BATCH_MAX_BYTES,
+  MAX_COLUMN_NAME,
+  tableShapeOf,
 } from "../shared/sources.ts";
 
 export { MAX_SOURCE_NAME, MAX_SOURCES, MAX_SOURCE_IDS };
 
 export type SourcesDoc = import("../types/pages.d.ts").SourcesDoc;
+export type TableShape = import("../shared/sources.ts").TableShape;
 export type StoredAuthor = import("./author.ts").StoredAuthor;
 export type SourceErrorCode = keyof typeof STATUS;
 export type SourceUpstreamStored = {
@@ -54,9 +57,12 @@ export type SourceSummary = {
   source_revision: string;
   asset_id: string;
   media_type: string;
+  /** The key column of a source that takes row writes. */
+  key?: string;
   upstream?: SourceUpstream;
 };
 export type SourceRecord = SourceSummary & {
+  columns?: TableShape["columns"];
   producer: { kind: string; at: string; by: StoredAuthor };
   history: SourceHistoryState[];
   history_truncated: boolean;
@@ -76,7 +82,11 @@ export type SetSourceOperation = {
   source_from?: SourceFromRef;
   replace_modified?: boolean;
   source_revision?: string | null;
+  key?: string | null;
 };
+/** A keyed source's stored file and what it declares: `asset_id` is the CSV a
+ * Parquet asset was converted to, or the asset the operation names. */
+export type KeyedAsset = { asset_id: string; media_type: string; shape: TableShape };
 export type DeleteSourceOperation = {
   op: "delete_source";
   source_id: string;
@@ -88,6 +98,7 @@ export type SourceEditReceipt =
       op: "set_source";
       source_id: string;
       source_revision: string;
+      key?: string;
       upstream?: SourceUpstreamStored;
     }
   | { op: "delete_source"; source_id: string };
@@ -113,6 +124,11 @@ export type SourceEditReceipt =
  *         revision: string,        // upstream source_revision at copy time
  *         asset_id: string,        // copied asset_id; reads derive modified = current.asset_id !== upstream.asset_id
  *       },
+ *       table?: {                  // a keyed source, which takes row writes
+ *         key: string,             // the key column's name
+ *         columns: [{ name, type }], // every column, in file order (source-rows.ts)
+ *       },
+ *       rows_since?: string,       // ISO 8601: when the last state's run of row writes began
  *       history: [                 // oldest first, at most SOURCE_HISTORY_LIMIT
  *         { revision, name, media_type, asset_id, at, by },
  *       ],
@@ -141,6 +157,12 @@ export type SourceEditReceipt =
  * doesn't. Older states remain in the document's Automerge history, but no
  * read returns them.
  *
+ * Row writes (setSourceRows) are many and small, so a run of them shares one
+ * history state: each raises `revision` and replaces the state its run
+ * started, until ROW_RUN_MS after `rows_since` or a set_source, which starts
+ * a new state. The state before a run, such as the last whole-file upload,
+ * stays.
+ *
  * A tombstone replaces a deleted source's whole entry. Its id is retired: no
  * read returns it as a source, it still counts toward MAX_SOURCE_IDS, and a
  * write that names it is refused, so the id is never reused. `at` and `by`
@@ -162,6 +184,7 @@ const FIELDS = [
   "source_from",
   "replace_modified",
   "source_revision",
+  "key",
 ];
 const DELETE_FIELDS = ["op", "source_id", "source_revision"];
 const SOURCE_FROM_FIELDS = ["project_id", "page_id", "source_id", "revision"];
@@ -269,6 +292,8 @@ const writerCopy = (by: StoredAuthor): StoredAuthor => ({
 
 /** How many states a source's `history` list holds: the newest. */
 export const SOURCE_HISTORY_LIMIT = 50;
+/** How long a run of row writes keeps replacing one history state. */
+export const ROW_RUN_MS = 10 * 60 * 1000;
 
 const STATE_FIELDS = ["revision", "name", "media_type", "asset_id", "at", "by"];
 /**
@@ -424,18 +449,20 @@ function project(id: string, entry: unknown): SourceRecord {
     by,
   });
   if (!history) fail("invalid_source", "Malformed source history");
+  const table = tableShapeOf(entry.table);
   return {
     source_id: id,
     name: entry.name,
     source_revision: entry.revision,
     asset_id: current.asset_id,
     media_type: current.media_type,
+    ...(table && { key: table.key, columns: table.columns }),
     ...(upstream && { upstream }),
     producer: { kind: producer.kind, at: producer.at, by },
     history,
-    // Each write raises the revision by one and appends one state, so a list
-    // that kept every state holds exactly `revision` of them. Fewer means the
-    // cap dropped older ones from the front.
+    // Each write raises the revision by one, so a list that kept every state
+    // holds exactly `revision` of them. Fewer means the cap dropped older ones
+    // from the front, or a run of row writes shares one.
     history_truncated: Number(entry.revision) > history.length,
   };
 }
@@ -489,6 +516,7 @@ export function listSources(
       const {
         producer: _producer,
         history: _history,
+        columns: _columns,
         history_truncated: _truncated,
         ...source
       } = project(id, sources[id]);
@@ -630,6 +658,12 @@ export function validateSourceOperation(op: unknown): SourceOperation {
     if (sourceNameHasControl(op.name))
       fail("invalid_source", "name can't hold control characters such as a newline or NUL");
   }
+  if (
+    op.key !== undefined &&
+    op.key !== null &&
+    !(typeof op.key === "string" && op.key && op.key.length <= MAX_COLUMN_NAME)
+  )
+    fail("invalid_source", "key is the name of the column that identifies a row, or null for none");
   const inline = Object.hasOwn(op, "text");
   const byAsset = Object.hasOwn(op, "asset_id");
   const bySource = Object.hasOwn(op, "source_from");
@@ -725,11 +759,14 @@ export function setSources(
     by: writer,
     at = new Date().toISOString(),
     resolvedCopies,
+    keyed,
   }: {
     mediaTypes: ReadonlyMap<string, string>;
     by: StoredAuthor;
     at?: string;
     resolvedCopies?: ReadonlyMap<string, ResolvedSourceCopy>;
+    /** The keyed file each source with a key holds after this write, by id. */
+    keyed?: ReadonlyMap<string, KeyedAsset>;
   },
 ): SourceEditReceipt[] {
   const by = boundedWriter(writer);
@@ -750,8 +787,12 @@ export function setSources(
     if (op.source_from && !copied) throw Error("A copied source has no resolved upstream record");
     const upstream = copied ? storedUpstreamOf(copied.upstream) : undefined;
     if (copied && !upstream) throw Error("A copied source has a malformed upstream record");
-    const assetId = copied ? copied.asset_id : op.asset_id;
-    const mediaType = assetId !== undefined ? mediaTypes.get(assetId) : undefined;
+    const table = keyed?.get(id);
+    if (!table && (op.key || (previous?.key && op.key !== null)))
+      throw Error("A keyed source's rows were not read");
+    const assetId = table?.asset_id ?? (copied ? copied.asset_id : op.asset_id);
+    const mediaType =
+      table?.media_type ?? (assetId !== undefined ? mediaTypes.get(assetId) : undefined);
     if (typeof mediaType !== "string" || typeof assetId !== "string")
       throw Error("A source's asset has no checked media type");
     const revision = String(previous ? Number(previous.source_revision) + 1 : 1);
@@ -766,6 +807,7 @@ export function setSources(
         current,
         producer,
         ...(upstream && { upstream }),
+        ...(table && { table: table.shape }),
         history: [state],
       };
     } else {
@@ -775,6 +817,9 @@ export function setSources(
       if (previous.asset_id !== current.asset_id || previous.media_type !== current.media_type)
         entry.current = current;
       if (upstream) entry.upstream = upstream;
+      if (table) entry.table = table.shape;
+      else if (entry.table !== undefined) delete entry.table;
+      if (entry.rows_since !== undefined) delete entry.rows_since;
       entry.producer = producer;
       const history = entry.history as SourceHistoryState[];
       history.push(state);
@@ -785,9 +830,55 @@ export function setSources(
       op: "set_source",
       source_id: id,
       source_revision: revision,
+      ...(table && { key: table.shape.key }),
       ...(upstream && { upstream: { ...upstream } }),
     };
   });
+}
+
+/**
+ * Point a keyed source at the file its rows are stored in after a row write,
+ * inside one host change. `from` is the asset the rows were merged into: the
+ * host reads, merges and applies in the Page's queue, so another asset here
+ * means a write was about to be lost. Returns the new revision.
+ */
+export function setSourceRows(
+  doc: SourcesDoc,
+  sourceId: string,
+  {
+    from,
+    assetId,
+    by: writer,
+    at = new Date().toISOString(),
+  }: { from: string; assetId: string; by: StoredAuthor; at?: string },
+): string {
+  const by = boundedWriter(writer);
+  if (!validWriter(by) || !validTime(at)) throw Error("A source write needs its writer and time");
+  const previous = readSource(doc, sourceId);
+  if (!previous.key || previous.asset_id !== from)
+    throw Error("A row write's source changed while it was merged");
+  if (previous.asset_id === assetId) return previous.source_revision;
+  const revision = String(Number(previous.source_revision) + 1);
+  if (!validRevision(revision)) fail("invalid_source", "This source's revisions are exhausted");
+  const entry = sourceMap(doc)[sourceId];
+  const current = { media_type: previous.media_type, asset_id: assetId };
+  entry.revision = revision;
+  entry.current = current;
+  entry.producer = { kind: "upload", at, by: writerCopy(by) };
+  const history = entry.history as SourceHistoryState[];
+  const inRun =
+    validTime(entry.rows_since) && Date.parse(at) - Date.parse(entry.rows_since) < ROW_RUN_MS;
+  if (!inRun) entry.rows_since = at;
+  history.splice(history.length - (inRun ? 1 : 0), inRun ? 1 : 0, {
+    revision,
+    name: previous.name,
+    ...current,
+    at,
+    by: writerCopy(by),
+  });
+  const excess = history.length - SOURCE_HISTORY_LIMIT;
+  if (excess > 0) history.splice(0, excess);
+  return revision;
 }
 
 /**
