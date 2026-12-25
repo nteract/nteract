@@ -9,6 +9,7 @@ import {
   neighbor,
   parseCells,
   pasteOps,
+  splitOps,
 } from "./live-table-edit.ts";
 
 const a1 = { row: "a", column: "one" };
@@ -215,4 +216,39 @@ test("undo leaves what someone else wrote since", () => {
   e.other(set("n", "Again"));
   assert.equal(e.redo(), false);
   assert.equal(e.one("n"), "Again");
+});
+
+test("a paste too large for one record splits into changes that each fit, in order", () => {
+  const columns = Array.from({ length: 12 }, (_, n) => ({
+    id: `c${n}`,
+    name: `C${n}`,
+    type: "text",
+  }));
+  let doc = A.change(A.clone(tableGenesis("11111111-1111-5111-8111-111111111111")), (d) => {
+    applyTableOps(d, [
+      ...columns.map(({ id, name }) => ({ op: "set_column", id, name })),
+      { op: "upsert_row", id: "a", cells: {} },
+    ]);
+  });
+  // Text that compresses badly, and a table of short cells.
+  const noise = (r, c) => crypto.randomUUID() + "é".repeat(20) + r + c;
+  for (const [rows, text] of [
+    [2_000, noise],
+    [4_000, (r, c) => `${(r * 7919 + c) % 997}`],
+  ]) {
+    const cells = Array.from({ length: rows }, (_, r) => columns.map((_, c) => text(r, c)));
+    const ops = pasteOps(["a"], columns, { row: "a", column: "c0" }, cells);
+    const runs = splitOps(ops);
+    assert.deepEqual(runs.flat(), ops);
+    let pasted = A.clone(doc);
+    for (const run of runs) {
+      pasted = A.change(pasted, (d) => void applyTableOps(d, run));
+      assert.ok(A.getLastLocalChange(pasted).byteLength < 900 * 1024 - 512);
+    }
+    assert.deepEqual(
+      readTable(pasted).rows.map(({ cells }) => cells.c0),
+      cells.map(([first]) => first),
+    );
+  }
+  assert.deepEqual(splitOps([]), [[]]);
 });

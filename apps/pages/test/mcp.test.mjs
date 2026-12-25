@@ -1527,7 +1527,12 @@ test("tool schemas omit wire-bloat validation constraints enforced by the host",
   ];
   const visit = (schema, path) => {
     for (const keyword of bloated)
-      if (keyword !== "pattern" || !path.endsWith(".add.highlight"))
+      if (
+        (keyword !== "pattern" || !path.endsWith(".add.highlight")) &&
+        // Not a constraint: it opens a row to the table's own columns. Without
+        // it, models held to the schema send a row's id and none of its cells.
+        (keyword !== "additionalProperties" || path !== "write_table.rows[]")
+      )
         assert.equal(Object.hasOwn(schema, keyword), false, `${path} carries ${keyword}`);
     for (const [name, property] of Object.entries(schema.properties ?? {}))
       visit(property, `${path}.${name}`);

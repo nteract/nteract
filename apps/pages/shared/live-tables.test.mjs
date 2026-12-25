@@ -99,6 +99,7 @@ test("a query filters by type, and an empty or mistyped cell matches no comparis
   assert.deepEqual(ids({ filter: { due: { gt: "2026-01-01" } } }), ["x:1"]);
   assert.deepEqual(ids({ filter: { id: ["x:4", "x:1", "nope"] } }), ["x:1", "x:4"]);
   assert.deepEqual(ids({ filter: { name: { contains: "A" }, score: { ne: 9 } } }), ["x:1", "x:3"]);
+  assert.deepEqual(ids({ filter: { score: { op: "gt", value: 9 } } }), ["x:1"]);
   assert.deepEqual(ids({ search: "about" }), ["x:3"]);
   assert.deepEqual(ids({ search: "X:2" }), ["x:2"]);
 });

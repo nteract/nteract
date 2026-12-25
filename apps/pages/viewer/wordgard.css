@@ -2767,8 +2767,14 @@ td:not([data-active]) > .live-table-value {
 .render-page .live-table-scroll {
   max-height: none;
 }
-.render-page :is(.live-table-controls, .live-table-foot button) {
+.render-page :is(.live-table-controls, .live-table-foot button, .live-table-hint) {
   display: none;
+}
+.render-page .live-table button {
+  pointer-events: none;
+}
+.render-page td.live-table-gutter button {
+  visibility: hidden;
 }
 @media print {
   .live-table-scroll {

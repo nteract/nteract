@@ -85,6 +85,7 @@ import {
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { TableReplicas, type TableHeads } from "./table-replicas.ts";
 import { applyTableOps, type TableDoc, type TableOp } from "../model/table-doc.ts";
+import { splitOps } from "./live-table-edit.ts";
 import { fullStatus, overlayStatus, viewerSyncStatusMachine } from "./sync-status-machine.ts";
 import { FORMAT_GATE_INITIAL, PAGE_FORMAT_UNSUPPORTED, formatGateStep } from "./format-gate.ts";
 import { validNonce } from "../model/nonce.ts";
@@ -3216,15 +3217,34 @@ export class PageSession {
     if (!this.canWrite) throw Error("This Page is read only");
     return this.#write(this.handle, (doc) => fn(doc as SessionDoc));
   }
-  /** Edit live table `tableId` (model/table-doc.ts). Throws a table refusal,
-   * having written nothing, when the edit passes a limit. */
+  /** Edit live table `tableId` (model/table-doc.ts), in as many changes as the
+   * record limit asks for. Throws a table refusal, having written nothing,
+   * when the edit passes a limit. */
   changeTable(tableId: string, ops: readonly TableOp[]) {
     if (!this.alive) throw Error("Page closed");
     if (!this.canWrite) throw Error("This Page is read only");
     const handle = this.tables.handle(tableId);
     if (!handle) throw Error("This table is still loading");
+    const runs = splitOps(ops);
+    if (runs.length > 1) {
+      // Refuse the whole edit before any of it is written.
+      const trial = A.clone(present(handle.doc(), "table document"));
+      try {
+        A.free(A.change(trial, (doc) => void applyTableOps(doc as unknown as TableDoc, ops)));
+      } catch (error) {
+        A.free(trial);
+        throw error;
+      }
+    }
     this.tables.edit(tableId);
-    return this.#write(handle, (doc) => void applyTableOps(doc as unknown as TableDoc, ops), false);
+    let stored: Promise<void> | undefined;
+    for (const run of runs)
+      stored = this.#write(
+        handle,
+        (doc) => void applyTableOps(doc as unknown as TableDoc, run),
+        false,
+      );
+    return stored;
   }
   /** One local change to `handle`, with its receipt. The Page's and comments'
    * documents carry their own feature stamps (`stamped`). */

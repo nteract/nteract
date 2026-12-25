@@ -581,7 +581,7 @@ export const tools: McpToolDescriptor[] = [
       filter: {
         type: "object",
         description:
-          '{col: value | {op: value}}, ops eq/ne/gt/gte/lt/lte/contains/empty; "id" works too.',
+          'e.g. {"status":"new","score":{"gt":3},"id":["a","b"]}. eq/ne/gt/gte/lt/lte/contains/empty.',
       },
       search: { ...string, description: "Text in any cell." },
       sort: { type: "array", items: string, description: "Column IDs; -col descends." },
@@ -617,7 +617,15 @@ export const tools: McpToolDescriptor[] = [
       rows: {
         type: "array",
         description: "Upsert, up to 500: {id, col: value}; null clears.",
-        items: { type: "object", properties: { id: string }, required: ["id"] },
+        // The columns are the table's own, so they can't be listed. Without
+        // additionalProperties, a client that holds a model to the schema
+        // drops every cell and sends the id alone.
+        items: {
+          type: "object",
+          properties: { id: string },
+          required: ["id"],
+          additionalProperties: true,
+        },
       },
       delete_rows: { type: "array", items: string, description: "Row IDs." },
     },

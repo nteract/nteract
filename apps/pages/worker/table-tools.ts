@@ -75,7 +75,7 @@ export function queryTable(
   args: TableArgs,
 ): Record<string, unknown> {
   if (args.table_id === undefined) {
-    if (Object.keys(args).some((key) => key !== "page_id"))
+    if (Object.keys(args).some((key) => !["page_id", "limit", "offset"].includes(key)))
       throw invalid("Name a table_id to query rows. Without one, query_table lists the tables.");
     return {
       tables: tables.ids().flatMap((table_id) => {
@@ -205,7 +205,10 @@ export function writeOperations(args: TableArgs): TableOp[] {
         throw invalid(
           'Each row is an object with an "id" and column values: {"id": "...", "status": "open"}',
         );
-      const { id, ...cells } = row as { id: string } & Record<string, unknown>;
+      const { id, ...flat } = row as { id: string } & Record<string, unknown>;
+      // Some models nest the values. No cell is an object, so {id, cells: {…}}
+      // can't mean anything else.
+      const cells = isMap(flat.cells) && Object.keys(flat).length === 1 ? flat.cells : flat;
       if (seen.has(id))
         throw invalid(
           `rows names id "${id.slice(0, 80)}" twice. Send each row once with all its cells.`,
@@ -309,6 +312,12 @@ export async function writeTable(
       },
       apply: (draft) => {
         try {
+          const held = new Set(Object.keys((draft as unknown as TableDoc).rows));
+          const empty = ops.flatMap((op) =>
+            op.op === "upsert_row" && held.has(op.id) && !Object.keys(op.cells).length
+              ? [op.id]
+              : [],
+          );
           const counts = applyTableOps(draft as unknown as TableDoc, ops, { strict: true });
           const { missing, ...changed } = counts;
           return {
@@ -316,6 +325,11 @@ export async function writeTable(
             ...changed,
             rows: Object.keys((draft as unknown as TableDoc).rows).length,
             ...(missing.length && { not_found: missing }),
+            ...(empty.length && {
+              warnings: [
+                `No column values came with ${empty.length === 1 ? "row" : "rows"} ${empty.slice(0, 5).join(", ")}${empty.length > 5 ? ", …" : ""}, so nothing changed there. Send them beside id: {"id": "…", "column_id": "value"}, or as {"id": "…", "cells": {"column_id": "value"}}.`,
+              ],
+            }),
           };
         } catch (error) {
           throw tableHttpError(error);
