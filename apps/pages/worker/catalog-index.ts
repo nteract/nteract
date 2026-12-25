@@ -2864,6 +2864,45 @@ export async function reconcileAccountIndex({
 }
 
 /**
+ * Bring D1 up to date for an account whose Catalog holds no Pages and no
+ * Projects, in one transaction. It ends as `reconcileAccountIndex` and
+ * `reconcileSpaceIndex` would, which take a trip for each phase. Returns false,
+ * and leaves the account to them, when the Catalog has an entry or a change to
+ * settle, or when D1 lists a Page for the account: only a pass checks those.
+ */
+export async function recordEmptyAccount({
+  db: binding,
+  storage,
+  principal,
+  epoch,
+  now = Date.now(),
+}: ReconcileSpaceOptions & { now?: number }): Promise<boolean> {
+  for (const key of [DIRTY, SYNC, SPACES_DIRTY])
+    if ((await storage.get(key)) !== undefined) return false;
+  for (const prefix of ["page/", "trash/", "shared/", "space/", PAGE_MARK])
+    if ((await storage.list({ prefix, limit: 1 })).size) return false;
+  const db = openSession(binding, "first-primary");
+  const [recorded] = (await withTimeout(
+    db.batch([
+      db
+        .prepare(
+          `INSERT INTO pages_catalog_accounts (principal, epoch, synced_at)
+          SELECT ?, ?, ?
+          WHERE NOT EXISTS (SELECT 1 FROM pages_catalog_access WHERE principal = ?)
+          ON CONFLICT (principal) DO UPDATE SET epoch = excluded.epoch, synced_at = excluded.synced_at
+          RETURNING principal`,
+        )
+        .bind(principal, epoch, new Date(now).toISOString(), principal),
+      db.prepare("DELETE FROM pages_catalog_spaces WHERE owner = ?").bind(principal),
+    ]),
+    catalogIndexTimeouts.write,
+  )) as { results?: unknown[] }[];
+  await keepIndexBookmark(storage, db, epoch);
+  await storage.put(SPACES_SYNCED, epoch);
+  return !!recorded?.results?.length;
+}
+
+/**
  * Settle up to `pageMarks` Page index marks from their Pages' current
  * entries (`pageIndexMarkMachine`). An owned entry (`page/` or `trash/`) is
  * written as a pass writes it, and a purged Page's tombstone likewise. A

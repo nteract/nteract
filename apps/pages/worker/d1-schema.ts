@@ -18,6 +18,9 @@ export type MigrateSchemaOptions = {
   table: string;
   migrations: readonly SchemaMigration[];
   now?: () => string;
+  /** Another schema whose tables `migrations` read. A pending migration waits
+   * for it; the version check doesn't. */
+  after?: Promise<unknown>;
 };
 
 /**
@@ -31,7 +34,7 @@ export type MigrateSchemaOptions = {
  */
 export async function migrateSchema<S extends SchemaD1Statement>(
   db: SchemaD1Database<S>,
-  { table, migrations, now = () => new Date().toISOString() }: MigrateSchemaOptions,
+  { table, migrations, now = () => new Date().toISOString(), after }: MigrateSchemaOptions,
 ): Promise<number> {
   if (!/^[a-z_]+$/.test(table)) throw new TypeError("Invalid schema table name");
   const current = async (from: SchemaD1Database<S> = db) => {
@@ -64,6 +67,7 @@ export async function migrateSchema<S extends SchemaD1Statement>(
   }
   for (const migration of migrations) {
     if (migration.version <= version) continue;
+    await after;
     try {
       if (typeof db.batch !== "function") throw new TypeError("db.batch is not a function");
       await db.batch([

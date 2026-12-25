@@ -76,7 +76,7 @@ import {
   catalogPlaced,
   placeCatalog,
   placementBounds,
-  prepareEmptyIndex,
+  prepareCatalog,
 } from "./catalog-recipients.ts";
 import {
   adoptSearchEpoch,
@@ -624,10 +624,8 @@ export class Catalog {
       if (pathname === OPEN_CATALOG_PATH) {
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw new HttpError(403, "Host only");
-        // Not `place`: a failure here leaves the first listing free to try again.
         const principal = this.ctx.id.name;
-        if (principal && (await placeCatalog(this.env, this.storage, principal, this.ctx)))
-          await prepareEmptyIndex(this.env, this.ctx, this.storage, principal);
+        if (principal) await prepareCatalog(this.env, this.ctx, this.storage, principal);
         return json({ ok: true });
       }
       if (pathname === "/internal/project-discovery") {

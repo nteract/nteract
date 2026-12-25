@@ -303,6 +303,7 @@ async function completeHandoff(
   request: Request,
   env: PagesEnv,
   config: KiloSignInConfig,
+  onIdentified?: (principal: string) => void,
 ): Promise<Response> {
   const parsed = await readCallbackParams(request, config);
   if (!parsed.ok) return parsed.response;
@@ -408,6 +409,9 @@ async function completeHandoff(
     ))
   )
     return signInFailed(400, "handoff_missing");
+  // Kilo has named the person and this handoff can't be used again. What is
+  // left writes their account and session.
+  onIdentified?.(identity.principal);
   // Never rejects: a picture is a cache, and doesn't decide the sign-in.
   const picture = recordProfilePicture(db, identity.principal, account.imageUrl, sentAt);
   // A session is created only over a stored answer: a session over a failed
@@ -465,8 +469,14 @@ async function completeHandoff(
 /**
  * Kilo sign-in's routes. Returns null for any other path, and for every path
  * when this deployment doesn't use Kilo, so the caller's own routes answer.
+ * `onIdentified` hears who is signing in once Kilo has vouched for them, while
+ * their account and session are still being written.
  */
-export async function handleKiloSignIn(request: Request, env: PagesEnv): Promise<Response | null> {
+export async function handleKiloSignIn(
+  request: Request,
+  env: PagesEnv,
+  onIdentified?: (principal: string) => void,
+): Promise<Response | null> {
   const { pathname } = new URL(request.url);
   if (pathname !== LOGIN_PATH && pathname !== KILO_CALLBACK_PATH) return null;
   const config = kiloSignIn(env, request);
@@ -479,5 +489,5 @@ export async function handleKiloSignIn(request: Request, env: PagesEnv): Promise
   if (request.method !== "GET" && request.method !== "POST")
     return noStore(new Response(null, { status: 405 }));
   await ready(env.DB as PagesD1Database);
-  return completeHandoff(request, env, config);
+  return completeHandoff(request, env, config, onIdentified);
 }

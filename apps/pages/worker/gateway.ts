@@ -366,6 +366,20 @@ async function quotaFields(
   };
 }
 
+/** Create `principal`'s Catalog in the background, near this Worker and so near
+ * them (catalog-recipients.ts). */
+function openInBackground(
+  env: GatewayEnv,
+  principal: string | Promise<string | null>,
+  ctx: Context,
+) {
+  const opened = (async () => {
+    const named = await principal;
+    if (named) await openCatalog(env, named);
+  })().catch((error) => logFailure(error, "catalog-placement"));
+  holdUntilSettled(ctx, opened);
+}
+
 /**
  * `response`, a provider's or generic OIDC's answer. If it signs someone in,
  * their Catalog is created meanwhile, near this Worker and so near them, before
@@ -384,14 +398,15 @@ function openAfterSignIn(
     .find((value) => value.startsWith(`${SERVER_SESSION_COOKIE}=`));
   // A refused sign-in may clear the cookie, which leaves it empty.
   if (!cookie || cookie.endsWith("=") || !env.CATALOGS) return response;
-  const opened = (async () => {
-    const session = await rememberedServerAppSession(
-      env,
-      new Request(request.url, { headers: { cookie } }),
-    );
-    if (session) await openCatalog(env, session.principal);
-  })().catch((error) => logFailure(error, "catalog-placement"));
-  holdUntilSettled(ctx, opened);
+  const session = rememberedServerAppSession(
+    env,
+    new Request(request.url, { headers: { cookie } }),
+  );
+  openInBackground(
+    env,
+    session.then((found) => found?.principal ?? null),
+    ctx,
+  );
   return response;
 }
 
@@ -1638,8 +1653,17 @@ const gateway = {
           credential: { kind: identity.credentialKind, can_write: identity.canWrite },
         });
       }
-      const providerSignIn = await handleProviderSignIn(request, env, ctx);
-      if (providerSignIn) return openAfterSignIn(request, env, providerSignIn, ctx);
+      // A provider that names the person early gets their Catalog a head start:
+      // Home asks for it moments after this answer. A sign-in that then fails
+      // leaves an empty Catalog, which their next one finds.
+      let opening = false;
+      const providerSignIn = await handleProviderSignIn(request, env, ctx, (principal) => {
+        if (!env.CATALOGS) return;
+        opening = true;
+        openInBackground(env, principal, ctx);
+      });
+      if (providerSignIn)
+        return opening ? providerSignIn : openAfterSignIn(request, env, providerSignIn, ctx);
       if (url.pathname === "/api/auth/login" && request.method === "GET")
         return beginServerOidcLogin(request, env);
       if (url.pathname === "/oidc")

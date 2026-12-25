@@ -378,12 +378,18 @@ test("the stores' schema checks run while Kilo's answer is out", async (t) => {
 test("signing in creates the person's Catalog, without making them wait for it", async (t) => {
   const { env } = await fixture(t);
   const opened = [];
+  let sessionWritten = false;
+  const prepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = (sql) => {
+    if (sql.startsWith("INSERT INTO oidc_server_sessions")) sessionWritten = true;
+    return prepare(sql);
+  };
   let release;
   const slow = new Promise((resolve) => (release = resolve));
   env.CATALOGS = {
     getByName: (principal) => ({
       async fetch(sent) {
-        opened.push([principal, new URL(sent.url).pathname]);
+        opened.push([principal, new URL(sent.url).pathname, sessionWritten]);
         await slow;
         return Response.json({ ok: true });
       },
@@ -403,9 +409,14 @@ test("signing in creates the person's Catalog, without making them wait for it",
   const signedIn = await visit(await throughKilo(again.enter), again.cookie);
   const session = await sessionOf(env, signedIn);
   assert.ok(session, "answered while the Catalog was still opening");
+  assert.ok(sessionWritten);
   release();
   await Promise.all(held);
-  assert.deepEqual(opened, [[session.principal, "/internal/open"]]);
+  assert.deepEqual(
+    opened,
+    [[session.principal, "/internal/open", false]],
+    "once, before the session is written",
+  );
 });
 
 test("a refused callback waits for the schema checks it started", async (t) => {
