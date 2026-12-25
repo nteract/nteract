@@ -22,6 +22,7 @@ import { ListItemIcon, parseIconParam } from "./icon-nodes.ts";
 import { Alignment, CodeBlockLanguage, TaskChecked } from "./wordgard-doc.ts";
 import { blockMarkdown } from "./richtext-page.ts";
 import { addressIndex, addressKind } from "./addresses.ts";
+import { firstLiteralMatch } from "./search-fold.ts";
 
 import type { Node, Plot } from "wordgard/doc";
 import type { NativeReadResult } from "./native-read.ts";
@@ -36,6 +37,28 @@ type ReadArgs = {
   search?: string[];
   context_nodes?: number;
   node_ids?: string[];
+  outline?: OutlineMode;
+};
+/** What a read lists beside its content: nothing, every heading (`toc`), or
+ * the selected nodes (`outline`). */
+export const OUTLINE_MODES = ["none", "toc", "nodes"] as const;
+export type OutlineMode = (typeof OUTLINE_MODES)[number];
+/** One heading of the whole Page. `occurrence` is what section_occurrence
+ * takes; `node_count` and `section_bytes` measure what `section` returns. */
+export type TocEntry = {
+  node_id: string | null;
+  heading: string;
+  level: number;
+  occurrence: number;
+  anchor?: string;
+  node_count: number;
+  section_bytes: number;
+};
+type SearchMatch = {
+  node_id: string | null;
+  type: string | null | undefined;
+  heading_path: string[];
+  snippet: string;
 };
 type ViewSummary = (id: string) => { title?: unknown; media_type?: unknown } | undefined | null;
 type FieldsOptions = {
@@ -110,8 +133,6 @@ export function validateReadSelectors(input: unknown): asserts input is ReadArgs
     )
       invalid(key + " must be an integer from 0 to " + ceiling);
   }
-  if (args.section !== undefined && args.search !== undefined)
-    invalid("Use only one of section or search");
   if (
     args.node_ids !== undefined &&
     (!Array.isArray(args.node_ids) ||
@@ -157,7 +178,7 @@ export function validateReadSelectors(input: unknown): asserts input is ReadArgs
 function namedAddresses(doc: PageDoc, args: ReadArgs, index = addressIndex(doc)) {
   if (args.node_ids === undefined) return null;
   if (args.section !== undefined || args.search !== undefined)
-    invalid("Use only one of section, search, or node_ids");
+    invalid("node_ids cannot be combined with section or search");
   const nodes = new Set<string | null>(),
     children = new Map<string, { id: string; kind: "table-row" | "list-item"; index: number }[]>();
   for (const id of args.node_ids) {
@@ -491,6 +512,55 @@ function ownNodeFields(
   }
 }
 
+/** Bytes of a node's standalone Markdown projection, excluding inter-node
+ * separators. An entry belongs to one immutable content version. */
+const markdownSizes = new WeakMap<NodeEntry, number>();
+function markdownBytes(entry: NodeEntry) {
+  let size = markdownSizes.get(entry);
+  if (size === undefined) {
+    size = utf8.encode(markdownFor([entry.node])).byteLength;
+    markdownSizes.set(entry, size);
+  }
+  return size;
+}
+
+/** Every top-level heading of the Page in order, each measured to the next
+ * heading of its level or higher, where a `section` read stops. */
+export function tableOfContents(nodes: readonly NodeEntry[]): TocEntry[] {
+  const toc: TocEntry[] = [],
+    occurrences = new Map<string, number>(),
+    open: { entry: TocEntry; index: number; bytesBefore: number }[] = [];
+  let bytes = 0;
+  const closeTo = (level: number, index: number) => {
+    while (open.length && open[open.length - 1].entry.level >= level) {
+      const section = open.pop()!;
+      section.entry.node_count = index - section.index;
+      section.entry.section_bytes = bytes - section.bytesBefore;
+    }
+  };
+  nodes.forEach((node, index) => {
+    if (node.heading !== undefined && node.level !== undefined) {
+      closeTo(node.level, index);
+      const occurrence = (occurrences.get(node.heading) ?? 0) + 1;
+      occurrences.set(node.heading, occurrence);
+      const entry: TocEntry = {
+        node_id: node.nodeId,
+        heading: node.heading,
+        level: node.level,
+        occurrence,
+        ...(node.anchor !== undefined && { anchor: node.anchor }),
+        node_count: 0,
+        section_bytes: 0,
+      };
+      toc.push(entry);
+      open.push({ entry, index, bytesBefore: bytes });
+    }
+    bytes += markdownBytes(node);
+  });
+  closeTo(-Infinity, nodes.length);
+  return toc;
+}
+
 function outlineEntry(entry: NodeEntry, pageId?: string, viewSummary?: ViewSummary) {
   return {
     // Stable across edits. Null for a paragraph of unmarked text, which a
@@ -500,8 +570,7 @@ function outlineEntry(entry: NodeEntry, pageId?: string, viewSummary?: ViewSumma
     // The agent-facing name set_node and insert_node take (node-registry.ts).
     type: readKind(entry.node),
     heading_path: [...entry.headingPath],
-    // Bytes of this node's standalone Markdown projection, excluding inter-node separators.
-    markdown_bytes: utf8.encode(markdownFor([entry.node])).byteLength,
+    markdown_bytes: markdownBytes(entry),
     ...(entry.heading !== undefined
       ? {
           heading: entry.heading,
@@ -522,9 +591,33 @@ function outlineEntry(entry: NodeEntry, pageId?: string, viewSummary?: ViewSumma
   };
 }
 
-function selectedNodes(nodes: NodeEntry[], args: ReadArgs, inScope: (entry: NodeEntry) => boolean) {
+/** The UTF-16 length a match's snippet aims for, ellipses aside. */
+const SNIPPET_UNITS = 160;
+
+/** The text around `[start, end)`, exact but for an ellipsis on each trimmed
+ * side. A cut never splits a surrogate pair. */
+function snippetAround(text: string, [start, end]: readonly [number, number]) {
+  const lead = Math.max(0, Math.floor((SNIPPET_UNITS - (end - start)) / 2));
+  let from = Math.max(0, Math.min(start - lead, text.length - SNIPPET_UNITS)),
+    to = Math.min(text.length, from + SNIPPET_UNITS);
+  const splits = (at: number) => /^[\ud800-\udbff][\udc00-\udfff]/.test(text.slice(at - 1, at + 1));
+  if (from > 0 && splits(from)) from--;
+  if (to < text.length && splits(to)) to++;
+  return (from > 0 ? "…" : "") + text.slice(from, to) + (to < text.length ? "…" : "");
+}
+
+/** The nodes `section` or `search` selects. With both, `search` and its
+ * context stay inside the section. `complete` says the selection holds
+ * everything the selector names, though each block may be `partial`. */
+function selectedNodes(
+  nodes: NodeEntry[],
+  args: ReadArgs,
+  inScope: (entry: NodeEntry) => boolean,
+): { nodes: NodeEntry[]; selection?: Record<string, unknown>; matches?: SearchMatch[] } {
+  let scope = nodes.filter(inScope),
+    section: { section: string; section_occurrence: number } | undefined;
   if (args.section !== undefined) {
-    const candidates = nodes.filter((entry) => inScope(entry) && entry.heading === args.section);
+    const candidates = scope.filter((entry) => entry.heading === args.section);
     if (!candidates.length) missing("Section heading not found");
     if (candidates.length > 1 && args.section_occurrence === undefined)
       fail(
@@ -545,39 +638,48 @@ function selectedNodes(nodes: NodeEntry[], args: ReadArgs, inScope: (entry: Node
     const from = nodes.indexOf(start);
     let to = from + 1;
     while (to < nodes.length && !((nodes[to].level ?? Infinity) <= (start.level ?? 0))) to++;
-    return {
-      nodes: nodes.slice(from, to).filter(inScope),
-      selection: { type: "section", section: args.section, section_occurrence: occurrence },
-    };
+    scope = nodes.slice(from, to).filter(inScope);
+    section = { section: args.section, section_occurrence: occurrence };
   }
   if (args.search !== undefined) {
     const search = args.search;
     const context = args.context_nodes ?? 1,
-      included = new Set<NodeEntry>();
-    let matched = 0;
-    nodes.forEach((entry, index) => {
-      if (!inScope(entry)) return;
-      const text = visibleText(entry.node);
-      if (!search.some((term) => text.includes(term))) return;
-      matched++;
+      included = new Set<NodeEntry>(),
+      matches: SearchMatch[] = [];
+    scope.forEach((entry, index) => {
+      const text = visibleText(entry.node),
+        hit = firstLiteralMatch(text, search);
+      if (!hit) return;
+      matches.push({
+        node_id: entry.nodeId,
+        type: readKind(entry.node),
+        heading_path: [...entry.headingPath],
+        snippet: snippetAround(text, hit),
+      });
       for (
         let i = Math.max(0, index - context);
-        i <= Math.min(nodes.length - 1, index + context);
+        i <= Math.min(scope.length - 1, index + context);
         i++
       )
-        if (inScope(nodes[i])) included.add(nodes[i]);
+        included.add(scope[i]);
     });
     return {
-      nodes: nodes.filter((entry) => included.has(entry)),
+      nodes: scope.filter((entry) => included.has(entry)),
+      matches,
       selection: {
         type: "search",
+        ...section,
         search: [...args.search],
         context_nodes: context,
-        matched_nodes: matched,
+        matched_nodes: matches.length,
+        complete: true,
       },
     };
   }
-  return { nodes: nodes.filter(inScope) };
+  return {
+    nodes: scope,
+    ...(section && { selection: { type: "section", ...section, complete: true } }),
+  };
 }
 
 /** A whole block as an agent reads it. */
@@ -792,6 +894,10 @@ function selectedImageManifest(
  * silently omitted here. Wrapper-only options are deliberately ignored.
  * `nodes` is present when node_ids names a node, a table row or a list item. `viewSummary(view_id)` is
  * the `{ title, media_type }` of one of the Page's views, or undefined.
+ *
+ * `outline` lists the selected nodes, or the whole Page's when nothing is
+ * selected. `toc` always covers the whole Page. A read names which it wants
+ * with `args.outline`; one without content that names neither gets both.
  */
 export function projectReadContent(
   doc: PageDoc,
@@ -810,8 +916,15 @@ export function projectReadContent(
       named.nodes.has(entry.nodeId) ||
       named.children.has(parentKey(entry.blockId, entry.nodeIndex)),
     chosen = selectedNodes(nodes, args, inScope),
-    outline = nodes.filter(inScope).map((entry) => outlineEntry(entry, doc.page_id, viewSummary)),
     content = args.include_content !== false,
+    outline =
+      args.outline === undefined || args.outline === "nodes"
+        ? chosen.nodes.map((entry) => outlineEntry(entry, doc.page_id, viewSummary))
+        : undefined,
+    toc =
+      args.outline === "toc" || (args.outline === undefined && !content)
+        ? tableOfContents(nodes)
+        : undefined,
     namedCount = named
       ? named.nodes.size + [...named.children.values()].reduce((n, ids) => n + ids.length, 0)
       : 0,
@@ -843,11 +956,13 @@ export function projectReadContent(
       image_asset_ids: imageManifest.assets.map((asset) => asset.asset_id),
     }),
     ...(namedCount && { nodes: selected.entries }),
-    outline,
+    ...(chosen.matches && { matches: chosen.matches }),
+    ...(toc && { toc }),
+    ...(outline && { outline }),
     ...(chosen.selection
       ? { selection: chosen.selection }
       : named
-        ? { selection: { type: "nodes", node_ids: [...args.node_ids!] } }
+        ? { selection: { type: "nodes", node_ids: [...args.node_ids!], complete: true } }
         : {}),
   };
 }

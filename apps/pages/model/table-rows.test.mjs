@@ -88,7 +88,7 @@ test("read_page and read_page_changes expose stable row node_ids (header first) 
     byRow.outline.map((e) => e.node_id),
     [tableId],
   );
-  assert.deepEqual(byRow.selection, { type: "nodes", node_ids: [rowIds[1]] });
+  assert.deepEqual(byRow.selection, { type: "nodes", node_ids: [rowIds[1]], complete: true });
 
   // read_page_changes includes rows on changed table nodes.
   const baseHeads = A.getHeads(doc);

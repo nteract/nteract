@@ -4,6 +4,7 @@
 import * as A from "@automerge/automerge/slim";
 import { textPath } from "./richtext-format.ts";
 import { textSegments } from "./replace-match.ts";
+import { literalMatches } from "./search-fold.ts";
 import { addressIndex, nodeAt, resolveAddress } from "./addresses.ts";
 
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
@@ -192,7 +193,8 @@ export function markedNode(
 
 /**
  * Reading targets for a successful read_page. Whole-page and outline reads
- * return none. A search with 1–3 literal hits returns each hit; a section or
+ * return none. A search with 1–3 literal hits returns each hit, only those in
+ * its section when it names one; a section or
  * a node_ids selection returns the passages it returned. The read names
  * blocks and nodes by id; targets name blocks by key, as browsers do.
  */
@@ -252,18 +254,24 @@ export function readTargets(
       (term): term is string => typeof term === "string" && term.length > 0,
     );
 
+    // A block can hold hits outside the section, in nodes the read left out.
+    const returned =
+      args.section === undefined
+        ? null
+        : blocks.flatMap(({ block }) => (Array.isArray(block.nodes) ? block.nodes : []).map(range));
+    const inRead = (key: string, at: number) =>
+      !returned ||
+      returned.some(
+        (node) => node?.kind === "node" && node.key === key && node.start <= at && at < node.end,
+      );
     const hits: [string, number, number][] = [];
     for (const id of ids)
       for (const segment of textSegments(doc.blocks[id]))
-        for (const term of terms)
-          for (
-            let at = segment.text.indexOf(term);
-            at >= 0;
-            at = segment.text.indexOf(term, at + 1)
-          ) {
-            hits.push([id, segment.offset + at, segment.offset + at + term.length]);
-            if (hits.length > AGENT_PRESENCE.maxHits) return [];
-          }
+        for (const [from, to] of literalMatches(segment.text, terms)) {
+          if (!inRead(id, segment.offset + from)) continue;
+          hits.push([id, segment.offset + from, segment.offset + to]);
+          if (hits.length > AGENT_PRESENCE.maxHits) return [];
+        }
     return hits.map(([id, start, end]) => textTarget(doc, "hit", id, start, end));
   }
   if (args.section === undefined && args.node_ids === undefined) return [];

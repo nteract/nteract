@@ -2,7 +2,15 @@ import type { RoomReadProjection } from "../model/room-read-projection.ts";
 import { footnoteDefinitions, referencedFootnotes } from "../model/footnotes.ts";
 import * as A from "@automerge/automerge";
 import { orderedBlockIds } from "../model/order.ts";
-import { agentBlock, projectReadContent, validateReadSelectors } from "../model/read-content.ts";
+import {
+  agentBlock,
+  OUTLINE_MODES,
+  prepareReadContent,
+  projectReadContent,
+  tableOfContents,
+  validateReadSelectors,
+  type OutlineMode,
+} from "../model/read-content.ts";
 import { projectReadComments } from "../model/read-comments.ts";
 import { documentFeatures } from "../model/schema-features.ts";
 import { listSources, readSource } from "../model/sources-doc.ts";
@@ -90,6 +98,7 @@ const selectorKeys = [
   "max_images",
   "max_image_bytes",
   "comments",
+  "outline",
   "outline_offset",
   "outline_limit",
   "max_bytes",
@@ -144,6 +153,13 @@ function validate(
       !["none", "summary", "open", "all"].includes(record.comments))
   )
     invalid("comments must be none, summary, open or all");
+  if (record.outline !== undefined && !OUTLINE_MODES.includes(record.outline as OutlineMode))
+    invalid("outline must be none, toc or nodes");
+  if (
+    (record.outline === "none" || record.outline === "toc") &&
+    (record.outline_offset !== undefined || record.outline_limit !== undefined)
+  )
+    invalid("outline_offset and outline_limit page the node outline; use them with outline:nodes");
   if (record.sources !== undefined && typeof record.sources !== "boolean")
     invalid("sources must be a boolean: true lists the Page's sources");
   if (record.source_id !== undefined && typeof record.source_id !== "string")
@@ -196,6 +212,33 @@ function outlinePage(entries: unknown[], offset: number, limit: number): Outline
     next_offset: next < entries.length ? next : null,
   };
 }
+
+/** Apply the largest size from `min` to `max` whose result `fits`, or `min`
+ * when none does. */
+function largestFit(min: number, max: number, apply: (size: number) => void, fits: () => boolean) {
+  let [low, high] = [Math.min(min, max), max];
+  while (low < high) {
+    const size = Math.ceil((low + high) / 2);
+    apply(size);
+    if (fits()) low = size;
+    else high = size - 1;
+  }
+  apply(low);
+}
+
+/** Cut an outline page to its longest prefix of `entries` that `fits`, but no
+ * shorter than `min`. */
+const fitOutline = (page: OutlinePage, entries: unknown[], min: number, fits: () => boolean) =>
+  largestFit(
+    min,
+    entries.length,
+    (count) => {
+      const next = page.offset + count;
+      page.entries = entries.slice(0, count);
+      page.next_offset = next < page.total ? next : null;
+    },
+    fits,
+  );
 
 /** Prefix length in UTF-16 code units that never splits a surrogate pair. */
 function safeUtf16Prefix(text: string, length: number): number {
@@ -414,10 +457,12 @@ export async function readTool(
     content: ReturnType<typeof projectReadContent> | undefined,
     payload: Record<string, unknown>,
     status = 200;
-  const outline = () => {
-    content ??= project({ include_content: false });
-    return outlinePage(content.outline, settings.offset, settings.limit);
-  };
+  const wholeOutline = () =>
+    outlinePage(
+      project({ include_content: false, outline: "nodes" }).outline ?? [],
+      settings.offset,
+      settings.limit,
+    );
   // Who is on the Page, for a read returning `blocks`; nothing when it is idle.
 
   const activePresence = (includeQuotes: boolean) => {
@@ -466,12 +511,12 @@ export async function readTool(
         : orderedBlockIds(doc).map((key) => agentBlock(doc, key));
       const presence = activePresence(true);
       const notes = footnoteDefinitions(doc, referencedFootnotes(doc));
-      const imageManifest = project({ include_content: false }).image_manifest;
+      const imageManifest = project({ include_content: false, outline: "none" }).image_manifest;
       payload = {
         page_id: doc.page_id,
         title: doc.title,
         blocks,
-        outline: outline(),
+        outline: wholeOutline(),
         ...(notes.length ? { footnotes: notes } : {}),
         ...(imageManifest && { image_manifest: imageManifest }),
         comments: projectReadComments(doc, { state: "all" }, commentsDoc),
@@ -491,7 +536,11 @@ export async function readTool(
         ...(content.image_manifest && { image_manifest: content.image_manifest }),
         ...(content.image_asset_ids && { image_asset_ids: content.image_asset_ids }),
         ...(content.nodes ? { nodes: content.nodes } : {}),
-        outline: outline(),
+        ...(content.matches && { matches: content.matches }),
+        ...(content.toc && { toc: content.toc }),
+        ...(content.outline && {
+          outline: outlinePage(content.outline, settings.offset, settings.limit),
+        }),
         comments_mode: mode,
         comments:
           mode === "none"
@@ -505,6 +554,7 @@ export async function readTool(
                 commentsDoc,
               ),
         ...("selection" in content && content.selection ? { selection: content.selection } : {}),
+        ...(argObj.include_content !== false && { truncated: false }),
         ...(presence && { presence }),
         ...(await reads()),
       };
@@ -526,7 +576,7 @@ export async function readTool(
       typeof readError.details === "object"
         ? (readError.details as Record<string, unknown>)
         : {}),
-      ...(readError.code === "read_revision_changed" && { outline: outline() }),
+      ...(readError.code === "read_revision_changed" && { outline: wholeOutline() }),
     };
   }
 
@@ -557,7 +607,7 @@ export async function readTool(
   if (legacy) return { status, body, heads };
   // Reserve room for the public URL added by the MCP transport.
 
-  const fits = (value: unknown) => {
+  const fits = (value: unknown, limit = settings.maxBytes) => {
     // The gateway enriches each manifest entry after the host read. Reserve
     // the largest status/metadata delta, including a later wire-budget omission.
     const manifest = (value as { image_manifest?: { assets?: unknown[] } })?.image_manifest;
@@ -573,28 +623,41 @@ export async function readTool(
         size_bytes: 5242880,
       }) - initial;
     const enrichment = Math.min(count, 4) * included + Math.max(0, count - 4) * omitted;
-    return bytes(value) + 512 + enrichment <= settings.maxBytes;
+    return bytes(value) + 512 + enrichment <= limit;
   };
   fitActiveNodes(body, fits);
-  // Requested content has priority over the optional outline page. Shorten
-  // only that explicitly paginated metadata before rejecting a fitting passage.
+  // The read as asked, measured before anything is shortened.
+  const actual_bytes = bytes(body);
+  const measured = {
+    content_bytes: bytes(body.blocks) + bytes(body.nodes),
+    outline_bytes: bytes(body.outline) + bytes(body.toc),
+    comments_bytes: bytes(body.comments),
+  };
+  // Shorten only what the response marks as shortened, least wanted first,
+  // before refusing a read: the paginated outline, a toc the caller didn't
+  // name, search matches, then a source's dataset summary and inline text.
+  // Requested document and comment content is never cut.
   const bodyOutline =
     body.outline && typeof body.outline === "object" ? (body.outline as OutlinePage) : null;
-  if (
-    !fits(body) &&
-    bodyOutline &&
-    fits({
-      ...body,
-      outline: { ...bodyOutline, entries: [], next_offset: bodyOutline.offset },
-    })
-  ) {
-    while (!fits(body) && bodyOutline.entries.length > 1) {
-      bodyOutline.entries.pop();
-      bodyOutline.next_offset = bodyOutline.offset + bodyOutline.entries.length;
+  if (!fits(body) && bodyOutline) {
+    const entries = bodyOutline.entries;
+    fitOutline(bodyOutline, entries, 1, () => fits(body));
+    if (!fits(body) && body.toc && argObj.outline === undefined) {
+      delete body.toc;
+      body.toc_omitted = true;
+      fitOutline(bodyOutline, entries, 1, () => fits(body));
     }
   }
-  // A source's dataset summary and inline text are bounded to fit max_bytes
-  // before the read is refused.
+  if (!fits(body) && Array.isArray(body.matches) && body.matches.length) {
+    const matches = body.matches;
+    body.matches_truncated = true;
+    largestFit(
+      0,
+      matches.length,
+      (count) => (body.matches = matches.slice(0, count)),
+      () => fits(body),
+    );
+  }
   const bodySource =
     body.source && typeof body.source === "object"
       ? (body.source as { summary?: DatasetSummary | null; text?: string; truncated?: boolean })
@@ -603,26 +666,22 @@ export async function readTool(
   if (!fits(body) && summary?.columns.length) {
     const columns = summary.columns;
     summary.columns_truncated = true;
-    let [low, high] = [0, columns.length];
-    while (low < high) {
-      const keep = Math.ceil((low + high) / 2);
-      summary.columns = columns.slice(0, keep);
-      if (fits(body)) low = keep;
-      else high = keep - 1;
-    }
-    summary.columns = columns.slice(0, low);
+    largestFit(
+      0,
+      columns.length,
+      (count) => (summary.columns = columns.slice(0, count)),
+      () => fits(body),
+    );
   }
   if (!fits(body) && typeof bodySource?.text === "string" && bodySource.text.length) {
     const full = bodySource.text;
     bodySource.truncated = true;
-    let [low, high] = [0, full.length];
-    while (low < high) {
-      const keep = Math.ceil((low + high) / 2);
-      bodySource.text = full.slice(0, safeUtf16Prefix(full, keep));
-      if (fits(body)) low = keep;
-      else high = keep - 1;
-    }
-    bodySource.text = full.slice(0, safeUtf16Prefix(full, low));
+    largestFit(
+      0,
+      full.length,
+      (length) => (bodySource.text = full.slice(0, safeUtf16Prefix(full, length))),
+      () => fits(body),
+    );
   }
   if (!fits(body) && sourcesOnly) {
     status = 413;
@@ -660,24 +719,69 @@ export async function readTool(
       };
   } else if (!fits(body)) {
     status = 413;
-    const budgetOutline = outline();
+    // Everything that can be shortened is at its shortest here, so this says
+    // whether any max_bytes would hold the read.
+    const raisable = fits(body, MAX_READ_BYTES);
+    const instead =
+      operation === "list_page_comments"
+        ? "narrow the read with thread_ids, node_id or include_messages:false."
+        : "narrow the read: pick a section from toc or node_ids from the outline, set outline:none or comments:none, or read comments with list_page_comments.";
+    // The refused selection's own nodes, whichever outline the read asked for,
+    // so the caller can pick a smaller read from the answer.
+    const budgetOutline = content
+      ? outlinePage(
+          content.outline ??
+            project({
+              node_ids: contentArgs.node_ids,
+              section: contentArgs.section,
+              section_occurrence: contentArgs.section_occurrence,
+              search: contentArgs.search,
+              context_nodes: contentArgs.context_nodes,
+              include_content: false,
+              outline: "nodes",
+            }).outline ??
+            [],
+          settings.offset,
+          settings.limit,
+        )
+      : wholeOutline();
+    const budgetEntries = budgetOutline.entries;
     body = {
       page_id: doc.page_id,
-      error:
-        "Read exceeds max_bytes. Use the outline to select a section or node_ids; reduce outline_limit, request comments:none or list_page_comments with thread_ids/include_messages:false.",
+      error: `Read exceeds max_bytes (${settings.maxBytes}). ${
+        raisable
+          ? budgetAdvice(settings.maxBytes, instead)
+          : `It is too large for any max_bytes (up to ${MAX_READ_BYTES}); ${instead}`
+      }`,
       code: "read_budget_exceeded",
       max_bytes: settings.maxBytes,
+      actual_bytes,
+      max_allowed_bytes: MAX_READ_BYTES,
+      breakdown: {
+        ...measured,
+        other_bytes:
+          actual_bytes - measured.content_bytes - measured.outline_bytes - measured.comments_bytes,
+      },
       ...common,
+      toc:
+        content?.toc ??
+        tableOfContents((contentProjection?.read(doc) ?? prepareReadContent(doc)).nodes),
       outline: budgetOutline,
     };
-    // The outline is explicitly paginated; selected document/comment content is never truncated.
-    while (!fits(body) && budgetOutline.entries.length) {
-      budgetOutline.entries.pop();
-      budgetOutline.next_offset = budgetOutline.offset + budgetOutline.entries.length;
+    // Both lists are navigation. The outline pages, so it gives way first; a
+    // toc is whole or absent, and its room then goes to outline entries.
+    fitOutline(budgetOutline, budgetEntries, 0, () => fits(body));
+    if (!fits(body)) {
+      delete body.toc;
+      body.toc_omitted = true;
+      fitOutline(budgetOutline, budgetEntries, 0, () => fits(body));
     }
-    if (!budgetOutline.entries.length && budgetOutline.total > budgetOutline.offset)
-      body.hint =
-        "An outline entry exceeds this budget. Increase max_bytes or select known nodes with node_ids.";
+    if (!budgetOutline.entries.length && budgetOutline.total > budgetOutline.offset) {
+      const hint = body.toc
+        ? "No outline entry fits beside toc. Read a section from toc, or increase max_bytes."
+        : "An outline entry exceeds this budget. Increase max_bytes or select known nodes with node_ids.";
+      if (fits({ ...body, hint })) body.hint = hint;
+    }
     if (!fits(body))
       body = {
         error: "Revision metadata exceeds max_bytes; retry with a larger budget.",

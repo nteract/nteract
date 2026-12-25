@@ -1333,10 +1333,20 @@ function readingDetailsSection() {
 
 | Mode | Parameters | Notes |
 | --- | --- | --- |
-| Outline only | \`include_content: false\`, \`outline_offset\`, \`outline_limit\` (≤100), \`revision\` (required when \`outline_offset > 0\`) | Returns \`title\`, \`revision\`, and \`outline\` (\`entries\`, \`total\`, \`offset\`, \`next_offset\`). Concurrent edit returns \`read_revision_changed\` + fresh outline. |
-| One section | \`section\`: exact heading text, optional 1-based \`section_occurrence\` | Reads until the next same-or-higher heading. Duplicate heading returns \`ambiguous_section\`. Mutually exclusive with \`search\`. |
-| Text search | \`search: ["term"]\`, \`context_nodes\` (0–2, default 1) | Returns matching top-level nodes + neighbors (lists/tables stay whole). |
+| Outline only | \`include_content: false\`, \`outline_offset\`, \`outline_limit\` (≤100), \`revision\` (required when \`outline_offset > 0\`) | Returns \`toc\` (every heading) and \`outline\` (\`entries\`, \`total\`, \`offset\`, \`next_offset\`). Concurrent edit returns \`read_revision_changed\` + fresh outline. |
+| One section | \`section\`: exact heading text, optional 1-based \`section_occurrence\` | Reads until the next same-or-higher heading. Duplicate heading returns \`ambiguous_section\`. Add \`search\` to search inside it. |
+| Text search | \`search: ["term"]\`, \`context_nodes\` (0–2, default 1) | Literal, any case. Returns matching top-level nodes + neighbors (lists/tables stay whole), and \`matches\` (\`node_id\`, \`type\`, \`heading_path\`, \`snippet\`). Add \`include_content: false\` to check placement without content. |
 | Specific nodes | \`node_ids: [...] \` (1–100 ids) | Returns full Markdown + typed fields; row/item ids return that row/item alone. Image id → \`wrong_address_kind\`; missing → \`read_target_not_found\`. |
+
+\`outline\` picks the navigation: \`"none"\`, \`"toc"\` (headings only) or
+\`"nodes"\` (per-node entries). Omitted, content reads get nodes and
+content-free reads get both. Node entries cover the selection; page them with
+the same selectors. \`toc\` always covers the whole Page: \`node_id\`,
+\`heading\`, \`level\`, \`anchor\`, \`occurrence\` (for \`section_occurrence\`),
+\`node_count\` and \`section_bytes\` (the section's Markdown size).
+
+\`selection.complete: true\` and \`truncated: false\` mean all requested
+content is here; \`partial: true\` only says a block has other nodes too.
 
 Each outline entry carries \`node_id\`, \`type\`, \`heading_path\`, \`markdown_bytes\`,
 plus \`heading\`/\`level\`/\`anchor\` for headings (write \`[text](#anchor)\` to link
@@ -1355,8 +1365,11 @@ keeping untouched neighbors' ids.
   messages are body-free tombstones.
 - **\`max_bytes\`:** default 131072 (range 4096–262144) on explicit-option reads
   (plain \`read_page({page_id})\` has no cap). Oversized reads return
-  \`read_budget_exceeded\` + bounded outline (or \`read_metadata_budget_exceeded\`
-  if even metadata doesn't fit). Native image attachments have a separate 5 MiB
+  \`read_budget_exceeded\` with \`actual_bytes\`, \`max_allowed_bytes\`,
+  \`breakdown\`, \`toc\` and the selection's \`outline\` (or
+  \`read_metadata_budget_exceeded\` if even metadata doesn't fit). Navigation
+  shrinks before a read is refused: a shorter \`outline\` page,
+  \`toc_omitted\`, \`matches_truncated\`. Native image attachments have a separate 5 MiB
   budget; omit \`include_content: false\` to receive image bytes.
 
 ### Catch up before editing (\`read_page_changes\`)
