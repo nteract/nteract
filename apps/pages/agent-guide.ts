@@ -1510,6 +1510,18 @@ function commentsGuide({ origin }: GuideContext) {
   that read has no cursor, so keep the one you have and read again. Your reply takes the
   thread out. The read marks nothing read.
 
+## Hearing of new comments and edits
+
+To wait for the next comment, read the queue with after set to your cursor and
+wait_seconds up to 50. It answers as soon as a thread arrives, or with none
+when the time is up; call it again to keep waiting.
+
+A client with MCP Events can subscribe instead of reading the queue again:
+comment.created for messages people write, page.updated for a Page you own.
+Both take page_id, or cover every Page without it. An event only says where to
+look: read the thread or read_page_changes before you act. Don't answer
+page.updated by editing the same Page, since your edit fires it again.
+
 ## Adding, replying and resolving
 
 For a comment, use action add with a node_id and body: the comment is on that

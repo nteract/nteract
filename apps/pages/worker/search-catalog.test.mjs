@@ -94,6 +94,7 @@ const ids = (answer) => answer.body.results.map((result) => result.page_id);
 
 test("with the gate off the search routes are unknown and no SQL runs", async (t) => {
   const w = await searchWorld(t, { gate: false });
+  w.env.PAGES_MCP_EVENTS = "false";
   await w.own(1, "Plan");
   assert.equal((await w.push(owner, "owned", plan(1, { text: "egret" }))).status, 404);
   const removed = await w.host(owner, "/internal/search-remove", {

@@ -71,7 +71,12 @@ import { ALL_KEYS, countedStorage } from "./catalog-counts.ts";
 import { forwardedPageLimit, quotaError } from "./page-quota.ts";
 import { AfterQueue, serialQueue } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
-import { INBOX_OPERATIONS, OPEN_CATALOG_PATH, catalogLane } from "./catalog-lanes.ts";
+import {
+  EVENT_OPERATIONS,
+  INBOX_OPERATIONS,
+  OPEN_CATALOG_PATH,
+  catalogLane,
+} from "./catalog-lanes.ts";
 import {
   catalogPlaced,
   placeCatalog,
@@ -98,6 +103,19 @@ import {
   commentInboxExists,
   migrateCommentInbox,
 } from "./user-comment-inbox.ts";
+import { CatalogAlarm, type AlarmStorage } from "./catalog-alarm.ts";
+import { InboxArrivals, inboxWaitMs } from "./inbox-wait.ts";
+import {
+  COMMENT_CREATED,
+  EventsRefusal,
+  refusalResponse,
+  type EventName,
+} from "./mcp-event-types.ts";
+import { EventsHost } from "./mcp-events.ts";
+import { mcpEventsEnabled } from "./mcp-events-gate.ts";
+import { oauthGrantActive } from "./oauth-store.ts";
+import { pagesPublicOrigin } from "../shared/public-origin.ts";
+import { sendWebhook } from "./webhook-transport.ts";
 import {
   activePageIds,
   applySearchPush,
@@ -212,6 +230,10 @@ export class Catalog {
   declare searchEpoch?: string;
   declare searchPrincipal?: string;
   declare commentInboxMigrated?: boolean;
+  declare alarms?: CatalogAlarm;
+  /** Queue reads waiting for the next comment (inbox-wait.ts). */
+  arrivals = new InboxArrivals();
+  declare eventsHost?: EventsHost;
 
   constructor(ctx: DurableObjectState, env: CatalogHostEnv) {
     this.ctx = ctx;
@@ -235,6 +257,10 @@ export class Catalog {
       ctx: this.ctx,
       onWrite: (keys) => {
         const settled = this.scans.writing(keys);
+        if (keys !== ALL_KEYS)
+          for (const key of keys)
+            if (key.startsWith("host/deleted/"))
+              this.events()?.pageGone(key.slice("host/deleted/".length), { deleted: true });
         const entries =
           keys === ALL_KEYS ||
           keys.some((key) => key.startsWith("page/") || key.startsWith("shared/"));
@@ -789,6 +815,17 @@ export class Catalog {
             // An older title observation still carries a newer content time.
             await this.storage.put(key, { ...previous, content_updated_at: content });
         }
+        // Only a Page this account owns. A Project's content document is not
+        // a Page.
+        if (contentMoved && !value.remove && !value.shared) {
+          const entry = await this.storage.get<CatalogEntry>(key);
+          if (entry && !entry.pending && typeof entry.project_content !== "string")
+            await this.events()?.pageUpdated({
+              pageId: value.page_id,
+              title: entry.title ?? "",
+              updatedAt: content,
+            });
+        }
         return json({ ok: true });
       }
       // A Project member's create_page, forwarded by the member's Catalog.
@@ -811,9 +848,15 @@ export class Catalog {
         throw new HttpError(400, "Only search_pages runs in the search lane");
       if (
         lane === "inbox" &&
-        !(typeof body.operation === "string" && INBOX_OPERATIONS.includes(body.operation))
+        !(
+          typeof body.operation === "string" &&
+          [...INBOX_OPERATIONS, ...EVENT_OPERATIONS].includes(body.operation)
+        )
       )
-        throw new HttpError(400, "Only the comment inbox's operations run in the inbox lane");
+        throw new HttpError(
+          400,
+          "Only the comment inbox's and MCP Events' operations run in the inbox lane",
+        );
       if (new URL(request.url).pathname === "/internal/title") {
         if (
           !validPageId(body.page_id) ||
@@ -843,6 +886,8 @@ export class Catalog {
       if (body.operation === "search_pages") return await this.searchPages(request, identity, args);
       if (INBOX_OPERATIONS.includes(body.operation))
         return await this.commentInboxCall(request, identity, body.operation, args);
+      if (EVENT_OPERATIONS.includes(body.operation))
+        return await this.eventsCall(request, identity, body.operation, args);
       if (body.operation === "list_spaces") {
         const epoch = catalogIndexEpoch(this.env);
         if (epoch && (await spaceIndexNeedsReconcile(this.storage, epoch).catch(() => true)))
@@ -1406,11 +1451,17 @@ export class Catalog {
     }
     const storage = this.ctx.storage;
     try {
-      return json(
-        pathname === "/internal/comment-inbox-push"
-          ? applyInboxPush(storage, body?.push, { source: body?.source })
-          : applyInboxRemoval(storage, body),
-      );
+      const result = removing
+        ? applyInboxRemoval(storage, body)
+        : applyInboxPush(storage, body?.push, { source: body?.source });
+      if (result.applied) {
+        this.arrivals.arrived();
+        const events = this.events();
+        if (removing && typeof body.page_id === "string")
+          events?.pageGone(body.page_id, { deleted: false });
+        else await events?.publish(COMMENT_CREATED);
+      }
+      return json(result);
     } catch (error) {
       if (error instanceof CommentInboxError)
         return Response.json({ error: error.message, code: error.code }, { status: 400 });
@@ -1439,17 +1490,21 @@ export class Catalog {
         if (mark.page_id !== undefined) requirePageIdArgument(mark.page_id);
         return json(markInbox({ storage, principal, args: mark }));
       }
-      return json({
-        ...(await readInbox({
+      const { wait_seconds: wait, ...listing } = args;
+      const read = () =>
+        readInbox({
           storage,
           principal,
-          args,
+          args: listing,
           confirm: (pageId) => this.confirmInboxPage(request, pageId),
           map: boundedMap,
           concurrency: sharedCheckBounds.concurrency,
-        })),
-        principal,
-      });
+        });
+      const waitMs = inboxWaitMs(wait);
+      const answer = await (waitMs
+        ? this.arrivals.until(read, ({ threads, partial }) => threads.length > 0 || partial, waitMs)
+        : read());
+      return json({ ...answer, principal });
     } catch (error) {
       const refused = inboxRefusal(error);
       if (refused) return refused;
@@ -1629,7 +1684,7 @@ export class Catalog {
           },
         });
       },
-      arm: (at) => this.ctx.storage.setAlarm(at),
+      arm: (at) => this.alarmClock.want("search", at),
       onError: (error) => logFailure(error, "search-backfill"),
     }));
   }
@@ -1659,11 +1714,78 @@ export class Catalog {
     );
   }
 
-  /** The Durable Object alarm. Only the search backfill arms it
-   * (search-backfill.ts); with the search gate off it does nothing. */
+  /** This object's one alarm, shared by the search backfill and MCP Events
+   * (catalog-alarm.ts). */
+  get alarmClock() {
+    return (this.alarms ??= new CatalogAlarm(this.ctx.storage as unknown as AlarmStorage));
+  }
+
+  /** The Durable Object alarm. A job whose gate is off does nothing. */
   async alarm() {
-    if (!searchIndexEnabled(this.env)) return;
-    await this.searchBackfill.alarm();
+    if (!searchIndexEnabled(this.env) && !this.events()) return;
+    // A cold wake has no request that loaded the deployment's secrets. Without
+    // them the grant check fails and events wait; the backfill needs none.
+    try {
+      this.env = await withPagesSecrets(this.env);
+    } catch (error) {
+      logFailure(error, "catalog-alarm");
+    }
+    await this.alarmClock.ring(
+      async (job) => {
+        if (job === "events") await this.events()?.deliver();
+        else if (searchIndexEnabled(this.env)) await this.searchBackfill.alarm();
+      },
+      (error, job) => logFailure(error, `catalog-alarm-${job}`),
+    );
+  }
+
+  /** MCP Events for this account (mcp-events.ts), or null while it is off or
+   * this object has no SQLite storage. It creates no table until the account
+   * polls or subscribes. */
+  events(): EventsHost | null {
+    if (!mcpEventsEnabled(this.env) || !this.ctx.storage.sql) return null;
+    return (this.eventsHost ??= new EventsHost({
+      storage: this.ctx.storage,
+      env: this.env,
+      origin: () => pagesPublicOrigin(this.env as { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string }),
+      arm: (at) => this.alarmClock.want("events", at),
+      grantActive: (grantId) => oauthGrantActive(this.env, grantId),
+      send: sendWebhook,
+      onError: (error) => logFailure(error, "mcp-events"),
+    }));
+  }
+
+  /** `events/poll`, `events/subscribe` and `events/unsubscribe`, as mcp.ts
+   * sends them: `{ dialect, params }`. */
+  async eventsCall(
+    request: Request,
+    identity: AuthenticatedPagesIdentity,
+    operation: string,
+    args: CatalogObject,
+  ) {
+    const events = this.events();
+    if (!events) throw new HttpError(404, "Not found");
+    const caller = {
+      principal: identity.principal,
+      grantId: identity.grantId ?? null,
+      beta: args.dialect === "beta",
+      owns: async (pageId: string, name: EventName) => {
+        const entry = await this.storage.get<CatalogEntry>(`page/${pageId}`);
+        if (!entry || entry.pending || entry.reservation) return false;
+        // A Project's content document takes comments but is not a Page.
+        return name === COMMENT_CREATED || typeof entry.project_content !== "string";
+      },
+      confirm: (pageId: string) => this.confirmInboxPage(request, pageId),
+    };
+    try {
+      if (operation === "poll_events") return json(await events.poll(caller, args.params));
+      if (operation === "subscribe_events")
+        return json(await events.subscribe(caller, args.params));
+      return json(await events.unsubscribe(caller, args.params));
+    } catch (error) {
+      if (error instanceof EventsRefusal) return refusalResponse(error);
+      throw error;
+    }
   }
 
   /** Queue `work` for when the running request has answered. It holds the

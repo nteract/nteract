@@ -4001,56 +4001,98 @@ which emits synchronously and then only on change. Components read
 when `project` allocates. Test timers with `TestScheduler` from `rxjs/testing`,
 as [store.test.mjs](viewer/store.test.mjs) does for a backoff interpreter.
 
-## MCP Events groundwork (not enabled)
+## MCP Events
 
-> **Not enabled / not wired:** Pages does not advertise the `events` capability
-> or implement `events/list`, `events/subscribe`, or `events/unsubscribe`.
-> There are no live subscriptions, durable subscription store, event outbox,
-> webhook deliveries, or event-triggered wakeups in this build.
+A client can be told when something happens instead of asking. Pages serves
+the MCP Events methods on `/mcp`, beside its tools and behind the same sign-in:
 
-[OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)
-supports webhook-triggered work in ChatGPT Work and dots. `read_page_changes`
-remains a net-diff read tool, not an event log or replay feed.
+| Method | Does |
+| --- | --- |
+| `events/list` | Describes the event types and how each is delivered |
+| `events/poll` | Returns what arrived since a cursor |
+| `events/subscribe` | Creates or refreshes a webhook subscription |
+| `events/unsubscribe` | Ends one |
 
-`worker/mcp-events-wire.ts` is an internal, unconnected foundation for that
-implementation: strict wire-shape parsing, principal-scoped deterministic IDs
-from canonical JSON, finite lease calculation, and exact-byte Standard Webhooks
-HMAC signing (including dual signatures for a bounded rotation window). These
-helpers do not authorize an event, validate its product-specific argument schema,
-verify a callback, or establish delivery. Lease defaults and maximums are explicit
-caller policy; a request for indefinite retention receives the finite default.
-No event names or payload schemas are advertised yet. The signer accepts a
-serialized body; its caller must validate the event envelope and payload before
-signing and reuse the returned body without reserialization.
+`events/stream` is not offered. No tool changed: events add nothing to the
+catalog an agent reads.
 
-The next slice must qualify a safe webhook transport in Pages. HTTPS URL syntax
-checks are not SSRF protection: both verification and delivery must resolve and
-validate public destination addresses at connection time, pin the connection to
-that address while verifying TLS against the original hostname, reject redirects,
-and bound request time and response bytes. celld 0.6.3 exposes socket APIs, but
-Pages does not yet have a qualified resolver, pinned TLS and bounded HTTP client
-for this use. Ordinary `fetch` after a separate DNS check is insufficient.
+| Event | Fires when | Filters |
+| --- | --- | --- |
+| `comment.created` | Someone writes in a thread the account's [comment inbox](#comment-inbox-push) holds: any thread on a Page it owns, or one it wrote in | `page_id`; `from`, `people` (default) or `anyone` |
+| `page.updated` | The title or body of a Page the account owns changes | `page_id` |
 
-Before enabling discovery, the Page host must atomically publish events alongside
-admitted, persisted changes from both browser sync and tool edits. The common
-boundary is `sync/host.ts` persistence (`store.append(..., extra)`), not a
-post-admission callback: those callbacks run after persistence and swallow errors,
-leaving a crash gap. The plain-sync write hook excludes trusted tool writes, and
-content activity coalesces changes and excludes comments. Neither is an event
-source. Change listeners can also run after a celld request ends, when starting
-I/O is unsafe. A durable subscription owner and delivery outbox still need to be
-designed. Use stable occurrence IDs across retries, not snapshot differences or
-activity counters. Subscription creation must authorize filters, verify a fresh signed
-challenge before application data is sent, persist the granted expiration and
-scope cached verification to principal and callback with a bounded lifetime.
-Refresh and unsubscribe must be idempotent and owner-scoped, with revision fences
-for competing refresh, revocation and delivery work. Recheck authorization and
-expiry before delivery, including account disconnection and Page/Project access
-revocation. Persist retry progress, bound exponential backoff, and stop retrying
-`410`/`413` responses. Rotate secrets with a bounded dual-signature window, avoid
-logging secrets or callback URLs, and enforce the 256 KiB UTF-8 body limit. Do not
-advertise Events until this lifecycle is tested through restart, revocation,
-failed verification, retry and concurrent unsubscribe, then qualified in ChatGPT.
+`from: "people"` leaves out what agents write, so an agent that answers a
+comment does not wake itself. `page.updated` has no such filter, and its
+description tells the agent not to answer it by editing the same Page.
+
+Neither event is a log. A thread has one inbox row, so messages close together
+arrive as one event for the newest. A Page has one content time, reported at
+most about once a minute ([content-activity.ts](worker/content-activity.ts)); a
+Page host lost inside that window can miss its last change. Both tell an agent
+to look, and the tools say what is there.
+
+### Two dialects
+
+ChatGPT implements
+[an earlier draft](https://developers.openai.com/plugins/build/mcp-events) of
+the [official extension](https://modelcontextprotocol.io/extensions/events/overview).
+Pages serves both. A client that declares `io.modelcontextprotocol/events` in a
+2026-07-28 request's capabilities gets `beta`; every other client gets `draft`.
+[mcp-event-types.ts](worker/mcp-event-types.ts) lists the differences. The
+draft key, `capabilities.events`, is advertised in every protocol revision, and
+`capabilities.extensions` only in 2026-07-28. The MCP SDK's own Events
+extension is not used: it answers only the second kind of client, and it keeps
+deliveries in process memory, which a Worker loses.
+
+### Delivery
+
+Everything runs in the account's Catalog
+([mcp-events.ts](worker/mcp-events.ts)), in its SQLite storage
+([mcp-event-store.ts](worker/mcp-event-store.ts)). The tables appear when the
+account first polls or subscribes.
+
+1. A Page host reports a comment or a content change to the Catalog.
+2. In the same step the Catalog stores one message per matching subscription
+   and arms its alarm. The alarm is shared with the search backfill
+   ([catalog-alarm.ts](worker/catalog-alarm.ts)).
+3. The alarm sends. A message is a
+   [state machine](worker/webhook-delivery-machine.ts): up to five attempts over
+   about seven and a half minutes, each signed afresh under the same
+   `webhook-id`. `410` and `413` are final.
+
+A cursor is a position in one event type's arrival order. The one a client gets
+never passes a message still on its way. When messages were abandoned, dropped
+past 500 waiting, or older than a replay covers, the next refresh says
+`truncated: true` once.
+
+### Limits and safety
+
+- **Callbacks.** Webhooks are offered only where
+  `PAGES_OAUTH_METADATA_EGRESS=public-https` says that `fetch` reaches public
+  addresses alone. The release package sets it for Cloudflare. A callback is
+  `https`, a public DNS name on the default port, and not this deployment.
+  Redirects are not followed, and an attempt ends after eight seconds. A
+  callback gets nothing until it echoes a signed challenge, and that counts for
+  a day. An account may cause ten challenges a minute. Refusals and
+  `deliveryStatus` name a category, never what the endpoint said.
+- **What a webhook says.** No caller is present when one is sent, so nobody
+  confirms that the account can still open a Page it does not own. Such an event
+  has IDs and a link, without title, quote, author name or text. Poll confirms
+  the Page with the caller's credentials and has them all.
+- **Leases.** 24 hours under an OAuth grant, which is checked before each send,
+  so disconnecting an agent ends its subscriptions. One hour under any other
+  credential, which cannot be checked later. The shortest is five minutes. A
+  request for no expiry gets the longest.
+- **Bounds.** 50 subscriptions per account. The signing secret is the client's;
+  it is stored in the Catalog until the subscription ends, and a replaced one
+  signs beside the new one for ten minutes.
+- **Scope.** `pages:read` is enough: a subscription hands its owner what the
+  credential can already read.
+
+`PAGES_MCP_EVENTS` turns all of it off with any value other than `true`, `1`,
+`on` or `yes`. With `PAGES_COMMENT_INBOX` off, `comment.created` is not offered.
+If `PAGES_OAUTH_METADATA_EGRESS` is unset later, subscriptions and waiting
+messages are held, not sent, until it is back or their leases end.
 
 ## HTTP and MCP tools
 
@@ -6683,9 +6725,17 @@ puts a thread in the queue, and an agent's reply in the same account takes
 it out. The read keeps no marks and changes nothing, so it needs only
 `pages:read`.
 
-The queue form takes `after`, `before` and `limit` (1 to 100, default 50)
-and nothing else; the one-Page form takes none of the three. Either mix is
-400 `invalid_arguments` before anything runs. It answers:
+The queue form takes `after`, `before`, `limit` (1 to 100, default 50) and
+`wait_seconds`, and nothing else; the one-Page form takes none of them. Either
+mix is 400 `invalid_arguments` before anything runs.
+
+`wait_seconds` (up to 50) holds a read that would answer with no threads until
+one arrives or the time is up ([inbox-wait.ts](worker/inbox-wait.ts)). It is for
+a client that can run a call in the background and has no
+[MCP Events](#mcp-events). An account holds at most 16 such reads; one more
+answers at once.
+
+The read answers:
 
 - `threads`: newest arrival first, each with `page_id`, `title`, `url`
   (the Page with `?thread=`, which opens the thread), `thread_id`,
@@ -6810,7 +6860,8 @@ account's own Catalog, in its `inbox` lane, outside the serial queue.
 
 `list_comment_inbox` takes `view` (`unread`, the default; `waiting`, the
 unread threads the account takes part in; `open`; `resolved`; `agents`, the
-open threads a person spoke last in), `limit` (1 to 100, default 50), and
+open threads a person spoke last in), `limit` (1 to 100, default 50),
+`wait_seconds` ([The agent's comment queue](#the-agents-comment-queue)), and
 the cursors `before` and `after`. It answers:
 
 - `threads`: one row per thread, newest arrival first, with `page_id`,

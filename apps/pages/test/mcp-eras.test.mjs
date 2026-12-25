@@ -157,7 +157,12 @@ test("server/discover advertises versions, capabilities, identity and instructio
     result: {
       resultType: "complete",
       supportedVersions: [MODERN],
-      capabilities: { tools: {}, resources: {} },
+      capabilities: {
+        tools: {},
+        resources: {},
+        events: {},
+        extensions: { "io.modelcontextprotocol/events": {} },
+      },
       instructions: await legacyInstructions(),
       ttlMs: 60_000,
       cacheScope: "private",
@@ -396,7 +401,7 @@ test("legacy initialize then tools/list is served as before", async () => {
     id: 1,
     result: {
       protocolVersion: "2025-06-18",
-      capabilities: { tools: {}, resources: {} },
+      capabilities: { tools: {}, resources: {}, events: {} },
       serverInfo,
       instructions: initialized.body.result.instructions,
     },

@@ -388,6 +388,7 @@ test("a Catalog that cleared its text gets it back in one backfill pass", async 
 
 test("with the gate off no host keeps a push record, no Catalog runs SQL, and search is refused", async (t) => {
   const w = await searchWorld(t, { gate: false });
+  w.env.PAGES_MCP_EVENTS = "false";
   const { page_id: pageId } = await w.create("Gamma ledger", "The plover runs.");
   await w.edit(pageId, [{ op: "insert_markdown", markdown: "A plover again." }]);
   await w.setRole(pageId, "viewer");

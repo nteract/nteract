@@ -35,6 +35,7 @@ state, find out which kind it is.
 | Normative, in a Durable Object | `search_pages` rows in a Catalog object's SQLite; `host/search-push` in a Page host | The revisions and tombstones each index fences on, and each Page host's push revision and record of who holds its text. Written while search is on, the default | Backup only. A Page host re-sends a removal only while its record names the reader, and an index refuses a lower revision |
 | Projection, in a Catalog object's SQLite | `comment_inbox_threads` | Each account's comment inbox rows, one per thread, built from each Page's comments document. Written while the inbox is on, the default | Rebuild: a Page host pushes its rows again on its next comment change. Arrival order follows the rebuild |
 | Normative, in a Durable Object | `comment_inbox_pages`, `comment_inbox_reads` and `comment_inbox_state` in a Catalog object's SQLite; `host/comment-inbox-push` in a Page host | The revisions and tombstones each inbox fences on, the read marks, the arrival counter, and each Page host's push revision and record of whose inbox holds its threads. Written while the inbox is on, the default | Backup only. Read marks have no other copy, and an inbox refuses a lower revision |
+| Normative, in a Durable Object | The `mcp_event_*` tables and `catalog_alarms` in a Catalog object's SQLite | [MCP Events](REFERENCE.md#mcp-events): webhook subscriptions with their signing secrets, messages on their way, checked callbacks, the order Pages changed in, and when each alarm job runs. Written once the account polls or subscribes; `catalog_alarms` also holds the search backfill's time | Subscriptions end, and a client subscribes again at its next refresh |
 | Normative, in a Durable Object | `host/render-link/<jti>` in a Page host | The render links spent on the Page that have not expired, so each opens once. Written only while `PAGES_RENDER_LINKS` is `true` | Backup only. Losing a record lets its link open again until it expires, ten minutes at most |
 | Normative, in D1 only | `pages_quota_rules`, `pages_organization_memberships`, `pages_project_invitations`, `pages_placed_catalogs`, `pages_project_holds`, and the session and `pages_oauth_*` tables | Quota overrides, organization evidence, invitations, which accounts have a Catalog, Projects held for those that don't, sign-in sessions and OAuth grants | Backup. Sessions, grants and memberships also renew when the person signs in again; deleting session or grant rows signs people out or revokes agents |
 
@@ -131,6 +132,11 @@ default ([Body-text search](REFERENCE.md#body-text-search)). Unset,
 - **An index is a set of candidates.** A search shows a row only after the
   access check a listing makes, so a row that outlives its access shows
   nothing. A shared Page shows no text unless its host opens its documents.
+
+[MCP Events](REFERENCE.md#mcp-events) is on by default. `PAGES_MCP_EVENTS`
+takes the values in the table below. On, a Catalog sends webhooks to callbacks
+that clients name, but only where `PAGES_OAUTH_METADATA_EGRESS=public-https` is
+set. Set `PAGES_MCP_EVENTS=false` to send none.
 
 The comment inbox push is on by default
 ([Comment inbox push](REFERENCE.md#comment-inbox-push)).

@@ -298,8 +298,8 @@ spoke last and keeps no marks.
 | Harness | Mechanism | Reaches an idle agent | State |
 | --- | --- | --- | --- |
 | Any | The line on tool results, and `list_page_comments` without a Page | No | The queue read is built; the line on tool results is not |
-| Any that runs a tool in the background | A `wait` argument on that same read, which holds the call until a row arrives | While the session runs | Claude Code moves an MCP call to the background after two minutes and aborts an HTTP call idle for five, so the call sends progress or returns within that window |
-| ChatGPT | MCP Events: `events/subscribe` with a signed webhook | Yes; an event starts a task run | The wire code exists ([mcp-events-wire.ts](../../apps/pages/worker/mcp-events-wire.ts)). Missing: a subscription store, the verification challenge, and a transport that pins a public address |
+| Any that runs a tool in the background | `wait_seconds` on that same read, which holds the call until a thread arrives | While the session runs | Built. Claude Code moves an MCP call to the background after two minutes and aborts an HTTP call idle for five, so a call returns within 50 seconds and the agent calls again |
+| ChatGPT, and other clients of MCP Events | `events/subscribe` with a signed webhook, or `events/poll` | Yes; an event starts a task run | Built: [MCP Events](../../apps/pages/REFERENCE.md#mcp-events) |
 | Claude Code | A `UserPromptSubmit` or `SessionStart` hook that adds "N threads waiting" | No; only when a turn runs | Works with the queue read; a plugin can ship the hook |
 | Claude Code | `/loop` or a scheduled task that reads the queue | While the session runs, or on a schedule of an hour or more | Works with the queue read |
 | Claude Code | Channels (`notifications/claude/channel`) | Delivers on the next turn | Research preview, stdio servers only; a remote server needs a local bridge |
@@ -309,11 +309,10 @@ The Catalog is the event source for all of them. A row's `activity_seq` is
 the cursor MCP Events asks for, so replay after a missed delivery needs no
 second log.
 
-The order of work: the queue read first, since every mechanism uses it; it
-is built. Then MCP Events for ChatGPT, where half the code exists and the client
-starts a run on its own. MCP Events is the one mechanism here that is a push
-to the agent and not a read the agent has to remember. Then the `wait`
-argument for harnesses with background calls.
+The order of work: the queue read first, since every mechanism uses it, and
+then MCP Events, the one mechanism here that is a push to the agent and not a
+read the agent has to remember. Then the `wait_seconds` argument for
+harnesses with background calls. All three are built.
 
 ## Decided
 
@@ -378,7 +377,8 @@ argument for harnesses with background calls.
    deleted. One part is left: unread dots on library rows and in the in-Page
    panel's list.
 5. The host's set of writing accounts, and writers as recipients.
-6. MCP Events delivery from the Catalog.
+6. MCP Events delivery from the Catalog. Done
+   ([mcp-events.ts](../../apps/pages/worker/mcp-events.ts)).
 
 A Page reaches a Catalog's inbox when its host next loads: a host with
 threads and no record pushes them. A Page whose host never loads stays out

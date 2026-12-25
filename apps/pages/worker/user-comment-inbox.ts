@@ -871,6 +871,75 @@ export function listInbox(
   };
 }
 
+/** One thread's newest message as an arrival, for `comment.created`
+ * (mcp-event-types.ts). */
+export type InboxArrival = {
+  activity_seq: number;
+  page_id: string;
+  title: string;
+  source: InboxSource;
+  thread_id: string;
+  status: "open" | "resolved";
+  quote: string;
+  message_count: number;
+  message_id: string;
+  created_at: string;
+  author: InboxAuthor;
+  by_agent: boolean;
+  preview: string;
+};
+
+/** The arrival counter: the position after every row the inbox holds. */
+export const inboxPosition = (storage: InboxStorage): number =>
+  storage.sql
+    .exec<{ activity_seq: number }>("SELECT activity_seq FROM comment_inbox_state WHERE id = 1")
+    .one().activity_seq;
+
+/**
+ * The rows that arrived after `after`, oldest first. A thread has one row,
+ * so several messages on it are one arrival, for the newest. `people` keeps
+ * messages a person wrote. Rows are candidates: see the module header for
+ * `shared` ones.
+ */
+export function inboxArrivals(
+  storage: InboxStorage,
+  {
+    after,
+    pageId = null,
+    people,
+    limit,
+  }: { after: number; pageId?: string | null; people: boolean; limit: number },
+): InboxArrival[] {
+  return storage.sql
+    .exec<StoredThread & { last_agent: number }>(
+      `SELECT t.*, p.title, p.source FROM comment_inbox_threads t
+      JOIN comment_inbox_pages p ON p.page_id = t.page_id
+      WHERE t.activity_seq > ? AND (? IS NULL OR t.page_id = ?) AND (? = 0 OR t.last_agent = 0)
+      ORDER BY t.activity_seq LIMIT ?`,
+      after,
+      pageId,
+      pageId,
+      people ? 1 : 0,
+      limit,
+    )
+    .toArray()
+    .map((row) => ({
+      activity_seq: row.activity_seq,
+      page_id: row.page_id,
+      title: row.title,
+      source: row.source,
+      thread_id: row.thread_id,
+      status: row.status,
+      quote: row.quote,
+      message_count: row.message_count,
+      message_id: row.last_message_id,
+      created_at: row.last_created_at,
+      author: validAuthor(JSON.parse(row.last_author)),
+      by_agent: Boolean(row.last_agent),
+      preview: row.last_preview,
+    }));
+}
+
 /**
  * How many rows are unread for this account's person: `{ total, shared,
  * waiting, pages }`. `pages` maps each Page with any to `{ source, unread }`,
