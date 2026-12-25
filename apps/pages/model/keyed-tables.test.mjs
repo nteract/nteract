@@ -41,9 +41,9 @@ function edit(doc, operations, actor) {
 const blockId = (doc) => Object.keys(doc.blocks)[0];
 const tableId = (doc) =>
   projectReadContent(doc).outline.find((entry) => entry.type === "table").node_id;
-const keyed = (markdown) => {
+const keyed = (markdown, row = "A-1") => {
   const doc = makePage(markdown);
-  return edit(doc, [{ op: "upsert_rows", node_id: tableId(doc), key: "ID", rows: [{ ID: "A-1" }] }])
+  return edit(doc, [{ op: "upsert_rows", node_id: tableId(doc), key: "ID", rows: [{ ID: row }] }])
     .doc;
 };
 const rowsOf = (doc, selector = {}) => readKeyedRows(doc, selector, 100_000);
@@ -181,6 +181,11 @@ test("refusals name what is wrong with a request", () => {
     [doc, { op: "upsert_rows", node_id, rows: [{ Status: "x" }] }, "field_invalid"],
     [doc, { op: "upsert_rows", node_id, rows: [{ ID: "  " }] }, "field_invalid"],
     [doc, { op: "upsert_rows", node_id, rows: [{ ID: "A" }, { ID: " A" }] }, "field_invalid"],
+    [
+      doc,
+      { op: "patch_rows", node_id, rows: [{ ID: "A-1", Owner: 1, " Owner": 2 }] },
+      "field_invalid",
+    ],
     [doc, { op: "upsert_rows", node_id, rows: [{ ID: "A", Nope: 1 }] }, "column_not_found"],
     [doc, { op: "upsert_rows", node_id, rows: [{ ID: "A", Owner: ["x"] }] }, "field_invalid"],
     [doc, { op: "upsert_rows", node_id, rows: [{ ID: "A", Owner: "a\nb" }] }, "field_invalid"],
@@ -209,10 +214,14 @@ test("duplicate and empty keys are kept, read with an address, and never guessed
   assert.deepEqual(read.duplicate_keys, ["A-1"]);
   assert.equal(read.rows_without_key, 1);
   assert.deepEqual(
-    read.rows.map((row) => row.node_id),
+    read.repair,
     infos(doc)
       .slice(1)
-      .map((row) => row.id),
+      .map((row, at) => ({
+        row: at,
+        node_id: row.id,
+        reason: at === 2 ? "empty_key" : "duplicate_key",
+      })),
   );
   for (const op of [
     { op: "upsert_rows", node_id, rows: [{ ID: "A-1", Status: "x" }] },
@@ -244,6 +253,33 @@ test("two people keying different columns merge to the first one", () => {
   assert.equal(rowsOf(A.merge(A.clone(two), one)).key, "ID");
 });
 
+test("a row object holds a property for every column, whatever the column is called", () => {
+  const doc = keyed(
+    [
+      "| ID | \\_\\_proto\\_\\_ | node_id | Note | Note | Note#5 |",
+      "| --- | --- | --- | --- | --- | --- |",
+      "| A-1 | proto | node | one | two | three |",
+      "| A-1 | p | n | 1 | 2 | 3 |",
+    ].join("\n"),
+    "A-2",
+  );
+  const read = rowsOf(doc);
+  assert.deepEqual(Object.entries(read.rows[0]), [
+    ["ID", "A-1"],
+    ["__proto__", "proto"],
+    ["node_id", "node"],
+    ["Note#4", "one"],
+    ["Note#11", "two"],
+    ["Note#5", "three"],
+  ]);
+  assert.equal(JSON.parse(JSON.stringify(read.rows[0])).node_id, "node");
+  assert.deepEqual(
+    read.repair.map(({ row, node_id }) => [row, node_id]),
+    infos(doc)
+      .slice(1, 3)
+      .map((row, at) => [at, row.id]),
+  );
+});
 test("reads filter by column, choose columns and page", () => {
   const doc = keyed();
   assert.deepEqual(
@@ -265,9 +301,25 @@ test("reads filter by column, choose columns and page", () => {
     (error) => assert.equal(error.code, "read_target_not_found"),
   );
   refusal(
-    () => rowsOf(doc, { where: { Nope: 1 } }),
-    (error) => assert.equal(error.code, "invalid_read_selector"),
+    () => rowsOf(doc, { node_id: blockId(doc) }),
+    (error) => assert.ok(error.message.includes(`${tableId(doc)} (key "ID")`), error.message),
   );
+  for (const selector of [
+    { where: { Nope: 1 } },
+    { where: { Status: [{ toString: 1 }] } },
+    { where: ["Status"] },
+    { columns: [{ toString: 1 }] },
+    { columns: "Status" },
+    { limit: 0 },
+    { limit: 1e9 },
+    { offset: -1 },
+    { offset: 0.5 },
+    { sort: "Status" },
+  ])
+    refusal(
+      () => rowsOf(doc, selector),
+      (error) => assert.equal(error.code, "invalid_read_selector", JSON.stringify(selector)),
+    );
 });
 
 const upsert = (doc, rows) => [{ op: "upsert_rows", node_id: tableId(doc), rows }];
@@ -313,6 +365,66 @@ test("a stale row write is refused, by row and column, when what it names change
         assert.equal(error.code, "edit_conflict");
         assert.deepEqual(error.details.conflicts, [{ node_id: tableId(base), ...expected }]);
       },
+    );
+  // A link a person adds changes no text, and is theirs to keep all the same.
+  const linked = A.change(fork(), (draft) => {
+    const { contentStart: start, end } = rowInfo(draft, "A-1").cells[1];
+    A.mark(
+      draft,
+      textPath(blockId(draft)),
+      { start, end, expand: "none" },
+      "link",
+      "https://example.com/1",
+    );
+  });
+  for (const operations of [
+    write,
+    upsert(base, [{ ID: "A-1", Status: { md: "[Open](https://example.com/2)" } }]),
+    remove,
+  ])
+    refusal(
+      () => rebaseEdits(linked, A.getHeads(base), operations),
+      (error) => assert.equal(error.details.conflicts[0].reason, "cell_changed"),
+    );
+  assert.ok(rebaseEdits(linked, A.getHeads(base), upsert(base, [{ ID: "A-1", Status: "Open" }])));
+  // So is formatting on the key itself, which only a Markdown key would replace.
+  const styled = A.change(fork(), (draft) => {
+    const { contentStart: start, end } = rowInfo(draft, "A-1").cells[0];
+    A.mark(draft, textPath(blockId(draft)), { start, end, expand: "both" }, "strong", true);
+  });
+  refusal(
+    () =>
+      rebaseEdits(styled, A.getHeads(base), upsert(base, [{ ID: { md: "*A-1*" }, Status: "x" }])),
+    (error) =>
+      assert.deepEqual(error.details.conflicts, [
+        { node_id: tableId(base), reason: "cell_changed", key: "A-1", column: "ID" },
+      ]),
+  );
+  assert.ok(rebaseEdits(styled, A.getHeads(base), write));
+  // The table going, or another column becoming its key, stops every row edit.
+  const rekeyed = A.change(fork(), (draft) => {
+    const path = textPath(blockId(draft));
+    let headers = 0;
+    A.updateSpans(
+      draft,
+      path,
+      A.spans(draft, path).map((span) => {
+        if (span.type !== "block" || span.value.type.toString() !== "table-header") return span;
+        const { key, ...attrs } = span.value.attrs;
+        const next = headers++ === 1 ? { ...attrs, key: true } : attrs;
+        return { type: "block", value: { ...span.value, attrs: next } };
+      }),
+    );
+  });
+  assert.equal(rowsOf(rekeyed).key, "Status");
+  const gone = edit(base, [{ op: "delete_node", node_id: tableId(base) }], PERSON).doc;
+  for (const [current, reason] of [
+    [rekeyed, "key_column_changed"],
+    [gone, "table_deleted"],
+  ])
+    refusal(
+      () => rebaseEdits(current, A.getHeads(base), write),
+      (error) => assert.deepEqual(error.details.conflicts, [{ node_id: tableId(base), reason }]),
     );
   // The same value from someone else is agreement, and a repeat delete is harmless.
   const same = type(fork(), "A-1", 1, "ed");
@@ -378,4 +490,107 @@ test("typing at the end of the last row while an agent appends keeps the text", 
     places.add(owners.join("|"));
   }
   assert.deepEqual([...places].sort(), ["bobby|zed", "bob|zedby"].sort());
+});
+
+// Seeded, so a failure repeats. Each case mixes literal, Markdown and empty
+// values over existing and new rows, next to cells that hold formatting.
+test("random upserts write what they say, keep everything else, and merge the same both ways", () => {
+  let seed = 0;
+  const random = (n) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+  const pick = (list) => list[random(list.length)];
+  const stored = [
+    "",
+    "one two",
+    "**bold**",
+    "a [k](https://k.io) z",
+    "~~s~~ and `c`",
+    "alpha beta",
+  ];
+  const literals = ["", "a", "alpha gamma", "é👩‍👩‍👧 z", "x|y", "$5 *q* <b>", null];
+  const markdown = ["**b**", "[l](https://e.com) t", "p `c` **q** *r*", "**alpha** beta"];
+  const columns = ["A", "B", "C"];
+  const prose = (doc) =>
+    projectReadContent(doc).blocks.map(({ markdown }) =>
+      markdown.split("\n").filter((line) => !line.startsWith("|")),
+    );
+  let conflicts = 0,
+    applied = 0;
+  for (let round = 0; round < 60; round++) {
+    seed = round * 7919 + 3;
+    const body = Array.from(
+      { length: 6 },
+      (_, i) => `| k${i} | ${columns.map(() => pick(stored)).join(" | ")} |`,
+    );
+    const doc = keyed(
+      ["Intro **x**", "", "| ID | A | B | C |", "|---|---|---|---|", ...body, "", "Tail *y*"].join(
+        "\n",
+      ),
+      "k0",
+    );
+    const rows = Array.from({ length: 8 }, (_, i) => `k${i}`)
+      .filter(() => random(2))
+      .map((ID) => {
+        const cells = columns
+          .filter(() => random(2))
+          .map((name) => [name, random(2) ? pick(literals) : { md: pick(markdown) }]);
+        return { ID, ...Object.fromEntries(cells) };
+      });
+    if (!rows.length) continue;
+    const before = rowsOf(doc).rows;
+    const next = edit(doc, upsert(doc, rows)).doc;
+    const after = rowsOf(next).rows;
+    const added = rows.map((row) => row.ID).filter((id) => !before.some((row) => row.ID === id));
+    assert.deepEqual(
+      after.map((row) => row.ID),
+      [...before.map((row) => row.ID), ...added],
+    );
+    for (const row of after) {
+      const old = before.find(({ ID }) => ID === row.ID) ?? {};
+      const asked = rows.find(({ ID }) => ID === row.ID) ?? {};
+      for (const [at, name] of columns.entries()) {
+        const where = `round ${round}, ${row.ID}.${name}`;
+        const value = asked[name];
+        if (!Object.hasOwn(asked, name)) assert.deepEqual(row[name], old[name], where);
+        else if (value?.md) assert.equal(row[name].md, value.md, where);
+        else assert.equal(rowInfo(next, row.ID).cells[at + 1].text, value ?? "", where);
+      }
+    }
+    assert.deepEqual(
+      infos(next)
+        .slice(0, infos(doc).length)
+        .map((row) => row.id),
+      infos(doc).map((row) => row.id),
+    );
+    assert.deepEqual(prose(next), prose(doc));
+    const { doc: tree, lossy } = decode(A.spans(next, textPath(blockId(next))));
+    assert.ok(!lossy && decode(encode(tree)).doc.eq(tree));
+    assert.equal(A.getChanges(next, edit(next, upsert(next, after)).doc).length, 0);
+
+    let person = A.clone(doc, { actor: PERSON });
+    for (let n = 0; n < 2; n++) person = type(person, `k${random(6)}`, 1 + random(3), "!");
+    const bangs = (each) =>
+      (
+        infos(each)
+          .flatMap((row) => row.cells.map((cell) => cell.text))
+          .join()
+          .match(/!/g) ?? []
+      ).length;
+    try {
+      assert.equal(bangs(rebased(person, doc, upsert(doc, rows))), 2);
+      applied++;
+    } catch (error) {
+      if (error.code !== "edit_conflict") throw error;
+      conflicts++;
+    }
+    const agent = edit(doc, upsert(doc, rows), "ff".repeat(16)).doc;
+    const merged = A.merge(A.clone(agent), person);
+    assert.deepEqual(rowsOf(merged), rowsOf(A.merge(A.clone(person), agent)));
+    assert.equal(bangs(merged), 2);
+  }
+  assert.ok(conflicts > 5 && applied > 5, `${conflicts} conflicts, ${applied} applied`);
 });

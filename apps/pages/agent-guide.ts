@@ -1394,7 +1394,7 @@ revision that read gave:
 - Put all of a table's rows in one operation: each operation reads the table again.
 - Edits to prose, other rows and other cells never conflict. \`edit_conflict\`
   names the \`key\` and \`column\` someone changed: read those rows again.
-- \`row_key_duplicate\`: fix the repeated key first, by the row's \`node_id\`.
+- \`row_key_duplicate\`: fix the repeated key first, by its \`node_id\` in \`table.repair\`.
 - \`replace_nodes\` on a keyed table loses the key.
 
 ### Catch up before editing (\`read_page_changes\`)

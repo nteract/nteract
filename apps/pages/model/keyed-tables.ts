@@ -173,7 +173,14 @@ function namedRows(op: RowOperation, keyName: string): Map<string, Record<string
     (op.keys as unknown[]).forEach((value, i) => add(value, {}, `keys[${i}]`, "keys"));
   else
     (op.rows as Record<string, unknown>[]).forEach((row, i) => {
-      const own = Object.keys(row).find((name) => name.trim() === keyName);
+      const names = Object.keys(row);
+      const seen = new Set<string>();
+      for (const name of names) {
+        if (seen.has(name.trim()))
+          throw badField(`rows[${i}] names the column ${quoted([name.trim()])} twice`, "rows");
+        seen.add(name.trim());
+      }
+      const own = names.find((name) => name.trim() === keyName);
       add(own === undefined ? undefined : row[own], row, `rows[${i}]`, "rows");
     });
   return named;
@@ -318,18 +325,22 @@ function writeCells(doc: A.Doc<PageDoc>, key: string, writes: CellWrite[]): void
   stampMarks(doc, written);
 }
 
+/** What a read shows for a cell: its text, or its Markdown when formatted. */
+const shownValue = (cell: TableCellInfo | undefined) =>
+  cell && isRich(cell) ? `md:${readTableCell(cell.node)}` : cellText(cell);
+
+/** Whether writing `input` to `cell` would change nothing. */
+const holds = (cell: TableCellInfo, input: CellInput): boolean =>
+  input.runs
+    ? readTableCell(cell.node) === input.source ||
+      (!isRich(cell) &&
+        cellText(cell) === input.text &&
+        input.runs.every((run) => !Object.keys(run.marks).length))
+    : cellText(cell) === input.text;
+
 /** The write that gives `cell` the value `input`, or null when it holds it. */
 function cellWrite(cell: TableCellInfo, input: CellInput, where: () => string): CellWrite | null {
-  const now = cellText(cell);
-  const rich = isRich(cell);
-  if (input.runs ? readTableCell(cell.node) === input.source : now === input.text) return null;
-  if (
-    input.runs &&
-    !rich &&
-    now === input.text &&
-    input.runs.every((run) => !Object.keys(run.marks).length)
-  )
-    return null;
+  if (holds(cell, input)) return null;
   if (cell.displayText !== undefined && cell.text.length !== cell.end - cell.contentStart)
     throw refused(
       "node_type_mismatch",
@@ -554,8 +565,8 @@ const placeOf = (
  * - the table went (`table_deleted`) or its key moved (`key_column_changed`);
  * - a row's key was changed (`row_key_changed`) or the row was deleted
  *   (`row_deleted`), where an upsert would otherwise add a second copy;
- * - a cell the operation writes got another value (`cell_changed`), or any
- *   cell of a row it deletes did.
+ * - a cell the operation writes got another value or other formatting
+ *   (`cell_changed`), or any cell of a row it deletes did.
  *
  * A cell that already holds the value the operation writes is no conflict.
  */
@@ -620,7 +631,7 @@ export function guardRowEdits(
       if (!after) continue;
       if (op.op === "delete_rows") {
         const changed = after.cells.find(
-          (cell, i) => cellText(cell) !== cellText(before?.cells[i]),
+          (cell, i) => shownValue(cell) !== shownValue(before?.cells[i]),
         );
         if (changed)
           conflicts.push({
@@ -634,11 +645,14 @@ export function guardRowEdits(
       for (const [name, value] of Object.entries(cells)) {
         const column = nowColumns.get(name.trim());
         // The operation refuses a column it can't find by name.
-        if (column === undefined || column < 0 || column === nowKey) continue;
-        const is = cellText(after.cells[column]);
+        if (column === undefined || column < 0) continue;
+        const input = cellInput(value, name);
+        // Literal text names the row by its key and never rewrites it.
+        if (column === nowKey && !input.runs) continue;
+        const cell = after.cells[column];
         const old = wasColumns.get(name.trim());
-        const had = before && old !== undefined ? cellText(before.cells[old]) : "";
-        if (is !== had && is !== cellInput(value, name).text)
+        const had = before && old !== undefined ? shownValue(before.cells[old]) : "";
+        if (shownValue(cell) !== had && !(cell ? holds(cell, input) : !input.text))
           conflicts.push({ node_id, reason: "cell_changed", key, column: name.trim() });
       }
     }
@@ -666,6 +680,8 @@ const readInteger = (value: unknown, fallback: number, min: number, max: number,
     throw badRead(`rows.${name} must be an integer from ${min} to ${max}`);
   return value as number;
 };
+
+const keyTitle = ([header]: TableRowInfo[]) => header.cells[keyColumnIndex(header)].text.trim();
 
 /** Every keyed table of the Page, in document order. */
 function keyedTables(doc: A.Doc<PageDoc>, reads: BlockReads) {
@@ -696,8 +712,9 @@ function keyedTables(doc: A.Doc<PageDoc>, reads: BlockReads) {
  * image; writing back either form of an unchanged cell changes nothing.
  *
  * `where` maps a header name to the text a row's cell must equal, or a list
- * of texts it may equal, with null for an empty cell. A row whose key is
- * empty or shared also carries its `node_id`, which is how it can be fixed.
+ * of texts it may equal, with null for an empty cell. `repair` lists the returned rows whose key is
+ * empty or shared, or that are wider than the header: the row's place in
+ * `rows` and the `node_id` it can be fixed by.
  * The read stops before `maxBytes` and says where to continue.
  */
 export function readKeyedRows(doc: A.Doc<PageDoc>, selector: unknown, maxBytes: number) {
@@ -713,17 +730,19 @@ export function readKeyedRows(doc: A.Doc<PageDoc>, selector: unknown, maxBytes: 
   const tables = keyedTables(doc, blockReads(doc));
   const named =
     args.node_id === undefined ? tables : tables.filter((table) => table.id === args.node_id);
-  if (named.length !== 1)
+  if (named.length !== 1) {
+    const listed = tables
+      .slice(0, 10)
+      .map((table) => `${table.id} (key ${quoted([keyTitle(table.rows)])})`)
+      .join(", ");
     throw noTarget(
-      args.node_id !== undefined
-        ? "rows.node_id does not name a keyed table. A person or upsert_rows with key makes a table keyed."
-        : tables.length
-          ? `This Page has ${tables.length} keyed tables; name one with rows.node_id: ${tables
-              .slice(0, 10)
-              .map((table) => table.id)
-              .join(", ")}`
-          : "This Page has no keyed table",
+      !tables.length
+        ? "This Page has no keyed table. A person or upsert_rows with key makes a table keyed."
+        : args.node_id !== undefined
+          ? `rows.node_id does not name a keyed table. This Page's keyed tables: ${listed}`
+          : `This Page has ${tables.length} keyed tables; name one with rows.node_id: ${listed}`,
     );
+  }
   const [{ id, rows }] = named;
   const header = rows[0];
   const keyColumn = keyColumnIndex(header);
@@ -733,7 +752,7 @@ export function readKeyedRows(doc: A.Doc<PageDoc>, selector: unknown, maxBytes: 
     const index = typeof name === "string" ? byName.get(name.trim()) : undefined;
     if (index === undefined || index < 0)
       throw badRead(
-        `rows.${field} names ${quoted([String(name)])}, which is not one column of this table. Columns: ${quoted(names)}`,
+        `rows.${field} names ${typeof name === "string" ? quoted([name]) : `a ${typeof name}`}, which is not one column of this table. Columns: ${quoted(names)}`,
       );
     return index;
   };
@@ -757,6 +776,16 @@ export function readKeyedRows(doc: A.Doc<PageDoc>, selector: unknown, maxBytes: 
   const shown = columns
     ? [...new Set([keyColumn, ...columns.map((name) => columnFor(name, "columns"))])]
     : names.map((_, index) => index);
+  // Columns that share a header name can't share a property.
+  const properties: string[] = [];
+  const taken = new Set(names);
+  names.forEach((name, index) => {
+    let property = name;
+    if (byName.get(name) !== index)
+      for (let n = index + 1; taken.has(property); n += names.length) property = `${name}#${n}`;
+    taken.add(property);
+    properties.push(property);
+  });
   const byKey = rowsByKey(rows, keyColumn);
   const matches = rows
     .slice(1)
@@ -765,29 +794,38 @@ export function readKeyedRows(doc: A.Doc<PageDoc>, selector: unknown, maxBytes: 
     );
   const encoder = new TextEncoder();
   const out: Record<string, unknown>[] = [];
+  const repair: Record<string, unknown>[] = [];
   let bytes = 0;
   for (const row of matches.slice(offset, offset + limit)) {
     const key = rowKey(row, keyColumn);
-    const value: Record<string, unknown> = {};
-    for (const index of shown) {
-      const cell = row.cells[index];
-      const text = cellText(cell);
-      if (!cell || (!text && !isRich(cell))) continue;
-      // Columns that share a header name can't share a property.
-      const name =
-        byName.get(names[index]) === index ? names[index] : `${names[index]}#${index + 1}`;
-      value[name] = isRich(cell) ? { md: readTableCell(cell.node) } : text;
-    }
-    // A merge can leave a row wider than the header.
+    // fromEntries defines each property, so a column may be named __proto__.
+    const entry = Object.fromEntries(
+      shown.flatMap((index) => {
+        const cell = row.cells[index];
+        const text = cellText(cell);
+        if (!cell || (!text && !isRich(cell))) return [];
+        return [[properties[index], isRich(cell) ? { md: readTableCell(cell.node) } : text]];
+      }),
+    );
+    // Every property of a row is a column, so what a row needs fixed is listed beside the rows.
     const extra = row.cells.slice(header.cells.length).map(cellText);
-    const entry = {
-      ...value,
+    const reason = !key
+      ? "empty_key"
+      : (byKey.get(key)?.length ?? 0) > 1
+        ? "duplicate_key"
+        : extra.length
+          ? "extra_cells"
+          : undefined;
+    const problem = reason && {
+      row: out.length,
+      node_id: row.id,
+      reason,
       ...(extra.length && { extra_cells: extra }),
-      ...((!key || (byKey.get(key)?.length ?? 0) > 1) && { node_id: row.id }),
     };
-    bytes += encoder.encode(JSON.stringify(entry)).byteLength + 1;
+    bytes += encoder.encode(JSON.stringify([entry, problem])).byteLength;
     if (out.length && bytes > maxBytes) break;
     out.push(entry);
+    if (problem) repair.push(problem);
   }
   const next = offset + out.length;
   const duplicates = [...byKey].filter(([, same]) => same.length > 1).map(([key]) => key);
@@ -800,6 +838,7 @@ export function readKeyedRows(doc: A.Doc<PageDoc>, selector: unknown, maxBytes: 
     matched: matches.length,
     rows: out,
     ...(next < matches.length && { next_offset: next }),
+    ...(repair.length && { repair }),
     ...(duplicates.length && { duplicate_keys: duplicates.slice(0, 100) }),
     ...(unkeyed && { rows_without_key: unkeyed }),
   };

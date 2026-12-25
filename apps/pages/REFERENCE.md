@@ -4297,14 +4297,16 @@ as row key** in the Insert menu; an agent sets it by naming `key` in
 
 - A key matches on NFC text with whitespace joined, case kept. When two header
   cells carry the attribute after a merge, the first is the key.
-- Rows with a repeated or empty key are kept and read, with their `node_id`. A
-  write to a repeated key refuses `row_key_duplicate`. The viewer marks both.
+- Rows with a repeated or empty key are kept and read, and `repair` lists them
+  with their `node_id`. A write to a repeated key refuses `row_key_duplicate`.
+  The viewer marks both.
 - `upsert_rows` merges the named columns into the row with that key, or adds a
   row at the end. `patch_rows` refuses `row_not_found` instead of adding.
   `delete_rows` lists keys no row has in `missing`. A value is literal text, a
   number, a boolean, null for empty, or `{"md": "inline Markdown"}`.
-- Only the characters that differ are written. A changed literal keeps the
-  cell's formatting and drops its links.
+- Only the characters that differ are written. A changed literal keeps
+  formatting that covers the whole cell or surrounds the change, and drops the
+  cell's links.
 - At a revision the Page has moved past, a row operation depends on the cells it
   names (all of a row it deletes). It refuses `edit_conflict` with `key`,
   `column` and a `reason`: `cell_changed`, `row_key_changed`, `row_deleted`,

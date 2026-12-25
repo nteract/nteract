@@ -430,7 +430,8 @@ export async function documentMutation({
     // depends on text the caller read.
     const ownGuard = scope === "target" ? undefined : guard;
     // Comparing a stale edit with its base reads both versions of a block, so
-    // the answer is kept while the document is still the one it was about.
+    // the answer is kept until the document changes. A browser edit that lands
+    // after the last check merges with this one as any concurrent edit does.
     let admitted: { doc: A.Doc<unknown>; edit: RebasedEdits | null } | undefined;
     const admit = (current: A.Doc<unknown>) => {
       if (admitted?.doc !== current)

@@ -9,7 +9,7 @@
 // typing over the span would take those too.
 import type { ChangeSet, Node, Plot } from "wordgard/doc";
 import { GardSelection, GardState, Transaction } from "wordgard/state";
-import { Widget, Wordgard } from "wordgard/editor";
+import { KeyBinding, Widget, Wordgard } from "wordgard/editor";
 import { Cell, HeaderCell, Table, TableRow } from "wordgard/types";
 import { normalizeKey } from "../model/keyed-tables-shape.ts";
 import { TableKey } from "./wordgard-model.ts";
@@ -336,6 +336,110 @@ const toolsSync = Wordgard.Plugin.define((editor) => {
   };
 });
 
+/** The stored rows a view draws, from top to bottom. */
+const drawnRows = (order: readonly (number | null)[]) =>
+  order
+    .flatMap((place, row) => (place === null ? [] : [{ place, row }]))
+    .sort((a, b) => a.place - b.place)
+    .map(({ row }) => row);
+
+/** Where the content of cell `column` of stored row `index` starts and ends. */
+function cellRange(table: Plot, tablePos: number, index: number, column: number) {
+  let at = tablePos + 1;
+  for (const row of table.content.slice(0, index)) at += row.length;
+  at += 1;
+  const cells = cellsOf(table.content[index]);
+  const cell = Math.max(0, Math.min(column, cells.length - 1));
+  for (const node of cells.slice(0, cell)) at += node.length;
+  return { from: at + 1, to: at + (cells[cell]?.length ?? 2) - 1 };
+}
+
+/**
+ * Move the caret through a viewed table's rows as they are drawn. Wordgard's
+ * own motion follows stored order, so it handles only what stays in one row:
+ * another line of the same cell, or the next cell. With Shift the caret stops
+ * at the row's edge, since a selection can't span rows here.
+ */
+function moveInView(
+  editor: Editor,
+  { vertical, forward, extend }: { vertical: boolean; forward: boolean; extend: boolean },
+): boolean {
+  const { state } = editor;
+  if (!state.field(tableViews, false)?.size) return false;
+  const to = (head: number, side: 1 | -1) => {
+    editor.dispatch({
+      selection: (cx) => GardSelection.near(cx, head, side),
+      scrollIntoView: true,
+    });
+    return true;
+  };
+  const { head } = state.selection;
+  const table = selectedTableAt(state.selection, state.doc);
+  const row = state.doc.resolve(head).matchingParent((node) => node.type === TableRow.type);
+  if (!table || !row) {
+    // Moving up from below a table enters it at the last row drawn.
+    if (!vertical || forward || extend) return false;
+    const next = editor.moveVertically(state.selection, false);
+    const entered = next && selectedTableAt(next, state.doc);
+    const order = entered && viewOrder(state, entered.node, entered.before)?.order;
+    if (!next || !entered || !order) return false;
+    const nextRow = state.doc
+      .resolve(next.head)
+      .matchingParent((node) => node.type === TableRow.type);
+    const nextCell = state.doc
+      .resolve(next.head)
+      .matchingParent((node) => node.type === Cell.type || node.type === HeaderCell.type);
+    const column = nextRow && nextCell ? columnOf(nextRow.node, nextRow.start, nextCell.before) : 0;
+    return to(cellRange(entered.node, entered.before, drawnRows(order).at(-1)!, column).from, 1);
+  }
+  const order = viewOrder(state, table.node, table.before)?.order;
+  const cell = state.doc
+    .resolve(head)
+    .matchingParent((node) => node.type === Cell.type || node.type === HeaderCell.type);
+  if (!order || !cell) return false;
+  const column = columnOf(row.node, row.start, cell.before);
+  const caret = editor.coordsAtPos(head);
+  if (vertical) {
+    const edge = editor.coordsAtPos(forward ? cell.end : cell.start);
+    const middle = (edge.top + edge.bottom) / 2;
+    if (forward ? middle > caret.bottom : middle < caret.top) return false;
+  } else if (
+    head !== (forward ? cell.end : cell.start) ||
+    column !== (forward ? row.node.content.length - 1 : 0)
+  )
+    return false;
+  if (extend) return true;
+  const rows = drawnRows(order);
+  const target = rows[rows.indexOf(rowIndexAt(table.node, table.start, head)) + (forward ? 1 : -1)];
+  if (target === undefined) {
+    if (!forward) return false;
+    // Below the last row drawn is what follows the table, or nothing.
+    const after = GardSelection.near(state, table.after, 1);
+    return after.head < table.after || to(after.head, 1);
+  }
+  if (!vertical) {
+    const range = cellRange(table.node, table.before, target, forward ? 0 : Infinity);
+    return to(forward ? range.from : range.to, forward ? 1 : -1);
+  }
+  const range = cellRange(table.node, table.before, target, column);
+  const line = editor.coordsAtPos(forward ? range.from : range.to);
+  // A row out of sight has no point to find, and takes the caret at an edge.
+  const under = editor.posAtCoords({ x: caret.left, y: (line.top + line.bottom) / 2 }).pos;
+  return to(under >= range.from && under <= range.to ? under : range.from, 1);
+}
+
+const arrow = (key: string, vertical: boolean, forward: (editor: Editor) => boolean) => {
+  const run = (extend: boolean) => (editor: Editor) =>
+    moveInView(editor, { vertical, forward: forward(editor), extend });
+  return KeyBinding.of({ key, run: run(false), shift: run(true) });
+};
+const viewKeys = [
+  arrow("ArrowDown", true, () => true),
+  arrow("ArrowUp", true, () => false),
+  arrow("ArrowRight", false, (editor) => editor.state.textLTR),
+  arrow("ArrowLeft", false, (editor) => !editor.state.textLTR),
+];
+
 /** Only Page editors install this; comments, cards and static renders draw a
  * keyed table without the bar. */
-export const keyedTableView = [tableViews, oneRowSelections, toolsSync];
+export const keyedTableView = [tableViews, oneRowSelections, toolsSync, viewKeys];
