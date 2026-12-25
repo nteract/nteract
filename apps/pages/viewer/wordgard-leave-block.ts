@@ -5,6 +5,7 @@ import { editorFor } from "./editor-focus.ts";
 import {
   CodeBlock,
   PagesDataframe,
+  PagesLiveTable,
   PagesImage,
   Paragraph,
   Table,
@@ -60,6 +61,7 @@ export function finalBlock(doc: WGDoc): FinalBlock | null {
     node.type === Table.type ||
     node.type === PagesUnknownBlock ||
     node.type === PagesDataframe ||
+    node.type === PagesLiveTable ||
     (node.type === Paragraph.type && node.isPlot && node.content.at(-1)?.type === PagesImage);
   return blocked ? { node, from: doc.length - node.length, to: doc.length } : null;
 }

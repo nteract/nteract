@@ -3,8 +3,9 @@ import { commentsGenesis } from "../model/comments-doc.ts";
 import { documentFeatures } from "../model/schema-features.ts";
 import { sourcesGenesis } from "../model/sources-doc.ts";
 import { stateGenesis } from "../model/view-state-doc.ts";
+import { tableGenesis } from "../model/table-doc.ts";
 import { viewGenesis } from "../model/view-doc.ts";
-import { SOURCES_LABEL, STATE_LABEL, VIEW_LABEL } from "../shared/document-ids.ts";
+import { SOURCES_LABEL, STATE_LABEL, TABLE_LABEL, VIEW_LABEL } from "../shared/document-ids.ts";
 import { BLOCKING, commentAdmission } from "../sync/comments.ts";
 import { Refusal } from "../sync/host.ts";
 import { COMMENTS_LABEL } from "./comments-store.ts";
@@ -18,7 +19,13 @@ export type DocumentModuleHost = {
   block: (principal: string, code: string) => void;
 };
 export type DocumentModule = {
-  type: "pages.page" | "pages.comments" | "pages.sources" | "pages.view" | "pages.state";
+  type:
+    | "pages.page"
+    | "pages.comments"
+    | "pages.sources"
+    | "pages.view"
+    | "pages.state"
+    | "pages.table";
   kind: string;
   revisionLetter: string | null;
   revisionNoun: string;
@@ -51,7 +58,8 @@ export type DocumentModule = {
 // `kind` and asks that kind's module every question whose answer depends on
 // the document's type; it compares no kind itself. A Page's host serves one
 // family: the Page document, its comments document, once the Page has a
-// source its sources document, and one document per view it holds.
+// source its sources document, and one document per view and live table it
+// holds.
 //
 // A module is host code. The browser bundle reads the type registry
 // (model/document-types.ts) and never imports this file.
@@ -225,6 +233,26 @@ export const STATE_MODULE = Object.freeze({
   derived: Object.freeze({ label: STATE_LABEL, genesis: stateGenesis }),
 } satisfies Readonly<DocumentModule>);
 
+/** One of the Page's live tables (model/table-doc.ts): written by the host
+ * alone, from a person's cell edits and an agent's edit_table, and read-only
+ * to browsers. Its rows are addressed by row id, so no revision handle names
+ * it and an edit never needs one.
+ * @satisfies {Readonly<DocumentModule>}
+ */
+export const TABLE_MODULE = Object.freeze({
+  type: "pages.table" as const,
+  kind: "table",
+  revisionLetter: null,
+  revisionNoun: "live table",
+  revisionField: null,
+  writeAccess: null,
+  deniedWrites: "refuse" as const,
+  writeAction: null,
+  hostMessages: false,
+  keyed: true,
+  derived: Object.freeze({ label: TABLE_LABEL, genesis: tableGenesis }),
+} satisfies Readonly<DocumentModule>);
+
 /**
  * The documents a Page's host serves, in registration order.
  */
@@ -234,6 +262,7 @@ export const PAGE_FAMILY_MODULES: readonly Readonly<DocumentModule>[] = Object.f
   SOURCES_MODULE,
   VIEW_MODULE,
   STATE_MODULE,
+  TABLE_MODULE,
 ]);
 
 /**

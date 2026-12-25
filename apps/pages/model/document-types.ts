@@ -18,6 +18,9 @@ export const DOCUMENT_TYPES = Object.freeze({
   "pages.state": Object.freeze({
     1: Object.freeze({ type: "pages.state" as const, format: 1 }),
   }),
+  "pages.table": Object.freeze({
+    1: Object.freeze({ type: "pages.table" as const, format: 1 }),
+  }),
 });
 
 export type DocumentTypeName = keyof typeof DOCUMENT_TYPES;
@@ -43,8 +46,9 @@ export const WRITTEN_FORMATS: Readonly<Record<string, number>> = Object.freeze(
 /** The types every Page holds a document of. A type registered beside them
  * is one a Page may hold, such as `pages.sources` or `pages.view`, and a
  * record without it is still opened. The record names `pages.sources` once
- * the sources document exists; it never names `pages.view`, whose documents
- * the host lists under `host/view/` instead. */
+ * the sources document exists; it never names `pages.view` or
+ * `pages.table`, whose documents the host lists under `host/view/` and
+ * `host/table/` instead. */
 export const MEMBER_TYPES = Object.freeze(["pages.page", "pages.comments"]);
 
 /**
@@ -118,6 +122,7 @@ export function formatPairs(formats: Readonly<Record<string, number>>): FormatPa
  * advertise, sources when the Page has no sources document, and views when
  * it has none. `viewDocumentIds` is `{ [view_id]: documentId }`; each view's
  * format is stored with the host's key for it, not in `formats`.
+ * `tableDocumentIds` is the same for the Page's live tables.
  */
 export function pageDocuments(
   formats: Readonly<Record<string, number>>,
@@ -126,6 +131,7 @@ export function pageDocuments(
   sourcesDocumentId?: string,
   viewDocumentIds?: Record<string, string> | null,
   stateDocumentId?: string,
+  tableDocumentIds?: Record<string, string> | null,
 ) {
   return {
     page: { id: documentId, type: "pages.page", format: formats["pages.page"] },
@@ -148,6 +154,9 @@ export function pageDocuments(
         }
       : {}),
     ...(viewDocumentIds && Object.keys(viewDocumentIds).length ? { views: viewDocumentIds } : {}),
+    ...(tableDocumentIds && Object.keys(tableDocumentIds).length
+      ? { tables: tableDocumentIds }
+      : {}),
     ...(stateDocumentId !== undefined
       ? {
           state: {

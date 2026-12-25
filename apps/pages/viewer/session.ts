@@ -79,8 +79,10 @@ import {
   derivedDocumentId,
   sourcesDocUuid,
   stateDocUuid,
+  tableDocumentId,
   viewDocumentId as deriveViewDocumentId,
 } from "../shared/document-ids.ts";
+import { TableReplicas } from "./table-replicas.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { fullStatus, overlayStatus, viewerSyncStatusMachine } from "./sync-status-machine.ts";
 import { FORMAT_GATE_INITIAL, PAGE_FORMAT_UNSUPPORTED, formatGateStep } from "./format-gate.ts";
@@ -733,6 +735,8 @@ export class PageSession {
   /** The Page's view documents on this replica, read-only
    * (view-replicas.ts). Like `sources`, they are the host's alone. */
   views;
+  /** The Page's live tables (table-replicas.ts). */
+  tables;
   /** What the status line says about receipts and the connection (see
    * sync-status-machine.ts). `status` renders it with the phase's pauses. */
   sync$ = new Store(viewerSyncStatusMachine.initial);
@@ -888,6 +892,11 @@ export class PageSession {
       viewDocumentId,
       closeDelay: VIEW_CLOSE_DELAY_MS,
     });
+    this.tables = new TableReplicas({
+      ...lookups,
+      documentId: (tableId) => tableDocumentId(pageId, tableId),
+      save: (edit) => this.saveTable(edit),
+    });
     this.recoveryCapture = new RecoveryCapture({
       capture: (id) => this.captureRecoveryCopy(id),
       persist: (copy) => saveRecoveryCopy({ principal: copy.principal }, copy),
@@ -986,6 +995,7 @@ export class PageSession {
     this.sources.discovered(this.connection);
     this.viewState.discovered(this.connection, "state", "pages.state");
     this.views.connected();
+    this.tables.connected();
   }
 
   /** Send an authenticated shared view state mutation to `PageHost`. */
@@ -1017,6 +1027,39 @@ export class PageSession {
       // 4xx validation/permission errors are permanent refusals.
       if (status === undefined || status === 429 || status >= 500) return { status: "retryable" };
       return { status: "refused" };
+    }
+  }
+  /** Send one live table edit to the Page host, which checks and writes it.
+   * `keepalive` lets an edit committed as the tab closes arrive; browsers cap
+   * those bodies at 64 KiB, so a larger one goes without it. */
+  async saveTable(
+    edit: import("../shared/tables.ts").TableMutation,
+  ): Promise<import("./table-edits.ts").TableSaveOutcome> {
+    if (!this.canWrite)
+      return { status: "refused", message: "You need edit access to change this table." };
+    const body = JSON.stringify(edit);
+    try {
+      const answer = (await request(`/api/pages/${encodeURIComponent(this.pageId)}/table`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        ...(body.length < 16_384 && { keepalive: true }),
+      })) as { seq?: unknown } | null;
+      return { status: "ok", seq: Number(answer?.seq ?? 0) };
+    } catch (error) {
+      const refusal = error as {
+        status?: number;
+        code?: unknown;
+        message?: string;
+        current?: import("./table-cell-machine.ts").Cell;
+      };
+      const message = refusal.message || "The table couldn't be saved.";
+      if (refusal.code === "cell_changed")
+        return { status: "changed", current: refusal.current ?? null };
+      const { status } = refusal;
+      if (status === undefined || status === 401 || status === 429 || status >= 500)
+        return { status: "retryable", message };
+      return { status: "refused", message };
     }
   }
   get alive() {
@@ -1411,6 +1454,7 @@ export class PageSession {
     this.sources.retire();
     this.viewState.retire();
     this.views.retire();
+    this.tables.retire();
     let live = this.closedRecovery;
     if (!live) {
       try {
@@ -4354,6 +4398,7 @@ export class PageSession {
       this.sources.close();
       this.viewState.close();
       this.views.close();
+      this.tables.close();
       this.repo = this.backend = this.storage = this.local = undefined;
       this.commentsHandle = this.pendingComments = undefined;
     }

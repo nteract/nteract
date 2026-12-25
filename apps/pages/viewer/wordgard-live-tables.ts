@@ -1,0 +1,138 @@
+/**
+ * Draws each live table node (model/wordgard-doc.ts PagesLiveTable) as its
+ * table, and inserts a new one. The node stores only the table's id; the rows
+ * are a host-written document (table-replicas.ts). Selecting the node and
+ * pressing Backspace removes it from the Page; the table's document stays.
+ *
+ * The renderer (live-table.tsx) is part of the editor chunk, since nearly all it
+ * imports already is and a chunk of its own would split that code into many.
+ * It mounts near the viewport, under dataframeLifecycle's rules. An unconfirmed edit lives with the session, not
+ * the widget, so redrawing or scrolling away doesn't lose it.
+ */
+import { ChangeSet, Elt } from "wordgard/doc";
+import { Decoration, Widget } from "wordgard/editor";
+import { GardSelection } from "wordgard/state";
+import { PagesLiveTable } from "../model/wordgard-doc.ts";
+import { readTableNode } from "../shared/tables.ts";
+import * as renderer from "./live-table.tsx";
+import type { TableReplicas } from "./table-replicas.ts";
+import { dataframeLifecycle } from "./wordgard-dataframes.ts";
+import type { DataframeLifecycleHandle } from "./wordgard-dataframes.ts";
+import { reportRendererUnavailable } from "./wordgard-widgets.ts";
+
+type Tables = Pick<TableReplicas, "hold">;
+type LiveTableValue = {
+  tableId: string;
+  pageId: string;
+  tables: Tables | null;
+  canWrite: () => boolean;
+};
+
+const lifecycles = new WeakMap<Node, DataframeLifecycleHandle>();
+
+const liveTable: Widget.Type<LiveTableValue> = Widget.define({
+  eq: (a, b) => a.tableId === b.tableId && a.pageId === b.pageId && a.tables === b.tables,
+  render({ tableId, pageId, tables, canWrite }) {
+    const dom = document.createElement("section");
+    dom.className = "wordgard-widget wordgard-live-table";
+    dom.dataset.tableId = tableId;
+    dom.contentEditable = "false";
+    const canvas = dom.appendChild(document.createElement("div"));
+    canvas.className = "wordgard-live-table-canvas";
+    const status = dom.appendChild(document.createElement("p"));
+    status.className = "live-table-status";
+    const announce = dom.appendChild(document.createElement("p"));
+    announce.className = "sr-only";
+    announce.setAttribute("role", "status");
+    lifecycles.set(
+      dom,
+      dataframeLifecycle({
+        dom,
+        canvas,
+        status,
+        announce,
+        attrs: { held: tables?.hold(tableId) ?? null, pageId, tableId, canWrite },
+        load: async () => renderer,
+        onUnavailable: reportRendererUnavailable,
+      }),
+    );
+    return dom;
+  },
+  connect(_value, dom) {
+    lifecycles.get(dom)?.connect();
+  },
+  disconnect(_value, dom) {
+    lifecycles.get(dom)?.disconnect();
+  },
+  // The table's own controls and editors take every event inside it.
+  propagateEvent: (event) =>
+    !(event.target as { closest?: (selector: string) => Element | null } | null)?.closest?.(
+      ".wordgard-live-table-canvas",
+    ),
+});
+
+/** Editor config that draws every live table node. Without `tables` each says
+ * it isn't on this Page. */
+export function wordgardLiveTables({
+  pageId,
+  tables = null,
+  canWrite = () => false,
+}: {
+  pageId: string;
+  tables?: Tables | null;
+  canWrite?: () => boolean;
+}) {
+  return [
+    Decoration.Tag.shape(
+      PagesLiveTable,
+      (tag) =>
+        Elt.mk("div", { class: "wordgard-live-table-node" }, [
+          liveTable.of({
+            tableId: readTableNode(tag.param)?.table_id ?? "",
+            pageId,
+            tables,
+            canWrite,
+          }),
+        ]),
+      { atom: true },
+    ),
+  ];
+}
+
+/**
+ * Create a table on the host, then place it at the selection. The host makes
+ * the document first, so a node never names a table that failed to save.
+ */
+export async function insertLiveTable(
+  editor: import("wordgard/editor").Wordgard,
+  tables: Tables | null | undefined,
+): Promise<void> {
+  if (!editor.editable || editor.state.selection instanceof GardSelection.Node) return;
+  const tableId = `table_${Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("")}`;
+  const held = tables?.hold(tableId);
+  if (!held) throw Error("This Page can't hold live tables.");
+  const outcome = await held.edits.run({
+    title: "Untitled table",
+    columns: [
+      { column_id: "name", name: "Name", type: "text" },
+      { column_id: "status", name: "Status", type: "tag" },
+      { column_id: "notes", name: "Notes", type: "markdown" },
+    ],
+    upsert_rows: [{ row_id: "row_1" }, { row_id: "row_2" }, { row_id: "row_3" }],
+  });
+  if (outcome.status !== "ok")
+    throw Error("message" in outcome ? outcome.message : "The table couldn't be created.");
+  if (!editor.dom.isConnected || !editor.editable) return;
+  const { from, to } = editor.state.selection;
+  editor.dispatch({
+    changes: ChangeSet.create(editor.state.doc, {
+      from,
+      to,
+      fit: [PagesLiveTable.of({ table_id: tableId })],
+    }),
+    scrollIntoView: true,
+    userEvent: "insert.table",
+  });
+}

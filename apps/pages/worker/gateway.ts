@@ -290,6 +290,8 @@ const operations = new Set([
   "report_page_progress",
   ASSET_UPLOAD_OPERATION,
   "edit_page",
+  "read_table",
+  "edit_table",
   "manage_page_comment",
   "reply_page_comment",
   "delete_page",
@@ -450,6 +452,7 @@ const READ_OPERATIONS = [
   "read_page",
   "read_asset",
   "read_page_changes",
+  "read_table",
   "list_page_comments",
   "read_page_presence",
   "list_spaces",
@@ -2205,6 +2208,15 @@ const gateway = {
         requireWrite(await authenticate(request, env));
         return await env.PAGES.getByName(pageId).fetch(
           forwarded(request, "/internal/view-state", await readJson(request)),
+        );
+      }
+      const tableRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/table$/);
+      if (tableRoute && request.method === "POST") {
+        const pageId = tableRoute[1];
+        if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id");
+        requireWrite(await authenticate(request, env));
+        return await env.PAGES.getByName(pageId).fetch(
+          forwarded(request, "/internal/table", await readJson(request)),
         );
       }
       const cardImageRoute = url.pathname.match(

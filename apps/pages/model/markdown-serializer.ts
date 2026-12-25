@@ -11,6 +11,7 @@ import { dataframeLine } from "../shared/dataset-assets.ts";
 //
 import { MARK_REGISTRY, textColorAttributes } from "./marks.ts";
 import { readDataframe } from "../shared/dataset-assets.ts";
+import { readTableNode, tableLine } from "../shared/tables.ts";
 import { readViewNode, viewLine } from "../shared/views.ts";
 import { inlineEquation, inlineEquationMarkdown, needsMathCodeFence } from "./markdown-math.ts";
 import { DisplayMath, InlineMath } from "./math-nodes.ts";
@@ -32,6 +33,7 @@ import {
   ListItem,
   OrderedList,
   PagesDataframe,
+  PagesLiveTable,
   PagesView,
   PagesForeignMarks,
   PagesHighlight,
@@ -262,6 +264,8 @@ function kind(node: WordgardNode): string {
       return "dataframe";
     case PagesView:
       return "view";
+    case PagesLiveTable:
+      return "live_table";
     case PagesUnknownBlock:
       return "unknownBlock";
     case Aside.type:
@@ -703,7 +707,7 @@ function renderList(
   // A dataframe's or view's read-back link is also a Markdown paragraph.
   if (
     state.inTightList &&
-    ["paragraph", "dataframe", "view"].includes(state.closed?.kind ?? "") &&
+    ["paragraph", "dataframe", "view", "live_table"].includes(state.closed?.kind ?? "") &&
     cannotInterrupt(node)
   )
     state.flushClose(2);
@@ -977,6 +981,15 @@ const BLOCK_NODES: Record<string, BlockRenderer> = {
     const view = readViewNode(node.param);
     if (!view) notice(state, node, "view");
     else state.write(state.esc(viewLine(view.view_id)));
+    state.closeBlock(node);
+  },
+  // A live table reads as a view does: a bracketed line naming its table id.
+  // Its rows are read with read_table.
+  live_table(state, node) {
+    if (!node.isLeaf) return;
+    const table = readTableNode(node.param);
+    if (!table) notice(state, node, "live-table");
+    else state.write(state.esc(tableLine(table.table_id)));
     state.closeBlock(node);
   },
   // A node this build doesn't know, written by a newer build. It reads as a

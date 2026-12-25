@@ -148,6 +148,7 @@ import {
 } from "./wordgard-collaboration.ts";
 import { wordgardWidgets, wordgardCodeLanguages } from "./wordgard-widgets.ts";
 import { wordgardDataframes } from "./wordgard-dataframes.ts";
+import { insertLiveTable, wordgardLiveTables } from "./wordgard-live-tables.ts";
 import { storedBinding } from "./dataframe-binding.ts";
 import { COMMENT_ACCESS_EVENT } from "./embed-discussion.ts";
 import { wordgardImages } from "./wordgard-images.ts";
@@ -281,6 +282,7 @@ export type WordgardReplica = {
   } | null;
   pageSources?: import("./page-source-store.ts").PageSourceStore | null;
   views?: import("./wordgard-views.ts").ViewReplicasLike | null;
+  tables?: Pick<import("./table-replicas.ts").TableReplicas, "hold"> | null;
   identity?: { principal?: string | null } | null;
   presenceValue?: { block_id?: string } | null;
   publishPresence: (
@@ -753,6 +755,11 @@ export function WordgardEditor(props: WordgardEditorProps) {
             account: replica.identity?.principal,
             pageId: replica.doc.page_id,
           }),
+        }),
+        wordgardLiveTables({
+          pageId: replica.doc.page_id ?? replica.pageId,
+          tables: replica.tables ?? null,
+          canWrite: () => !!latest.current.editable && replica.canWrite !== false,
         }),
         // A click selects an image while editing and expands it while
         // reading; Expand and Comment sit in its corner.
@@ -1735,6 +1742,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       if (name === "link") return openLink();
       const tableCommand = TABLE_COMMANDS[name];
       if (name === "table") insertTable(editor);
+      else if (name === "live-table") insertLiveTable(editor, replica.tables).catch(report);
       else if (tableCommand) {
         if (!selectedTable(editor.state)) return;
         if (tableCommand.length === 2) Command.dispatch(editor, tableCommand[0], tableCommand[1]);

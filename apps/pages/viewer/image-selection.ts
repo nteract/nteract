@@ -1,5 +1,5 @@
 import { GardSelection } from "wordgard/state";
-import { PagesDataframe, PagesImage, PagesView } from "./wordgard-model.ts";
+import { PagesDataframe, PagesImage, PagesLiveTable, PagesView } from "./wordgard-model.ts";
 
 // Clicks, touch, and keyboard navigation all use Wordgard's node selection.
 // A text range containing an image still has text-formatting controls.
@@ -24,6 +24,7 @@ export function selectedAtom(state: import("wordgard/state").GardState): GardSel
   return selection instanceof GardSelection.Node &&
     (selection.node.type === PagesImage ||
       selection.node.type === PagesDataframe ||
+      selection.node.type === PagesLiveTable ||
       selection.node.type === PagesView)
     ? selection
     : null;
