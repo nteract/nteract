@@ -2326,6 +2326,49 @@ receipt after it. The stored source is the record an upload makes
 `read_page` and `asset_from` treat it as any uploaded asset. `asset_from`
 on an inline operation is `invalid_arguments`.
 
+### Rows of a keyed source
+
+`set_source` takes `key`, the name of a column, for a CSV or JSON source. The
+entry then holds `table: { key, columns: [{ name, type }] }`, and the source
+takes row writes. The host reads the file first: a missing column, an empty or
+repeated key, a repeated column name or a ragged row is `invalid_rows`. Types
+(`text`, `integer`, `number`, `boolean`, `date`, `timestamp`) are the narrowest
+every cell reads as; digits with a leading zero are text. A Parquet asset is
+decoded in the Worker and stored again as CSV, with types from its schema
+([worker/parquet-rows.ts](worker/parquet-rows.ts)): lists and structs become
+JSON text, a binary column refuses, and an empty string or NaN becomes null. A
+later `set_source` keeps the key unless it names another, or `key: null`.
+
+`edit_page` takes `upsert_rows` and `patch_rows` (`source_id`, `rows`) and
+`delete_rows` (`source_id`, `keys`), in a batch of only row operations. The
+browser sends the same operations to `POST /api/pages/<id>/source-rows` with a
+`nonce`. Neither names a source revision, and the Page `revision` isn't
+checked. The host merges the rows into the current file in the Page's queue
+([worker/source-rows.ts](worker/source-rows.ts)), stores the result as a new
+asset and raises the revision once per source in the batch. Writes sent at
+once all land, and the later write to one cell wins. A patch of a key with no
+row is `404 row_not_found`. A write that changes nothing keeps the revision. The
+merged file has the 5 MiB dataset cap; the 256 KiB inline cap doesn't apply.
+Superseded files are never collected, so a table costs its whole size per write.
+
+Row writes less than 10 minutes after the first of their run share one
+`history` state, which names the run's newest revision and writer. The state
+before the run stays, so a session of cell edits doesn't push the last
+whole-file writes out of the 50. A pin to a revision inside a run stops
+resolving at the next row write.
+
+`read_page` with `source_id` and `rows: { where, columns, limit, after }`
+returns typed row objects with `matched` and `next_after`, without the text or
+history. A `where` value is one value or a list of them; `limit` is 100 by
+default and at most 1,000. Rows are cut from the end to fit `max_bytes`.
+
+A dataframe that follows a keyed source draws as an editable grid
+([viewer/keyed-grid.tsx](viewer/keyed-grid.tsx)) instead of Sift. Pinned
+revisions, the Sources panel, charts and module views read the file as any
+CSV. An editor's cell edits go one at a time as row patches
+([viewer/keyed-edits.ts](viewer/keyed-edits.ts)) and show over the last file
+drawn until the file that holds them arrives.
+
 `delete_source` checks the source revision, returns `{op, source_id}`, and
 leaves tables and views in place. All consumers of that source, including
 revision pins, draw empty and identify it. An asset-pinned table still reads

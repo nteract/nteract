@@ -1,0 +1,152 @@
+/* The editable grid of a keyed source (keyed-grid.tsx). It carries the look of
+   a table in the Page's text (wordgard-prose.css): the same rules, header
+   tint and figures. Rows keep one height, which keyed-grid.tsx's ROW_PX
+   repeats, and a cell's editor grows over the rows below it. */
+.wordgard-dataframe-canvas:has(> .keyed-grid) {
+  border-inline: 0;
+  border-radius: 0;
+}
+.keyed-grid {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.keyed-grid-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+}
+.wordgard-document .keyed-grid table.keyed-grid-table {
+  min-width: 100%;
+  margin: 0;
+  table-layout: fixed;
+  font-size: 14px;
+  line-height: 20px;
+}
+.wordgard-document .keyed-grid table.keyed-grid-table :is(td, th) {
+  position: relative;
+  box-sizing: border-box;
+  height: 37px;
+  padding: 8px 12px;
+  overflow: hidden;
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wordgard-document .keyed-grid table.keyed-grid-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: color-mix(in oklab, var(--muted) 72%, var(--background));
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 600;
+}
+.wordgard-document .keyed-grid table.keyed-grid-table [data-key-column] {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--background);
+}
+.wordgard-document .keyed-grid table.keyed-grid-table td[data-key-column] {
+  font-weight: 500;
+}
+.wordgard-document .keyed-grid table.keyed-grid-table th[data-key-column] {
+  z-index: 3;
+  background: color-mix(in oklab, var(--muted) 72%, var(--background));
+}
+.wordgard-document
+  .keyed-grid
+  table.keyed-grid-table
+  :is([data-type="integer"], [data-type="number"]) {
+  text-align: right;
+}
+.wordgard-document .keyed-grid table.keyed-grid-table td:not([aria-readonly="true"]) {
+  cursor: text;
+}
+.wordgard-document .keyed-grid table.keyed-grid-table td:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+.wordgard-document .keyed-grid table.keyed-grid-table td:has(> textarea) {
+  z-index: 2;
+  padding: 0;
+  overflow: visible;
+}
+.keyed-grid td > textarea {
+  position: absolute;
+  inset: 0 0 auto;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  max-height: 160px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  text-align: inherit;
+  field-sizing: content;
+  resize: none;
+}
+.keyed-grid-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 45px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.keyed-grid-footer :is(input, button) {
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+}
+.keyed-grid-footer input {
+  width: 150px;
+  min-width: 0;
+}
+.keyed-grid-footer button {
+  flex-shrink: 0;
+}
+.keyed-grid-footer button:disabled {
+  opacity: 0.5;
+}
+.keyed-grid-footer :is(input, button):focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.keyed-grid-count {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.keyed-grid-problem {
+  color: var(--destructive);
+}
+@media (max-width: 640px) {
+  /* A field under 16px makes iOS zoom the page when it takes focus. */
+  .keyed-grid td > textarea,
+  .keyed-grid-footer input {
+    font-size: 16px;
+  }
+  .keyed-grid-footer input {
+    width: 96px;
+  }
+  .wordgard-document .keyed-grid table.keyed-grid-table [data-key-column] {
+    max-width: 40vw;
+  }
+}

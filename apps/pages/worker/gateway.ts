@@ -2188,6 +2188,15 @@ const gateway = {
           forwarded(request, "/internal/view-state", await readJson(request)),
         );
       }
+      const sourceRowsRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/source-rows$/);
+      if (sourceRowsRoute && request.method === "POST") {
+        const pageId = sourceRowsRoute[1];
+        if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id");
+        requireWrite(await authenticate(request, env));
+        return await env.PAGES.getByName(pageId).fetch(
+          forwarded(request, "/internal/source-rows", await readJson(request)),
+        );
+      }
       const cardImageRoute = url.pathname.match(
         /^\/api\/pages\/([^/]+)\/card-image(?:\/([^/]+))?$/,
       );

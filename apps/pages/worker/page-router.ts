@@ -108,6 +108,7 @@ import {
 } from "./project-access.ts";
 import { spaceNotFound } from "./spaces.ts";
 import { AfterQueue } from "./serial-queue.ts";
+import { ROW_OPS } from "../model/source-rows.ts";
 import { BLOCK_STATS_ROUTE, blockStatsEnabled } from "./block-stats.ts";
 import { readTool } from "./tool-reads.ts";
 import type { RoomReadProjection } from "../model/room-read-projection.ts";
@@ -276,6 +277,15 @@ export interface PageRouterHost {
     identity: PageIdentity,
     body: PageToolCall,
   ): Promise<Record<string, unknown> | undefined>;
+  writeSourceRows(
+    request: Request,
+    identity: PageIdentity,
+    body: PageToolCall,
+  ): Promise<Record<string, unknown> | undefined>;
+  readSourceRows(
+    source: import("../model/sources-doc.ts").SourceRecord,
+    selection: unknown,
+  ): Promise<import("../model/source-rows.ts").SelectedRows>;
   cacheTitle(identity?: Partial<CompactIdentity> | null): void;
   projectAccessForCaller(identity?: object | null): ProjectAccessSnapshot | null;
   parentAccessForCaller(identity?: object | null): readonly ParentAccessSnapshot[];
@@ -931,6 +941,21 @@ export async function run(
         ),
       );
     }
+    if (url.pathname === "/internal/source-rows" && request.method === "POST") {
+      // The grid's cell edits (viewer/keyed-grid.tsx): the journaled write
+      // edit_page makes, for a browser, which holds no revision handle.
+      const { nonce, operations } = prepared?.args ?? (await pageArguments(request));
+      requireWrite(identity);
+      loadedPageValue(host.policy, "access policy").account(identity, true);
+      if (state !== "active" || host.recoveryBlocked)
+        throw new HttpError(403, "Cannot update rows on this Page");
+      return json(
+        await host.writeSourceRows(request, identity, {
+          operation: "edit_page",
+          arguments: { nonce, operations },
+        }),
+      );
+    }
     if (url.pathname === "/internal/card-image/authorize") {
       // A writer's grid card image (card-images.ts): this host's policy
       // and its loaded document decide, never D1.
@@ -1245,6 +1270,7 @@ export async function run(
           stateDoc: host.stateDoc(),
           datasetSummary: (assetId) => host.datasetSummary(assetId),
           sourceText: (assetId, maxBytes) => host.sourceText(assetId, maxBytes),
+          sourceRows: (source, selection) => host.readSourceRows(source, selection),
           views: host.viewReads(),
           revisions: host.revisionTable(),
           writers: (changes) =>
@@ -1420,6 +1446,15 @@ export async function run(
           "invalid_arguments",
         );
       if (sourceOps) return json(await host.writeSources(request, identity, body));
+      if (ops.some((op) => ROW_OPS.includes(op?.op))) {
+        if (!ops.every((op) => ROW_OPS.includes(op?.op)))
+          throw new HttpError(
+            400,
+            "A batch with a row operation holds only row operations. Send the other operations in a second edit_page request.",
+            "invalid_arguments",
+          );
+        return json(await host.writeSourceRows(request, identity, body));
+      }
       // Ops that create a node naming a stored asset (model/node-registry.ts).
       const inserts = ops.filter(
         (op) => insertOperation(op?.op) || op?.op === "set_image" || op?.op === "set_node",

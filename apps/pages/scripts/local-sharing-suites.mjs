@@ -52,6 +52,7 @@ export const SUITES = Object.freeze(
     },
     { flag: "--images", script: "scripts/images-smoke.mjs" },
     { flag: "--datasets", script: "scripts/datasets-smoke.mjs" },
+    { flag: "--source-rows", script: "scripts/source-rows-smoke.mjs" },
     { flag: "--starter-pages", script: "scripts/starter-pages-smoke.mjs", ipc: true },
     { flag: "--views", script: "scripts/views-smoke.mjs" },
     { flag: "--views-layout", script: "scripts/views-layout-smoke.mjs" },

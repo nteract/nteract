@@ -39,6 +39,8 @@ export type ProjectedSource = Readonly<{
   media_type: string;
   revision: string;
   set_at: string;
+  /** Set for a source that takes row writes (model/source-rows.ts). */
+  table?: import("../model/source-rows.ts").TableShape;
   pins: Readonly<Record<string, ProjectedPin>>;
 }>;
 export type ProjectedSourcesMap = Readonly<Record<string, ProjectedSource>>;
@@ -66,6 +68,7 @@ export type TableDecoder<T> = (
 export type ByteCache = {
   signal: AbortSignal;
   bytesOf: (version: SourceVersion, options?: { asCsv?: boolean }) => Promise<Uint8Array>;
+  download: (version: SourceVersion) => Promise<Uint8Array>;
   cached: () => string[];
   destroy: () => void;
 };
@@ -120,6 +123,7 @@ export function projectSources(
       media_type: source.media_type,
       revision: source.source_revision,
       set_at: source.producer.at,
+      ...(source.key && source.columns && { table: { key: source.key, columns: source.columns } }),
       pins: Object.freeze(
         Object.fromEntries(
           (source.history ?? []).map((state) => [
@@ -441,6 +445,16 @@ export class PageSourceStore {
     return shared;
   }
 
+  /**
+   * The stored file of `version` as it is, for the keyed grid, which edits
+   * its rows (keyed-grid.tsx). The bytes are not kept: each version of a
+   * keyed source is another file, and the grid holds the one it drew.
+   */
+  async bytes(version: SourceVersion): Promise<Uint8Array> {
+    if (this.#destroyed) throw Error("This Page's sources are closed");
+    return this.#byteCache().download(version);
+  }
+
   #byteCache() {
     this.#bytes ??= createByteCache({
       pageId: this.pageId,
@@ -491,8 +505,27 @@ function createByteCache({
 
   const cache: Map<string, Promise<Uint8Array>> = new Map();
   const stop = new AbortController();
+  // Downloads still running, by asset id: a grid and a chart that follow one
+  // source ask for its new file at the same moment, and share one request.
+  const running: Map<string, Promise<Uint8Array>> = new Map();
+  const download = (version: SourceVersion): Promise<Uint8Array> => {
+    let pending = running.get(version.asset_id);
+    if (!pending) {
+      pending = fetchDataset(imageAssetUrl(pageId, version.asset_id), {
+        pageId,
+        signal: stop.signal,
+        mediaType: version.media_type,
+        ...(request && { request }),
+      });
+      running.set(version.asset_id, pending);
+      const settled = () => running.delete(version.asset_id);
+      pending.then(settled, settled);
+    }
+    return pending;
+  };
   return {
     signal: stop.signal,
+    download,
     /** The normalized bytes of `version` (normalized-bytes.ts), within
      * DATAFRAME_LIMITS: kept by asset id, and a CSV conversion under its own
      * key, so it runs once per asset. A conversion that fails is kept like a
@@ -506,13 +539,7 @@ function createByteCache({
         cache.set(key, pending);
         return pending;
       }
-      const fetchOptions = {
-        pageId,
-        signal: stop.signal,
-        mediaType: version.media_type,
-        ...(request && { request }),
-      };
-      pending = fetchDataset(imageAssetUrl(pageId, version.asset_id), fetchOptions).then((bytes) =>
+      pending = download(version).then((bytes) =>
         normalizedBytes(version, bytes, DATAFRAME_LIMITS, {
           asCsv,
           ...(csvArrow && { csvArrow }),

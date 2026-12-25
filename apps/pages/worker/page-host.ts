@@ -218,6 +218,7 @@ import * as pageRender from "./page-render.ts";
 import * as pageRouter from "./page-router.ts";
 import * as pageSyncConnect from "./page-sync-connect.ts";
 import * as pageTools from "./page-tools.ts";
+import * as sourceRows from "./source-rows.ts";
 import * as pageLifecycleHost from "./page-lifecycle-host.ts";
 
 type HostChange = import("../sync/host-handle.ts").HostHandleEventMap["change"];
@@ -2994,6 +2995,14 @@ export class Page {
 
   writeSources(request: Request, identity: PageIdentity, body: PageToolCall) {
     return pageTools.writeSources(this, request, identity, body);
+  }
+
+  writeSourceRows(request: Request, identity: PageIdentity, body: PageToolCall) {
+    return sourceRows.writeSourceRows(this, request, identity, body);
+  }
+
+  readSourceRows(source: import("../model/sources-doc.ts").SourceRecord, selection: unknown) {
+    return sourceRows.readSourceRows(this, source, selection);
   }
 
   writeView(request: Request, identity: PageIdentity, body: PageToolCall) {

@@ -70,6 +70,10 @@ export type ReadToolOptions = {
   views?: ViewReads | null;
   datasetSummary?: (assetId: string) => Promise<DatasetSummary | null>;
   sourceText?: (assetId: string, maxBytes: number) => Promise<SourceText | null>;
+  sourceRows?: (
+    source: import("../model/sources-doc.ts").SourceRecord,
+    selection: unknown,
+  ) => Promise<import("../model/source-rows.ts").SelectedRows>;
 };
 
 export const DEFAULT_READ_BYTES = 128 * 1024;
@@ -106,6 +110,7 @@ const selectorKeys = [
   "revision",
   "sources",
   "source_id",
+  "rows",
   "views",
   "view_id",
 ];
@@ -121,6 +126,8 @@ export const READ_ERROR_CODES = new Set([
   "wrong_address_kind",
   "invalid_source",
   "source_not_found",
+  "invalid_rows",
+  "row_not_found",
   "invalid_view",
   "view_not_found",
 ]);
@@ -165,6 +172,8 @@ function validate(
     invalid("sources must be a boolean: true lists the Page's sources");
   if (record.source_id !== undefined && typeof record.source_id !== "string")
     invalid("source_id must be one source's ID");
+  if (record.rows !== undefined && record.source_id === undefined)
+    invalid("rows goes with the source_id of a source that has a key");
   if (record.views !== undefined && typeof record.views !== "boolean")
     invalid("views must be a boolean: true lists the Page's views");
   if (record.view_id !== undefined && typeof record.view_id !== "string")
@@ -258,12 +267,21 @@ function safeUtf16Prefix(text: string, length: number): number {
  */
 async function sourcesRead(
   sourcesDoc: A.Doc<SourcesDoc> | null | undefined,
-  { sources, source_id }: { sources?: unknown; source_id?: unknown },
+  { sources, source_id, rows }: { sources?: unknown; source_id?: unknown; rows?: unknown },
+  sourceRows: ReadToolOptions["sourceRows"],
   datasetSummary: ((assetId: string) => Promise<DatasetSummary | null>) | undefined,
   sourceText: ((assetId: string, maxBytes: number) => Promise<SourceText | null>) | undefined,
   maxBytes: number,
 ) {
   const source = source_id === undefined ? undefined : readSource(sourcesDoc, source_id as string);
+  if (source && rows !== undefined && sourceRows) {
+    // The rows asked for, without the file's text or its history.
+    const { producer: _producer, history: _history, history_truncated: _cut, ...current } = source;
+    return {
+      ...(sources === true && { sources: listSources(sourcesDoc) }),
+      source: { ...current, ...(await sourceRows(source, rows)) },
+    };
+  }
   return {
     ...(sources === true && { sources: listSources(sourcesDoc) }),
     ...(source && { source: await withSummary(source, datasetSummary, sourceText, maxBytes) }),
@@ -410,6 +428,7 @@ export async function readTool(
     viewSnapshot,
     datasetSummary,
     sourceText,
+    sourceRows,
   }: ReadToolOptions = {} as ReadToolOptions,
 ): Promise<{ status: number; body: Record<string, unknown>; heads: string[] }> {
   // Capture every owner before the first await. These versions are a read
@@ -426,8 +445,8 @@ export async function readTool(
       ? { ...(args as Record<string, unknown>) }
       : {};
   if (argObj.include_images === false) delete argObj.include_images;
-  const { sources, source_id, views: listViews, view_id, ...contentArgs } = argObj;
-  const sourceSelector = { sources, source_id };
+  const { sources, source_id, rows, views: listViews, view_id, ...contentArgs } = argObj;
+  const sourceSelector = { sources, source_id, rows };
   const viewSelector = { views: listViews, view_id };
   const readsSources = sources === true || source_id !== undefined;
   const readsViews = listViews === true || view_id !== undefined;
@@ -436,6 +455,7 @@ export async function readTool(
       (await sourcesRead(
         sourcesDoc,
         sourceSelector,
+        sourceRows,
         datasetSummary,
         sourceText,
         settings.maxBytes,
@@ -661,7 +681,14 @@ export async function readTool(
   }
   const bodySource =
     body.source && typeof body.source === "object"
-      ? (body.source as { summary?: DatasetSummary | null; text?: string; truncated?: boolean })
+      ? (body.source as {
+          summary?: DatasetSummary | null;
+          text?: string;
+          truncated?: boolean;
+          key?: string;
+          rows?: Record<string, unknown>[];
+          next_after?: string;
+        })
       : null;
   const summary = bodySource?.summary ?? null;
   if (!fits(body) && summary?.columns.length) {
@@ -671,6 +698,18 @@ export async function readTool(
       0,
       columns.length,
       (count) => (summary.columns = columns.slice(0, count)),
+      () => fits(body),
+    );
+  }
+  if (!fits(body) && bodySource?.rows?.length && bodySource.key) {
+    const { rows: selected, key } = bodySource;
+    largestFit(
+      1,
+      selected.length,
+      (count) => {
+        bodySource.rows = selected.slice(0, count);
+        bodySource.next_after = String(selected[count - 1][key]);
+      },
       () => fits(body),
     );
   }

@@ -66,3 +66,24 @@ export function bindingOf(
     ? { source_id: record.source_id, revision: record.revision }
     : undefined;
 }
+
+const COLUMN_TYPES = ["text", "integer", "number", "boolean", "date", "timestamp"] as const;
+export type ColumnType = (typeof COLUMN_TYPES)[number];
+export type Column = { name: string; type: ColumnType };
+/** What a keyed source's entry declares: its key column, and every column in
+ * file order with the type a row write must match (model/source-rows.ts). */
+export type TableShape = { key: string; columns: Column[] };
+export const MAX_COLUMN_NAME = 200;
+
+/** A stored shape, or undefined for one no host write stores. */
+export function tableShapeOf(value: unknown): TableShape | undefined {
+  const { key, columns: stored } = (value ?? {}) as { key?: unknown; columns?: unknown };
+  if (typeof key !== "string" || !Array.isArray(stored)) return undefined;
+  const columns: Column[] = [];
+  for (const column of stored as (Partial<Column> | null)[]) {
+    if (typeof column?.name !== "string" || !COLUMN_TYPES.includes(column.type as ColumnType))
+      return undefined;
+    columns.push({ name: column.name, type: column.type as ColumnType });
+  }
+  return columns.some(({ name }) => name === key) ? { key, columns } : undefined;
+}
