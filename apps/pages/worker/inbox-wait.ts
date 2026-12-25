@@ -15,17 +15,24 @@ export const INBOX_WAIT_MAX_SECONDS = 50;
 /** Reads one account may hold at once. Past it a read answers at once. */
 export const INBOX_WAITERS_MAX = 16;
 
-/** `wait_seconds` in ms, 0 when absent, or a refusal. */
+/**
+ * `wait_seconds` in ms, 0 when absent, or a refusal. Digits as text count as
+ * the number: a client whose cached tool list has no `wait_seconds` has no
+ * type for it, and may send what it was given as a string.
+ */
 export function inboxWaitMs(value: unknown): number {
   if (value === undefined || value === null) return 0;
+  const seconds = typeof value === "string" && /^\d{1,2}$/.test(value) ? Number(value) : value;
   if (
-    typeof value !== "number" ||
-    !Number.isSafeInteger(value) ||
-    value < 0 ||
-    value > INBOX_WAIT_MAX_SECONDS
+    typeof seconds !== "number" ||
+    !Number.isSafeInteger(seconds) ||
+    seconds < 0 ||
+    seconds > INBOX_WAIT_MAX_SECONDS
   )
-    throw new CommentInboxError(`wait_seconds must be 0 to ${INBOX_WAIT_MAX_SECONDS}`);
-  return value * 1000;
+    throw new CommentInboxError(
+      `wait_seconds must be a whole number from 0 to ${INBOX_WAIT_MAX_SECONDS}`,
+    );
+  return seconds * 1000;
 }
 
 export class InboxArrivals {
