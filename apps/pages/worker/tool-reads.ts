@@ -487,8 +487,11 @@ export async function readTool(
       Object.keys(contentArgs).every((key) => ["page_id", "max_bytes", "revision"].includes(key));
     rowsOnly = operation === "read_page" && argObj.rows !== undefined;
     if (rowsOnly) {
+      // It holds no comments or outline, so asking for none is no conflict.
       const other = Object.keys(argObj).find(
-        (key) => !["page_id", "max_bytes", "revision", "rows"].includes(key),
+        (key) =>
+          !["page_id", "max_bytes", "revision", "rows"].includes(key) &&
+          !(["comments", "outline"].includes(key) && argObj[key] === "none"),
       );
       if (other) invalid(`A read of rows does not take ${other.slice(0, 64)}`);
     }

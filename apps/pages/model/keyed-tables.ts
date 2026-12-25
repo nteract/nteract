@@ -400,7 +400,8 @@ export function editTableRows(
     );
   let rows = tableRows(doc, place, reads);
   if (keyColumnIndex(rows[0]) < 0) {
-    if (op.key === undefined) throw notKeyed();
+    // A patch or delete names rows a keyed table holds; only an upsert keys one.
+    if (op.key === undefined || op.op !== "upsert_rows") throw notKeyed();
     setKeyColumn(doc, place, rows[0], String(op.key), reads);
     rows = tableRows(doc, place, reads);
   }

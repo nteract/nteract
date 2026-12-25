@@ -4313,6 +4313,8 @@ as row key** in the Insert menu; an agent sets it by naming `key` in
   `key_column_changed` or `table_deleted`.
 - `read_page` with `rows` answers `table` alone: `where`, `columns`, `offset`
   and `limit` choose what it holds, and `max_bytes` cuts it at `next_offset`.
+  Columns that share a header read as `Name#position`; no filter or write can
+  name them until one is renamed.
 
 Sort and filter ([viewer/keyed-table-view.ts](viewer/keyed-table-view.ts)) hide
 and reorder rows in one tab and write nothing. A cell stays editable there; a

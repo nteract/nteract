@@ -379,8 +379,8 @@ const EDIT_FIELDS = new Map([
   ["format_match", [...LOCATOR, "column", "all", "add", "remove"]],
   ["set_node", [...LOCATOR, "type", "attrs", "checked", "language", "heading_level", "align"]],
   ["upsert_rows", ["node_id", "key", "rows"]],
-  ["patch_rows", ["node_id", "rows"]],
-  ["delete_rows", ["node_id", "keys"]],
+  ["patch_rows", ["node_id", "key", "rows"]],
+  ["delete_rows", ["node_id", "key", "keys"]],
 ]);
 /** The fields a refusal names as the ones `name` takes: its EDIT_FIELDS
  * entry, without the set_node shorthands it admits only to refuse later. */

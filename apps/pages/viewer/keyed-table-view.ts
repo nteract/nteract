@@ -374,6 +374,14 @@ function moveInView(
     return true;
   };
   const { head } = state.selection;
+  const caret = editor.coordsAtPos(head);
+  // Under the caret, on the line of the cell that faces it.
+  const into = ({ from, to: end }: { from: number; to: number }) => {
+    const line = editor.coordsAtPos(forward ? from : end);
+    // A row out of sight has no point to find, and takes the caret at an edge.
+    const under = editor.posAtCoords({ x: caret.left, y: (line.top + line.bottom) / 2 }).pos;
+    return to(under >= from && under <= end ? under : from, 1);
+  };
   const table = selectedTableAt(state.selection, state.doc);
   const row = state.doc.resolve(head).matchingParent((node) => node.type === TableRow.type);
   if (!table || !row) {
@@ -390,7 +398,7 @@ function moveInView(
       .resolve(next.head)
       .matchingParent((node) => node.type === Cell.type || node.type === HeaderCell.type);
     const column = nextRow && nextCell ? columnOf(nextRow.node, nextRow.start, nextCell.before) : 0;
-    return to(cellRange(entered.node, entered.before, drawnRows(order).at(-1)!, column).from, 1);
+    return into(cellRange(entered.node, entered.before, drawnRows(order).at(-1)!, column));
   }
   const order = viewOrder(state, table.node, table.before)?.order;
   const cell = state.doc
@@ -398,7 +406,6 @@ function moveInView(
     .matchingParent((node) => node.type === Cell.type || node.type === HeaderCell.type);
   if (!order || !cell) return false;
   const column = columnOf(row.node, row.start, cell.before);
-  const caret = editor.coordsAtPos(head);
   if (vertical) {
     const edge = editor.coordsAtPos(forward ? cell.end : cell.start);
     const middle = (edge.top + edge.bottom) / 2;
@@ -421,11 +428,7 @@ function moveInView(
     const range = cellRange(table.node, table.before, target, forward ? 0 : Infinity);
     return to(forward ? range.from : range.to, forward ? 1 : -1);
   }
-  const range = cellRange(table.node, table.before, target, column);
-  const line = editor.coordsAtPos(forward ? range.from : range.to);
-  // A row out of sight has no point to find, and takes the caret at an edge.
-  const under = editor.posAtCoords({ x: caret.left, y: (line.top + line.bottom) / 2 }).pos;
-  return to(under >= range.from && under <= range.to ? under : range.from, 1);
+  return into(cellRange(table.node, table.before, target, column));
 }
 
 const arrow = (key: string, vertical: boolean, forward: (editor: Editor) => boolean) => {
@@ -433,11 +436,15 @@ const arrow = (key: string, vertical: boolean, forward: (editor: Editor) => bool
     moveInView(editor, { vertical, forward: forward(editor), extend });
   return KeyBinding.of({ key, run: run(false), shift: run(true) });
 };
+const leftToRight = ({ state }: Editor) => {
+  const block = state.sel.head.textblockParent;
+  return block ? state.textblockLTR(block.node) : state.textLTR;
+};
 const viewKeys = [
   arrow("ArrowDown", true, () => true),
   arrow("ArrowUp", true, () => false),
-  arrow("ArrowRight", false, (editor) => editor.state.textLTR),
-  arrow("ArrowLeft", false, (editor) => !editor.state.textLTR),
+  arrow("ArrowRight", false, leftToRight),
+  arrow("ArrowLeft", false, (editor) => !leftToRight(editor)),
 ];
 
 /** Only Page editors install this; comments, cards and static renders draw a
