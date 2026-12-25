@@ -29,12 +29,14 @@ export function outputFrameAssets(
   library?: string | undefined,
   localPictureOrigin?: string | undefined,
   cloudflareWebAnalytics = false,
+  embedOrigin?: string,
 ): AssetsFetcher {
   if (
     value === undefined &&
     library === undefined &&
     !localPictureOrigin &&
-    !cloudflareWebAnalytics
+    !cloudflareWebAnalytics &&
+    !embedOrigin
   )
     return assets;
   const frameUrl = outputFrameUrl(value ?? OUTPUT_FRAME_URL, pageOrigin);
@@ -69,7 +71,14 @@ export function outputFrameAssets(
       // Set this here even when the host's asset binding omits _headers.
       out.set(
         "content-security-policy",
-        viewerCsp(frameUrl, libraries, localPictureOrigin, cloudflareWebAnalytics),
+        viewerCsp(
+          frameUrl,
+          libraries,
+          localPictureOrigin,
+          cloudflareWebAnalytics,
+          embedOrigin,
+          pageOrigin,
+        ),
       );
       for (const key of ["etag", "last-modified", "content-length", "content-encoding"])
         out.delete(key);

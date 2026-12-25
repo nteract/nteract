@@ -235,6 +235,7 @@ type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string;
     PAGES_LIBRARY_ORIGIN?: string;
     PAGES_OUTPUT_FRAME_URL?: string;
+    PAGES_EMBED_ORIGIN?: string;
     PAGES_CLOUDFLARE_WEB_ANALYTICS?: string;
     PAGES_RENDER_LINKS?: string;
     PAGES_THEME_TOKENS?: string;
@@ -2294,7 +2295,17 @@ const gateway = {
       // is the app's.
       const pictureOrigin = localPictureOrigin(env);
       const cloudflareWebAnalytics = env.PAGES_CLOUDFLARE_WEB_ANALYTICS === "1";
+      // Decide on the incoming URL: preview handling may fetch a different shell URL.
+      const embedOrigin =
+        env.PAGES_EMBED_ORIGIN &&
+        url.pathname.startsWith("/p/") &&
+        url.searchParams.getAll("embed").length === 1 &&
+        url.searchParams.get("embed") === "1" &&
+        readPageRoute(url).kind === "page"
+          ? env.PAGES_EMBED_ORIGIN
+          : undefined;
       if (
+        embedOrigin ||
         env.PAGES_OUTPUT_FRAME_URL !== undefined ||
         env.PAGES_LIBRARY_ORIGIN !== undefined ||
         pictureOrigin ||
@@ -2309,6 +2320,7 @@ const gateway = {
               env.PAGES_LIBRARY_ORIGIN,
               pictureOrigin ?? undefined,
               cloudflareWebAnalytics,
+              embedOrigin,
             ),
           },
         });

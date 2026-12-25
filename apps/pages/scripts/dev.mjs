@@ -66,6 +66,7 @@ for (const key of [
   "PAGES_AUTHSU_PRINCIPAL_NAMESPACE",
   "PAGES_SIGNED_OUT_HOME",
   "PAGES_BRAND_NAME",
+  "PAGES_EMBED_ORIGIN",
 ]) {
   const value = process.env[key];
   if (value) vars[key] = value;

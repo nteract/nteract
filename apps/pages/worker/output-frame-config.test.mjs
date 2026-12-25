@@ -268,3 +268,93 @@ test("a configured shell is the build's HTML with one meta, the frame URL", asyn
   const meta = `<meta name="pages-output-frame-url" content="${frame}" />`;
   assert.equal(body, html.replace("</head>", `${meta}</head>`));
 });
+
+const pagePath = "/p/1a160b47-6df1-4983-81eb-489ca5a26812";
+const parent = "https://roam.example:8443";
+async function policy(path, allowed, method = "GET") {
+  const response = await worker.fetch(new Request(origin + path, { method }), {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    PAGES_EMBED_ORIGIN: allowed,
+    ASSETS: { fetch: async () => asset() },
+  });
+  return response.headers.get("content-security-policy");
+}
+
+test("only an explicit Page embed admits the deployment’s configured parent", async () => {
+  for (const method of ["GET", "HEAD"]) {
+    assert.equal(
+      await policy(pagePath + "/sample?embed=1", parent, method),
+      VIEWER_CSP.replace("frame-ancestors 'none'", "frame-ancestors " + parent),
+    );
+  }
+  for (const path of [
+    pagePath,
+    pagePath + "?embed=0",
+    pagePath + "?embed=1&embed=1",
+    "/?embed=1",
+    "/p/bad?embed=1",
+    "/inbox?embed=1",
+    "/pages?embed=1",
+  ])
+    assert.equal(await policy(path, parent), VIEWER_CSP);
+  assert.equal(await policy(pagePath + "?embed=1"), VIEWER_CSP);
+});
+
+test("untrusted or malformed embed origin configuration fails closed", async () => {
+  for (const value of [
+    "*",
+    "https://*.example",
+    "https://roam.example/path",
+    "https://a@roam.example",
+    "https://roam.example?x",
+    "https://roam.example;",
+    "https://roam.example https://other.example",
+    "http://roam.example",
+    "null",
+    "https://pages.kilousercontent.com",
+  ]) {
+    assert.equal(await policy(pagePath + "?embed=1", value), VIEWER_CSP, value);
+  }
+});
+
+test("gateway applies embed policy to Page HTML only, without caching", async () => {
+  const env = {
+    NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+    PAGES_EMBED_ORIGIN: parent,
+    ASSETS: { fetch: async () => asset() },
+  };
+  for (const path of [pagePath, pagePath + "/sample", "/pages", "/"]) {
+    const response = await worker.fetch(new Request(origin + path + "?embed=1"), env);
+    assert.equal(response.status, 200, path);
+    assert.equal(
+      response.headers.get("content-security-policy"),
+      path.startsWith("/p/")
+        ? VIEWER_CSP.replace("frame-ancestors 'none'", "frame-ancestors " + parent)
+        : VIEWER_CSP,
+      path,
+    );
+    if (path.startsWith("/p/")) assert.equal(response.headers.get("cache-control"), "no-store");
+  }
+});
+
+test("HTTP frame parents require an explicit port and a loopback Pages deployment", async () => {
+  const local = "http://localhost:9916";
+  const allowed = "http://127.0.0.1:9917";
+  for (const [site, embed, expected] of [
+    [local, allowed, allowed],
+    [origin, allowed, "'none'"],
+    [local, "http://localhost", "'none'"],
+    [local, "http://other.example:9917", "'none'"],
+    [local, "http://localhost:9917/path", "'none'"],
+  ]) {
+    const res = await worker.fetch(new Request(site + pagePath + "?embed=1"), {
+      NOTEBOOK_CLOUD_PUBLIC_ORIGIN: site,
+      PAGES_EMBED_ORIGIN: embed,
+      ASSETS: { fetch: async () => asset() },
+    });
+    assert.equal(
+      res.headers.get("content-security-policy").split("frame-ancestors ")[1].split(";")[0],
+      expected,
+    );
+  }
+});

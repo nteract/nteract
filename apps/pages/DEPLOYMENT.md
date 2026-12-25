@@ -2614,3 +2614,28 @@ yet. Its frame would need a private address on a host that isn't the Pages
 host, so its imports stay inside one address space. Chrome doesn't gate
 requests between two private addresses today, but every tailnet host shares
 the `ts.net` site, so that host needs a domain of its own.
+
+## Experimental: frame the viewer in a trusted application
+
+Off by default. On a test deployment, set the Worker variable
+`PAGES_EMBED_ORIGIN` to **one trusted HTTPS origin**, for example
+`https://roam.example` (no trailing slash or path). Only use a dedicated
+origin whose entire application you trust to frame authenticated UI. Never
+use a shared user-content host. This is a framing permission for the app,
+not a document-level access grant or a restriction on in-app navigation.
+
+Load `/p/<page-id>?embed=1` in that parent. Ordinary shell responses still
+refuse framing. The parameter cannot choose the parent. The normal Pages
+identity and document permissions still apply; no bearer token or session is
+passed to the parent. Cross-site cookies may be unavailable in the frame,
+so provide a top-level link and verify sign-in separately. Remove the variable
+and redeploy to disable embedding on subsequent loads.
+
+Local test only: with a loopback Pages deployment the parent can also be
+`http://localhost:<port>` or `http://127.0.0.1:<port>`. For example, build
+Pages and start `PAGES_PORT=9916 PAGES_EMBED_ORIGIN=http://localhost:9917 pnpm run dev`.
+Sign in at `http://localhost:9916/api/auth/login`, create a test Page, then
+frame its URL with `?embed=1` from a trusted test server on `localhost:9917`.
+These ports share a cookie hostname: never use an unrelated server as that
+parent. A parent on `127.0.0.1` instead of `localhost` is cross-site and may
+show a signed-out shell even when allowed by the framing policy.
