@@ -19,7 +19,7 @@ import {
   readVisibleText,
 } from "./native-read.ts";
 import { ListItemIcon, parseIconParam } from "./icon-nodes.ts";
-import { Alignment, CodeBlockLanguage, TaskChecked } from "./wordgard-doc.ts";
+import { Alignment, CodeBlockLanguage, TableKey, TaskChecked } from "./wordgard-doc.ts";
 import { blockMarkdown } from "./richtext-page.ts";
 import { addressIndex, addressKind } from "./addresses.ts";
 import { firstLiteralMatch } from "./search-fold.ts";
@@ -480,8 +480,16 @@ function ownNodeFields(
         (cell, index) =>
           (align[index] = metadata?.get(cell)?.align ?? cell.mark(Alignment) ?? null),
       );
+      const keyCell = (readChildren(node)[0] ? readChildren(readChildren(node)[0]) : []).find(
+        (cell) => cell.mark(TableKey) === true,
+      );
       return {
-        summary: { rows: readChildren(node).length, columns, ...bounded("align", align, maxItems) },
+        summary: {
+          rows: readChildren(node).length,
+          columns,
+          ...bounded("align", align, maxItems),
+          ...(keyCell && { key: readVisibleText(keyCell).trim() }),
+        },
         ...(tableRowIds && bounded("rows", tableRowIds.map(tableRowRef), maxItems)),
       };
     }

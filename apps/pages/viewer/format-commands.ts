@@ -5,6 +5,7 @@ import {
   Columns3,
   Image as ImageIcon,
   Italic,
+  KeyRound,
   Link as LinkIcon,
   List,
   ListOrdered,
@@ -37,6 +38,8 @@ export type FormatState = ColorState & {
   redo?: boolean;
   link?: boolean;
   table?: boolean;
+  /** Whether the selected cell's column is its table's row key. */
+  keyColumn?: boolean;
   image?: boolean;
   bold?: boolean;
   italic?: boolean;
@@ -101,12 +104,17 @@ export const TABLE_ACTIONS: FormatCommand[] = [
   ["row-delete", "Delete row", Trash2],
   ["column-delete", "Delete column", Trash2],
 ];
+const keyCommand = (format: FormatState): FormatCommand => [
+  "column-key",
+  format.keyColumn ? "Stop using column as row key" : "Use column as row key",
+  KeyRound,
+];
 /** The Insert menu. Inside a table, Insert table gives way to the row and
  * column actions: a table can't nest, and a phone keyboard has no Tab to
  * append a row. */
 export const insertCommands = (format: FormatState | null | undefined): FormatCommand[] =>
   INSERT_COMMANDS.flatMap((entry) =>
-    entry[0] === "table" && format?.table ? TABLE_ACTIONS : [entry],
+    entry[0] === "table" && format?.table ? [...TABLE_ACTIONS, keyCommand(format)] : [entry],
   );
 
 /** Commands that change state on the selection and show as pressed. Link,

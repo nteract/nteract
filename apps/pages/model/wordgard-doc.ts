@@ -114,6 +114,24 @@ export const Alignment = Mark.Type.define<import("./node-registry.ts").Alignment
     ],
   },
 );
+/** The header cell that names a keyed table's key column (model/keyed-tables.ts).
+ * The mark sits on the cell, so the key follows its column through a rename or
+ * a column inserted beside it. */
+export const TableKey = Mark.Type.define<true>("PagesTableKey", {
+  target: [Cell, HeaderCell],
+  keepOnSplit: false,
+  keepOnTypeChange: true,
+  validate(value) {
+    if (value !== true) throw Error("Invalid table key");
+  },
+  shape: { attribute: "data-table-key", value: () => "true" },
+  parseRules: [
+    {
+      attribute: "data-table-key",
+      readAttribute: (value) => (value === "true" ? true : parse.Reject),
+    },
+  ],
+});
 export const PagesLink = Mark.Type.define<Link>("PagesLink", {
   // Wordgard's own Link rank: a link draws around emphasis, bold, strike,
   // code and highlight (rank 40 to 100), so one link is one <a> however its
@@ -517,6 +535,7 @@ export const elements = [
   Cell,
   HeaderCell,
   Alignment,
+  TableKey,
   ...[
     Strong,
     Emphasis,
@@ -677,7 +696,7 @@ export const attrMap = (attrs: unknown = {}): Attributes | null =>
 /** Whether this build can't read a stored marker's own values, or must not
  * render them: a value that isn't a map, attrs that aren't one, an image
  * whose attributes PagesImage refuses (an unsafe or missing src), a heading
- * level, table alignment or task state outside what this build writes.
+ * level, table alignment, table key or task state outside what this build writes.
  * Every reader draws such a marker as the notice for a node this build
  * doesn't know, and encode writes it back as stored. */
 export function unreadableMarker(raw: unknown) {
@@ -722,8 +741,13 @@ function descriptor(type: string | null, attrs: Attributes = {}): { tag: Tag; ou
     case "table-header": {
       if (attrs.align != null && !validAlignment(attrs.align))
         throw Error("Invalid table alignment");
+      if (attrs.key != null && attrs.key !== true) throw Error("Invalid table key");
       const tag = type === "table-cell" ? Cell : HeaderCell;
-      return { tag: attrs.align ? tag.withMarks([Alignment.of(attrs.align)]) : tag };
+      const marks = [
+        ...(attrs.align ? [Alignment.of(attrs.align)] : []),
+        ...(attrs.key ? [TableKey.of(true)] : []),
+      ];
+      return { tag: marks.length ? tag.withMarks(marks) : tag };
     }
     case "paragraph":
       return { tag: Paragraph };
@@ -1252,6 +1276,7 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
         if (!validAlignment(alignment.value)) throw Error("Invalid table alignment");
         attrs.align = alignment.value;
       }
+      if (TableKey.isInSet(node.tag.marks)) attrs.key = true;
     } else if (node.type === Paragraph.type) type = "paragraph";
     else if (node.type === Heading) {
       type = "heading";

@@ -161,6 +161,7 @@ export const NODE_TYPES = Object.freeze([
     plural: "table cells",
     attrs: Object.freeze({
       align: { type: "enum", values: ALIGNMENTS, nullable: true, scope: "column", set: "set_node" },
+      key: { type: "boolean" },
     }),
   }),
   entry("table-header", {
@@ -169,6 +170,7 @@ export const NODE_TYPES = Object.freeze([
     plural: "table cells",
     attrs: Object.freeze({
       align: { type: "enum", values: ALIGNMENTS, nullable: true, scope: "column", set: "set_node" },
+      key: { type: "boolean" },
     }),
   }),
   entry("horizontal-rule", {

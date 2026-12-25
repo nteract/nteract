@@ -61,6 +61,14 @@
         { "block": "unordered-list-item", "name": "icon" },
         { "block": "unordered-list-item", "name": "icon_color" }
       ]
+    },
+    {
+      "id": "keyed-tables",
+      "description": "A table's header cell may carry key: true, which names the column whose text identifies each row. A build without this feature would drop the attribute when it rewrites the table, so it opens the Page read-only.",
+      "attributes": [
+        { "block": "table-cell", "name": "key" },
+        { "block": "table-header", "name": "key" }
+      ]
     }
   ]
 }

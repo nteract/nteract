@@ -171,6 +171,7 @@ const SUITES = Object.freeze([
     timeout: 3 * minute,
   },
   { name: "task-lists", harness: sharing("--task-lists"), timeout: 3 * minute, weight: 19 },
+  { name: "keyed-tables", harness: sharing("--keyed-tables"), timeout: 3 * minute, weight: 19 },
   { name: "images", harness: sharing("--images"), timeout: 4 * minute, weight: 19 },
   { name: "starter-pages", harness: sharing("--starter-pages"), timeout: 4 * minute },
   { name: "datasets", harness: sharing("--datasets"), timeout: 4 * minute, weight: 26 },

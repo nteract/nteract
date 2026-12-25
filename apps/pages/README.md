@@ -232,6 +232,7 @@ build-update check.
 | Browser uploads and image permissions | `node scripts/local-sharing-e2e.mjs --images` | Starts an isolated fixture |
 | MCP file import, insertion, and retries | `node scripts/local-sharing-e2e.mjs --mcp-images` | Starts an isolated fixture |
 | Collaborative checkboxes | `node scripts/local-sharing-e2e.mjs --task-lists` | Starts an isolated fixture |
+| Keyed tables: two tabs, an MCP agent's row writes, conflicts, sort and filter | `node scripts/local-sharing-e2e.mjs --keyed-tables` | Starts an isolated fixture |
 | Admission codes, host restart, and reconnect to Saved | `node scripts/local-sharing-e2e.mjs --admission` | Starts and restarts an isolated fixture |
 | Reload prompt after a deploy under an open tab | `node scripts/local-sharing-e2e.mjs --build-update` | Starts an isolated fixture and swaps its build |
 | Trash, restore, and permanent deletion | `node scripts/local-sharing-e2e.mjs --trash` | Starts an isolated fixture |
@@ -252,6 +253,7 @@ build-update check.
 | Comment review mode at 1440/800px: `J` navigation, Resolve and next, scroll lock and restore | `PAGES_ORIGIN=http://localhost:9894 node scripts/comments-review-smoke.mjs` | Uses the running Wordgard fixture |
 | Schema-feature gate: unknown feature opens read-only and refuses tool writes | `PAGES_ORIGIN=http://localhost:9894 node scripts/schema-features-smoke.mjs` | Uses the running Wordgard fixture |
 | Native table editing | `PAGES_ORIGIN=http://localhost:9894 pnpm run smoke:tables` | Uses the running Wordgard fixture |
+| Keyed table ceiling: agent write and read, open, typing and row insert at 50 and 300 rows (records timings, gates on nothing; `PAGES_BENCH_SIZES=1683x25`) | `PAGES_ORIGIN=http://localhost:9894 node --import tsx scripts/keyed-tables-benchmark.mjs` | Uses the running server |
 | Passage edits and revision deltas | `PAGES_ORIGIN=http://localhost:9894 node scripts/passages-changes-smoke.mjs` | Uses the running Wordgard fixture |
 | Reload banner placement, browser presence labels, leaving a final code block, checkbox indent | `PAGES_ORIGIN=http://localhost:9894 node scripts/editor-chrome-smoke.mjs` | Uses the running Wordgard fixture |
 | Heading links: cold/warm scroll stability, late images, duplicate `#notes-1`, table links, copy `#`, cross-Page anchors, Back/Forward, and user-scroll cancel | `PAGES_ORIGIN=http://localhost:9894 node scripts/heading-anchors-smoke.mjs` | Uses the running Wordgard fixture |

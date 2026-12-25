@@ -25,6 +25,7 @@ import {
   Cell,
   HeaderCell,
   Alignment,
+  TableKey,
   HorizontalRule,
   LineBreak,
   PagesImage,
@@ -42,7 +43,7 @@ import {
   unreadableMarker,
   readMark,
 } from "./wordgard-doc.ts";
-import { tableRowMarkdown, treeMarkdown } from "./markdown-serializer.ts";
+import { tableCellMarkdown, tableRowMarkdown, treeMarkdown } from "./markdown-serializer.ts";
 import { codeTextUnmarked } from "./richtext-format.ts";
 import { unknownNodeNotice } from "./richtext-notices.ts";
 import { parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
@@ -208,6 +209,9 @@ export const readTableRow = (
   node: WordgardNode,
   rowIndex: number,
 ): { markdown: string; cells: string[] } => tableRowMarkdown(serialNodes(node)[0], rowIndex);
+/** One table cell's inline Markdown, as readTableRow gives it in `cells`. */
+export const readTableCell = (cell: WordgardNode): string =>
+  tableCellMarkdown(serialNodes(cell)[0]);
 
 const strings = (attrs: unknown = {}): ReadAttrs =>
   Object.fromEntries(
@@ -299,11 +303,13 @@ function descriptor(type: string, attrs: ReadAttrs = {}): ReadDescriptor {
     case "table-cell":
     case "table-header": {
       const tag = type === "table-cell" ? Cell : HeaderCell;
-      return {
-        tag: attrs.align
-          ? tag.withMarks([Alignment.of(attrs.align as import("./node-registry.ts").Alignment)])
-          : tag,
-      };
+      const marks = [
+        ...(attrs.align
+          ? [Alignment.of(attrs.align as import("./node-registry.ts").Alignment)]
+          : []),
+        ...(attrs.key === true ? [TableKey.of(true)] : []),
+      ];
+      return { tag: marks.length ? tag.withMarks(marks) : tag };
     }
     default:
       return { tag: ReadUnknown.of(type) };

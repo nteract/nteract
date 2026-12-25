@@ -429,15 +429,26 @@ export async function documentMutation({
     // preconditions in place of the Page revision: only a passage comment
     // depends on text the caller read.
     const ownGuard = scope === "target" ? undefined : guard;
+    // Comparing a stale edit with its base reads both versions of a block, so
+    // the answer is kept while the document is still the one it was about.
+    let admitted: { doc: A.Doc<unknown>; edit: RebasedEdits | null } | undefined;
+    const admit = (current: A.Doc<unknown>) => {
+      if (admitted?.doc !== current)
+        admitted = {
+          doc: current,
+          edit: admitPageEdit(current, baseHeads, scope, args.operations),
+        };
+      return admitted.edit;
+    };
     if (prepare) {
       if (ownGuard) ownGuard(args, baseHeads);
-      else admitPageEdit(handle.doc(), baseHeads, scope, args.operations);
+      else admit(handle.doc());
       await prepare();
     }
     const before = handle.doc();
     // Browser edits can land while prepare awaits; check the base again.
     requireSupportedSchema(before);
-    const guarded = ownGuard ? null : admitPageEdit(before, baseHeads, scope, args.operations);
+    const guarded = ownGuard ? null : admit(before);
     const guardedArgs = ownGuard ? ownGuard(args, baseHeads) : null;
     const effectiveArgs = guarded
       ? { ...args, operations: guarded.operations }

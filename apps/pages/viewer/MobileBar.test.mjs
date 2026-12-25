@@ -302,6 +302,7 @@ test("inside a table, Insert offers row and column actions instead of Insert tab
     "Insert column left",
     "Delete row",
     "Delete column",
+    "Use column as row key",
     "Link",
     "Bulleted list",
     "Numbered list",

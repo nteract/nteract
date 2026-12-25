@@ -1256,6 +1256,11 @@ export function errorResponse(error: unknown, stage: string = "request"): Respon
             return {
               node_id: String(conflict.node_id ?? "").slice(0, 192),
               reason: String(conflict.reason ?? "Target changed").slice(0, 240),
+              // The row and column of a keyed table, as the request named them.
+              ...(typeof conflict.key === "string" && { key: conflict.key.slice(0, 240) }),
+              ...(typeof conflict.column === "string" && {
+                column: conflict.column.slice(0, 240),
+              }),
             };
           }),
         }),

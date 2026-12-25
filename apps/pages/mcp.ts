@@ -151,6 +151,17 @@ const readSelectors = {
   source_id: { ...string, description: "Read source text/summary + history." },
   views: { ...boolean, description: "List views." },
   view_id: { ...string, description: "Read view spec." },
+  rows: {
+    type: "object",
+    description: "Read keyed table rows only, as JSON.",
+    properties: {
+      node_id: { ...string, description: "Omit if one keyed table." },
+      where: { type: "object", description: "Column -> value or list." },
+      columns: { type: "array", items: string },
+      offset: integer,
+      limit: integer,
+    },
+  },
   max_bytes: readBudget,
 };
 const nonce = { ...string };
@@ -211,6 +222,9 @@ const editOperation = {
         "replace_match",
         "format_match",
         "set_node",
+        "upsert_rows",
+        "patch_rows",
+        "delete_rows",
         "set_source",
         "delete_source",
         "set_view",
@@ -282,6 +296,13 @@ const editOperation = {
       ...string,
       description: "Table header for row node_id (omit match_text for whole cell).",
     },
+    key: { ...string, description: "upsert_rows: key column header; makes a table keyed." },
+    rows: {
+      type: "array",
+      items: { type: "object" },
+      description: 'Column -> text, number, null or {"md":"**inline**"}; include the key column.',
+    },
+    keys: { type: "array", items: string, description: "delete_rows." },
     replacement: { ...string, description: "Literal." },
     replacement_markdown: { ...string, description: "Inline MD." },
     add: {
