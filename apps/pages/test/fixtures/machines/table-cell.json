@@ -58,6 +58,10 @@
     "retrying/commit": [
       "valid",
       "invalid"
+    ],
+    "refused/commit": [
+      "corrected",
+      "as-it-was"
     ]
   },
   "rows": [
@@ -96,13 +100,15 @@
       "event": {
         "type": "invalid",
         "value": "y",
-        "message": "No."
+        "message": "No.",
+        "base": "A"
       },
       "expect": {
         "state": {
           "name": "refused",
           "value": "y",
-          "message": "No."
+          "message": "No.",
+          "base": "A"
         },
         "effects": []
       }
@@ -330,7 +336,8 @@
         "state": {
           "name": "refused",
           "value": "B",
-          "message": "Too long."
+          "message": "Too long.",
+          "base": "A"
         },
         "effects": []
       }
@@ -614,13 +621,15 @@
       "event": {
         "type": "invalid",
         "value": "y",
-        "message": "No."
+        "message": "No.",
+        "base": "A"
       },
       "expect": {
         "state": {
           "name": "refused",
           "value": "y",
-          "message": "No."
+          "message": "No.",
+          "base": "B"
         },
         "effects": []
       }
@@ -705,13 +714,15 @@
       "event": {
         "type": "invalid",
         "value": "y",
-        "message": "No."
+        "message": "No.",
+        "base": "A"
       },
       "expect": {
         "state": {
           "name": "refused",
           "value": "y",
-          "message": "No."
+          "message": "No.",
+          "base": "T"
         },
         "effects": []
       }
@@ -761,11 +772,13 @@
       }
     },
     {
-      "label": "a corrected value is sent",
+      "label": "a corrected value is a change to what the person last saw",
+      "case": "corrected",
       "state": {
         "name": "refused",
         "value": "x",
-        "message": "A number cell takes a number."
+        "message": "A number cell takes a number.",
+        "base": "S"
       },
       "event": {
         "type": "commit",
@@ -776,17 +789,38 @@
         "state": {
           "name": "saving",
           "value": "D",
-          "base": "A",
+          "base": "S",
           "attempt": 1
         },
         "effects": [
           {
             "type": "send",
             "value": "D",
-            "expected": "A",
+            "expected": "S",
             "attempt": 1
           }
         ]
+      }
+    },
+    {
+      "label": "typing back what was there sends nothing",
+      "case": "as-it-was",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "commit",
+        "value": "S",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": []
       }
     },
     {
@@ -794,18 +828,21 @@
       "state": {
         "name": "refused",
         "value": "x",
-        "message": "A number cell takes a number."
+        "message": "A number cell takes a number.",
+        "base": "S"
       },
       "event": {
         "type": "invalid",
         "value": "y",
-        "message": "No."
+        "message": "No.",
+        "base": "A"
       },
       "expect": {
         "state": {
           "name": "refused",
           "value": "y",
-          "message": "No."
+          "message": "No.",
+          "base": "S"
         },
         "effects": []
       }
@@ -815,7 +852,8 @@
       "state": {
         "name": "refused",
         "value": "x",
-        "message": "A number cell takes a number."
+        "message": "A number cell takes a number.",
+        "base": "S"
       },
       "event": {
         "type": "discard"
@@ -1500,7 +1538,8 @@
       "state": {
         "name": "refused",
         "value": "x",
-        "message": "A number cell takes a number."
+        "message": "A number cell takes a number.",
+        "base": "S"
       },
       "event": {
         "type": "saved",
@@ -1511,7 +1550,8 @@
         "state": {
           "name": "refused",
           "value": "x",
-          "message": "A number cell takes a number."
+          "message": "A number cell takes a number.",
+          "base": "S"
         },
         "effects": [],
         "rejected": "saved doesn't apply in refused"
@@ -1522,7 +1562,8 @@
       "state": {
         "name": "refused",
         "value": "x",
-        "message": "A number cell takes a number."
+        "message": "A number cell takes a number.",
+        "base": "S"
       },
       "event": {
         "type": "changed",
@@ -1532,7 +1573,8 @@
         "state": {
           "name": "refused",
           "value": "x",
-          "message": "A number cell takes a number."
+          "message": "A number cell takes a number.",
+          "base": "S"
         },
         "effects": [],
         "rejected": "changed doesn't apply in refused"
@@ -1543,7 +1585,8 @@
       "state": {
         "name": "refused",
         "value": "x",
-        "message": "A number cell takes a number."
+        "message": "A number cell takes a number.",
+        "base": "S"
       },
       "event": {
         "type": "refused",
@@ -1553,7 +1596,8 @@
         "state": {
           "name": "refused",
           "value": "x",
-          "message": "A number cell takes a number."
+          "message": "A number cell takes a number.",
+          "base": "S"
         },
         "effects": [],
         "rejected": "refused doesn't apply in refused"
@@ -1564,7 +1608,8 @@
       "state": {
         "name": "refused",
         "value": "x",
-        "message": "A number cell takes a number."
+        "message": "A number cell takes a number.",
+        "base": "S"
       },
       "event": {
         "type": "failed"
@@ -1573,7 +1618,8 @@
         "state": {
           "name": "refused",
           "value": "x",
-          "message": "A number cell takes a number."
+          "message": "A number cell takes a number.",
+          "base": "S"
         },
         "effects": [],
         "rejected": "failed doesn't apply in refused"
@@ -1584,7 +1630,8 @@
       "state": {
         "name": "refused",
         "value": "x",
-        "message": "A number cell takes a number."
+        "message": "A number cell takes a number.",
+        "base": "S"
       },
       "event": {
         "type": "timer",
@@ -1594,7 +1641,8 @@
         "state": {
           "name": "refused",
           "value": "x",
-          "message": "A number cell takes a number."
+          "message": "A number cell takes a number.",
+          "base": "S"
         },
         "effects": [],
         "rejected": "timer doesn't apply in refused"
@@ -1605,7 +1653,8 @@
       "state": {
         "name": "refused",
         "value": "x",
-        "message": "A number cell takes a number."
+        "message": "A number cell takes a number.",
+        "base": "S"
       },
       "event": {
         "type": "synced",
@@ -1615,7 +1664,8 @@
         "state": {
           "name": "refused",
           "value": "x",
-          "message": "A number cell takes a number."
+          "message": "A number cell takes a number.",
+          "base": "S"
         },
         "effects": [],
         "rejected": "synced doesn't apply in refused"
@@ -1626,7 +1676,8 @@
       "state": {
         "name": "refused",
         "value": "x",
-        "message": "A number cell takes a number."
+        "message": "A number cell takes a number.",
+        "base": "S"
       },
       "event": {
         "type": "keep"
@@ -1635,7 +1686,8 @@
         "state": {
           "name": "refused",
           "value": "x",
-          "message": "A number cell takes a number."
+          "message": "A number cell takes a number.",
+          "base": "S"
         },
         "effects": [],
         "rejected": "keep doesn't apply in refused"
@@ -1652,7 +1704,8 @@
       "event": {
         "type": "invalid",
         "value": "y",
-        "message": "No."
+        "message": "No.",
+        "base": "A"
       },
       "expect": {
         "state": {
@@ -1680,7 +1733,8 @@
       "event": {
         "type": "invalid",
         "value": "y",
-        "message": "No."
+        "message": "No.",
+        "base": "A"
       },
       "expect": {
         "state": {
@@ -1716,7 +1770,8 @@
         "state": {
           "name": "refused",
           "value": "y",
-          "message": "No."
+          "message": "No.",
+          "base": "B"
         },
         "effects": []
       }
@@ -1742,7 +1797,8 @@
         "state": {
           "name": "refused",
           "value": "y",
-          "message": "No."
+          "message": "No.",
+          "base": "A"
         },
         "effects": []
       }
@@ -1768,7 +1824,8 @@
         "state": {
           "name": "refused",
           "value": "y",
-          "message": "No."
+          "message": "No.",
+          "base": "A"
         },
         "effects": []
       }

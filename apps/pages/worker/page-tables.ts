@@ -45,6 +45,7 @@ import { agentFromProvenance } from "./client-provenance.ts";
 import { TABLE_MODULE, keyedDoc } from "./document-modules.ts";
 import { PAGE_DOC, documentMutation, recoverDocumentMutations } from "./mutations.ts";
 import type { DocumentHandle } from "./mutations.ts";
+import { isHistoryCapacityError } from "./history-admission.ts";
 import { requireJournalRoom } from "./operation-journal.ts";
 import { loadedPageValue } from "./page-host-types.ts";
 import type {
@@ -108,6 +109,16 @@ export class PageTables {
    * one step. */
   #slots: Promise<unknown> = Promise.resolve();
   readonly #rate = new StateRateLimiter();
+  /** Listed tables whose document or journal failed to open. Each is tried
+   * again by the next request that names it. */
+  readonly #unopened = new Set<string>();
+  /** Tables an agent's write failed on, whose journaled intent may not have
+   * been applied. It is, before the next write: a write built beside it would
+   * merge with it later as if the two had been made at once. */
+  readonly #unsettled = new Set<string>();
+  /** Tables holding a journaled edit that their history has no room for. They
+   * are read-only. */
+  readonly #full = new Set<string>();
 
   constructor(host: PageTablesHost) {
     this.#host = host;
@@ -123,17 +134,49 @@ export class PageTables {
 
   /** Open every listed table and replay its journal. A table in a format this
    * build doesn't write stays closed, and one no write landed in gives its
-   * slot back, as a view does. */
+   * slot back, as a view does. A table that can't be opened doesn't keep its
+   * Page from opening. */
   async boot() {
     for (const [tableId, format] of await this.stored()) {
       if (format !== WRITTEN_FORMATS[TABLE_MODULE.type]) continue;
-      const entry = await this.#entry(tableId);
-      if (!this.#host.pageEditable() && !(await this.#documentStored(entry))) continue;
-      const opened = entry.state.name === "ready";
-      await this.#tolerated(tableId, { type: "boot", recorded: true });
-      if (!opened && this.doc(tableId) && !tableWritten(this.doc(tableId)))
-        if (this.#host.pageEditable()) await this.#tolerated(tableId, { type: "release" });
-      if (entry.state.name === "absent") this.#entries.delete(tableId);
+      try {
+        await this.#load(tableId);
+      } catch (error) {
+        this.#host.assertNotAbandoned();
+        this.#unopened.add(tableId);
+        logFailure(error, "table-open");
+      }
+    }
+  }
+
+  async #load(tableId: string) {
+    const entry = await this.#entry(tableId);
+    if (!this.#host.pageEditable() && !(await this.#documentStored(entry))) return;
+    const opened = entry.state.name === "ready";
+    await this.#tolerated(tableId, { type: "boot", recorded: true });
+    if (!opened && this.doc(tableId) && !tableWritten(this.doc(tableId)))
+      if (this.#host.pageEditable()) await this.#tolerated(tableId, { type: "release" });
+    if (entry.state.name === "absent") this.#entries.delete(tableId);
+  }
+
+  /** Try again to open a table that boot couldn't, before anything reads it or
+   * takes it for a new one. */
+  async #reopen(tableId: string) {
+    if (!this.#unopened.has(tableId)) return;
+    try {
+      await this.#load(tableId);
+      this.#unopened.delete(tableId);
+    } catch (error) {
+      this.#host.assertNotAbandoned();
+      logFailure(error, "table-open");
+      throw Object.assign(
+        new HttpError(
+          503,
+          `The table "${tableId}" couldn't be opened. Its rows are kept; try again shortly.`,
+          "table_unavailable",
+        ),
+        { retryable: true },
+      );
     }
   }
 
@@ -187,7 +230,7 @@ export class PageTables {
   }
 
   /** read_table: one table's rows, or the Page's tables when it names none. */
-  read(args: Record<string, unknown>) {
+  async read(args: Record<string, unknown>) {
     const query = only(args, TABLE_QUERY_FIELDS) as TableQuery;
     if (args.table_id === undefined) {
       if (Object.keys(query).length)
@@ -210,6 +253,7 @@ export class PageTables {
       };
     }
     const tableId = requestedTable(args);
+    await this.#reopen(tableId);
     const table = readTable(this.doc(tableId));
     if (!table) throw this.#missing(tableId);
     try {
@@ -220,7 +264,8 @@ export class PageTables {
   }
 
   /** A browser's table edit. Answers `{ ok, changed, seq }`: the browser shows
-   * its own value until its synced copy reaches `seq`. */
+   * its own value until its synced copy reaches `seq`. `if_seq` refuses the
+   * edit with `table_changed` unless the table is still at that count. */
   async mutate(request: Request, identity: PageIdentity, args: Record<string, unknown>) {
     requireWrite(identity);
     const tableId = requestedTable(args);
@@ -232,20 +277,29 @@ export class PageTables {
         `Too many table edits (${tripped} rate limit).`,
         "table_rate_limited",
       );
-    const edit = { table_id: tableId, ...args };
+    const { if_seq: ifSeq, ...fields } = args;
+    const edit = { table_id: tableId, ...fields };
+    await this.#reopen(tableId);
+    if (this.#unsettled.has(tableId)) await this.#recover(tableId);
     await this.#open(request, identity, tableId, edit);
+    this.#requireRoom(tableId, edit);
     const handle = loadedPageValue(this.#entries.get(tableId)?.handle, "table handle");
     let prepared: PreparedTableMutation | undefined;
     try {
       await handle.update((doc) => {
         const table = doc as unknown as TableDoc;
+        // The request was worked out from the whole table, not one cell.
+        if (ifSeq !== undefined && ifSeq !== table.seq)
+          throw new TableRefusal(409, "table_changed", "The table changed since you read it.", {
+            seq: table.seq,
+          });
         const checked = prepareTableMutation(tableReader(table), edit);
         prepared = checked;
         if (!checked.changed && table.seq > 0) return doc;
         return A.change(doc, (draft) => applyTableMutation(draft as unknown as TableDoc, checked));
       });
     } catch (error) {
-      throw refusal(error);
+      throw isHistoryCapacityError(error) ? this.#noRoom(tableId) : refusal(error);
     }
     await this.#host.flush();
     return { ok: true, changed: !!prepared?.changed, seq: this.doc(tableId)?.seq ?? 0 };
@@ -258,9 +312,13 @@ export class PageTables {
     const edit = { table_id: tableId, ...only(args, TABLE_MUTATION_FIELDS) };
     const host = this.#host;
     const doc = keyedDoc(TABLE_MODULE, tableId);
+    await this.#reopen(tableId);
     const entry = this.#entries.get(tableId);
-    if (entry?.handle && host.pageEditable())
-      await recoverDocumentMutations(host.ctx.storage, entry.handle, () => host.flush(), doc);
+    if (entry?.handle && host.pageEditable()) {
+      await this.#recover(tableId);
+      // A write that is still queued is part of the table this one builds on.
+      await loadedPageValue(host.plain, "sync host").flush([derivedDocumentId(entry.uuid)]);
+    }
     const uuid = entry?.uuid ?? (await tableDocUuid(this.#pageId(), tableId));
     let genesis: A.Doc<TableDoc> | undefined;
     const handle: DocumentHandle = {
@@ -273,7 +331,7 @@ export class PageTables {
     };
     const pageDoc = () => loadedPageValue(host.handle, "document handle").doc();
     try {
-      return await documentMutation({
+      const receipt = await documentMutation({
         storage: host.ctx.storage,
         hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
         handle,
@@ -296,6 +354,8 @@ export class PageTables {
         prepare: async () => {
           this.#requireWritable(identity);
           await this.#open(request, identity, tableId, edit);
+          this.#requireRoom(tableId, edit);
+          this.#unsettled.add(tableId);
         },
         apply: (draft) => {
           try {
@@ -314,9 +374,53 @@ export class PageTables {
         },
         flush: () => host.flush(),
       });
+      this.#unsettled.delete(tableId);
+      return receipt;
+    } catch (error) {
+      throw isHistoryCapacityError(error) ? this.#noRoom(tableId) : error;
     } finally {
       if (genesis) A.free(genesis);
     }
+  }
+
+  /** Apply what the journal still holds for `tableId`. An edit its history has
+   * no room for stays journaled, and the table is read-only. */
+  async #recover(tableId: string) {
+    const host = this.#host;
+    const handle = this.#entries.get(tableId)?.handle;
+    if (!handle || !host.pageEditable()) return;
+    try {
+      await recoverDocumentMutations(
+        host.ctx.storage,
+        handle,
+        () => host.flush(),
+        keyedDoc(TABLE_MODULE, tableId),
+      );
+      this.#unsettled.delete(tableId);
+    } catch (error) {
+      if (!isHistoryCapacityError(error)) throw error;
+      this.#full.add(tableId);
+    }
+  }
+
+  /** Refuse an edit the sync gate would, before the journal takes it. An edit's
+   * history is smaller than twice its request. */
+  #requireRoom(tableId: string, edit: unknown) {
+    const entry = this.#entries.get(tableId);
+    if (!entry?.handle) return;
+    const room = loadedPageValue(this.#host.plain, "sync host").historyRoom(
+      derivedDocumentId(entry.uuid),
+    );
+    if (this.#full.has(tableId) || room < 2 * JSON.stringify(edit).length + 65_536)
+      throw this.#noRoom(tableId);
+  }
+
+  #noRoom(tableId: string) {
+    return new HttpError(
+      409,
+      `The table "${tableId}" has no room for more edit history, so it is read-only. Copy its rows to a new table to go on.`,
+      "table_full",
+    );
   }
 
   #pageId() {
@@ -452,13 +556,7 @@ export class PageTables {
         entry.handle = await host.importDerived(TABLE_MODULE, entry.uuid);
         host.assertNotAbandoned();
         if (effect === "load") {
-          if (host.pageEditable())
-            await recoverDocumentMutations(
-              host.ctx.storage,
-              entry.handle,
-              () => host.flush(),
-              keyedDoc(TABLE_MODULE, tableId),
-            );
+          await this.#recover(tableId);
           return { type: "loaded" };
         }
         await loadedPageValue(host.plain, "sync host").flush([derivedDocumentId(entry.uuid)]);

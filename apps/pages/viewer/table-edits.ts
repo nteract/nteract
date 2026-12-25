@@ -4,13 +4,12 @@
  * that draws the table (table-replicas.ts holds it for the session), so a table
  * scrolled away or redrawn keeps a write that hasn't been confirmed.
  *
- * Adding, renaming and deleting rows and columns go through `run`, which
- * resolves once the host answers. They aren't shown before then.
- *
- * Confirmed edits go into the table's history (table-history.ts), and `undo`
- * and `redo` send them back the same ways.
+ * Adding, renaming and deleting rows and columns are operations
+ * (table-history.ts) that `perform` sees through, one at a time. They aren't
+ * shown before the host confirms them. Confirmed edits of both kinds go into
+ * the table's history, for `replay` to undo and redo.
  */
-import { asyncScheduler, timer } from "rxjs";
+import { BehaviorSubject, asyncScheduler, filter, firstValueFrom, map, merge, timer } from "rxjs";
 import type { SchedulerLike, Subscription } from "rxjs";
 import {
   cellText,
@@ -21,15 +20,31 @@ import {
 import { Store } from "./store.ts";
 import { IDLE, tableCellMachine, unsaved } from "./table-cell-machine.ts";
 import type { Cell, CellEffect, CellEvent, CellState } from "./table-cell-machine.ts";
-import { TableHistory, type TableRequest, type TableStep } from "./table-history.ts";
+import {
+  TableHistory,
+  type Direction,
+  type TableOperation,
+  type TableRequest,
+  type TableStep,
+} from "./table-history.ts";
 
 export type TableSaveOutcome =
   | { status: "ok"; seq: number }
+  /** The cell held `current`, not what the edit expected. */
   | { status: "changed"; current: Cell }
+  /** The table was at `seq`, not the edit's `if_seq`. */
+  | { status: "moved"; seq: number }
   | { status: "refused"; message: string }
   | { status: "retryable"; message: string };
-export type SaveTable = (request: TableMutation) => Promise<TableSaveOutcome>;
-type Direction = "undo" | "redo";
+export type TableEdit = TableMutation & { if_seq?: number };
+export type SaveTable = (request: TableEdit) => Promise<TableSaveOutcome>;
+
+/** How often one request of an operation is sent again, after no answer or after
+ * the table moved, before the person hears about it. */
+const OPERATION_TRIES = 8;
+/** How long an operation waits for the synced copy to reach the host's. */
+const CATCH_UP_MS = 10_000;
+const BEHIND = "This table is still catching up. Try again in a moment.";
 
 export const cellKey = (rowId: string, columnId: string) => `${rowId}\0${columnId}`;
 
@@ -49,8 +64,10 @@ export class TableEdits {
   /** The undo or redo a cell's write is part of, by cellKey. */
   readonly #replays = new Map<string, { direction: Direction; step: TableStep }>();
   readonly #sending = new Set<Promise<unknown>>();
-  #replaying: Promise<unknown> = Promise.resolve();
-  #table: TableSnapshot | undefined;
+  #operations: Promise<unknown> = Promise.resolve();
+  /** The last mutation the host said it holds. */
+  #confirmed = 0;
+  readonly #table$ = new BehaviorSubject<TableSnapshot | undefined>(undefined);
   #rows: ReadonlySet<string> = new Set();
   #closed = false;
 
@@ -100,8 +117,8 @@ export class TableEdits {
   /** The synced copy holds `table`. An edit it has caught up with is done, and
    * one to a row or column it no longer has can't be saved. */
   synced(table: TableSnapshot) {
-    this.#table = table;
     this.#rows = new Set(table.rows.map(({ id }) => id));
+    this.#table$.next(table);
     for (const [key, state] of this.cells$.snapshot()) {
       const [rowId, columnId] = key.split("\0");
       if (this.#gone(rowId, columnId)) {
@@ -116,73 +133,139 @@ export class TableEdits {
     }
   }
 
-  /** One request that isn't a cell edit. `record` makes it something to undo. */
-  async run(request: TableRequest, record?: TableStep): Promise<TableSaveOutcome> {
-    const outcome = await this.#send(request);
-    if (record && outcome.status === "ok") this.#history.record(record);
-    return outcome;
+  /** Send one request as it is. */
+  run(request: TableRequest): Promise<TableSaveOutcome> {
+    return this.#send(request);
   }
 
-  /** Undo or redo the last edit the host confirmed. Resolves to a sentence for
-   * the person when it couldn't, or null. A step that wasn't sent is dropped. */
+  /** Do `operation`, after any before it. Resolves to a sentence for the person
+   * when it couldn't be done, or its note, or null. */
+  perform(operation: TableOperation): Promise<{ done: boolean; message: string | null }> {
+    return this.#queue(async () => {
+      const problem = await this.#complete(operation);
+      if (problem !== null) return { done: false, message: problem };
+      const inverse = operation.inverse();
+      if (inverse) this.#history.record({ type: "operation", operation: inverse });
+      return { done: true, message: operation.note ?? null };
+    });
+  }
+
+  /** Undo or redo the last edit the host confirmed. Resolves as `perform` does.
+   * One that couldn't be done stays, to be tried again. */
   replay(direction: Direction): Promise<string | null> {
-    const next = this.#replaying.then(async () => {
+    return this.#queue(async () => {
       // An edit made a moment ago counts once its answer is in.
       await Promise.allSettled(this.#sending);
-      const step = this.#history.take(direction);
-      const table = this.#table;
-      if (!step || !table || this.#closed) return null;
+      const step = this.#closed ? undefined : this.#history.take(direction);
+      if (!step) return null;
       if (step.type === "cell") {
         const { rowId, columnId } = step;
         if (this.#gone(rowId, columnId)) return "That cell's row or column has been deleted.";
-        if (this.state(rowId, columnId).name === "conflict") return null;
+        const { name } = this.state(rowId, columnId);
+        if (name !== "idle" && name !== "settling") {
+          this.#history.giveBack(direction, step);
+          return "That cell has an edit to settle first.";
+        }
         this.#replays.set(cellKey(rowId, columnId), { direction, step });
         const [from, to] =
           direction === "undo" ? [step.after, step.before] : [step.before, step.after];
+        // Settling, the cell holds `from` already: the machine builds on that.
         this.#step(rowId, columnId, { type: "commit", value: to, base: from });
         return null;
       }
-      const plan = direction === "undo" ? step.back(table) : step.forward(table);
-      if (typeof plan === "string") return plan;
-      for (const request of plan) {
-        const outcome = await this.#send(request);
-        if (outcome.status !== "ok")
-          return "message" in outcome ? outcome.message : "Someone changed that first.";
+      const problem = await this.#complete(step.operation);
+      if (problem !== null) {
+        this.#history.giveBack(direction, step);
+        return problem;
       }
-      this.#history.settle(direction, step);
-      return null;
+      const inverse = step.operation.inverse();
+      if (inverse) this.#history.settle(direction, { type: "operation", operation: inverse });
+      return step.operation.note ?? null;
     });
-    this.#replaying = next.catch(() => {});
+  }
+
+  #queue<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.#operations.then(work);
+    this.#operations = next.catch(() => {});
     return next;
+  }
+
+  /** Send `operation`'s requests until none is left. Each is worked out from
+   * the synced copy once that holds all the host has confirmed, and sent with
+   * its count, so the host takes it only from the same table. Sending one again
+   * after a lost answer is safe for the same reason. */
+  async #complete(operation: TableOperation): Promise<string | null> {
+    let tries = 0;
+    let problem = BEHIND;
+    while (tries < OPERATION_TRIES && !this.#closed) {
+      const now = await this.#caughtUp();
+      if (!now) return BEHIND;
+      const request = operation.next(now);
+      if (request === null || typeof request === "string") return request;
+      const outcome = await this.#send({ ...request, if_seq: now.seq }).catch(
+        (): TableSaveOutcome => ({ status: "retryable", message: "The table couldn't be saved." }),
+      );
+      if (outcome.status === "ok") {
+        if (!operation.parts) return null;
+        tries = 0;
+        continue;
+      }
+      if (outcome.status === "refused") return outcome.message;
+      tries++;
+      if (outcome.status !== "retryable") continue;
+      problem = outcome.message;
+      await firstValueFrom(timer(Math.min(250 * 2 ** tries, 5_000), this.#scheduler));
+    }
+    return problem;
+  }
+
+  /** The synced table, once it holds every mutation the host has confirmed.
+   * Undefined if that takes too long. */
+  #caughtUp(): Promise<TableSnapshot | undefined> {
+    return firstValueFrom(
+      merge(
+        this.#table$.pipe(filter((table) => !!table && table.seq >= this.#confirmed)),
+        timer(CATCH_UP_MS, this.#scheduler).pipe(map(() => undefined)),
+      ),
+    );
   }
 
   dismissLost() {
     this.lost$.update(() => []);
   }
 
-  /** Stop. A write that is waiting to be retried goes out once more, since
-   * nothing here will hold it. */
+  /** Stop. A value still on its way, or behind one that is, is sent once more,
+   * since nothing here will hold it. */
   close() {
     if (this.#closed) return;
     this.#closed = true;
     for (const pending of this.#timers.values()) pending.unsubscribe();
     this.#timers.clear();
     for (const [key, state] of this.cells$.snapshot()) {
-      if (state.name !== "retrying" || state.message !== undefined) continue;
       const [rowId, columnId] = key.split("\0");
-      // Either value may be there: the last one sent, or what it replaced.
-      this.#send(patch(rowId, columnId, state.landed, state.base)).then(
-        () =>
-          state.value === state.landed
-            ? undefined
-            : this.#send(patch(rowId, columnId, state.value, state.landed)),
-        () => {},
-      );
+      // The value sent last may have landed. What follows builds on it.
+      const send = (value: Cell, base: Cell) => this.#send(patch(rowId, columnId, value, base));
+      const follow = (value: Cell, base: Cell) => () =>
+        value === base ? undefined : send(value, base);
+      if (state.name === "retrying")
+        send(state.landed, state.base)
+          .then(follow(state.message === undefined ? state.value : state.landed, state.landed))
+          .catch(() => {});
+      else if (state.name === "saving")
+        Promise.allSettled(this.#sending)
+          .then(() => send(state.value, state.base))
+          .then(
+            follow(
+              state.queued && state.queued.message === undefined ? state.queued.value : state.value,
+              state.value,
+            ),
+          )
+          .catch(() => {});
     }
   }
 
   #gone(rowId: string, columnId: string) {
-    const table = this.#table;
+    const table = this.#table$.value;
     return !!table && !(this.#rows.has(rowId) && table.columns.some(({ id }) => id === columnId));
   }
 
@@ -199,11 +282,16 @@ export class TableEdits {
     });
   }
 
-  #send(request: TableRequest): Promise<TableSaveOutcome> {
+  #send(request: TableRequest & { if_seq?: number }): Promise<TableSaveOutcome> {
     const sending = this.#save({ table_id: this.#tableId, ...request });
     this.#sending.add(sending);
-    const sent = () => this.#sending.delete(sending);
-    sending.then(sent, sent);
+    sending.then(
+      (outcome) => {
+        this.#sending.delete(sending);
+        if ("seq" in outcome) this.#confirmed = Math.max(this.#confirmed, outcome.seq);
+      },
+      () => this.#sending.delete(sending),
+    );
     return sending;
   }
 
@@ -233,13 +321,14 @@ export class TableEdits {
           this.#step(rowId, columnId, {
             type: "saved",
             seq: outcome.seq,
-            synced: this.#table?.seq ?? 0,
+            synced: this.#table$.value?.seq ?? 0,
           });
         } else if (outcome.status === "changed")
           this.#step(rowId, columnId, { type: "changed", current: outcome.current });
-        else if (outcome.status === "refused")
+        else if (outcome.status === "refused") {
+          if (replay) this.#history.giveBack(replay.direction, replay.step);
           this.#step(rowId, columnId, { type: "refused", message: outcome.message });
-        else this.#step(rowId, columnId, { type: "failed" });
+        } else this.#step(rowId, columnId, { type: "failed" });
       },
       () => this.#step(rowId, columnId, { type: "failed" }),
     );

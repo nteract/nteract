@@ -22,11 +22,12 @@
  * - conflict: someone else changed the cell to `theirs` first. Nothing was
  *   written. The person keeps theirs or writes over it.
  * - refused: the value can't be stored, and `message` says why. The typed
- *   value stays on screen to fix or discard.
+ *   value stays on screen to fix or discard, over `base`, the table's own value
+ *   when the person last saw it. A corrected value is sent as a change to that.
  *
  * Events:
  * - commit: the person committed `value`; `base` is what the cell showed when
- *   they opened it.
+ *   they opened it. Only a cell showing the document's value uses it.
  * - invalid: they committed text that isn't a value of the column's type.
  *   It waits behind a write that is still unanswered.
  * - saved: the host answered with `seq`; `synced` is the synced copy's count.
@@ -58,10 +59,10 @@ export type CellState =
     }
   | { name: "settling"; value: Cell; seq: number }
   | { name: "conflict"; value: Cell; theirs: Cell }
-  | { name: "refused"; value: Cell; message: string };
+  | { name: "refused"; value: Cell; base: Cell; message: string };
 export type CellEvent =
   | { type: "commit"; value: Cell; base: Cell }
-  | { type: "invalid"; value: Cell; message: string }
+  | { type: "invalid"; value: Cell; base: Cell; message: string }
   | { type: "saved"; seq: number; synced: number }
   | { type: "changed"; current: Cell }
   | { type: "refused"; message: string }
@@ -84,16 +85,17 @@ const send = (value: Cell, base: Cell, attempt = 1): Step => ({
   effects: [{ type: "send", value, expected: base, attempt }],
 });
 const to = (state: CellState, effects: CellEffect[] = []): Step => ({ state, effects });
+const refuse = ({ value, message }: { value: Cell; message: string }, base: Cell): Step =>
+  to({ name: "refused", value, base, message });
 /** The queued value's turn: sent on top of `base`, or refused. */
 const next = ({ value, message }: Queued, base: Cell): Step =>
-  message === undefined ? send(value, base) : to({ name: "refused", value, message });
+  message === undefined ? send(value, base) : to({ name: "refused", value, base, message });
 
 function transition(state: CellState, event: CellEvent): Step {
   switch (state.name) {
     case "idle":
       if (event.type === "commit") return send(event.value, event.base);
-      if (event.type === "invalid")
-        return to({ name: "refused", value: event.value, message: event.message });
+      if (event.type === "invalid") return refuse(event, event.base);
       break;
     case "saving":
       switch (event.type) {
@@ -112,7 +114,7 @@ function transition(state: CellState, event: CellEvent): Step {
             ? to(IDLE)
             : to({ name: "settling", value: state.value, seq: event.seq });
         case "changed":
-          if (state.queued?.message !== undefined) return next(state.queued, event.current);
+          if (state.queued?.message !== undefined) return next(state.queued, state.base);
           return to({
             name: "conflict",
             value: state.queued ? state.queued.value : state.value,
@@ -121,7 +123,12 @@ function transition(state: CellState, event: CellEvent): Step {
         case "refused":
           // The queued value replaced the refused one before anyone read why.
           if (state.queued) return next(state.queued, state.base);
-          return to({ name: "refused", value: state.value, message: event.message });
+          return to({
+            name: "refused",
+            value: state.value,
+            base: state.base,
+            message: event.message,
+          });
         case "failed":
           return to(
             {
@@ -179,8 +186,7 @@ function transition(state: CellState, event: CellEvent): Step {
       break;
     case "settling":
       if (event.type === "commit") return send(event.value, state.value);
-      if (event.type === "invalid")
-        return to({ name: "refused", value: event.value, message: event.message });
+      if (event.type === "invalid") return refuse(event, state.value);
       if (event.type === "synced")
         return event.seq >= state.seq ? to(IDLE) : reject(state, "the copy is still behind");
       break;
@@ -188,14 +194,13 @@ function transition(state: CellState, event: CellEvent): Step {
       if (event.type === "commit") return send(event.value, state.theirs);
       if (event.type === "keep") return send(state.value, state.theirs);
       if (event.type === "discard") return to(IDLE);
-      if (event.type === "invalid")
-        return to({ name: "refused", value: event.value, message: event.message });
+      if (event.type === "invalid") return refuse(event, state.theirs);
       break;
     case "refused":
-      if (event.type === "commit") return send(event.value, event.base);
+      if (event.type === "commit")
+        return event.value === state.base ? to(IDLE) : send(event.value, state.base);
       if (event.type === "discard") return to(IDLE);
-      if (event.type === "invalid")
-        return to({ name: "refused", value: event.value, message: event.message });
+      if (event.type === "invalid") return refuse(event, state.base);
       break;
   }
   return reject(state, `${event.type} doesn't apply in ${state.name}`);
@@ -225,6 +230,7 @@ export const tableCellMachine = defineMachine<CellState, CellEvent, CellEffect>(
     "retrying/commit": ["valid", "invalid"],
     "retrying/timer": ["same", "newer", "invalid", "stale"],
     "settling/synced": ["reached", "behind"],
+    "refused/commit": ["corrected", "as-it-was"],
   },
   transition,
 });
