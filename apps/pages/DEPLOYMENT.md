@@ -2619,12 +2619,15 @@ the `ts.net` site, so that host needs a domain of its own.
 
 Off by default. On a test deployment, set the Worker variable
 `PAGES_EMBED_ORIGIN` to **one trusted HTTPS origin**, for example
-`https://roam.example` (no trailing slash or path). Only use a dedicated
+`https://workspace.example` (no trailing slash or path). Only use a dedicated
 origin whose entire application you trust to frame authenticated UI. Never
 use a shared user-content host. This is a framing permission for the app,
 not a document-level access grant or a restriction on in-app navigation.
 
-Load `/p/<page-id>?embed=1` in that parent. Ordinary shell responses still
+The origin grants trust. Load `/p/<page-id>?embed=1` in that parent to
+select the embeddable shell. The parent can append this parameter itself;
+it is not an authorization check. Invalid settings leave the default framing
+and caching behavior unchanged. Ordinary shell responses still
 refuse framing. The parameter cannot choose the parent. The normal Pages
 identity and document permissions still apply; no bearer token or session is
 passed to the parent. Cross-site cookies may be unavailable in the frame,

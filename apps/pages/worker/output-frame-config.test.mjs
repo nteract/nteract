@@ -270,7 +270,7 @@ test("a configured shell is the build's HTML with one meta, the frame URL", asyn
 });
 
 const pagePath = "/p/1a160b47-6df1-4983-81eb-489ca5a26812";
-const parent = "https://roam.example:8443";
+const parent = "https://workspace.example:8443";
 async function policy(path, allowed, method = "GET") {
   const response = await worker.fetch(new Request(origin + path, { method }), {
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
@@ -304,16 +304,28 @@ test("untrusted or malformed embed origin configuration fails closed", async () 
   for (const value of [
     "*",
     "https://*.example",
-    "https://roam.example/path",
-    "https://a@roam.example",
-    "https://roam.example?x",
-    "https://roam.example;",
-    "https://roam.example https://other.example",
-    "http://roam.example",
+    "https://workspace.example/path",
+    "https://a@workspace.example",
+    "https://workspace.example?x",
+    "https://workspace.example;",
+    "https://workspace.example https://other.example",
+    "http://workspace.example",
+    "https://localhost:9917",
+    "https://local.localhost:9917",
+    "https://127.0.0.1:9917",
+    "https://127.0.0.2:9917",
+    "https://[::1]:9917",
+    "https://workspace.example/",
     "null",
     "https://pages.kilousercontent.com",
   ]) {
     assert.equal(await policy(pagePath + "?embed=1", value), VIEWER_CSP, value);
+    const assets = { fetch: async () => asset() };
+    assert.equal(
+      outputFrameAssets(assets, undefined, origin, undefined, undefined, false, value),
+      assets,
+      value,
+    );
   }
 });
 

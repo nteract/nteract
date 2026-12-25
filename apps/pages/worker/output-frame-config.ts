@@ -1,6 +1,6 @@
 import { OUTPUT_FRAME_URL } from "../shared/output-view.ts";
 import { libraryOrigin, outputFrameUrl } from "../shared/output-frame-config.ts";
-import { viewerCsp } from "../shared/viewer-csp.ts";
+import { trustedParent, viewerCsp } from "../shared/viewer-csp.ts";
 
 export type AssetsFetcher = { fetch(request: Request): Promise<Response> };
 
@@ -31,12 +31,13 @@ export function outputFrameAssets(
   cloudflareWebAnalytics = false,
   embedOrigin?: string,
 ): AssetsFetcher {
+  const parent = trustedParent(embedOrigin, pageOrigin, value ?? OUTPUT_FRAME_URL);
   if (
     value === undefined &&
     library === undefined &&
     !localPictureOrigin &&
     !cloudflareWebAnalytics &&
-    !embedOrigin
+    !parent
   )
     return assets;
   const frameUrl = outputFrameUrl(value ?? OUTPUT_FRAME_URL, pageOrigin);
@@ -71,14 +72,7 @@ export function outputFrameAssets(
       // Set this here even when the host's asset binding omits _headers.
       out.set(
         "content-security-policy",
-        viewerCsp(
-          frameUrl,
-          libraries,
-          localPictureOrigin,
-          cloudflareWebAnalytics,
-          embedOrigin,
-          pageOrigin,
-        ),
+        viewerCsp(frameUrl, libraries, localPictureOrigin, cloudflareWebAnalytics, parent),
       );
       for (const key of ["etag", "last-modified", "content-length", "content-encoding"])
         out.delete(key);
