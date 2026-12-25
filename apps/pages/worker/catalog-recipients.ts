@@ -34,6 +34,7 @@ import {
   migrateCatalogIndex,
   reconcileAccountIndex,
   reconcileSpaceIndex,
+  recordEmptyAccount,
   withTimeout,
   type CatalogEnv,
   type D1Database,
@@ -78,9 +79,13 @@ const MIGRATIONS = Object.freeze([
   }),
 ]);
 const ready = isolateSetup(async (db: D1Database) => {
-  // The first migration reads one of its tables.
-  await migrateCatalogIndex(db);
-  await migrateSchema(db, { table: "pages_placement_schema", migrations: MIGRATIONS });
+  // The first migration reads one of the index's tables. The version checks
+  // need nothing from each other, so they share a trip.
+  const index = migrateCatalogIndex(db);
+  await Promise.all([
+    index,
+    migrateSchema(db, { table: "pages_placement_schema", migrations: MIGRATIONS, after: index }),
+  ]);
 });
 
 /** The accounts this isolate knows are placed. A Catalog that exists goes on
@@ -298,15 +303,25 @@ export async function placeCatalog(
   }
 }
 
+/** Whether this Catalog holds no Pages, its owner's or shared. */
+async function holdsNoPages(storage: PagesDurableObjectStorage): Promise<boolean> {
+  for (const prefix of ["page/", "trash/", "shared/"])
+    if ((await storage.list({ prefix, limit: 1 })).size) return false;
+  return true;
+}
+
 /**
- * Bring an account with no Pages up to date in D1, so its first Home doesn't
- * wait for it: that listing always asks D1, for Pages shared with the account.
- * Runs in the Catalog's queue, ahead of that listing. Any other account is left
- * alone. Its Home can answer from the Catalog's own entries, and its shared
- * Pages can be checked only on its own request. A failure leaves the work to
- * the first listing.
+ * What the open route does: place this Catalog, and bring an account with no
+ * Pages up to date in D1, so its first Home doesn't wait for it. That listing
+ * always asks D1, for Pages shared with the account. Any other account's index
+ * is left alone: its Home can answer from the Catalog's own entries, and its
+ * shared Pages can be checked only on its own request.
+ *
+ * Runs in the Catalog's queue, where that Home waits for it, so a new account
+ * costs three D1 trips: its schemas, its placement and its empty index. A
+ * failure leaves the work to the first listing.
  */
-export async function prepareEmptyIndex(
+export async function prepareCatalog(
   env: RecipientEnv,
   ctx: WaitUntilContext,
   storage: PagesDurableObjectStorage,
@@ -314,17 +329,23 @@ export async function prepareEmptyIndex(
 ): Promise<void> {
   const epoch = catalogIndexEpoch(env);
   if (!epoch) return;
-  try {
-    for (const prefix of ["page/", "trash/", "shared/"])
-      if ((await storage.list({ prefix, limit: 1 })).size) return;
+  let schemas: Promise<[D1Database, void]> | undefined;
+  if (await holdsNoPages(storage)) {
     // Home lists Projects too, which reads this account's invitations.
-    const [db] = await withTimeout(
-      Promise.all([
-        catalogIndexDatabase(env, ctx),
-        invitationsReady(env.DB as PagesD1Database, ctx),
-      ]),
-      catalogIndexTimeouts.read,
-    );
+    schemas = Promise.all([
+      catalogIndexDatabase(env, ctx),
+      invitationsReady(env.DB as PagesD1Database, ctx),
+    ]);
+    // Awaited below, unless placement fails first.
+    schemas.catch(() => {});
+  }
+  // Not the host's `place`: a failure here leaves the first listing free to try
+  // again. Placement may bring shared Pages, so the check repeats after it.
+  if (!(await placeCatalog(env, storage, principal, ctx))) return;
+  if (!schemas || !(await holdsNoPages(storage))) return;
+  try {
+    const [db] = await withTimeout(schemas, catalogIndexTimeouts.read);
+    if (await recordEmptyAccount({ db, storage, principal, epoch })) return;
     const verify = async () => ({ status: "unavailable" as const });
     await reconcileAccountIndex({ db, storage, principal, epoch, verify });
     await reconcileSpaceIndex({ db, storage, principal, epoch });

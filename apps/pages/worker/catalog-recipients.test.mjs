@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { at, catalogFixture, id, member, owner, viewerAcl } from "./catalog-fixture.mjs";
-import { catalogIndexTimeouts } from "./catalog-index.ts";
+import { catalogIndexTimeouts, recordEmptyAccount } from "./catalog-index.ts";
 import {
   deliverProjectHint,
   forgetPlacedAccounts,
@@ -14,7 +14,7 @@ import {
 } from "./catalog-recipients.ts";
 import { world } from "./projects-fixture.mjs";
 import { serialQueueBounds } from "./serial-queue.ts";
-import { replicatedD1 } from "../test/sqlite-d1.mjs";
+import { replicatedD1, SqliteD1 } from "../test/sqlite-d1.mjs";
 
 const ids = ({ body }) => body.pages.map((page) => page.page_id);
 const OPEN = "https://pages.internal/internal/open";
@@ -298,6 +298,81 @@ test("signing in brings an empty account's index up to date before its first Hom
   assert.equal(spaces.status, 200);
   assert.deepEqual((await spaces.json()).spaces, []);
   assert.equal(batch.mock.callCount(), 0, "neither listing has anything left to write");
+});
+
+/** A binding this isolate has never used, on `f`'s database, with its schemas in
+ * place. Each time D1 goes from idle to busy counts as one trip. */
+async function newIsolate(t, f) {
+  await openCatalog(f.env, "warm-up");
+  await f.ask(member, "list_spaces");
+  const db = Object.assign(new SqliteD1(":memory:"), { sqlite: f.db.sqlite });
+  const seen = { trips: 0, busy: 0 };
+  const timed =
+    (call) =>
+    async (...args) => {
+      if (!seen.busy++) seen.trips++;
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return await call(...args);
+      } finally {
+        seen.busy--;
+      }
+    };
+  const wrap = (statement) => ({
+    ...statement,
+    bind: (...values) => wrap(statement.bind(...values)),
+    first: timed(statement.first),
+    all: timed(statement.all),
+    run: timed(statement.run),
+  });
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => wrap(prepare(sql));
+  db.batch = timed(db.batch.bind(db));
+  f.env.DB = db;
+  return seen;
+}
+
+test("a new account's Catalog is ready after three D1 trips", async (t) => {
+  const f = await catalogFixture(t);
+  const seen = await newIsolate(t, f);
+  await openCatalog(f.env, "newcomer");
+  assert.equal(seen.trips, 3, "its schemas, its placement and its empty index");
+  assert.ok(synced(f.db).includes("newcomer"));
+  await openCatalog(f.env, "another");
+  assert.equal(seen.trips, 5, "this isolate has checked the schemas");
+});
+
+test("an account that D1 still lists a Page for gets a full pass at sign-in", async (t) => {
+  const f = await catalogFixture(t);
+  f.addPage(id(1), "Gone from the Catalog", viewerAcl).cacheTitle();
+  await f.settle();
+  const { storage } = f.catalog(owner).ctx;
+  for (const key of (await storage.list()).keys()) await storage.delete(key);
+  const owned = () =>
+    f.db.rows("SELECT page_id FROM pages_catalog_access WHERE principal = ?", owner);
+  assert.equal(owned().length, 1);
+  await openCatalog(f.env, owner);
+  assert.deepEqual(owned(), [], "the pass dropped the row no entry backs");
+  assert.deepEqual(synced(f.db), [owner]);
+});
+
+test("a change recorded before sign-in is left for a full pass", async (t) => {
+  const f = await catalogFixture(t);
+  const { storage } = f.catalog(member).ctx;
+  const args = { db: f.db, storage, principal: member, epoch: "1" };
+  await f.arrive(member);
+  for (const [key, value] of [
+    ["host/index/dirty", "a change"],
+    ["host/index/spaces-dirty", "a change"],
+    [`host/index/page/${id(1)}`, "a mark"],
+    ["space/prj_00000000-0000-4000-8000-000000000001", {}],
+  ]) {
+    await storage.put(key, value);
+    assert.equal(await recordEmptyAccount(args), false, key);
+    assert.deepEqual(synced(f.db), [], key);
+    await storage.delete(key);
+  }
+  assert.equal(await recordEmptyAccount(args), true);
 });
 
 test("a Page shared after sign-in prepared the index is on the first Home", async (t) => {

@@ -35,17 +35,19 @@ export function browserSessionProvider(
 
 /**
  * Answers `/api/auth/login` and the sign-in callback for a provider that
- * owns them, or null so the generic OIDC routes answer.
+ * owns them, or null so the generic OIDC routes answer. A provider may name
+ * the person as soon as it knows them, before the sign-in finishes.
  */
 export async function handleProviderSignIn(
   request: Request,
   env: PagesEnv,
   ctx?: import("./request-hold.ts").WaitUntilContext,
+  onIdentified?: (principal: string) => void,
 ): Promise<Response | null> {
   return (
     (await handleAuthsuSignIn(request, env, fetch, ctx)) ??
     (await handleTailscaleSignIn(request, env)) ??
-    (await handleKiloSignIn(request, env))
+    (await handleKiloSignIn(request, env, onIdentified))
   );
 }
 
