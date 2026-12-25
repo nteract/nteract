@@ -4,6 +4,7 @@ import * as A from "@automerge/automerge";
 import {
   MAX_TABLE_ROWS,
   applyRows,
+  checkExactNumbers,
   checkRowOperation,
   checkRowSelection,
   parseTyped,
@@ -189,11 +190,19 @@ test("a key is never blank, rounded, or read against another column", () => {
   );
 });
 
-test("a number JSON can't hold exactly is refused before a rewrite rounds it", () => {
-  const read = (n) => () => readTable(`[{"id":"a","n":${n}}]`, JSON_TYPE, "id");
-  assert.throws(read("9007199254740993"), refused("invalid_rows", /past 2\^53/));
-  assert.throws(read("1e400"), refused("invalid_rows", /past 2\^53/));
-  assert.doesNotThrow(read("9007199254740991"));
+test("a JSON number that a rewrite would change is refused, and no written one is", () => {
+  for (const lossy of ["9007199254740993", "1e400", "0.1234567890123456789"])
+    assert.throws(
+      () => checkExactNumbers(`[{"id":"${lossy}","n":${lossy}}]`),
+      refused("invalid_rows", /would lose digits/),
+    );
+  const table = readTable('[{"id":"a","n":1.50}]', JSON_TYPE, "id");
+  for (const n of [1e20, 6.02e23, 5e-324, -0.1, 1.7976931348623157e308, 100, 0]) {
+    const text = writeTable(applyRows(table, patch({ id: "a", n })).table);
+    checkExactNumbers(text);
+    assert.equal(readTable(text, JSON_TYPE, "id").rows.get("a")[1], n);
+  }
+  for (const text of ["1.50", "6.02e23", "0.0", "1E2", "-12.0"]) checkExactNumbers(`[${text}]`);
 });
 
 test("a table has a row and a cell limit, however small its file", () => {
@@ -210,14 +219,17 @@ test("a table has a row and a cell limit, however small its file", () => {
     refused("invalid_rows", /up to 50,000 rows/),
   );
   const names = Array.from({ length: 256 }, (_, n) => `c${n}`);
-  const wide = [names, ...rows(2000).map(({ id }) => [id, ...names.slice(1).map(() => "")])];
+  const wide = [names, ...rows(4000).map(({ id }) => [id, ...names.slice(1).map(() => "")])];
   assert.throws(
     () => readTable(wide.map((cells) => cells.join(",")).join("\n"), CSV, "c0"),
-    refused("invalid_rows", /500,000 cells/),
+    refused("invalid_rows", /1,000,000 cells/),
   );
   // Refused while the names are counted: a cell for each would be 36 million.
   const sparse = JSON.stringify(rows(6000).map(({ id }) => ({ id, [`c${id}`]: 1 })));
-  assert.throws(() => readTable(sparse, JSON_TYPE, "id"), refused("invalid_rows", /500,000 cells/));
+  assert.throws(
+    () => readTable(sparse, JSON_TYPE, "id"),
+    refused("invalid_rows", /1,000,000 cells/),
+  );
   const long = JSON.stringify([{ id: 1, ["x".repeat(100_000)]: {} }]);
   assert.throws(
     () => readTable(long, JSON_TYPE, "id"),
@@ -237,6 +249,12 @@ test("a filter takes bounds, and a value in either spelling", () => {
   assert.deepEqual(ids({ day: { gte: "2026-01-05", lte: "2026-02-01" } }), ["a", "b"]);
   assert.deepEqual(ids({ n: "10" }), ["b"]);
   assert.deepEqual(ids({ n: null }), ["c"]);
+  assert.throws(() => ids({ n: { gt: "soon" } }), refused("invalid_rows", /compares numbers/));
+  const long = readTable("id,n\na,5\nb,100000000000000000001\nc,200\n", CSV, "id");
+  const over = (n) => selectRows(long, { where: { n } }).rows.map(({ id }) => id);
+  assert.deepEqual(over({ gt: 100 }), ["b", "c"]);
+  assert.deepEqual(over({ gt: "100000000000000000000" }), ["b"]);
+  assert.deepEqual(over({ lt: 150.5 }), ["a"]);
   for (const bad of [{ n: {} }, { n: { above: 1 } }, { n: { gt: null } }, { n: [[1]] }])
     assert.throws(() => ids(bad), refused("invalid_rows", /rows\.where\.n is a value/));
   assert.throws(

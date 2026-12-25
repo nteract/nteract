@@ -165,6 +165,20 @@ test("a file that isn't UTF-8 can't be keyed, so no write replaces its character
   assert.deepEqual([answer.status, answer.body.code], [400, "invalid_rows"]);
   assert.match(answer.body.error ?? answer.body.message, /isn't UTF-8/);
   await h.ok([{ op: "set_source", source_id: "runs", asset_id }]);
+  // A file that holds the replacement character itself is UTF-8.
+  await h.ok([
+    { op: "set_source", source_id: "odd", text: "id,note\n1,\uFFFD\n", media_type: CSV, key: "id" },
+  ]);
+  const rounded = await h.edit([
+    {
+      op: "set_source",
+      source_id: "json",
+      text: '[{"id":1,"n":9007199254740993}]',
+      media_type: "application/json",
+      key: "id",
+    },
+  ]);
+  assert.deepEqual([rounded.status, rounded.body.code], [400, "invalid_rows"]);
 });
 
 test("a revision a view or a table is pinned to outlives the row writes after it", async (t) => {
@@ -359,6 +373,9 @@ test("a Parquet time of day keeps its meaning, and an infinity is refused", asyn
   assert.deepEqual(rows, [{ id: "x", start: "01:00:00.500000" }]);
   const refused = await key({ score: vectorFromArray([Infinity], new Float64()) });
   assert.deepEqual([refused.status, refused.body.code], [400, "invalid_rows"]);
+  const list = (value, type) => vectorFromArray([[value]], new List(new Field("item", type)));
+  for (const nested of [list(Infinity, new Float64()), list(3_600_500_000n, new TimeMicrosecond())])
+    assert.equal((await key({ nested })).status, 400);
 });
 
 test("a row read is trimmed to max_bytes and names where to go on", async (t) => {

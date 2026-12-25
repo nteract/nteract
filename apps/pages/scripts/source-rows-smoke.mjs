@@ -199,6 +199,11 @@ try {
   await cell(owner, "run-00003", 0).click();
   const remove = grid(owner).getByRole("button", { name: "Delete row" });
   await expect(remove).toBeEnabled();
+  // Twelve rows down, the row is still drawn, just past the edge.
+  await scroll(12 * 37);
+  await expect(remove).toBeDisabled();
+  await scroll(0);
+  await expect(remove).toBeEnabled();
   await grid(owner).getByLabel("Filter rows").fill("run-00300");
   await expect(remove).toBeDisabled();
   await cell(owner, "run-00300", 1).click();

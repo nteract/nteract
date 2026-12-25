@@ -32,6 +32,7 @@ import {
   checkRowOperation,
   MAX_ROW_OPERATIONS,
   checkRowSelection,
+  checkExactNumbers,
   readTable,
   selectRows,
   writeTable,
@@ -48,6 +49,7 @@ import {
   type SourceRecord,
   type SourcesDoc,
 } from "../model/sources-doc.ts";
+import { JSON_MEDIA_TYPE } from "../shared/output-view.ts";
 import { DATASET_MAX_BYTES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
 type Host = import("./page-tools.ts").PageToolsHost;
@@ -60,6 +62,24 @@ async function storedText(host: Host, assetId: string): Promise<string> {
   if (!read) throw missingFile();
   if (read.truncated) throw Error("A stored source is past the dataset size limit");
   return read.text;
+}
+
+/** Refuse a file whose bytes aren't UTF-8. Decoding put U+FFFD in their place,
+ * and the next row write would store it over them. */
+async function checkKeepsText(host: Host, assetId: string, text: string): Promise<void> {
+  if (!text.includes("\uFFFD")) return;
+  const object = await host.env.PAGES_ASSETS?.get(imageAssetKey(pageIdOf(host), assetId));
+  if (!object?.body) throw missingFile();
+  const bytes = await new Response(object.body as BodyInit).arrayBuffer();
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new HttpError(
+      400,
+      "This file isn't UTF-8 text, so writing its rows would lose characters. Save it as UTF-8 first.",
+      "invalid_rows",
+    );
+  }
 }
 
 async function readRows(host: Host, source: SourceRecord): Promise<SourceTable> {
@@ -133,14 +153,8 @@ export async function keyedAssets(
         mediaType = "text/csv";
       } else {
         text = await storedText(host, asset_id);
-        // Decoding put it in place of bytes that aren't UTF-8, and the next
-        // row write would store it over them.
-        if (text.includes("\uFFFD"))
-          throw new HttpError(
-            400,
-            "This file isn't UTF-8 text, so writing its rows would lose characters. Save it as UTF-8 first.",
-            "invalid_rows",
-          );
+        await checkKeepsText(host, asset_id, text);
+        if (mediaType === JSON_MEDIA_TYPE) checkExactNumbers(text);
       }
       const { shape } = readTable(text, mediaType, key, columns);
       if (columns) assetId = await storeRows(host, text, mediaType);
@@ -160,24 +174,37 @@ export async function readSourceRows(host: Host, source: SourceRecord, selection
   return selectRows(await readRows(host, source), checked);
 }
 
-/** Whether `value`, any part of a document, holds a binding to the revision. */
-function bindsTo(value: unknown, sourceId: string, revision: string): boolean {
-  if (!value || typeof value !== "object") return false;
-  const { source_id, revision: pin } = value as { source_id?: unknown; revision?: unknown };
-  return (
-    (String(source_id) === sourceId && String(pin) === revision) ||
-    Object.values(value).some((part) => bindsTo(part, sourceId, revision))
-  );
+const pinKey = (sourceId: unknown, revision: unknown) => `${sourceId}\0${revision}`;
+
+/** Add every pinned source revision in `value`, any part of a document. */
+function collectPins(value: unknown, pins: Set<string>): void {
+  if (!value || typeof value !== "object") return;
+  const { source_id, revision } = value as { source_id?: unknown; revision?: unknown };
+  if (source_id && revision) pins.add(pinKey(source_id, revision));
+  for (const part of Object.values(value)) collectPins(part, pins);
+}
+
+/** The source revisions a Page's tables are pinned to. A document object never
+ * changes, so a run of row writes reads the Page's blocks once. */
+const tablePins = new WeakMap<object, Set<string>>();
+function pinsOfPage(doc: ReturnType<NonNullable<Host["handle"]>["doc"]>): Set<string> {
+  let pins = tablePins.get(doc);
+  if (pins) return pins;
+  pins = new Set();
+  for (const block of Object.keys((doc.blocks as object | undefined) ?? {}))
+    for (const span of A.spans(doc, ["blocks", block, "richText"]))
+      if (span.type === "block") collectPins(span.value, pins);
+  tablePins.set(doc, pins);
+  return pins;
 }
 
 /** Whether a view or a table on this Page is pinned to a source revision. */
 function revisionPinned(host: Host, sourceId: string, revision: string): boolean {
-  if (host.servedViews().some(([id]) => bindsTo(host.viewDoc(id), sourceId, revision))) return true;
-  const doc = loadedPageValue(host.handle, "document handle").doc();
-  return Object.keys((doc.blocks as object | undefined) ?? {}).some((block) =>
-    A.spans(doc, ["blocks", block, "richText"]).some(
-      (span) => span.type === "block" && bindsTo(span.value, sourceId, revision),
-    ),
+  const pins = new Set<string>();
+  for (const [id] of host.servedViews()) collectPins(host.viewDoc(id), pins);
+  const pin = pinKey(sourceId, revision);
+  return (
+    pins.has(pin) || pinsOfPage(loadedPageValue(host.handle, "document handle").doc()).has(pin)
   );
 }
 

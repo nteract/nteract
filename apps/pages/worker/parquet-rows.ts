@@ -56,6 +56,24 @@ function decimal(coefficient: string, scale: number): string {
   return coefficient.startsWith("-") ? `-${text}` : text;
 }
 
+const UNNESTED = [
+  DataType.isDate,
+  DataType.isTime,
+  DataType.isTimestamp,
+  DataType.isDuration,
+  DataType.isInterval,
+  DataType.isDecimal,
+  DataType.isBinary,
+  DataType.isLargeBinary,
+  DataType.isFixedSizeBinary,
+];
+/** Whether a list or struct holds, at any depth, values JSON can't write. */
+const nests = (type: DataType): boolean =>
+  (type.children ?? []).some(({ type: child }) => {
+    const inner = valueType(child);
+    return UNNESTED.some((is) => is(inner)) || nests(inner);
+  });
+
 /** One Arrow column's cells as CSV text. */
 function csvCells(name: string, vector: Vector): CellValue[] {
   const type = valueType(vector.type);
@@ -63,6 +81,12 @@ function csvCells(name: string, vector: Vector): CellValue[] {
     refuse(`The column ${name} holds binary data, which a keyed source can't store as rows`);
   if (DataType.isDuration(type) || DataType.isInterval(type))
     refuse(`The column ${name} holds durations, which a keyed source can't store as rows`);
+  if (nests(type))
+    refuse(
+      `The column ${name} nests dates, times, decimals or binary data, which a keyed source can't store`,
+    );
+  const infinite = (): never =>
+    refuse(`The column ${name} holds an infinity, which a keyed source can't store`);
   const count = (row: number) => String(exactCell(vector, row));
   const text = (row: number): CellValue => {
     if (DataType.isDate(type)) {
@@ -78,13 +102,16 @@ function csvCells(name: string, vector: Vector): CellValue[] {
     const value: unknown = vector.get(row);
     if (value === null || value === undefined || value === "") return null;
     if (typeof value === "number") {
-      if (Math.abs(value) === Infinity)
-        refuse(`The column ${name} holds an infinity, which a keyed source can't store`);
+      if (Math.abs(value) === Infinity) infinite();
       return Number.isNaN(value) ? null : String(value);
     }
     if (typeof value === "object")
       return JSON.stringify(value, (_, item: unknown) =>
-        typeof item === "bigint" ? item.toString() : item,
+        typeof item === "bigint"
+          ? item.toString()
+          : item === Infinity || item === -Infinity
+            ? infinite()
+            : item,
       );
     return String(value);
   };
