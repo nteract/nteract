@@ -53,6 +53,8 @@ type GridModel = {
   edits: KeyedEditsState;
 };
 type Cell = { key: string; column: number };
+/** Sends the open cell's text. False when its column can't hold it. */
+type OpenCell = { commit: () => boolean };
 
 /** The rows as this tab shows them: the last file with this tab's unseen
  * edits applied. An edit to a row someone deleted has nothing to show. */
@@ -118,12 +120,12 @@ export function mountKeyed(
     }
     if (stopped && !state.queue.length) window.removeEventListener("beforeunload", leaving);
   };
-  // The open cell's text becomes an edit when the grid or the tab goes away,
-  // and a tab with edits the host hasn't answered asks before it closes.
-  const openCell: { commit: () => void } = { commit: () => {} };
+  // The open cell's text becomes an edit when the grid or the tab goes away. A
+  // tab asks before it closes while the host hasn't answered an edit, or the
+  // open cell holds text its column can't.
+  const openCell: OpenCell = { commit: () => true };
   const leaving = (event: BeforeUnloadEvent) => {
-    openCell.commit();
-    if (model.snapshot().edits.queue.length) event.preventDefault();
+    if (!openCell.commit() || model.snapshot().edits.queue.length) event.preventDefault();
   };
   window.addEventListener("beforeunload", leaving);
 
@@ -154,6 +156,10 @@ export function mountKeyed(
         // A file that can't be read as rows stays that way until the next one.
         if ((error as { code?: string }).code === "invalid_rows") continue;
         drawn = "";
+        if (wanted?.revision !== version.revision) {
+          failures = 0;
+          continue;
+        }
         if (failures++ < MAX_LOAD_RETRIES) backoff(failures).subscribe(() => void load());
         break;
       }
@@ -180,6 +186,7 @@ export function mountKeyed(
   return {
     destroy() {
       openCell.commit();
+      openCell.commit = () => true;
       stopped = true;
       if (!model.snapshot().edits.queue.length) window.removeEventListener("beforeunload", leaving);
       subscription.unsubscribe();
@@ -203,7 +210,7 @@ function KeyedGrid({
   canEdit: () => boolean;
   edit: (op: RowOperation) => void;
   sourceId: string;
-  openCell: { commit: () => void };
+  openCell: OpenCell;
 }) {
   const state = useStore(model);
   const table = useMemo(() => shownTable(state), [state]);
@@ -241,14 +248,17 @@ function KeyedGrid({
     const wanted = filter.trim().toLowerCase();
     const keys = [...table.rows.keys()];
     if (!wanted) return keys;
-    return keys.filter((key) =>
-      table.rows.get(key)!.some((cell) =>
-        String(cell ?? "")
-          .toLowerCase()
-          .includes(wanted),
-      ),
+    return keys.filter(
+      (key) =>
+        // Someone else's write can't filter away the row a person is typing in.
+        key === editing?.cell.key ||
+        table.rows.get(key)!.some((cell) =>
+          String(cell ?? "")
+            .toLowerCase()
+            .includes(wanted),
+        ),
     );
-  }, [table, filter]);
+  }, [table, filter, editing?.cell.key]);
 
   const total = table?.rows.size ?? 0;
   useLayoutEffect(() => {
@@ -291,6 +301,7 @@ function KeyedGrid({
     if (!shows) leaveCell.current();
   }, [shows]);
 
+  openCell.commit = () => true;
   if (!table)
     return <p className="wordgard-dataframe-missing">{state.problem ?? "Loading table…"}</p>;
 
@@ -419,8 +430,15 @@ function KeyedGrid({
     state.edits.refused ??
     state.problem ??
     (state.edits.name === "waiting" ? "Can't reach the server. Trying again…" : null);
-  // One cell takes Tab: the active one, or the first drawn when it isn't there.
-  const tabStop = active && visible.includes(active.key) ? active : { key: visible[0], column: 0 };
+  // Rows past the edge are drawn too, so what a person sees is a narrower range.
+  const activeAt = active ? order.indexOf(active.key) * ROW_PX : -1;
+  const activeInView =
+    activeAt >= 0 && activeAt + ROW_PX > top && activeAt < top + MAX_ROWS_SHOWN * ROW_PX;
+  // One cell takes Tab: the active one, or the first in view when it isn't.
+  const tabStop =
+    active && activeInView
+      ? active
+      : { key: order[Math.min(order.length - 1, Math.ceil(top / ROW_PX))], column: 0 };
   const count = (n: number) => n.toLocaleString("en-US");
   return (
     <div
@@ -565,7 +583,7 @@ function KeyedGrid({
           <button
             type="button"
             // Only a row in view: the filter or a scroll can hide the active one.
-            disabled={!active || !visible.includes(active.key)}
+            disabled={!activeInView}
             onClick={() => {
               edit({
                 op: "delete_rows",

@@ -2336,7 +2336,7 @@ repeated key, a repeated column name or a ragged row is `invalid_rows`. Types
 every cell reads as; digits with a leading zero are text. A Parquet asset is
 decoded in the Worker and stored again as CSV, with types from its schema
 ([worker/parquet-rows.ts](worker/parquet-rows.ts)): lists and structs become
-JSON text, a binary or duration column or an infinity refuses, and an empty
+JSON text, a binary or duration column, an infinity, or a list of dates or decimals refuses, and an empty
 string or NaN becomes null. A
 later `set_source` keeps the key unless it names another, or `key: null`.
 
@@ -2352,10 +2352,10 @@ asset and raises the revision once per source in the batch. Writes sent at
 once all land, and the later write to one cell wins. A patch of a key with no
 row is `404 row_not_found`. A write that changes nothing keeps the revision. The
 merged file has the 5 MiB dataset cap; the 256 KiB inline cap doesn't apply. A
-keyed source holds up to 50,000 rows and 500,000 cells, since the host holds the
+keyed source holds up to 50,000 rows and 1,000,000 cells, since the host holds the
 whole table in memory during a write, and a batch holds up to 100 operations. A
-file that isn't UTF-8, or JSON with a number past 2^53, is refused when it gains
-a key, because rewriting it would change cells nobody named.
+file that isn't UTF-8, or JSON with a number a double can't hold exactly, is
+refused when it gains a key, because rewriting it would change cells nobody named.
 Superseded files are never collected, so a table costs its whole size per write.
 
 Row writes less than 10 minutes after the first of their run share one

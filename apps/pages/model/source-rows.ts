@@ -50,7 +50,7 @@ export const MAX_TABLE_COLUMNS = 256;
 /** A Page host holds a whole table in memory while it merges a write, so a
  * table of many small cells is bounded apart from its file's size. */
 export const MAX_TABLE_ROWS = 50_000;
-export const MAX_TABLE_CELLS = 500_000;
+export const MAX_TABLE_CELLS = 1_000_000;
 /** Operations in one batch, as in any edit_page batch (page.ts). */
 export const MAX_ROW_OPERATIONS = 100;
 export const DEFAULT_ROW_LIMIT = 100;
@@ -273,16 +273,39 @@ function jsonRecords(
             "invalid_rows",
             `${shown(name)} holds a nested value; a keyed row holds plain values`,
           );
-        // JSON.parse has already rounded it, and a rewrite would store that.
-        if (typeof cell === "number" && (cell === Infinity || cell === -Infinity || wide(cell)))
-          refuse(
-            "invalid_rows",
-            `${shown(name)} holds a number JSON readers can't keep exactly, such as one past 2^53; store it as a string`,
-          );
         return cell as CellValue;
       }),
     ),
   };
+}
+
+/** The digits a number is written with: 1.50 and 15e-1 are both 15. */
+const digits = (text: string) =>
+  text
+    .replace(/[eE].*$/, "")
+    .replace(/[-.]/g, "")
+    .replace(/^0+|0+$/g, "");
+
+/**
+ * Refuse JSON `text` with a number that reading and writing it again would
+ * change, such as 9007199254740993 or 1e400. Checked once, when a source
+ * gains its key: every later file is one writeTable wrote.
+ */
+export function checkExactNumbers(text: string): void {
+  type Reviver = (key: string, value: unknown, context?: { source?: string }) => unknown;
+  const check: Reviver = (_, value, context) => {
+    if (
+      typeof value === "number" &&
+      context?.source !== undefined &&
+      !(Number.isFinite(value) && digits(context.source) === digits(String(value)))
+    )
+      refuse(
+        "invalid_rows",
+        `The number ${shown(context.source)} would lose digits when its row is written; store it as a string`,
+      );
+    return value;
+  };
+  JSON.parse(text, check as (key: string, value: unknown) => unknown);
 }
 
 /**
@@ -491,21 +514,32 @@ function checkFilter(name: string, wanted: unknown): void {
 
 /** The test one column's filter makes of a decoded cell. Numbers compare as
  * numbers, and dates and text in character order. */
-function filterOf(wanted: CellValue | CellValue[] | Range): (value: CellValue) => boolean {
+function filterOf(
+  { name, type }: Column,
+  wanted: CellValue | CellValue[] | Range,
+): (value: CellValue) => boolean {
   if (Array.isArray(wanted) || plain(wanted)) {
     // "7" finds 7, so a filter never depends on how a caller wrote the value.
     const texts = new Set([wanted].flat().map((one) => (one === null ? null : String(one))));
     return (value) => texts.has(value === null ? null : String(value));
   }
-  const bounds = Object.entries(wanted);
-  return (value) => {
-    if (value === null || value === "") return false;
+  const numeric = type === "integer" || type === "number";
+  const text = (value: unknown) => String(value).trim();
+  // A long ID is its digits, and a BigInt compares with a number exactly.
+  const comparable = (value: unknown) =>
+    !numeric ? String(value) : INTEGER.test(text(value)) ? BigInt(text(value)) : Number(value);
+  const bounds = Object.entries(wanted).map(([bound, at]) => {
+    if (numeric && !NUMBER.test(text(at)) && !Number.isFinite(at))
+      refuse("invalid_rows", `rows.where.${name} compares numbers, not ${shown(at)}`);
+    return [bound, comparable(at)] as const;
+  });
+  return (cell) => {
+    if (cell === null || cell === "") return false;
+    const value = comparable(cell);
     return bounds.every(([bound, at]) => {
-      const [one, other] =
-        typeof value === "number" ? [value, Number(at)] : [String(value), String(at)];
-      if (bound === "gt") return one > other;
-      if (bound === "gte") return one >= other;
-      return bound === "lt" ? one < other : one <= other;
+      if (bound === "gt") return value > at;
+      if (bound === "gte") return value >= at;
+      return bound === "lt" ? value < at : value <= at;
     });
   };
 }
@@ -561,10 +595,10 @@ export function selectRows(table: SourceTable, selection: RowSelection): Selecte
       );
     return index;
   };
-  const tests = Object.entries(selection.where ?? {}).map(([name, wanted]) => ({
-    index: place(name),
-    passes: filterOf(wanted),
-  }));
+  const tests = Object.entries(selection.where ?? {}).map(([name, wanted]) => {
+    const index = place(name);
+    return { index, passes: filterOf(shape.columns[index], wanted) };
+  });
   const wanted = new Set([shape.key, ...(selection.columns ?? [])].map(place));
   const picked = selection.columns
     ? [...wanted].sort((a, b) => a - b)
