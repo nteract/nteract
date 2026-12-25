@@ -173,7 +173,9 @@ function validate(
   if (record.source_id !== undefined && typeof record.source_id !== "string")
     invalid("source_id must be one source's ID");
   if (record.rows !== undefined && record.source_id === undefined)
-    invalid("rows goes with the source_id of a source that has a key");
+    invalid(
+      'rows goes beside the source_id of a source that has a key: {"source_id":"…","rows":{"where":{…}}}',
+    );
   if (record.views !== undefined && typeof record.views !== "boolean")
     invalid("views must be a boolean: true lists the Page's views");
   if (record.view_id !== undefined && typeof record.view_id !== "string")

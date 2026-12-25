@@ -30,10 +30,12 @@ import { requireSupportedSchema } from "../model/schema-features.ts";
 import {
   applyRows,
   checkRowOperation,
+  MAX_ROW_OPERATIONS,
   checkRowSelection,
   readTable,
   selectRows,
   writeTable,
+  type CellValue,
   type Column,
   type RowCounts,
   type SourceTable,
@@ -56,6 +58,7 @@ const missingFile = () => new HttpError(404, "Dataset not found in this Page", "
 async function storedText(host: Host, assetId: string): Promise<string> {
   const read = await host.sourceBytesCache()?.readText(assetId, DATASET_MAX_BYTES);
   if (!read) throw missingFile();
+  if (read.truncated) throw Error("A stored source is past the dataset size limit");
   return read.text;
 }
 
@@ -128,7 +131,17 @@ export async function keyedAssets(
           new Uint8Array(await new Response(object.body as BodyInit).arrayBuffer()),
         ));
         mediaType = "text/csv";
-      } else text = await storedText(host, asset_id);
+      } else {
+        text = await storedText(host, asset_id);
+        // Decoding put it in place of bytes that aren't UTF-8, and the next
+        // row write would store it over them.
+        if (text.includes("\uFFFD"))
+          throw new HttpError(
+            400,
+            "This file isn't UTF-8 text, so writing its rows would lose characters. Save it as UTF-8 first.",
+            "invalid_rows",
+          );
+      }
       const { shape } = readTable(text, mediaType, key, columns);
       if (columns) assetId = await storeRows(host, text, mediaType);
       assets.set(source_id, { asset_id: assetId, media_type: mediaType, shape });
@@ -147,7 +160,29 @@ export async function readSourceRows(host: Host, source: SourceRecord, selection
   return selectRows(await readRows(host, source), checked);
 }
 
-type Merge = { from: string; table: SourceTable; assetId: string };
+/** Whether `value`, any part of a document, holds a binding to the revision. */
+function bindsTo(value: unknown, sourceId: string, revision: string): boolean {
+  if (!value || typeof value !== "object") return false;
+  const { source_id, revision: pin } = value as { source_id?: unknown; revision?: unknown };
+  return (
+    (String(source_id) === sourceId && String(pin) === revision) ||
+    Object.values(value).some((part) => bindsTo(part, sourceId, revision))
+  );
+}
+
+/** Whether a view or a table on this Page is pinned to a source revision. */
+function revisionPinned(host: Host, sourceId: string, revision: string): boolean {
+  if (host.servedViews().some(([id]) => bindsTo(host.viewDoc(id), sourceId, revision))) return true;
+  const doc = loadedPageValue(host.handle, "document handle").doc();
+  return Object.keys((doc.blocks as object | undefined) ?? {}).some((block) =>
+    A.spans(doc, ["blocks", block, "richText"]).some(
+      (span) => span.type === "block" && bindsTo(span.value, sourceId, revision),
+    ),
+  );
+}
+
+type Rows = Map<string, readonly CellValue[]>;
+type Merge = { from: string; table: SourceTable; rows: Rows; assetId: string };
 
 /** One batch of row operations, applied in order and journaled as one write.
  * A batch that names one source several times raises its revision once. */
@@ -183,7 +218,9 @@ export async function writeSourceRows(
     baseRevision: () => undefined,
     pageId: pageIdOf(host),
     operation: body.operation,
-    args,
+    // No revision or conflict_scope: a row write depends on neither, and a
+    // retry that read the Page again in between is still the same write.
+    args: { nonce: args.nonce, operations: args.operations },
     identity,
     agent,
     guard: (input) => {
@@ -194,17 +231,27 @@ export async function writeSourceRows(
     pageHeads: () => A.getHeads(page()),
     prepare: async () => {
       try {
-        if (!Array.isArray(args.operations)) throw Error("Provide at least one row operation");
+        if (
+          !Array.isArray(args.operations) ||
+          !args.operations.length ||
+          args.operations.length > MAX_ROW_OPERATIONS
+        )
+          throw new HttpError(
+            400,
+            `Provide 1 to ${MAX_ROW_OPERATIONS} row operations; one operation takes many rows`,
+            "invalid_rows",
+          );
         edits = [];
         for (const raw of args.operations) {
           const op = checkRowOperation(raw);
           let merge = merges.get(op.source_id);
           if (!merge) {
             const source = readSource(host.sourcesView() as SourcesDoc, op.source_id);
-            merge = { from: source.asset_id, table: await readRows(host, source), assetId: "" };
+            const table = await readRows(host, source);
+            merge = { from: source.asset_id, table, rows: table.rows, assetId: "" };
             merges.set(op.source_id, merge);
           }
-          const { table, counts } = applyRows(merge.table, op);
+          const { table, counts } = applyRows(merge.table, op, merge.rows);
           merge.table = table;
           edits.push({ op: op.op, source_id: op.source_id, ...counts });
         }
@@ -223,7 +270,13 @@ export async function writeSourceRows(
       const revisions = new Map(
         Array.from(merges, ([id, { from, assetId }]) => [
           id,
-          setSourceRows(draft as SourcesDoc, id, { from, assetId, by, at }),
+          setSourceRows(draft as SourcesDoc, id, {
+            from,
+            assetId,
+            by,
+            at,
+            pinned: (revision) => revisionPinned(host, id, revision),
+          }),
         ]),
       );
       const cache = host.sourceBytesCache();

@@ -173,6 +173,63 @@ try {
   await owner.keyboard.press("Escape");
   complete("An agent's write draws around the cell a person has open");
 
+  // The open cell leaves the drawn rows: its row is deleted, or scrolled away.
+  await cell(owner, "run-00005", STATUS).click();
+  await owner.keyboard.type("x");
+  await edit(other, [{ op: "delete_rows", source_id: "runs", keys: ["run-00005"] }]);
+  await expect(grid(owner)).toContainText("removed while it was open", { timeout: 15000 });
+  await edit(other, [
+    { op: "upsert_rows", source_id: "runs", rows: [{ run_id: "run-00005", status: "paused" }] },
+  ]);
+  await expect(grid(second)).toContainText("346 rows", { timeout: 15000 });
+  const scroll = (top) =>
+    grid(owner)
+      .locator(".keyed-grid-scroll")
+      .evaluate((element, y) => (element.scrollTop = y), top);
+  await scroll(0);
+  await cell(owner, "run-00003", STATUS).click();
+  await owner.keyboard.press("ControlOrMeta+a");
+  await owner.keyboard.type("scrolled");
+  await scroll(6000);
+  await expect(cell(second, "run-00003", STATUS)).toHaveText("scrolled", { timeout: 15000 });
+  // Tab still reaches a cell when the active one isn't drawn.
+  await expect(grid(owner).locator('td[tabindex="0"]')).toHaveCount(1);
+  // Delete acts only on a row in view, so a filter that hides the row stops it.
+  await scroll(0);
+  await cell(owner, "run-00003", 0).click();
+  const remove = grid(owner).getByRole("button", { name: "Delete row" });
+  await expect(remove).toBeEnabled();
+  await grid(owner).getByLabel("Filter rows").fill("run-00300");
+  await expect(remove).toBeDisabled();
+  await cell(owner, "run-00300", 1).click();
+  // Tab on the last cell keeps the edit on screen and the focus in the grid.
+  const last = cell(
+    owner,
+    "run-00300",
+    (await cell(owner, "run-00300", 0).locator("xpath=../td").count()) - 1,
+  );
+  await last.click();
+  await owner.keyboard.press("ControlOrMeta+a");
+  await owner.keyboard.type("step-9");
+  await owner.keyboard.press("Tab");
+  await expect(last).toHaveText("step-9");
+  await expect(last).toBeFocused();
+  await grid(owner).getByLabel("Filter rows").fill("");
+  complete("A cell that leaves the table while open keeps its edit, or says why it can't");
+
+  // The new file fails to download twice; the grid asks again on its own.
+  let failures = 2;
+  await second.route(/\/assets\//, (route) =>
+    failures-- > 0 ? route.fulfill({ status: 503, body: "" }) : route.continue(),
+  );
+  await edit(other, [
+    { op: "patch_rows", source_id: "runs", rows: [{ run_id: "run-00003", status: "again" }] },
+  ]);
+  await expect(cell(second, "run-00003", STATUS)).toHaveText("again", { timeout: 20000 });
+  assert.ok(failures < 0, "the download was retried");
+  await second.unroute(/\/assets\//);
+  complete("A tab that can't download a new file tries again");
+
   await cell(owner, key, SCORE).click();
   await owner.keyboard.type("high");
   await owner.keyboard.press("Enter");

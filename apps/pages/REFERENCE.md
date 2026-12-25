@@ -2336,11 +2336,14 @@ repeated key, a repeated column name or a ragged row is `invalid_rows`. Types
 every cell reads as; digits with a leading zero are text. A Parquet asset is
 decoded in the Worker and stored again as CSV, with types from its schema
 ([worker/parquet-rows.ts](worker/parquet-rows.ts)): lists and structs become
-JSON text, a binary column refuses, and an empty string or NaN becomes null. A
+JSON text, a binary or duration column or an infinity refuses, and an empty
+string or NaN becomes null. A
 later `set_source` keeps the key unless it names another, or `key: null`.
 
 `edit_page` takes `upsert_rows` and `patch_rows` (`source_id`, `rows`) and
-`delete_rows` (`source_id`, `keys`), in a batch of only row operations. The
+`delete_rows` (`source_id`, `keys`), in a batch of only row operations. A
+delete can name `key`, the column its keys were read from, and is refused if
+the source has another key now; the grid always does. The
 browser sends the same operations to `POST /api/pages/<id>/source-rows` with a
 `nonce`. Neither names a source revision, and the Page `revision` isn't
 checked. The host merges the rows into the current file in the Page's queue
@@ -2348,18 +2351,24 @@ checked. The host merges the rows into the current file in the Page's queue
 asset and raises the revision once per source in the batch. Writes sent at
 once all land, and the later write to one cell wins. A patch of a key with no
 row is `404 row_not_found`. A write that changes nothing keeps the revision. The
-merged file has the 5 MiB dataset cap; the 256 KiB inline cap doesn't apply.
+merged file has the 5 MiB dataset cap; the 256 KiB inline cap doesn't apply. A
+keyed source holds up to 50,000 rows and 500,000 cells, since the host holds the
+whole table in memory during a write, and a batch holds up to 100 operations. A
+file that isn't UTF-8, or JSON with a number past 2^53, is refused when it gains
+a key, because rewriting it would change cells nobody named.
 Superseded files are never collected, so a table costs its whole size per write.
 
 Row writes less than 10 minutes after the first of their run share one
 `history` state, which names the run's newest revision and writer. The state
 before the run stays, so a session of cell edits doesn't push the last
-whole-file writes out of the 50. A pin to a revision inside a run stops
-resolving at the next row write.
+whole-file writes out of the 50. A revision a table or view on the Page is
+pinned to keeps its own state. Any other revision inside a run stops resolving
+at the next row write.
 
 `read_page` with `source_id` and `rows: { where, columns, limit, after }`
 returns typed row objects with `matched` and `next_after`, without the text or
-history. A `where` value is one value or a list of them; `limit` is 100 by
+history. A `where` value is one value, a list of them, or bounds such as
+`{"gte": 10, "lt": 20}`; dates compare in character order. `limit` is 100 by
 default and at most 1,000. Rows are cut from the end to fit `max_bytes`.
 
 A dataframe that follows a keyed source draws as an editable grid

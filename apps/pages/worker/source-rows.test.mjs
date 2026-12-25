@@ -3,7 +3,7 @@
 // source, Parquet import and row reads.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Field, List, Table, Utf8, vectorFromArray } from "apache-arrow";
+import { Field, Float64, List, Table, TimeMicrosecond, Utf8, vectorFromArray } from "apache-arrow";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { parquetFixture, parquetFromTable } from "../test/parquet-fixture.mjs";
 import { Bucket } from "./source-bucket-fixture.mjs";
@@ -143,6 +143,77 @@ test("a retry replays its receipt, and other rows under its nonce conflict", asy
   assert.deepEqual([other.status, other.body.code], [409, "nonce_conflict"]);
 });
 
+test("a retry that read the Page again, or names a conflict scope, is still the same write", async (t) => {
+  const h = await rowsHost(t);
+  await h.key();
+  const operations = [upsert({ id: "c", score: 2 })];
+  const first = await h.edit(operations, "once");
+  const again = await h.tool("edit_page", {
+    revision: "r999",
+    conflict_scope: "target",
+    nonce: "once",
+    operations,
+  });
+  assert.equal(again.status, 200, JSON.stringify(again.body));
+  assert.deepEqual(again.body, first.body);
+});
+
+test("a file that isn't UTF-8 can't be keyed, so no write replaces its characters", async (t) => {
+  const h = await rowsHost(t);
+  const asset_id = await h.store(new Uint8Array([...Buffer.from("id,name\na,Jos"), 0xe9, 10]), CSV);
+  const answer = await h.edit([{ op: "set_source", source_id: "runs", asset_id, key: "id" }]);
+  assert.deepEqual([answer.status, answer.body.code], [400, "invalid_rows"]);
+  assert.match(answer.body.error ?? answer.body.message, /isn't UTF-8/);
+  await h.ok([{ op: "set_source", source_id: "runs", asset_id }]);
+});
+
+test("a revision a view or a table is pinned to outlives the row writes after it", async (t) => {
+  const h = await rowsHost(t);
+  await h.key();
+  const score = (value) => h.ok([patch({ id: "a", score: value })]);
+  await score(2);
+  await h.ok([
+    {
+      op: "set_view",
+      view_id: "pinned",
+      title: "Pinned",
+      media_type: "application/vnd.vegalite.v6+json",
+      spec: { data: { name: "runs" }, mark: "bar", encoding: {} },
+      data: { runs: { source_id: "runs", revision: "2" } },
+    },
+  ]);
+  await score(3);
+  await score(4);
+  const page = await h.tool("read_page", { include_content: false });
+  const inserted = await h.tool("edit_page", {
+    revision: page.body.revision,
+    nonce: "table",
+    operations: [
+      {
+        op: "insert_node",
+        type: "dataframe",
+        attrs: { binding: { source_id: "runs", revision: "4" }, media_type: CSV },
+      },
+    ],
+  });
+  assert.equal(inserted.status, 200, JSON.stringify(inserted.body));
+  await score(5);
+  await score(6);
+  assert.deepEqual(
+    (await h.source()).history.map(({ revision }) => revision),
+    ["1", "2", "4", "6"],
+  );
+});
+
+test("a batch holds up to 100 operations", async (t) => {
+  const h = await rowsHost(t);
+  await h.key();
+  const drop = { op: "delete_rows", source_id: "runs", keys: ["none"] };
+  const many = await h.edit(Array(101).fill(drop));
+  assert.deepEqual([many.status, many.body.code], [400, "invalid_rows"]);
+  assert.equal((await h.ok(Array(100).fill(drop))).length, 100);
+});
+
 test("a write stored before a crash is applied once by its retry", async (t) => {
   const h = await rowsHost(t);
   await h.key();
@@ -271,6 +342,23 @@ test("Parquet text, long cells and lists survive the import", async (t) => {
     { id: "y", zip: "10001", note: null, tags: "[]" },
   ]);
   assert.equal(columns[1].type, "text");
+});
+
+test("a Parquet time of day keeps its meaning, and an infinity is refused", async (t) => {
+  const h = await rowsHost(t);
+  const key = async (columns) => {
+    const id = vectorFromArray(["x"], new Utf8());
+    const bytes = parquetFromTable(new Table({ id, ...columns }));
+    const asset_id = await h.store(new Uint8Array(bytes), "application/vnd.apache.parquet");
+    const source_id = Object.keys(columns)[0];
+    return h.edit([{ op: "set_source", source_id, asset_id, key: "id" }]);
+  };
+  const start = vectorFromArray([3_600_500_000n], new TimeMicrosecond());
+  assert.equal((await key({ start })).status, 200);
+  const { rows } = await h.source({ source_id: "start", rows: {} });
+  assert.deepEqual(rows, [{ id: "x", start: "01:00:00.500000" }]);
+  const refused = await key({ score: vectorFromArray([Infinity], new Float64()) });
+  assert.deepEqual([refused.status, refused.body.code], [400, "invalid_rows"]);
 });
 
 test("a row read is trimmed to max_bytes and names where to go on", async (t) => {

@@ -27,10 +27,12 @@ export type SourceTable = {
 };
 export type RowOperation =
   | { op: "upsert_rows" | "patch_rows"; source_id: string; rows: Record<string, unknown>[] }
-  | { op: "delete_rows"; source_id: string; keys: (string | number)[] };
+  | { op: "delete_rows"; source_id: string; keys: (string | number)[]; key?: string };
 export type RowCounts = { inserted: number; updated: number; deleted: number; missing: number };
+/** Bounds on a column's value; an empty cell is outside all of them. */
+export type Range = Partial<Record<(typeof BOUNDS)[number], string | number>>;
 export type RowSelection = {
-  where?: Record<string, CellValue | CellValue[]>;
+  where?: Record<string, CellValue | CellValue[] | Range>;
   columns?: string[];
   limit?: number;
   after?: string | number;
@@ -45,8 +47,16 @@ export type SelectedRows = {
 export const ROW_MEDIA_TYPES: readonly string[] = [CSV_MEDIA_TYPE, JSON_MEDIA_TYPE];
 export const ROW_OPS: readonly string[] = ["upsert_rows", "patch_rows", "delete_rows"];
 export const MAX_TABLE_COLUMNS = 256;
+/** A Page host holds a whole table in memory while it merges a write, so a
+ * table of many small cells is bounded apart from its file's size. */
+export const MAX_TABLE_ROWS = 50_000;
+export const MAX_TABLE_CELLS = 500_000;
+/** Operations in one batch, as in any edit_page batch (page.ts). */
+export const MAX_ROW_OPERATIONS = 100;
 export const DEFAULT_ROW_LIMIT = 100;
 export const MAX_ROW_LIMIT = 1000;
+const BOUNDS = ["gt", "gte", "lt", "lte"] as const;
+const ROWS_EXAMPLE = '{"where":{"status":"open"},"columns":["title"],"limit":50}';
 
 function refuse(code: "invalid_rows" | "row_not_found", message: string, details?: object): never {
   throw Object.assign(Error(message), {
@@ -61,6 +71,12 @@ const shown = (value: unknown): string => {
   const text = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
   return text.length > 60 ? `${text.slice(0, 60)}…` : text;
 };
+/** A whole number a double can't tell from its neighbours. */
+const wide = (value: unknown) => Number.isInteger(value) && !Number.isSafeInteger(value);
+const listed = (names: readonly string[]): string =>
+  names.length > 30
+    ? `${names.slice(0, 30).join(", ")} and ${names.length - 30} more`
+    : names.join(", ");
 
 const INTEGER = /^(?:0|-?[1-9]\d*)$/;
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
@@ -174,6 +190,17 @@ export function parseTyped(column: Column, typed: string): CellValue {
   return decodeCell(CSV_MEDIA_TYPE, column.type, text);
 }
 
+/** Refuse a table past the limits, before its cells are built. */
+function checkSize(rows: number, columns: number): void {
+  if (columns > MAX_TABLE_COLUMNS)
+    refuse("invalid_rows", `A keyed source holds up to ${MAX_TABLE_COLUMNS} columns`);
+  if (rows > MAX_TABLE_ROWS || rows * columns > MAX_TABLE_CELLS)
+    refuse(
+      "invalid_rows",
+      `A keyed source holds up to ${MAX_TABLE_ROWS.toLocaleString("en-US")} rows and ${MAX_TABLE_CELLS.toLocaleString("en-US")} cells; this one has more`,
+    );
+}
+
 function csvRecords(text: string): (string | null)[][] {
   const records: (string | null)[][] = [];
   let record: (string | null)[] = [];
@@ -181,7 +208,10 @@ function csvRecords(text: string): (string | null)[][] {
   const end = text.length;
   const finish = () => {
     // A blank line holds no row.
-    if (record.length > 1 || record[0] !== null) records.push(record);
+    if (record.length > 1 || record[0] !== null) {
+      records.push(record);
+      checkSize(records.length - 1, records[0].length);
+    }
     record = [];
   };
   while (at < end) {
@@ -227,16 +257,28 @@ function jsonRecords(
   if (!Array.isArray(value) || !value.every(isMap))
     refuse("invalid_rows", "Keyed JSON is an array of row objects");
   // Known columns come first, so a table with no rows left keeps them.
-  const names = [
-    ...new Set([...columns.map(({ name }) => name), ...value.flatMap((row) => Object.keys(row))]),
-  ];
+  const all = new Set(columns.map(({ name }) => name));
+  for (const row of value) {
+    for (const name of Object.keys(row)) all.add(name);
+    checkSize(value.length, all.size);
+  }
+  const names = [...all];
   return {
     names,
     records: value.map((row) =>
       names.map((name) => {
         const cell = Object.hasOwn(row, name) ? row[name] : null;
         if (cell !== null && typeof cell === "object")
-          refuse("invalid_rows", `${name} holds a nested value; a keyed row holds plain values`);
+          refuse(
+            "invalid_rows",
+            `${shown(name)} holds a nested value; a keyed row holds plain values`,
+          );
+        // JSON.parse has already rounded it, and a rewrite would store that.
+        if (typeof cell === "number" && (cell === Infinity || cell === -Infinity || wide(cell)))
+          refuse(
+            "invalid_rows",
+            `${shown(name)} holds a number JSON readers can't keep exactly, such as one past 2^53; store it as a string`,
+          );
         return cell as CellValue;
       }),
     ),
@@ -264,13 +306,12 @@ export function readTable(
   } else if (mediaType === JSON_MEDIA_TYPE) ({ names, records } = jsonRecords(text, columns));
   else refuse("invalid_rows", `A keyed source holds CSV or JSON rows, not ${mediaType}`);
   if (!names.length) refuse("invalid_rows", "A keyed source needs at least one row or a header");
-  if (names.length > MAX_TABLE_COLUMNS)
-    refuse("invalid_rows", `A keyed source holds up to ${MAX_TABLE_COLUMNS} columns`);
   if (new Set(names).size !== names.length || names.some((n) => !n || n.length > MAX_COLUMN_NAME))
     refuse("invalid_rows", `Column names are unique and 1 to ${MAX_COLUMN_NAME} characters`);
+  checkSize(records.length, names.length);
   const keyIndex = names.indexOf(key);
   if (keyIndex < 0)
-    refuse("invalid_rows", `No column named ${shown(key)}; this source has ${names.join(", ")}`);
+    refuse("invalid_rows", `No column named ${shown(key)}; this source has ${listed(names)}`);
 
   const rows = new Map<string, CellValue[]>();
   for (const [index, cells] of records.entries()) {
@@ -325,12 +366,24 @@ export function writeTable({ mediaType, shape, rows }: SourceTable): string {
   return `[\n${lines.join(",\n")}\n]\n`;
 }
 
+/** The row a caller's key names, as the text its cell stores. */
+function rowId({ name, type }: Column, given: unknown): string {
+  if (wide(given))
+    refuse("invalid_rows", `${name} ${shown(given)} is past 2^53, so write it as a string`);
+  // " 7" is 7 in an integer column.
+  const id = type === "integer" ? String(given ?? "").trim() : String(given ?? "");
+  if (!id) refuse("invalid_rows", `Each row names its ${name}`);
+  return id;
+}
+
 /** Refuse a malformed row operation. Cells are checked against the table. */
 export function checkRowOperation(op: unknown): RowOperation {
   if (!isMap(op) || !ROW_OPS.includes(String(op.op)))
     refuse("invalid_rows", `A row write is ${ROW_OPS.join(", ")}`);
   const list = op.op === "delete_rows" ? "keys" : "rows";
-  const extra = Object.keys(op).find((field) => !["op", "source_id", list].includes(field));
+  const extra = Object.keys(op).find(
+    (field) => !["op", "source_id", list].includes(field) && !(list === "keys" && field === "key"),
+  );
   if (extra) refuse("invalid_rows", `${op.op} does not take ${shown(extra)}`);
   const items = op[list];
   if (!Array.isArray(items) || !items.length)
@@ -355,29 +408,34 @@ export function checkRowOperation(op: unknown): RowOperation {
  *   new row.
  * - `patch_rows` does the same for rows that exist, and refuses with
  *   `row_not_found` when a key doesn't, so an edit never revives a deleted row.
- * - `delete_rows` removes rows; a key with no row counts as `missing`.
+ * - `delete_rows` removes rows; a key with no row counts as `missing`. Its
+ *   optional `key` names the key column its keys were read from, and refuses
+ *   when the source has another now. A row names that column itself.
  *
- * An operation applies whole or not at all.
+ * An operation applies whole or not at all. `rows` is the map the result is
+ * written into: a batch that drops everything when one operation refuses
+ * passes its own, so the rows are copied once and not once per operation.
  */
 export function applyRows(
   table: SourceTable,
   op: RowOperation,
+  rows = new Map(table.rows),
 ): { table: SourceTable; counts: RowCounts } {
   const { shape, mediaType } = table;
-  const rows = new Map(table.rows);
   const counts: RowCounts = { inserted: 0, updated: 0, deleted: 0, missing: 0 };
-  if (op.op === "delete_rows") {
-    for (const key of op.keys) rows.delete(String(key)) ? counts.deleted++ : counts.missing++;
-    return { table: { ...table, rows }, counts };
-  }
   const places = new Map(shape.columns.map((column, index) => [column.name, index]));
   const keyIndex = places.get(shape.key) as number;
+  const keyColumn = shape.columns[keyIndex];
+  if (op.op === "delete_rows") {
+    if (op.key !== undefined && op.key !== shape.key)
+      refuse("invalid_rows", `This source's key is now ${shape.key}, not ${shown(op.key)}`);
+    for (const key of op.keys)
+      rows.delete(rowId(keyColumn, key)) ? counts.deleted++ : counts.missing++;
+    return { table: { ...table, rows }, counts };
+  }
   for (const row of op.rows) {
     const given = Object.hasOwn(row, shape.key) ? row[shape.key] : undefined;
-    if (given === undefined || given === null || given === "")
-      refuse("invalid_rows", `Each row names its ${shape.key}`);
-    const keyColumn = shape.columns[keyIndex];
-    const id = String(given);
+    const id = rowId(keyColumn, given);
     const before = rows.get(id);
     if (!before && op.op === "patch_rows")
       refuse("row_not_found", `No row has the ${shape.key} ${shown(id)}`, { key: id });
@@ -386,7 +444,7 @@ export function applyRows(
       cells[keyIndex] = encodeCell(
         mediaType,
         keyColumn,
-        typeof given === "string" ? parseTyped(keyColumn, given) : given,
+        typeof given === "string" ? parseTyped(keyColumn, id) : given,
       );
     let changed = !before;
     for (const [name, value] of Object.entries(row)) {
@@ -394,7 +452,7 @@ export function applyRows(
       if (index === undefined)
         refuse(
           "invalid_rows",
-          `No column named ${shown(name)}; this source has ${[...places.keys()].join(", ")}`,
+          `No column named ${shown(name)}; this source has ${listed([...places.keys()])}`,
         );
       if (index === keyIndex) continue;
       const cell = encodeCell(mediaType, shape.columns[index], value);
@@ -408,19 +466,69 @@ export function applyRows(
     if (before) counts.updated++;
     else counts.inserted++;
   }
+  checkSize(rows.size, shape.columns.length);
   return { table: { ...table, rows }, counts };
+}
+
+const plain = (value: unknown): value is CellValue => value === null || typeof value !== "object";
+
+function checkFilter(name: string, wanted: unknown): void {
+  if (Array.isArray(wanted) ? wanted.every(plain) : plain(wanted)) return;
+  const bounds = isMap(wanted) ? Object.entries(wanted) : [];
+  if (
+    !bounds.length ||
+    !bounds.every(
+      ([bound, at]) =>
+        (BOUNDS as readonly string[]).includes(bound) &&
+        (typeof at === "number" || typeof at === "string"),
+    )
+  )
+    refuse(
+      "invalid_rows",
+      `rows.where.${shown(name)} is a value, a list of values, or bounds such as {"gte":10,"lt":20}`,
+    );
+}
+
+/** The test one column's filter makes of a decoded cell. Numbers compare as
+ * numbers, and dates and text in character order. */
+function filterOf(wanted: CellValue | CellValue[] | Range): (value: CellValue) => boolean {
+  if (Array.isArray(wanted) || plain(wanted)) {
+    // "7" finds 7, so a filter never depends on how a caller wrote the value.
+    const texts = new Set([wanted].flat().map((one) => (one === null ? null : String(one))));
+    return (value) => texts.has(value === null ? null : String(value));
+  }
+  const bounds = Object.entries(wanted);
+  return (value) => {
+    if (value === null || value === "") return false;
+    return bounds.every(([bound, at]) => {
+      const [one, other] =
+        typeof value === "number" ? [value, Number(at)] : [String(value), String(at)];
+      if (bound === "gt") return one > other;
+      if (bound === "gte") return one >= other;
+      return bound === "lt" ? one < other : one <= other;
+    });
+  };
 }
 
 /** Refuse a malformed `rows` selector of a source read. */
 export function checkRowSelection(value: unknown): RowSelection {
-  if (!isMap(value)) refuse("invalid_rows", "rows is an object: {where, columns, limit, after}");
+  if (!isMap(value))
+    refuse(
+      "invalid_rows",
+      `rows is an object with where, columns, limit and after: ${ROWS_EXAMPLE}`,
+    );
   const extra = Object.keys(value).find(
     (field) => !["where", "columns", "limit", "after"].includes(field),
   );
-  if (extra) refuse("invalid_rows", `rows does not take ${shown(extra)}`);
+  if (extra)
+    refuse(
+      "invalid_rows",
+      `rows does not take ${shown(extra)}. source_id goes beside rows, and a column's filter inside where: {"source_id":"…","rows":${ROWS_EXAMPLE}}`,
+    );
   const { where, columns, limit, after } = value;
   if (where !== undefined && !isMap(where))
     refuse("invalid_rows", "rows.where is an object of column name to a value or a list of values");
+  for (const [name, wanted] of Object.entries(where ?? {})) checkFilter(name, wanted);
   if (
     columns !== undefined &&
     !(Array.isArray(columns) && columns.every((name) => typeof name === "string"))
@@ -437,8 +545,8 @@ export function checkRowSelection(value: unknown): RowSelection {
 }
 
 /**
- * The rows of `table` that match every column of `where` (a value, or a list
- * of values any of which matches), in file order after the row `after` names:
+ * The rows of `table` that match every column of `where` (a value, a list of
+ * values any of which matches, or bounds), in file order after the row `after` names:
  * up to `limit`, with the key and the chosen `columns`. `matched` counts every
  * match, and `next_after` continues a read that stopped at the limit.
  */
@@ -449,13 +557,13 @@ export function selectRows(table: SourceTable, selection: RowSelection): Selecte
     if (index < 0)
       refuse(
         "invalid_rows",
-        `No column named ${shown(name)}; this source has ${shape.columns.map((c) => c.name).join(", ")}`,
+        `No column named ${shown(name)}; this source has ${listed(shape.columns.map((c) => c.name))}`,
       );
     return index;
   };
   const tests = Object.entries(selection.where ?? {}).map(([name, wanted]) => ({
     index: place(name),
-    wanted: Array.isArray(wanted) ? wanted : [wanted],
+    passes: filterOf(wanted),
   }));
   const wanted = new Set([shape.key, ...(selection.columns ?? [])].map(place));
   const picked = selection.columns
@@ -476,7 +584,7 @@ export function selectRows(table: SourceTable, selection: RowSelection): Selecte
     last: string | undefined,
     more = false;
   for (const [key, cells] of table.rows) {
-    if (tests.every((test) => test.wanted.includes(value(cells, test.index)))) {
+    if (tests.every((test) => test.passes(value(cells, test.index)))) {
       matched++;
       if (started && rows.length < limit) {
         rows.push(
