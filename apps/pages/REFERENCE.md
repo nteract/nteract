@@ -2939,7 +2939,9 @@ A table's stored history, which holds every past value of its cells, is held to
 about 125 MB in a local workerd, and a Page's Durable Object has 128 MB.
 Before a write to a table at the limit, the host rewrites the history as one
 snapshot. If that is still at the limit, it refuses the write with
-`409 table_full` before anything is journaled, and the table is read-only.
+`409 table_full` before anything is journaled, and the table is read-only. The
+request that reaches the limit is taken whole, so a table can pass it by one
+request, which is at most 1 MiB.
 
 Automerge copies much of a document for each row a change touches.
 `spreadRows` ([table-doc.ts](model/table-doc.ts)) runs when the host or a browser
