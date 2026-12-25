@@ -73,7 +73,7 @@ test("with a node selected only the image and history apply", () => {
 });
 
 test("inside a table, Insert offers the row and column actions in place of Insert table", () => {
-  assert.deepEqual(names(insertCommands({})), ["image", "table", "link"]);
+  assert.deepEqual(names(insertCommands({})), ["image", "table", "live-table", "link"]);
   assert.deepEqual(names(insertCommands({ table: true })), [
     "image",
     ...names(TABLE_ACTIONS),

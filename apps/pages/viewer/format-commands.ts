@@ -13,6 +13,7 @@ import {
   Rows3,
   Strikethrough,
   Table,
+  TableProperties,
   Trash2,
   Undo2,
 } from "lucide-react";
@@ -91,6 +92,7 @@ export const SELECTION_COMMANDS: FormatCommand[] = [BOLD, ITALIC, LINK];
 const INSERT_COMMANDS: FormatCommand[] = [
   ["image", "Insert image or dataset", ImageIcon],
   ["table", "Insert table", Table],
+  ["live-table", "Insert live table", TableProperties],
   LINK,
 ];
 export const TABLE_ACTIONS: FormatCommand[] = [
@@ -105,9 +107,11 @@ export const TABLE_ACTIONS: FormatCommand[] = [
  * column actions: a table can't nest, and a phone keyboard has no Tab to
  * append a row. */
 export const insertCommands = (format: FormatState | null | undefined): FormatCommand[] =>
-  INSERT_COMMANDS.flatMap((entry) =>
-    entry[0] === "table" && format?.table ? TABLE_ACTIONS : [entry],
-  );
+  INSERT_COMMANDS.flatMap((entry) => {
+    if (!format?.table) return [entry];
+    // No table goes inside another.
+    return entry[0] === "table" ? TABLE_ACTIONS : entry[0] === "live-table" ? [] : [entry];
+  });
 
 /** Commands that change state on the selection and show as pressed. Link,
  * the color palette and history act once. */
@@ -138,7 +142,7 @@ export function commandEnabled(
   if (name === "undo" || name === "redo") return !!format?.[name];
   if (format?.atom || format?.nodeSelected) return false;
   if (name === "link") return !!format?.link;
-  return name !== "table" || !format?.table;
+  return !["table", "live-table"].includes(name) || !format?.table;
 }
 
 /** Whether a text style can be set: not on a node, and not in a table cell. */

@@ -221,6 +221,8 @@ export async function request(
           ...(typeof record?.document === "string" && { document: record.document }),
           ...(record?.retryable === true && { retryable: true }),
           ...(retryAfterMs !== undefined && { retryAfterMs }),
+          // A refused live table edit carries the cell's value now.
+          ...(record?.code === "cell_changed" && { current: record.current ?? null }),
         });
       }
       return body;

@@ -49,6 +49,11 @@
       "blocks": ["view"]
     },
     {
+      "id": "live-table",
+      "description": "Live table nodes: a block with no text whose one attr, table_id, names one of the Page's live tables, stored in its own pages.table document. It reads in Markdown as a [Live table: <table_id>] line of text: agents write one with the insert_node operation.",
+      "blocks": ["live-table"]
+    },
+    {
       "id": "dataframe-source",
       "description": "Dataframes may store a source binding instead of an asset URL.",
       "attributes": [{ "block": "dataframe", "name": "binding" }]

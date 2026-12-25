@@ -1,0 +1,316 @@
+// Local-only OIDC + real workerd qualification for live tables. Two people have
+// one Page open. One inserts a table, shapes it and edits cells; the other sees
+// each change arrive. An agent upserts rows over MCP while a person is editing
+// another cell of the same row, and both edits survive. Two people edit one cell
+// and the second is asked. A write the host doesn't answer is retried and shown
+// as unsaved until it lands. Screenshots at desktop and phone widths.
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
+import { purgeTrashedFixture } from "./purge-fixture.mjs";
+import {
+  createMcpClient,
+  createStepLogger,
+  launchSmokeBrowser,
+  signIn as signInLocal,
+  smokeEnv,
+  tool,
+} from "./smoke-harness.ts";
+
+const { origin, output, keys } = await smokeEnv({ requireOrigin: true, requireKeys: true });
+const mcp = createMcpClient({ origin, keys, driver: "Live tables E2E agent" });
+const browser = await launchSmokeBrowser({ isolateNetwork: true });
+const report = { completed: [], errors: [], measurements: {} };
+const complete = createStepLogger("Live tables E2E", report);
+let owner;
+let pageId;
+const people = {};
+
+async function signIn(name, options = {}) {
+  const page = await signInLocal(browser, origin, "dev@localhost", {
+    timeout: 30000,
+    onPage: (opened) =>
+      opened.on("pageerror", (error) => {
+        report.errors.push(`${name} after step ${report.completed.length}: ${error.message}`);
+      }),
+    ...options,
+  });
+  page.setDefaultTimeout(10000);
+  people[name] = page;
+  return page;
+}
+const table = (page) => page.locator("section.wordgard-live-table .live-table");
+const cell = (page, row, column) => table(page).locator(`[data-cell="${row} ${column}"]`);
+const editor = (page) => table(page).locator("textarea.live-cell-editor");
+const agent = async (args) => {
+  const answer = await mcp("owner", "edit_table", { nonce: crypto.randomUUID(), ...args });
+  assert.equal(answer.isError, false, JSON.stringify(answer.body));
+  return answer.body;
+};
+/** Click a cell, replace its text and commit with `key`. */
+async function type(page, row, column, text, key = "Enter") {
+  await cell(page, row, column).click();
+  await editor(page).fill(text);
+  await page.keyboard.press(key);
+}
+const saved = (page) =>
+  expect(table(page).locator("[data-save]")).toHaveCount(0, { timeout: 10000 });
+
+try {
+  owner = await signIn("owner");
+  const made = await tool(owner, "create_page", {
+    title: "Evals this week",
+    markdown: "Every run lands here as it finishes. Leave a note on anything odd.",
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  pageId = made.body.page_id;
+  const other = await signIn("other");
+  for (const page of [owner, other]) {
+    await page.goto(`${origin}/p/${pageId}`);
+    await expect(page.locator("wg-content").first()).toContainText("Every run lands", {
+      timeout: 30000,
+    });
+  }
+
+  // Insert from the toolbar; the other tab draws it with no reload.
+  await owner.locator("wg-content p").first().click();
+  await owner.keyboard.press("End");
+  // Alt+F10 pins the formatting bar, which holds the Insert menu.
+  await owner.keyboard.press("Alt+F10");
+  await owner.getByRole("button", { name: "Insert", exact: true }).click();
+  await owner.getByRole("menuitem", { name: "Insert live table" }).click();
+  await expect(table(owner)).toBeVisible({ timeout: 15000 });
+  await expect(table(other)).toBeVisible({ timeout: 15000 });
+  await expect(table(other).locator(".live-table-count")).toHaveText("3 rows");
+  const tableId = await owner.locator("section.wordgard-live-table").getAttribute("data-table-id");
+  complete("a person inserts a live table and the other tab draws it");
+
+  // Rename the table, add and rename a column, give it a type.
+  await table(owner)
+    .getByRole("button", { name: /Table title/ })
+    .click();
+  await owner.keyboard.type("Eval runs");
+  await owner.keyboard.press("Enter");
+  await expect(table(other).locator(".live-table-title")).toHaveText("Eval runs");
+  await table(owner).getByRole("button", { name: "Add column" }).click();
+  await table(other).locator("th", { hasText: "Column 4" }).waitFor();
+  await table(owner)
+    .getByRole("button", { name: /Column name: Column 4/ })
+    .click();
+  await owner.keyboard.type("Score");
+  await owner.keyboard.press("Enter");
+  await expect(table(other).locator("th", { hasText: "Score" })).toBeVisible();
+  await table(owner).getByRole("button", { name: "Score column options" }).click();
+  await owner.getByRole("menuitemradio", { name: "Number" }).click();
+  const columns = async () =>
+    (await tool(owner, "read_table", { page_id: pageId, table_id: tableId })).body.columns;
+  await expect
+    .poll(async () => (await columns()).find(({ name }) => name === "Score")?.type)
+    .toBe("number");
+  const score = (await columns()).find(({ name }) => name === "Score").column_id;
+  complete("adding, renaming and typing a column reaches the other tab");
+
+  // Type across a row with Tab, as in an inline table.
+  await cell(owner, "row_1", "name").click();
+  await owner.keyboard.type("Baseline");
+  await owner.keyboard.press("Tab");
+  await owner.keyboard.type("done");
+  await owner.keyboard.press("Tab");
+  await owner.keyboard.type("Holds up on the **long** set.");
+  await owner.keyboard.press("Tab");
+  await owner.keyboard.type("0.71");
+  const committed = Date.now();
+  await owner.keyboard.press("Enter");
+  await expect(cell(other, "row_1", score)).toHaveText("0.71");
+  report.measurements.commitToOtherTabMs = Date.now() - committed;
+  await expect(cell(other, "row_1", "name")).toHaveText("Baseline");
+  await expect(cell(other, "row_1", "status")).toHaveText("done");
+  await saved(owner);
+  complete("cells typed with Tab between them reach the other tab");
+
+  // A value the column can't take stays on screen with its reason.
+  await type(owner, "row_2", score, "high");
+  await expect(table(owner).getByRole("alert")).toContainText("takes a number");
+  await expect(cell(owner, "row_2", score)).toHaveText("high");
+  await expect(cell(other, "row_2", score)).toHaveText("");
+  await table(owner).getByRole("button", { name: "Discard" }).click();
+  await expect(cell(owner, "row_2", score)).toHaveText("");
+  complete("a value that doesn't fit its column is explained and not sent");
+
+  // The agent writes other cells of the row a person has open.
+  await cell(owner, "row_1", "notes").click();
+  await editor(owner).fill("Checked by hand: the long set is fine.");
+  await agent({
+    page_id: pageId,
+    table_id: tableId,
+    upsert_rows: [
+      { row_id: "row_1", cells: { status: "rerun", [score]: 0.74 } },
+      { row_id: "run-88", cells: { name: "Tuned prompt", status: "running" } },
+    ],
+  });
+  await expect(cell(owner, "row_1", "status")).toHaveText("rerun");
+  await expect(cell(owner, "run-88", "name")).toHaveText("Tuned prompt");
+  await expect(editor(owner)).toHaveValue("Checked by hand: the long set is fine.");
+  await owner.keyboard.press("Enter");
+  await saved(owner);
+  for (const page of [owner, other]) {
+    await expect(cell(page, "row_1", "notes")).toContainText("Checked by hand");
+    await expect(cell(page, "row_1", "status")).toHaveText("rerun");
+    await expect(cell(page, "row_1", score)).toHaveText("0.74");
+  }
+  const stored = (await tool(owner, "read_table", { page_id: pageId, table_id: tableId })).body;
+  assert.deepEqual(stored.rows.find(({ row_id }) => row_id === "row_1").cells, {
+    name: "Baseline",
+    status: "rerun",
+    notes: "Checked by hand: the long set is fine.",
+    [score]: 0.74,
+  });
+  complete("an agent's MCP upsert and a person's open edit to the same row both survive");
+
+  // Two people, one cell: the second commit is asked, not lost.
+  await cell(owner, "row_2", "name").click();
+  await editor(owner).fill("Mine");
+  await type(other, "row_2", "name", "Theirs");
+  await saved(other);
+  await owner.keyboard.press("Enter");
+  await expect(table(owner).getByRole("alert")).toContainText("Theirs");
+  await expect(cell(owner, "row_2", "name")).toHaveText("Mine");
+  const note = await table(owner).getByRole("alert").boundingBox();
+  const asked = await table(owner).locator('tr[data-row-id="row_2"]').boundingBox();
+  assert.ok(note.y + note.height <= asked.y + asked.height + 1, "the question stays in its row");
+  await owner.screenshot({ path: `${output}/live-table-conflict.png` });
+  await table(owner).getByRole("button", { name: "Keep mine" }).click();
+  await expect(cell(other, "row_2", "name")).toHaveText("Mine");
+  await saved(owner);
+  complete("two edits to one cell ask the second person which to keep");
+
+  // No answer from the host: the value stays, marked, and lands on its own.
+  await owner.route("**/api/pages/*/table", (route) => route.abort());
+  await type(owner, "row_3", "name", "Typed offline");
+  await expect(table(owner)).toContainText("Not saved yet");
+  await expect(cell(owner, "row_3", "name")).toHaveText("Typed offline");
+  await expect(cell(other, "row_3", "name")).toHaveText("");
+  await owner.unroute("**/api/pages/*/table");
+  await expect(cell(other, "row_3", "name")).toHaveText("Typed offline", { timeout: 20000 });
+  await saved(owner);
+  complete("a write the host didn't answer is marked and retried until it lands");
+
+  // Rows: add from the button, delete from the row's menu.
+  await table(owner).getByRole("button", { name: "Add row" }).click();
+  await expect(editor(owner)).toBeFocused();
+  await owner.keyboard.type("Added by hand");
+  await owner.keyboard.press("Enter");
+  await expect(table(other).getByText("Added by hand")).toBeVisible();
+  await expect(table(other).locator(".live-table-count")).toHaveText("5 rows");
+  const doomed = table(owner).locator('tr[data-row-id="row_3"]');
+  await doomed.hover();
+  await doomed.getByRole("button", { name: "Row options" }).click();
+  await owner.getByRole("menuitem", { name: "Delete row" }).click();
+  await expect(table(other).locator(".live-table-count")).toHaveText("4 rows");
+  await expect(cell(other, "row_3", "name")).toHaveCount(0);
+  complete("adding and deleting rows reaches the other tab");
+
+  // The table at a size agents write, in batches over MCP.
+  const statuses = ["done", "running", "failed", "queued"];
+  const rows = Array.from({ length: 1683 }, (_, i) => ({
+    row_id: `run-${1000 + i}`,
+    cells: {
+      name: `Run ${1000 + i}`,
+      status: statuses[i % statuses.length],
+      [score]: i % 5 === 4 ? null : Math.round(500 + ((i * 37) % 450)) / 1000,
+      notes:
+        i % 3 === 0
+          ? `Compared with **run ${999 + i}**.\n\n- Long set: steady\n- Short set: \`${i % 9}\` regressions`
+          : null,
+    },
+  }));
+  const wrote = Date.now();
+  for (let at = 0; at < rows.length; at += 600)
+    await agent({ page_id: pageId, table_id: tableId, upsert_rows: rows.slice(at, at + 600) });
+  report.measurements.agentWrite1683RowsMs = Date.now() - wrote;
+  await expect(table(other).locator(".live-table-count")).toHaveText("1,687 rows", {
+    timeout: 30000,
+  });
+  report.measurements.drawnRows = await table(other).locator("tr[data-row-id]").count();
+  assert.ok(report.measurements.drawnRows < 400, "rows far from view aren't drawn");
+  const edit = Date.now();
+  await type(owner, "row_1", "status", "done");
+  await expect(cell(other, "row_1", "status")).toHaveText("done");
+  report.measurements.editAt1687RowsMs = Date.now() - edit;
+  await table(owner).getByRole("searchbox", { name: "Find rows" }).fill("run 2682");
+  await expect(table(owner).locator(".live-table-count")).toContainText("of 1,687 rows");
+  await table(owner).getByRole("searchbox", { name: "Find rows" }).fill("");
+  await saved(owner);
+  complete("a table of 1,687 rows draws in part and still edits");
+
+  await owner.mouse.move(0, 0);
+  await owner.waitForTimeout(1600);
+  await owner.screenshot({ path: `${output}/live-table-desktop.png` });
+  await table(owner).getByRole("button", { name: "Cards" }).click();
+  await expect(table(owner).locator(".live-table-card").first()).toBeVisible();
+  await expect(table(owner).locator(".live-markdown strong").first()).toBeVisible();
+  const heights = await table(owner)
+    .locator(".live-table-card")
+    .evaluateAll((cards) => cards.slice(0, 3).map((card) => card.getBoundingClientRect().height));
+  assert.ok(
+    heights.every((height) => height < 300),
+    `cards take the height of their fields: ${heights}`,
+  );
+  await owner.waitForTimeout(400);
+  await owner.screenshot({ path: `${output}/live-table-desktop-cards.png` });
+  complete("the cards draw a markdown column inline");
+
+  // A phone opens a table with notes as cards, and edits in place.
+  const phone = await signIn("phone", {
+    viewport: { width: 390, height: 844 },
+    contextOptions: { hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
+  });
+  await phone.goto(`${origin}/p/${pageId}`);
+  await expect(table(phone).locator(".live-table-card").first()).toBeVisible({ timeout: 30000 });
+  await table(phone).scrollIntoViewIfNeeded();
+  await phone.waitForTimeout(600);
+  await phone.screenshot({ path: `${output}/live-table-phone-cards.png` });
+  await table(phone).getByRole("button", { name: "Grid" }).click();
+  await expect(cell(phone, "row_1", "name")).toBeVisible();
+  await phone.waitForTimeout(400);
+  await phone.screenshot({ path: `${output}/live-table-phone.png` });
+  const overflow = await phone.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  assert.ok(overflow <= 1, `the Page scrolls sideways by ${overflow}px on a phone`);
+  complete("a phone opens cards, switches to the grid, and the Page doesn't scroll sideways");
+
+  // The node goes; the table stays for whoever puts it back.
+  await other.reload();
+  await expect(table(other)).toBeVisible({ timeout: 30000 });
+  await expect(cell(other, "row_1", "status")).toHaveText("done");
+  complete("a reload draws the same table");
+
+  assert.deepEqual(report.errors, []);
+} catch (error) {
+  report.failure = error.stack ?? String(error);
+  process.exitCode = 1;
+  for (const [name, page] of Object.entries(people))
+    await page.screenshot({ path: `${output}/failure-${name}.png` }).catch(() => {});
+} finally {
+  if (pageId && owner)
+    try {
+      const nonce = () => ({ nonce: crypto.randomUUID() });
+      const invoke = async (operation, args) => {
+        const result = await tool(owner, operation, args);
+        assert.equal(result.status, 200, JSON.stringify(result.body));
+        return result.body;
+      };
+      await invoke("delete_page", { page_id: pageId, ...nonce() });
+      await purgeTrashedFixture(invoke, pageId, async () => nonce());
+      report.cleaned = true;
+    } catch (error) {
+      report.cleaned = false;
+      report.cleanupError = error.message;
+      process.exitCode = 1;
+    }
+  await writeFile(`${output}/report.json`, JSON.stringify(report, null, 2));
+  await browser.close();
+}
+console.log(JSON.stringify(report, null, 2));

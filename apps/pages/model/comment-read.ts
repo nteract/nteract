@@ -207,6 +207,7 @@ function commentNodes(nodes: readonly WordgardNode[]): readonly WordgardNode[] {
     if (kind === "dataframe" && (param?.src === undefined || param?.media_type === undefined))
       unreadable();
     if (kind === "view" && param?.view_id === undefined) unreadable();
+    if (kind === "live-table") unreadable();
     commentNodes(children);
   }
   return nodes;
