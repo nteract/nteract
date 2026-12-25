@@ -26,9 +26,10 @@ export const TABLE_LIMITS = Object.freeze({
   title: 200,
   columnName: 120,
   tag: 100,
-  /** Bytes of stored history, which holds every past value of a cell. Loaded,
-   * a table takes about ten times this, of a Page host's 128 MB. */
-  history: 6 * 1024 * 1024,
+  /** Bytes of stored history, which holds every past value of a cell. A full
+   * rewrite of a table this size takes about 125 MB in a local workerd, and a
+   * Page's Durable Object has 128 MB. */
+  history: 2 * 1024 * 1024,
   /** UTF-16 code units in a text, URL or date cell, and in a markdown cell. */
   text: 4_096,
   markdown: 32_768,

@@ -1043,10 +1043,6 @@ export class SyncHost {
     await this.#compact(doc);
   }
 
-  /**
-   * Fold the chunks into one snapshot, after the ack. The frame's history is
-   * already stored, so a failure is reported and left for the next write.
-   */
   /** Rewrite `id`'s stored history as one snapshot now, whatever its chunks. */
   compact(id: string): Promise<void> {
     const doc = this.#docs.get(id);
@@ -1059,6 +1055,10 @@ export class SyncHost {
     });
   }
 
+  /**
+   * Fold the chunks into one snapshot, after the ack. The frame's history is
+   * already stored, so a failure is reported and left for the next write.
+   */
   async #compact(doc: HostDocument) {
     const live = doc.live;
     if (!live || !this.store.wantsCompaction(doc.id)) return;
