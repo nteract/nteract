@@ -1,17 +1,21 @@
 /**
- * One person's undo and redo for one live table on this tab.
+ * What a person does to a live table's rows and columns, each with its way back,
+ * and their undo and redo of it on this tab. The table is a host document,
+ * outside the editor's own history.
  *
- * The table is a host document, outside the editor's own history, so each edit
- * the host confirms is recorded here with the way back. An undo is an ordinary
- * edit. It names what the person's edit left behind, so it never takes back
- * someone else's later change: a changed cell asks (table-cell-machine.ts), and
- * a row or column that others have filled since stays.
+ * An operation is worked out against the table one request at a time.
+ * `TableEdits.perform` sends each request with the count of the table it was
+ * worked out from, and the host refuses it if the table has moved on; `next` is
+ * then asked again. So a delete records exactly what it took, and an undo never
+ * takes back what someone else has done since. An operation cut off part-way
+ * keeps its place and goes on when it is performed again.
  */
 import {
+  cellProblem,
   cellText,
-  compareCells,
   retypedCell,
   type CellValue,
+  type ColumnType,
   type TableColumn,
   type TableMutation,
   type TableRow,
@@ -20,17 +24,20 @@ import {
 import type { Cell } from "./table-cell-machine.ts";
 
 export type TableRequest = Omit<TableMutation, "table_id">;
-/** Requests to send in order, or why there is nothing to send. */
-export type Plan = TableRequest[] | string;
+export interface TableOperation {
+  /** The next request, null when the operation is done, or why it can't be. */
+  next(now: TableSnapshot): TableRequest | null | string;
+  /** Once it is done: what takes it back, or undefined if it did nothing. */
+  inverse(): TableOperation | undefined;
+  /** It takes several requests, so an answer isn't the end of it. */
+  readonly parts?: true;
+  /** Something the person should know about how it went. */
+  note?: string;
+}
 export type TableStep =
   | { type: "cell"; rowId: string; columnId: string; before: Cell; after: Cell }
-  | {
-      type: "table";
-      /** What was done, for the notice that offers to undo it. */
-      done: string;
-      back: (now: TableSnapshot) => Plan;
-      forward: (now: TableSnapshot) => Plan;
-    };
+  | { type: "operation"; operation: TableOperation };
+export type Direction = "undo" | "redo";
 
 const LIMIT = 100;
 /** Bounds on one request of restored cells: the host takes 2,000 rows and
@@ -44,175 +51,268 @@ export class TableHistory {
 
   /** A new edit. It ends the redo of anything undone before it. */
   record(step: TableStep) {
-    this.#undo.push(step);
-    if (this.#undo.length > LIMIT) this.#undo.shift();
+    this.#push(this.#undo, step);
     this.#redo = [];
   }
-  /** Take the step to undo (or redo). `settle` puts it on the other side once
-   * the host has confirmed it. */
-  take(direction: "undo" | "redo"): TableStep | undefined {
+  /** The step to undo or redo. It is off the history until `settle` or
+   * `giveBack`. */
+  take(direction: Direction): TableStep | undefined {
     return (direction === "undo" ? this.#undo : this.#redo).pop();
   }
-  settle(direction: "undo" | "redo", step: TableStep) {
-    (direction === "undo" ? this.#redo : this.#undo).push(step);
+  /** The host confirmed it: `step` now goes the other way. */
+  settle(direction: Direction, step: TableStep) {
+    this.#push(direction === "undo" ? this.#redo : this.#undo, step);
+  }
+  /** It didn't happen, and can be tried again. */
+  giveBack(direction: Direction, step: TableStep) {
+    this.#push(direction === "undo" ? this.#undo : this.#redo, step);
+  }
+  #push(side: TableStep[], step: TableStep) {
+    side.push(step);
+    if (side.length > LIMIT) side.shift();
   }
 }
 
-/** The nearest id before `id` in `order` that `held` still has, or null. */
-function anchor(order: readonly { id: string }[], id: string, held: ReadonlySet<string>) {
-  for (let at = order.findIndex((entry) => entry.id === id) - 1; at >= 0; at--)
-    if (held.has(order[at].id)) return order[at].id;
+type Cells = Readonly<Record<string, CellValue>>;
+const find = <T extends { id: string }>(list: readonly T[], id: string) =>
+  list.find((entry) => entry.id === id);
+/** The nearest id before `id` in `order` that `list` still has, or null. */
+function anchor(order: readonly string[], id: string, list: readonly { id: string }[]) {
+  const held = new Set(list.map((entry) => entry.id));
+  for (let at = order.indexOf(id) - 1; at >= 0; at--) if (held.has(order[at])) return order[at];
   return null;
 }
-const ids = (list: readonly { id: string }[]) => new Set(list.map(({ id }) => id));
+const sameCells = (a: Cells, b: Cells) => {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+};
 
-/** Patches that set `columnId` in each of `rows`, in requests of a safe size. */
-function restore(columnId: string, rows: readonly (readonly [string, CellValue])[]) {
-  const requests: TableRequest[] = [];
-  let patches: NonNullable<TableRequest["patch_rows"]> = [];
-  let text = 0;
-  for (const [row_id, value] of rows) {
-    const size = cellText(value).length + 200;
-    if (patches.length && (patches.length === RESTORE_ROWS || text + size > RESTORE_TEXT)) {
-      requests.push({ patch_rows: patches });
-      patches = [];
-      text = 0;
-    }
-    patches.push({ row_id, cells: { [columnId]: value } });
-    text += size;
-  }
-  if (patches.length) requests.push({ patch_rows: patches });
-  return requests;
+/** Delete a row. With `holding`, only while its cells are still those. */
+export function deleteRow(rowId: string, holding?: Cells): TableOperation {
+  let taken: { row: TableRow; columns: TableColumn[]; order: string[] } | undefined;
+  return {
+    next(now) {
+      const row = find(now.rows, rowId);
+      if (!row) return null;
+      if (holding && !sameCells(row.cells, holding))
+        return "Someone has changed that row since, so it stays.";
+      taken = { row, columns: now.columns, order: now.rows.map(({ id }) => id) };
+      return { delete_rows: [rowId] };
+    },
+    inverse: () => taken && restoreRow(taken.row, taken.order),
+  };
 }
 
-export const rowDeleted = (before: TableSnapshot, row: TableRow): TableStep => ({
-  type: "table",
-  done: "Row deleted.",
-  back: (now) =>
-    ids(now.rows).has(row.id)
-      ? "That row is already back."
-      : [
-          {
+function restoreRow(row: TableRow, order: readonly string[]): TableOperation {
+  let sent: Cells | undefined;
+  const operation: TableOperation = {
+    next(now) {
+      if (find(now.rows, row.id)) return sent ? null : "That row is already back.";
+      // A column may have gone since, or changed its type.
+      const cells: Record<string, CellValue> = {};
+      const dropped: string[] = [];
+      for (const { id, name, type } of now.columns) {
+        if (row.cells[id] === undefined) continue;
+        const value = retypedCell(type, row.cells[id]);
+        if (value !== null && !cellProblem(type, value)) cells[id] = value;
+        else dropped.push(`${name}: ${cellText(row.cells[id])}`);
+      }
+      operation.note = dropped.length
+        ? `The row is back, but its columns no longer take ${dropped.join("; ")}`
+        : undefined;
+      sent = cells;
+      return {
+        upsert_rows: [{ row_id: row.id, cells, after_row_id: anchor(order, row.id, now.rows) }],
+      };
+    },
+    inverse: () => sent && deleteRow(row.id, sent),
+  };
+  return operation;
+}
+
+/** Add an empty row: last, first (null), or after another. */
+export function addRow(rowId: string, after?: string | null): TableOperation {
+  return {
+    next: (now) =>
+      find(now.rows, rowId)
+        ? null
+        : {
             upsert_rows: [
               {
-                row_id: row.id,
-                // A column deleted since then has no cell to restore.
-                cells: Object.fromEntries(
-                  Object.entries(row.cells).filter(([id]) => ids(now.columns).has(id)),
-                ),
-                after_row_id: anchor(before.rows, row.id, ids(now.rows)),
+                row_id: rowId,
+                ...((after === null || (after && find(now.rows, after))) && {
+                  after_row_id: after,
+                }),
               },
             ],
           },
-        ],
-  forward: () => [{ delete_rows: [row.id] }],
-});
-
-export const rowAdded = (request: TableRequest, rowId: string): TableStep => ({
-  type: "table",
-  done: "Row added.",
-  back: (now) => {
-    const row = now.rows.find(({ id }) => id === rowId);
-    if (!row) return "That row is already gone.";
-    return Object.keys(row.cells).length
-      ? "That row has been filled in since, so it stays."
-      : [{ delete_rows: [rowId] }];
-  },
-  forward: (now) => {
-    const after = request.upsert_rows?.[0]?.after_row_id;
-    return typeof after === "string" && !ids(now.rows).has(after)
-      ? [{ upsert_rows: [{ row_id: rowId }] }]
-      : [request];
-  },
-});
-
-export const columnDeleted = (before: TableSnapshot, column: TableColumn): TableStep => ({
-  type: "table",
-  done: `Column "${column.name}" deleted.`,
-  back: (now) => {
-    if (ids(now.columns).has(column.id)) return "That column is already back.";
-    const held = ids(now.rows);
-    return [
-      {
-        columns: [
-          {
-            column_id: column.id,
-            name: column.name,
-            type: column.type,
-            after_column_id: anchor(before.columns, column.id, ids(now.columns)),
-          },
-        ],
-      },
-      ...restore(
-        column.id,
-        before.rows.flatMap(({ id, cells }) =>
-          held.has(id) && cells[column.id] !== undefined ? [[id, cells[column.id]] as const] : [],
-        ),
-      ),
-    ];
-  },
-  forward: () => [{ delete_columns: [column.id] }],
-});
-
-export const columnAdded = (request: TableRequest, columnId: string): TableStep => ({
-  type: "table",
-  done: "Column added.",
-  back: (now) => {
-    if (!ids(now.columns).has(columnId)) return "That column is already gone.";
-    return now.rows.some(({ cells }) => cells[columnId] !== undefined)
-      ? "That column has been filled in since, so it stays."
-      : [{ delete_columns: [columnId] }];
-  },
-  forward: (now) => {
-    const [column] = request.columns ?? [];
-    const { after_column_id: after, ...rest } = column;
-    return typeof after === "string" && !ids(now.columns).has(after)
-      ? [{ columns: [rest] }]
-      : [request];
-  },
-});
-
-/** A column's new name, or the table's. */
-export function renamed(columnId: string | null, before: string, after: string): TableStep {
-  const set = (from: string, to: string) => (now: TableSnapshot) => {
-    const name =
-      columnId === null ? now.title : now.columns.find(({ id }) => id === columnId)?.name;
-    if (name !== from) return "That name has changed since.";
-    return [columnId === null ? { title: to } : { columns: [{ column_id: columnId, name: to }] }];
+    inverse: () => deleteRow(rowId, {}),
   };
-  return { type: "table", done: "Renamed.", back: set(after, before), forward: set(before, after) };
 }
 
-/** A column's new type. Values the change converted are put back as they were,
- * where nobody has changed them since. */
-export function columnRetyped(
-  before: TableSnapshot,
-  column: TableColumn,
-  type: TableColumn["type"],
-): TableStep {
-  const request = (to: TableColumn["type"]) => ({ columns: [{ column_id: column.id, type: to }] });
+const valuesOf = (table: TableSnapshot, columnId: string) =>
+  new Map(
+    table.rows.flatMap(({ id, cells }) =>
+      cells[columnId] === undefined ? [] : [[id, cells[columnId]] as const],
+    ),
+  );
+
+/** Delete a column. With `holding`, only while every cell of it is one of those
+ * (a row deleted since doesn't matter). */
+export function deleteColumn(
+  columnId: string,
+  holding?: ReadonlyMap<string, CellValue>,
+): TableOperation {
+  let taken: { column: TableColumn; order: string[]; values: Map<string, CellValue> } | undefined;
   return {
-    type: "table",
-    done: "Column type changed.",
-    back: (now) => {
-      if (now.columns.find(({ id }) => id === column.id)?.type !== type)
-        return "That column has changed since.";
-      const current = new Map(now.rows.map(({ id, cells }) => [id, cells[column.id]]));
-      const lost = before.rows.flatMap(({ id, cells }) => {
-        const old = cells[column.id];
-        if (old === undefined) return [];
-        const converted = retypedCell(type, old) ?? undefined;
-        const kept = current.get(id);
-        if (!current.has(id) || kept !== converted) return [];
-        const returned = kept === undefined ? null : retypedCell(column.type, kept);
-        return returned !== null &&
-          typeof returned === typeof old &&
-          compareCells(returned, old) === 0
-          ? []
-          : [[id, old] as const];
-      });
-      return [request(column.type), ...restore(column.id, lost)];
+    next(now) {
+      const column = find(now.columns, columnId);
+      if (!column) return null;
+      if (
+        holding &&
+        now.rows.some(({ id, cells }) => (cells[columnId] ?? undefined) !== holding.get(id))
+      )
+        return "Someone has changed that column since, so it stays.";
+      taken = {
+        column,
+        order: now.columns.map(({ id }) => id),
+        values: valuesOf(now, columnId),
+      };
+      return { delete_columns: [columnId] };
     },
-    forward: () => [request(type)],
+    inverse: () => taken && restoreColumn(taken.column, taken.order, taken.values),
+  };
+}
+
+/** Set the cells of `columnId` still holding `from(rowId)` to their value in
+ * `values`, as much as one request takes. Null once none is left. */
+function refill(
+  now: TableSnapshot,
+  columnId: string,
+  values: ReadonlyMap<string, CellValue>,
+  from: (rowId: string) => CellValue | undefined,
+): TableRequest | null {
+  const patches: NonNullable<TableRequest["patch_rows"]> = [];
+  let text = 0;
+  for (const { id, cells } of now.rows) {
+    const value = values.get(id);
+    if (value === undefined || cells[columnId] === value || cells[columnId] !== from(id)) continue;
+    text += cellText(value).length + 200;
+    if (patches.length && (patches.length === RESTORE_ROWS || text > RESTORE_TEXT)) break;
+    patches.push({ row_id: id, cells: { [columnId]: value } });
+  }
+  return patches.length ? { patch_rows: patches } : null;
+}
+
+function restoreColumn(
+  { id: columnId, name, type }: TableColumn,
+  order: readonly string[],
+  values: ReadonlyMap<string, CellValue>,
+): TableOperation {
+  let created = false;
+  return {
+    parts: true,
+    next(now) {
+      if (!find(now.columns, columnId)) {
+        if (created) return "Someone deleted that column again.";
+        return {
+          columns: [
+            {
+              column_id: columnId,
+              name,
+              type,
+              after_column_id: anchor(order, columnId, now.columns),
+            },
+          ],
+        };
+      }
+      created = true;
+      return refill(now, columnId, values, () => undefined);
+    },
+    inverse: () => deleteColumn(columnId, values),
+  };
+}
+
+/** Add an empty text column: last, first (null), or after another. */
+export function addColumn(columnId: string, name: string, after?: string | null): TableOperation {
+  return {
+    next: (now) =>
+      find(now.columns, columnId)
+        ? null
+        : {
+            columns: [
+              {
+                column_id: columnId,
+                name,
+                ...((after === null || (after && find(now.columns, after))) && {
+                  after_column_id: after,
+                }),
+              },
+            ],
+          },
+    inverse: () => deleteColumn(columnId, new Map()),
+  };
+}
+
+/** Rename a column, or the table (null). With `from`, only while that is still
+ * its name. */
+export function rename(columnId: string | null, to: string, from?: string): TableOperation {
+  let before: string | undefined;
+  return {
+    next(now) {
+      const name = columnId === null ? now.title : find(now.columns, columnId)?.name;
+      if (name === undefined) return "That column has been deleted.";
+      if (name === to) return null;
+      if (from !== undefined && name !== from) return "That name has changed since.";
+      before = name;
+      return columnId === null ? { title: to } : { columns: [{ column_id: columnId, name: to }] };
+    },
+    inverse: () => (before === undefined ? undefined : rename(columnId, before, to)),
+  };
+}
+
+/** Change a column's type. The host converts its values or refuses. */
+export function retype(columnId: string, to: ColumnType, from?: ColumnType): TableOperation {
+  let before: { type: ColumnType; values: Map<string, CellValue> } | undefined;
+  return {
+    next(now) {
+      const column = find(now.columns, columnId);
+      if (!column) return "That column has been deleted.";
+      if (column.type === to) return null;
+      if (from !== undefined && column.type !== from) return "That column has changed since.";
+      before = { type: column.type, values: valuesOf(now, columnId) };
+      return { columns: [{ column_id: columnId, type: to }] };
+    },
+    inverse: () => before && untype(columnId, before.type, before.values, to),
+  };
+}
+
+/** Take a column back to `type`, then put back values the change had rewritten,
+ * where nobody has written since. */
+function untype(
+  columnId: string,
+  type: ColumnType,
+  values: ReadonlyMap<string, CellValue>,
+  from: ColumnType,
+): TableOperation {
+  let changed = false;
+  /** What each value came to on its way there and back. */
+  const returned = (rowId: string) => {
+    const there = retypedCell(from, values.get(rowId)!);
+    return (there === null ? null : retypedCell(type, there)) ?? undefined;
+  };
+  return {
+    parts: true,
+    next(now) {
+      const column = find(now.columns, columnId);
+      if (!column) return "That column has been deleted.";
+      if (column.type !== type) {
+        if (changed || column.type !== from) return "That column has changed since.";
+        return { columns: [{ column_id: columnId, type }] };
+      }
+      changed = true;
+      return refill(now, columnId, values, returned);
+    },
+    inverse: () => retype(columnId, from, type),
   };
 }

@@ -983,12 +983,21 @@ export class PlainSync {
       const missing = missingFeatures(stamp, conn.features ?? []);
       if (missing.length) throw refusalFrom(schemaUnsupported(missing));
     }
-    const manifest = this.host.store.manifest(doc.id);
+    const added = fresh.reduce((n, c) => n + c.byteLength, 0);
+    if (added > this.#historyRoom(doc.id))
+      throw new Refusal("history_capacity", "This prototype limits document history to 16 MiB");
+  }
+
+  #historyRoom(tree: string): number {
+    const manifest = this.host.store.manifest(tree);
     const stored =
       (manifest?.snapshot?.bytes ?? 0) + (manifest?.chunks ?? []).reduce((n, c) => n + c.bytes, 0);
-    const added = fresh.reduce((n, c) => n + c.byteLength, 0);
-    if (stored + added > BACKEND_LIMITS.maxSnapshotBytes)
-      throw new Refusal("history_capacity", "This prototype limits document history to 16 MiB");
+    return BACKEND_LIMITS.maxSnapshotBytes - stored;
+  }
+
+  /** Bytes of new history the gate still takes for `documentId`. */
+  historyRoom(documentId: string): number {
+    return this.#historyRoom(treeOf(documentId));
   }
 
   /**

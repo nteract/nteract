@@ -329,3 +329,22 @@ test("a row id that names an object method is an ordinary id", () => {
   const doc = write(start(), { upsert_rows: [{ row_id: "toString", cells: { name: "T" } }] }).doc;
   assert.deepEqual(readTable(doc).rows[0].cells, { name: "T" });
 });
+
+test("rows left sharing a position by a merge can still be inserted between", () => {
+  let doc = start([{ row_id: "a" }, { row_id: "b" }, { row_id: "c" }]);
+  doc = A.change(A.clone(doc), (draft) => {
+    draft.rows.b.$position = new A.ImmutableString(String(draft.rows.a.$position));
+  });
+  const next = write(doc, { upsert_rows: [{ row_id: "x", after_row_id: "a" }] }).doc;
+  assert.deepEqual(ids(next), ["a", "x", "b", "c"]);
+});
+
+test("expected may name any column of the row", () => {
+  const doc = start([{ row_id: "a", cells: { name: "A", score: 1 } }]);
+  const patch = (expected) => ({ patch_rows: [{ row_id: "a", cells: { name: "B" }, expected }] });
+  assert.equal(write(doc, patch({ name: "A", score: 1, notes: null })).changed, true);
+  refuses(doc, patch({ score: 2 }), "cell_changed");
+  refuses(doc, patch({ gone: 2 }), "unknown_column");
+  // The write landed already: sent again, it has nothing to do.
+  assert.equal(write(write(doc, patch({ name: "A" })).doc, patch({ name: "A" })).changed, false);
+});

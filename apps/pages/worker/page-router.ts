@@ -1230,7 +1230,8 @@ export async function run(
         Object.hasOwn(body.arguments, "render")
       )
         return json(await host.renderLink(identity, body.arguments));
-      if (body.operation === "read_table") return json(host.tables.read(body.arguments ?? {}));
+      if (body.operation === "read_table")
+        return json(await host.tables.read(body.arguments ?? {}));
       if (["read_page", "read_page_changes", "list_page_comments"].includes(body.operation)) {
         host.cacheTitle(identity);
         const options: import("./tool-reads.ts").ReadToolOptions &

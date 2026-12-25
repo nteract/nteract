@@ -1050,6 +1050,8 @@ export const RETRYABLE_SERVER_CODES = Object.freeze([
   // A view slot's release after a failed write hasn't finished
   // (view-lifecycle.ts `releasing`).
   "view_unavailable",
+  // A live table's document failed to open (page-tables.ts). Its rows are kept.
+  "table_unavailable",
   // A Page's Project could not be read, so inherited access is unknown
   // (project-access.ts).
   "project_policy_unavailable",
@@ -1245,6 +1247,7 @@ export function errorResponse(error: unknown, stage: string = "request"): Respon
           }),
         ),
         ...(code === "cell_changed" && { current: details?.current ?? null }),
+        ...(code === "table_changed" && { seq: Number(details?.seq) || 0 }),
       }),
       ...(code === "invalid_comment_selector" &&
         Number.isSafeInteger(details?.match_count) && {

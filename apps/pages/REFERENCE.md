@@ -2926,7 +2926,14 @@ Document ids, genesis, keys and lifecycle are a view's
 A host that predates tables ignores the keys and opens the Page. The body holds
 a `live-table` leaf naming a `table_id`, behind the `live-table` schema
 feature, so a build without it opens a Page that holds one read-only. Removing
-the node keeps the table; purging the Page removes its tables.
+the node keeps the table; purging the Page removes its tables. Everyone who can
+read the Page can read every table it holds, placed or not, as with its sources
+and views.
+
+A table whose document or journal can't be opened doesn't keep its Page from
+opening. Requests that name it get `503 table_unavailable`, and each tries again
+to open it. A table whose history has no room left is read-only and refuses
+writes with `409 table_full`, before anything is journaled.
 
 ### Table writes
 
@@ -2942,9 +2949,14 @@ table. Any other request to an id the Page doesn't hold is refused with
 - Browsers post to `/api/pages/<page_id>/table`. The request isn't journaled:
   it sets values, so sending it twice changes nothing the second time. The
   answer's `seq` is the count the browser's synced copy will reach.
-- A row may carry `expected`, the values its writer last saw. The host refuses
-  the request with `409 cell_changed` and the cell's `current` value when the
-  cell holds neither the expected value nor the new one.
+- A row in `patch_rows` may carry `expected`: values its writer last saw, in any
+  column of the row. The host refuses the request with `409 cell_changed` and the
+  cell's `current` value when a cell holds neither the expected value nor the new
+  one.
+- A browser's request may carry `if_seq`. The host refuses it with
+  `409 table_changed` and the table's `seq` unless the table is at that count.
+- An agent's journaled edit that wasn't applied is applied before the next write
+  to its table, so writes are always made one on top of the other.
 
 A table write doesn't move the Page's revision or its `content_updated_at`, and
 rows aren't in Page search.
@@ -2959,9 +2971,21 @@ Each edited cell runs
 value from the commit until the synced copy reaches the acknowledged `seq`,
 sends one write at a time with the value the editor opened on, retries an
 unanswered one from 0.5 up to 15 seconds apart, and asks which value to keep on
-`cell_changed`. Unconfirmed values are held in memory and don't survive a
-reload. Adding, renaming and deleting rows and columns show once the host has
-answered.
+`cell_changed`. An editor that closes for any reason but Escape commits its
+text. Text whose row or column someone deleted is shown back to its writer.
+
+Unconfirmed values are held in memory ([table-edits.ts](viewer/table-edits.ts))
+and don't survive a reload. The browser asks before the tab closes with any, and
+they hold back a reload onto a new build.
+
+Adding, renaming, retyping and deleting rows and columns are operations
+([table-history.ts](viewer/table-history.ts)), done one at a time and shown once
+the host has answered. Each request is worked out from the synced copy and sent
+with its `if_seq`, and worked out again if the table has moved on. So a delete
+records exactly what it took, and the undo of an operation, or its redo, leaves a
+row or column that someone has written in since. Undo and redo (Ctrl or Cmd with
+Z, while the table has the focus) are this tab's own and separate from the
+Page's.
 
 ## Authorization
 

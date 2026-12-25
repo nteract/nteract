@@ -5,7 +5,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
+import { tableDocUuid } from "../shared/document-ids.ts";
 import { TABLE_LIMITS } from "../shared/tables.ts";
+import { HostHandle } from "../sync/host-handle.ts";
+import { Refusal } from "../sync/host.ts";
+import { PlainSync } from "./plain-sync.ts";
 import { Storage, pageId } from "./trash-fixture.mjs";
 import { Page } from "./index.ts";
 
@@ -236,4 +240,190 @@ test("a table of the size agents rewrite each day writes in batches and then onl
     }),
   );
   assert.deepEqual([read.row_count, read.matched], [1683, 1]);
+});
+
+/** Make the storage write `test` matches fail once, before or after it lands,
+ * as a host that dies there leaves it. */
+function dies(t, storage, test, landed) {
+  const put = storage.put.bind(storage);
+  let left = 1;
+  t.mock.method(storage, "put", async (key, value) => {
+    const entries = typeof key === "object" ? Object.entries(key) : [[key, value]];
+    if (left && entries.some((entry) => test(...entry))) {
+      left = 0;
+      if (landed) await put(key, value);
+      throw Error("the host died");
+    }
+    return put(key, value);
+  });
+  return () => left === 0;
+}
+
+for (const [step, at, landed] of [
+  ["before the table's key is stored", (key) => key === "host/table/evals", false],
+  ["after the table's key is stored", (key) => key === "host/table/evals", true],
+  [
+    "after the edit is journaled",
+    (key, value) => key.startsWith("host/operation/") && value?.pending === true,
+    true,
+  ],
+  [
+    "before the receipt is stored",
+    (key, value) => key.startsWith("host/operation/") && !!value && !value.pending,
+    false,
+  ],
+])
+  test(`a create cut off ${step} finishes once when it is sent again`, async (t) => {
+    const h = await tableHost(t);
+    const died = dies(t, h.storage, at, landed);
+    const request = {
+      nonce: "create",
+      title: "Evals",
+      columns,
+      upsert_rows: [{ row_id: "a", cells: { name: "One" } }],
+    };
+    const cut = await h.agent(request);
+    assert.equal(died(), true, "the failure ran");
+    assert.ok(cut.status >= 500, JSON.stringify(cut.body));
+    await h.restart();
+    assert.equal((await h.tool("read_page")).status, 200, "the Page opens");
+    const again = ok(await h.agent(request));
+    assert.equal(again.result.rows.inserted, 1);
+    assert.deepEqual(await h.rows(), { a: { name: "One" } });
+    await h.restart();
+    assert.deepEqual(ok(await h.agent(request)), again);
+    assert.equal(h.host.tables.doc("evals").seq, 1, "written once");
+  });
+
+test("an agent's journaled edit lands at the next boot, on top of what people wrote", async (t) => {
+  const h = await tableHost(t);
+  await create(h, [{ row_id: "a", cells: { name: "One" } }]);
+  const died = dies(
+    t,
+    h.storage,
+    (key, value) => key.startsWith("host/operation/") && value?.pending === true,
+    true,
+  );
+  await h.agent({ nonce: "cut", patch_rows: [{ row_id: "a", cells: { score: 3 } }] });
+  assert.equal(died(), true);
+  ok(await h.person({ patch_rows: [{ row_id: "a", cells: { notes: "Mine" } }] }));
+  await h.restart();
+  assert.deepEqual(await h.rows(), { a: { name: "One", score: 3, notes: "Mine" } });
+});
+
+test("a table takes no edit in the Trash, and comes back with its Page", async (t) => {
+  const h = await tableHost(t);
+  await create(h, [{ row_id: "a", cells: { name: "One" } }]);
+  const active = h.host.metadata;
+  h.host.metadata = { ...active, deleted: true, trash: { at: "2026-12-25T00:00:00.000Z" } };
+  for (const write of [h.agent, h.person]) {
+    const refused = await write({ delete_rows: ["a"] });
+    assert.ok(refused.status >= 400 && refused.status < 500, JSON.stringify(refused.body));
+  }
+  h.host.metadata = active;
+  assert.deepEqual(await h.rows(), { a: { name: "One" } });
+});
+
+test("a table that can't be opened leaves its Page open, keeps its rows, and opens once it can", async (t) => {
+  const h = await tableHost(t);
+  await create(h, [{ row_id: "a", cells: { name: "One" } }]);
+  ok(await h.agent({ table_id: "other", title: "Other", columns }));
+  const uuid = await tableDocUuid(pageId, "evals");
+  let broken = true;
+  const load = Page.prototype.importDerived;
+  t.mock.method(Page.prototype, "importDerived", function (module, id) {
+    if (broken && id === uuid) throw Error("unreadable");
+    return load.call(this, module, id);
+  });
+  await h.restart();
+  assert.equal((await h.tool("read_page")).status, 200);
+  assert.deepEqual(
+    ok(await h.tool("read_table")).tables.map(({ table_id }) => table_id),
+    ["other"],
+  );
+  // Not taken for a missing table, which a create would start over.
+  for (const answer of [
+    await h.tool("read_table", { table_id: "evals" }),
+    await h.person({ delete_rows: ["a"] }),
+    await h.agent({ title: "Evals", columns }),
+  ])
+    assert.deepEqual(
+      [answer.status, answer.body.code, answer.body.retryable],
+      [503, "table_unavailable", true],
+    );
+  broken = false;
+  assert.deepEqual(await h.rows(), { a: { name: "One" } });
+});
+
+test("people's edits build on an agent's journaled one, never beside it", async (t) => {
+  const h = await tableHost(t);
+  await create(h, [{ row_id: "a", cells: { name: "One" } }]);
+  const journaled = (key, value) => key.startsWith("host/operation/") && value?.pending === true;
+  dies(t, h.storage, journaled, true);
+  await h.agent({ nonce: "cut", upsert_rows: [{ row_id: "agent", cells: { name: "Agent" } }] });
+  const { seq } = ok(await h.person({ upsert_rows: [{ row_id: "mine", cells: { name: "Row" } }] }));
+  assert.equal(seq, 3, "the agent's edit, then the person's");
+  await h.restart();
+  await h.tool("read_page");
+  assert.equal(h.host.tables.doc("evals").seq, 3);
+  assert.deepEqual(Object.keys(await h.rows()), ["a", "agent", "mine"]);
+  ok(await h.person({ upsert_rows: [{ row_id: "between", after_row_id: "agent" }] }));
+});
+
+test("an agent's edit builds on a person's whose storage failed", async (t) => {
+  const h = await tableHost(t);
+  await create(h, [{ row_id: "a", cells: { name: "One" } }]);
+  const put = h.storage.put.bind(h.storage);
+  let down = true;
+  t.mock.method(h.storage, "put", async (key, value) => {
+    const keys = typeof key === "object" ? Object.keys(key) : [key];
+    if (down && keys.some((name) => !name.startsWith("host/"))) throw Error("disk");
+    return put(key, value);
+  });
+  assert.equal(
+    (await h.person({ patch_rows: [{ row_id: "a", cells: { name: "Person" } }] })).status,
+    500,
+  );
+  down = false;
+  ok(await h.agent({ upsert_rows: [{ row_id: "z", cells: { name: "Agent" } }] }));
+  assert.equal(h.host.tables.doc("evals").seq, 3);
+  assert.deepEqual(await h.rows(), { a: { name: "Person" }, z: { name: "Agent" } });
+});
+
+test("a table with no room for more history is read-only, and its Page still opens", async (t) => {
+  const h = await tableHost(t);
+  await create(h, [{ row_id: "a", cells: { name: "One" } }]);
+  let room = 1000;
+  t.mock.method(PlainSync.prototype, "historyRoom", () => room);
+  const edit = { upsert_rows: [{ row_id: "b" }] };
+  for (const write of [h.agent, h.person]) {
+    const refused = await write(edit);
+    assert.deepEqual([refused.status, refused.body.code], [409, "table_full"]);
+  }
+  const pending = [...h.storage.values.values()].filter((value) => value?.pending === true);
+  assert.deepEqual(pending, [], "nothing is journaled that can't be applied");
+  assert.deepEqual(await h.rows(), { a: { name: "One" } });
+
+  // An edit an earlier build journaled and the gate refuses.
+  room = 1e9;
+  dies(t, h.storage, (key, value) => key.startsWith("host/operation/") && value?.pending, true);
+  await h.agent({ nonce: "cut", ...edit });
+  const table = h.host.tables.servedDocumentIds()[0];
+  const update = HostHandle.prototype.update;
+  t.mock.method(HostHandle.prototype, "update", function (...args) {
+    if (this.documentId === table) throw new Refusal("history_capacity", "full");
+    return update.apply(this, args);
+  });
+  await h.restart();
+  assert.equal((await h.tool("read_page")).status, 200);
+  assert.deepEqual(await h.rows(), { a: { name: "One" } });
+  assert.equal((await h.person(edit)).body.code, "table_full");
+});
+
+test("if_seq takes a person's edit only at that count", async (t) => {
+  const h = await tableHost(t);
+  await create(h, [{ row_id: "a" }]);
+  const moved = await h.person({ delete_rows: ["a"], if_seq: 9 });
+  assert.deepEqual([moved.status, moved.body.code, moved.body.seq], [409, "table_changed", 1]);
+  assert.equal(ok(await h.person({ delete_rows: ["a"], if_seq: 1 })).seq, 2);
 });

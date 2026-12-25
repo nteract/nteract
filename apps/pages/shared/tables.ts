@@ -98,8 +98,8 @@ export type RowInput = {
   row_id: string;
   /** Column id to value. null clears the cell; a column left out keeps its. */
   cells?: Record<string, CellValue | null>;
-  /** Patch only: the values the writer last saw. The host refuses the write
-   * with `cell_changed` when the table has moved past one. */
+  /** Patch only: values the writer last saw, in any column of the row. The host
+   * refuses the write with `cell_changed` when the table has moved past one. */
   expected?: Record<string, CellValue | null>;
   /** The row to place this one after; null for first. */
   after_row_id?: string | null;
@@ -154,7 +154,10 @@ export const TABLE_ERROR_CODES: readonly string[] = Object.freeze([
   "cell_changed",
   "column_type_mismatch",
   "table_read_only",
+  "table_changed",
+  "table_full",
   "table_rate_limited",
+  "table_unavailable",
 ]);
 
 export class TableRefusal extends Error {
@@ -306,8 +309,14 @@ function placements(
   for (let at = 0; at < sequence.length; at++) {
     if (!fresh.has(sequence[at])) continue;
     let end = at;
-    while (end < sequence.length && fresh.has(sequence[end])) end++;
     const before = at > 0 ? (positionOf(sequence[at - 1]) ?? null) : null;
+    // Two rows can share a key once concurrent histories have merged. Those
+    // that leave no gap after `before` are placed again with the run.
+    while (
+      end < sequence.length &&
+      (fresh.has(sequence[end]) || (positionOf(sequence[end]) ?? "") <= (before ?? ""))
+    )
+      end++;
     const right = end < sequence.length ? (positionOf(sequence[end]) ?? null) : null;
     const keys = generateNKeysBetween(before, right, end - at);
     keys.forEach((key, index) => out.set(sequence[at + index], key));
@@ -391,7 +400,7 @@ export function prepareTableMutation(table: TableReader, request: unknown): Prep
       placedColumns,
       (id) => invalid(`after_column_id names no column "${String(id).slice(0, 64)}"`),
     );
-    for (const [id, position] of keys) out.columns.get(id)!.position = position;
+    for (const [id, position] of keys) out.columns.set(id, { ...out.columns.get(id), position });
   }
 
   const deletedRows = new Set<string>();
@@ -425,6 +434,14 @@ export function prepareTableMutation(table: TableReader, request: unknown): Prep
     }
   }
 
+  const unknownColumn = (rowId: string, columnId: string): never => {
+    throw new TableRefusal(
+      400,
+      "unknown_column",
+      `Row "${rowId}" names no column ${quoted(columnId)}. This table's columns are ${[...columns.keys()].join(", ") || "none yet"}.`,
+      { row_id: rowId, column_id: columnId.slice(0, 64), column_ids: [...columns.keys()] },
+    );
+  };
   const placedRows: [string, string | null | undefined][] = [];
   const named = new Set<string>();
   const rowEdits = (value: unknown, where: "upsert_rows" | "patch_rows") => {
@@ -452,13 +469,7 @@ export function prepareTableMutation(table: TableReader, request: unknown): Prep
       const writes = new Map<string, CellValue | null>();
       for (const [columnId, value] of Object.entries(cells)) {
         const column = columns.get(columnId);
-        if (!column)
-          throw new TableRefusal(
-            400,
-            "unknown_column",
-            `Row "${id}" names no column ${quoted(columnId)}. This table's columns are ${[...columns.keys()].join(", ") || "none yet"}.`,
-            { row_id: id, column_id: columnId.slice(0, 64), column_ids: [...columns.keys()] },
-          );
+        if (!column) return unknownColumn(id, columnId);
         const problem = value === null ? null : cellProblem(column.type, value);
         if (problem)
           throw new TableRefusal(
@@ -473,11 +484,13 @@ export function prepareTableMutation(table: TableReader, request: unknown): Prep
           writes.set(columnId, value as CellValue | null);
       }
       if (row.expected !== undefined) {
-        const expected = fields(row.expected, Object.keys(cells), `Row "${id}": expected`);
-        for (const [columnId, seen] of Object.entries(expected)) {
+        if (!isRecord(row.expected)) return invalid(`Row "${id}": expected must be an object`);
+        for (const [columnId, seen] of Object.entries(row.expected)) {
+          if (!columns.has(columnId)) unknownColumn(id, columnId);
           const current = table.cell(id, columnId) ?? null;
           // A write that already landed is a retry, not a conflict.
-          if (current !== seen && writes.has(columnId))
+          const landed = Object.hasOwn(cells, columnId) && !writes.has(columnId);
+          if (current !== seen && !landed)
             throw new TableRefusal(
               409,
               "cell_changed",
