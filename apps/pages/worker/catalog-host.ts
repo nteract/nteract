@@ -52,10 +52,12 @@ import {
   timingFor,
 } from "./server-timing.ts";
 import {
+  catalogIndexEpoch,
   catalogIndexTimeouts,
   indexOwnedEntries,
   markPagesForIndex,
   settlePageMark,
+  spaceIndexNeedsReconcile,
   withTimeout,
 } from "./catalog-index.ts";
 import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
@@ -566,7 +568,11 @@ export class Catalog {
    * `cards` request may only name `page_cards`, a `search` one only
    * `search_pages` or a search route, and an `inbox` one is always an inbox
    * route. */
-  async run(request: Request, { lane = "queued" } = {}, secrets?: () => Promise<CatalogHostEnv>) {
+  async run(
+    request: Request,
+    { lane = "queued" } = {},
+    secrets?: () => Promise<CatalogHostEnv>,
+  ): Promise<Response | AfterQueue<Response>> {
     this.env = await (secrets?.() ?? withPagesSecrets(this.env));
     try {
       const pathname = new URL(request.url).pathname;
@@ -839,7 +845,20 @@ export class Catalog {
       if (body.operation === "search_pages") return await this.searchPages(request, identity, args);
       if (INBOX_OPERATIONS.includes(body.operation))
         return await this.commentInboxCall(request, identity, body.operation, args);
-      if (body.operation === "list_spaces") return await this.listSpaces(request, identity, args);
+      if (body.operation === "list_spaces") {
+        const epoch = catalogIndexEpoch(this.env);
+        if (epoch && (await spaceIndexNeedsReconcile(this.storage, epoch).catch(() => true)))
+          return await this.listSpaces(request, identity, args);
+        // With nothing to repair it only reads, so it leaves the queue: Home
+        // asks for its Pages at the same time.
+        return new AfterQueue(async () => {
+          try {
+            return await this.listSpaces(request, identity, args, { repair: false });
+          } catch (error) {
+            return errorResponse(error, "catalog");
+          }
+        });
+      }
       if (body.operation === "get_project_access") {
         const spaceId = requireSpaceIdArgument(args.space_id);
         return this.env.PROJECTS.getByName(spaceId).fetch(
@@ -1193,8 +1212,13 @@ export class Catalog {
     return getSpace(this, request, args);
   }
 
-  async listSpaces(request: Request, identity: AuthenticatedPagesIdentity, args: CatalogObject) {
-    return listSpaces(this, request, identity, args);
+  async listSpaces(
+    request: Request,
+    identity: AuthenticatedPagesIdentity,
+    args: CatalogObject,
+    options?: { repair?: boolean },
+  ) {
+    return listSpaces(this, request, identity, args, options);
   }
 
   /** Write owned entries' D1 rows (catalog-index.ts `indexOwnedEntries`)

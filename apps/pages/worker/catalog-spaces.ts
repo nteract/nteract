@@ -639,7 +639,7 @@ export async function spaceDeletionRefusal(
   host: CatalogSpacesHost,
   request: Request,
   spaceId: string,
-) {
+): Promise<never> {
   const response = await host.env.PROJECTS.getByName(spaceId).fetch(
     forwarded(request, "/internal/space/read", { space_id: spaceId, claim: false }),
   );
@@ -707,7 +707,10 @@ export async function runSpaceDeletion(
     if (result.response) {
       if ("reply" in result.response && result.response.reply === "receipt")
         return json(intent.receipt);
-      if ("reply" in result.response) return run.reply;
+      if ("reply" in result.response) {
+        if (!run.reply) throw new Error("A Project deletion has no reply to give");
+        return run.reply;
+      }
       return json(result.response.body, result.response.status);
     }
     if (!next) throw new Error("A Project deletion stopped without an answer");
@@ -991,12 +994,17 @@ async function withPageCounts<Space extends { space_id: string; owner?: unknown 
 
 /** Spaces this account owns, newest change first. D1 rows choose
  * candidates; each must match this account's own `space/` entry, which
- * supplies what is returned. */
+ * supplies what is returned.
+ *
+ * Without `repair` the entries choose too, and D1's rows are neither read nor
+ * written. A listing outside the Catalog's queue must not repair them: its
+ * entries could be older than a repair that ran meanwhile, and would undo it. */
 export async function listSpaces(
   host: CatalogSpacesHost,
   request: Request,
   identity: AuthenticatedPagesIdentity,
   args: CatalogObject,
+  { repair = true }: { repair?: boolean } = {},
 ) {
   const storage = host.storage;
   if (!args || typeof args !== "object" || Array.isArray(args))
@@ -1046,7 +1054,7 @@ export async function listSpaces(
   // including a failed dirty check, must never prevent listing from the hosts.
   const prepareIndex = async () => {
     const epoch = catalogIndexEpoch(host.env);
-    if (!epoch) return;
+    if (!epoch || !repair) return;
     try {
       if (hasHints && !(await spaceIndexNeedsReconcile(storage, epoch))) return;
       const db = await timing.measure("d1_open", () =>
