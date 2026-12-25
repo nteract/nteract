@@ -117,7 +117,7 @@ const typeOfValue = (value: CellValue): ColumnType =>
   typeof value === "boolean"
     ? "boolean"
     : typeof value === "number"
-      ? Number.isInteger(value)
+      ? Number.isSafeInteger(value)
         ? "integer"
         : "number"
       : "text";
@@ -529,6 +529,11 @@ function filterOf(
   const comparable = (value: unknown) =>
     !numeric ? String(value) : INTEGER.test(text(value)) ? BigInt(text(value)) : Number(value);
   const bounds = Object.entries(wanted).map(([bound, at]) => {
+    if (type === "integer" && wide(at))
+      refuse(
+        "invalid_rows",
+        `rows.where.${name} ${shown(at)} is past 2^53, so write it as a string`,
+      );
     if (numeric && !NUMBER.test(text(at)) && !Number.isFinite(at))
       refuse("invalid_rows", `rows.where.${name} compares numbers, not ${shown(at)}`);
     return [bound, comparable(at)] as const;

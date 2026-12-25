@@ -202,6 +202,10 @@ test("a JSON number that a rewrite would change is refused, and no written one i
     checkExactNumbers(text);
     assert.equal(readTable(text, JSON_TYPE, "id").rows.get("a")[1], n);
   }
+  // A column of such numbers is number, so a row goes back as it was read.
+  const big = readTable('[{"id":"a","n":1e20}]', JSON_TYPE, "id");
+  assert.equal(big.shape.columns[1].type, "number");
+  applyRows(big, upsert(selectRows(big, {}).rows[0]));
   for (const text of ["1.50", "6.02e23", "0.0", "1E2", "-12.0"]) checkExactNumbers(`[${text}]`);
 });
 
@@ -255,6 +259,7 @@ test("a filter takes bounds, and a value in either spelling", () => {
   assert.deepEqual(over({ gt: 100 }), ["b", "c"]);
   assert.deepEqual(over({ gt: "100000000000000000000" }), ["b"]);
   assert.deepEqual(over({ lt: 150.5 }), ["a"]);
+  assert.throws(() => over({ gt: 2 ** 53 }), refused("invalid_rows", /write it as a string/));
   for (const bad of [{ n: {} }, { n: { above: 1 } }, { n: { gt: null } }, { n: [[1]] }])
     assert.throws(() => ids(bad), refused("invalid_rows", /rows\.where\.n is a value/));
   assert.throws(

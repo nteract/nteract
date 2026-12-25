@@ -179,6 +179,9 @@ test("a file that isn't UTF-8 can't be keyed, so no write replaces its character
     },
   ]);
   assert.deepEqual([rounded.status, rounded.body.code], [400, "invalid_rows"]);
+  const cut = await h.store(new TextEncoder().encode('[{"id":1}'), "application/json");
+  const broken = await h.edit([{ op: "set_source", source_id: "json", asset_id: cut, key: "id" }]);
+  assert.deepEqual([broken.status, broken.body.code], [400, "invalid_rows"]);
 });
 
 test("a revision a view or a table is pinned to outlives the row writes after it", async (t) => {

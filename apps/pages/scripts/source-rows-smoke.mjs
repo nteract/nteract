@@ -92,6 +92,23 @@ try {
     ])
   ).result.edits;
   assert.equal(created.key, "run_id");
+  // Finding a number JSON.parse rounds needs its source text, which the
+  // Worker's own V8 has to give.
+  const lossy = await tool(owner, "edit_page", {
+    page_id: pageId,
+    revision,
+    nonce: nonce(),
+    operations: [
+      {
+        op: "set_source",
+        source_id: "lossy",
+        text: '[{"id":"a","n":9007199254740993}]',
+        media_type: "application/json",
+        key: "id",
+      },
+    ],
+  });
+  assert.deepEqual([lossy.status, lossy.body.code], [400, "invalid_rows"]);
   await edit(first, [
     {
       op: "set_view",
@@ -199,11 +216,15 @@ try {
   await cell(owner, "run-00003", 0).click();
   const remove = grid(owner).getByRole("button", { name: "Delete row" });
   await expect(remove).toBeEnabled();
-  // Twelve rows down, the row is still drawn, just past the edge.
+  // Just past either edge, the row is still drawn but nobody sees it.
   await scroll(12 * 37);
   await expect(remove).toBeDisabled();
   await scroll(0);
   await expect(remove).toBeEnabled();
+  await cell(owner, "run-00022", 0).click();
+  await expect(remove).toBeEnabled();
+  await scroll(0);
+  await expect(remove).toBeDisabled();
   await grid(owner).getByLabel("Filter rows").fill("run-00300");
   await expect(remove).toBeDisabled();
   await cell(owner, "run-00300", 1).click();
