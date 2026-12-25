@@ -447,6 +447,32 @@ const viewKeys = [
   arrow("ArrowLeft", false, (editor) => !leftToRight(editor)),
 ];
 
+/**
+ * Stop typing when someone else deletes the keyed row the caret is in. The
+ * caret would move to the row above, and the rest of the text with it. Reports
+ * why, once, and only to a person who was in the editor.
+ */
+export const leaveDeletedRow = (report: (message: string) => void) =>
+  Wordgard.Plugin.define((editor) => ({
+    update(update) {
+      for (const tr of update.transactions) {
+        if (!tr.docChanged || !tr.annotation(Transaction.remote)) continue;
+        const { head } = tr.startState.sel;
+        const table = head.matchingParent((node) => node.type === Table.type);
+        const row = head.matchingParent((node) => node.type === TableRow.type);
+        if (!table || !row || keyColumn(table.node) < 0) continue;
+        if (tr.changes.mapPos(row.before, 1, "after") !== null) continue;
+        if (!editor.hasFocus) return;
+        // The editor is still drawing this change.
+        queueMicrotask(() => {
+          editor.contentDOM.blur();
+          report("Someone deleted the row you were in. Select a cell to keep typing.");
+        });
+        return;
+      }
+    },
+  }));
+
 /** Only Page editors install this; comments, cards and static renders draw a
  * keyed table without the bar. */
 export const keyedTableView = [tableViews, oneRowSelections, toolsSync, viewKeys];

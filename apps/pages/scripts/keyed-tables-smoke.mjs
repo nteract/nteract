@@ -227,6 +227,30 @@ try {
     await expect(page.locator('[data-key-problem="duplicate"]')).toHaveCount(0);
   checkpoint("a repeated key is marked for people and named for agents");
 
+  const remove = async (key) => {
+    const { body } = await mcp("read_page", { page_id, rows: {} });
+    const operations = [{ op: "delete_rows", node_id, keys: [key] }];
+    const request = { page_id, revision: body.revision, nonce: crypto.randomUUID(), operations };
+    assert.equal((await mcp("edit_page", request)).error, false);
+    await expect(row(b, key)).toHaveCount(0);
+  };
+  const deleted = b.getByText("Someone deleted the row you were in.", { exact: false });
+  await caretAtEnd(b, cell(b, "NEW-1", 2));
+  await remove("NEW-0");
+  await b.keyboard.type("gina");
+  await expect(cell(a, "NEW-1", 2)).toHaveText(/gina$/);
+  await expect(deleted).toHaveCount(0);
+  const above = await cell(b, "WEB-2", 3).innerText();
+  await remove("NEW-1");
+  await expect(deleted).toBeVisible();
+  await b.keyboard.type("lost");
+  await caretAtEnd(b, cell(b, "NEW-2", 2));
+  await b.keyboard.type("hugo");
+  await expect(cell(a, "NEW-2", 2)).toHaveText(/hugo$/);
+  await expect(cell(a, "WEB-2", 3)).toHaveText(above);
+  await expect(table(a)).not.toContainText("lost");
+  checkpoint("typing stops, and says why, when an agent deletes the row it is in");
+
   await caretAtEnd(a, a.locator("article wg-content p").first());
   await a.mouse.move(0, 0);
   await a.screenshot({ path: `${output}/keyed-table-desktop.png` });

@@ -33,14 +33,22 @@ const empty = () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0
 dom.window.Range.prototype.getClientRects = () => [];
 dom.window.Range.prototype.getBoundingClientRect = empty;
 
-const { GardSelection, GardState } = await import("wordgard/state");
+const { GardSelection, GardState, Transaction } = await import("wordgard/state");
 const { Wordgard } = await import("wordgard/editor");
 const { tables } = await import("wordgard/table");
 const { schema, Table } = await import("./wordgard-model.ts");
+const { TableRow } = await import("wordgard/types");
 const { parseMarkdown } = await import("../model/richtext.ts");
 const { tablePresentation, tableKeys, selectedTable } = await import("./wordgard-tables.ts");
-const { keyedTableView, keyProblems, keyColumn, rowOrder, selectedKeyColumn, toggleKeyColumn } =
-  await import("./keyed-table-view.ts");
+const {
+  keyedTableView,
+  keyProblems,
+  keyColumn,
+  leaveDeletedRow,
+  rowOrder,
+  selectedKeyColumn,
+  toggleKeyColumn,
+} = await import("./keyed-table-view.ts");
 
 const SOURCE = [
   "Intro",
@@ -53,7 +61,7 @@ const SOURCE = [
   "| c | 4 |",
 ].join("\n");
 
-function editor(markdown = SOURCE, editable = true) {
+function editor(markdown = SOURCE, editable = true, extra = []) {
   const state = GardState.create({
     doc: parseMarkdown(markdown),
     config: [
@@ -63,6 +71,7 @@ function editor(markdown = SOURCE, editable = true) {
       keyedTableView,
       tablePresentation,
       tableKeys,
+      extra,
     ],
   });
   const wg = new Wordgard({ state, parent: document.body });
@@ -194,4 +203,38 @@ test("in a view, a selection can't span rows and Tab follows the drawn order", (
   assert.equal(wg.state.selection.head, textAt(wg, "c"));
   assert.ok(selectedTable(wg.state));
   wg.dom.remove();
+});
+
+test("only someone else deleting the caret's own keyed row stops typing", async () => {
+  const run = async ({ keyed = true, remote = true, row }) => {
+    const reports = [];
+    const wg = editor(
+      SOURCE,
+      true,
+      leaveDeletedRow((message) => reports.push(message)),
+    );
+    if (keyed) {
+      select(wg, "b");
+      toggleKeyColumn(wg);
+    }
+    select(wg, "$1,200");
+    let hasFocus = true;
+    Object.defineProperty(wg, "hasFocus", { get: () => hasFocus });
+    wg.contentDOM.blur = () => (hasFocus = false);
+    const { node, before } = wg.state.doc
+      .resolve(textAt(wg, row))
+      .matchingParent((parent) => parent.type === TableRow.type);
+    wg.dispatch({
+      changes: { from: before, to: before + node.length },
+      annotations: Transaction.remote.of(remote),
+    });
+    await Promise.resolve();
+    wg.dom.remove();
+    return { reports: reports.length, hasFocus };
+  };
+  assert.deepEqual(await run({ row: "b" }), { reports: 1, hasFocus: false });
+  const typing = { reports: 0, hasFocus: true };
+  assert.deepEqual(await run({ row: "a" }), typing);
+  assert.deepEqual(await run({ row: "b", remote: false }), typing);
+  assert.deepEqual(await run({ row: "b", keyed: false }), typing);
 });

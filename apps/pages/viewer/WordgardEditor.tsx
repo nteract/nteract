@@ -35,7 +35,12 @@ import {
   tableKeys,
   selectedTable,
 } from "./wordgard-tables.ts";
-import { keyedTableView, selectedKeyColumn, toggleKeyColumn } from "./keyed-table-view.ts";
+import {
+  keyedTableView,
+  leaveDeletedRow,
+  selectedKeyColumn,
+  toggleKeyColumn,
+} from "./keyed-table-view.ts";
 import { closeExpandedTable, expandedTable, tableMaximization } from "./wordgard-table-maximize.ts";
 
 // The table actions, by their TABLE_ACTIONS name (format-commands.ts).
@@ -711,6 +716,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
         tables({ cellContent: "inline", cellSpanning: false }),
         tableMaximization,
         keyedTableView,
+        leaveDeletedRow(report),
         tablePresentation,
         // Before the table keys: in a code block Tab indents.
         codeIndentation,
