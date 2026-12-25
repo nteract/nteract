@@ -187,6 +187,8 @@ export function parseTyped(column: Column, typed: string): CellValue {
   if (!text) return null;
   if (!reads(column.type, text))
     refuse("invalid_rows", `${column.name} takes ${EXPECTED[column.type]}`);
+  if (column.type === "number" && digits(text) !== digits(String(Number(text))))
+    refuse("invalid_rows", `${column.name} can't keep every digit of ${shown(text)}`);
   return decodeCell(CSV_MEDIA_TYPE, column.type, text);
 }
 
@@ -305,7 +307,12 @@ export function checkExactNumbers(text: string): void {
       );
     return value;
   };
-  JSON.parse(text, check as (key: string, value: unknown) => unknown);
+  try {
+    JSON.parse(text, check as (key: string, value: unknown) => unknown);
+  } catch (error) {
+    // Text that doesn't parse is readTable's to refuse.
+    if ((error as { code?: string }).code === "invalid_rows") throw error;
+  }
 }
 
 /**
@@ -357,8 +364,11 @@ export function readTable(
         mediaType,
         records.map((cells) => cells[index]),
       );
-    // A key is compared as its text, and 1.50 and 1.5 are one number.
-    return index === keyIndex && type !== "integer" ? "text" : type;
+    if (index !== keyIndex || type === "integer") return type;
+    // A key is compared as its text, and 1.50 and 1.5 are one number. JSON
+    // keys that are all whole stay integers however long one is.
+    const whole = type === "number" && records.every((cells) => Number.isInteger(cells[index]));
+    return whole ? "integer" : "text";
   };
   const shape = {
     key,

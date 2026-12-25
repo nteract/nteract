@@ -432,9 +432,12 @@ function KeyedGrid({
     state.problem ??
     (state.edits.name === "waiting" ? "Can't reach the server. Trying again…" : null);
   // Rows past the edge are drawn too, so what a person sees is a narrower range.
-  const activeAt = active ? order.indexOf(active.key) * ROW_PX : -1;
-  const shownPx = (scroller.current?.clientHeight ?? 0) - ROW_PX;
-  const activeInView = activeAt >= 0 && activeAt + ROW_PX > top && activeAt < top + shownPx;
+  const inView = () => {
+    const at = active ? order.indexOf(active.key) * ROW_PX : -1;
+    const shownPx = (scroller.current?.clientHeight ?? 0) - ROW_PX;
+    return at >= 0 && at + ROW_PX > top && at < top + shownPx;
+  };
+  const activeInView = inView();
   // One cell takes Tab: the active one, or the first in view when it isn't.
   const tabStop =
     active && activeInView
@@ -586,6 +589,8 @@ function KeyedGrid({
             // Only a row in view: the filter or a scroll can hide the active one.
             disabled={!activeInView}
             onClick={() => {
+              // A resize since the last draw can have moved the row out of view.
+              if (!inView()) return setActive(null);
               edit({
                 op: "delete_rows",
                 source_id: sourceId,
