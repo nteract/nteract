@@ -1744,7 +1744,9 @@ See the [pinned runtime telemetry contract](https://github.com/denoland/celld/bl
 Answers to `POST /api/tools` and to card image reads
 (`GET /api/pages/<page_id>/card-image[/<file>]`), and signed-in answers to
 `GET /api/auth/session`, carry a `Server-Timing` header with each phase's duration in milliseconds, for a caller that
-authenticated. The browser shows it in the Network panel and in
+authenticated. `GET /api/connect` and `GET /api/sync`, which a viewer waits for
+to open a Page, carry the Page host's own phases: `page` is its whole time, and
+the rest of the request is the gateway and the network. The browser shows it in the Network panel and in
 `PerformanceResourceTiming.serverTiming`. Metrics named `cat_*` were measured
 inside the account's Catalog and returned to the gateway in an internal header
 the gateway removes. A phase that ran more than once has `desc="n=<runs>"`, its

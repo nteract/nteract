@@ -259,6 +259,22 @@ export function timingFor(request: Request): ServerTimingRecorder {
 }
 
 /**
+ * A Page host's answer to a caller it admitted, with `timing`'s value. A
+ * refusal must not carry one: its phases would tell a Page the caller can't
+ * read from one that doesn't exist. A socket's answer is never copied, since a
+ * copy may not carry its socket, so headers that refuse the write leave it
+ * untimed.
+ */
+export function withOpenTiming(response: Response, timing: ServerTimingRecorder): Response {
+  if (response.status !== 101) return withServerTiming(response, timing);
+  const value = timing.header();
+  try {
+    if (value) response.headers.set("server-timing", value);
+  } catch {}
+  return response;
+}
+
+/**
  * `response` with `timing`'s `Server-Timing` value, when it has one. A
  * response whose headers refuse writes is copied first.
  */

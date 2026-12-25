@@ -212,6 +212,7 @@ import {
   finishPageRequest,
   loadedPageValue,
 } from "./page-host-types.ts";
+import { attachTiming, createTiming, serverTimingEnabled, timingFor } from "./server-timing.ts";
 import * as pageHibernation from "./page-hibernation.ts";
 import * as pageRender from "./page-render.ts";
 import * as pageRouter from "./page-router.ts";
@@ -765,7 +766,10 @@ export class Page {
           parents: snapshot.parents,
           unavailable: false,
         });
-      } else await this.refreshProjectAccessFor(identity, metadata);
+      } else
+        await timingFor(request).measure("access", () =>
+          this.refreshProjectAccessFor(identity, metadata),
+        );
     }
     if (
       this.supportsHibernation() &&
@@ -2785,6 +2789,14 @@ export class Page {
   }
 
   async fetch(request: Request) {
+    // A viewer opening the Page waits for these two answers. The router puts
+    // their phases on an admitted one (withOpenTiming).
+    if (
+      request.method === "GET" &&
+      ["/api/connect", "/api/sync"].includes(new URL(request.url).pathname) &&
+      serverTimingEnabled(this.env)
+    )
+      timingFor(attachTiming(request, createTiming())).start("page");
     // Permission changes/claims and HTTP mutations share one admission order.
     // Sync frames run directly through SyncHost's own queue. Both paths hold
     // the request until it settles (request-hold.ts): a save waits for heads
@@ -2825,7 +2837,11 @@ export class Page {
    * `prepared` is what an earlier pass of the same request settled outside
    * the queue (`run` says what). */
   enqueue(request: Request, prepared?: PreparedAccess): Promise<Response> {
-    const next = this.tail.then(() => this.run(request, prepared, secrets));
+    const endQueue = timingFor(request).start("queue");
+    const next = this.tail.then(() => {
+      endQueue();
+      return this.run(request, prepared, secrets);
+    });
     this.tail = next.catch(() => {});
     const answer = next.then(finishPageRequest);
     holdUntilSettled(this.ctx, answer);

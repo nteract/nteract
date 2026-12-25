@@ -8,6 +8,7 @@ import { createPageData, initializePage } from "../model/page.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { hostTreeOf } from "../sync/host-handle.ts";
 import { decodeFrame, encodeFrame } from "../sync/wire.ts";
+import { parseTiming } from "./server-timing.ts";
 import { Page } from "./index.ts";
 
 // Minimal Cloudflare WebSocketPair double that delivers close codes and binary
@@ -280,6 +281,50 @@ test("Project sockets renew in place across lease periods with one Project read 
   const peerClose = usageLines.findLast((line) => line.action === "sync.close");
   assert.equal(peerClose.close_code, undefined);
   assert.equal(peerClose.close_reason, "client_close");
+});
+
+test("opening a Page reports the host's phases to a caller it admits, and to nobody else", async (t) => {
+  const ctx = await setupProjectPage(t);
+  ctx.setProject({
+    space_id: ctx.projectId,
+    owner: ctx.owner,
+    acl: { revision: 1, members: { [ctx.member]: { role: "editor", generation: 1 } } },
+  });
+  const presence = "55555555-5555-4555-8555-555555555555";
+  const ask = (path, token) =>
+    ctx.page.fetch(
+      new Request(
+        `https://pages.invalid${path}?sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}&presence_id=${presence}&page_id=${ctx.pageId}`,
+        {
+          headers: {
+            ...(path === "/api/sync" && { upgrade: "websocket" }),
+            authorization: `Bearer ${token}`,
+            "x-pages-driver": "Browser",
+          },
+        },
+      ),
+    );
+  const names = (response) =>
+    parseTiming(response.headers.get("server-timing")).map(({ name }) => name);
+  const connected = await ask("/api/connect", ctx.memberToken);
+  assert.equal(connected.status, 200);
+  for (const name of ["page", "queue", "boot", "auth", "access"])
+    assert.ok(names(connected).includes(name), `/api/connect ${name}`);
+  const live = await ask("/api/sync", ctx.memberToken);
+  assert.equal(live.status, 101);
+  assert.ok(live.webSocket, "the answer still carries its socket");
+  for (const name of ["page", "boot", "auth", "access"])
+    assert.ok(names(live).includes(name), `/api/sync ${name}`);
+  assert.ok(!names(live).includes("queue"), "a socket opens outside the queue");
+
+  t.mock.method(console, "warn", () => {});
+  for (const path of ["/api/connect", "/api/sync"]) {
+    const refused = await ask(path, ctx.member2Token);
+    assert.equal(refused.status, 403, path);
+    assert.equal(refused.headers.get("server-timing"), null, path);
+  }
+  ctx.page.env.PAGES_SERVER_TIMING = "off";
+  assert.deepEqual(names(await ask("/api/connect", ctx.ownerToken)), []);
 });
 
 test("Project sockets recover from brief Project unavailability and fail closed with 4503 if it persists", async (t) => {
