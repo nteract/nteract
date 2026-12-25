@@ -259,3 +259,73 @@ test("a read stops at its byte budget and says where to go on", () => {
   const rest = queryTable(table, { offset: first.next_offset });
   assert.equal(first.rows.length + rest.rows.length, 12);
 });
+
+test("rows sent together keep their order, and may name each other as anchors", () => {
+  const doc = start([{ row_id: "x" }, { row_id: "y" }]);
+  const place = (rows) => ids(write(doc, { upsert_rows: rows }).doc);
+  assert.deepEqual(
+    place([
+      { row_id: "a", after_row_id: null },
+      { row_id: "b", after_row_id: null },
+    ]),
+    ["a", "b", "x", "y"],
+  );
+  assert.deepEqual(
+    place([
+      { row_id: "a", after_row_id: "x" },
+      { row_id: "b", after_row_id: "x" },
+    ]),
+    ["x", "a", "b", "y"],
+  );
+  // The anchor comes later in the request.
+  assert.deepEqual(place([{ row_id: "a", after_row_id: "b" }, { row_id: "b" }]), [
+    "x",
+    "y",
+    "b",
+    "a",
+  ]);
+  const loop = [
+    { row_id: "a", after_row_id: "b" },
+    { row_id: "b", after_row_id: "a" },
+  ];
+  refuses(doc, { upsert_rows: loop }, "invalid_table", /after_row_id names no row/);
+  refuses(doc, { upsert_rows: [{ row_id: "a", after_row_id: "a" }] }, "invalid_table");
+});
+
+test("the receipt counts rows a column's new type rewrote, once each", () => {
+  const doc = start([
+    { row_id: "a", cells: { score: 1 } },
+    { row_id: "b", cells: { score: 2 } },
+    { row_id: "c" },
+  ]);
+  const { counts } = write(doc, {
+    columns: [{ column_id: "score", type: "text" }],
+    patch_rows: [
+      { row_id: "a", cells: { name: "A" } },
+      { row_id: "c", cells: { name: null } },
+    ],
+  });
+  assert.deepEqual(counts, { inserted: 0, updated: 2, unchanged: 1, deleted: 0 });
+});
+
+test("contains looks for the text as sent, in any column, and search is bounded", () => {
+  const doc = write(start(), {
+    columns: [{ column_id: "link", type: "url" }],
+    upsert_rows: [
+      { row_id: "a", cells: { link: "https://x.com/user5/1", score: 1250 } },
+      { row_id: "b", cells: { link: "https://example.org/x.com.html", score: 3 } },
+    ],
+  }).doc;
+  const found = (query) => queryTable(readTable(doc), query).rows.map(({ row_id }) => row_id);
+  const contains = (column_id, value) => found({ where: [{ column_id, op: "contains", value }] });
+  assert.deepEqual(contains("link", "x.com/user5"), ["a"]);
+  assert.deepEqual(contains("score", "25"), ["a"]);
+  const long = "a ".repeat(QUERY_LIMITS.text);
+  assert.throws(() => found({ search: long }), { code: "invalid_table" });
+  assert.throws(() => contains("name", long), { code: "invalid_table" });
+});
+
+test("a row id that names an object method is an ordinary id", () => {
+  const doc = write(start(), { upsert_rows: [{ row_id: "toString", cells: { name: "T" } }] }).doc;
+  assert.deepEqual(readTable(doc).rows[0].cells, { name: "T" });
+});

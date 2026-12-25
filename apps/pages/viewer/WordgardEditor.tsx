@@ -125,6 +125,7 @@ import {
 import { wordgardViews } from "./wordgard-views.ts";
 import { viewHeights } from "./view-heights.ts";
 import { sourcesAnswer$ } from "./page-source-store.ts";
+import { Store } from "./store.ts";
 import { DATASET_ACCEPT } from "../shared/dataset-assets.ts";
 import { markdownShortcuts } from "./wordgard-shortcuts.ts";
 import { displaySymbols } from "./wordgard-symbols.ts";
@@ -386,6 +387,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
   const toolbarUsable = editable || commentable;
   const latest = useRef(props);
   latest.current = props;
+  const tablesEditable = useRef(new Store(false));
   // The Project whose content this is, if it is one (current-page.ts).
 
   const currentProject: import("react").RefObject<string | null> = useRef(null);
@@ -759,7 +761,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
         wordgardLiveTables({
           pageId: replica.doc.page_id ?? replica.pageId,
           tables: replica.tables ?? null,
-          canWrite: () => !!latest.current.editable && replica.canWrite !== false,
+          editable$: tablesEditable.current,
         }),
         // A click selects an image while editing and expands it while
         // reading; Expand and Comment sit in its corner.
@@ -1539,6 +1541,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
     };
   }, [replica, id]);
   useLayoutEffect(() => flushGlide.current(), [remoteCarets]);
+  useLayoutEffect(() => {
+    tablesEditable.current.update(() => editable && replica.canWrite !== false);
+  });
   useEffect(() => {
     const editor = view.current;
     if (!editor) return;
