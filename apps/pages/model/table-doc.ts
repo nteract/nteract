@@ -153,13 +153,12 @@ export function readTable(doc: unknown, cache?: RowCache): TableSnapshot | undef
  * cut: every fourth row, up to this many. */
 const SPREAD_ROWS = 64;
 const SPREAD_CUTS = 1023;
-const UNDONE = Symbol("undone");
 
 /**
- * Ready a loaded table for a change to many of its rows.
+ * Ready a table for a change to many of its rows.
  *
- * Automerge loads every value of a document into one block, and an edit copies
- * what follows it in its block. A change is applied in document order, so on a
+ * Automerge loads every value of a document into one block, as it does those of
+ * a large change, and an edit copies what follows it in its block. A change is applied in document order, so on a
  * freshly loaded table each of its rows would copy most of the table: a rewrite
  * of 1,683 rows over 1 MB of cells took 360 MB, and larger ones exhausted
  * memory. This cuts the block into pieces with an edit that is undone, halving
@@ -184,10 +183,10 @@ export function spreadRows(doc: A.Doc<unknown>): void {
     A.change(doc, (draft) => {
       // A number: a boolean has no bytes in the block, so it wouldn't cut it.
       for (const id of cuts) draft.rows[id].$cut = 1;
-      throw UNDONE;
+      throw Error("Undo the cuts");
     });
-  } catch (error) {
-    if (error !== UNDONE) throw error;
+  } catch {
+    // Undone. A table that can't be cut is only slower to change.
   }
 }
 

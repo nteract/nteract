@@ -2934,15 +2934,16 @@ A table whose document or journal can't be opened doesn't keep its Page from
 opening. Requests that name it get `503 table_unavailable`, and each tries again
 to open it.
 
-A table's stored history is held to 6 MiB (`TABLE_LIMITS.history`), because a
-loaded table takes about ten times its stored size out of a Page host's memory.
-A write that would pass the limit first has the history rewritten as one
-snapshot. If it still doesn't fit, the host refuses it with `409 table_full`
-before anything is journaled, and the table is read-only from then on.
+A table's stored history, which holds every past value of its cells, is held to
+2 MiB (`TABLE_LIMITS.history`). Rewriting every row of a table that size takes
+about 125 MB in a local workerd, and a Page's Durable Object has 128 MB.
+Before a write to a table at the limit, the host rewrites the history as one
+snapshot. If that is still at the limit, it refuses the write with
+`409 table_full` before anything is journaled, and the table is read-only.
 
-Automerge copies much of a freshly loaded document for each row a change touches.
+Automerge copies much of a document for each row a change touches.
 `spreadRows` ([table-doc.ts](model/table-doc.ts)) runs when the host or a browser
-loads a table, so a rewrite of every row takes a small multiple of the table's
+loads a table, and before either applies a large change to one, so a rewrite of every row takes a small multiple of the table's
 size and not hundreds of megabytes.
 
 ### Table writes

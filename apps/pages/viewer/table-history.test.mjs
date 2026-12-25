@@ -56,6 +56,7 @@ function table(rows) {
       // loses the answer, a function runs just before the host takes it.
       const act = h.script.shift();
       if (act === "fail") return FAIL;
+      if (act === "refuse") return { status: "refused", message: "No room." };
       if (typeof act === "function") act();
       if (if_seq !== undefined && if_seq !== doc.seq) return { status: "moved", seq: doc.seq };
       try {
@@ -368,6 +369,47 @@ test("a delete that lands while its answers are lost can still be undone", async
   await settle();
   assert.equal(await h.undo(), null);
   assert.equal(h.cells("b").notes, "Kept");
+});
+
+test("a delete that landed unheard before the host refused it can be undone", async () => {
+  const h = table();
+  await settle();
+  h.lagging = true;
+  h.script = ["lose", "refuse"];
+  assert.equal((await h.perform(deleteRow("b"))).done, false);
+  h.lagging = false;
+  h.sync();
+  await settle();
+  assert.equal(await h.undo(), null);
+  assert.equal(h.cells("b").notes, "Kept");
+});
+
+for (const moved of [false, true])
+  test(`an undo that landed unheard can be redone${moved ? " once the table moves" : ""}`, async () => {
+    const h = table();
+    await h.perform(deleteRow("b"));
+    h.lagging = true;
+    h.script = ["lose", ...Array(7).fill("fail")];
+    assert.equal(await h.undo(), FAIL.message);
+    if (moved) h.script = [() => h.write({ title: "Moved" })];
+    else h.sync();
+    h.lagging = false;
+    assert.equal(await h.undo(), null);
+    assert.equal(h.cells("b").notes, "Kept");
+    assert.equal(await h.redo(), null);
+    assert.equal(h.cells("b"), undefined);
+  });
+
+test("a delete that was given up on and done again is undone once", async () => {
+  const h = table();
+  await h.type("a", "name", "Mine");
+  h.script = Array(8).fill("fail");
+  assert.equal((await h.perform(deleteRow("b"))).done, false);
+  assert.equal((await h.perform(deleteRow("b"))).recorded, true);
+  await h.undo();
+  assert.equal(h.cells("b").notes, "Kept");
+  await h.undo();
+  assert.equal(h.cells("a").name, "A", "the edit before the delete");
 });
 
 test("someone else's delete isn't this person's to undo", async () => {
