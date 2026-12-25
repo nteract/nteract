@@ -1033,7 +1033,7 @@ export class PageSession {
    * `keepalive` lets an edit committed as the tab closes arrive; browsers cap
    * those bodies at 64 KiB, so a larger one goes without it. */
   async saveTable(
-    edit: import("../shared/tables.ts").TableMutation,
+    edit: import("./table-edits.ts").TableEdit,
   ): Promise<import("./table-edits.ts").TableSaveOutcome> {
     if (!this.canWrite)
       return { status: "refused", message: "You need edit access to change this table." };
@@ -1052,10 +1052,12 @@ export class PageSession {
         code?: unknown;
         message?: string;
         current?: import("./table-cell-machine.ts").Cell;
+        seq?: number;
       };
       const message = refusal.message || "The table couldn't be saved.";
       if (refusal.code === "cell_changed")
         return { status: "changed", current: refusal.current ?? null };
+      if (refusal.code === "table_changed") return { status: "moved", seq: refusal.seq ?? 0 };
       const { status } = refusal;
       if (status === undefined || status === 401 || status === 429 || status >= 500)
         return { status: "retryable", message };

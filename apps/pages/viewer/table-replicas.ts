@@ -29,12 +29,18 @@ const UNREADABLE = unavailable("This build can't show this table.");
 const FAILED = unavailable("This table couldn't be loaded.");
 const CLOSED = unavailable("This table isn't available.");
 
-function project(state: string | undefined, doc: unknown, cache: RowCache): TableProjection {
+/** The rows already read, and the last document with what it came to. */
+type Cache = RowCache & { last?: { doc: unknown; projection: TableProjection } };
+
+function project(state: string | undefined, doc: unknown, cache: Cache): TableProjection {
   switch (state) {
     case "ready": {
       if (doc === undefined) return PENDING;
+      if (cache.last?.doc === doc) return cache.last.projection;
       const table = readTable(doc, cache);
-      return table ? { status: "ready", table } : MISSING;
+      const projection: TableProjection = table ? { status: "ready", table } : MISSING;
+      cache.last = { doc, projection };
+      return projection;
     }
     case "absent":
       return MISSING;
@@ -75,15 +81,10 @@ export class TableReplicas {
     const { documentId, save, ...lookups } = this.#options;
     const replica = new HostDocReplica({ ...lookups, derive: () => documentId(tableId) });
     const edits = new TableEdits({ tableId, save, scheduler: lookups.scheduler });
-    const cache: RowCache = { columns: "", rows: new WeakMap() };
+    const cache: Cache = { columns: "", rows: new WeakMap() };
     const table$ = combineLatest([replica.state$.state$, replica.doc$]).pipe(
       map(([state, doc]) => project(state.name, doc, cache)),
-      distinctUntilChanged(
-        (a, b) =>
-          a === b ||
-          (a.status === "ready" && b.status === "ready" && a.table.seq === b.table.seq) ||
-          (a.status === "pending" && b.status === "pending"),
-      ),
+      distinctUntilChanged(),
       shareReplay({ bufferSize: 1, refCount: false }),
     );
     const entry = { table$, edits, replica };

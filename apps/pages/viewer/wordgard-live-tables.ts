@@ -103,32 +103,49 @@ export function wordgardLiveTables({
   ];
 }
 
+/** The table each Page session has asked for and not placed yet. A Page holds
+ * few tables, so trying again asks for the same one. */
+const unplaced = new WeakMap<Tables, string>();
+const CREATE_TRIES = 3;
+
 /**
  * Create a table on the host, then place it at the selection. The host makes
  * the document first, so a node never names a table that failed to save.
+ * Creating is idempotent, so a create whose answer was lost is sent again.
  */
 export async function insertLiveTable(
   editor: import("wordgard/editor").Wordgard,
   tables: Tables | null | undefined,
 ): Promise<void> {
   if (!editor.editable || editor.state.selection instanceof GardSelection.Node) return;
-  const tableId = `table_${Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("")}`;
-  const held = tables?.hold(tableId);
+  if (!tables) throw Error("This Page can't hold live tables.");
+  const tableId =
+    unplaced.get(tables) ??
+    `table_${Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("")}`;
+  const held = tables.hold(tableId);
   if (!held) throw Error("This Page can't hold live tables.");
-  const outcome = await held.edits.run({
-    title: "Untitled table",
-    columns: [
-      { column_id: "name", name: "Name", type: "text" },
-      { column_id: "status", name: "Status", type: "tag" },
-      { column_id: "notes", name: "Notes", type: "markdown" },
-    ],
-    upsert_rows: [{ row_id: "row_1" }, { row_id: "row_2" }, { row_id: "row_3" }],
-  });
+  unplaced.set(tables, tableId);
+  const create = () =>
+    held.edits.run({
+      title: "Untitled table",
+      columns: [
+        { column_id: "name", name: "Name", type: "text" },
+        { column_id: "status", name: "Status", type: "tag" },
+        { column_id: "notes", name: "Notes", type: "markdown" },
+      ],
+      upsert_rows: [{ row_id: "row_1" }, { row_id: "row_2" }, { row_id: "row_3" }],
+    });
+  let outcome = await create();
+  for (let tries = 1; outcome.status === "retryable" && tries < CREATE_TRIES; tries++) {
+    await new Promise((done) => setTimeout(done, 500 * 2 ** tries));
+    outcome = await create();
+  }
   if (outcome.status !== "ok")
     throw Error("message" in outcome ? outcome.message : "The table couldn't be created.");
-  if (!editor.dom.isConnected || !editor.editable) return;
+  if (!editor.dom.isConnected) return;
+  if (!editor.editable) throw Error("You can't edit this Page now, so the table wasn't placed.");
   const { from, to } = editor.state.selection;
   editor.dispatch({
     changes: ChangeSet.create(editor.state.doc, {
@@ -139,4 +156,5 @@ export async function insertLiveTable(
     scrollIntoView: true,
     userEvent: "insert.table",
   });
+  unplaced.delete(tables);
 }

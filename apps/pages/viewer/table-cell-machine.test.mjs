@@ -124,10 +124,15 @@ test("someone else's change asks, and keeping mine writes over the value shown",
 test("bad text typed while a write is unanswered is kept and explained", async () => {
   const h = harness();
   h.commit("One");
-  h.edits.step("a", "name", { type: "invalid", value: "bad", message: "No." });
+  h.edits.step("a", "name", { type: "invalid", value: "bad", base: null, message: "No." });
   assert.equal(h.shown(null), "bad");
   await h.answer({ status: "ok", seq: 1 });
-  assert.deepEqual(h.edits.state("a", "name"), { name: "refused", value: "bad", message: "No." });
+  assert.deepEqual(h.edits.state("a", "name"), {
+    name: "refused",
+    value: "bad",
+    base: "One",
+    message: "No.",
+  });
   assert.equal(h.sent.length, 1);
 });
 

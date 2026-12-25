@@ -52,16 +52,16 @@ import {
 import { previewNodes } from "./PagePreview.tsx";
 import { useStore, type ReadableStore, type Store } from "./store.ts";
 import { cellKey } from "./table-edits.ts";
-import type { TableEdits, TableSaveOutcome } from "./table-edits.ts";
+import type { TableEdits } from "./table-edits.ts";
 import {
-  columnAdded,
-  columnDeleted,
-  columnRetyped,
-  renamed,
-  rowAdded,
-  rowDeleted,
-  type TableRequest,
-  type TableStep,
+  addColumn,
+  addRow,
+  deleteColumn,
+  deleteRow,
+  rename,
+  retype,
+  type Direction,
+  type TableOperation,
 } from "./table-history.ts";
 import { IDLE, shownCell, type Cell, type CellState } from "./table-cell-machine.ts";
 import { browserTableMeasurer } from "./table-metrics.ts";
@@ -205,19 +205,18 @@ function LiveTable({
   const latest = useRef({ rows, table, columns: table.columns, editable });
   latest.current = { rows, table, columns: table.columns, editable };
 
-  const run = useCallback(
-    async (request: TableRequest, record: TableStep): Promise<TableSaveOutcome> => {
+  const perform = useCallback(
+    async (operation: TableOperation): Promise<boolean> => {
       setProblem(null);
       setUndoable(null);
-      const outcome = await edits.run(request, record);
-      if (outcome.status === "refused" || outcome.status === "retryable")
-        setProblem(outcome.message);
-      return outcome;
+      const { done, message } = await edits.perform(operation);
+      setProblem(message);
+      return done;
     },
     [edits],
   );
   const replay = useCallback(
-    async (direction: "undo" | "redo") => {
+    async (direction: Direction) => {
       if (!latest.current.editable) return;
       // The notice's own button goes with the notice.
       if (document.activeElement?.closest(".live-table-problem"))
@@ -228,60 +227,33 @@ function LiveTable({
     },
     [edits],
   );
-  const addRow = useCallback(
+  const newRow = useCallback(
     async (after?: string | null) => {
-      const columnId = latest.current.columns[0]?.id;
-      const row_id = newId("row");
+      const rowId = newId("row");
       setQuery("");
-      const request = {
-        upsert_rows: [{ row_id, ...(after !== undefined && { after_row_id: after }) }],
-      };
-      const outcome = await run(request, rowAdded(request, row_id));
-      if (outcome.status === "ok" && columnId) setActive({ rowId: row_id, columnId });
+      const done = await perform(addRow(rowId, after));
+      const columnId = latest.current.columns[0]?.id;
+      if (done && columnId) setActive({ rowId, columnId });
     },
-    [run],
+    [perform],
   );
-  const addColumn = (after?: string | null) => {
-    const column_id = newId("col");
-    const request = {
-      columns: [
-        {
-          column_id,
-          name: `Column ${table.columns.length + 1}`,
-          ...(after !== undefined && { after_column_id: after }),
-        },
-      ],
-    };
-    return run(request, columnAdded(request, column_id));
-  };
-  const remove = async (request: TableRequest, step: TableStep) => {
-    const outcome = await run(request, step);
-    if (outcome.status === "ok" && step.type === "table") setUndoable(step.done);
-  };
-  const deleteRow = (row: TableRow) => {
+  const newColumn = (after?: string | null) =>
+    perform(addColumn(newId("col"), `Column ${table.columns.length + 1}`, after));
+  const removeRow = async (row: TableRow) => {
     const { rows } = latest.current;
     const at = rows.findIndex(({ id }) => id === row.id);
     const beside = rows[at + 1] ?? rows[at - 1];
     // The menu's button goes with its row, so the focus moves to the next one.
     focusCell(root.current, beside?.id, table.columns[0]?.id ?? "");
-    void remove({ delete_rows: [row.id] }, rowDeleted(latest.current.table, row));
+    if (await perform(deleteRow(row.id))) setUndoable("Row deleted.");
   };
-  const changeColumn = (column: TableColumn, change: ColumnChange) => {
-    const column_id = column.id;
+  const changeColumn = async (column: TableColumn, change: ColumnChange) => {
     if (change === "delete") {
       // The menu's button goes with its column.
       root.current?.focus({ preventScroll: true });
-      void remove({ delete_columns: [column_id] }, columnDeleted(table, column));
-    } else if ("name" in change)
-      void run(
-        { columns: [{ column_id, name: change.name }] },
-        renamed(column_id, column.name, change.name),
-      );
-    else
-      void run(
-        { columns: [{ column_id, type: change.type }] },
-        columnRetyped(table, column, change.type),
-      );
+      if (await perform(deleteColumn(column.id))) setUndoable(`Column “${column.name}” deleted.`);
+    } else if ("name" in change) await perform(rename(column.id, change.name));
+    else await perform(retype(column.id, change.type));
   };
 
   const pending = useRef<Target | null>(null);
@@ -311,7 +283,7 @@ function LiveTable({
             return;
           }
           // Tab in the last cell adds a row, as it does in an inline table.
-          if (move === "next") void addRow();
+          if (move === "next") void newRow();
           else pending.current = target;
         }
         setActive((current) =>
@@ -322,7 +294,7 @@ function LiveTable({
         if (move === "down" || move === "stay") pending.current = target;
       },
     }),
-    [edits, addRow],
+    [edits, newRow],
   );
 
   const choose = (next: Layout) => {
@@ -337,10 +309,10 @@ function LiveTable({
         onAbove={() => {
           const { rows: all } = latest.current.table;
           const index = all.findIndex(({ id }) => id === row.id);
-          void addRow(index > 0 ? all[index - 1].id : null);
+          void newRow(index > 0 ? all[index - 1].id : null);
         }}
-        onBelow={() => void addRow(row.id)}
-        onDelete={() => deleteRow(row)}
+        onBelow={() => void newRow(row.id)}
+        onDelete={() => void removeRow(row)}
       />
     );
   const shared = { rows, columns: table.columns, states, active, actions, editable, rowMenu };
@@ -373,7 +345,7 @@ function LiveTable({
           label="Table title"
           value={table.title}
           editable={editable}
-          onCommit={(title) => void run({ title }, renamed(null, table.title, title))}
+          onCommit={(title) => void perform(rename(null, title))}
         />
         <span className="live-table-count">{count}</span>
         {table.rows.length > 8 && (
@@ -416,8 +388,8 @@ function LiveTable({
           large={large}
           sort={sort}
           onSort={setSort}
-          onAddColumn={(after) => void addColumn(after)}
-          onColumn={changeColumn}
+          onAddColumn={(after) => void newColumn(after)}
+          onColumn={(column, change) => void changeColumn(column, change)}
         />
       ) : (
         <div className="live-table-cards" data-large={large || undefined} ref={scroller}>
@@ -430,7 +402,7 @@ function LiveTable({
         <p className="live-table-empty">{query ? "No rows match." : "No rows yet."}</p>
       )}
       {editable && (
-        <button type="button" className="live-table-add" onClick={() => void addRow()}>
+        <button type="button" className="live-table-add" onClick={() => void newRow()}>
           <Plus size={15} aria-hidden="true" /> Add row
         </button>
       )}
@@ -886,12 +858,14 @@ const TableCell = memo(function TableCell({
         onCommit={(typed, opened, move) => {
           const next = parseCell(column.type, typed);
           const problem = next === null ? null : cellProblem(column.type, next);
-          // A refused value was never the table's, so the edit builds on what is.
-          const base = state.name === "refused" ? value : opened;
           if (problem)
-            step({ type: "invalid", value: typed, message: `A ${column.type} cell ${problem}.` });
-          else if (next !== base) step({ type: "commit", value: next, base });
-          else if (state.name === "refused") step({ type: "discard" });
+            step({
+              type: "invalid",
+              value: typed,
+              base: opened,
+              message: `A ${column.type} cell ${problem}.`,
+            });
+          else if (next !== opened) step({ type: "commit", value: next, base: opened });
           actions.close(target, move);
         }}
         onCancel={() => actions.close(target, "stay")}
