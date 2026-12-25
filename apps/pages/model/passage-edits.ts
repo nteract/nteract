@@ -155,7 +155,7 @@ function invalid(reason: EditRefusalReason, message: string): never {
  * `error`, a refusal an operation raised, as invalid_edit_selector. It
  * keeps the reason and field the operation gave it.
  */
-const selectorRefusal = (error: unknown) => {
+export const selectorRefusal = (error: unknown) => {
   const err = error as Error & EditRefusalMeta;
   return withRefusal(
     Object.assign(Error(err.message), {

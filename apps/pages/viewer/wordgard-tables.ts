@@ -145,6 +145,7 @@ function buildTableDecorations(state: GardState): Decoration.Point.Set {
     const key = views ? keyColumn(node) : -1;
     const problems = key >= 0 ? keyProblems(node, key) : undefined;
     const view = key >= 0 ? viewOrder(state, node, position) : null;
+    const lastPlace = view?.order.reduce<number>((last, place) => Math.max(last, place ?? 0), 0);
     if (view) blockAttrs["data-table-view"] = view.sorted ? "sorted" : "filtered";
     if (view?.sorted) {
       const tracks = `--pages-table-columns: ${layout.columns.map((col) => `${col.widthPct}fr`).join(" ")}`;
@@ -178,9 +179,12 @@ function buildTableDecorations(state: GardState): Decoration.Point.Set {
         const place = view?.order[index];
         if (place === null)
           entries.push([Decoration.Point.attributes({ "data-row-hidden": "true" }), rowPos]);
-        else if (view?.sorted)
+        else if (view && (view.sorted || place === lastPlace))
           entries.push([
-            Decoration.Point.attributes({ role: "row", style: `order: ${place}` }),
+            Decoration.Point.attributes({
+              ...(view.sorted && { role: "row", style: `order: ${place}` }),
+              ...(place === lastPlace && { "data-row-last": "true" }),
+            }),
             rowPos,
           ]);
         const problem = problems?.get(index);
