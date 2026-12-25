@@ -32,6 +32,15 @@ test("a landed edit shows until a file at its revision is drawn", () => {
   assert.deepEqual([drawn.name, drawn.landed], ["idle", []]);
 });
 
+test("an edit answered after a newer file was drawn doesn't cover that file", () => {
+  const { state } = run([
+    added("a"),
+    { type: "drawn", revision: 3 },
+    { type: "saved", revision: 2 },
+  ]);
+  assert.deepEqual([state.name, state.landed], ["idle", []]);
+});
+
 test("an edit with no answer is sent again under its own id; edits behind it wait", () => {
   const { state, effects } = run([
     added("a"),

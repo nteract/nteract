@@ -14,7 +14,9 @@
  * cell reach the host in that order. An edit leaves `queue` when the host
  * answers: into `landed` with the revision that holds it, or out with
  * `refused` set. It leaves `landed` when a file at that revision or later is
- * drawn, so a cell never flips back to its old value in between.
+ * drawn, so a cell never flips back to its old value in between. A file can
+ * also arrive before the answer: an edit it already holds never enters
+ * `landed`, where it would cover a newer write by someone else.
  */
 import { defineMachine, reject } from "../shared/machine.ts";
 import type { RowOperation } from "../model/source-rows.ts";
@@ -24,6 +26,8 @@ export type KeyedEditsState = {
   name: "idle" | "saving" | "waiting";
   queue: readonly KeyedEdit[];
   landed: readonly (KeyedEdit & { revision: number })[];
+  /** The newest source revision drawn. */
+  drawn: number;
   attempt: number;
   refused: string | null;
 };
@@ -42,6 +46,7 @@ const INITIAL: KeyedEditsState = {
   name: "idle",
   queue: [],
   landed: [],
+  drawn: 0,
   attempt: 0,
   refused: null,
 };
@@ -81,6 +86,7 @@ export const keyedEditsMachine = defineMachine<KeyedEditsState, KeyedEditsEvent,
         return {
           state: {
             ...state,
+            drawn: event.revision,
             landed: state.landed.filter(({ revision }) => revision > event.revision),
           },
           effects: [],
@@ -97,7 +103,10 @@ export const keyedEditsMachine = defineMachine<KeyedEditsState, KeyedEditsEvent,
     switch (event.type) {
       case "saved":
         return answered(state, {
-          landed: [...state.landed, { ...state.queue[0], revision: event.revision }],
+          landed:
+            event.revision > state.drawn
+              ? [...state.landed, { ...state.queue[0], revision: event.revision }]
+              : state.landed,
         });
       case "refused":
         return answered(state, { refused: event.message });

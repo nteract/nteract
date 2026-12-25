@@ -193,7 +193,7 @@ Give a CSV or JSON source a key column and it takes row writes: set_source with 
 ${edit("add-runs-001", [{ op: "upsert_rows", source_id: "runs", rows: [{ run_id: "run-12", status: "done", score: 0.91 }] }])}
 Send only the rows and columns that change. upsert_rows adds a row whose key is new; patch_rows refuses one with row_not_found; delete_rows takes keys. Row writes name no source_revision, so agents writing at the same time all land, and the later write to one cell wins. Values match their column's type (read source_id for key and columns); null clears a cell. Don't resend the whole file to change rows.
 
-Read rows with read_page, source_id and rows: {"where":{"status":["running","failed"]},"columns":["score"],"limit":50}. matched counts every match; pass next_after as rows.after to go on.
+Read rows with read_page, source_id and rows: {"where":{"status":["running","failed"]},"columns":["score"],"limit":50}. where also takes bounds, as {"score":{"gte":0.5}}. matched counts every match; pass next_after as rows.after to go on.
 
 To copy any named source (JavaScript module, CSS, JSON, CSV, Parquet, WAV, or binary) from a readable Project or Page onto your Page with provenance tracking, pass source_from on set_source:
 ${edit("install-component-001", [{ op: "set_source", source_id: "pareto-quadrant", source_from: { project_id: "<project_id>", source_id: "pareto-quadrant", revision: "1" } }])}

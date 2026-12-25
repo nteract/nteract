@@ -41,6 +41,8 @@ const FOOTER_PX = 45;
 const MAX_ROWS_SHOWN = 16;
 const OVERSCAN = 10;
 const MAX_RETRY_MS = 15_000;
+const MAX_LOAD_RETRIES = 6;
+const backoff = (attempt: number) => timer(Math.min(MAX_RETRY_MS, 500 * 2 ** attempt));
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -96,9 +98,7 @@ export function mountKeyed(
     model.update((current) => (current.edits === state ? current : { ...current, edits: state }));
     for (const effect of effects) {
       if (effect.type === "startTimer")
-        timer(Math.min(MAX_RETRY_MS, 500 * 2 ** effect.attempt)).subscribe(() =>
-          dispatch({ type: "retry" }),
-        );
+        backoff(effect.attempt).subscribe(() => dispatch({ type: "retry" }));
       else
         writer?.saveSourceRows?.(effect.edit.op, effect.edit.id).then(
           (revision) => dispatch({ type: "saved", revision }),
@@ -116,13 +116,23 @@ export function mountKeyed(
           },
         );
     }
+    if (stopped && !state.queue.length) window.removeEventListener("beforeunload", leaving);
   };
+  // The open cell's text becomes an edit when the grid or the tab goes away,
+  // and a tab with edits the host hasn't answered asks before it closes.
+  const openCell: { commit: () => void } = { commit: () => {} };
+  const leaving = (event: BeforeUnloadEvent) => {
+    openCell.commit();
+    if (model.snapshot().edits.queue.length) event.preventDefault();
+  };
+  window.addEventListener("beforeunload", leaving);
 
   // The newest version wanted. A load in flight finishes and draws before the
   // next starts, so a source that changes faster than it loads still moves.
   let wanted: ProjectedSource | null = null;
   let loading = false;
   let drawn = "";
+  let failures = 0;
   const load = async () => {
     if (loading) return;
     loading = true;
@@ -134,11 +144,18 @@ export function mountKeyed(
         const text = new TextDecoder().decode(await sources.bytes(version));
         const table = readTable(text, version.media_type, key, columns);
         if (stopped) break;
+        failures = 0;
         model.update((current) => ({ ...current, table, problem: null }));
         dispatch({ type: "drawn", revision: Number(version.revision) });
         markDrawnVersion(container, version);
       } catch (error) {
-        if (!stopped) model.update((current) => ({ ...current, problem: errorText(error) }));
+        if (stopped) break;
+        model.update((current) => ({ ...current, problem: errorText(error) }));
+        // A file that can't be read as rows stays that way until the next one.
+        if ((error as { code?: string }).code === "invalid_rows") continue;
+        drawn = "";
+        if (failures++ < MAX_LOAD_RETRIES) backoff(failures).subscribe(() => void load());
+        break;
       }
     }
     loading = false;
@@ -157,11 +174,14 @@ export function mountKeyed(
       canEdit={() => !!writer?.saveSourceRows && writer.canWrite === true}
       edit={(op) => dispatch({ type: "edit", edit: { id: crypto.randomUUID(), op } })}
       sourceId={id}
+      openCell={openCell}
     />,
   );
   return {
     destroy() {
+      openCell.commit();
       stopped = true;
+      if (!model.snapshot().edits.queue.length) window.removeEventListener("beforeunload", leaving);
       subscription.unsubscribe();
       container.style.removeProperty("--dataframe-height");
       applyDataframeWide(container, null);
@@ -176,18 +196,25 @@ function KeyedGrid({
   canEdit,
   edit,
   sourceId,
+  openCell,
 }: {
   container: HTMLElement;
   model: Store<GridModel>;
   canEdit: () => boolean;
   edit: (op: RowOperation) => void;
   sourceId: string;
+  openCell: { commit: () => void };
 }) {
   const state = useStore(model);
   const table = useMemo(() => shownTable(state), [state]);
   const [filter, setFilter] = useState("");
   const [active, setActive] = useState<Cell | null>(null);
-  const [editing, setEditing] = useState<{ cell: Cell; text: string; before: string } | null>(null);
+  const [editing, setEditing] = useState<{
+    cell: Cell;
+    column: string;
+    text: string;
+    before: string;
+  } | null>(null);
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [top, setTop] = useState(0);
@@ -254,6 +281,16 @@ function KeyedGrid({
     row?.cells[active.column]?.focus({ preventScroll: false });
   });
 
+  // The open cell can leave the drawn rows: scrolled or filtered away, deleted
+  // by someone else, or in a file whose columns moved.
+  const leaveCell = useRef<() => void>(() => {});
+  const shows =
+    !editing ||
+    (visible.includes(editing.cell.key) && columns[editing.cell.column]?.name === editing.column);
+  useEffect(() => {
+    if (!shows) leaveCell.current();
+  }, [shows]);
+
   if (!table)
     return <p className="wordgard-dataframe-missing">{state.problem ?? "Loading table…"}</p>;
 
@@ -264,7 +301,7 @@ function KeyedGrid({
     setActive(cell);
     if (editable && cell.column !== keyIndex) {
       setProblem(null);
-      setEditing({ cell, text: typed ?? before, before });
+      setEditing({ cell, column: columns[cell.column].name, text: typed ?? before, before });
     }
   };
   /** Send the open cell's text when this person changed it: a value that
@@ -273,8 +310,13 @@ function KeyedGrid({
   const commit = (): boolean => {
     if (!editing) return true;
     const { cell, text, before } = editing;
-    const column = columns[cell.column];
     if (text !== before) {
+      const column = columns.find(({ name }) => name === editing.column);
+      if (!column || !table.rows.has(cell.key)) {
+        setProblem("This cell was removed while it was open, so its edit was not saved.");
+        setEditing(null);
+        return true;
+      }
       let value: CellValue;
       try {
         value = parseTyped(column, text);
@@ -291,6 +333,10 @@ function KeyedGrid({
     setProblem(null);
     setEditing(null);
     return true;
+  };
+  openCell.commit = commit;
+  leaveCell.current = () => {
+    if (!commit()) setEditing(null);
   };
   /** The cell `rows` down and `cells` across, wrapping at a row's ends. */
   const moved = (from: Cell, rows: number, cells: number): Cell => {
@@ -339,7 +385,12 @@ function KeyedGrid({
       if (commit()) {
         let next = moved(cell, 0, event.shiftKey ? -1 : 1);
         if (next.column === keyIndex) next = moved(next, 0, event.shiftKey ? -1 : 1);
-        begin(next);
+        // Past the first or last cell there is nothing to open: the edit just
+        // made isn't in the drawn table yet, so opening it would show the old
+        // value.
+        const stays = next.key === cell.key && next.column === cell.column;
+        if (stays || next.column === keyIndex) go(next);
+        else begin(next);
       }
     } else return;
     event.preventDefault();
@@ -368,6 +419,8 @@ function KeyedGrid({
     state.edits.refused ??
     state.problem ??
     (state.edits.name === "waiting" ? "Can't reach the server. Trying again…" : null);
+  // One cell takes Tab: the active one, or the first drawn when it isn't there.
+  const tabStop = active && visible.includes(active.key) ? active : { key: visible[0], column: 0 };
   const count = (n: number) => n.toLocaleString("en-US");
   return (
     <div
@@ -386,12 +439,17 @@ function KeyedGrid({
         <table
           className="keyed-grid-table"
           role="grid"
+          aria-label={`Rows of ${sourceId}`}
           aria-rowcount={order.length + 1}
           style={{ width: widths.reduce((sum, width) => sum + width, 0) }}
         >
           <colgroup>
             {widths.map((width, index) => (
-              <col key={columns[index].name} style={{ width }} />
+              <col
+                key={columns[index].name}
+                // The key column stays in view, so it leaves a phone some room.
+                style={{ width: index === keyIndex ? `min(${width}px, 40vw)` : width }}
+              />
             ))}
           </colgroup>
           <thead>
@@ -417,14 +475,13 @@ function KeyedGrid({
                   const cell = { key, column: index };
                   const open = editing?.cell.key === key && editing.cell.column === index;
                   const isActive = active?.key === key && active.column === index;
+                  const isTabStop = tabStop.key === key && tabStop.column === index;
                   const text = String(valueOf(key, index) ?? "");
                   return (
                     <td
                       key={column.name}
                       role="gridcell"
-                      tabIndex={
-                        isActive || (!active && first + offset === 0 && index === 0) ? 0 : -1
-                      }
+                      tabIndex={isTabStop ? 0 : -1}
                       aria-readonly={!editable || index === keyIndex}
                       data-key-column={index === keyIndex ? "" : undefined}
                       data-type={column.type}
@@ -507,9 +564,15 @@ function KeyedGrid({
         {editable && (
           <button
             type="button"
-            disabled={!active || !table.rows.has(active.key)}
+            // Only a row in view: the filter or a scroll can hide the active one.
+            disabled={!active || !visible.includes(active.key)}
             onClick={() => {
-              edit({ op: "delete_rows", source_id: sourceId, keys: [active!.key] });
+              edit({
+                op: "delete_rows",
+                source_id: sourceId,
+                key: shape!.key,
+                keys: [active!.key],
+              });
               setActive(null);
               setEditing(null);
             }}

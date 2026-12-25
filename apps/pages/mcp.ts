@@ -151,7 +151,13 @@ const readSelectors = {
   source_id: { ...string, description: "Read source text/summary + history." },
   rows: {
     type: "object",
-    description: "Keyed source_id: {where:{col:value|[values]}, columns, limit, after}.",
+    description: "Keyed source_id.",
+    properties: {
+      where: { type: "object", description: "{col:value|[values]|{gt,gte,lt,lte}}" },
+      columns: { type: "array", items: string },
+      limit: integer,
+      after: string,
+    },
   },
   views: { ...boolean, description: "List views." },
   view_id: { ...string, description: "Read view spec." },
@@ -260,7 +266,7 @@ const editOperation = {
     source_id: string,
     name: string,
     source_revision: { ...nullableString, description: "Revision (omit to create)." },
-    key: { ...nullableString, description: "set_source: key column, for row ops." },
+    key: { ...nullableString, description: "set_source: key column." },
     rows: { type: "array", items: { type: "object" } },
     keys: { type: "array", items: string },
     view_id: string,

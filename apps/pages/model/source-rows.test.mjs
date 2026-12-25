@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as A from "@automerge/automerge";
 import {
+  MAX_TABLE_ROWS,
   applyRows,
   checkRowOperation,
   checkRowSelection,
@@ -160,6 +161,87 @@ test("a JSON table keeps its values' own types, and its columns with no rows lef
   assert.deepEqual(
     readTable(writeTable(empty), JSON_TYPE, "id", table.shape.columns).shape,
     table.shape,
+  );
+});
+
+test("an integer key names one row however it is typed", () => {
+  const table = readTable("id,note\n7,a\n", CSV, "id");
+  const edited = applyRows(table, upsert({ id: " 7 ", note: "b" }, { id: "8 ", note: "c" })).table;
+  const text = writeTable(edited);
+  assert.equal(text, "id,note\n7,b\n8,c\n");
+  assert.deepEqual([...readTable(text, CSV, "id").rows.keys()], [...edited.rows.keys()]);
+});
+
+test("a key is never blank, rounded, or read against another column", () => {
+  const table = readTable("id,rank\n9007199254740992,1\n9007199254740993,2\n1,3\n", CSV, "id");
+  const remove = (keys, extra) => ({ op: "delete_rows", source_id: "runs", keys, ...extra });
+  for (const op of [upsert({ id: " " }), remove([" "]), upsert({ id: null })])
+    assert.throws(() => applyRows(table, op), refused("invalid_rows", /names its id/));
+  // The JSON number 9007199254740993 arrives as its neighbour.
+  for (const op of [remove([2 ** 53]), patch({ id: 2 ** 53, rank: 9 })])
+    assert.throws(() => applyRows(table, op), refused("invalid_rows", /write it as a string/));
+  const exact = applyRows(table, remove(["9007199254740993"])).table;
+  assert.deepEqual([...exact.rows.keys()], ["9007199254740992", "1"]);
+  const rekeyed = readTable(writeTable(table), CSV, "rank");
+  assert.throws(
+    () => applyRows(rekeyed, checkRowOperation(remove(["1"], { key: "id" }))),
+    refused("invalid_rows", /key is now rank/),
+  );
+});
+
+test("a number JSON can't hold exactly is refused before a rewrite rounds it", () => {
+  const read = (n) => () => readTable(`[{"id":"a","n":${n}}]`, JSON_TYPE, "id");
+  assert.throws(read("9007199254740993"), refused("invalid_rows", /past 2\^53/));
+  assert.throws(read("1e400"), refused("invalid_rows", /past 2\^53/));
+  assert.doesNotThrow(read("9007199254740991"));
+});
+
+test("a table has a row and a cell limit, however small its file", () => {
+  const rows = (count) => Array.from({ length: count }, (_, id) => ({ id }));
+  const table = readTable(
+    `id\n${rows(MAX_TABLE_ROWS)
+      .map(({ id }) => id)
+      .join("\n")}`,
+    CSV,
+    "id",
+  );
+  assert.throws(
+    () => applyRows(table, upsert({ id: MAX_TABLE_ROWS })),
+    refused("invalid_rows", /up to 50,000 rows/),
+  );
+  const names = Array.from({ length: 256 }, (_, n) => `c${n}`);
+  const wide = [names, ...rows(2000).map(({ id }) => [id, ...names.slice(1).map(() => "")])];
+  assert.throws(
+    () => readTable(wide.map((cells) => cells.join(",")).join("\n"), CSV, "c0"),
+    refused("invalid_rows", /500,000 cells/),
+  );
+  // Refused while the names are counted: a cell for each would be 36 million.
+  const sparse = JSON.stringify(rows(6000).map(({ id }) => ({ id, [`c${id}`]: 1 })));
+  assert.throws(() => readTable(sparse, JSON_TYPE, "id"), refused("invalid_rows", /500,000 cells/));
+  const long = JSON.stringify([{ id: 1, ["x".repeat(100_000)]: {} }]);
+  assert.throws(
+    () => readTable(long, JSON_TYPE, "id"),
+    (error) => error.message.length < 300,
+  );
+});
+
+test("a filter takes bounds, and a value in either spelling", () => {
+  const table = readTable(
+    "id,n,day\na,2,2026-01-05\nb,10,2026-02-01\nc,,\nd,30,2026-03-01\n",
+    CSV,
+    "id",
+  );
+  const ids = (where) => selectRows(table, checkRowSelection({ where })).rows.map(({ id }) => id);
+  assert.deepEqual(ids({ n: { gte: 10 } }), ["b", "d"]);
+  assert.deepEqual(ids({ n: { gt: "2", lt: 30 } }), ["b"]);
+  assert.deepEqual(ids({ day: { gte: "2026-01-05", lte: "2026-02-01" } }), ["a", "b"]);
+  assert.deepEqual(ids({ n: "10" }), ["b"]);
+  assert.deepEqual(ids({ n: null }), ["c"]);
+  for (const bad of [{ n: {} }, { n: { above: 1 } }, { n: { gt: null } }, { n: [[1]] }])
+    assert.throws(() => ids(bad), refused("invalid_rows", /rows\.where\.n is a value/));
+  assert.throws(
+    () => checkRowSelection({ source_id: "runs", where: {} }),
+    refused("invalid_rows", /source_id goes beside rows/),
   );
 });
 

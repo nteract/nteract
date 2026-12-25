@@ -161,7 +161,7 @@ export type SourceEditReceipt =
  * history state: each raises `revision` and replaces the state its run
  * started, until ROW_RUN_MS after `rows_since` or a set_source, which starts
  * a new state. The state before a run, such as the last whole-file upload,
- * stays.
+ * stays, and so does a state a table or view is pinned to.
  *
  * A tombstone replaces a deleted source's whole entry. Its id is retired: no
  * read returns it as a source, it still counts toward MAX_SOURCE_IDS, and a
@@ -850,7 +850,15 @@ export function setSourceRows(
     assetId,
     by: writer,
     at = new Date().toISOString(),
-  }: { from: string; assetId: string; by: StoredAuthor; at?: string },
+    pinned = () => false,
+  }: {
+    from: string;
+    assetId: string;
+    by: StoredAuthor;
+    at?: string;
+    /** Whether a table or view on the Page is pinned to `revision`. */
+    pinned?: (revision: string) => boolean;
+  },
 ): string {
   const by = boundedWriter(writer);
   if (!validWriter(by) || !validTime(at)) throw Error("A source write needs its writer and time");
@@ -869,7 +877,8 @@ export function setSourceRows(
   const inRun =
     validTime(entry.rows_since) && Date.parse(at) - Date.parse(entry.rows_since) < ROW_RUN_MS;
   if (!inRun) entry.rows_since = at;
-  history.splice(history.length - (inRun ? 1 : 0), inRun ? 1 : 0, {
+  const replaced = inRun && !pinned(previous.source_revision) ? 1 : 0;
+  history.splice(history.length - replaced, replaced, {
     revision,
     name: previous.name,
     ...current,

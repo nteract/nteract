@@ -5,13 +5,15 @@
  * the Parquet schema, so a column of digits stored as text stays text.
  *
  * CSV has no nested or binary cells: a list or struct is written as its JSON
- * text, and a binary column refuses. An empty string and a NaN become null.
+ * text, and a binary or duration column refuses, as an infinity does. An empty
+ * string and a NaN become null. A time of day is written as 09:30:00.
  */
 import { DataType, tableFromIPC, type Vector } from "apache-arrow";
 import { exactCell } from "./dataset-preview.ts";
 import { markSiftTrapped, siftTrapped } from "./sift-health.ts";
 import {
   MAX_TABLE_COLUMNS,
+  MAX_TABLE_ROWS,
   writeTable,
   type CellValue,
   type Column,
@@ -19,7 +21,6 @@ import {
 } from "../model/source-rows.ts";
 import { CSV_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 
-const MAX_ROWS = 100_000;
 const MAX_DECODED = 32 * 1024 * 1024;
 /** Digits of a timestamp's count that are below one second, by Arrow unit. */
 const FRACTION_DIGITS = [0, 3, 6, 9];
@@ -60,6 +61,8 @@ function csvCells(name: string, vector: Vector): CellValue[] {
   const type = valueType(vector.type);
   if (DataType.isBinary(type) || DataType.isLargeBinary(type) || DataType.isFixedSizeBinary(type))
     refuse(`The column ${name} holds binary data, which a keyed source can't store as rows`);
+  if (DataType.isDuration(type) || DataType.isInterval(type))
+    refuse(`The column ${name} holds durations, which a keyed source can't store as rows`);
   const count = (row: number) => String(exactCell(vector, row));
   const text = (row: number): CellValue => {
     if (DataType.isDate(type)) {
@@ -69,10 +72,16 @@ function csvCells(name: string, vector: Vector): CellValue[] {
     }
     if (DataType.isTimestamp(type))
       return isoTime(BigInt(count(row)), FRACTION_DIGITS[type.unit], type.timezone ? "Z" : "");
+    if (DataType.isTime(type))
+      return isoTime(BigInt(count(row)), FRACTION_DIGITS[type.unit], "").slice(11);
     if (DataType.isDecimal(type)) return decimal(count(row), type.scale);
     const value: unknown = vector.get(row);
     if (value === null || value === undefined || value === "") return null;
-    if (typeof value === "number") return Number.isFinite(value) ? String(value) : null;
+    if (typeof value === "number") {
+      if (Math.abs(value) === Infinity)
+        refuse(`The column ${name} holds an infinity, which a keyed source can't store`);
+      return Number.isNaN(value) ? null : String(value);
+    }
     if (typeof value === "object")
       return JSON.stringify(value, (_, item: unknown) =>
         typeof item === "bigint" ? item.toString() : item,
@@ -90,7 +99,7 @@ export async function parquetRows(bytes: Uint8Array): Promise<{ text: string; co
   if (siftTrapped(sift)) throw Error("Sift trapped earlier in this isolate");
   let ipc: Uint8Array;
   try {
-    ipc = sift.parquet_to_ipc_bounded(bytes, MAX_ROWS, MAX_TABLE_COLUMNS, MAX_DECODED);
+    ipc = sift.parquet_to_ipc_bounded(bytes, MAX_TABLE_ROWS, MAX_TABLE_COLUMNS, MAX_DECODED);
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) markSiftTrapped(sift);
     refuse(`This Parquet file can't be read as rows: ${String(error).slice(0, 200)}`);

@@ -146,7 +146,4 @@
   .keyed-grid-footer input {
     width: 96px;
   }
-  .wordgard-document .keyed-grid table.keyed-grid-table [data-key-column] {
-    max-width: 40vw;
-  }
 }
