@@ -235,6 +235,14 @@ test("targeted reads produce passages or hits; broad reads produce none", async 
       ["hit", "fade"],
     ],
   );
+  const anyCase = { search: ["FADE"] };
+  assert.equal(readTargets(doc, anyCase, await readBody(doc, anyCase)).length, 2);
+  // Both sections share a block; only the named section's hits are marked.
+  const scoped = { section: "Rollout", search: ["o"], context_nodes: 0 };
+  assert.deepEqual(
+    readTargets(doc, scoped, await readBody(doc, scoped)).map((hit) => resolve(doc, hit).quote),
+    ["o", "o", "o"],
+  );
   const many = { search: ["e"] };
   assert.deepEqual(readTargets(doc, many, await readBody(doc, many)), []);
 

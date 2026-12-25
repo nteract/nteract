@@ -1172,6 +1172,7 @@ const moduleHintFields = new Set([
   "include_images",
   "max_images",
   "max_image_bytes",
+  "outline",
   "outline_offset",
   "outline_limit",
   "max_bytes",

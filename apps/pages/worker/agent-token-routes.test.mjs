@@ -171,6 +171,7 @@ async function memberCreates(env, { ownerToken, sharerToken = ownerToken, member
     include_images: false,
     max_images: 4,
     max_image_bytes: 5242880,
+    outline: "nodes",
     outline_offset: 0,
     outline_limit: 50,
     max_bytes: 131072,

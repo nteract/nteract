@@ -142,7 +142,7 @@ test("default and block-id reads return position and markdown in document order 
   assert.equal(selected.nodes[1].node_id, laterNode);
   for (const block of read(doc).blocks)
     assert.deepEqual(Object.keys(block).sort(), ["markdown", "position"]);
-  assert.deepEqual(selected.selection, { type: "nodes", node_ids: ids });
+  assert.deepEqual(selected.selection, { type: "nodes", node_ids: ids, complete: true });
 });
 
 test("a section inside one rich block includes its heading and children until a same-level heading", () => {
@@ -172,9 +172,14 @@ test("a section inside one rich block includes its heading and children until a 
     type: "section",
     section: "Target 🌊",
     section_occurrence: 1,
+    complete: true,
   });
-  assert.deepEqual(result.outline[5].heading_path, ["Intro", "Target 🌊", "Child"]);
-  assert.deepEqual(result.outline[6].heading_path, ["Intro", "Stop"]);
+  // The outline lists the section's nodes, with their full heading paths.
+  assert.deepEqual(
+    result.outline.map((entry) => entry.node_id),
+    result.blocks[0].nodes,
+  );
+  assert.deepEqual(result.outline[3].heading_path, ["Intro", "Target 🌊", "Child"]);
 });
 
 test("sections span blocks and respect headings in excluded blocks as boundaries", () => {
@@ -407,11 +412,13 @@ test("invalid selectors are typed and never mutate the captured document", () =>
     { search: ["Body"], node_ids: [heading] },
     { section: "" },
     { section: "a".repeat(1025) },
+    { outline: "all" },
+    { outline: true },
     { section: 1 },
     { section_occurrence: 1 },
     { section: "Heading", section_occurrence: 0 },
     { section: "Heading", section_occurrence: 1.5 },
-    { section: "Heading", search: ["Body"] },
+    { section: "Heading", search: ["Body"], node_ids: [heading] },
     { search: [] },
     { search: "Body" },
     { search: [""] },
@@ -729,7 +736,7 @@ test("node_ids select nodes with their uncapped fields", async () => {
   // A node's id selects that node in nodes, with every item listed.
   const named = read(doc, { node_ids: [ids[1]] });
   assert.deepEqual(named.blocks, []);
-  assert.deepEqual(named.selection, { type: "nodes", node_ids: [ids[1]] });
+  assert.deepEqual(named.selection, { type: "nodes", node_ids: [ids[1]], complete: true });
   assert.equal(named.nodes.length, 1);
   const [node] = named.nodes;
   assert.equal(node.node_id, ids[1]);
@@ -800,4 +807,136 @@ test("image discovery bounds asset and occurrence metadata and validates lowerab
     { max_images: 0.5 },
   ])
     assert.throws(() => read(doc, args), expectedError(400, "invalid_read_selector"));
+});
+
+test("toc measures every heading's section as a section read returns it", () => {
+  const doc = page([
+    { id: "one", markdown: "Lead\n\n# A\n\nこんにちは\n\n## Same\n\nOne\n\n### Deep\n\nTwo" },
+    { id: "two", markdown: "Three\n\n## Same\n\n# A\n\n> # Quoted" },
+  ]);
+  const { toc, outline } = read(doc, { include_content: false });
+  assert.deepEqual(
+    toc.map(({ heading, level, occurrence, anchor, node_count }) => [
+      heading,
+      level,
+      occurrence,
+      anchor,
+      node_count,
+    ]),
+    [
+      ["A", 1, 1, "a", 8],
+      ["Same", 2, 1, "same", 5],
+      ["Deep", 3, 1, "deep", 3],
+      ["Same", 2, 2, "same-1", 1],
+      ["A", 1, 2, "a-1", 2],
+    ],
+  );
+  for (const entry of toc) {
+    const section = read(doc, { section: entry.heading, section_occurrence: entry.occurrence });
+    assert.equal(section.outline[0].node_id, entry.node_id);
+    assert.equal(section.outline.length, entry.node_count);
+    assert.equal(
+      section.outline.reduce((sum, node) => sum + node.markdown_bytes, 0),
+      entry.section_bytes,
+    );
+  }
+  assert.equal(outline.length, 11);
+  assert.deepEqual(
+    read(page([{ id: "one", markdown: "No headings" }]), { outline: "toc" }).toc,
+    [],
+  );
+});
+
+test("outline chooses none, toc or the selected nodes", () => {
+  const doc = page([{ id: "one", markdown: "# A\n\nOne\n\n# B\n\nTwo\n\nThree" }]);
+  const ids = nodeAddresses(doc, "one");
+  const listed = (args) => {
+    const { toc, outline } = read(doc, args);
+    return [toc?.length, outline?.map((entry) => entry.node_id)];
+  };
+  for (const [args, expected] of [
+    [{}, [undefined, ids]],
+    [{ outline: "nodes" }, [undefined, ids]],
+    [{ outline: "toc" }, [2, undefined]],
+    [{ outline: "none" }, [undefined, undefined]],
+    [{ include_content: false }, [2, ids]],
+    [{ include_content: false, outline: "nodes" }, [undefined, ids]],
+    [{ include_content: false, outline: "toc" }, [2, undefined]],
+    [{ include_content: false, outline: "none" }, [undefined, undefined]],
+    [{ section: "B" }, [undefined, ids.slice(2)]],
+    [{ section: "B", outline: "toc" }, [2, undefined]],
+    [{ search: ["two"], context_nodes: 0 }, [undefined, [ids[3]]]],
+    [{ node_ids: [ids[1]] }, [undefined, [ids[1]]]],
+  ])
+    assert.deepEqual(listed(args), expected, JSON.stringify(args));
+});
+
+test("search ignores case and reports each match with its place and a snippet", () => {
+  const long = `${"🌊".repeat(200)} The NEEDLE here ${"🌊".repeat(200)}`;
+  const doc = page([
+    { id: "one", markdown: `# Top\n\n## Sub\n\nA Needle.\n\n- item\n- needle item\n\n${long}` },
+  ]);
+  const ids = nodeAddresses(doc, "one");
+  for (const include_content of [true, false]) {
+    const result = read(doc, { search: ["nEEdle"], context_nodes: 0, include_content });
+    assert.equal(result.blocks.length, include_content ? 1 : 0);
+    assert.equal(result.selection.matched_nodes, 3);
+    assert.equal(result.selection.complete, true);
+    assert.deepEqual(
+      result.matches.map(({ node_id, type, heading_path }) => [node_id, type, heading_path]),
+      [
+        [ids[2], "paragraph", ["Top", "Sub"]],
+        [ids[3], "bullet-list", ["Top", "Sub"]],
+        [ids[4], "paragraph", ["Top", "Sub"]],
+      ],
+    );
+    assert.equal(result.matches[0].snippet, "A Needle.");
+    const { snippet } = result.matches[2];
+    assert.match(snippet, /^….*The NEEDLE here.*…$/u);
+    assert.ok(snippet.length <= 164, String(snippet.length));
+    assert.ok(snippet.isWellFormed());
+    assert.ok(long.includes(snippet.slice(1, -1)));
+  }
+  assert.deepEqual(read(doc, { search: ["absent"] }).matches, []);
+  assert.equal(read(doc, { section: "Sub" }).matches, undefined);
+});
+
+test("section and search together keep hits and their context inside the section", () => {
+  const doc = page([
+    { id: "one", markdown: "needle before\n\n# A\n\nneedle in A" },
+    { id: "two", markdown: "# A\n\nmiddle\n\nneedle at the end\n\n# B\n\nneedle in B" },
+  ]);
+  const ids = nodeAddresses(doc, "two");
+  const result = read(doc, {
+    section: "A",
+    section_occurrence: 2,
+    search: ["needle"],
+    context_nodes: 2,
+  });
+  assert.deepEqual(
+    result.blocks.map((block) => block.nodes),
+    [ids.slice(0, 3)],
+  );
+  assert.deepEqual(
+    result.matches.map((match) => match.node_id),
+    [ids[2]],
+  );
+  assert.deepEqual(result.selection, {
+    type: "search",
+    section: "A",
+    section_occurrence: 2,
+    search: ["needle"],
+    context_nodes: 2,
+    matched_nodes: 1,
+    complete: true,
+  });
+  // A hit on the section's first node takes no context from before it.
+  assert.deepEqual(
+    read(doc, { section: "B", search: ["b"], context_nodes: 1 }).blocks[0].nodes,
+    ids.slice(3, 5),
+  );
+  assert.throws(
+    () => read(doc, { section: "A", search: ["needle"] }),
+    expectedError(409, "ambiguous_section"),
+  );
 });

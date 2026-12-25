@@ -502,6 +502,13 @@ test("HTTP-equivalent input validation rejects unknown options and invalid budge
     { max_bytes: 1.2 },
     { outline_limit: 0 },
     { outline_offset: -1 },
+    { outline: "all" },
+    { outline: true },
+    { outline: null },
+    { outline: "none", outline_limit: 1 },
+    { outline: "none", outline_offset: 0 },
+    { outline: "toc", outline_limit: 1 },
+    { outline: "toc", outline_offset: 0 },
     { comments: "private" },
     null,
     [],
@@ -569,8 +576,11 @@ test("a small search read pages down its outline before rejecting fitting conten
   assert.match(result.body.blocks[0].markdown, /Paragraph 74/);
   assert.ok(Buffer.byteLength(JSON.stringify(result.body)) + 512 <= 4096);
   assert.ok(result.body.outline.entries.length > 0 && result.body.outline.entries.length < 100);
+  // The outline covers the hit and its two neighbors.
+  assert.equal(result.body.outline.total, 3);
   assert.equal(result.body.outline.next_offset, result.body.outline.entries.length);
   const next = await read(doc, {
+    search: ["Paragraph 74 "],
     include_content: false,
     outline_offset: result.body.outline.next_offset,
     revision: result.body.revision,
@@ -1021,4 +1031,209 @@ test("read budgets reserve all post-host image manifest enrichment", async (t) =
     );
     assert.ok(Buffer.byteLength(JSON.stringify(bounded.body)) <= max_bytes);
   } else assert.equal(bounded.body.code, "read_budget_exceeded");
+});
+
+const size = (value) => Buffer.byteLength(JSON.stringify(value));
+
+test("outline selects what a read lists beside its content", async (t) => {
+  const { doc } = fixture(t);
+  const listed = async (args) => {
+    const { status, body } = await read(doc, args);
+    assert.equal(status, 200, JSON.stringify(body));
+    return [body.toc?.length, body.outline?.total, body.truncated];
+  };
+  assert.deepEqual(await listed({ comments: "none" }), [undefined, 4, false]);
+  assert.deepEqual(await listed({ outline: "none" }), [undefined, undefined, false]);
+  assert.deepEqual(await listed({ outline: "toc" }), [2, undefined, false]);
+  assert.deepEqual(await listed({ section: "First" }), [undefined, 2, false]);
+  assert.deepEqual(await listed({ section: "First", outline: "toc" }), [2, undefined, false]);
+  assert.deepEqual(await listed({ include_content: false }), [2, 4, undefined]);
+  assert.deepEqual(await listed({ include_content: false, outline: "nodes" }), [
+    undefined,
+    4,
+    undefined,
+  ]);
+  const { body } = await read(doc, { section: "First" });
+  assert.equal(body.selection.complete, true);
+  assert.equal(body.blocks[0].partial, true);
+});
+
+test("search without content locates its matches in one call", async (t) => {
+  const { doc, blockId } = fixture(t);
+  const { status, body } = await read(doc, {
+    section: "First",
+    search: ["KEEP"],
+    include_content: false,
+    outline: "none",
+  });
+  assert.equal(status, 200);
+  assert.deepEqual(body.blocks, []);
+  assert.equal(body.outline, undefined);
+  assert.deepEqual(body.matches, [
+    {
+      node_id: nodeAddresses(doc, blockId)[1],
+      type: "paragraph",
+      heading_path: ["First"],
+      snippet: "Keep this passage.",
+    },
+  ]);
+});
+
+test("a refused read reports its size, its parts, toc and the selection's outline", async (t) => {
+  const large = "Large paragraph. ".repeat(600);
+  const { doc, blockId } = fixture(t, `# Keep\n\nShort.\n\n# Big\n\n${large}\n\n# End`);
+  const args = { section: "Big", comments: "none" };
+  const whole = await read(doc, { ...args, max_bytes: 262144 });
+  const refused = await read(doc, { ...args, max_bytes: 4096 });
+  assert.equal(refused.status, 413);
+  const { body } = refused;
+  assert.ok(size(body) + 512 <= 4096);
+  assert.equal(body.actual_bytes, size(whole.body));
+  assert.equal(body.max_allowed_bytes, 262144);
+  assert.deepEqual(Object.keys(body.breakdown), [
+    "content_bytes",
+    "outline_bytes",
+    "comments_bytes",
+    "other_bytes",
+  ]);
+  assert.equal(body.breakdown.content_bytes, size(whole.body.blocks));
+  assert.equal(body.breakdown.outline_bytes, size(whole.body.outline));
+  assert.equal(
+    Object.values(body.breakdown).reduce((sum, part) => sum + part, 0),
+    body.actual_bytes,
+  );
+  assert.deepEqual(
+    body.toc.map((entry) => entry.heading),
+    ["Keep", "Big", "End"],
+  );
+  assert.ok(body.toc[1].section_bytes >= large.trim().length);
+  const selected = nodeAddresses(doc, blockId).slice(2, 4);
+  const ids = (outline) => outline.entries.map((entry) => entry.node_id);
+  assert.deepEqual(ids(body.outline), selected);
+  assert.match(body.error, /^Read exceeds max_bytes \(4096\)\. Raise it, up to 262144, or/);
+
+  // The same selection, though the read asked for no outline.
+  const none = await read(doc, { ...args, outline: "none", max_bytes: 4096 });
+  assert.deepEqual(ids(none.body.outline), selected);
+  assert.equal(none.body.breakdown.outline_bytes, 0);
+
+  const comments = await read(doc, { max_bytes: 4096, search: ["large"], comments: "all" });
+  assert.equal(comments.status, 413);
+  assert.ok(comments.body.breakdown.comments_bytes > 2);
+
+  // actual_bytes measures the read before active_nodes hints are trimmed.
+  const withoutHints = await readTool(
+    doc,
+    "read_page",
+    { ...args, max_bytes: 4096 },
+    {
+      revisions: revisionsOf.get(doc),
+      commentsDoc: commentsOf.get(doc),
+    },
+  );
+  const activeNodes = {
+    active_nodes: Array.from({ length: 16 }, () => ({
+      node_id: "a".repeat(120),
+      seconds_since_edit: 2,
+      author_kind: "human",
+    })),
+  };
+  const withHints = await readTool(
+    doc,
+    "read_page",
+    { ...args, max_bytes: 4096 },
+    {
+      revisions: revisionsOf.get(doc),
+      commentsDoc: commentsOf.get(doc),
+      activeNodes,
+    },
+  );
+  assert.equal(withHints.status, 413);
+  assert.ok(withHints.body.actual_bytes > withoutHints.body.actual_bytes + 1500);
+
+  // A comments-only refusal does not attach a Page toc.
+  let wideComments = commentsOf.get(doc);
+  for (let i = 0; i < 25; i++) {
+    wideComments = comment(
+      doc,
+      wideComments,
+      {
+        action: "add",
+        block_id: blockId,
+        selected_text: "Keep",
+        body: "Verbose thread ".repeat(20),
+      },
+      { principal: "user:one", displayName: "One", driver: "Test" },
+    ).comments;
+  }
+  const commentsRefusal = await readTool(
+    doc,
+    "list_page_comments",
+    { max_bytes: 4096 },
+    { revisions: revisionsOf.get(doc), commentsDoc: wideComments },
+  );
+  assert.equal(commentsRefusal.status, 413);
+  assert.equal(commentsRefusal.body.toc, undefined);
+  assert.equal(commentsRefusal.body.toc_omitted, undefined);
+});
+
+test("a read too large for any budget is not told to raise max_bytes", async (t) => {
+  const { doc } = fixture(t, `# Keep\n\n${"Large paragraph. ".repeat(20000)}`);
+  for (const max_bytes of [4096, 262144]) {
+    const { body } = await read(doc, { comments: "none", max_bytes });
+    assert.equal(body.code, "read_budget_exceeded");
+    assert.ok(body.actual_bytes > body.max_allowed_bytes);
+    assert.match(body.error, /too large for any max_bytes/);
+    assert.doesNotMatch(body.error, /Raise it/);
+  }
+});
+
+test("a refusal keeps toc ahead of outline entries and drops it only when it can't fit", async (t) => {
+  const page = (headings) =>
+    fixture(
+      t,
+      Array.from({ length: headings }, (_, i) => `# Heading ${i}`).join("\n\n") +
+        "\n\nKeep\n\n" +
+        "Large paragraph. ".repeat(600),
+    ).doc;
+  const refuse = async (doc) => {
+    const { status, body } = await read(doc, { comments: "none", max_bytes: 4096 });
+    assert.equal(status, 413);
+    assert.equal(body.code, "read_budget_exceeded");
+    assert.ok(size(body) + 512 <= 4096);
+    return body;
+  };
+  const kept = await refuse(page(14));
+  assert.equal(kept.toc.length, 14);
+  assert.ok(kept.outline.entries.length < 14);
+  assert.equal(kept.outline.next_offset, kept.outline.entries.length);
+  const dropped = await refuse(page(60));
+  assert.equal(dropped.toc, undefined);
+  assert.equal(dropped.toc_omitted, true);
+  assert.ok(dropped.outline.entries.length > 1);
+});
+
+test("navigation shrinks before a fitting read is refused", async (t) => {
+  const { doc } = fixture(
+    t,
+    "Keep\n\n" + Array.from({ length: 60 }, (_, i) => `# Heading ${i}`).join("\n\n"),
+  );
+  const outline = await read(doc, { include_content: false, max_bytes: 4096 });
+  assert.equal(outline.status, 200);
+  assert.equal(outline.body.toc, undefined);
+  assert.equal(outline.body.toc_omitted, true);
+  assert.ok(outline.body.outline.entries.length > 1);
+  // A toc the caller named is the answer, so it is never dropped quietly.
+  const named = await read(doc, { include_content: false, outline: "toc", max_bytes: 4096 });
+  assert.equal(named.status, 413);
+  const search = await read(doc, {
+    search: ["heading"],
+    include_content: false,
+    outline: "none",
+    max_bytes: 4096,
+  });
+  assert.equal(search.status, 200);
+  assert.equal(search.body.matches_truncated, true);
+  assert.equal(search.body.selection.matched_nodes, 60);
+  assert.ok(search.body.matches.length > 0 && search.body.matches.length < 60);
 });

@@ -122,28 +122,29 @@ const revision = { ...string, description: "Revision (r…) from read/receipt." 
 const readSelectors = {
   include_images: {
     ...boolean,
-    description: "Attach up to four images. Needs content (not include_content:false).",
+    description: "Attach up to four images. Needs content.",
   },
   max_images: {
     ...integer,
-    description: "Default 4; others remain in the manifest.",
+    description: "Default 4; rest in manifest.",
   },
   max_image_bytes: {
     ...integer,
-    description: "Combined bytes (default 5 MiB), separate from max_bytes.",
+    description: "Default 5 MiB combined, apart from max_bytes.",
   },
   revision: { ...string, description: "Required for outline_offset > 0." },
   node_ids: { type: "array", items: string },
   section: { ...string, description: "Exact heading text." },
-  section_occurrence: { ...integer, description: "1-based heading occurrence." },
+  section_occurrence: { ...integer, description: "1-based." },
   search: {
     type: "array",
     items: string,
-    description: "OR search terms.",
+    description: "OR terms, any case.",
   },
-  context_nodes: { ...integer, description: "Search hit neighbors (0-2, default 1)." },
+  context_nodes: { ...integer, description: "Hit neighbors (0-2, default 1)." },
   include_content: { ...boolean, description: "false=outline only." },
   comments: { ...choice("none", "summary", "open", "all"), description: "none for body work." },
+  outline: { ...choice("none", "toc", "nodes"), description: "toc=sized headings." },
   outline_offset: integer,
   outline_limit: integer,
   sources: { ...boolean, description: "List sources." },
@@ -451,7 +452,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "read_page",
-    "Read Page or Project content, outline (include_content:false), comments, sources, or views. Pass page_id or project_id, never both. /llms/reading.txt.",
+    "Read Page or Project content, outline, comments, sources, or views. Pass page_id or project_id, never both. /llms/reading.txt.",
     {
       page_id: page,
       ...readSelectors,

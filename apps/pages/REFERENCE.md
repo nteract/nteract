@@ -4183,19 +4183,49 @@ that names nothing live is `node_not_found`. Blocks and their keys in
 comments document.
 
 Reads capture content and heads together. Agents can select nodes by
-`node_ids`, exact heading sections, or literal hits with neighboring nodes. A
-table row's or list item's id in `node_ids` returns that row or item alone in
+`node_ids`, exact heading sections, or literal hits with neighboring nodes.
+`search` ignores case, and with `section` it and its context stay inside that
+section. A search also returns `matches`, one `{node_id, type, heading_path,
+snippet}` per matching node, with or without content.
+A table row's or list item's id in `node_ids` returns that row or item alone in
 `nodes`, with its table or list in the outline; an image's id is
 `wrong_address_kind`. In `read_page` and `read_page_changes`, a table's `rows`
 starts with the header (`{node_id, is_header: true}`), followed by one `{node_id}`
 per data row. An outline sets `rows_truncated` when it omits trailing rows.
 Read the table by id for the full list. Reading the header by id also returns
 `is_header: true` and `row: 0`.
-`include_content:false` provides a paginated outline; explicit read projections
-use bounded response budgets and never silently truncate content. Partial slices
-are suitable for literal edits, not whole-range replacement. `list_page_comments`
-reads filtered threads separately. Legacy `read_page({page_id})` remains unbounded
-for cached clients.
+`include_content:false` provides `toc` and a paginated outline; explicit read
+projections use bounded response budgets and never silently truncate content.
+Partial slices are suitable for literal edits, not whole-range replacement.
+`partial: true` on a block marks a node slice rather than a whole-block read;
+`selection.complete: true` says the read covers everything its selector names,
+and `truncated: false` says no requested Page content was cut.
+
+`outline` chooses a read's navigation:
+
+| `outline` | Returned |
+| --- | --- |
+| omitted | The node outline, and `toc` when `include_content` is false |
+| `"nodes"` | The node outline: the selected nodes, or every node with no selector. Continue a page of it with the same selectors |
+| `"toc"` | `toc` only |
+| `"none"` | Neither |
+
+`toc` lists every top-level heading of the whole Page as `{node_id, heading,
+level, occurrence, anchor, node_count, section_bytes}`. `occurrence` is the
+value `section_occurrence` takes, and `section_bytes` sums the `markdown_bytes`
+of the nodes that `section` read returns. `outline_offset` and `outline_limit`
+are refused with `"toc"` and `"none"`.
+
+A read over `max_bytes` first shortens its outline page, then drops a `toc` the
+caller didn't name (`toc_omitted: true`), then shortens `matches`
+(`matches_truncated: true`). If the content still doesn't fit, it answers
+`413 read_budget_exceeded` with `actual_bytes` (the read as asked),
+`max_allowed_bytes`, `breakdown` (`content_bytes`, `outline_bytes` for both
+lists, `comments_bytes`, `other_bytes`), `toc`, and the outline of the refused
+selection. There the outline gives way before `toc`.
+
+`list_page_comments` reads filtered threads separately. Legacy
+`read_page({page_id})` remains unbounded for cached clients.
 
 `read_page_changes({page_id,since_revision})` returns a complete net delta at one
 captured revision: changed native nodes, address-only deletions, title changes,
