@@ -1,3 +1,4 @@
+import { ROW_OPS } from "./keyed-tables-shape.ts";
 import { parse } from "pele";
 import { isDiagramLanguage } from "../shared/code-languages.ts";
 import { addressIndex, nodeAddresses } from "./addresses.ts";
@@ -86,6 +87,8 @@ export function touchedEditNodeIds(result: unknown): ReadonlySet<string> {
     if (!edit || typeof edit !== "object") continue;
     const record = edit as Record<string, unknown>;
     if (record.op === "move_nodes" || record.op === "delete_node") continue;
+    // A table cell can't hold a code block.
+    if (ROW_OPS.has(record.op)) continue;
     if (typeof record.node_id === "string") ids.add(record.node_id);
     if (Array.isArray(record.nodes)) {
       for (const id of record.nodes) {

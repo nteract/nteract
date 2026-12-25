@@ -45,6 +45,7 @@ import {
   withinListItem,
 } from "./replace-match.ts";
 import { deleteTableRows, insertTableRows } from "./table-rows.ts";
+import { editTableRows, ROW_OPS, validateRowOperation } from "./keyed-tables.ts";
 import { deleteListItems, insertListItems } from "./list-items.ts";
 import { REFUSED_FIELDS, setNode } from "./set-node.ts";
 import { listStartWarning } from "./list-start-warning.ts";
@@ -377,6 +378,9 @@ const EDIT_FIELDS = new Map([
   ["replace_match", [...LOCATOR, "column", "replacement", "replacement_markdown"]],
   ["format_match", [...LOCATOR, "column", "all", "add", "remove"]],
   ["set_node", [...LOCATOR, "type", "attrs", "checked", "language", "heading_level", "align"]],
+  ["upsert_rows", ["node_id", "key", "rows"]],
+  ["patch_rows", ["node_id", "rows"]],
+  ["delete_rows", ["node_id", "keys"]],
 ]);
 /** The fields a refusal names as the ones `name` takes: its EDIT_FIELDS
  * entry, without the set_node shorthands it admits only to refuse later. */
@@ -407,6 +411,7 @@ export function validateEditFields(op: PassageInput) {
   }
   if (fields.includes("markdown") && typeof op.markdown !== "string")
     throw refused("field_invalid", `${op.op} requires a markdown string`, "markdown");
+  if (ROW_OPS.has(op.op)) validateRowOperation(op);
 }
 // The addresses each operation names, by field, and the kinds each field
 // takes (model/addresses.ts). Kinds are strict: an insert's after_node_id
@@ -446,6 +451,9 @@ const ADDRESSES = new Map<string, readonly (readonly [AddressField, readonly Add
     ["replace_match", [["node_id", ["node", "table-row", "list-item"]]]],
     ["format_match", [["node_id", ["node", "table-row", "list-item"]]]],
     ["set_node", [["node_id", ["node", "list-item"]]]],
+    ["upsert_rows", [["node_id", PLACE]]],
+    ["patch_rows", [["node_id", PLACE]]],
+    ["delete_rows", [["node_id", PLACE]]],
   ],
 );
 const anchorField = (field: AddressField, value: unknown) =>
@@ -826,6 +834,10 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
           : setNode(doc, id, input, trace, context);
     const { op: name, ...rest } = edit;
     return { op: name, node_id: op.node_id, ...rest };
+  }
+  if (ROW_OPS.has(op.op)) {
+    if (target.kind !== "node") throw Error("Expected a top-level node address");
+    return editTableRows(doc, op, target, { reads: context.reads, trace });
   }
   if (op.op === "delete_node") {
     const last = at.through_node_id ?? target;

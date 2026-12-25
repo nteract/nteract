@@ -163,6 +163,8 @@ export function validateRichSpans(spans: readonly A.Span[], maxBytes: number = 2
         !validAlignment(String(attrs.align))
       )
         throw Error("Invalid table alignment");
+      if (["table-cell", "table-header"].includes(type) && attrs.key != null && attrs.key !== true)
+        throw Error("Invalid table key");
       if (
         type === "image" &&
         (!safeUrl(String(attrs.src ?? "")) ||

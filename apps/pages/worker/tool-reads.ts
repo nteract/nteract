@@ -1,3 +1,4 @@
+import { readKeyedRows } from "../model/keyed-tables.ts";
 import type { RoomReadProjection } from "../model/room-read-projection.ts";
 import { footnoteDefinitions, referencedFootnotes } from "../model/footnotes.ts";
 import * as A from "@automerge/automerge";
@@ -108,6 +109,7 @@ const selectorKeys = [
   "source_id",
   "views",
   "view_id",
+  "rows",
 ];
 const commentKeys = ["state", "node_id", "thread_ids", "include_messages", "max_bytes", "revision"];
 /** Read refusals that reach the caller with their own code. */
@@ -455,6 +457,7 @@ export async function readTool(
     legacy = false,
     // A read of sources alone has no outline to offer when it is too large.
     sourcesOnly = false,
+    rowsOnly = false,
     content: ReturnType<typeof projectReadContent> | undefined,
     payload: Record<string, unknown>,
     status = 200;
@@ -482,7 +485,14 @@ export async function readTool(
       operation === "read_page" &&
       (readsSources || readsViews) &&
       Object.keys(contentArgs).every((key) => ["page_id", "max_bytes", "revision"].includes(key));
-    if (operation === "read_page" && !sourcesOnly) {
+    rowsOnly = operation === "read_page" && argObj.rows !== undefined;
+    if (rowsOnly) {
+      const other = Object.keys(argObj).find(
+        (key) => !["page_id", "max_bytes", "revision", "rows"].includes(key),
+      );
+      if (other) invalid(`A read of rows does not take ${other.slice(0, 64)}`);
+    }
+    if (operation === "read_page" && !sourcesOnly && !rowsOnly) {
       validateReadSelectors(contentArgs);
       // Presence is an owner read with its own limits. Capture it only for
       // responses that can expose it, still before the first await.
@@ -496,6 +506,13 @@ export async function readTool(
         page_id: doc.page_id,
         title: doc.title,
         comments: projectReadComments(doc, { state: "open", ...filters }, commentsDoc),
+      };
+    } else if (rowsOnly) {
+      payload = {
+        page_id: doc.page_id,
+        title: doc.title,
+        // Leaves room for the revision, location and presence fields.
+        table: readKeyedRows(doc, argObj.rows, settings.maxBytes - 2048),
       };
     } else if (sourcesOnly) {
       payload = {

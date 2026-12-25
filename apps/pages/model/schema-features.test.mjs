@@ -90,6 +90,7 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
     "horizontal-rule",
     "icons",
     "image-theme-variants",
+    "keyed-tables",
     "latex-math",
     "preserved-markdown-converted",
     "strike",

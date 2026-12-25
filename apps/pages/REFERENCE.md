@@ -4260,7 +4260,7 @@ delete) take none. `delete_page` takes one as an optional guard.
 
 | `conflict_scope` | Revision is current | Page changed since the revision |
 | --- | --- | --- |
-| omitted | Any batch applies | A batch of passage operations and inserts applies when each passage is unchanged and each insert's anchor still stands, and refuses `409 edit_conflict` when one changed. Any other batch refuses `409 stale_revision` |
+| omitted | Any batch applies | A batch of passage operations, row operations and inserts applies when each passage and named row is unchanged and each insert's anchor still stands, and refuses `409 edit_conflict` when one changed. Any other batch refuses `409 stale_revision` |
 | `"page"` | Any batch applies | `409 stale_revision` |
 | `"target"` | A passage batch applies through the guard; any other batch refuses `target_scope_ops` | The same |
 
@@ -4284,6 +4284,43 @@ is no conflict. The insert then runs on the Page as it is now, and what it refus
 at a current revision it refuses here (`nodes_would_join`,
 `table_column_mismatch`). Nothing compares the new content with what another
 writer added since the read.
+
+### Keyed tables
+
+A table is keyed when a cell of its first row carries the `key: true` marker
+attribute, which names the column whose text identifies each row. Everything
+else about it is an ordinary inline table: rich text, comments, undo and
+Markdown. The first keyed write stamps schema feature `keyed-tables`, because
+a build without it would drop the attribute. A person sets it with **Use column
+as row key** in the Insert menu; an agent sets it by naming `key` in
+`upsert_rows`. [model/keyed-tables.ts](model/keyed-tables.ts) holds the rules:
+
+- A key matches on NFC text with whitespace joined, case kept. When two header
+  cells carry the attribute after a merge, the first is the key.
+- Rows with a repeated or empty key are kept and read, with their `node_id`. A
+  write to a repeated key refuses `row_key_duplicate`. The viewer marks both.
+- `upsert_rows` merges the named columns into the row with that key, or adds a
+  row at the end. `patch_rows` refuses `row_not_found` instead of adding.
+  `delete_rows` lists keys no row has in `missing`. A value is literal text, a
+  number, a boolean, null for empty, or `{"md": "inline Markdown"}`.
+- Only the characters that differ are written. A changed literal keeps the
+  cell's formatting and drops its links.
+- At a revision the Page has moved past, a row operation depends on the cells it
+  names (all of a row it deletes). It refuses `edit_conflict` with `key`,
+  `column` and a `reason`: `cell_changed`, `row_key_changed`, `row_deleted`,
+  `key_column_changed` or `table_deleted`.
+- `read_page` with `rows` answers `table` alone: `where`, `columns`, `offset`
+  and `limit` choose what it holds, and `max_bytes` cuts it at `next_offset`.
+
+Sort and filter ([viewer/keyed-table-view.ts](viewer/keyed-table-view.ts)) hide
+and reorder rows in one tab and write nothing. A cell stays editable there; a
+selection can't span rows, which may have others stored between them. A
+table past 1,000 cells contains each cell's layout, which keeps Chromium from
+compositing every cell again on each keystroke.
+[scripts/keyed-tables-benchmark.mjs](scripts/keyed-tables-benchmark.mjs)
+measures writes, opening and typing by table size.
+
+### Batches of passage operations and inserts
 
 Passage operations and inserts share a batch in any order. An insert writes
 whole nodes at a node boundary, so it changes no stored run of text between two
@@ -4885,7 +4922,7 @@ the point of refusal:
 | HTTP & code | Condition |
 | --- | --- |
 | `409 stale_revision` | The Page changed since the revision and the batch needs the exact one: any batch under `conflict_scope: "page"`, and with no scope any batch the host can't apply past the change (MCP adds `retryable: true`, meaning build a new request from a fresh read) |
-| `409 edit_conflict` | Something the batch depends on changed since the revision: a passage, under the passage guard, or with no scope the node an insert follows (`anchor_deleted`, `anchor_structure_changed`); `conflicts` lists each `node_id` and `reason` |
+| `409 edit_conflict` | Something the batch depends on changed since the revision: a passage, under the passage guard, or with no scope the node an insert follows (`anchor_deleted`, `anchor_structure_changed`) or a row a row operation names ([Keyed tables](#keyed-tables)); `conflicts` lists each `node_id` and `reason` |
 | `400 invalid_revision` | Malformed revision handle |
 | `400 invalid_edit_selector` | Missing `revision`, or unapplicable edit batch (zero/multiple matches, unknown block/op/mark/column, ragged row); carries `error_reason` (below) |
 | `400 table_column_mismatch` | `insert_markdown` after a table row has a cell count different from the table's header width (passage edits guarded past a changed revision refuse deleted rows with `409 target_structure_changed`; unguarded native CRDT merges from a browser typing into a concurrently deleted row keep the typed text in the preceding row, matching top-level `delete_node`) |
@@ -4903,7 +4940,8 @@ An `invalid_edit_selector` refusal carries `error_reason`, one token from
 `target_scope_ops`, `revision_required`, `address_malformed`,
 `inline_markdown`, `in_place_budget`, `mark_budget`, `code_block`,
 `batch_invalid`, `batch_overlap`, `op_unknown`, `column_not_found`,
-`column_ambiguous`, `ragged_table`, or `other` for a refusal with
+`column_ambiguous`, `ragged_table`, `table_not_keyed`, `row_key_duplicate`,
+`row_not_found`, or `other` for a refusal with
 no reason of its own. An `invalid_edit_selector`, `node_not_found`,
 `wrong_address_kind`, `nodes_would_join`, `invalid_delete`, `invalid_replace`,
 `invalid_move`, or `table_column_mismatch` refusal from one operation of an
