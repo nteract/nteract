@@ -12,7 +12,9 @@
  *
  * Deleting a row removes its map, so a cell edit made at the same time goes
  * with it. Deleting a column removes its declaration and leaves the cells
- * stored: no reader returns them, and declaring the id again shows them.
+ * stored: no reader returns them, and declaring the id again shows them. A
+ * write to a row holding more than twice the columns a table may have clears
+ * that row's cells of deleted columns.
  *
  * `applyTableOps` is the one writer. The host runs it for agents and the
  * viewer runs it for people. `tableChangeRefusal` is what the host checks on a
@@ -392,6 +394,14 @@ export function applyTableOps(
           }
           if (changed) counts.updated++;
           else counts.unchanged++;
+          // Cells of deleted columns are kept until they crowd the row, well
+          // before the size `rowRefusal` turns away.
+          const stored = Object.keys(row);
+          if (changed && stored.length > 2 * MAX_TABLE_COLUMNS) {
+            const written = new Set(cells.map(([column]) => column));
+            for (const key of stored)
+              if (key !== ROW_POSITION && !columns.has(key) && !written.has(key)) delete row[key];
+          }
         });
         break;
       }

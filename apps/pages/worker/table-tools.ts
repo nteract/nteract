@@ -286,7 +286,8 @@ export async function writeTable(
       },
       schemaDoc: () => host.pageDoc(),
       prepare: async () => {
-        if (host.tables.handle(tableId)) return;
+        // Access can change while the journal is read.
+        if (host.tables.handle(tableId)) return host.recheck();
         // Rows for a table nobody made are a wrong table_id, not a new table.
         if (!ops.some((op) => op.op === "set_column"))
           throw unknownTable(tableId, host.tables.ids());

@@ -235,3 +235,31 @@ test("reading keeps the row objects a change didn't touch", () => {
   assert.equal(after[0], before[0]);
   assert.notEqual(after[1], before[1]);
 });
+
+test("cells of deleted columns are cleared before they crowd a row out", () => {
+  let doc = A.clone(tableGenesis("11111111-1111-5111-8111-111111111111"));
+  const change = (ops) => {
+    const before = A.clone(doc);
+    doc = A.change(doc, (draft) => void applyTableOps(draft, ops));
+    const refused = tableChangeRefusal(before, doc, A.getChanges(before, doc));
+    A.free(before);
+    return refused;
+  };
+  change([
+    { op: "set_column", id: "kept", name: "Kept" },
+    { op: "upsert_row", id: "a", cells: { kept: "here" } },
+  ]);
+  for (let n = 0; n < 300; n++) {
+    assert.equal(
+      change([
+        { op: "set_column", id: `c${n}`, name: "Short lived" },
+        { op: "upsert_row", id: "a", cells: { [`c${n}`]: "x" } },
+      ]),
+      null,
+      `column ${n}`,
+    );
+    assert.equal(change([{ op: "delete_column", id: `c${n}` }]), null);
+  }
+  assert.equal(readTable(doc).rows[0].cells.kept, "here");
+  assert.ok(Object.keys(doc.rows.a).length <= 130);
+});

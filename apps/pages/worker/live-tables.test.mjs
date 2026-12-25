@@ -524,3 +524,30 @@ test("a table whose document id is the Page's own is refused, and nothing is rec
   assert.deepEqual(await h.keys("host/table/"), []);
   assert.equal((await h.write(h.host, { table_id: "other", columns: COLUMNS })).status, 200);
 });
+
+test("access lost while a row write waits is checked again before it lands", async (t) => {
+  const h = await tablesHost(t);
+  await h.make();
+  const identify = h.host.identify.bind(h.host);
+  let checks = 0;
+  h.host.identify = async (...args) => {
+    const identity = await identify(...args);
+    return ++checks === 1 ? identity : { ...identity, principal: "user:someone:else" };
+  };
+  const refused = await h.write(h.host, { rows: [{ id: "arxiv:1", score: 9 }] });
+  assert.equal(refused.status, 403, JSON.stringify(refused.body));
+  assert.equal(checks, 2);
+  assert.notEqual(cell(h.host.tables.read("papers"), "arxiv:1", "score"), 9);
+});
+
+test("a table is listed before a browser can write to it, and a purge finds it", async (t) => {
+  const h = await tablesHost(t);
+  const open = h.host.importDerived.bind(h.host);
+  const listed = [];
+  h.host.importDerived = async (module, uuid) => {
+    if (module.kind === "table") listed.push(await h.keys("host/table/"));
+    return open(module, uuid);
+  };
+  await h.make();
+  assert.deepEqual(listed, [["host/table/papers"]]);
+});

@@ -3,11 +3,12 @@
  * from. `host/table/<table_id>` is the only record of a table, so a host that
  * predates tables opens the Page and never loads them.
  *
- * A table comes into being through the steps a view does (view-lifecycle.ts
- * viewStep): its document's genesis is stored, then its key, then the first
- * write lands through the journal. A table is never released: a crash between
- * the key and the first write leaves an empty table that the write's retry
- * fills, and that a new write to the id can use.
+ * A table's key is stored before its document is served, then the first write
+ * lands through the journal. So every table a browser can have written to is
+ * listed, for the next boot and for a purge. The genesis is fixed, so loading a
+ * listed table whose genesis was never stored makes it. A table is never
+ * released: a crash between the key and the first write leaves an empty table
+ * that the write's retry fills, and that a new write to the id can use.
  */
 import * as A from "@automerge/automerge/slim";
 import { WRITTEN_FORMATS } from "../model/document-types.ts";
@@ -29,7 +30,8 @@ export type TableHost = {
   pageId(): string;
   /** Serve a table's document and import its genesis, a no-op once stored. */
   open(uuid: string): Promise<HostHandle>;
-  flush(documentIds: string[]): Promise<void>;
+  /** Take a document id for a table. Throws when another kind has it. */
+  claim(uuid: string): void;
   flushAll(): Promise<void>;
   editable(): boolean;
   assertNotAbandoned(): void;
@@ -141,7 +143,15 @@ export class PageTables {
           { details: { table_ids: listed } },
         );
       await admit();
-      await this.#event(tableId, { type: "create", recorded: listed.includes(tableId) });
+      if (!listed.includes(tableId)) {
+        // Refuses an id the Page already serves as something else.
+        this.#host.claim((await this.#entry(tableId)).uuid);
+        await this.#host.storage.put(tableKey(tableId), {
+          format: WRITTEN_FORMATS[TABLE_MODULE.type],
+        });
+        await this.#host.storage.sync?.();
+      }
+      await this.#event(tableId, { type: "create", recorded: true });
     });
     this.#slots = run.catch(() => {});
     return run;
@@ -199,31 +209,17 @@ export class PageTables {
     effect: import("./view-lifecycle.ts").ViewEffect,
   ): Promise<ViewEvent> {
     const host = this.#host;
-    switch (effect) {
-      case "load":
-      case "store":
-        // Served from here on: a tab waiting for the table syncs it at once.
-        entry.handle = await host.open(entry.uuid);
-        host.assertNotAbandoned();
-        if (effect === "load") {
-          if (host.editable())
-            await recoverDocumentMutations(
-              host.storage,
-              entry.handle,
-              () => host.flushAll(),
-              keyedDoc(TABLE_MODULE, tableId),
-            );
-          return { type: "loaded" };
-        }
-        await host.flush([derivedDocumentId(entry.uuid)]);
-        await host.storage.sync?.();
-        return { type: "stored" };
-      case "record":
-        await host.storage.put(tableKey(tableId), { format: WRITTEN_FORMATS[TABLE_MODULE.type] });
-        await host.storage.sync?.();
-        return { type: "recorded" };
-      default:
-        throw Error(`A table takes no ${effect}`);
-    }
+    if (effect !== "load") throw Error(`A table takes no ${effect}`);
+    // Served from here on: a tab waiting for the table syncs it at once.
+    entry.handle = await host.open(entry.uuid);
+    host.assertNotAbandoned();
+    if (host.editable())
+      await recoverDocumentMutations(
+        host.storage,
+        entry.handle,
+        () => host.flushAll(),
+        keyedDoc(TABLE_MODULE, tableId),
+      );
+    return { type: "loaded" };
   }
 }

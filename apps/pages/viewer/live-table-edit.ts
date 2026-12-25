@@ -105,7 +105,9 @@ export function gridStep(state: GridState, event: GridEvent): GridStep {
       // Someone else's value replaces an open cell's text only while this
       // person hasn't typed. Otherwise theirs is written when they finish.
       if (state.name !== "editing" || state.base === event.value) return stay;
-      if (state.dirty) return { state: { ...state, base: event.value }, effects: [] };
+      // Escape then leaves their value, not the one before both edits.
+      if (state.dirty)
+        return { state: { ...state, base: event.value, original: event.value }, effects: [] };
       return {
         state: { ...state, text: event.value, base: event.value, original: event.value },
         effects: [],
@@ -143,6 +145,16 @@ export function newRowId(random: () => string = () => crypto.randomUUID()): stri
   return `row_${random().replaceAll("-", "").slice(0, 16)}`;
 }
 
+/** Where the quoted cell whose text starts at `from` ends, or -1 when its first
+ * lone quote doesn't end a cell. */
+function closingQuote(source: string, from: number): number {
+  let at = source.indexOf('"', from);
+  while (at >= 0 && source[at + 1] === '"') at = source.indexOf('"', at + 2);
+  if (at < 0) return -1;
+  const next = source[at + 1];
+  return next === undefined || next === "\t" || next === "\n" ? at : -1;
+}
+
 /** Clipboard text as rows of cells: tab-separated, as spreadsheets copy it,
  * where a quoted cell can hold tabs, newlines and doubled quotes. */
 export function parseCells(text: string): string[][] {
@@ -153,16 +165,18 @@ export function parseCells(text: string): string[][] {
     return lines.map((line) => [line]);
   }
   const rows: string[][] = [[]];
+  // Sticky, so each cell is read once, from where the last one ended.
+  const plain = /[^\t\n]*/y;
   let at = 0;
   while (at <= source.length) {
     let cell = "";
-    const close = source[at] === '"' ? /^"((?:[^"]|"")*)"(?=\t|\n|$)/.exec(source.slice(at)) : null;
-    if (close) {
-      cell = close[1]!.replaceAll('""', '"');
-      at += close[0].length;
+    const close = source[at] === '"' ? closingQuote(source, at + 1) : -1;
+    if (close >= 0) {
+      cell = source.slice(at + 1, close).replaceAll('""', '"');
+      at = close + 1;
     } else {
-      const end = source.slice(at).search(/[\t\n]/);
-      cell = end < 0 ? source.slice(at) : source.slice(at, at + end);
+      plain.lastIndex = at;
+      cell = plain.exec(source)![0];
       at += cell.length;
     }
     rows.at(-1)!.push(cell);
@@ -319,11 +333,12 @@ export class TableHistory {
   }
 
   /** Take back the last edit with something left to take back. `apply`
-   * writes ops and returns the table after them. */
-  undo(now: LiveTable, apply: (ops: TableOp[]) => LiveTable) {
+   * writes ops and returns the table after them, or null when the write was
+   * refused. The edit then stays to be taken back later. */
+  undo(now: LiveTable, apply: (ops: TableOp[]) => LiveTable | null) {
     return this.#run(this.#undo, this.#redo, "undo", now, apply);
   }
-  redo(now: LiveTable, apply: (ops: TableOp[]) => LiveTable) {
+  redo(now: LiveTable, apply: (ops: TableOp[]) => LiveTable | null) {
     return this.#run(this.#redo, this.#undo, "redo", now, apply);
   }
 
@@ -332,14 +347,16 @@ export class TableHistory {
     to: EditStep[],
     side: "undo" | "redo",
     now: LiveTable,
-    apply: (ops: TableOp[]) => LiveTable,
+    apply: (ops: TableOp[]) => LiveTable | null,
   ): boolean {
     for (let step = from.pop(); step; step = from.pop()) {
       const ops = unchangedSince(step[side], step.seen, now);
       if (!ops.length) continue;
       const { undo, redo } = step;
-      to.push({ undo, redo, seen: apply(ops) });
-      return true;
+      const seen = apply(ops);
+      if (seen) to.push({ undo, redo, seen });
+      else from.push(step);
+      return !!seen;
     }
     return false;
   }
