@@ -2790,7 +2790,7 @@ export class Page {
 
   async fetch(request: Request) {
     // A viewer opening the Page waits for these two answers. The router puts
-    // their phases on an admitted one (withOpenTiming).
+    // their phases on a reader's (withOpenTiming).
     if (
       request.method === "GET" &&
       ["/api/connect", "/api/sync"].includes(new URL(request.url).pathname) &&

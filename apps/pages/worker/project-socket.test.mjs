@@ -283,7 +283,7 @@ test("Project sockets renew in place across lease periods with one Project read 
   assert.equal(peerClose.close_reason, "client_close");
 });
 
-test("opening a Page reports the host's phases to a caller it admits, and to nobody else", async (t) => {
+test("opening a Page reports the host's phases to its readers, and to nobody else", async (t) => {
   const ctx = await setupProjectPage(t);
   ctx.setProject({
     space_id: ctx.projectId,

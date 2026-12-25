@@ -259,9 +259,10 @@ export function timingFor(request: Request): ServerTimingRecorder {
 }
 
 /**
- * A Page host's answer to a caller it admitted, with `timing`'s value. A
- * refusal must not carry one: its phases would tell a Page the caller can't
- * read from one that doesn't exist. A socket's answer is never copied, since a
+ * A Page host's answer to a caller who may read the Page, with `timing`'s
+ * value. Nobody else may get one: its phases would tell a Page they can't read
+ * from one that doesn't exist. A reader's socket that is refused, for capacity
+ * or its formats, may carry one. A socket's answer is never copied, since a
  * copy may not carry its socket, so headers that refuse the write leave it
  * untimed.
  */
