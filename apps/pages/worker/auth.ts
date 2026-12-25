@@ -1,3 +1,4 @@
+import { TABLE_ERROR_CODES } from "../shared/tables.ts";
 import { readServerAppSessionByLookup, serverSessionLookup } from "@nteract/session";
 import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import { readAccessToken } from "./oauth-store.ts";
@@ -967,6 +968,7 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "unknown_source_revision",
   "view_limit",
   "unknown_view",
+  ...TABLE_ERROR_CODES,
   "document_conflict",
   "upload_capability_invalid",
   "upload_capability_expired",
@@ -1225,6 +1227,25 @@ export function errorResponse(error: unknown, stage: string = "request"): Respon
         Array.isArray(details?.view_ids) && {
           view_ids: details.view_ids.slice(0, 10).map((id) => String(id).slice(0, 64)),
         }),
+      // A refused table write names what it was about: the row and column, the
+      // columns or tables there are, and for cell_changed the cell's value now
+      // (null when empty), so a person can choose without another read.
+      ...(TABLE_ERROR_CODES.includes(code) && {
+        ...Object.fromEntries(
+          ["row_id", "column_id"].flatMap((key) =>
+            typeof details?.[key] === "string" ? [[key, details[key].slice(0, 128)]] : [],
+          ),
+        ),
+        ...Object.fromEntries(
+          ["column_ids", "table_ids"].flatMap((key) => {
+            const ids = details?.[key];
+            return Array.isArray(ids)
+              ? [[key, ids.slice(0, 64).map((id) => String(id).slice(0, 64))]]
+              : [];
+          }),
+        ),
+        ...(code === "cell_changed" && { current: details?.current ?? null }),
+      }),
       ...(code === "invalid_comment_selector" &&
         Number.isSafeInteger(details?.match_count) && {
           match_count: details?.match_count,

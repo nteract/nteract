@@ -56,6 +56,7 @@ export const SUITES = Object.freeze(
     { flag: "--views", script: "scripts/views-smoke.mjs" },
     { flag: "--views-layout", script: "scripts/views-layout-smoke.mjs" },
     { flag: "--views-stored", script: "scripts/views-stored-smoke.mjs" },
+    { flag: "--live-tables", script: "scripts/live-tables-smoke.mjs" },
     {
       flag: "--mcp-images",
       script: "scripts/mcp-image-import-smoke.mjs",

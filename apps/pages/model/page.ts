@@ -49,6 +49,7 @@ import { deleteListItems, insertListItems } from "./list-items.ts";
 import { REFUSED_FIELDS, setNode } from "./set-node.ts";
 import { listStartWarning } from "./list-start-warning.ts";
 import { insertOperation, insertedTypes, validAlignment } from "./node-registry.ts";
+import { TABLE_BLOCK, TABLE_ID_PATTERN, validTableId } from "../shared/tables.ts";
 import { RESERVED_VIEW_IDS, VIEW_BLOCK, VIEW_ID_PATTERN, validViewId } from "../shared/views.ts";
 import { forOperation, refused } from "./edit-refusals.ts";
 import type { PageDoc } from "../types/pages.d.ts";
@@ -69,7 +70,7 @@ type ImageInput = {
   asset_id?: string;
   dark_asset_id?: string | null;
 };
-type NodeInput = Parameters<typeof dataframeFor>[1] & { view_id?: string };
+type NodeInput = Parameters<typeof dataframeFor>[1] & { view_id?: string; table_id?: string };
 type EditContext = {
   trace?: EditTraceEntry[];
   touched: string[];
@@ -212,7 +213,7 @@ export function validateImageChange(
     );
 }
 const NODE_INSERTION_USAGE =
-  'insert_node requires type ("dataframe" or "view"), attrs ({asset_id or binding, title?, media_type?} or {view_id}), and optional after_node_id';
+  'insert_node requires type ("dataframe", "view" or "live-table"), attrs ({asset_id or binding, title?, media_type?}, {view_id} or {table_id}), and optional after_node_id';
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 /** The first key of `value` outside `keys`, or undefined. */
@@ -250,6 +251,18 @@ const NODE_INSERTIONS = Object.freeze({
       return null;
     },
     stored: (_pageId: string, attrs: NodeInput) => ({ view_id: attrs.view_id }),
+  },
+  [TABLE_BLOCK]: {
+    problem: (attrs: unknown) => {
+      if (!isPlainObject(attrs)) return "a live-table node's attrs must be {table_id}";
+      const extra = extraKey(attrs, ["table_id"]);
+      if (extra !== undefined)
+        return `a live-table node's attrs take table_id only, not ${quoted(extra)}`;
+      return validTableId(attrs.table_id)
+        ? null
+        : `attrs.table_id must match ${TABLE_ID_PATTERN}: the table_id an edit_table on this Page created`;
+    },
+    stored: (_pageId: string, attrs: NodeInput) => ({ table_id: attrs.table_id }),
   },
 });
 /** Why an insert_node operation can't run, checked without a Page: its
@@ -289,6 +302,15 @@ export function insertedViews(operations: readonly Input[]) {
     if (!views.includes(view_id)) views.push(view_id);
   }
   return views;
+}
+/** The live table ids a batch's insert_node operations name, each once, for
+ * the host to check as it does insertedViews'. */
+export function insertedTables(operations: readonly Input[]) {
+  const tables = new Set<string>();
+  for (const op of operations)
+    if (op?.op === "insert_node" && op.type === TABLE_BLOCK)
+      tables.add(validateNodeInsertion(op).table_id!);
+  return [...tables];
 }
 /** The stored assets a batch's node-creating operations name, for the host
  * to check before the change (`apply` can't await). Each operation is
@@ -332,8 +354,9 @@ export function insertedAssets(operations: readonly Input[], pageId: string) {
       validateNodeInsertion(op);
       continue;
     }
-    // A view names no asset; insertedViews lists the views to check.
-    if (insert.view) {
+    // A view or a live table names no asset; insertedViews and insertedTables
+    // list the ones to check.
+    if (insert.view || op.type === TABLE_BLOCK) {
       validateNodeInsertion(op);
       continue;
     }

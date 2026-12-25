@@ -267,6 +267,11 @@ export function renderNode(
       if (typeof view_id !== "string") throw Error("Unreadable view id");
       return [["figure", { "data-view": view_id }, view_id]];
     }
+    case "live-table": {
+      const { table_id } = (node as Leaf).param as { table_id?: unknown };
+      if (typeof table_id !== "string") throw Error("Unreadable table id");
+      return [["figure", { "data-live-table": table_id }, table_id]];
+    }
     case "unknown":
       return [["div", { "data-unknown-block": "true" }, ...children()]];
     case "unknown-inline":

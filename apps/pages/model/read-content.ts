@@ -7,6 +7,7 @@ import { readableImageIds } from "./image-ids.ts";
 import { tableRowsInBlock } from "./table-rows.ts";
 import { listItemsInBlock } from "./list-items.ts";
 import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
+import { readTableNode } from "../shared/tables.ts";
 import { readViewNode } from "../shared/views.ts";
 import { headingAnchorsByBlock } from "./heading-anchors.ts";
 import { quotableNodeType } from "./richtext-notices.ts";
@@ -435,6 +436,10 @@ function ownNodeFields(
         attrs: { view_id: value.view_id },
         ...(view && { summary: { title: view.title, media_type: view.media_type } }),
       };
+    }
+    case "live-table": {
+      const value = readTableNode(node.tag.param);
+      return value ? { attrs: { table_id: value.table_id } } : { readable: false };
     }
     case "heading":
       return { attrs: { level: node.tag.param } };
