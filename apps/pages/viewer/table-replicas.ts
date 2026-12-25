@@ -93,7 +93,7 @@ export class TableReplicas {
       if (projection.status === "ready") edits.synced(projection.table);
     });
     // An edit that exists only here holds back a reload onto a new build.
-    const held$ = combineLatest([edits.cells$.state$, edits.typing$.state$]);
+    const held$ = combineLatest([edits.cells$.state$, edits.typing$.state$, edits.working$.state$]);
     held$.subscribe(() => this.#draft.set(this.unsaved));
     replica.demand();
     if (lookups.linked?.()) replica.connected();

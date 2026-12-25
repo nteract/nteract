@@ -149,6 +149,48 @@ export function readTable(doc: unknown, cache?: RowCache): TableSnapshot | undef
   };
 }
 
+/** Rows below which a table isn't worth spreading, and the most places one is
+ * cut: every fourth row, up to this many. */
+const SPREAD_ROWS = 64;
+const SPREAD_CUTS = 1023;
+const UNDONE = Symbol("undone");
+
+/**
+ * Ready a loaded table for a change to many of its rows.
+ *
+ * Automerge loads every value of a document into one block, and an edit copies
+ * what follows it in its block. A change is applied in document order, so on a
+ * freshly loaded table each of its rows would copy most of the table: a rewrite
+ * of 1,683 rows over 1 MB of cells took 360 MB, and larger ones exhausted
+ * memory. This cuts the block into pieces with an edit that is undone, halving
+ * it each time, which leaves the content, the heads and the saved bytes as they
+ * were. The same rewrite then takes under 20 MB. It takes tens of milliseconds,
+ * and does nothing to a document that isn't a table.
+ */
+export function spreadRows(doc: A.Doc<unknown>): void {
+  if (!tableWritten(doc) || doc.format !== TABLE_FORMAT || !doc.rows) return;
+  const ids = Object.keys(doc.rows);
+  if (ids.length < SPREAD_ROWS) return;
+  const wanted = Math.min(SPREAD_CUTS, ids.length >> 2);
+  const cuts: string[] = [];
+  const spans: [number, number][] = [[0, ids.length]];
+  for (const [from, to] of spans) {
+    if (from >= to || cuts.length === wanted) continue;
+    const middle = (from + to) >> 1;
+    cuts.push(ids[middle]);
+    spans.push([from, middle], [middle + 1, to]);
+  }
+  try {
+    A.change(doc, (draft) => {
+      // A number: a boolean has no bytes in the block, so it wouldn't cut it.
+      for (const id of cuts) draft.rows[id].$cut = 1;
+      throw UNDONE;
+    });
+  } catch (error) {
+    if (error !== UNDONE) throw error;
+  }
+}
+
 const stored = (value: CellValue) =>
   typeof value === "string" ? new A.ImmutableString(value) : value;
 

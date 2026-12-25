@@ -261,6 +261,19 @@ try {
   await cell(owner, "row_1", "name").click();
   await owner.keyboard.press("Shift+Tab");
   await expect.poll(() => focused(owner)).toBe("row_1 name");
+  // Escape drops the draft and leaves what someone else wrote meanwhile.
+  await cell(owner, "row_1", "status").click();
+  await editor(owner).fill("mine");
+  await agent({
+    page_id: pageId,
+    table_id: tableId,
+    patch_rows: [{ row_id: "row_1", cells: { status: "theirs" } }],
+  });
+  await expect(cell(other, "row_1", "status")).toHaveText("theirs");
+  await owner.keyboard.press("Escape");
+  await expect(cell(owner, "row_1", "status")).toHaveText("theirs");
+  assert.equal(await focused(owner), "row_1 status");
+  await expect(cell(other, "row_1", "status")).toHaveText("theirs");
   await agent({ page_id: pageId, table_id: tableId, delete_columns: ["ok"] });
   await expect(cell(owner, "row_1", "ok")).toHaveCount(0);
   complete("the keyboard keeps its place across checkboxes, edges and other people's writes");
@@ -277,6 +290,7 @@ try {
   await expect(editor(owner)).toHaveValue("Half a thought");
   await agent({ page_id: pageId, table_id: tableId, delete_rows: ["brief"] });
   await expect(table(owner).getByRole("alert")).toContainText("Half a thought");
+  await expect(table(owner)).toBeFocused();
   await table(owner).getByRole("button", { name: "Dismiss" }).click();
   complete("text typed into a row someone deletes is handed back");
 

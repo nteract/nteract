@@ -28,6 +28,7 @@ import { socketTransport } from "../sync/wire.ts";
 import { applyComment, commentsMigrated } from "../model/comments.ts";
 import { commentThreads } from "../model/comments-doc.ts";
 import { createPageData, initializePage, projectPage, projectPageView } from "../model/page.ts";
+import { spreadRows } from "../model/table-doc.ts";
 import { commentDraftsMarkdown, unsentCommentsMarkdown } from "../model/markdown-export.ts";
 import {
   BUILD_FEATURES,
@@ -2669,6 +2670,7 @@ export class PageSession {
       onRefusal: (evidence) => {
         if (this.backend === backend) this.observeRefusal(evidence);
       },
+      readyForChanges: spreadRows,
     });
     this.backend = backend;
     this.repo = backend;

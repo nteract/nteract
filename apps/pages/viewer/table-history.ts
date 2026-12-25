@@ -31,6 +31,9 @@ export interface TableOperation {
   inverse(): TableOperation | undefined;
   /** It takes several requests, so an answer isn't the end of it. */
   readonly parts?: true;
+  /** The host refused the last request because the table had moved on, so what
+   * was noted for the inverse didn't happen. */
+  missed?(): void;
   /** Something the person should know about how it went. */
   note?: string;
 }
@@ -82,10 +85,9 @@ function anchor(order: readonly string[], id: string, list: readonly { id: strin
   for (let at = order.indexOf(id) - 1; at >= 0; at--) if (held.has(order[at])) return order[at];
   return null;
 }
-const sameCells = (a: Cells, b: Cells) => {
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
-};
+/** Whether two rows hold the same in the columns there are now. */
+const sameCells = (a: Cells, b: Cells, columns: readonly TableColumn[]) =>
+  columns.every(({ id }) => a[id] === b[id]);
 
 /** Delete a row. With `holding`, only while its cells are still those. */
 export function deleteRow(rowId: string, holding?: Cells): TableOperation {
@@ -94,11 +96,12 @@ export function deleteRow(rowId: string, holding?: Cells): TableOperation {
     next(now) {
       const row = find(now.rows, rowId);
       if (!row) return null;
-      if (holding && !sameCells(row.cells, holding))
+      if (holding && !sameCells(row.cells, holding, now.columns))
         return "Someone has changed that row since, so it stays.";
       taken = { row, columns: now.columns, order: now.rows.map(({ id }) => id) };
       return { delete_rows: [rowId] };
     },
+    missed: () => (taken = undefined),
     inverse: () => taken && restoreRow(taken.row, taken.order),
   };
 }
@@ -125,6 +128,7 @@ function restoreRow(row: TableRow, order: readonly string[]): TableOperation {
         upsert_rows: [{ row_id: row.id, cells, after_row_id: anchor(order, row.id, now.rows) }],
       };
     },
+    missed: () => (sent = undefined),
     inverse: () => sent && deleteRow(row.id, sent),
   };
   return operation;
@@ -157,12 +161,11 @@ const valuesOf = (table: TableSnapshot, columnId: string) =>
     ),
   );
 
-/** Delete a column. With `holding`, only while every cell of it is one of those
- * (a row deleted since doesn't matter). */
-export function deleteColumn(
-  columnId: string,
-  holding?: ReadonlyMap<string, CellValue>,
-): TableOperation {
+type HeldColumn = { name: string; type: ColumnType; values: ReadonlyMap<string, CellValue> };
+
+/** Delete a column. With `holding`, only while it still has that name and type
+ * and every cell of it is one of those (a row deleted since doesn't matter). */
+export function deleteColumn(columnId: string, holding?: HeldColumn): TableOperation {
   let taken: { column: TableColumn; order: string[]; values: Map<string, CellValue> } | undefined;
   return {
     next(now) {
@@ -170,7 +173,9 @@ export function deleteColumn(
       if (!column) return null;
       if (
         holding &&
-        now.rows.some(({ id, cells }) => (cells[columnId] ?? undefined) !== holding.get(id))
+        (column.name !== holding.name ||
+          column.type !== holding.type ||
+          now.rows.some(({ id, cells }) => cells[columnId] !== holding.values.get(id)))
       )
         return "Someone has changed that column since, so it stays.";
       taken = {
@@ -180,6 +185,7 @@ export function deleteColumn(
       };
       return { delete_columns: [columnId] };
     },
+    missed: () => (taken = undefined),
     inverse: () => taken && restoreColumn(taken.column, taken.order, taken.values),
   };
 }
@@ -229,7 +235,7 @@ function restoreColumn(
       created = true;
       return refill(now, columnId, values, () => undefined);
     },
-    inverse: () => deleteColumn(columnId, values),
+    inverse: () => deleteColumn(columnId, { name, type, values }),
   };
 }
 
@@ -250,7 +256,7 @@ export function addColumn(columnId: string, name: string, after?: string | null)
               },
             ],
           },
-    inverse: () => deleteColumn(columnId, new Map()),
+    inverse: () => deleteColumn(columnId, { name, type: "text", values: new Map() }),
   };
 }
 
@@ -267,6 +273,7 @@ export function rename(columnId: string | null, to: string, from?: string): Tabl
       before = name;
       return columnId === null ? { title: to } : { columns: [{ column_id: columnId, name: to }] };
     },
+    missed: () => (before = undefined),
     inverse: () => (before === undefined ? undefined : rename(columnId, before, to)),
   };
 }
@@ -283,6 +290,7 @@ export function retype(columnId: string, to: ColumnType, from?: ColumnType): Tab
       before = { type: column.type, values: valuesOf(now, columnId) };
       return { columns: [{ column_id: columnId, type: to }] };
     },
+    missed: () => (before = undefined),
     inverse: () => before && untype(columnId, before.type, before.values, to),
   };
 }
