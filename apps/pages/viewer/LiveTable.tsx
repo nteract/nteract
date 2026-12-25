@@ -77,6 +77,8 @@ export type LiveTableMountOptions = {
 export const ROW_STEP = 100;
 /** Typing pauses this long before an open cell is written. */
 export const SAVE_PAUSE_MS = 400;
+/** Characters of a deleted cell's unsaved text shown to the person. */
+const LOST_TEXT = 1_000;
 /** A table with more rows than this offers search. */
 const SEARCH_ROWS = 8;
 
@@ -221,6 +223,8 @@ function Grid({
       if (event.type !== "input" && event.type !== "pause" && event.type !== "stored") {
         clearTimeout(pause.current);
         visit.current++;
+        // An editor removed mid-composition may never report its end.
+        composing.current = false;
       }
       if (result.state !== before) redraw();
     },
@@ -293,7 +297,12 @@ function Grid({
     if (gone) {
       const lost = grid.current.name === "editing" && grid.current.dirty ? grid.current.text : "";
       step({ type: "gone" });
-      if (lost) setProblem(`Someone deleted the cell you were typing in. You had typed: ${lost}`);
+      if (lost)
+        setProblem(
+          `Someone deleted the cell you were typing in. You had typed: ${
+            lost.length > LOST_TEXT ? `${lost.slice(0, LOST_TEXT)}…` : lost
+          }`,
+        );
     } else if (stored !== null) step({ type: "stored", value: stored });
   }, [gone, stored, step]);
 
