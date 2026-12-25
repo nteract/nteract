@@ -206,6 +206,13 @@ test("a JSON number that a rewrite would change is refused, and no written one i
   const big = readTable('[{"id":"a","n":1e20}]', JSON_TYPE, "id");
   assert.equal(big.shape.columns[1].type, "number");
   applyRows(big, upsert(selectRows(big, {}).rows[0]));
+  // Whole keys stay integers, so new ones and bounds still work as numbers.
+  const keys = readTable('[{"id":2},{"id":10},{"id":100000000000000000000}]', JSON_TYPE, "id");
+  assert.equal(selectRows(keys, { where: { id: { gt: 5 } } }).matched, 2);
+  assert.equal(applyRows(keys, upsert({ id: 11 })).counts.inserted, 1);
+  const typed = (text) => parseTyped({ name: "n", type: "number" }, text);
+  assert.throws(() => typed("9007199254740993"), refused("invalid_rows", /every digit/));
+  assert.deepEqual(["1.50", "-0.1", "1e20"].map(typed), [1.5, -0.1, 1e20]);
   for (const text of ["1.50", "6.02e23", "0.0", "1E2", "-12.0"]) checkExactNumbers(`[${text}]`);
 });
 

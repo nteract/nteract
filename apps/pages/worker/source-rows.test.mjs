@@ -173,12 +173,13 @@ test("a file that isn't UTF-8 can't be keyed, so no write replaces its character
     {
       op: "set_source",
       source_id: "json",
-      text: '[{"id":1,"n":9007199254740993}]',
+      text: '[{"id":9007199254740992},{"id":9007199254740993}]',
       media_type: "application/json",
       key: "id",
     },
   ]);
   assert.deepEqual([rounded.status, rounded.body.code], [400, "invalid_rows"]);
+  assert.match(rounded.body.error, /would lose digits/);
   const cut = await h.store(new TextEncoder().encode('[{"id":1}'), "application/json");
   const broken = await h.edit([{ op: "set_source", source_id: "json", asset_id: cut, key: "id" }]);
   assert.deepEqual([broken.status, broken.body.code], [400, "invalid_rows"]);
