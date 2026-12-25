@@ -302,6 +302,7 @@ function KeyedGrid({
   }, [shows]);
 
   openCell.commit = () => true;
+  leaveCell.current = () => setEditing(null);
   if (!table)
     return <p className="wordgard-dataframe-missing">{state.problem ?? "Loading table…"}</p>;
 
@@ -432,8 +433,8 @@ function KeyedGrid({
     (state.edits.name === "waiting" ? "Can't reach the server. Trying again…" : null);
   // Rows past the edge are drawn too, so what a person sees is a narrower range.
   const activeAt = active ? order.indexOf(active.key) * ROW_PX : -1;
-  const activeInView =
-    activeAt >= 0 && activeAt + ROW_PX > top && activeAt < top + MAX_ROWS_SHOWN * ROW_PX;
+  const shownPx = (scroller.current?.clientHeight ?? 0) - ROW_PX;
+  const activeInView = activeAt >= 0 && activeAt + ROW_PX > top && activeAt < top + shownPx;
   // One cell takes Tab: the active one, or the first in view when it isn't.
   const tabStop =
     active && activeInView

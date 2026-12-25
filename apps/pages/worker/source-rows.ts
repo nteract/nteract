@@ -154,9 +154,9 @@ export async function keyedAssets(
       } else {
         text = await storedText(host, asset_id);
         await checkKeepsText(host, asset_id, text);
-        if (mediaType === JSON_MEDIA_TYPE) checkExactNumbers(text);
       }
       const { shape } = readTable(text, mediaType, key, columns);
+      if (mediaType === JSON_MEDIA_TYPE) checkExactNumbers(text);
       if (columns) assetId = await storeRows(host, text, mediaType);
       assets.set(source_id, { asset_id: assetId, media_type: mediaType, shape });
     } catch (error) {
