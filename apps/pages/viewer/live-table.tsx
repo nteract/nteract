@@ -50,8 +50,19 @@ import {
   type TableSnapshot,
 } from "../shared/tables.ts";
 import { previewNodes } from "./PagePreview.tsx";
+import { useStore, type ReadableStore, type Store } from "./store.ts";
 import { cellKey } from "./table-edits.ts";
 import type { TableEdits, TableSaveOutcome } from "./table-edits.ts";
+import {
+  columnAdded,
+  columnDeleted,
+  columnRetyped,
+  renamed,
+  rowAdded,
+  rowDeleted,
+  type TableRequest,
+  type TableStep,
+} from "./table-history.ts";
 import { IDLE, shownCell, type Cell, type CellState } from "./table-cell-machine.ts";
 import { browserTableMeasurer } from "./table-metrics.ts";
 import type { HeldTable, TableProjection } from "./table-replicas.ts";
@@ -61,10 +72,11 @@ export type LiveTableOptions = {
   held: HeldTable | null;
   pageId: string;
   tableId: string;
-  canWrite: () => boolean;
+  editable$: ReadableStore<boolean>;
 };
 type Layout = "grid" | "cards";
 type Target = { rowId: string; columnId: string };
+type ColumnChange = "delete" | { name: string } | { type: ColumnType };
 type Sort = { columnId: string; descending: boolean } | null;
 /** What a cell can ask the table to do. One object for the table's life, so a
  * memoized cell doesn't redraw when another cell changes. */
@@ -129,15 +141,6 @@ function Projected({
   );
 }
 
-function useStates(edits: TableEdits) {
-  const [states, setStates] = useState(() => edits.cells$.snapshot());
-  useEffect(() => {
-    const following = edits.cells$.state$.subscribe(setStates);
-    return () => following.unsubscribe();
-  }, [edits]);
-  return states;
-}
-
 function layoutPreference(pageId: string, tableId: string): [string, Layout | null] {
   const key = `nteract.pages.live-table.${pageId}.${tableId}`;
   try {
@@ -153,14 +156,17 @@ function LiveTable({
   edits,
   pageId,
   tableId,
-  canWrite,
+  editable$,
 }: Omit<LiveTableOptions, "held"> & { table: TableSnapshot; edits: TableEdits }) {
-  const editable = canWrite();
-  const states = useStates(edits);
+  const editable = useStore(editable$);
+  const states = useStore(edits.cells$);
+  const lost = useStore(edits.lost$);
   const [active, setActive] = useState<Target | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // What a delete took, with the way back in reach of a phone.
+  const [undoable, setUndoable] = useState<string | null>(null);
   const [preferenceKey, preferred] = layoutPreference(pageId, tableId);
   // On a phone a table with notes opens as cards: they read without scrolling
   // sideways.
@@ -196,16 +202,29 @@ function LiveTable({
     });
   }, [table, query, sort]);
 
-  const latest = useRef({ rows, all: table.rows, columns: table.columns, editable });
-  latest.current = { rows, all: table.rows, columns: table.columns, editable };
+  const latest = useRef({ rows, table, columns: table.columns, editable });
+  latest.current = { rows, table, columns: table.columns, editable };
 
   const run = useCallback(
-    async (request: Parameters<TableEdits["run"]>[0]): Promise<TableSaveOutcome> => {
+    async (request: TableRequest, record: TableStep): Promise<TableSaveOutcome> => {
       setProblem(null);
-      const outcome = await edits.run(request);
+      setUndoable(null);
+      const outcome = await edits.run(request, record);
       if (outcome.status === "refused" || outcome.status === "retryable")
         setProblem(outcome.message);
       return outcome;
+    },
+    [edits],
+  );
+  const replay = useCallback(
+    async (direction: "undo" | "redo") => {
+      if (!latest.current.editable) return;
+      // The notice's own button goes with the notice.
+      if (document.activeElement?.closest(".live-table-problem"))
+        root.current?.focus({ preventScroll: true });
+      setProblem(null);
+      setUndoable(null);
+      setProblem(await edits.replay(direction));
     },
     [edits],
   );
@@ -214,24 +233,63 @@ function LiveTable({
       const columnId = latest.current.columns[0]?.id;
       const row_id = newId("row");
       setQuery("");
-      const outcome = await run({
+      const request = {
         upsert_rows: [{ row_id, ...(after !== undefined && { after_row_id: after }) }],
-      });
+      };
+      const outcome = await run(request, rowAdded(request, row_id));
       if (outcome.status === "ok" && columnId) setActive({ rowId: row_id, columnId });
     },
     [run],
   );
-  const addColumn = (after?: string | null) =>
-    run({
+  const addColumn = (after?: string | null) => {
+    const column_id = newId("col");
+    const request = {
       columns: [
         {
-          column_id: newId("col"),
+          column_id,
           name: `Column ${table.columns.length + 1}`,
           ...(after !== undefined && { after_column_id: after }),
         },
       ],
-    });
+    };
+    return run(request, columnAdded(request, column_id));
+  };
+  const remove = async (request: TableRequest, step: TableStep) => {
+    const outcome = await run(request, step);
+    if (outcome.status === "ok" && step.type === "table") setUndoable(step.done);
+  };
+  const deleteRow = (row: TableRow) => {
+    const { rows } = latest.current;
+    const at = rows.findIndex(({ id }) => id === row.id);
+    const beside = rows[at + 1] ?? rows[at - 1];
+    // The menu's button goes with its row, so the focus moves to the next one.
+    focusCell(root.current, beside?.id, table.columns[0]?.id ?? "");
+    void remove({ delete_rows: [row.id] }, rowDeleted(latest.current.table, row));
+  };
+  const changeColumn = (column: TableColumn, change: ColumnChange) => {
+    const column_id = column.id;
+    if (change === "delete") {
+      // The menu's button goes with its column.
+      root.current?.focus({ preventScroll: true });
+      void remove({ delete_columns: [column_id] }, columnDeleted(table, column));
+    } else if ("name" in change)
+      void run(
+        { columns: [{ column_id, name: change.name }] },
+        renamed(column_id, column.name, change.name),
+      );
+    else
+      void run(
+        { columns: [{ column_id, type: change.type }] },
+        columnRetyped(table, column, change.type),
+      );
+  };
 
+  const pending = useRef<Target | null>(null);
+  useLayoutEffect(() => {
+    const target = pending.current;
+    pending.current = null;
+    if (target) focusCell(root.current, target.rowId, target.columnId);
+  }, [active]);
   const actions = useMemo<Actions>(
     () => ({
       edits,
@@ -246,18 +304,22 @@ function LiveTable({
           const index = at * columns.length + column + (move === "next" ? 1 : -1);
           const row = rows[Math.floor(index / columns.length)];
           if (index >= 0 && row) {
-            setActive({ rowId: row.id, columnId: columns[index % columns.length].id });
+            const { id, type } = columns[index % columns.length];
+            // A checkbox has no editor to open: the cell itself takes the focus.
+            setActive(type === "checkbox" ? null : { rowId: row.id, columnId: id });
+            if (type === "checkbox") focusCell(root.current, row.id, id);
             return;
           }
           // Tab in the last cell adds a row, as it does in an inline table.
           if (move === "next") void addRow();
+          else pending.current = target;
         }
         setActive((current) =>
           current?.rowId === target.rowId && current.columnId === target.columnId ? null : current,
         );
-        if (move === "down" || move === "stay")
-          focusCell(root.current, rows[move === "down" ? at + 1 : at]?.id, target.columnId) ||
-            focusCell(root.current, target.rowId, target.columnId);
+        if (move === "down" && focusCell(root.current, rows[at + 1]?.id, target.columnId)) return;
+        // This cell is drawn again once its editor has closed.
+        if (move === "down" || move === "stay") pending.current = target;
       },
     }),
     [edits, addRow],
@@ -273,12 +335,12 @@ function LiveTable({
     editable && (
       <RowMenu
         onAbove={() => {
-          const { all } = latest.current;
+          const { rows: all } = latest.current.table;
           const index = all.findIndex(({ id }) => id === row.id);
           void addRow(index > 0 ? all[index - 1].id : null);
         }}
         onBelow={() => void addRow(row.id)}
-        onDelete={() => void run({ delete_rows: [row.id] })}
+        onDelete={() => deleteRow(row)}
       />
     );
   const shared = { rows, columns: table.columns, states, active, actions, editable, rowMenu };
@@ -289,14 +351,29 @@ function LiveTable({
       : `${rows.length.toLocaleString()} of ${table.rows.length.toLocaleString()} rows`;
 
   return (
-    <div className="live-table" ref={root} data-layout={layout}>
+    <div
+      className="live-table"
+      ref={root}
+      // Holds the focus when what had it is gone, so the keys still reach undo.
+      tabIndex={-1}
+      data-layout={layout}
+      onKeyDown={(event) => {
+        // A field has its own undo until it is committed.
+        if ((event.target as HTMLElement).matches("input, textarea")) return;
+        if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+        const key = event.key.toLowerCase();
+        if (key !== "z" && !(key === "y" && event.ctrlKey)) return;
+        event.preventDefault();
+        void replay(key === "y" || event.shiftKey ? "redo" : "undo");
+      }}
+    >
       <div className="live-table-bar">
         <InlineText
           className="live-table-title"
           label="Table title"
           value={table.title}
           editable={editable}
-          onCommit={(title) => void run({ title })}
+          onCommit={(title) => void run({ title }, renamed(null, table.title, title))}
         />
         <span className="live-table-count">{count}</span>
         {table.rows.length > 8 && (
@@ -340,7 +417,7 @@ function LiveTable({
           sort={sort}
           onSort={setSort}
           onAddColumn={(after) => void addColumn(after)}
-          onColumn={(request) => void run(request)}
+          onColumn={changeColumn}
         />
       ) : (
         <div className="live-table-cards" data-large={large || undefined} ref={scroller}>
@@ -356,6 +433,25 @@ function LiveTable({
         <button type="button" className="live-table-add" onClick={() => void addRow()}>
           <Plus size={15} aria-hidden="true" /> Add row
         </button>
+      )}
+      {undoable && editable && (
+        <p className="live-table-problem" role="status">
+          {undoable}{" "}
+          <button type="button" onClick={() => void replay("undo")}>
+            Undo
+          </button>
+        </p>
+      )}
+      {lost.length > 0 && (
+        <div className="live-table-problem" role="alert">
+          <p>The cell you were editing was deleted, so this wasn&apos;t saved:</p>
+          {lost.map((text, index) => (
+            <blockquote key={index}>{text}</blockquote>
+          ))}
+          <button type="button" onClick={() => edits.dismissLost()}>
+            Dismiss
+          </button>
+        </div>
       )}
       {problem && (
         <p className="live-table-problem" role="alert">
@@ -437,7 +533,7 @@ function Grid({
   sort: Sort;
   onSort: (sort: Sort) => void;
   onAddColumn: (after?: string | null) => void;
-  onColumn: (request: Parameters<TableEdits["run"]>[0]) => void;
+  onColumn: (column: TableColumn, change: ColumnChange) => void;
 }) {
   const { rows, columns, states, active, actions, editable } = shared;
   const { widths, minWidth } = useColumnLayout(columns, rows);
@@ -769,9 +865,14 @@ const TableCell = memo(function TableCell({
     actions.edits.step(rowId, column.id, event);
   // Someone else's value arriving here is worth a glance.
   const previous = useRef(value);
-  const [fresh, setFresh] = useState(0);
+  const cell = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (previous.current !== value && state.name === "idle") setFresh((n) => n + 1);
+    // Restarted on the same element, which may hold the focus.
+    if (previous.current !== value && state.name === "idle" && cell.current) {
+      delete cell.current.dataset.fresh;
+      void cell.current.offsetWidth;
+      cell.current.dataset.fresh = "true";
+    }
     previous.current = value;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
@@ -781,6 +882,7 @@ const TableCell = memo(function TableCell({
       <CellEditor
         column={column}
         value={shown}
+        typing$={actions.edits.typing$}
         onCommit={(typed, opened, move) => {
           const next = parseCell(column.type, typed);
           const problem = next === null ? null : cellProblem(column.type, next);
@@ -800,12 +902,11 @@ const TableCell = memo(function TableCell({
   return (
     <>
       <div
-        key={fresh}
+        ref={cell}
         className="live-cell"
         data-type={column.type}
         data-cell={`${rowId} ${column.id}`}
         data-save={state.name === "idle" ? undefined : state.name}
-        data-fresh={fresh > 0 || undefined}
         data-full={full || undefined}
         tabIndex={editable ? 0 : -1}
         role={column.type === "checkbox" ? "checkbox" : editable ? "button" : undefined}
@@ -897,11 +998,13 @@ const Markdown = memo(function Markdown({ source }: { source: string }) {
 function CellEditor({
   column,
   value,
+  typing$,
   onCommit,
   onCancel,
 }: {
   column: TableColumn;
   value: Cell;
+  typing$: Store<boolean>;
   /** `opened` is what the cell showed when the editor opened. A change that
    * arrives while it is open is the host's to notice, from this. */
   onCommit: (typed: string, opened: Cell, move?: "next" | "previous" | "down") => void;
@@ -911,11 +1014,13 @@ function CellEditor({
   // Closing the editor blurs it; only the first of the two commits.
   const settled = useRef(false);
   const opened = useRef(value);
-  const finish = (move?: "next" | "previous" | "down") => {
-    if (settled.current) return;
+  const finish = (move?: "next" | "previous" | "down", element = field.current) => {
+    if (settled.current || !element) return;
     settled.current = true;
-    onCommit(field.current?.value ?? "", opened.current, move);
+    commit.current(element.value, opened.current, move);
   };
+  const commit = useRef(onCommit);
+  commit.current = onCommit;
   const fit = () => {
     const element = field.current;
     if (!element) return;
@@ -929,6 +1034,13 @@ function CellEditor({
     element.focus({ preventScroll: true });
     element.setSelectionRange(element.value.length, element.value.length);
     element.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return () => {
+      // The row was deleted, or the table went out of view or changed layout.
+      // Closing the editor any other way has settled it already.
+      if (element.value !== element.defaultValue) finish(undefined, element);
+      typing$.update(() => false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const lines = column.type === "markdown" || column.type === "text";
   return (
@@ -942,7 +1054,11 @@ function CellEditor({
       placeholder={column.type === "date" ? "2026-01-31" : undefined}
       inputMode={column.type === "number" ? "decimal" : column.type === "url" ? "url" : undefined}
       spellCheck={lines}
-      onInput={fit}
+      onInput={(event) => {
+        fit();
+        const { value, defaultValue } = event.currentTarget;
+        typing$.update(() => value !== defaultValue);
+      }}
       onBlur={() => finish()}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;
@@ -1025,7 +1141,7 @@ function ColumnHeader({
   editable: boolean;
   sort: Sort;
   onSort: (sort: Sort) => void;
-  onColumn: (request: Parameters<TableEdits["run"]>[0]) => void;
+  onColumn: (column: TableColumn, change: ColumnChange) => void;
   onInsert: (side: "before" | "after") => void;
 }) {
   const order = (descending: boolean) =>
@@ -1042,7 +1158,7 @@ function ColumnHeader({
           label="Column name"
           value={column.name}
           editable={editable}
-          onCommit={(name) => onColumn({ columns: [{ column_id: column.id, name }] })}
+          onCommit={(name) => onColumn(column, { name })}
         />
         <Menu
           label={`${column.name} column options`}
@@ -1072,8 +1188,7 @@ function ColumnHeader({
                   key={type}
                   checked={type === column.type}
                   onSelect={() => {
-                    if (type !== column.type)
-                      onColumn({ columns: [{ column_id: column.id, type }] });
+                    if (type !== column.type) onColumn(column, { type });
                   }}
                 >
                   {TYPE_LABELS[type]}
@@ -1082,9 +1197,7 @@ function ColumnHeader({
               <hr />
               <MenuItem onSelect={() => onInsert("before")}>Insert column left</MenuItem>
               <MenuItem onSelect={() => onInsert("after")}>Insert column right</MenuItem>
-              <MenuItem onSelect={() => onColumn({ delete_columns: [column.id] })}>
-                Delete column
-              </MenuItem>
+              <MenuItem onSelect={() => onColumn(column, "delete")}>Delete column</MenuItem>
             </>
           )}
         </Menu>

@@ -9,6 +9,7 @@ import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 import {
+  api,
   createMcpClient,
   createStepLogger,
   launchSmokeBrowser,
@@ -211,6 +212,117 @@ try {
   await expect(cell(other, "row_3", "name")).toHaveCount(0);
   complete("adding and deleting rows reaches the other tab");
 
+  // A delete can be undone from its notice, and from the keyboard.
+  await table(owner).getByRole("button", { name: "Undo" }).click();
+  await expect(cell(other, "row_3", "name")).toHaveText("Typed offline");
+  assert.deepEqual(
+    await table(other)
+      .locator("tr[data-row-id]")
+      .evaluateAll((list) => list.slice(0, 3).map((row) => row.dataset.rowId)),
+    ["row_1", "row_2", "row_3"],
+  );
+  await owner.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(cell(other, "row_3", "name")).toHaveCount(0);
+  await type(owner, "row_2", "name", "Oops");
+  await expect(cell(other, "row_2", "name")).toHaveText("Oops");
+  await owner.keyboard.press("ControlOrMeta+z");
+  await expect(cell(other, "row_2", "name")).toHaveText("Mine");
+  await saved(owner);
+  await table(owner).getByRole("button", { name: "Notes column options" }).click();
+  await owner.getByRole("menuitem", { name: "Delete column" }).click();
+  await expect(table(other).locator("th", { hasText: "Notes" })).toHaveCount(0);
+  await owner.keyboard.press("ControlOrMeta+z");
+  await expect(cell(other, "row_1", "notes")).toContainText("Checked by hand");
+  complete("undo and redo bring back a cell, a deleted row and a deleted column");
+
+  // The keyboard keeps its place: a checkbox takes the focus from Tab, Shift+Tab
+  // in the first cell stays, and someone else's write doesn't take it away.
+  const focused = (page) =>
+    page.evaluate(() => document.activeElement?.getAttribute("data-cell") ?? null);
+  await agent({
+    page_id: pageId,
+    table_id: tableId,
+    columns: [{ column_id: "ok", name: "OK", type: "checkbox", after_column_id: "name" }],
+  });
+  await expect(cell(owner, "row_1", "ok")).toBeVisible();
+  await cell(owner, "row_1", "name").click();
+  await owner.keyboard.press("Tab");
+  assert.equal(await focused(owner), "row_1 ok");
+  await owner.keyboard.press("Space");
+  await expect(cell(other, "row_1", "ok")).toHaveAttribute("aria-checked", "true");
+  await saved(owner);
+  await agent({
+    page_id: pageId,
+    table_id: tableId,
+    patch_rows: [{ row_id: "row_1", cells: { ok: false } }],
+  });
+  await expect(cell(owner, "row_1", "ok")).toHaveAttribute("aria-checked", "false");
+  assert.equal(await focused(owner), "row_1 ok");
+  await cell(owner, "row_1", "name").click();
+  await owner.keyboard.press("Shift+Tab");
+  await expect.poll(() => focused(owner)).toBe("row_1 name");
+  await agent({ page_id: pageId, table_id: tableId, delete_columns: ["ok"] });
+  await expect(cell(owner, "row_1", "ok")).toHaveCount(0);
+  complete("the keyboard keeps its place across checkboxes, edges and other people's writes");
+
+  // Typed text outlives its row, and the browser asks before it leaves with any.
+  await agent({ page_id: pageId, table_id: tableId, upsert_rows: [{ row_id: "brief" }] });
+  await cell(owner, "brief", "name").click();
+  await editor(owner).fill("Half a thought");
+  const asks = owner.waitForEvent("dialog");
+  void owner.evaluate(() => location.reload()).catch(() => {});
+  const leaving = await asks;
+  assert.equal(leaving.type(), "beforeunload");
+  await leaving.dismiss();
+  await expect(editor(owner)).toHaveValue("Half a thought");
+  await agent({ page_id: pageId, table_id: tableId, delete_rows: ["brief"] });
+  await expect(table(owner).getByRole("alert")).toContainText("Half a thought");
+  await table(owner).getByRole("button", { name: "Dismiss" }).click();
+  complete("text typed into a row someone deletes is handed back");
+
+  // Someone who may only read sees no controls, and gains and loses them live.
+  const access = async (action) => {
+    const { body } = await api(owner, `/api/access?page=${pageId}`);
+    const answer = await api(owner, `/api/access?page=${pageId}`, {
+      ...action,
+      expected_revision: body.access.revision,
+      nonce: crypto.randomUUID(),
+    });
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  };
+  await access({ action: "invite", email: "alice@localhost", role: "viewer" });
+  const alice = await signInLocal(browser, origin, "alice@localhost", { timeout: 30000 });
+  alice.setDefaultTimeout(10000);
+  people.alice = alice;
+  await alice.goto(`${origin}/p/${pageId}`);
+  await expect(cell(alice, "row_1", "name")).toHaveText("Baseline", { timeout: 30000 });
+  const addRow = table(alice).getByRole("button", { name: "Add row" });
+  await expect(addRow).toHaveCount(0);
+  await cell(alice, "row_1", "name").click();
+  await expect(editor(alice)).toHaveCount(0);
+  const attempt = await alice.evaluate(
+    async ([page, id]) =>
+      (
+        await fetch(`/api/pages/${page}/table`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ table_id: id, title: "Taken" }),
+        })
+      ).status,
+    [pageId, tableId],
+  );
+  assert.equal(attempt, 403);
+  const { principal } = (await tool(alice, "page_cards", { page_ids: [pageId] })).body;
+  await access({ action: "set_role", principal, role: "editor" });
+  await expect(addRow).toBeVisible({ timeout: 20000 });
+  await type(alice, "row_2", "status", "queued");
+  await expect(cell(owner, "row_2", "status")).toHaveText("queued");
+  await access({ action: "set_role", principal, role: "viewer" });
+  await expect(addRow).toHaveCount(0, { timeout: 20000 });
+  await alice.close();
+  delete people.alice;
+  complete("a reader can't edit, and the controls follow their access");
+
   // The table at a size agents write, in batches over MCP.
   const statuses = ["done", "running", "failed", "queued"];
   const rows = Array.from({ length: 1683 }, (_, i) => ({
@@ -259,6 +371,11 @@ try {
   );
   await owner.waitForTimeout(400);
   await owner.screenshot({ path: `${output}/live-table-desktop-cards.png` });
+  await owner.emulateMedia({ colorScheme: "dark" });
+  await table(owner).getByRole("button", { name: "Grid" }).click();
+  await owner.waitForTimeout(400);
+  await owner.screenshot({ path: `${output}/live-table-dark.png` });
+  await owner.emulateMedia({ colorScheme: "light" });
   complete("the cards draw a markdown column inline");
 
   // A phone opens a table with notes as cards, and edits in place.

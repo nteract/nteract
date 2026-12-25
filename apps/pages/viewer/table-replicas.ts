@@ -10,6 +10,7 @@ import { combineLatest, distinctUntilChanged, map, shareReplay } from "rxjs";
 import type { Observable } from "rxjs";
 import { readTable, type RowCache } from "../model/table-doc.ts";
 import { validTableId, type TableSnapshot } from "../shared/tables.ts";
+import { reloadGate } from "./build-freshness.ts";
 import { HostDocReplica } from "./host-doc-replica.ts";
 import type { HostDocReplicaOptions } from "./host-doc-replica.ts";
 import { TableEdits, type SaveTable } from "./table-edits.ts";
@@ -50,6 +51,7 @@ function project(state: string | undefined, doc: unknown, cache: RowCache): Tabl
 
 export class TableReplicas {
   readonly #tables = new Map<string, HeldTable & { replica: HostDocReplica }>();
+  readonly #draft: { set(present: boolean): void; stop(): void };
   readonly #options: HostDocReplicaOptions & {
     documentId: (tableId: string) => Promise<string>;
     save: SaveTable;
@@ -60,8 +62,10 @@ export class TableReplicas {
       documentId: (tableId: string) => Promise<string>;
       save: SaveTable;
     },
+    drafts: Pick<typeof reloadGate, "watchDrafts"> = reloadGate,
   ) {
     this.#options = options;
+    this.#draft = drafts.watchDrafts();
   }
 
   hold(tableId: string): HeldTable | null {
@@ -85,8 +89,11 @@ export class TableReplicas {
     const entry = { table$, edits, replica };
     this.#tables.set(tableId, entry);
     table$.subscribe((projection) => {
-      if (projection.status === "ready") edits.synced(projection.table.seq);
+      if (projection.status === "ready") edits.synced(projection.table);
     });
+    // An edit that exists only here holds back a reload onto a new build.
+    const held$ = combineLatest([edits.cells$.state$, edits.typing$.state$]);
+    held$.subscribe(() => this.#draft.set(this.unsaved));
     replica.demand();
     if (lookups.linked?.()) replica.connected();
     return entry;
@@ -103,13 +110,17 @@ export class TableReplicas {
   }
 
   retire() {
-    for (const { replica, edits } of this.#tables.values()) {
-      edits.close();
-      replica.retire();
-    }
+    this.#stop();
+    for (const { replica } of this.#tables.values()) replica.retire();
   }
 
   close() {
+    this.#stop();
     for (const { replica } of this.#tables.values()) replica.close();
+  }
+
+  #stop() {
+    this.#draft.stop();
+    for (const { edits } of this.#tables.values()) edits.close();
   }
 }
