@@ -362,7 +362,7 @@ try {
     await page.goto(origin + "/p/" + page_id);
     await expect(grid(page)).toBeVisible();
   }
-  await a.locator("wg-content p").last().click();
+  await a.getByText("Notes after the table.").click();
   await a.keyboard.press("Alt+F10");
   await a.getByRole("button", { name: "Insert", exact: true }).click();
   await a.getByRole("menuitem", { name: "Insert live table", exact: true }).click();
@@ -377,6 +377,66 @@ try {
     "First",
   );
   await saved(a);
+  checkpoint();
+
+  stage = "Escape leaves a value someone else wrote while the cell was open";
+  await cell(a, "p3", "score").click();
+  await a.keyboard.press("ControlOrMeta+A");
+  await a.keyboard.type("77");
+  await write(page_id, { rows: [{ id: "p3", score: 12, title: "Written meanwhile" }] });
+  await expect(cell(a, "p3", "title")).toHaveText("Written meanwhile");
+  await a.keyboard.press("Escape");
+  await expect(cell(a, "p3", "score")).toHaveText("12");
+  await saved(a);
+  assert.equal((await stored(page_id, "p3")).score, 12);
+  await a.keyboard.press("Escape");
+  checkpoint();
+
+  stage = "a row deleted under an open cell says what was typed";
+  await cell(a, "p3", "title").click();
+  await caretToEnd(a);
+  await write(page_id, { rows: [{ id: "p9", title: "Short lived" }] });
+  await cell(a, "p9", "score").click();
+  await a.keyboard.type("42");
+  await write(page_id, { delete_rows: ["p9"] });
+  await expect(a.locator(".live-table-problem").first()).toContainText("You had typed: 42");
+  await cell(a, "p3", "title").click();
+  await a.keyboard.press("Escape");
+  checkpoint();
+
+  stage = "at the table limit, a blank table left by an undone insert is used again";
+  const full = await create("Live table limit");
+  for (let n = 0; n < 8; n++)
+    await call(a, "write_table", {
+      page_id: full,
+      table_id: `kept-${n}`,
+      nonce: crypto.randomUUID(),
+      columns: [{ id: "name", name: "Name" }],
+      rows: [{ id: "r", name: "Kept" }],
+    });
+  const insertTable = async () => {
+    await a.getByText("Notes after the table.").click();
+    await a.keyboard.press("Alt+F10");
+    await a.getByRole("button", { name: "Insert", exact: true }).click();
+    await a.getByRole("menuitem", { name: "Insert live table", exact: true }).click();
+  };
+  const tableIds = async () =>
+    (await call(a, "query_table", { page_id: full })).tables.map(({ table_id }) => table_id);
+  await insertTable();
+  await expect(a.locator(".live-table")).toHaveCount(2);
+  const ids = await tableIds();
+  assert.equal(ids.length, 10);
+  await a.getByText("Notes after the table.").click();
+  await a.keyboard.press("ControlOrMeta+Z");
+  await expect(a.locator(".live-table")).toHaveCount(1);
+  await insertTable();
+  await expect(a.locator(".live-table")).toHaveCount(2);
+  assert.deepEqual(await tableIds(), ids);
+  await insertTable();
+  await expect(a.getByText("still counts")).toBeVisible();
+  await saved(a);
+  await a.goto(origin + "/p/" + page_id);
+  await expect(grid(a).first()).toBeVisible();
   checkpoint();
 
   stage = "phone width and the dark theme";

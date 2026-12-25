@@ -124,6 +124,7 @@ import {
   pastedPageHTML,
 } from "./wordgard-model.ts";
 import { ChangeSet } from "wordgard/doc";
+import { readLiveTableNode } from "../shared/live-tables.ts";
 import { createLiveTable } from "./live-table-create.ts";
 import { wordgardViews } from "./wordgard-views.ts";
 import { wordgardLiveTables, type LiveTableSession } from "./wordgard-live-tables.ts";
@@ -1745,7 +1746,13 @@ export function WordgardEditor(props: WordgardEditorProps) {
     creatingTable.current = true;
     try {
       const target = captureImageInsertion(replica, id, editor, bound.current.map);
-      const table_id = await createLiveTable(target.pageId);
+      const placed = new Set<string>();
+      editor.state.doc.iterate((node) => {
+        const table =
+          node.type === PagesLiveTable && readLiveTableNode((node as { param?: unknown }).param);
+        if (table) placed.add(table.table_id);
+      });
+      const table_id = await createLiveTable(target.pageId, placed);
       if (view.current !== editor || binding.current !== bound || !editor.editable) return;
       const at = resolveImageInsertion(replica, target, bound.current.map);
       const changes = ChangeSet.create(editor.state.doc, {

@@ -2016,7 +2016,8 @@ export class Page {
       },
       pageId: () => loadedPageValue(host.metadata, "metadata").pageId,
       open: (uuid) => host.importDerived(TABLE_MODULE, uuid),
-      flush: (ids) => loadedPageValue(host.plain, "sync host").flush(ids),
+      claim: (uuid) =>
+        loadedPageValue(host.plain, "sync host").serve(derivedDocumentId(uuid), TABLE_MODULE.kind),
       flushAll: () => host.flush(),
       editable: () => host.pageEditable(),
       assertNotAbandoned: () => host.assertNotAbandoned(),

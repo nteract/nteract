@@ -252,3 +252,55 @@ test("a paste too large for one record splits into changes that each fit, in ord
   }
   assert.deepEqual(splitOps([]), [[]]);
 });
+
+test("clipboard quotes close only at a cell's end, and hostile text parses in linear time", () => {
+  assert.deepEqual(parseCells('"a\tb"\t"say ""hi"""\n"line\none"\t"open'), [
+    ["a\tb", 'say "hi"'],
+    ["line\none", '"open'],
+  ]);
+  assert.deepEqual(parseCells('"a"b\t""\t\n'), [['"a"b', "", ""]]);
+  const started = performance.now();
+  for (const text of ['"\t'.repeat(400_000), '"a\t'.repeat(400_000), "\t".repeat(400_000)])
+    parseCells(text);
+  parseCells('"' + '""'.repeat(400_000) + "\t");
+  assert.ok(performance.now() - started < 3_000);
+});
+
+test("Escape after someone else's write leaves their value", () => {
+  const cancel = { type: "cancel" };
+  const input = (text) => ({ type: "input", text });
+  const unsaved = run([edit(a1, "A"), input("Mine"), { type: "stored", value: "Theirs" }, cancel]);
+  assert.deepEqual(unsaved.writes, []);
+  // The same after a pause wrote part of this person's text.
+  const saved = run([
+    edit(a1, "A"),
+    input("Mi"),
+    { type: "pause" },
+    { type: "stored", value: "Mi" },
+    input("Mine"),
+    { type: "stored", value: "Theirs" },
+    cancel,
+  ]);
+  assert.deepEqual(saved.writes, [["a", "Mi"]]);
+});
+
+test("a refused undo stays to be taken back later", () => {
+  const table = (one) => ({
+    title: "",
+    columns: [{ id: "one", name: "One", type: "text" }],
+    rows: [{ id: "a", cells: { one } }],
+  });
+  const history = new TableHistory();
+  const ops = [{ op: "upsert_row", id: "a", cells: { one: "new" }, create: false }];
+  history.record(table("old"), ops, table("new"));
+  assert.equal(
+    history.undo(table("new"), () => null),
+    false,
+  );
+  assert.deepEqual([history.canUndo, history.canRedo], [true, false]);
+  assert.equal(
+    history.undo(table("new"), () => table("old")),
+    true,
+  );
+  assert.deepEqual([history.canUndo, history.canRedo], [false, true]);
+});

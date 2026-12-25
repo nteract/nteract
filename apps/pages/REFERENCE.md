@@ -2935,7 +2935,8 @@ for both. What two writers do at once:
 | Two rows added in one place | Both stay, in the same order everywhere |
 
 Deleting a column removes its declaration. Its cells stay stored and unread, and
-declaring the id again shows them. The viewer never gives a new column the id of
+declaring the id again shows them. A write to a row that holds more than 128 cells
+clears its cells of deleted columns. The viewer never gives a new column the id of
 one whose cells are stored.
 
 The host checks each browser change before it admits it (`tableChangeRefusal`):
@@ -2955,11 +2956,13 @@ A table's document id derives from the Page id and `table_id`
 (`tableDocumentId`), as a view's does. The host lists tables under
 `host/table/<table_id>`, one key per table, holding `{ format }`: the only record
 of a table, read at boot, for the cap and on purge. `PageTables`
-([worker/page-tables.ts](worker/page-tables.ts)) runs each through the view
-lifecycle: store the genesis, record the key, then write. A crash before the key
-starts over. A crash after it leaves an empty table that the retry fills.
+([worker/page-tables.ts](worker/page-tables.ts)) records the key before it serves
+the document, so every table a browser can have written to is listed for the next
+boot and for a purge. A crash after the key leaves an empty table that the retry
+fills.
 Discovery doesn't list tables; the viewer derives the id from the node. There is
-no table delete: removing the node leaves the table on the Page.
+no table delete: removing the node leaves the table on the Page. At the
+limit, the Insert menu uses a blank table that isn't in the text again.
 
 A table whose key names a format this build doesn't write is neither served nor
 written, counts toward the cap, and is purged with the Page.

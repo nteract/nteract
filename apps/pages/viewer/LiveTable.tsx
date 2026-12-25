@@ -207,6 +207,7 @@ function Grid({
   const caret = useRef<number | null>(null);
   const refocus = useRef(false);
   const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const composing = useRef(false);
   const step = useCallback(
     (event: GridEvent) => {
       const before = grid.current;
@@ -289,8 +290,11 @@ function Grid({
     (!table.rows.some(({ id }) => id === active.row) ||
       !columns.some(({ id }) => id === active.column));
   useLayoutEffect(() => {
-    if (gone) step({ type: "gone" });
-    else if (stored !== null) step({ type: "stored", value: stored });
+    if (gone) {
+      const lost = grid.current.name === "editing" && grid.current.dirty ? grid.current.text : "";
+      step({ type: "gone" });
+      if (lost) setProblem(`Someone deleted the cell you were typing in. You had typed: ${lost}`);
+    } else if (stored !== null) step({ type: "stored", value: stored });
   }, [gone, stored, step]);
 
   // Focus follows the active cell when this grid moved it.
@@ -366,10 +370,11 @@ function Grid({
       try {
         host.change(ops);
         setProblem("");
+        return latest.current;
       } catch (error) {
         setProblem(error instanceof Error ? error.message : String(error));
+        return null;
       }
-      return latest.current;
     });
   };
   const keys = (event: KeyboardEvent) => {
@@ -611,6 +616,17 @@ function Grid({
           onClick={click}
           onPaste={paste}
           onCopy={copy}
+          onCompositionStart={() => void (composing.current = true)}
+          onCompositionEnd={(event) => {
+            composing.current = false;
+            // Chrome sends no input after the composition ends.
+            if (grid.current.name === "editing")
+              step({ type: "input", text: (event.target as HTMLTextAreaElement).value });
+            clearTimeout(pause.current);
+            const column = columns.find(({ id }) => id === active?.column);
+            if (column && savesWhileTyping(column.type))
+              pause.current = setTimeout(() => step({ type: "pause" }), SAVE_PAUSE_MS);
+          }}
         >
           <colgroup>
             <col className="live-table-gutter" />
@@ -688,7 +704,11 @@ function Grid({
                   clearTimeout(pause.current);
                   const column = columns.find(({ id }) => id === active?.column);
                   if (column && savesWhileTyping(column.type))
-                    pause.current = setTimeout(() => step({ type: "pause" }), SAVE_PAUSE_MS);
+                    pause.current = setTimeout(() => {
+                      // Text an input method is still composing isn't written.
+                      // The end of the composition starts the pause again.
+                      if (!composing.current) step({ type: "pause" });
+                    }, SAVE_PAUSE_MS);
                 }}
                 onFocusCell={(cell) => {
                   if (grid.current.name === "idle") step({ type: "select", cell });
@@ -1158,7 +1178,7 @@ function NameField({
   useEffect(
     () => () => {
       const next = typed.current.trim();
-      if (!cancelled.current && next !== value) save.current(next);
+      if (!cancelled.current && typed.current !== value && next !== value) save.current(next);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
