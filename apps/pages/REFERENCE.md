@@ -4316,6 +4316,10 @@ as row key** in the Insert menu; an agent sets it by naming `key` in
   Columns that share a header read as `Name#position`; no filter or write can
   name them until one is renamed.
 
+When someone else deletes the row the caret is in, the editor gives up focus
+and says so. The caret would otherwise move to the row above, and take the rest
+of the text there.
+
 Sort and filter ([viewer/keyed-table-view.ts](viewer/keyed-table-view.ts)) hide
 and reorder rows in one tab and write nothing. A cell stays editable there; a
 selection can't span rows, which may have others stored between them. A
