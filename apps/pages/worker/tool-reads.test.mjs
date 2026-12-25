@@ -44,6 +44,33 @@ const read = (doc, args = {}, op = "read_page") =>
     commentsDoc: commentsOf.get(doc),
   });
 
+test("a rows read answers the table alone, and takes only what leaves it that way", async (t) => {
+  const f = fixture(t, "Keep\n\n| ID | Status |\n| --- | --- |\n| A-1 | Open |");
+  const node_id = nodeAddresses(f.doc, f.blockId)[1];
+  const doc = A.change(A.clone(f.doc), (draft) =>
+    applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: {
+        operations: [{ op: "upsert_rows", node_id, key: "ID", rows: [{ ID: "A-1" }] }],
+      },
+    }),
+  );
+  t.after(() => A.free(doc));
+  commentsOf.set(doc, f.comments);
+  revisionsOf.set(doc, f.revisions);
+  for (const args of [{}, { comments: "none" }, { outline: "none", max_bytes: 4096 }]) {
+    const { status, body } = await read(doc, { rows: {}, ...args });
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.deepEqual(body.table.rows, [{ ID: "A-1", Status: "Open" }]);
+    assert.ok(!("blocks" in body) && !("comments" in body));
+  }
+  for (const args of [{ comments: "open" }, { outline: "nodes" }, { node_ids: [node_id] }]) {
+    const { status, body } = await read(doc, { rows: {}, ...args });
+    assert.equal(status, 400);
+    assert.equal(body.error, `A read of rows does not take ${Object.keys(args)[0]}`);
+  }
+});
+
 test("active node hints accompany successful reads, count toward the budget and never decorate errors or comments", async (t) => {
   const f = fixture(t);
   const activeNodes = {

@@ -145,6 +145,14 @@ test("literal text stays literal, and a new literal drops the old value's link",
 });
 
 test("patch refuses a key no row has, delete reports it, and nothing is half applied", () => {
+  // Naming the key column a table already has is agreement.
+  const named = keyed();
+  const target = { node_id: tableId(named), key: "ID" };
+  const agreed = edit(named, [
+    { op: "patch_rows", ...target, rows: [{ ID: "A-1", Status: "Closed" }] },
+    { op: "delete_rows", ...target, keys: ["A-2"] },
+  ]).edits;
+  assert.deepEqual([agreed[0].updated, agreed[1].deleted], [1, 1]);
   const doc = keyed();
   const node_id = tableId(doc);
   refusal(
@@ -190,7 +198,13 @@ test("refusals name what is wrong with a request", () => {
     [doc, { op: "upsert_rows", node_id, rows: [{ ID: "A", Owner: ["x"] }] }, "field_invalid"],
     [doc, { op: "upsert_rows", node_id, rows: [{ ID: "A", Owner: "a\nb" }] }, "field_invalid"],
     [doc, { op: "upsert_rows", node_id, key: "Owner", rows: [{ ID: "A" }] }, "field_invalid"],
-    [doc, { op: "patch_rows", node_id, key: "ID", rows: [{ ID: "A" }] }, "field_unexpected"],
+    [doc, { op: "patch_rows", node_id, key: "Owner", rows: [{ ID: "A-1" }] }, "field_invalid"],
+    [doc, { op: "delete_rows", node_id, key: "ID", rows: [{ ID: "A" }] }, "field_unexpected"],
+    [
+      plain,
+      { op: "patch_rows", node_id: tableId(plain), key: "ID", rows: [{ ID: "A-1" }] },
+      "table_not_keyed",
+    ],
   ])
     refusal(
       () => edit(target, [op]),
