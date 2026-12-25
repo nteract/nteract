@@ -120,6 +120,48 @@ async function sessionOf(env, response) {
   return readServerAppSession(env, request("/", { cookie }), Math.floor(Date.now() / 1000));
 }
 
+test("a new isolate checks both sign-in schemas at once, and times the session answer", async (t) => {
+  const { env } = await fixture(t);
+  const started = await begin(env);
+  const done = await callback(env, await throughKilo(started.enter), started.cookie);
+  const cookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const events = [];
+  // A new binding object is a new isolate to the schema checks.
+  const { sqlite } = env.DB;
+  env.DB = Object.assign(new SqliteD1(), {
+    sqlite,
+    prepare(sql) {
+      const name = sql.includes("sqlite_master")
+        ? "session schema"
+        : sql.includes("FROM kilo_membership_schema")
+          ? "organization schema"
+          : null;
+      const wrap = (statement) => ({
+        ...statement,
+        bind: (...values) => wrap(statement.bind(...values)),
+        first: async () => {
+          if (name) events.push(`${name} asked`);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          if (name) events.push(`${name} answered`);
+          return statement.first();
+        },
+      });
+      return wrap(SqliteD1.prototype.prepare.call({ sqlite }, sql));
+    },
+  });
+  const session = (headers) =>
+    worker.fetch(request("/api/auth/session", headers), env, { waitUntil() {} });
+  const response = await session({ cookie });
+  assert.ok((await response.json()).identity);
+  assert.deepEqual(events.slice(0, 2).sort(), [
+    "organization schema asked",
+    "session schema asked",
+  ]);
+  assert.match(response.headers.get("server-timing"), /setup;dur=.*status;dur=/);
+  // An answer about nobody carries no timings.
+  assert.equal((await session({})).headers.get("server-timing"), null);
+});
+
 test("scoped callbacks keep invalid attempts from consuming the browser handoff", async (t) => {
   const serviceBearer = "local.scoped.fixture";
   let mintCount = 0;

@@ -1742,8 +1742,8 @@ See the [pinned runtime telemetry contract](https://github.com/denoland/celld/bl
 ### Server-Timing
 
 Answers to `POST /api/tools` and to card image reads
-(`GET /api/pages/<page_id>/card-image[/<file>]`) carry a `Server-Timing`
-header with each phase's duration in milliseconds, for a caller that
+(`GET /api/pages/<page_id>/card-image[/<file>]`), and signed-in answers to
+`GET /api/auth/session`, carry a `Server-Timing` header with each phase's duration in milliseconds, for a caller that
 authenticated. The browser shows it in the Network panel and in
 `PerformanceResourceTiming.serverTiming`. Metrics named `cat_*` were measured
 inside the account's Catalog and returned to the gateway in an internal header

@@ -98,7 +98,8 @@ import {
   uploadCapabilityToken,
   uploadRefusal,
 } from "./asset-uploads.ts";
-import { beforeAnyChange, sessionStoreReady } from "./isolate-setup.ts";
+import { membershipsReady, organizationDirectory } from "./organization-memberships.ts";
+import { beforeAnyChange, sessionStoreReady, type PagesD1Database } from "./isolate-setup.ts";
 import { isBrowserNavigation, startingPage } from "./starting-page.ts";
 import {
   browserSessionProvider,
@@ -1578,8 +1579,30 @@ const gateway = {
         url.pathname === "/" &&
         !url.search &&
         isBrowserNavigation(request);
+      // The session route reports its phases, since Home waits for its answer.
+      const sessionTiming =
+        url.pathname === "/api/auth/session" &&
+        request.method === "GET" &&
+        !request.headers.has("authorization") &&
+        serverTimingEnabled(env)
+          ? createTiming()
+          : NO_TIMING;
+      const endSession = sessionTiming.start("total");
+      if (sessionTiming !== NO_TIMING) attachTiming(request, sessionTiming);
+      // A new isolate checks both schemas once. Nearly every signed-in request
+      // reads its account's organizations after its session, so the second
+      // check runs beside the first. A failed one is left to that read.
+      if (
+        env.DB &&
+        request.headers.has("cookie") &&
+        url.pathname.startsWith("/api/") &&
+        organizationDirectory(env)
+      )
+        void membershipsReady(env.DB as PagesD1Database, ctx).catch(noop);
       try {
-        await beforeAnyChange(sessionStoreReady(request, env, signInHome, ctx));
+        await sessionTiming.measure("setup", () =>
+          beforeAnyChange(sessionStoreReady(request, env, signInHome, ctx)),
+        );
       } catch (error) {
         if (!ADMISSION_ROUTES.includes(url.pathname)) throw error;
         if (!isMap(error) || typeof error.status !== "number" || error.status >= 500)
@@ -1652,11 +1675,13 @@ const gateway = {
         let agent: ReturnType<typeof connectedAgentOf> | undefined;
         if (!request.headers.has("authorization")) {
           agent = cookieSessionIds(env, request).then((ids) => connectedAgentOf(env, ids));
-          refreshed = await serverOidcSessionStatus(request, env, noop, {
-            ...browserSessionOptions(env),
-            provider: browserSessionProvider(env, request),
-            hold: (work) => holdUntilSettled(ctx, work),
-          });
+          refreshed = await sessionTiming.measure("status", () =>
+            serverOidcSessionStatus(request, env, noop, {
+              ...browserSessionOptions(env),
+              provider: browserSessionProvider(env, request),
+              hold: (work) => holdUntilSettled(ctx, work),
+            }),
+          );
           // A renewal may have changed or ended the session; the expiry
           // below comes from the row as it is now.
           await forgetServerAppSession(env, request);
@@ -1675,7 +1700,9 @@ const gateway = {
           // Without an answer the button stays hidden, so a slow one is dropped.
           const known =
             accountControls && agent
-              ? await withTimeout(agent, connectedAgentBounds.graceMs).catch(() => null)
+              ? await sessionTiming
+                  .measure("agent", () => withTimeout(agent, connectedAgentBounds.graceMs))
+                  .catch(() => null)
               : null;
           const hasConnectedAgent =
             known && (known.principal === null || known.principal === identity.principal)
@@ -1696,7 +1723,8 @@ const gateway = {
         const response = json(sessionBody);
         const cookie = refreshed?.headers.get("set-cookie");
         if (cookie) response.headers.set("set-cookie", cookie);
-        return response;
+        endSession();
+        return identity ? withServerTiming(response, sessionTiming) : response;
       }
       if (url.pathname === "/mcp") {
         requireSameOrigin(request, env);
