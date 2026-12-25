@@ -86,7 +86,8 @@ export const budgetAdvice = (maxBytes: number, instead: string): string =>
     : `${instead[0].toUpperCase()}${instead.slice(1)}`;
 const encoder = new TextEncoder();
 
-const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).byteLength;
+const bytes = (value: unknown) =>
+  value === undefined ? 0 : encoder.encode(JSON.stringify(value)).byteLength;
 const selectorKeys = [
   "node_ids",
   "section",
@@ -625,7 +626,6 @@ export async function readTool(
     const enrichment = Math.min(count, 4) * included + Math.max(0, count - 4) * omitted;
     return bytes(value) + 512 + enrichment <= limit;
   };
-  fitActiveNodes(body, fits);
   // The read as asked, measured before anything is shortened.
   const actual_bytes = bytes(body);
   const measured = {
@@ -633,6 +633,7 @@ export async function readTool(
     outline_bytes: bytes(body.outline) + bytes(body.toc),
     comments_bytes: bytes(body.comments),
   };
+  fitActiveNodes(body, fits);
   // Shorten only what the response marks as shortened, least wanted first,
   // before refusing a read: the paginated outline, a toc the caller didn't
   // name, search matches, then a source's dataset summary and inline text.
@@ -746,6 +747,7 @@ export async function readTool(
         )
       : wholeOutline();
     const budgetEntries = budgetOutline.entries;
+    const wantsToc = operation === "read_page";
     body = {
       page_id: doc.page_id,
       error: `Read exceeds max_bytes (${settings.maxBytes}). ${
@@ -763,15 +765,17 @@ export async function readTool(
           actual_bytes - measured.content_bytes - measured.outline_bytes - measured.comments_bytes,
       },
       ...common,
-      toc:
-        content?.toc ??
-        tableOfContents((contentProjection?.read(doc) ?? prepareReadContent(doc)).nodes),
+      ...(wantsToc && {
+        toc:
+          content?.toc ??
+          tableOfContents((contentProjection?.read(doc) ?? prepareReadContent(doc)).nodes),
+      }),
       outline: budgetOutline,
     };
     // Both lists are navigation. The outline pages, so it gives way first; a
     // toc is whole or absent, and its room then goes to outline entries.
     fitOutline(budgetOutline, budgetEntries, 0, () => fits(body));
-    if (!fits(body)) {
+    if (!fits(body) && wantsToc) {
       delete body.toc;
       body.toc_omitted = true;
       fitOutline(budgetOutline, budgetEntries, 0, () => fits(body));

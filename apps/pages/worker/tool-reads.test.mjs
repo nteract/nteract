@@ -508,6 +508,7 @@ test("HTTP-equivalent input validation rejects unknown options and invalid budge
     { outline: "none", outline_limit: 1 },
     { outline: "none", outline_offset: 0 },
     { outline: "toc", outline_limit: 1 },
+    { outline: "toc", outline_offset: 0 },
     { comments: "private" },
     null,
     [],
@@ -1119,6 +1120,61 @@ test("a refused read reports its size, its parts, toc and the selection's outlin
   const comments = await read(doc, { max_bytes: 4096, search: ["large"], comments: "all" });
   assert.equal(comments.status, 413);
   assert.ok(comments.body.breakdown.comments_bytes > 2);
+
+  // actual_bytes measures the read before active_nodes hints are trimmed.
+  const withoutHints = await readTool(
+    doc,
+    "read_page",
+    { ...args, max_bytes: 4096 },
+    {
+      revisions: revisionsOf.get(doc),
+      commentsDoc: commentsOf.get(doc),
+    },
+  );
+  const activeNodes = {
+    active_nodes: Array.from({ length: 16 }, () => ({
+      node_id: "a".repeat(120),
+      seconds_since_edit: 2,
+      author_kind: "human",
+    })),
+  };
+  const withHints = await readTool(
+    doc,
+    "read_page",
+    { ...args, max_bytes: 4096 },
+    {
+      revisions: revisionsOf.get(doc),
+      commentsDoc: commentsOf.get(doc),
+      activeNodes,
+    },
+  );
+  assert.equal(withHints.status, 413);
+  assert.ok(withHints.body.actual_bytes > withoutHints.body.actual_bytes + 1500);
+
+  // A comments-only refusal does not attach a Page toc.
+  let wideComments = commentsOf.get(doc);
+  for (let i = 0; i < 25; i++) {
+    wideComments = comment(
+      doc,
+      wideComments,
+      {
+        action: "add",
+        block_id: blockId,
+        selected_text: "Keep",
+        body: "Verbose thread ".repeat(20),
+      },
+      { principal: "user:one", displayName: "One", driver: "Test" },
+    ).comments;
+  }
+  const commentsRefusal = await readTool(
+    doc,
+    "list_page_comments",
+    { max_bytes: 4096 },
+    { revisions: revisionsOf.get(doc), commentsDoc: wideComments },
+  );
+  assert.equal(commentsRefusal.status, 413);
+  assert.equal(commentsRefusal.body.toc, undefined);
+  assert.equal(commentsRefusal.body.toc_omitted, undefined);
 });
 
 test("a read too large for any budget is not told to raise max_bytes", async (t) => {

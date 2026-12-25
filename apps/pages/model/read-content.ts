@@ -160,6 +160,8 @@ export function validateReadSelectors(input: unknown): asserts input is ReadArgs
       args.search.some((term) => !boundedString(term, 512)))
   )
     invalid("search must contain 1 to 8 nonempty literal strings of up to 512 characters");
+  if (args.outline !== undefined && !OUTLINE_MODES.includes(args.outline as OutlineMode))
+    invalid("outline must be none, toc or nodes");
   if (
     args.context_nodes !== undefined &&
     (args.search === undefined ||

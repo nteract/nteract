@@ -4197,7 +4197,7 @@ Read the table by id for the full list. Reading the header by id also returns
 `include_content:false` provides `toc` and a paginated outline; explicit read
 projections use bounded response budgets and never silently truncate content.
 Partial slices are suitable for literal edits, not whole-range replacement.
-`partial: true` on a block says the block holds other nodes too;
+`partial: true` on a block marks a node slice rather than a whole-block read;
 `selection.complete: true` says the read covers everything its selector names,
 and `truncated: false` says no requested Page content was cut.
 

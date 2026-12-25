@@ -412,6 +412,8 @@ test("invalid selectors are typed and never mutate the captured document", () =>
     { search: ["Body"], node_ids: [heading] },
     { section: "" },
     { section: "a".repeat(1025) },
+    { outline: "all" },
+    { outline: true },
     { section: 1 },
     { section_occurrence: 1 },
     { section: "Heading", section_occurrence: 0 },
