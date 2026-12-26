@@ -17,7 +17,7 @@ import type { TableOp } from "../model/table-doc.ts";
 import { readLiveTableNode } from "../shared/live-tables.ts";
 import { mount, type LiveTableHost, type LiveTableMountOptions } from "./LiveTable.tsx";
 import type { TableProjection } from "./table-replicas.ts";
-import { createWideToggle } from "./wide-blocks.ts";
+import { applyWideAttribute, createWideToggle, widePreference } from "./wide-blocks.ts";
 import {
   dataframeLifecycle,
   type DataframeLifecycleHandle,
@@ -73,6 +73,11 @@ export function liveTableHost(session: LiveTableSession, tableId: string): LiveT
   };
 }
 
+const wideKey = (tableId: string) => `live-table:${tableId}`;
+/** The element the Page's wide layout sizes: the block in the text column,
+ * which wraps the widget (`Elt.mk` below). */
+const wideBlock = (dom: Element) => dom.closest(".wordgard-live-table-node");
+
 function liveTableFrame(tableId: string, pageId: string | null) {
   const dom = document.createElement("section");
   dom.className = "wordgard-widget wordgard-live-table";
@@ -95,9 +100,9 @@ function liveTableFrame(tableId: string, pageId: string | null) {
   controls.className = "live-table-controls";
   actions.append(
     createWideToggle({
-      target: () => dom,
+      target: () => wideBlock(dom),
       pageId,
-      blockKey: `live-table:${tableId}`,
+      blockKey: wideKey(tableId),
       defaultWide: false,
       noun: "table",
     }).button,
@@ -151,7 +156,10 @@ const liveTable: Widget.Type<LiveTableValue> = Widget.define({
     );
     return frame.dom;
   },
-  connect(_value, dom) {
+  connect({ tableId, pageId }, dom) {
+    // The toggle was made before the widget had a wrapper to mark.
+    if (dom instanceof Element)
+      applyWideAttribute(wideBlock(dom), widePreference(pageId, wideKey(tableId), false));
     mounted.get(dom)?.connect();
   },
   disconnect(_value, dom) {
