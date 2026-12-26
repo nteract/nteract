@@ -2975,9 +2975,20 @@ table before the slot is taken, so a refused one creates nothing.
 ### Limits of a table
 
 10 tables on a Page, 5,000 rows and 64 columns in a table, 16,384 characters in
-a cell, 500 rows in one `write_table` or `query_table`. A table's document also
-has the limits of every Page document (16 MiB of history). `query_table` scans
-the document in memory; there is no index.
+a cell, 500 rows in one `write_table` or `query_table`. `query_table` scans the
+document in memory; there is no index.
+
+A table's stored history may reach 2 MiB (`MAX_TABLE_HISTORY`), below the 16 MiB
+of other documents. Rewriting every row takes memory in proportion to the table,
+and a Page's Durable Object has 128 MB. The write that reaches the limit is taken
+whole. After it the host folds the history into one snapshot, and if that is
+still at the limit the table is read-only: an agent gets `409 table_full`, and a
+browser's edit is refused as `history_capacity`.
+
+Automerge copies much of a freshly loaded document for each row a change
+touches. `spreadRows` ([model/table-doc.ts](model/table-doc.ts)) runs when the
+host or a browser loads a table and before a large change to one, which keeps a
+rewrite to a small multiple of the table's size.
 
 ### The grid
 

@@ -84,7 +84,7 @@ import {
 } from "../shared/document-ids.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { TableReplicas, type TableHeads } from "./table-replicas.ts";
-import { applyTableOps, type TableDoc, type TableOp } from "../model/table-doc.ts";
+import { applyTableOps, spreadRows, type TableDoc, type TableOp } from "../model/table-doc.ts";
 import { splitOps } from "./live-table-edit.ts";
 import { fullStatus, overlayStatus, viewerSyncStatusMachine } from "./sync-status-machine.ts";
 import { FORMAT_GATE_INITIAL, PAGE_FORMAT_UNSUPPORTED, formatGateStep } from "./format-gate.ts";
@@ -2643,6 +2643,7 @@ export class PageSession {
       onRefusal: (evidence) => {
         if (this.backend === backend) this.observeRefusal(evidence);
       },
+      readyForChanges: spreadRows,
     });
     this.backend = backend;
     this.repo = backend;
@@ -3226,6 +3227,7 @@ export class PageSession {
     const handle = this.tables.handle(tableId);
     if (!handle) throw Error("This table is still loading");
     const runs = splitOps(ops);
+    if (ops.length > 32) spreadRows(present(handle.doc(), "table document"));
     if (runs.length > 1) {
       // Refuse the whole edit before any of it is written.
       const trial = A.clone(present(handle.doc(), "table document"));

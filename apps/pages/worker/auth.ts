@@ -974,6 +974,7 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "invalid_row_id",
   "invalid_table_title",
   "invalid_table_query",
+  "table_full",
   "table_limit",
   "document_conflict",
   "upload_capability_invalid",

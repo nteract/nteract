@@ -69,6 +69,8 @@ type Entry<Handle> = {
 const REFUSED = new Set(["invalid_table", "history_capacity", "malformed_change", "actor_claimed"]);
 export const TABLE_REFUSED =
   "Your last edits to this table couldn’t be saved, so it shows the saved version.";
+export const TABLE_FULL =
+  "This table has no room for more edits, so your last ones weren’t saved. Copy its rows to a new table to go on.";
 
 const CLOSED: TableProjection = Object.freeze({
   status: "unavailable",
@@ -205,7 +207,7 @@ export class TableReplicas<Handle extends TableHandle> {
       entry.handle = undefined;
       entry.edited = false;
       this.#owed.delete(tableId);
-      entry.notice$.next(TABLE_REFUSED);
+      entry.notice$.next(code === "history_capacity" ? TABLE_FULL : TABLE_REFUSED);
       this.#options.changed();
       await this.#options.forget(id);
       if (!this.#retired && this.#options.linked?.()) entry.replica.connected();

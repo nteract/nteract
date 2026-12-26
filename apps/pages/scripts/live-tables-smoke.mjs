@@ -186,6 +186,36 @@ try {
   await a.keyboard.press("Escape");
   checkpoint();
 
+  stage = "the same race on a tab's first click, ten times over";
+  for (let round = 1; round <= 10; round++) {
+    await b.reload();
+    await expect(cell(b, "p1", "score")).toBeVisible();
+    await Promise.all([
+      (async () => {
+        await cell(a, "p1", "title").click();
+        await a.keyboard.press("ControlOrMeta+A");
+        await a.keyboard.type(`Title ${round}`);
+        await a.keyboard.press("Enter");
+      })(),
+      (async () => {
+        await cell(b, "p1", "score").click();
+        await b.keyboard.press("ControlOrMeta+A");
+        await b.keyboard.type(String(round + 100));
+        await b.keyboard.press("Tab");
+      })(),
+      write(page_id, { rows: [{ id: "p1", status: `round ${round}` }] }),
+    ]);
+    for (const page of [b, a]) {
+      await expect(cell(page, "p1", "score")).toHaveText(String(round + 100));
+      await expect(cell(page, "p1", "title")).toHaveText(`Title ${round}`);
+      await expect(cell(page, "p1", "status")).toHaveText(`round ${round}`);
+    }
+  }
+  await a.keyboard.press("Escape");
+  await write(page_id, { rows: [{ id: "p1", title: "Raced", status: "new", score: 3 }] });
+  await expect(cell(b, "p1", "title")).toHaveText("Raced");
+  checkpoint();
+
   stage = "an agent's row and column arrive while a person types, without moving their cell";
   await cell(a, "p3", "title").click();
   await caretToEnd(a);
