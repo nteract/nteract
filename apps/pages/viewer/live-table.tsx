@@ -242,17 +242,14 @@ function LiveTable({
   // What a delete took, with the way back in reach of a phone.
   const [undoable, setUndoable] = useState<string | null>(null);
   const [preferenceKey, preferred] = layoutPreference(pageId, tableId);
-  // On a phone a table with notes opens as cards: they read without scrolling
-  // sideways.
-  const [layout, setLayout] = useState<Layout>(
-    () =>
-      preferred ??
-      view.layout ??
-      (globalThis.matchMedia?.(PHONE).matches &&
-      table.columns.some(({ type }) => type === "markdown")
-        ? "cards"
-        : "grid"),
+  // How the table opens here with no choice of this reader's: the Page's layout,
+  // or cards on a phone when it has notes, which read without scrolling sideways.
+  const [device] = useState<Layout>(() =>
+    globalThis.matchMedia?.(PHONE).matches && table.columns.some(({ type }) => type === "markdown")
+      ? "cards"
+      : "grid",
   );
+  const [layout, setLayout] = useState<Layout>(preferred ?? view.layout ?? device);
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -407,9 +404,7 @@ function LiveTable({
   const shown: TableView = {
     ...(sort && { sort: `${sort.descending ? "-" : ""}${sort.columnId}` }),
     ...(query.trim() && { find: query.trim().slice(0, 200) }),
-    ...((view.layout ? view.layout !== layout : layout === "cards")
-      ? { layout }
-      : view.layout && { layout: view.layout }),
+    ...(layout !== (view.layout ?? device) ? { layout } : view.layout && { layout: view.layout }),
   };
   const unkept =
     shown.sort !== view.sort || shown.find !== view.find || shown.layout !== view.layout;
