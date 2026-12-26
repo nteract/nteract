@@ -12,8 +12,7 @@ import { REVISION_PATTERN } from "./revisions.ts";
 import { kiloIdentity } from "./kilo-config.ts";
 import { kiloToken, kiloTokenAccount } from "./kilo-token.ts";
 import { authsuIdentity } from "./authsu-config.ts";
-import { requireActor } from "../model/author.ts";
-import { IDENTITY_PROVIDER, canonicalAgentId } from "../model/agent-id.ts";
+import { IDENTITY_PROVIDER, canonicalAgentId, requireActor } from "../model/author.ts";
 import {
   AUTHSU_PAGES_READ_SCOPE,
   AUTHSU_PAGES_SHARE_SCOPE,

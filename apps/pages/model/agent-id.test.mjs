@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACTOR_ID_LIMIT } from "./author.ts";
 import {
+  ACTOR_ID_LIMIT,
   IDENTITY_PROVIDER,
   agentShortId,
   canonicalAgentId,
   normalizeAgentId,
   parseAgentId,
-} from "./agent-id.ts";
+} from "./author.ts";
 
 test("canonicalAgentId and parseAgentId round-trip across all providers and special characters", () => {
   const rawIds = [

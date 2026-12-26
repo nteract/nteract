@@ -1,6 +1,5 @@
 import { cbor } from "../shared/cbor.ts";
-import { authorOf, boundedWriter } from "../model/author.ts";
-import { normalizeAgentId } from "../model/agent-id.ts";
+import { authorOf, boundedWriter, normalizeAgentId } from "../model/author.ts";
 
 export type PagesDurableObjectStorage = import("../types/pages.d.ts").PagesDurableObjectStorage;
 export type PagesAgentAssertion = import("../types/pages.d.ts").PagesAgentAssertion;
