@@ -20,7 +20,7 @@ export const AUTOMERGE_WASM_URL =
  * When the editor starts on `route` (shared/routes.ts):
  *
  * - `boot`: a Page or Project content opens a document, which waits on the
- *   editor. It starts beside app.js, at the default priority.
+ *   editor, and a live table's own page draws with the editor's grid. It starts beside app.js, at the default priority.
  * - `account`: Home (/), /pages, /projects and /inbox list, but a Page or
  *   Project usually opens next. The editor warms once the session names an
  *   account, with the WASM at low priority, so the first screen's requests and
@@ -36,6 +36,7 @@ export function editorStart(
   switch (route?.kind) {
     case "page":
     case "project":
+    case "table":
       return "boot";
     case "home":
     case "pages":

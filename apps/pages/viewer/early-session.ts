@@ -64,7 +64,16 @@ export const EARLY_CONNECT_MAX_AGE_MS = 20_000;
 // The viewer's own routes. theme.js also loads on /connect and the OAuth
 // pages, which never check the session; an unknown path just loses the head
 // start.
-const VIEWER_ROUTES = new Set(["home", "page", "project", "projects", "pages", "trash", "inbox"]);
+const VIEWER_ROUTES = new Set([
+  "home",
+  "page",
+  "project",
+  "projects",
+  "pages",
+  "trash",
+  "inbox",
+  "table",
+]);
 
 /**
  * The discovery request PageSession.openConnection makes for a Page.

@@ -3,9 +3,8 @@
 // synced copy can lag behind the host.
 import assert from "node:assert/strict";
 import test from "node:test";
-import * as A from "@automerge/automerge";
 import { asapScheduler, asyncScheduler } from "rxjs";
-import { applyTableMutation, readTable, tableGenesis, tableReader } from "../model/table-doc.ts";
+import { applyChange, changeOf, forwardOf, snapshotReader } from "../shared/table-changes.ts";
 import { TableRefusal, prepareTableMutation } from "../shared/tables.ts";
 import { TableEdits } from "./table-edits.ts";
 import { addColumn, addRow, deleteColumn, deleteRow, rename, retype } from "./table-history.ts";
@@ -14,16 +13,18 @@ const settle = () => new Promise((done) => setTimeout(done, 5));
 const FAIL = { status: "retryable", message: "Try again." };
 
 function table(rows) {
-  let doc = tableGenesis("00000000-0000-4000-8000-000000000001");
+  let doc = { title: "", seq: 0, columns: [], rows: [] };
   let edits;
   const h = { lagging: false, sent: [], script: [] };
-  const read = () => readTable(doc);
+  const read = () => doc;
   h.read = read;
   h.sync = () => edits?.synced(read());
   /** Anyone's write, straight to the host. */
   h.write = (request) => {
-    const prepared = prepareTableMutation(tableReader(doc), { table_id: "t", ...request });
-    doc = A.change(doc, (draft) => applyTableMutation(draft, prepared));
+    const reader = snapshotReader(doc);
+    const prepared = prepareTableMutation(reader, request);
+    if (prepared.changed)
+      doc = applyChange(doc, doc.seq + 1, forwardOf(changeOf(reader, prepared)));
     if (!h.lagging) queueMicrotask(h.sync);
     return doc.seq;
   };

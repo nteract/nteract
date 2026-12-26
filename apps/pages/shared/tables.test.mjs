@@ -1,13 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as A from "@automerge/automerge";
-import {
-  applyTableMutation,
-  readTable,
-  tableGenesis,
-  tableReader,
-  tableWritten,
-} from "../model/table-doc.ts";
+import { applyChange, changeOf, forwardOf, snapshotReader } from "./table-changes.ts";
 import {
   QUERY_LIMITS,
   TABLE_LIMITS,
@@ -17,11 +10,16 @@ import {
   queryTable,
 } from "./tables.ts";
 
-const UUID = "11111111-1111-4111-8111-111111111111";
+const EMPTY = { title: "", seq: 0, columns: [], rows: [] };
+const readTable = (table) => table;
+const queried = (table) => ({ ...table, rowCount: table.rows.length });
 const write = (doc, request) => {
-  const prepared = prepareTableMutation(tableReader(doc), { table_id: "evals", ...request });
+  const reader = snapshotReader(doc);
+  const prepared = prepareTableMutation(reader, request);
   return {
-    doc: A.change(A.clone(doc), (draft) => applyTableMutation(draft, prepared)),
+    doc: prepared.changed
+      ? applyChange(doc, doc.seq + 1, forwardOf(changeOf(reader, prepared)))
+      : doc,
     counts: prepared.counts,
     changed: prepared.changed,
   };
@@ -32,8 +30,7 @@ const columns = [
   { column_id: "notes", name: "Notes", type: "markdown" },
   { column_id: "done", name: "Done", type: "checkbox" },
 ];
-const start = (rows = []) =>
-  write(tableGenesis(UUID), { title: "Evals", columns, upsert_rows: rows }).doc;
+const start = (rows = []) => write(EMPTY, { title: "Evals", columns, upsert_rows: rows }).doc;
 const refuses = (doc, request, code, message) =>
   assert.throws(
     () => write(doc, request),
@@ -44,12 +41,6 @@ const refuses = (doc, request, code, message) =>
     },
   );
 const ids = (doc) => readTable(doc).rows.map(({ id }) => id);
-
-test("the genesis is the same bytes for one id and holds no table", () => {
-  assert.deepEqual(A.save(tableGenesis(UUID)), A.save(tableGenesis(UUID)));
-  assert.equal(tableWritten(tableGenesis(UUID)), false);
-  assert.equal(readTable(tableGenesis(UUID)), undefined);
-});
 
 test("a table reads back in column and row order, with empty cells left out", () => {
   const doc = start([
@@ -69,7 +60,6 @@ test("a table reads back in column and row order, with empty cells left out", ()
     ],
   );
   assert.equal(table.seq, 1);
-  assert.ok(A.isImmutableString(doc.rows.b.name), "text is stored as one value");
 });
 
 test("an upsert merges cells: a column it leaves out keeps its value", () => {
@@ -91,7 +81,7 @@ test("resending what a table holds writes nothing", () => {
   const again = write(doc, { title: "Evals", columns, upsert_rows: rows });
   assert.equal(again.changed, false);
   assert.deepEqual(again.counts, { inserted: 0, updated: 0, unchanged: 1, deleted: 0 });
-  assert.deepEqual(A.getHeads(again.doc), A.getHeads(doc));
+  assert.equal(again.doc, doc);
 });
 
 test("rows and columns go where they are placed, and a move keeps the row's cells", () => {
@@ -174,11 +164,21 @@ test("changing a column's type carries its values over or is refused by row", ()
   );
 });
 
+test("moving a row or a column to where it already is changes nothing", () => {
+  const doc = start([{ row_id: "a" }, { row_id: "b" }]);
+  const again = write(doc, {
+    columns: [{ column_id: doc.columns[0].id, after_column_id: null }],
+    upsert_rows: [{ row_id: "a", after_row_id: null }],
+  });
+  assert.equal(again.changed, false);
+  assert.deepEqual(again.counts, { inserted: 0, updated: 0, unchanged: 1, deleted: 0 });
+});
+
 test("deleting a column or a row removes its cells, and a repeat writes nothing", () => {
   const doc = start([{ row_id: "a", cells: { name: "One", score: 1 } }, { row_id: "b" }]);
   const after = write(doc, { delete_columns: ["score"], delete_rows: ["b"] }).doc;
   assert.deepEqual(ids(after), ["a"]);
-  assert.equal(after.rows.a.score, undefined);
+  assert.deepEqual(after.rows[0].cells, { name: "One" });
   assert.equal(write(after, { delete_columns: ["score"], delete_rows: ["b"] }).changed, false);
 });
 
@@ -216,7 +216,7 @@ test("a read filters, sorts, selects columns and pages", () => {
       { row_id: "d", cells: { name: "Delta", score: 2 } },
     ]),
   );
-  const read = (query) => queryTable(table, query).rows.map(({ row_id }) => row_id);
+  const read = (query) => queryTable(queried(table), query).rows.map(({ row_id }) => row_id);
   assert.deepEqual(read({ sort: [{ column_id: "score" }] }), ["a", "d", "c", "b"]);
   // Empty cells stay last, and equals keep the table's order.
   assert.deepEqual(read({ sort: [{ column_id: "score", descending: true }] }), [
@@ -234,10 +234,10 @@ test("a read filters, sorts, selects columns and pages", () => {
   ]);
   assert.deepEqual(read({ search: "ALPHA" }), ["a", "c"]);
   assert.deepEqual(read({ row_ids: ["d", "zz"] }), ["d"]);
-  const page = queryTable(table, { column_ids: ["score"], limit: 2 });
+  const page = queryTable(queried(table), { column_ids: ["score"], limit: 2 });
   assert.deepEqual(page.rows[0], { row_id: "a", cells: { score: 2 } });
   assert.deepEqual([page.row_count, page.matched, page.next_offset], [4, 4, 2]);
-  assert.equal(queryTable(table, { offset: 2, limit: 2 }).next_offset, undefined);
+  assert.equal(queryTable(queried(table), { offset: 2, limit: 2 }).next_offset, undefined);
   assert.throws(() => read({ sort: [{ column_id: "nope" }] }), { code: "unknown_column" });
   assert.throws(() => read({ where: [{ column_id: "score", op: "gt", value: "high" }] }), {
     code: "invalid_table",
@@ -253,10 +253,10 @@ test("a read stops at its byte budget and says where to go on", () => {
       })),
     ),
   );
-  const first = queryTable(table, {});
+  const first = queryTable(queried(table), {});
   assert.ok(JSON.stringify(first.rows).length <= QUERY_LIMITS.bytes);
   assert.equal(first.next_offset, first.rows.length);
-  const rest = queryTable(table, { offset: first.next_offset });
+  const rest = queryTable(queried(table), { offset: first.next_offset });
   assert.equal(first.rows.length + rest.rows.length, 12);
 });
 
@@ -316,7 +316,7 @@ test("contains looks for the text as sent, in any column, and search is bounded"
       { row_id: "b", cells: { link: "https://example.org/x.com.html", score: 3 } },
     ],
   }).doc;
-  const found = (query) => queryTable(readTable(doc), query).rows.map(({ row_id }) => row_id);
+  const found = (query) => queryTable(queried(doc), query).rows.map(({ row_id }) => row_id);
   const contains = (column_id, value) => found({ where: [{ column_id, op: "contains", value }] });
   assert.deepEqual(contains("link", "x.com/user5"), ["a"]);
   assert.deepEqual(contains("score", "25"), ["a"]);
@@ -332,9 +332,8 @@ test("a row id that names an object method is an ordinary id", () => {
 
 test("rows left sharing a position by a merge can still be inserted between", () => {
   let doc = start([{ row_id: "a" }, { row_id: "b" }, { row_id: "c" }]);
-  doc = A.change(A.clone(doc), (draft) => {
-    draft.rows.b.$position = new A.ImmutableString(String(draft.rows.a.$position));
-  });
+  const [a, b, c] = doc.rows;
+  doc = { ...doc, rows: [a, { ...b, position: a.position }, c] };
   const next = write(doc, { upsert_rows: [{ row_id: "x", after_row_id: "a" }] }).doc;
   assert.deepEqual(ids(next), ["a", "x", "b", "c"]);
 });

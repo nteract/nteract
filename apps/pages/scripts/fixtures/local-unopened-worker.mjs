@@ -8,7 +8,7 @@
 // cold over the record and opens neither document.
 import worker, { Page as PageHost } from "../../worker/index.ts";
 import { fixtureFetch } from "./local-api-keys.mjs";
-export { Catalog, PageRecords, Space } from "../../worker/index.ts";
+export { Catalog, LiveTable, PageRecords, Space } from "../../worker/index.ts";
 
 const UNOPEN_PATH = "/__e2e/unopen";
 // A Page document format no build writes (worker/document-types.test.mjs).
