@@ -52,6 +52,7 @@ export { PageActionsList, PageControls, copyMarkdownAction } from "./PageControl
 export { PageNotices } from "./PageNotices.tsx";
 export { PageLinkCard } from "./PageLinkCard.tsx";
 export { PageTitleInput } from "./PageTitleInput.tsx";
+export { LiveTablePage } from "./LiveTablePage.tsx";
 export { PageWorkspace } from "./PageWorkspace.tsx";
 export { captureCards } from "./card-capture.ts";
 export {

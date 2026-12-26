@@ -304,6 +304,9 @@ const editOperation = {
         media_type: choice(...DATAFRAME_MEDIA_TYPES),
         view_id: string,
         table_id: string,
+        sort: string,
+        find: string,
+        layout: choice("grid", "cards"),
         ...Object.fromEntries(
           Object.entries(SETTABLE_ATTRS).map(([name, attr]) => [name, attrSchema(attr)]),
         ),
@@ -596,9 +599,10 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "read_table",
-    "Read a live table's rows, or list a Page's tables (omit table_id). Pass page_id or project_id, never both. /llms/tables.txt.",
+    "Read a live table's rows by table_id, or list a Page's tables (page_id or project_id). /llms/tables.txt.",
     {
       page_id: page,
+      project_id: project,
       table_id: string,
       where: {
         type: "array",
@@ -621,15 +625,17 @@ export const tools: McpToolDescriptor[] = [
       row_ids: { type: "array", items: string },
       limit: { ...integer, description: "Default 100, max 1000." },
       offset: integer,
+      history: { ...integer, description: "List the last N edits instead." },
     },
-    ["page_id"],
+    [],
     READ,
   ),
   tool(
     "edit_table",
-    "Write a live table by row_id; no read or revision needed. title + columns creates it; insert_node places it. Pass page_id or project_id, never both. /llms/tables.txt.",
+    "Write a live table by row_id; no read or revision needed. To make one, omit table_id: send page_id or project_id, title, columns. insert_node places it on Pages. /llms/tables.txt.",
     {
       page_id: page,
+      project_id: project,
       table_id: string,
       title: string,
       columns: {
@@ -652,9 +658,10 @@ export const tools: McpToolDescriptor[] = [
         patchRow,
       ),
       delete_rows: { type: "array", items: string },
+      undo: { ...integer, description: "seq of an edit to take back." },
       nonce,
     },
-    ["page_id", "table_id", "nonce"],
+    ["nonce"],
     WRITE,
   ),
   tool(

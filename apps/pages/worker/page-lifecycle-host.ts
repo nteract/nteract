@@ -50,7 +50,6 @@ import {
   pageLifecycle,
   summarizeReceipt,
 } from "./page-lifecycle.ts";
-import { TABLE_KEY_PREFIX } from "./page-tables.ts";
 import { type TitleProjectionState, titleProjection } from "./title-projection.ts";
 import {
   LIFECYCLE_OPERATIONS,
@@ -124,7 +123,6 @@ export interface PageLifecycleHost {
   dropSources(): void;
   dropState(): void;
   dropViews(): void;
-  readonly tables: import("./page-tables.ts").PageTables;
   deleteAssets(): Promise<unknown>;
   purgeConvertedRecords(): Promise<unknown>;
   documentIds(): string[];
@@ -579,7 +577,6 @@ async function lifecycleEffect(
               (await viewDocUuid(loadedPageValue(host.metadata, "metadata").pageId, viewId)),
           ),
         );
-      const tableDocumentIds = await host.tables.purgeIds();
       await loadedPageValue(host.repo, "document repository").delete(
         loadedPageValue(host.metadata, "metadata").documentId,
       );
@@ -594,12 +591,11 @@ async function lifecycleEffect(
         );
         await host.ctx.storage.delete("host/state");
       }
-      for (const documentId of [...viewDocumentIds, ...tableDocumentIds])
+      for (const documentId of viewDocumentIds)
         await loadedPageValue(host.repo, "document repository").delete(documentId);
       host.dropSources();
       host.dropState();
       host.dropViews();
-      host.tables.drop();
       // Before the asset prefix goes, so no summary or cached bytes land after it.
       host.datasetSummariesClosed = true;
       host.datasetSummaries?.close();
@@ -612,14 +608,12 @@ async function lifecycleEffect(
           host.commentsUuid && commentsDocumentId(host.commentsUuid),
           sourcesId,
           ...viewDocumentIds,
-          ...tableDocumentIds,
         ].filter((id): id is string => typeof id === "string" && id.length !== 0),
       );
       // After the documents: a restart that still finds the list repeats
       // the deletes above.
       await clearPrefixes(host.ctx.storage, [
         VIEW_KEY_PREFIX,
-        TABLE_KEY_PREFIX,
         VIEW_SNAPSHOT_PREFIX,
         RENDER_LINK_PREFIX,
       ]);
@@ -645,7 +639,6 @@ async function lifecycleEffect(
       host.dropSources();
       host.dropState();
       host.dropViews();
-      host.tables.drop();
       return;
     case "loadDocument":
       await host.loadDocument();

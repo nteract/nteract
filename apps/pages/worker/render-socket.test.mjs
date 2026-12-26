@@ -405,7 +405,7 @@ test("a render cookie opens a socket that syncs the Page through the gateway", a
   const [conn] = [...h.page.plain.host.connections()].filter((conn) => !conn.trusted);
   assert.equal(conn.identity.credentialKind, RENDER_CREDENTIAL);
   assert.equal(conn.ephemeral, false);
-  assert.deepEqual([...conn.readableKinds].sort(), ["page", "sources", "state", "table", "view"]);
+  assert.deepEqual([...conn.readableKinds].sort(), ["page", "sources", "state", "view"]);
 });
 
 test("a render socket never takes a member's sender, and a member never takes its own", async (t) => {

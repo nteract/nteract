@@ -1,102 +1,108 @@
 /**
- * A Page's live tables on this tab. Each is one read-only document found by the
- * id it derives from the Page and the table id (host-doc-replica.ts, as a view
- * is), beside this person's edits to it (table-edits.ts).
- *
- * A Page holds at most TABLE_LIMITS.tables, so every named table keeps its
- * document open for the session; there is no slot to wait for.
+ * The live tables open on this tab: each one's feed (table-feed.ts) beside this
+ * person's edits to it (table-edits.ts). A Page session holds one of these, and
+ * so does a table's own page. A table stays open until its session closes, so
+ * scrolling it away or redrawing it loses nothing.
  */
-import { combineLatest, distinctUntilChanged, map, shareReplay } from "rxjs";
-import type { Observable } from "rxjs";
-import { readTable, type RowCache } from "../model/table-doc.ts";
-import { validTableId, type TableSnapshot } from "../shared/tables.ts";
+import { asyncScheduler, combineLatest, filter, fromEvent, merge, timer } from "rxjs";
+import type { Observable, SchedulerLike, Subscription } from "rxjs";
+import { validTableId } from "../shared/tables.ts";
 import { reloadGate } from "./build-freshness.ts";
-import { HostDocReplica } from "./host-doc-replica.ts";
-import type { HostDocReplicaOptions } from "./host-doc-replica.ts";
+import type { ReadableStore } from "./store.ts";
+import { saveTable } from "./table-client.ts";
 import { TableEdits, type SaveTable } from "./table-edits.ts";
+import { TableFeed, type TableAccess, type TableProjection } from "./table-feed.ts";
 
-export type TableProjection =
-  | { status: "pending" }
-  | { status: "ready"; table: TableSnapshot }
-  | { status: "unavailable"; sentence: string };
-export type HeldTable = { table$: Observable<TableProjection>; edits: TableEdits };
+export type { TableProjection } from "./table-feed.ts";
+export type HeldTable = {
+  table$: Observable<TableProjection>;
+  access$: ReadableStore<TableAccess>;
+  edits: TableEdits;
+  /** Ask the object again now, as after sharing the table with this Page. */
+  wake(): void;
+};
 
-const PENDING: TableProjection = Object.freeze({ status: "pending" });
-const unavailable = (sentence: string): TableProjection =>
-  Object.freeze({ status: "unavailable", sentence });
-const MISSING = unavailable("This table isn't on this Page.");
-const UNREADABLE = unavailable("This build can't show this table.");
-const FAILED = unavailable("This table couldn't be loaded.");
-const CLOSED = unavailable("This table isn't available.");
-
-/** The rows already read, and the last document with what it came to. */
-type Cache = RowCache & { last?: { doc: unknown; projection: TableProjection } };
-
-function project(state: string | undefined, doc: unknown, cache: Cache): TableProjection {
-  switch (state) {
-    case "ready": {
-      if (doc === undefined) return PENDING;
-      if (cache.last?.doc === doc) return cache.last.projection;
-      const table = readTable(doc, cache);
-      const projection: TableProjection = table ? { status: "ready", table } : MISSING;
-      cache.last = { doc, projection };
-      return projection;
-    }
-    case "absent":
-      return MISSING;
-    case "unserved":
-    case "unreadable":
-      return UNREADABLE;
-    case "failed":
-      return FAILED;
-    case "retired":
-      return CLOSED;
-  }
-  return PENDING;
-}
+/** How long a saved edit may take to come back on the feed. */
+const ECHO_MS = 3_000;
 
 export class TableReplicas {
-  readonly #tables = new Map<string, HeldTable & { replica: HostDocReplica }>();
+  readonly #tables = new Map<string, HeldTable & { feed: TableFeed }>();
   readonly #draft: { set(present: boolean): void; stop(): void };
-  readonly #options: HostDocReplicaOptions & {
-    documentId: (tableId: string) => Promise<string>;
-    save: SaveTable;
-  };
+  readonly #pageId: string | null;
+  readonly #save: SaveTable;
+  readonly #scheduler: SchedulerLike;
+  readonly #feed: (tableId: string) => TableFeed;
+  readonly #waking: Subscription | undefined;
 
   constructor(
-    options: HostDocReplicaOptions & {
-      documentId: (tableId: string) => Promise<string>;
-      save: SaveTable;
+    {
+      pageId,
+      save = (edit) => saveTable(edit, pageId),
+      scheduler = asyncScheduler,
+      feed = (tableId) => new TableFeed({ tableId, pageId, scheduler }),
+    }: {
+      /** The Page they are shown on, or null for a table's own page. */
+      pageId: string | null;
+      save?: SaveTable;
+      scheduler?: SchedulerLike;
+      feed?: (tableId: string) => TableFeed;
     },
     drafts: Pick<typeof reloadGate, "watchDrafts"> = reloadGate,
   ) {
-    this.#options = options;
+    this.#pageId = pageId;
+    this.#save = save;
+    this.#scheduler = scheduler;
+    this.#feed = feed;
     this.#draft = drafts.watchDrafts();
+    if (typeof document !== "undefined" && typeof window !== "undefined")
+      this.#waking = merge(
+        fromEvent(document, "visibilitychange").pipe(
+          filter(() => document.visibilityState === "visible"),
+        ),
+        fromEvent(window, "online"),
+      ).subscribe(() => {
+        // One that is live stays so. The rest needn't wait out their timers.
+        for (const { feed } of this.#tables.values()) if (feed.state !== "live") feed.wake();
+      });
+  }
+
+  get pageId(): string | null {
+    return this.#pageId;
   }
 
   hold(tableId: string): HeldTable | null {
     if (!validTableId(tableId)) return null;
     const held = this.#tables.get(tableId);
     if (held) return held;
-    const { documentId, save, ...lookups } = this.#options;
-    const replica = new HostDocReplica({ ...lookups, derive: () => documentId(tableId) });
-    const edits = new TableEdits({ tableId, save, scheduler: lookups.scheduler });
-    const cache: Cache = { columns: "", rows: new WeakMap() };
-    const table$ = combineLatest([replica.state$.state$, replica.doc$]).pipe(
-      map(([state, doc]) => project(state.name, doc, cache)),
-      distinctUntilChanged(),
-      shareReplay({ bufferSize: 1, refCount: false }),
-    );
-    const entry = { table$, edits, replica };
+    const feed = this.#feed(tableId);
+    let shown = 0;
+    const save: SaveTable = async (edit) => {
+      const outcome = await this.#save(edit);
+      if (outcome.status === "ok" && outcome.seq > shown)
+        timer(ECHO_MS, this.#scheduler).subscribe(() => {
+          if (outcome.seq > shown) feed.wake();
+        });
+      return outcome;
+    };
+    const edits = new TableEdits({ tableId, save, scheduler: this.#scheduler });
+    const entry = {
+      table$: feed.table$,
+      access$: feed.access$,
+      edits,
+      feed,
+      wake: () => feed.wake(),
+    };
     this.#tables.set(tableId, entry);
-    table$.subscribe((projection) => {
-      if (projection.status === "ready") edits.synced(projection.table);
+    feed.table$.subscribe((projection) => {
+      if (projection.status !== "ready") return;
+      shown = projection.table.seq;
+      edits.synced(projection.table);
     });
     // An edit that exists only here holds back a reload onto a new build.
-    const held$ = combineLatest([edits.cells$.state$, edits.typing$.state$, edits.working$.state$]);
-    held$.subscribe(() => this.#draft.set(this.unsaved));
-    replica.demand();
-    if (lookups.linked?.()) replica.connected();
+    combineLatest([edits.cells$.state$, edits.typing$.state$, edits.working$.state$]).subscribe(
+      () => this.#draft.set(this.unsaved),
+    );
+    feed.start();
     return entry;
   }
 
@@ -105,23 +111,17 @@ export class TableReplicas {
     return [...this.#tables.values()].some(({ edits }) => edits.unsaved);
   }
 
-  /** A connection was admitted: look every held table up on it. */
+  /** The Page was admitted again, so access may differ: ask for every table. */
   connected() {
-    for (const { replica } of this.#tables.values()) replica.connected();
-  }
-
-  retire() {
-    this.#stop();
-    for (const { replica } of this.#tables.values()) replica.retire();
+    for (const { feed } of this.#tables.values()) feed.wake();
   }
 
   close() {
-    this.#stop();
-    for (const { replica } of this.#tables.values()) replica.close();
-  }
-
-  #stop() {
+    this.#waking?.unsubscribe();
     this.#draft.stop();
-    for (const { edits } of this.#tables.values()) edits.close();
+    for (const { edits, feed } of this.#tables.values()) {
+      edits.close();
+      feed.close();
+    }
   }
 }
