@@ -7,6 +7,7 @@ import { runTable } from "../shared/machine-test.ts";
 import { pageLifecycle, pageLifecycleSpec } from "./page-lifecycle.ts";
 import { pageId } from "./trash-fixture.mjs";
 import { SEARCH_PUSH_KEY } from "./search-push.ts";
+import { TABLE_INDEX_KEY } from "./table-index.ts";
 import {
   boot,
   call,
@@ -217,8 +218,9 @@ test("every mutation the lifecycle makes can reject before or after it applies, 
       // A restore commits the title and its delivery mark in the record
       // and receipt write. Every cut converges on the same title and listings.
       // Trash also converges when D1 or its acknowledgment fails.
-      cuts: 296,
-      runs: 1128,
+      // A purge deletes the Page's stored table names in a write of its own.
+      cuts: 304,
+      runs: 1160,
       prune: 66,
       revisionTable: 9,
     },
@@ -252,6 +254,28 @@ test("with search on, the default, every purge mutation can reject and restart t
   const reference = await scenario(s, purge, { setup });
   assert.ok(reference.mutations.includes("delete host/search-push"), reference.mutations.join());
   assert.equal(new Map(reference.final.page).has("host/search-push"), false);
+});
+
+test("a purge with stored table names can reject at every mutation, and restart then replay drops them", async (t) => {
+  const s = await suite(t);
+  const setup = async (h) => {
+    await h.f.storage.put(
+      TABLE_INDEX_KEY,
+      JSON.stringify([{ table_id: "posts", title: "Tracked posts" }]),
+    );
+  };
+  const purgePath = s.table.rows.filter(
+    (row) => ["purging", "deleting"].includes(row.state.name) || row.event.type === "purgeConfirm",
+  );
+  const { found, runs } = await cutEveryMutation(s, purgePath, { setup });
+  assert.deepEqual(found, CUT_INCONSISTENCIES);
+  assert.ok(runs > 0);
+  const purge = purgePath.find(
+    (row) => row.state.name === "trashed" && row.case === "preview-valid",
+  );
+  const reference = await scenario(s, purge, { setup });
+  assert.ok(reference.mutations.includes(`delete ${TABLE_INDEX_KEY}`), reference.mutations.join());
+  assert.equal(new Map(reference.final.page).has(TABLE_INDEX_KEY), false);
 });
 
 test("a tombstone whose write or sync rejected repeats its barrier on retry, so a restart boots the deletion", async (t) => {
