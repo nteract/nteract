@@ -442,6 +442,7 @@ export class PlainSync {
           if (module.deniedWrites === "refuse" && !this.#mayWrite(conn, module))
             throw hostOnly(doc);
           this.#gate(conn, module, doc, live, fresh);
+          this.#requireRoom(module, doc);
           if (!module.admit) throw hostOnly(doc);
           return module.admit(conn, doc, live, fresh, preview, actorPrincipal, family);
         },
@@ -472,6 +473,7 @@ export class PlainSync {
         },
         compactionFailed: (doc, error, attempt) => onCompactionFailed(doc, error, attempt),
         released: (conn) => this.#released(conn),
+        readyForChanges: (doc) => this.#moduleOf(doc)?.readyForChanges,
       },
     });
   }
@@ -983,12 +985,38 @@ export class PlainSync {
       const missing = missingFeatures(stamp, conn.features ?? []);
       if (missing.length) throw refusalFrom(schemaUnsupported(missing));
     }
-    const manifest = this.host.store.manifest(doc.id);
-    const stored =
-      (manifest?.snapshot?.bytes ?? 0) + (manifest?.chunks ?? []).reduce((n, c) => n + c.bytes, 0);
+    const stored = this.#historyBytes(doc.id).total;
     const added = fresh.reduce((n, c) => n + c.byteLength, 0);
     if (stored + added > BACKEND_LIMITS.maxSnapshotBytes)
       throw new Refusal("history_capacity", "This prototype limits document history to 16 MiB");
+  }
+
+  #historyBytes(tree: string): { total: number; chunks: number } {
+    const manifest = this.host.store.manifest(tree);
+    const chunks = (manifest?.chunks ?? []).reduce((n, c) => n + c.bytes, 0);
+    return { total: (manifest?.snapshot?.bytes ?? 0) + chunks, chunks };
+  }
+
+  /** Refuse a browser's write to a document at its module's own limit. */
+  #requireRoom(module: Readonly<DocumentModule>, doc: HostDocument) {
+    if (
+      module.maxHistoryBytes !== undefined &&
+      this.#historyBytes(doc.id).total >= module.maxHistoryBytes
+    )
+      throw new Refusal(
+        "history_capacity",
+        `This ${module.revisionNoun} has no room for more edits`,
+      );
+  }
+
+  /** Bytes of history stored for `documentId`. */
+  historyBytes(documentId: string): number {
+    return this.#historyBytes(treeOf(documentId)).total;
+  }
+
+  /** Store `documentId`'s history as one snapshot, its smallest form. */
+  compact(documentId: string): Promise<void> {
+    return this.host.compact(treeOf(documentId));
   }
 
   /**
@@ -1009,6 +1037,13 @@ export class PlainSync {
     claims: Map<string, ActorClaim>,
   ) {
     if (conn.trusted) return;
+    // Loose changes take many times the room they do in a snapshot, so near
+    // the limit they are folded in before a write is refused for them.
+    const limit = this.#moduleOf(doc)?.maxHistoryBytes;
+    if (limit !== undefined) {
+      const { total, chunks } = this.#historyBytes(doc.id);
+      if (total > 0.75 * limit && chunks > 0.05 * limit) this.host.compact(doc.id).catch(() => {});
+    }
     try {
       if (fresh.length) this.onWrite(conn, doc);
     } catch {

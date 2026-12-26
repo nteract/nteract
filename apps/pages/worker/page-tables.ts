@@ -13,7 +13,7 @@
 import * as A from "@automerge/automerge/slim";
 import { WRITTEN_FORMATS } from "../model/document-types.ts";
 import { readTable, type TableDoc } from "../model/table-doc.ts";
-import { MAX_TABLES, type LiveTable } from "../shared/live-tables.ts";
+import { MAX_TABLES, MAX_TABLE_HISTORY, type LiveTable } from "../shared/live-tables.ts";
 import { derivedDocumentId, tableDocUuid } from "../shared/document-ids.ts";
 import { HttpError } from "./auth.ts";
 import { TABLE_MODULE, keyedDoc } from "./document-modules.ts";
@@ -33,6 +33,9 @@ export type TableHost = {
   /** Take a document id for a table. Throws when another kind has it. */
   claim(uuid: string): void;
   flushAll(): Promise<void>;
+  /** Bytes of history stored for a document, and folding it into a snapshot. */
+  historyBytes(documentId: string): number;
+  compact(documentId: string): Promise<void>;
   editable(): boolean;
   assertNotAbandoned(): void;
 };
@@ -125,6 +128,22 @@ export class PageTables {
         409,
         `The live table "${tableId}" is stored in a format this version of Pages doesn't open.`,
         "document_format_unsupported",
+      );
+  }
+
+  /** Refuse a write to a table whose history is full, folding it first. The
+   * write that reaches the limit is taken whole. */
+  async requireRoom(tableId: string) {
+    const entry = this.#entries.get(tableId);
+    if (!entry?.handle) return;
+    const id = derivedDocumentId(entry.uuid);
+    if (this.#host.historyBytes(id) < MAX_TABLE_HISTORY) return;
+    await this.#host.compact(id);
+    if (this.#host.historyBytes(id) >= MAX_TABLE_HISTORY)
+      throw new HttpError(
+        409,
+        `The live table "${tableId}" has no room for more edit history, so it is read-only. Copy its rows to a new table to go on.`,
+        "table_full",
       );
   }
 

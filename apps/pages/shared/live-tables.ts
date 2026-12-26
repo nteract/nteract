@@ -12,6 +12,10 @@ export const LIVE_TABLE_ATTR = "data-pages-live-table";
 export const LIVE_TABLE_ID_ATTR = "data-table-id";
 
 /** The most live tables a Page holds. */
+/** Stored history a table may reach, after which it is read-only. Rewriting
+ * every row of a table takes memory in proportion to it, and the Page's host
+ * has 128 MB for everything it serves. */
+export const MAX_TABLE_HISTORY = 2 * 1024 * 1024;
 export const MAX_TABLES = 10;
 /** The most rows and columns one table holds. */
 export const MAX_TABLE_ROWS = 5_000;

@@ -476,6 +476,49 @@ export function invertTableOps(table: LiveTable, ops: readonly TableOp[]): Table
   return undo;
 }
 
+// --- Memory -----------------------------------------------------------------
+
+/** Rows below which a table isn't worth spreading, and the most places one is
+ * cut: every fourth row, up to this many. */
+const SPREAD_ROWS = 64;
+const SPREAD_CUTS = 1023;
+
+/**
+ * Ready a table for a change to many of its rows, leaving its content, heads
+ * and saved bytes as they are. Does nothing to any other document.
+ *
+ * Automerge holds the values a load or a large change brings in one block, and
+ * an edit copies what follows it in its block. A change runs in document order,
+ * so on a table just loaded each row it touches would copy most of the table:
+ * rewriting 1,683 rows over 1.2 MB of cells took 345 MB, against 23 MB after
+ * this. It cuts the block into pieces, halving it each time, with an edit that
+ * is undone.
+ */
+export function spreadRows(doc: A.Doc<unknown>): void {
+  const table = doc as Partial<TableDoc>;
+  if (table.format !== TABLE_FORMAT || !table.columns || !table.rows) return;
+  const ids = Object.keys(table.rows);
+  if (ids.length < SPREAD_ROWS) return;
+  const wanted = Math.min(SPREAD_CUTS, ids.length >> 2);
+  const cuts: string[] = [];
+  const spans: [number, number][] = [[0, ids.length]];
+  for (const [from, to] of spans) {
+    if (from >= to || cuts.length === wanted) continue;
+    const middle = (from + to) >> 1;
+    cuts.push(ids[middle]!);
+    spans.push([from, middle], [middle + 1, to]);
+  }
+  try {
+    A.change(doc as A.Doc<TableDoc>, (draft) => {
+      // A number: a boolean has no bytes in the block, so it wouldn't cut it.
+      for (const id of cuts) (draft.rows[id] as Record<string, unknown>).cut = 1;
+      throw Error("Undo the cuts");
+    });
+  } catch {
+    // Undone. A table that can't be cut only takes more memory to change.
+  }
+}
+
 // --- Admission of browser changes -------------------------------------------
 
 export type TableShapeRefusal = { code: typeof INVALID_TABLE; message: string };

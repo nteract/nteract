@@ -435,7 +435,7 @@ ${part.authErrorItems}
 - dataset_not_found (404): missing asset_id on this Page or asset_from source.
 - source_not_readable (403), not_a_dataset (415, Parquet only), dataset_too_large (413, >5 MiB), too_many_copies (400, max 8/batch).
 - Sources & views: invalid_source (400; JSON >1 MiB can 413), source_not_found (404), stale_source (409, returns current \`source_revision\`), modified_source (409, local edits; pass \`replace_modified: true\` to replace), invalid_view, unknown_source, unknown_source_revision, view_limit (400), view_not_found (404), stale_view (409), unknown_view (400), view_unavailable (503, retryable:true), document_conflict (409).
-- Live tables: unknown_table (404), unknown_column, invalid_column, invalid_cell, invalid_row_id, invalid_table_title, invalid_table_query, table_limit (400; see ${link(origin, "/llms/tables.txt", "Live tables")}).
+- Live tables: unknown_table (404), unknown_column, invalid_column, invalid_cell, invalid_row_id, invalid_table_title, invalid_table_query, table_limit (400), table_full (409; see ${link(origin, "/llms/tables.txt", "Live tables")}).
 - Uploads: unsupported_file_download_host (400), invalid_file_download_url (400; see \`/llms/assets-and-sources.txt\`), unsupported_media_type (415), request_canceled (408), upload_capability_expired (401), upload_capability_invalid (401), upload_mismatch (400).
 - Reads: invalid_read_selector, invalid_change_selector, read_target_not_found, ambiguous_section, comment_not_found, read_revision_changed, read_budget_exceeded, changes_budget_exceeded, read_metadata_budget_exceeded, mcp_request_id_too_large (413), search_unavailable (404, search off), search_scope_unavailable (404, Project not owned).
 - Sharing: company_email_proof_required (403), organization_proof_required (403), member_search_unavailable (404/503), member_not_found (404), link_audience_set (409).
@@ -1164,7 +1164,8 @@ need to read the table to change a row whose id you know.
 A Page holds ${MAX_TABLES} live tables. A table holds ${MAX_TABLE_ROWS.toLocaleString("en-US")} rows and ${MAX_TABLE_COLUMNS} columns, and a
 cell ${MAX_CELL_LENGTH.toLocaleString("en-US")} characters. A refusal changes nothing and names the row and column:
 unknown_table, unknown_column, invalid_column, invalid_cell, invalid_row_id,
-invalid_table_title, invalid_table_query, table_limit.
+invalid_table_title, invalid_table_query, table_limit. table_full means the
+table's edit history reached 2 MiB: copy its rows to a new table.
 ${relatedGuides(origin, ["/llms/editing.txt", "/llms/images-and-datasets.txt", "/llms/errors.txt"])}`;
 }
 

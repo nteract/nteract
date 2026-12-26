@@ -11,7 +11,7 @@ import { MEMBER_FORMATS, readableFormats } from "../model/document-types.ts";
 import { BUILD_FEATURES, documentFeatures } from "../model/schema-features.ts";
 import { applyTableOps, readTable } from "../model/table-doc.ts";
 import { tableDocumentId } from "../shared/document-ids.ts";
-import { MAX_TABLES } from "../shared/live-tables.ts";
+import { MAX_TABLES, MAX_TABLE_HISTORY } from "../shared/live-tables.ts";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { HOST_SENDER_ID } from "./plain-sync.ts";
@@ -550,4 +550,27 @@ test("a table is listed before a browser can write to it, and a purge finds it",
   };
   await h.make();
   assert.deepEqual(listed, [["host/table/papers"]]);
+});
+
+test("a table at its history limit is folded first, then takes no more writes", async (t) => {
+  const h = await tablesHost(t);
+  await h.make();
+  const sizes = [];
+  const plain = h.host.plain;
+  plain.historyBytes = () => sizes.shift() ?? 0;
+  let folded = 0;
+  const compact = plain.compact.bind(plain);
+  plain.compact = (id) => (folded++, compact(id));
+  sizes.push(MAX_TABLE_HISTORY, 100);
+  const nonce = { nonce: "fold" };
+  const written = await h.write(h.host, { ...nonce, rows: [{ id: "arxiv:1", score: 5 }] });
+  assert.deepEqual([written.status, folded], [200, 1]);
+  sizes.push(MAX_TABLE_HISTORY, MAX_TABLE_HISTORY);
+  const full = await h.write(h.host, { rows: [{ id: "arxiv:1", score: 6 }] });
+  assert.deepEqual([full.status, full.body.code], [409, "table_full"]);
+  assert.equal(cell(h.host.tables.read("papers"), "arxiv:1", "score"), 5);
+  // A retry of a write that landed still gets its receipt.
+  sizes.push(MAX_TABLE_HISTORY, MAX_TABLE_HISTORY);
+  const retried = await h.write(h.host, { ...nonce, rows: [{ id: "arxiv:1", score: 5 }] });
+  assert.equal(retried.status, 200, JSON.stringify(retried.body));
 });

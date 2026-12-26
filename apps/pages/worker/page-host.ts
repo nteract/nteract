@@ -2016,6 +2016,8 @@ export class Page {
       },
       pageId: () => loadedPageValue(host.metadata, "metadata").pageId,
       open: (uuid) => host.importDerived(TABLE_MODULE, uuid),
+      historyBytes: (id) => loadedPageValue(host.plain, "sync host").historyBytes(id),
+      compact: (id) => loadedPageValue(host.plain, "sync host").compact(id),
       claim: (uuid) =>
         loadedPageValue(host.plain, "sync host").serve(derivedDocumentId(uuid), TABLE_MODULE.kind),
       flushAll: () => host.flush(),

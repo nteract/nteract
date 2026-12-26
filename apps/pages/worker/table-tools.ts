@@ -6,7 +6,13 @@
  * receipt, and through the same applyTableOps the viewer runs for a person.
  */
 import * as A from "@automerge/automerge/slim";
-import { applyTableOps, tableRefusal, type TableDoc, type TableOp } from "../model/table-doc.ts";
+import {
+  applyTableOps,
+  spreadRows,
+  tableRefusal,
+  type TableDoc,
+  type TableOp,
+} from "../model/table-doc.ts";
 import { isMap } from "../model/view-record.ts";
 import {
   DEFAULT_ROWS,
@@ -236,6 +242,9 @@ export type TableToolsHost = {
   recheck(): Promise<void>;
 };
 
+/** Ops in one write worth readying the table for. */
+const SPREAD_OPS = 32;
+
 /** `write_table`: create a table, or change one. */
 export async function writeTable(
   host: TableToolsHost,
@@ -253,6 +262,7 @@ export async function writeTable(
   const served = host.tables.handle(tableId);
   if (served && host.editable())
     await recoverDocumentMutations(host.storage, served, () => host.flush(), doc);
+  if (served && ops.length >= SPREAD_OPS) spreadRows(served.doc());
   let genesis: A.Doc<TableDoc> | undefined;
   const uuid = await host.tables.uuid(tableId);
   const handle = {
@@ -287,7 +297,10 @@ export async function writeTable(
       schemaDoc: () => host.pageDoc(),
       prepare: async () => {
         // Access can change while the journal is read.
-        if (host.tables.handle(tableId)) return host.recheck();
+        if (host.tables.handle(tableId)) {
+          await host.tables.requireRoom(tableId);
+          return host.recheck();
+        }
         // Rows for a table nobody made are a wrong table_id, not a new table.
         if (!ops.some((op) => op.op === "set_column"))
           throw unknownTable(tableId, host.tables.ids());
