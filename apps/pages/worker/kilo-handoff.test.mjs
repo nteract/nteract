@@ -14,6 +14,7 @@ import { kiloSignIn } from "./kilo-config.ts";
 import { DEFAULT_MINT_TIMEOUT_MS } from "./kilo-exchange.ts";
 import { handleKiloSignIn, kiloSessionProvider } from "./kilo-handoff.ts";
 import { lookupProfilePictures, recordProfilePicture } from "./profile-pictures.ts";
+import { PROFILE_NAMESPACE, profileSubjectKey, readProfiles } from "./profiles-store.ts";
 import { world } from "./projects-fixture.mjs";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 
@@ -336,7 +337,7 @@ function traced(env, ms) {
   return events;
 }
 const STORE_SCHEMAS =
-  /FROM (kilo_membership_schema|pages_organization_schema|pages_profile_pictures_schema)/;
+  /FROM (kilo_membership_schema|pages_organization_schema|pages_profile_pictures_schema|pages_profiles_schema)/;
 
 test("the stores' schema checks run while Kilo's answer is out", async (t) => {
   const { env } = await fixture(t);
@@ -364,7 +365,7 @@ test("the stores' schema checks run while Kilo's answer is out", async (t) => {
   const checks = events.flatMap(({ at, sql }, i) =>
     at === "end" && STORE_SCHEMAS.test(sql) ? [i] : [],
   );
-  assert.equal(checks.length, 3, "two membership schemas and the pictures'");
+  assert.equal(checks.length, 4, "two membership schemas, pictures', and profiles'");
   assert.ok(Math.max(...checks) < answered, "none is left for after the answer");
   const after = events.slice(answered).filter(({ at }) => at === "start");
   assert.equal(after.filter(({ sql }) => /pages_organization_memberships/.test(sql)).length, 1);
@@ -957,14 +958,27 @@ test("Kilo sign-in threads image_url into session accountMenu.picture and D1 cac
     return setCookie(signedIn, SERVER_SESSION_COOKIE);
   };
 
-  // Sign-in with image_url persists avatarUrl in session + accountMenu.picture + D1 cache.
-  const cookie = await signInWith({ ...user, imageUrl: picture });
+  // Sign-in with image_url persists avatarUrl in session + accountMenu.picture + D1 cache + pages_profiles.
+  const org = { id: "org_kilo_1", name: "Kilo Team" };
+  const cookie = await signInWith({ ...user, imageUrl: picture, organizations: [org] });
   const authSession = await worker.fetch(request("/api/auth/session", { cookie }), env);
   assert.equal(authSession.status, 200);
   const body = await authSession.json();
   const principal = body.identity.principal;
   assert.equal(body.accountMenu?.picture, picture);
   assert.equal((await lookupProfilePictures(env.DB, [principal])).get(principal), picture);
+
+  const userKey = await profileSubjectKey(PROFILE_NAMESPACE.USER, principal);
+  const orgKey = await profileSubjectKey(PROFILE_NAMESPACE.ORG, org.id);
+  let stored = await readProfiles(env.DB, [
+    { namespace: PROFILE_NAMESPACE.USER, subjectId: principal },
+    { namespace: PROFILE_NAMESPACE.ORG, subjectId: org.id },
+  ]);
+  assert.equal(stored.get(userKey)?.displayName, user.name);
+  assert.equal(stored.get(userKey)?.imageUrl, picture);
+  assert.equal(stored.get(userKey)?.version, 1);
+  assert.equal(stored.get(orgKey)?.displayName, org.name);
+  assert.equal(stored.get(orgKey)?.version, 1);
 
   // Sign-in when Kilo omits image_url is a clean no-op and keeps the cached directory picture.
   const cookieNoField = await signInWith({ ...user });
@@ -973,10 +987,20 @@ test("Kilo sign-in threads image_url into session accountMenu.picture and D1 cac
   ).json();
   assert.equal(noFieldSession.accountMenu?.picture, undefined);
   assert.equal((await lookupProfilePictures(env.DB, [principal])).get(principal), picture);
+  stored = await readProfiles(env.DB, [
+    { namespace: PROFILE_NAMESPACE.USER, subjectId: principal },
+  ]);
+  assert.equal(stored.get(userKey)?.imageUrl, picture);
+  assert.equal(stored.get(userKey)?.version, 1);
 
-  // Sign-in with explicit image_url: null clears the cached picture.
+  // Sign-in with explicit image_url: null clears the cached picture and bumps pages_profiles version.
   await signInWith({ ...user, imageUrl: null });
   assert.equal((await lookupProfilePictures(env.DB, [principal])).size, 0);
+  stored = await readProfiles(env.DB, [
+    { namespace: PROFILE_NAMESPACE.USER, subjectId: principal },
+  ]);
+  assert.equal(stored.get(userKey)?.imageUrl, null);
+  assert.equal(stored.get(userKey)?.version, 2);
 });
 
 test("Kilo comment-author-pictures serves cached pictures only for visible comment authors on the Page", async (t) => {

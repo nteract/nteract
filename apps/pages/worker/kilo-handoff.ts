@@ -37,6 +37,7 @@ import {
   secretHash,
   ServerSessionGrantRejected,
 } from "@nteract/session";
+import { logFailure } from "./auth.ts";
 import { browserSessionOptions } from "./browser-account.ts";
 import { recordOidcEvent } from "./auth-events.ts";
 import { migrateSchema } from "./catalog-index.ts";
@@ -58,6 +59,7 @@ import {
 import { html } from "./oauth.ts";
 import { BodyTooLargeError, readBoundedText, safeReturnTo } from "./http-safety.ts";
 import { profilePicturesReady, recordProfilePicture } from "./profile-pictures.ts";
+import { PROFILE_NAMESPACE, profilesReady, upsertProfiles } from "./profiles-store.ts";
 import { createTiming, NO_TIMING, serverTimingEnabled, withServerTiming } from "./server-timing.ts";
 import { brokerMintBinding } from "./sts-broker-auth.ts";
 import { canMintServiceTokens } from "./sts-tokens.ts";
@@ -368,7 +370,7 @@ async function completeHandoff(
   // don't depend on Kilo's answer, so they run while it is out. A failed one
   // is left to its store, which checks again and decides what that means.
   const schemas = timing.measure("signin_schema", () =>
-    Promise.allSettled([membershipsReady(db), profilePicturesReady(db)]),
+    Promise.allSettled([membershipsReady(db), profilePicturesReady(db), profilesReady(db)]),
   );
   let account;
   const sentAt = Date.now();
@@ -414,6 +416,23 @@ async function completeHandoff(
   onIdentified?.(identity.principal);
   // Never rejects: a picture is a cache, and doesn't decide the sign-in.
   const picture = recordProfilePicture(db, identity.principal, account.imageUrl, sentAt);
+  const profiles = upsertProfiles(
+    db,
+    [
+      {
+        namespace: PROFILE_NAMESPACE.USER,
+        subjectId: identity.principal,
+        displayName: account.name,
+        imageUrl: account.imageUrl,
+      },
+      ...account.organizations.map((org) => ({
+        namespace: PROFILE_NAMESPACE.ORG,
+        subjectId: org.id,
+        displayName: org.name,
+      })),
+    ],
+    sentAt,
+  ).catch((error) => logFailure(error, "kilo-profiles"));
   // A session is created only over a stored answer: a session over a failed
   // write would read an older listing, one this answer may have removed
   // organizations from.
@@ -434,7 +453,7 @@ async function completeHandoff(
   } catch {
     return signInFailed(503, "membership_unrecorded", returnTo);
   } finally {
-    await picture;
+    await Promise.all([picture, profiles]);
   }
   const sessionCookie = await timing.measure("signin_session", () =>
     createServerSession(
