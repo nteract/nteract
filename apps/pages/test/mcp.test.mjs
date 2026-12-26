@@ -819,11 +819,8 @@ test("MCP initialization guides title authoring and successful receipts preserve
   assert.equal(initialized.serverInfo.version, PAGES_BUILD);
   const [orientation, ...rest] = initialized.instructions.split("\n");
   assert.match(orientation, /^Start with list_pages/);
-  assert.ok(
-    initialized.instructions.includes(
-      "Pages documents, named sources, and views sync live to open browsers via Automerge.",
-    ),
-  );
+  assert.ok(rest.includes("Pages, sources and views sync live."));
+  assert.ok(rest.includes("Comments for you: list_page_comments, no page_id."));
   assert.match(
     rest.join("\n"),
     /Projects have editable content[\s\S]*url field; in chat, use \[Title\]\(url\) or bare url, never raw\/truncated page_id[\s\S]*opening_heading_repeats_title/,

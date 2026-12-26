@@ -1527,7 +1527,12 @@ function commentsGuide({ origin }: GuideContext) {
 
 To wait for the next comment, read the queue with after set to your cursor and
 wait_seconds up to 50. It answers as soon as a thread arrives, or with none
-when the time is up; call it again to keep waiting.
+when the time is up; call it again to keep waiting. Wait only when the person
+you work for asked you to keep watching.
+
+Another tool's result can carry comments_waiting, which says how many threads
+your queue holds. It appears once for each new arrival, so read the queue when
+you next can. Its absence doesn't mean the queue is empty.
 
 A client with MCP Events can subscribe instead of reading the queue again:
 comment.created for messages people write, page.updated for a Page you own.

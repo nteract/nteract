@@ -889,6 +889,22 @@ export type InboxArrival = {
   preview: string;
 };
 
+/**
+ * How many threads the `agents` view holds, and the newest one's
+ * `activity_seq` (0 for none): `{ threads, newest }`. Like the unread counts
+ * it does not confirm access, so it can count `shared` rows a listing leaves
+ * out.
+ */
+export function inboxWaitingOnAgents(storage: InboxStorage): { threads: number; newest: number } {
+  return storage.sql
+    .exec<{ threads: number; newest: number }>(
+      `SELECT count(*) AS threads, coalesce(max(t.activity_seq), 0) AS newest
+      FROM comment_inbox_threads t JOIN comment_inbox_pages p ON p.page_id = t.page_id
+      WHERE ${VIEW_FILTER.agents}`,
+    )
+    .one();
+}
+
 /** The arrival counter: the position after every row the inbox holds. */
 export const inboxPosition = (storage: InboxStorage): number =>
   storage.sql

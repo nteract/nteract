@@ -634,7 +634,18 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
       clients.clear();
       await restart();
       ownerClient = await sdkConnection(ownerGrant);
-      await call(ownerClient, "read_page", { page_id: pageId });
+      // The count is asked for beside the first call, so that call or a later
+      // one says it.
+      let { comments_waiting: waiting } = await call(ownerClient, "read_page", {
+        page_id: pageId,
+      });
+      for (let tries = 0; !waiting && tries < 20; tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        waiting = (await call(ownerClient, "list_pages")).comments_waiting;
+      }
+      assert.match(waiting ?? "", /^1 comment thread waits for a reply\./);
+      assert.equal((await call(ownerClient, "list_pages")).comments_waiting, undefined);
+      complete("A tool result says once that a person's comment waits");
       await personComments("Second question");
       await webhookFor("Second question");
       complete("An MCP Events subscription survives a workerd restart");

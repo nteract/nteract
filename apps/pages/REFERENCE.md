@@ -6766,6 +6766,23 @@ a client that can run a call in the background and has no
 answers at once. It also takes the number as text, since a client whose cached
 tool list lacks the argument may send a string.
 
+An agent that doesn't read the queue is told of it. A successful MCP tool
+result carries `comments_waiting` when threads wait: one line with their
+number and how to read them, never a title or anything a person wrote. The
+queue read itself carries none. The gateway counts beside the call, and no
+answer waits for the count, so the line can come on the next call instead
+([waiting-comments.ts](worker/waiting-comments.ts)):
+
+- A client is told once per arrival, and again after ten minutes. Reading the
+  queue counts as being told.
+- A count is used for 30 seconds. A comment can take that long to be
+  mentioned.
+- This is one isolate's memory, so a line can be repeated or left out. The
+  queue read is the answer to rely on.
+- The count doesn't check access. It can include a thread on a shared Page the
+  account can no longer open, which the queue leaves out.
+- The line is dropped where it would take an answer past its `max_bytes`.
+
 The read answers:
 
 - `threads`: newest arrival first, each with `page_id`, `title`, `url`
