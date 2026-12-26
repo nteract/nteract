@@ -28,6 +28,7 @@ export type LinkAccessChange =
 export type LinkAccessProps = {
   linkAccess: LinkAccessProjection;
   resource: string;
+  inherited?: boolean;
   busy?: boolean;
   refreshing?: boolean;
   onChange: (change: LinkAccessChange) => void;
@@ -46,6 +47,8 @@ const ROLES = Object.keys(ROLE_LABELS);
  * each organization, each company domain and anyone signed in, from `linkAccess`
  * (`linkAccessProjection` in sharing-projection.ts), and the role the stored
  * audience gives. `resource` names what is shared ("Page" or "Project").
+ * `inherited` is true when people also reach it through a parent Page or a
+ * Project, so Restricted doesn't claim to keep them out.
  * `onChange` receives the sharing action to send: choosing an audience sets
  * it at the stored audience's role or Can view, choosing a role sets it on
  * the stored audience, and Restricted clears whichever audience is stored.
@@ -58,6 +61,7 @@ const ROLES = Object.keys(ROLE_LABELS);
 export function LinkAccess({
   linkAccess,
   resource,
+  inherited,
   busy,
   refreshing,
   onChange,
@@ -151,7 +155,9 @@ export function LinkAccess({
             read the comments. They are not added to the people list.
           </>
         ) : (
-          `Only you and invited people can open this ${resource}.`
+          `Only you and invited people can open this ${resource}${
+            inherited ? ", plus people with the inherited access listed below" : ""
+          }.`
         )}
       </p>
       {linkAccess.expired ? (

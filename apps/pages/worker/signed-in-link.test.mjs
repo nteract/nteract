@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BUILD_FORMATS } from "../model/document-types.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { pageAccess, pageRelation, restrictAccessDuringCommit } from "./access.ts";
-import { ancestorObject } from "./authz.ts";
+import { NO_ACTOR_CHAIN, ancestorObject, decide } from "./authz.ts";
 import { accessRows, listingRestricted } from "./catalog-index.ts";
 import { Page } from "./index.ts";
 import {
@@ -125,10 +125,12 @@ test("any signed-in account of the namespace gets the link's role, and nothing e
     null,
     {},
     { ...reader, principal: undefined },
-    { ...reader, principal: "*" },
+    { ...reader, principal: "*", namespace: undefined },
     { ...reader, expiresAt: now },
     { ...reader, principal: "user:other:reader", namespace: "user:other" },
     { ...reader, principal: "user:kilometre:reader", namespace: "user:kilometre" },
+    { ...reader, principal: `${namespace}:other:reader`, namespace: `${namespace}:other` },
+    { ...reader, namespace: undefined },
     { ...reader, principal: "anonymous:session", namespace: "anonymous" },
   ])
     assert.equal(pageAccess(page(link("commenter")), stranger, { now }).canRead, false);
@@ -145,6 +147,32 @@ test("any signed-in account of the namespace gets the link's role, and nothing e
   assert.equal(policy.leaseExpiresAt(reader), reader.expiresAt);
   assert.throws(() => policy.account(reader, "comment"), /Commenting is not allowed/);
   assert.throws(() => policy.account(reader, true), /read-only/);
+});
+
+test("`user:*` reaches people only through a Page's viewer and commenter relations", () => {
+  const anyone = [{ type: "user", id: "*" }];
+  const someone = [{ type: "user", id: owner.principal }];
+  const principal = { id: reader.principal, expires_at: now + 1000, can_write: true };
+  const capabilities = (object) =>
+    decide(principal, NO_ACTOR_CHAIN, { id: "x", lifecycle: "active", ...object }, now)
+      .capabilities;
+  const inherited = (relation) => ({
+    type: "page",
+    relations: { owner: someone, parent: [{ type: "page", id: "parent" }] },
+    ancestors: [{ type: "page", id: "parent", relations: { [relation]: anyone } }],
+  });
+  assert.deepEqual(capabilities({ type: "page", relations: { viewer: anyone } }), ["read"]);
+  assert.deepEqual(capabilities(inherited("viewer")), ["read"]);
+  assert.deepEqual(capabilities(inherited("editor")), []);
+  for (const relation of ["owner", "editor"])
+    assert.deepEqual(capabilities({ type: "page", relations: { [relation]: anyone } }), []);
+  for (const relation of ["owner", "editor", "commenter", "viewer"]) {
+    const relations = { [relation]: anyone };
+    assert.deepEqual(capabilities({ type: "project", relations }), []);
+    const container = { type: "project", id: "prj", relations };
+    const placed = { project: [{ type: "project", id: "prj" }] };
+    assert.deepEqual(capabilities({ type: "page", relations: placed, container }), []);
+  }
 });
 
 test("a direct grant wins over the link, and a removed member stays out", () => {

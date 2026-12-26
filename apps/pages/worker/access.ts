@@ -204,7 +204,12 @@ export function pageDecision(
   { now = Date.now() }: { now?: number } = {},
 ): AuthzDecision {
   const principal = principalOf(identity);
-  return decide(principal, NO_ACTOR_CHAIN, pageObject(metadata, principal.id), now);
+  return decide(
+    principal,
+    NO_ACTOR_CHAIN,
+    pageObject(metadata, principal.id, identity?.namespace),
+    now,
+  );
 }
 
 /**

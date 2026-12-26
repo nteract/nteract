@@ -1485,6 +1485,35 @@ test("SharingControls shows inherited parent Pages to owners and parent-inherite
   assert.match(g.container.textContent, /Your access is inherited from a parent Page/);
 });
 
+test("restricting a sub-page keeps showing the signed-in link its parent still gives", async (t) => {
+  const inheritedFrom = [
+    {
+      page_id: "0b4d6e1c-2f3a-4b5c-8d7e-9f0a1b2c3d4e",
+      title: "Trip plan",
+      members: 0,
+      invites: 0,
+      domainView: null,
+      organizationAccess: null,
+      signedInLink: { role: "viewer" },
+    },
+  ];
+  const f = await fixture(t, async (_url, options) =>
+    // The host's answer to a change names no inherited sources.
+    options.method === "POST"
+      ? json({ ...ledger(2), signedInLink: null, receipt: { revision: 2 } })
+      : json({ ...ledger(1), signedInLink: { role: "commenter" }, inheritedFrom }),
+  );
+  await f.toggle();
+  await f.manage();
+  await choose(linkSelect(f.container), "");
+  await flush();
+  assert.equal(linkSelect(f.container).value, "");
+  assert.match(f.container.textContent, /Trip plan \(Anyone signed in \(can view\)\)/);
+  assert.match(f.container.textContent, /plus people with the inherited access listed below/);
+  assert.match(f.container.querySelector(".share-access-entry").textContent, /Parent: Trip plan/);
+  assert.doesNotMatch(f.container.textContent, /Only you(?! and invited)/);
+});
+
 test("SharingControls tells the owner when inherited access could not be checked", async (t) => {
   const f = await fixture(t, () => json({ ...ledger(), inheritedFromUnavailable: true }));
   await f.toggle();

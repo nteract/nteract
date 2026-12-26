@@ -646,6 +646,7 @@ function PageSharing({
                 <LinkAccess
                   linkAccess={linkAccess}
                   resource="Page"
+                  inherited={!!inheritedProject || inheritedPages.length > 0}
                   busy={!!busy}
                   refreshing={!!state.refreshing}
                   onChange={(change) => void mutate(change, "domain-view")}

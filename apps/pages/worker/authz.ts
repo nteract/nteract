@@ -296,12 +296,14 @@ function membershipUntil(principal: AuthzPrincipal, subject: Subject, now: numbe
 
 /**
  * Paths from one relation's subjects to the principal: [{ via, until }].
+ * `links` is true only for a Page's viewer and commenter relations, the two
+ * that accept `user:*` in schema.zed; anywhere else that subject reaches no one.
  */
 function reach(
   principal: AuthzPrincipal,
   relation: readonly Subject[] | undefined,
   now: number,
-  { exclude = false }: { exclude?: boolean } = {},
+  { exclude = false, links = false }: { exclude?: boolean; links?: boolean } = {},
 ): ReachPath[] {
   if (exclude) return [];
 
@@ -309,7 +311,7 @@ function reach(
   for (const subject of subjects(relation)) {
     if (subject?.type === "user") {
       if (subject.id === ANY_USER) {
-        if (!principal.ignore_links) found.push({ via: "link", until: Infinity });
+        if (links && !principal.ignore_links) found.push({ via: "link", until: Infinity });
       } else if (subject.id === principal.id) found.push({ via: "direct", until: Infinity });
     } else if (subject?.type === "organization" || subject?.type === "group") {
       const until = membershipUntil(principal, subject, now);
@@ -364,9 +366,13 @@ function relationPaths(
   add(
     "commenter",
     GRANTS.page.commenter,
-    reach(principal, relations.commenter, now, { exclude: removed }),
+    reach(principal, relations.commenter, now, { exclude: removed, links: true }),
   );
-  add("viewer", GRANTS.page.viewer, reach(principal, relations.viewer, now, { exclude: removed }));
+  add(
+    "viewer",
+    GRANTS.page.viewer,
+    reach(principal, relations.viewer, now, { exclude: removed, links: true }),
+  );
   const container = placed ? containerFor(object, now) : null;
   if (container) {
     const until = container.valid_until ?? Infinity;
@@ -393,6 +399,7 @@ function relationPaths(
         for (const relation of ["editor", "commenter", "viewer"] as const)
           for (const path of reach(principal, ancestor.relations?.[relation], now, {
             exclude: ancestorRemoved,
+            links: relation !== "editor",
           }))
             paths.push({
               relation,
@@ -614,21 +621,14 @@ export function signedInLinkRole(
 }
 
 /**
- * Whether `principal` is an account of the namespace the grant was made for.
- * An account of another sign-in service is not "anyone signed in" here.
+ * `namespace` is the caller's authenticated namespace. A signed-in link
+ * reaches only accounts of the namespace it was set in, so without one the
+ * relations hold no link.
  */
-const signedInLinkReaches = (
-  link: SignedInLinkRecord | null | undefined,
-  principal: string | null | undefined,
-): boolean =>
-  typeof link?.namespace === "string" &&
-  !!link.namespace &&
-  typeof principal === "string" &&
-  principal.startsWith(`${link.namespace}:`);
-
 function scopedPageRelations(
   acl: AclRecord | null | undefined,
   principal: string | null | undefined,
+  namespace?: string,
 ): {
   editor: Subject[];
   commenter: Subject[];
@@ -661,7 +661,7 @@ function scopedPageRelations(
   if (organization && sharedRole)
     byRole[sharedRole].push({ type: "organization", id: organization });
   const linkRole = signedInLinkRole(acl?.signedInLink);
-  if (linkRole && signedInLinkReaches(acl?.signedInLink, principal))
+  if (linkRole && namespace && acl?.signedInLink?.namespace === namespace)
     byRole[linkRole].push(user(ANY_USER));
   return { editor, commenter, viewer, removed };
 }
@@ -679,13 +679,19 @@ function scopedPageRelations(
  * Project or ancestor Page grants. The optional transient
  * projectAccess and parentAccess come only from the owner's Catalog placement.
  * The immutable Page owner retains direct authority even when leases expire.
+ * `namespace` is the caller's authenticated namespace (scopedPageRelations).
  */
 export function pageObject(
   metadata: PageMetadataRecord | null | undefined,
   principal: string | null | undefined,
+  namespace?: string,
 ): AuthzObject {
   const lifecycle = pageState(metadata);
-  const { editor, commenter, viewer, removed } = scopedPageRelations(metadata?.acl, principal);
+  const { editor, commenter, viewer, removed } = scopedPageRelations(
+    metadata?.acl,
+    principal,
+    namespace,
+  );
   const isOwner = principal === metadata?.owner;
   const container = isOwner ? null : metadata?.projectAccess;
   const rawAncestors = isOwner ? null : metadata?.parentAccess;
@@ -708,6 +714,7 @@ export function pageObject(
                     signedInLink: ancestor.signedInLink,
                   },
                   principal,
+                  namespace,
                 ),
               }
             : ancestor;
@@ -737,7 +744,7 @@ export function pageObject(
  * decide()'s ancestor snapshot for a parent Page policy record: its member
  * rows, removal tombstones, link audience grants and pending invites.
  * Descendant Pages reach these through their `parent` chain. `relations` leaves
- * the signed-in link out because it depends on the principal's namespace;
+ * the signed-in link out because it depends on the caller's namespace;
  * pageObject adds it from `signedInLink`.
  */
 export function ancestorObject(record: AncestorRecord | null | undefined): AuthzAncestor {
