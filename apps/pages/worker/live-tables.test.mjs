@@ -574,3 +574,44 @@ test("a table at its history limit is folded first, then takes no more writes", 
   const retried = await h.write(h.host, { ...nonce, rows: [{ id: "arxiv:1", score: 5 }] });
   assert.equal(retried.status, 200, JSON.stringify(retried.body));
 });
+
+test("placing or renaming a table is reported at once, and other edits wait", async (t) => {
+  const h = await tablesHost(t);
+  const soon = [];
+  const { contentActivity } = h.host;
+  const changed = contentActivity.changed.bind(contentActivity);
+  contentActivity.changed = (now) => (soon.push(!!now), changed(now));
+  const during = async (work) => {
+    soon.length = 0;
+    await work();
+    return [soon.length > 0, soon.includes(true)];
+  };
+  await h.make();
+  const write = (args) => () => h.write(h.host, args);
+  assert.deepEqual(await during(write({ rows: [{ id: "arxiv:1", score: 9 }] })), [true, false]);
+  assert.deepEqual(await during(write({ title: "Reading" })), [true, true]);
+  const edit = (operations) => async () => {
+    const read = await h.tool(h.host, "read_page", { outline: "nodes" });
+    const edited = await h.tool(h.host, "edit_page", {
+      revision: read.body.revision,
+      nonce: crypto.randomUUID(),
+      operations: operations(read.body.outline.entries),
+    });
+    assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  };
+  const place = edit((nodes) => [
+    {
+      op: "insert_node",
+      type: "live-table",
+      attrs: { table_id: "papers" },
+      after_node_id: nodes[0].node_id,
+    },
+  ]);
+  assert.deepEqual(await during(place), [true, true]);
+  assert.deepEqual(h.host.placedTables(), [{ table_id: "papers", title: "Reading" }]);
+  const say = edit(() => [{ op: "insert_markdown", markdown: "More text." }]);
+  assert.deepEqual(await during(say), [true, false]);
+  const remove = edit((nodes) => [{ op: "delete_node", node_id: nodes[1].node_id }]);
+  assert.deepEqual(await during(remove), [true, false]);
+  assert.deepEqual(h.host.placedTables(), []);
+});

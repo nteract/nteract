@@ -11,14 +11,14 @@ export type ReadyForChanges = (doc: A.Doc<unknown>) => void;
 export const LARGE_CHANGE_BYTES = 4096;
 
 /** The document a store holds: its snapshot, then the chunks written since.
- * `ready` runs between the two. */
+ * `ready` runs on what is loaded first. */
 export function loadStored<T>(
   stored: { snapshot: Uint8Array | null; chunks: readonly Uint8Array[] },
   ready?: ReadyForChanges,
 ): A.Doc<T> {
   const { snapshot, chunks } = stored;
-  if (!ready || !snapshot) return A.load<T>(concat(snapshot ? [snapshot, ...chunks] : [...chunks]));
-  const doc = A.load<T>(snapshot);
+  if (!ready) return A.load<T>(concat(snapshot ? [snapshot, ...chunks] : [...chunks]));
+  const doc = A.load<T>(snapshot ?? concat([...chunks]));
   ready(doc);
-  return chunks.length ? A.loadIncremental(doc, concat([...chunks])) : doc;
+  return snapshot && chunks.length ? A.loadIncremental(doc, concat([...chunks])) : doc;
 }

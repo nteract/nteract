@@ -1,9 +1,13 @@
 import { Boxes } from "lucide-react";
 import { pageLinkPath, pageTitleSlug, projectPath, isPlainNavigation } from "../shared/routes.ts";
+import type { FocusTarget } from "../shared/routes.ts";
 
 export type ProjectPageRow = { page_id: string; title?: string; [key: string]: unknown };
 export type ProjectTreeRow = { page: ProjectPageRow; depth: number };
-export type PageOpenHandler = (pageId: string, options?: { slug?: string | null }) => unknown;
+export type PageOpenHandler = (
+  pageId: string,
+  options?: { slug?: string | null; item?: FocusTarget | null },
+) => unknown;
 export type BreadcrumbItem =
   | { kind: "project"; project_id: string; title?: string }
   | { kind?: "page"; page_id: string; title?: string };

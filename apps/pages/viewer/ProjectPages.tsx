@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ChevronDown, FileText, Files, Plus, Search } from "lucide-react";
-import { isPlainNavigation, pageLinkPath, pageTitleSlug } from "../shared/routes.ts";
-import { projectTree } from "./projects.ts";
+import { ChevronDown, FileText, Files, Plus, Search, Table2 } from "lucide-react";
+import { isPlainNavigation, pageLinkPath, pageTitleSlug, tableLinkPath } from "../shared/routes.ts";
+import { projectTables, projectTree, tableTitle } from "./projects.ts";
 import type { PageOpenHandler, ProjectPageRow, ProjectTreeRow } from "./ProjectView.tsx";
 
 const QUICK_PAGE_LIMIT = 2;
 
 /**
  * Quiet under-title disclosure line and indented tree popover for a Project's
- * Pages, matching SubPages on a regular Page.
+ * Pages and the live tables on them, matching SubPages on a regular Page.
  */
 export function ProjectPages({
   title,
@@ -87,7 +87,14 @@ export function ProjectPages({
     );
   }
 
-  const countLabel = `${rows.length} ${rows.length === 1 ? "Page" : "Pages"}`;
+  const allTables = projectTables(pages);
+  const tables = projectTables(pages, query);
+  const countLabel = [
+    `${rows.length} ${rows.length === 1 ? "Page" : "Pages"}`,
+    ...(allTables.length
+      ? [`${allTables.length} ${allTables.length === 1 ? "table" : "tables"}`]
+      : []),
+  ].join(", ");
   const topLevel = rows.filter((row) => row.depth === 0);
   const quickRows = (topLevel.length > 0 ? topLevel : rows).slice(0, QUICK_PAGE_LIMIT);
   const overflowCount = rows.length - quickRows.length;
@@ -141,20 +148,20 @@ export function ProjectPages({
           role="region"
           aria-label={`Pages list in ${title || "Project"}`}
         >
-          {rows.length > 5 && (
+          {rows.length + allTables.length > 5 && (
             <label className="sub-pages-filter">
               <Search size={13} aria-hidden="true" />
               <input
                 ref={filterRef}
                 type="search"
-                aria-label="Filter pages"
-                placeholder="Filter pages…"
+                aria-label={allTables.length ? "Filter pages and tables" : "Filter pages"}
+                placeholder={allTables.length ? "Filter pages and tables…" : "Filter pages…"}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
             </label>
           )}
-          {filtered.length > 0 ? (
+          {filtered.length > 0 || tables.length > 0 ? (
             <ul className="sub-pages-list">
               {filtered.map(({ page, depth }) => {
                 const indent = trimmed ? 0 : Math.min(depth, 4);
@@ -181,9 +188,33 @@ export function ProjectPages({
                   </li>
                 );
               })}
+              {tables.map(({ page, table }, at) => (
+                <li key={`${page.page_id} ${table.table_id}`}>
+                  {at === 0 && <h3 className="sub-pages-heading">Tables</h3>}
+                  <a
+                    className="sub-pages-item"
+                    href={tableLinkPath(page, table.table_id)}
+                    onClick={(event) => {
+                      if (!isPlainNavigation(event)) return;
+                      event.preventDefault();
+                      setOpen(false);
+                      void onOpen(page.page_id, {
+                        slug: pageTitleSlug(page.title),
+                        item: { kind: "table", id: table.table_id },
+                      });
+                    }}
+                  >
+                    <Table2 size={14} aria-hidden="true" />
+                    <span>{tableTitle(table)}</span>
+                    <small>{page.title || "Untitled"}</small>
+                  </a>
+                </li>
+              ))}
             </ul>
           ) : (
-            <p className="sub-pages-empty">No matching pages.</p>
+            <p className="sub-pages-empty">
+              {allTables.length ? "No matching pages or tables." : "No matching pages."}
+            </p>
           )}
           {onCreate && (
             <div className="sub-pages-footer">

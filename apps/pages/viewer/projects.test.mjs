@@ -13,6 +13,7 @@ import {
   pageLocationSpec,
   listProjectPages,
   pageLocation,
+  projectTables,
   projectTree,
   watchPageLocation,
 } from "./projects.ts";
@@ -475,4 +476,41 @@ test("a watcher stopped during a backoff never asks again", async () => {
   scheduler.flush();
   await settle();
   assert.equal(asks, 1, "the cancelled retry never fires");
+});
+
+test("a Project's tables list in its Pages' order, each with its Page", () => {
+  const [a, b, c] = [1, 2, 3].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+  const pages = [
+    {
+      page_id: b,
+      title: "Kit",
+      parent_id: null,
+      position: "a1",
+      tables: [{ table_id: "kit", title: "" }],
+    },
+    {
+      page_id: a,
+      title: "Notes",
+      parent_id: null,
+      position: "a0",
+      tables: [
+        { table_id: "papers", title: "Papers" },
+        { table_id: "runs", title: "Eval runs" },
+      ],
+    },
+    { page_id: c, title: "Papers we like", parent_id: null, position: "a2" },
+  ];
+  const listed = (query) =>
+    projectTables(pages, query).map(({ page, table }) => [page.page_id, table.table_id]);
+  assert.deepEqual(listed(), [
+    [a, "papers"],
+    [a, "runs"],
+    [b, "kit"],
+  ]);
+  assert.deepEqual(listed(" PAPER "), [[a, "papers"]]);
+  assert.deepEqual(listed("untitled"), [[b, "kit"]]);
+  const html = renderToStaticMarkup(
+    createElement(ProjectPages, { title: "Launch", pages, onOpen() {} }),
+  );
+  assert.match(html, /3 Pages, 3 tables/);
 });

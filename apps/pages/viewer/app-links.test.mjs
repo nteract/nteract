@@ -57,6 +57,7 @@ test("a plain link to any screen moves in place, with its query and heading", ()
     [`/p/${id}?thread=t1`, document({ ...page, pageId: id, path: `/p/${id}` }, { thread: "t1" })],
     [`/p/${other}?view=sales`, document(page, { item: { kind: "view", id: "sales" } })],
     [`/p/${other}?image=${image}`, document(page, { item: { kind: "image", id: image } })],
+    [`/p/${other}?table=papers`, document(page, { item: { kind: "table", id: "papers" } })],
     [
       `/project/${project}`,
       document({ kind: "project", projectId: project, path: `/project/${project}` }),

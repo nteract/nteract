@@ -71,6 +71,10 @@ export type LiveTableMountOptions = {
   /** Where the table's search and menu go: the node's title row. */
   controls: HTMLElement;
   setTitle: (title: string) => void;
+  /** The table's own address, for its menu. */
+  link?: () => string;
+  /** Show the table on its own, where this grid isn't that already. */
+  onOpen?: () => void;
 };
 
 /** Rows drawn at first, and added by each Show more. */
@@ -160,6 +164,8 @@ function Grid({
   notice,
   host,
   controls,
+  link,
+  onOpen,
 }: LiveTableMountOptions & { host: LiveTableHost; table: Table; notice: string }) {
   const canWrite = useSyncExternalStore(host.subscribe, host.canWrite);
   const root = useRef<HTMLDivElement>(null);
@@ -767,6 +773,22 @@ function Grid({
             onSave={(title) => write([{ op: "set_title", title }])}
             onDone={closeMenu}
           />
+          {onOpen && (
+            <button
+              type="button"
+              onClick={() => {
+                closeMenu();
+                onOpen();
+              }}
+            >
+              Open table
+            </button>
+          )}
+          {link && (
+            <CopyItem text={link()} onDone={closeMenu}>
+              Copy link to table
+            </CopyItem>
+          )}
           <CopyItem text={tableId} onDone={closeMenu}>
             Copy table ID <code>{tableId}</code>
           </CopyItem>

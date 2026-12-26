@@ -2671,6 +2671,81 @@ td:not([data-active]) > .live-table-value {
   cursor: pointer;
 }
 
+/* One table on its own (viewer/live-table-view.ts), over the whole window.
+   Messages about saving stay above it. */
+.live-table-view {
+  position: fixed;
+  inset: var(--vv-top, 0px) 0 auto;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  height: var(--vv-height, 100dvh);
+  padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+  outline: 0;
+}
+.live-table-view-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+}
+.live-table-view-back {
+  flex: none;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.live-table-view-back:is(:hover, :focus-visible) {
+  background: var(--muted);
+}
+.live-table-view-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-table-view > .live-table-canvas {
+  flex: 1;
+  min-height: 0;
+}
+.live-table-view .live-table {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.live-table-view .live-table-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+:root:has(> body > .live-table-view) {
+  overflow: hidden;
+}
+body:has(> .live-table-view) .status-stack {
+  position: fixed;
+  z-index: 66;
+  inset: calc(var(--vv-top, 0px) + 56px) 0 auto;
+}
+body:has(> .live-table-view)
+  :is(.toolbar-host, .mobile-bar, .reading-comment-action, .selection-comment-action) {
+  display: none;
+}
+
 .live-table-menu {
   position: fixed;
   inset: auto;
@@ -2745,7 +2820,8 @@ td:not([data-active]) > .live-table-value {
     font-size: 16px;
   }
   .live-table-menu > button,
-  .live-table-foot button {
+  .live-table-foot button,
+  .live-table-view-back {
     min-height: 44px;
   }
   .live-table thead button,
@@ -2782,6 +2858,15 @@ td:not([data-active]) > .live-table-value {
   visibility: hidden;
 }
 @media print {
+  /* A printed table runs on past the first page. */
+  .live-table-view {
+    position: static;
+    height: auto;
+  }
+  body:has(> .live-table-view) > :not(.live-table-view),
+  .live-table-view-back {
+    display: none;
+  }
   .live-table-scroll {
     max-height: none;
     overflow: visible;

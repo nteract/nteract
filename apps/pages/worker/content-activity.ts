@@ -11,11 +11,11 @@ export type ContentActivityState =
   | (ContentActivityFields & { name: "idle" })
   | (ContentActivityFields & { name: "waiting"; dueAt: number })
   | (ContentActivityFields & { name: "flushQueued" })
-  | (ContentActivityFields & { name: "flushing"; value: string })
+  | (ContentActivityFields & { name: "flushing"; value: string; soon?: true })
   | (ContentActivityFields & { name: "stopped" });
 export type ContentActivityEvent =
   | { type: "restored"; value: string; now: number }
-  | { type: "changed"; now: number }
+  | { type: "changed"; now: number; soon?: true }
   | { type: "start" }
   | { type: "due"; now: number }
   | { type: "flushed"; now: number }
@@ -39,18 +39,20 @@ export type ContentActivityOptions = {
 /**
  * When a Page's content last changed, as its host records and reports it.
  *
- * Content is the Page document's `title` and `blocks`. The host records the
- * time it accepted a change to either, from a browser, an agent tool or any
+ * Content is the Page document's `title` and `blocks`, and the documents of its
+ * live tables. The host records the time it accepted a change to any of them, from a browser, an agent tool or any
  * other writer, on its own clock: an author's clock never sets it. Comments
  * live in their own document, and presence, ACL and lifecycle changes live
  * outside the Page document, so none of them count.
  *
  * Writes coalesce. The first change after a quiet window flushes at once; later
  * changes in the window keep only the newest time in memory, and one flush at
- * the window's end writes it. A flush stores the time under
+ * the window's end writes it. A `soon` change doesn't wait for the window: a
+ * flush also reports what other screens list, and a person who just placed or
+ * renamed a table goes looking for it. A flush stores the time under
  * `CONTENT_ACTIVITY_KEY` and then reports it (one D1 batch and one call to the
  * owner's Catalog), so a Page writes storage and reports at most once per
- * `intervalMs`, however fast it's edited. A host evicted before its trailing
+ * `intervalMs`, however fast it's edited, and once more for each `soon` change. A host evicted before its trailing
  * flush loses at most one window: the stored time lags the last accepted
  * change by at most `intervalMs`.
  *
@@ -61,7 +63,7 @@ export type ContentActivityOptions = {
  * - waiting: `latest` waits for `dueAt` (window end or retry backoff).
  * - flushQueued: `latest` is due, and a flush waits for a live request to
  *   start it. A change decides it; only a live request may run it.
- * - flushing: a flush of `value` is running.
+ * - flushing: a flush of `value` is running. `soon` starts the next at once.
  * - stopped: the Page is being deleted, by a purge or a tombstone. Terminal:
  *   every later event is refused, so a late flush outcome, change or nudge
  *   can't arm a timer or write into a deleted Page. Trash never stops it: a
@@ -198,10 +200,11 @@ export const contentActivityMachine: import("../shared/machine.ts").Machine<
   ],
   cases: {
     "idle/restored": ["stored", "ahead"],
-    "idle/changed": ["not-newer", "window-open", "window-closed"],
-    "waiting/changed": ["before-due", "past-due"],
+    "idle/changed": ["not-newer", "window-open", "window-closed", "soon"],
+    "waiting/changed": ["before-due", "past-due", "soon", "soon-after-failure"],
+    "flushing/changed": ["later", "soon"],
     "waiting/due": ["early", "on-time"],
-    "flushing/flushed": ["caught-up", "newer-waits"],
+    "flushing/flushed": ["caught-up", "newer-waits", "newer-soon"],
   },
   validate: {
     states: {
@@ -289,15 +292,21 @@ export const contentActivityMachine: import("../shared/machine.ts").Machine<
       }
       case "changed": {
         const next = { ...base(state), latest: laterTime(state.latest, iso(event.now)) };
-        if (state.name === "flushing" || state.name === "flushQueued")
-          return { state: { ...state, ...next }, effects: [] };
+        if (state.name === "flushing")
+          return { state: { ...state, ...next, ...(event.soon && { soon: true }) }, effects: [] };
+        if (state.name === "flushQueued") return { state: { ...state, ...next }, effects: [] };
         if (state.name === "waiting") {
-          if (event.now >= state.dueAt) return queue(next);
+          // A wait after a failure is a backoff, which nothing cuts short.
+          if ((event.soon && !state.attempt) || event.now >= state.dueAt) return queue(next);
           return { state: { ...state, ...next }, effects: [] };
         }
         // A clock behind the stored time observes nothing newer.
         if (next.latest === state.durable) return reject(state, "not newer than the stored time");
-        if (state.flushedAt === null || event.now - state.flushedAt >= CONTENT_ACTIVITY_INTERVAL_MS)
+        if (
+          event.soon ||
+          state.flushedAt === null ||
+          event.now - state.flushedAt >= CONTENT_ACTIVITY_INTERVAL_MS
+        )
           return queue(next);
         return wait(next, state.flushedAt + CONTENT_ACTIVITY_INTERVAL_MS);
       }
@@ -316,7 +325,7 @@ export const contentActivityMachine: import("../shared/machine.ts").Machine<
         return flush(base(state));
       }
       case "flushed": {
-        const flushing = state as ContentActivityFields & { name: "flushing"; value: string };
+        const flushing = state as Extract<ContentActivityState, { name: "flushing" }>;
         const next = {
           ...base(flushing),
           durable: laterTime(flushing.durable, flushing.value),
@@ -324,6 +333,7 @@ export const contentActivityMachine: import("../shared/machine.ts").Machine<
           attempt: 0,
         };
         if (next.latest === next.durable) return { state: { name: "idle", ...next }, effects: [] };
+        if (flushing.soon) return flush(next);
         return wait(next, event.now + CONTENT_ACTIVITY_INTERVAL_MS);
       }
       case "failed": {
@@ -414,9 +424,10 @@ export class ContentActivity {
     return this.#restored;
   }
 
-  /** Content changed now. Safe from any context: effects wait for `pump()`. */
-  changed() {
-    this.#step({ type: "changed", now: this.now() }, { defer: true });
+  /** Content changed now, and `soon` reports it without waiting for the window.
+   * Safe from any context: effects wait for `pump()`. */
+  changed(soon = false) {
+    this.#step({ type: "changed", now: this.now(), ...(soon && { soon }) }, { defer: true });
   }
 
   /** From a live request: run deferred effects, start a queued flush, then

@@ -70,7 +70,7 @@ const REFUSED = new Set(["invalid_table", "history_capacity", "malformed_change"
 export const TABLE_REFUSED =
   "Your last edits to this table couldn’t be saved, so it shows the saved version.";
 export const TABLE_FULL =
-  "This table has no room for more edits, so your last ones weren’t saved. Copy its rows to a new table to go on.";
+  "This table has no room for more edits, so some of your last ones weren’t saved. Copy its rows to a new table to go on.";
 
 const CLOSED: TableProjection = Object.freeze({
   status: "unavailable",

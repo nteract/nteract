@@ -575,6 +575,19 @@ export const CATALOG_MIGRATIONS = Object.freeze([
       )`,
     ]),
   }),
+  // The names of each Page's live tables, written by its Page host
+  // (table-index.ts). A projection, read only for Pages a listing has checked.
+  Object.freeze({
+    version: 11,
+    name: "page_tables",
+    statements: Object.freeze([
+      `CREATE TABLE IF NOT EXISTS pages_catalog_page_tables (
+        page_id TEXT PRIMARY KEY,
+        tables TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    ]),
+  }),
 ]);
 
 const DIRTY = "host/index/dirty";
@@ -1381,6 +1394,7 @@ function tombstoneStatements(
       .bind(pageId, owner, now, now, lifecycle),
     db.prepare("DELETE FROM pages_catalog_access WHERE page_id = ?").bind(pageId),
     db.prepare("DELETE FROM pages_catalog_page_blocks WHERE page_id = ?").bind(pageId),
+    db.prepare("DELETE FROM pages_catalog_page_tables WHERE page_id = ?").bind(pageId),
   ];
 }
 

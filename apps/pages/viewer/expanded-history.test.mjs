@@ -13,6 +13,8 @@ import {
   matchesCurrentFocus,
   openExpandedHistory,
 } from "./expanded-history.ts";
+import { liveTableLink } from "./live-table-view.ts";
+import { validTableId } from "../shared/live-tables.ts";
 import { openDiagramViewer, openImageViewer } from "./diagram-viewer.ts";
 
 const PAGE_ID = "11111111-1111-4111-8111-111111111111";
@@ -313,4 +315,19 @@ test("a link to another item closes the overlay without moving history", async (
     win.simulateBack();
     assert.equal(closed, 1, "it stopped listening");
   }
+});
+
+test("a table's address keeps its document and drops the rest", () => {
+  const page = "https://pages.example/p/11111111-1111-4111-8111-111111111111/Plan";
+  assert.equal(
+    liveTableLink(`${page}?thread=t1&view=sales#goals`, "papers"),
+    `${page}?table=papers`,
+  );
+  assert.equal(
+    liveTableLink("https://pages.example/project/prj_a1b2c3?table=old", "papers"),
+    "https://pages.example/project/prj_a1b2c3?table=papers",
+  );
+  assert.deepEqual(readFocusParam(`${page}?table=papers`), { kind: "table", id: "papers" });
+  for (const id of ["papers", "a-b_c9", `a${"b".repeat(63)}`, `a${"b".repeat(64)}`, "9a", "A", ""])
+    assert.equal(!!readFocusParam(`${page}?table=${id}`), validTableId(id), id);
 });

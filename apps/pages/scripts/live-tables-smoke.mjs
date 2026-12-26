@@ -1,7 +1,7 @@
 // Live tables in real browsers: two people and an agent on one table. Real
 // local OIDC, two browser contexts; all documents are disposable local
 // fixtures.
-import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser, signIn } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
@@ -503,6 +503,168 @@ try {
   await expect.poll(async () => (await widths()).table).toBe(wide.table);
   await a.getByRole("button", { name: "Fit table to page width" }).first().click();
   assert.deepEqual(await widths(), fit);
+  checkpoint();
+
+  stage = "a table opens on its own over the window, and Back returns to the Page";
+  const view = (page) => page.locator(".live-table-view");
+  const inView = (page, id, column) =>
+    view(page).locator(`tr[data-row="${id}"] td[data-column="${column}"]`);
+  const linked = await create("Linked tables");
+  await a.setViewportSize({ width: 1600, height: 900 });
+  await a.locator(".wordgard-live-table").hover();
+  await a.getByRole("button", { name: "Open table", exact: true }).click();
+  await expect(view(a)).toBeVisible();
+  assert.equal(new URL(a.url()).searchParams.get("table"), "papers");
+  assert.ok(
+    (await view(a).locator(".live-table-scroll").boundingBox()).width > 1500,
+    "the table fills the window",
+  );
+  await inView(a, "p1", "title").click();
+  await a.keyboard.press("ControlOrMeta+A");
+  await a.keyboard.type("Edited on its own");
+  await a.keyboard.press("Enter");
+  await expect(cell(b, "p1", "title")).toHaveText("Edited on its own");
+  // An open cell is written when the view closes.
+  await inView(a, "p2", "title").click();
+  await a.keyboard.press("ControlOrMeta+A");
+  await a.keyboard.type("Left open");
+  await a.goBack();
+  await expect(view(a)).toHaveCount(0);
+  assert.equal(new URL(a.url()).search, "");
+  await expect(cell(b, "p2", "title")).toHaveText("Left open");
+  await a.goForward();
+  await expect(view(a)).toBeVisible();
+  await a.screenshot({ path: output + "/table-view.png" });
+  checkpoint();
+
+  stage = "a copied link opens the table, and closing it stays on the Page";
+  await view(a).getByRole("button", { name: "Papers options" }).click();
+  await menu(a).getByRole("button", { name: "Copy link to table" }).click();
+  const tableUrl = await a.evaluate(() => navigator.clipboard.readText());
+  assert.match(tableUrl, new RegExp(`/p/${linked}/Linked-tables\\?table=papers$`));
+  await b.goto(tableUrl);
+  await expect(inView(b, "p1", "title")).toHaveText("Edited on its own");
+  await b.keyboard.press("Tab");
+  assert.equal(
+    await b.evaluate(() => !!document.activeElement.closest(".live-table-view")),
+    true,
+    "focus stays in the view",
+  );
+  await inView(b, "p1", "title").click();
+  await b.keyboard.press("Escape");
+  await expect(view(b), "the first Escape leaves the cell").toBeVisible();
+  await b.keyboard.press("Escape");
+  await expect(view(b)).toHaveCount(0);
+  assert.equal(b.url(), tableUrl.split("?")[0]);
+  await expect(cell(b, "p1", "title")).toBeVisible();
+  checkpoint();
+
+  stage = "a link works for a table taken out of the text, and says when there is none";
+  await a.goto(origin + "/p/" + linked);
+  const placed = await call(a, "read_page", { page_id: linked, outline: "nodes" });
+  await write(linked, { table_id: "loose", title: "Loose", columns: COLUMNS, rows: ROWS });
+  await b.goto(origin + `/p/${linked}?table=loose`);
+  await expect(inView(b, "p1", "title")).toBeVisible();
+  await b.goto(origin + `/p/${linked}?table=never`);
+  await expect(view(b)).toContainText("This table isn’t on this Page.");
+  await view(b).getByRole("button", { name: "Back to Page" }).click();
+  await expect(cell(b, "p1", "title")).toBeVisible();
+  assert.ok(placed.revision);
+  checkpoint();
+
+  stage = "a Page with several editors opens one view, and focus returns to the table";
+  await call(a, "edit_page", {
+    page_id: linked,
+    revision: (await call(a, "read_page", { page_id: linked })).revision,
+    nonce: crypto.randomUUID(),
+    // Text past the length one editor takes starts another.
+    operations: [
+      { op: "insert_markdown", markdown: "A long Page. ".repeat(9_000) },
+      { op: "insert_node", type: "live-table", attrs: { table_id: "loose" } },
+    ],
+  });
+  await b.goto(tableUrl);
+  await expect.poll(() => b.locator("wg-content").count()).toBeGreaterThan(1);
+  await expect(inView(b, "p1", "title")).toBeVisible();
+  await b.waitForTimeout(500);
+  await expect(view(b)).toHaveCount(1);
+  await b.keyboard.press("Escape");
+  await expect(view(b)).toHaveCount(0);
+  await b.locator('.wordgard-live-table[data-table-id="loose"]').scrollIntoViewIfNeeded();
+  await b.getByRole("button", { name: "Loose options" }).click();
+  await menu(b).getByRole("button", { name: "Open table" }).click();
+  await expect(view(b)).toHaveCount(1);
+  assert.equal(new URL(b.url()).searchParams.get("table"), "loose");
+  await view(b).getByRole("button", { name: "Back to Page" }).click();
+  await expect(view(b)).toHaveCount(0);
+  assert.equal(
+    await b.evaluate(() => document.activeElement.closest("[data-table-id]")?.dataset.tableId),
+    "loose",
+  );
+  checkpoint();
+
+  stage = "a Project lists the tables on its Pages, and each opens";
+  const { project_id } = await call(a, "create_project", {
+    title: "Reading",
+    nonce: crypto.randomUUID(),
+  });
+  await call(a, "move_page", { page_id: linked, project_id, nonce: crypto.randomUUID() });
+  await expect
+    .poll(
+      async () =>
+        (await call(a, "list_pages", { project_id })).pages.find((page) => page.page_id === linked)
+          ?.tables,
+      { timeout: 30_000 },
+    )
+    .toEqual([
+      { table_id: "papers", title: "Papers" },
+      { table_id: "loose", title: "Loose" },
+    ]);
+  await a.goto(origin + "/project/" + project_id);
+  const listedTable = a.getByRole("link", { name: "Papers" }).filter({ visible: true }).first();
+  await expect(listedTable).toBeVisible();
+  await a.screenshot({ path: output + "/project-tables.png" });
+  await listedTable.click();
+  await expect(inView(a, "p1", "title")).toHaveText("Edited on its own");
+  await a.goBack();
+  await expect(view(a)).toHaveCount(0);
+  assert.equal(new URL(a.url()).pathname.split("/")[2], project_id);
+  // On a narrow window the list is under the Project's title.
+  await a.setViewportSize({ width: 800, height: 900 });
+  await a.getByRole("button", { name: /Pages?, 2 tables/ }).click();
+  await a.screenshot({ path: output + "/project-tables-narrow.png" });
+  await a.locator(".sub-pages-popover").getByRole("link", { name: "Papers" }).click();
+  await expect(inView(a, "p1", "title")).toBeVisible();
+  await a.setViewportSize({ width: 1280, height: 900 });
+  checkpoint();
+
+  stage = "a table's link gives no more access than its Page";
+  const alice = await signIn(browser, origin, "alice@localhost");
+  alice.on("pageerror", (error) => errors.push(error.stack ?? error.message));
+  const answered = [];
+  alice.on("response", async (response) => {
+    if (response.url().startsWith(origin)) answered.push(await response.text().catch(() => ""));
+  });
+  await alice.goto(tableUrl);
+  await expect(alice.getByText(/don’t have access|No access/i).first()).toBeVisible();
+  await expect(view(alice)).toHaveCount(0);
+  assert.equal(
+    answered.some((text) => text.includes("Edited on its own")),
+    false,
+  );
+  await call(a, "manage_page_access", {
+    page_id: linked,
+    expected_revision: (await call(a, "get_page_access", { page_id: linked })).access.revision,
+    action: "invite",
+    email: "alice@localhost",
+    role: "viewer",
+    nonce: crypto.randomUUID(),
+  });
+  await alice.goto(tableUrl);
+  await expect(inView(alice, "p1", "title")).toHaveText("Edited on its own");
+  await expect(view(alice).getByRole("grid")).toHaveAttribute("aria-readonly", "true");
+  await inView(alice, "p1", "title").click();
+  await expect(view(alice).locator("textarea")).toHaveCount(0);
   checkpoint();
 
   stage = "phone width and the dark theme";

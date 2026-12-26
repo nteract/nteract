@@ -37,6 +37,8 @@ export type TableHost = {
   historyBytes(documentId: string): number;
   compact(documentId: string): Promise<void>;
   editable(): boolean;
+  /** A served table's rows, columns or title changed. */
+  changed(renamed: boolean): void;
   assertNotAbandoned(): void;
 };
 
@@ -81,6 +83,16 @@ export class PageTables {
   read(tableId: string): LiveTable | undefined {
     const doc = this.doc(tableId);
     return doc && readTable(doc);
+  }
+
+  /** Table `tableId`'s title, or undefined while it isn't served. */
+  title(tableId: string): string | undefined {
+    const entry = this.#entries.get(tableId);
+    return entry?.state.name === "ready" ? this.#title(entry) : undefined;
+  }
+
+  #title(entry: ViewEntry): string {
+    return String((entry.handle?.doc() as unknown as Partial<TableDoc> | undefined)?.title ?? "");
   }
 
   handle(tableId: string): HostHandle | undefined {
@@ -138,7 +150,15 @@ export class PageTables {
     if (!entry?.handle) return;
     const id = derivedDocumentId(entry.uuid);
     if (this.#host.historyBytes(id) < MAX_TABLE_HISTORY) return;
-    await this.#host.compact(id);
+    try {
+      await this.#host.compact(id);
+    } catch (error) {
+      // Nothing is journaled yet, so the same call can be sent again.
+      throw Object.assign(
+        new HttpError(503, `The live table "${tableId}" couldn't be stored just now. Try again.`),
+        { cause: error },
+      );
+    }
     if (this.#host.historyBytes(id) >= MAX_TABLE_HISTORY)
       throw new HttpError(
         409,
@@ -232,6 +252,12 @@ export class PageTables {
     // Served from here on: a tab waiting for the table syncs it at once.
     entry.handle = await host.open(entry.uuid);
     host.assertNotAbandoned();
+    let title = this.#title(entry);
+    entry.handle.on?.("change", () => {
+      const before = title;
+      title = this.#title(entry);
+      host.changed(title !== before);
+    });
     if (host.editable())
       await recoverDocumentMutations(
         host.storage,
