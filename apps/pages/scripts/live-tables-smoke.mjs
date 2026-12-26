@@ -25,6 +25,7 @@ const report = { completed: [], errors: [], measurements: {} };
 const complete = createStepLogger("Live tables E2E", report);
 let owner;
 let pageId;
+let secondId;
 const people = {};
 
 async function signIn(name, options = {}) {
@@ -187,12 +188,12 @@ try {
   complete("two edits to one cell ask the second person which to keep");
 
   // No answer from the host: the value stays, marked, and lands on its own.
-  await owner.route("**/api/pages/*/table", (route) => route.abort());
+  await owner.route("**/api/tables/*", (route) => route.abort());
   await type(owner, "row_3", "name", "Typed offline");
   await expect(table(owner)).toContainText("Not saved yet");
   await expect(cell(owner, "row_3", "name")).toHaveText("Typed offline");
   await expect(cell(other, "row_3", "name")).toHaveText("");
-  await owner.unroute("**/api/pages/*/table");
+  await owner.unroute("**/api/tables/*");
   await expect(cell(other, "row_3", "name")).toHaveText("Typed offline", { timeout: 20000 });
   await saved(owner);
   complete("a write the host didn't answer is marked and retried until it lands");
@@ -317,10 +318,10 @@ try {
   const attempt = await alice.evaluate(
     async ([page, id]) =>
       (
-        await fetch(`/api/pages/${page}/table`, {
+        await fetch(`/api/tables/${id}`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ table_id: id, title: "Taken" }),
+          body: JSON.stringify({ page_id: page, title: "Taken" }),
         })
       ).status,
     [pageId, tableId],
@@ -336,6 +337,134 @@ try {
   await alice.close();
   delete people.alice;
   complete("a reader can't edit, and the controls follow their access");
+
+  // The same table on a second Page, shown its own way, and on its own page.
+  const second = await tool(owner, "create_page", {
+    title: "Failures only",
+    markdown: "The same runs, sorted by name.",
+    nonce: crypto.randomUUID(),
+  });
+  secondId = second.body.page_id;
+  const read = await tool(owner, "read_page", { page_id: secondId });
+  const stale = await tool(owner, "edit_page", {
+    page_id: secondId,
+    revision: read.body.revision,
+    nonce: crypto.randomUUID(),
+    operations: [
+      { op: "insert_node", type: "live-table", attrs: { table_id: tableId } },
+      { op: "replace_match", match_text: "Not on this Page", replacement: "x" },
+    ],
+  });
+  assert.notEqual(stale.status, 200);
+  const shared = await api(owner, `/api/tables/${tableId}/places`, {});
+  assert.equal(shared.body.places.length, 1, "a refused edit shares nothing");
+  const placed = await tool(owner, "edit_page", {
+    page_id: secondId,
+    revision: read.body.revision,
+    nonce: crypto.randomUUID(),
+    operations: [
+      { op: "insert_node", type: "live-table", attrs: { table_id: tableId, sort: "-name" } },
+    ],
+  });
+  assert.equal(placed.status, 200, JSON.stringify(placed.body));
+  await other.goto(`${origin}/p/${secondId}`);
+  await expect(cell(other, "row_1", "name")).toHaveText("Baseline", { timeout: 30000 });
+  const shownOrder = (page) =>
+    table(page)
+      .locator("tr[data-row-id]")
+      .evaluateAll((list) => list.map((row) => row.dataset.rowId));
+  const names = async (page) =>
+    Promise.all((await shownOrder(page)).map((id) => cell(page, id, "name").textContent()));
+  const sorted = await names(other);
+  assert.deepEqual(
+    sorted.filter(Boolean),
+    sorted.filter(Boolean).sort((a, b) => b.localeCompare(a)),
+    "the node's sort",
+  );
+  assert.equal((await shownOrder(owner))[0], "row_1", "the first Page keeps its own order");
+  await type(owner, "row_1", "name", "Baseline v2");
+  await expect(cell(other, "row_1", "name")).toHaveText("Baseline v2");
+  await type(other, "row_1", "name", "Baseline");
+  await expect(cell(owner, "row_1", "name")).toHaveText("Baseline");
+  await expect(table(other).getByText("isn't shared with this Page")).toHaveCount(0);
+  complete("one table on two Pages is one table, with an order of its own on each");
+
+  // Keep a sort for everyone, in the node.
+  const saveView = table(owner).getByRole("button", { name: "Save view" });
+  await expect(saveView).toHaveCount(0);
+  await table(owner).getByRole("button", { name: "Name column options" }).click();
+  await owner.getByRole("menuitem", { name: "Sort descending" }).first().click();
+  await saveView.click();
+  await expect(saveView).toHaveCount(0);
+  // Someone who opens the Page after that gets it.
+  await other.goto(`${origin}/p/${pageId}`);
+  await expect(cell(other, "row_1", "name")).toHaveText("Baseline", { timeout: 30000 });
+  await expect.poll(() => shownOrder(other)).toEqual(await shownOrder(owner));
+  assert.notEqual((await shownOrder(other))[0], "row_1");
+  await expect(
+    table(other).locator("th", { hasText: "Name" }).and(other.locator("[aria-sort]")),
+  ).toHaveAttribute("aria-sort", "descending");
+  await other.goto(`${origin}/p/${secondId}`);
+  await expect(cell(other, "row_1", "name")).toHaveText("Baseline", { timeout: 30000 });
+  complete("a person keeps a sort for everyone who opens the Page");
+
+  // Full screen, with where it is shown and what changed.
+  await table(owner).getByRole("link", { name: "Open table" }).click();
+  await owner.waitForURL(`${origin}/t/${tableId}`);
+  await expect(cell(owner, "row_1", "name")).toHaveText("Baseline", { timeout: 30000 });
+  // The address opens it with no Page first, and looks the same.
+  const look = () =>
+    cell(owner, "row_1", "name").evaluate((node) => {
+      const { borderBottom, padding } = getComputedStyle(node.closest("td"));
+      return { borderBottom, padding, height: node.closest("tr").clientHeight };
+    });
+  const before = await look();
+  await owner.reload();
+  await expect(cell(owner, "row_1", "name")).toHaveText("Baseline", { timeout: 30000 });
+  await expect.poll(look).toEqual(before);
+  assert.match(before.borderBottom, /^1px solid/, "rows have lines, as in a Page");
+  await expect(owner).toHaveTitle(/Eval runs/);
+  const places = owner.locator(".live-table-places");
+  await expect(places.getByRole("link")).toHaveText(["Evals this week", "Failures only"]);
+  await agent({ table_id: tableId, delete_rows: ["run-88"] });
+  await expect(cell(other, "run-88", "name")).toHaveCount(0);
+  await owner.getByRole("button", { name: "History" }).click();
+  const latest = owner.locator(".live-table-history li").first();
+  await expect(latest).toContainText("Deleted 1 row");
+  await expect(latest).toContainText("Live tables E2E agent");
+  const byAlice = owner.locator(".live-table-history-who", { hasText: "Alice Example" });
+  await expect(byAlice.first()).toHaveText(/^Alice Example ·/);
+  await owner.screenshot({ path: `${output}/live-table-page.png` });
+  await latest.getByRole("button", { name: /Undo/ }).click();
+  await expect(cell(other, "run-88", "name")).toHaveText("Tuned prompt");
+  await expect(owner.locator(".live-table-history li").first()).toContainText("Undid change");
+  complete("the table's own page says where it is and undoes an agent's edit");
+
+  // Taking it off a Page ends that Page's share; the table is still the owner's.
+  await owner.getByRole("button", { name: "Stop sharing with Failures only" }).click();
+  await expect(places.getByRole("link")).toHaveText(["Evals this week"]);
+  await other.reload();
+  await expect(table(other).first()).toContainText("isn't shared with this Page", {
+    timeout: 30000,
+  });
+  await table(other).getByRole("button", { name: "Share with this Page" }).click();
+  await expect(other.getByText("isn't shared with this Page")).toHaveCount(0);
+  const foreign = await fetch(`${origin}/api/tables/${tableId}/read`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://elsewhere.test" },
+    body: "{}",
+  });
+  assert.ok([401, 403].includes(foreign.status), `another site is refused: ${foreign.status}`);
+  complete("a table taken off a Page says so and can be shared again");
+  for (const page of [owner, other]) {
+    await page.goto(`${origin}/p/${pageId}`);
+    await expect(cell(page, "row_1", "name")).toHaveText("Baseline", { timeout: 30000 });
+  }
+  await table(owner).getByRole("button", { name: "Name column options" }).click();
+  await owner.getByRole("menuitem", { name: "Clear sort" }).click();
+  await saveView.click();
+  await expect.poll(async () => (await shownOrder(other))[0]).toBe("row_1");
+  complete("clearing the kept sort reaches a tab that has the Page open");
 
   // The table at a size agents write, in batches over MCP.
   const statuses = ["done", "running", "failed", "queued"];
@@ -399,6 +528,7 @@ try {
   });
   await phone.goto(`${origin}/p/${pageId}`);
   await expect(table(phone).locator(".live-table-card").first()).toBeVisible({ timeout: 30000 });
+  await expect(table(phone).getByRole("button", { name: "Save view" })).toHaveCount(0);
   await table(phone).scrollIntoViewIfNeeded();
   await phone.waitForTimeout(600);
   await phone.screenshot({ path: `${output}/live-table-phone-cards.png` });
@@ -433,8 +563,10 @@ try {
         assert.equal(result.status, 200, JSON.stringify(result.body));
         return result.body;
       };
-      await invoke("delete_page", { page_id: pageId, ...nonce() });
-      await purgeTrashedFixture(invoke, pageId, async () => nonce());
+      for (const id of [pageId, secondId].filter(Boolean)) {
+        await invoke("delete_page", { page_id: id, ...nonce() });
+        await purgeTrashedFixture(invoke, id, async () => nonce());
+      }
       report.cleaned = true;
     } catch (error) {
       report.cleaned = false;

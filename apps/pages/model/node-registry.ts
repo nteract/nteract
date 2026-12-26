@@ -236,7 +236,12 @@ export const NODE_TYPES = Object.freeze([
     kind: "leaf",
     feature: "live-table",
     label: "a live table",
-    attrs: Object.freeze({ table_id: { type: "string" } }),
+    attrs: Object.freeze({
+      table_id: { type: "string" },
+      sort: { type: "string" },
+      find: { type: "string" },
+      layout: { type: "enum", values: ["grid", "cards"] },
+    }),
     insert: Object.freeze({ op: "insert_node", asset: null }),
   }),
 ]);

@@ -6,7 +6,9 @@
 // styles both. A cell opens in place on click and commits on Enter, Tab or
 // blur. What a cell shows until the host confirms is table-edits.ts's.
 //
-// Filtering, sorting and the choice of layout are this reader's alone.
+// Filtering, sorting and the choice of layout are this reader's until someone who
+// can edit the Page keeps them for everyone, in the node (TableView). A table's
+// own page (LiveTablePage.tsx) draws the same grid.
 import "./live-table.css";
 import {
   memo,
@@ -25,6 +27,7 @@ import {
   ArrowUp,
   ChevronDown,
   LayoutList,
+  Maximize2,
   MoreHorizontal,
   Plus,
   Search,
@@ -48,9 +51,12 @@ import {
   type TableColumn,
   type TableRow,
   type TableSnapshot,
+  type TableView,
+  tablePath,
 } from "../shared/tables.ts";
 import { previewNodes } from "./PagePreview.tsx";
-import { useStore, type ReadableStore, type Store } from "./store.ts";
+import { Store, useStore, type ReadableStore } from "./store.ts";
+import { placeTable } from "./table-client.ts";
 import { cellKey } from "./table-edits.ts";
 import type { TableEdits } from "./table-edits.ts";
 import {
@@ -72,7 +78,11 @@ export type LiveTableOptions = {
   held: HeldTable | null;
   pageId: string;
   tableId: string;
+  /** Whether this person may edit where the table is shown. They must be able
+   * to edit the table too. */
   editable$: ReadableStore<boolean>;
+  view?: TableView;
+  onSaveView?: (view: TableView) => void;
 };
 type Layout = "grid" | "cards";
 type Target = { rowId: string; columnId: string };
@@ -100,6 +110,10 @@ const PHONE = "(max-width: 600px)";
  * it has been drawn. */
 const CHUNK = { grid: { rows: 40, height: 46 }, cards: { rows: 12, height: 190 } };
 
+const NO_VIEW: TableView = Object.freeze({});
+const sortOf = ({ sort }: TableView): Sort =>
+  sort ? { columnId: sort.replace(/^-/, ""), descending: sort.startsWith("-") } : null;
+
 const newId = (prefix: string) =>
   `${prefix}_${Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) =>
     byte.toString(16).padStart(2, "0"),
@@ -111,10 +125,11 @@ export function mount(container: HTMLElement, options: LiveTableOptions): { dest
     root.render(<p className="live-table-status">This table isn&apos;t on this Page.</p>);
     return { destroy: () => root.unmount() };
   }
-  const { edits, table$ } = options.held;
+  const { table$ } = options.held;
+  const held = options.held;
   let projection: TableProjection = { status: "pending" };
   const render = () =>
-    root.render(<Projected projection={projection} {...options} edits={edits} />);
+    root.render(<LiveTableView projection={projection} {...options} held={held} />);
   const following = table$.subscribe((next) => {
     projection = next;
     render();
@@ -127,16 +142,68 @@ export function mount(container: HTMLElement, options: LiveTableOptions): { dest
   };
 }
 
-function Projected({
+/** A table in whatever state its feed is. `full` is the table's own page, where
+ * it takes the height of the window. */
+export function LiveTableView({
   projection,
-  edits,
+  held,
+  editable$,
   ...options
-}: LiveTableOptions & { projection: TableProjection; edits: TableEdits }) {
+}: Omit<LiveTableOptions, "held"> & {
+  projection: TableProjection;
+  held: HeldTable;
+  full?: boolean;
+}) {
+  const access = useStore(held.access$);
+  const editable = useStore(editable$) && access.canWrite;
   if (projection.status === "ready")
-    return <LiveTable table={projection.table} edits={edits} {...options} />;
+    return (
+      <>
+        {!access.placed && (
+          <NotShared {...options} canShare={editable} onShared={() => held.wake()} />
+        )}
+        <LiveTable table={projection.table} edits={held.edits} editable={editable} {...options} />
+      </>
+    );
   return (
     <p className="live-table-status" role="status">
       {projection.status === "pending" ? "Loading table…" : projection.sentence}
+    </p>
+  );
+}
+
+/** The table is on this Page and not shared with it, as after a paste. The
+ * person sees it by their own access; other readers of the Page may not. */
+function NotShared({
+  tableId,
+  pageId,
+  canShare,
+  onShared,
+}: {
+  tableId: string;
+  pageId: string;
+  canShare: boolean;
+  onShared: () => void;
+}) {
+  const [state, setState] = useState<"idle" | "sharing" | string>("idle");
+  const share = async () => {
+    setState("sharing");
+    try {
+      await placeTable(tableId, pageId);
+      onShared();
+    } catch (error) {
+      setState((error as Error).message);
+    }
+  };
+  return (
+    <p className="live-table live-table-problem" role="status">
+      This table isn&apos;t shared with this Page, so other people here may not see it.{" "}
+      {canShare && (
+        <button type="button" disabled={state === "sharing"} onClick={() => void share()}>
+          Share with this Page
+        </button>
+      )}
+      {state !== "idle" && state !== "sharing" && ` ${state}`}
     </p>
   );
 }
@@ -156,28 +223,33 @@ function LiveTable({
   edits,
   pageId,
   tableId,
-  editable$,
-}: Omit<LiveTableOptions, "held"> & { table: TableSnapshot; edits: TableEdits }) {
-  const editable = useStore(editable$);
+  editable,
+  view = NO_VIEW,
+  onSaveView,
+  full = false,
+}: Omit<LiveTableOptions, "held" | "editable$"> & {
+  table: TableSnapshot;
+  edits: TableEdits;
+  editable: boolean;
+  full?: boolean;
+}) {
   const states = useStore(edits.cells$);
   const lost = useStore(edits.lost$);
   const [active, setActive] = useState<Target | null>(null);
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<Sort>(null);
+  const [query, setQuery] = useState(view.find ?? "");
+  const [sort, setSort] = useState<Sort>(() => sortOf(view));
   const [problem, setProblem] = useState<string | null>(null);
   // What a delete took, with the way back in reach of a phone.
   const [undoable, setUndoable] = useState<string | null>(null);
   const [preferenceKey, preferred] = layoutPreference(pageId, tableId);
-  // On a phone a table with notes opens as cards: they read without scrolling
-  // sideways.
-  const [layout, setLayout] = useState<Layout>(
-    () =>
-      preferred ??
-      (globalThis.matchMedia?.(PHONE).matches &&
-      table.columns.some(({ type }) => type === "markdown")
-        ? "cards"
-        : "grid"),
+  // How the table opens here with no choice of this reader's: the Page's layout,
+  // or cards on a phone when it has notes, which read without scrolling sideways.
+  const [device] = useState<Layout>(() =>
+    globalThis.matchMedia?.(PHONE).matches && table.columns.some(({ type }) => type === "markdown")
+      ? "cards"
+      : "grid",
   );
+  const [layout, setLayout] = useState<Layout>(preferred ?? view.layout ?? device);
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -329,6 +401,13 @@ function LiveTable({
         onDelete={() => void removeRow(row)}
       />
     );
+  const shown: TableView = {
+    ...(sort && { sort: `${sort.descending ? "-" : ""}${sort.columnId}` }),
+    ...(query.trim() && { find: query.trim().slice(0, 200) }),
+    ...(layout !== (view.layout ?? device) ? { layout } : view.layout && { layout: view.layout }),
+  };
+  const unkept =
+    shown.sort !== view.sort || shown.find !== view.find || shown.layout !== view.layout;
   const shared = { rows, columns: table.columns, states, active, actions, editable, rowMenu };
   const large = table.rows.length > 30;
   const count =
@@ -345,6 +424,7 @@ function LiveTable({
       role="group"
       aria-label={table.title}
       data-layout={layout}
+      data-full={full || undefined}
       onKeyDown={(event) => {
         // A field has its own undo until it is committed.
         if ((event.target as HTMLElement).matches("input, textarea")) return;
@@ -364,7 +444,17 @@ function LiveTable({
           onCommit={(title) => void perform(rename(null, title))}
         />
         <span className="live-table-count">{count}</span>
-        {table.rows.length > 8 && (
+        {editable && onSaveView && unkept && (
+          <button
+            type="button"
+            className="live-table-keep"
+            title="Everyone who opens this Page sees the table this way"
+            onClick={() => onSaveView(shown)}
+          >
+            Save view
+          </button>
+        )}
+        {(table.rows.length > 8 || query) && (
           <label className="live-table-search">
             <Search size={14} aria-hidden="true" />
             <input
@@ -396,6 +486,16 @@ function LiveTable({
             <LayoutList size={15} aria-hidden="true" />
           </button>
         </div>
+        {!full && (
+          <a
+            className="live-table-open"
+            href={tablePath(tableId)}
+            aria-label="Open table"
+            title="Open table"
+          >
+            <Maximize2 size={15} aria-hidden="true" />
+          </a>
+        )}
       </div>
       {layout === "grid" ? (
         <Grid

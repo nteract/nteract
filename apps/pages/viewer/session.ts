@@ -28,7 +28,6 @@ import { socketTransport } from "../sync/wire.ts";
 import { applyComment, commentsMigrated } from "../model/comments.ts";
 import { commentThreads } from "../model/comments-doc.ts";
 import { createPageData, initializePage, projectPage, projectPageView } from "../model/page.ts";
-import { spreadRows } from "../model/table-doc.ts";
 import { commentDraftsMarkdown, unsentCommentsMarkdown } from "../model/markdown-export.ts";
 import {
   BUILD_FEATURES,
@@ -80,7 +79,6 @@ import {
   derivedDocumentId,
   sourcesDocUuid,
   stateDocUuid,
-  tableDocumentId,
   viewDocumentId as deriveViewDocumentId,
 } from "../shared/document-ids.ts";
 import { TableReplicas } from "./table-replicas.ts";
@@ -893,11 +891,7 @@ export class PageSession {
       viewDocumentId,
       closeDelay: VIEW_CLOSE_DELAY_MS,
     });
-    this.tables = new TableReplicas({
-      ...lookups,
-      documentId: (tableId) => tableDocumentId(pageId, tableId),
-      save: (edit) => this.saveTable(edit),
-    });
+    this.tables = new TableReplicas({ pageId, scheduler });
     this.recoveryCapture = new RecoveryCapture({
       capture: (id) => this.captureRecoveryCopy(id),
       persist: (copy) => saveRecoveryCopy({ principal: copy.principal }, copy),
@@ -1028,41 +1022,6 @@ export class PageSession {
       // 4xx validation/permission errors are permanent refusals.
       if (status === undefined || status === 429 || status >= 500) return { status: "retryable" };
       return { status: "refused" };
-    }
-  }
-  /** Send one live table edit to the Page host, which checks and writes it.
-   * `keepalive` lets an edit committed as the tab closes arrive; browsers cap
-   * those bodies at 64 KiB, so a larger one goes without it. */
-  async saveTable(
-    edit: import("./table-edits.ts").TableEdit,
-  ): Promise<import("./table-edits.ts").TableSaveOutcome> {
-    if (!this.canWrite)
-      return { status: "refused", message: "You need edit access to change this table." };
-    const body = JSON.stringify(edit);
-    try {
-      const answer = (await request(`/api/pages/${encodeURIComponent(this.pageId)}/table`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body,
-        ...(body.length < 16_384 && { keepalive: true }),
-      })) as { seq?: unknown } | null;
-      return { status: "ok", seq: Number(answer?.seq ?? 0) };
-    } catch (error) {
-      const refusal = error as {
-        status?: number;
-        code?: unknown;
-        message?: string;
-        current?: import("./table-cell-machine.ts").Cell;
-        seq?: number;
-      };
-      const message = refusal.message || "The table couldn't be saved.";
-      if (refusal.code === "cell_changed")
-        return { status: "changed", current: refusal.current ?? null };
-      if (refusal.code === "table_changed") return { status: "moved", seq: refusal.seq ?? 0 };
-      const { status } = refusal;
-      if (status === undefined || status === 401 || status === 429 || status >= 500)
-        return { status: "retryable", message };
-      return { status: "refused", message };
     }
   }
   get alive() {
@@ -1457,7 +1416,7 @@ export class PageSession {
     this.sources.retire();
     this.viewState.retire();
     this.views.retire();
-    this.tables.retire();
+    this.tables.close();
     let live = this.closedRecovery;
     if (!live) {
       try {
@@ -2670,7 +2629,6 @@ export class PageSession {
       onRefusal: (evidence) => {
         if (this.backend === backend) this.observeRefusal(evidence);
       },
-      readyForChanges: spreadRows,
     });
     this.backend = backend;
     this.repo = backend;

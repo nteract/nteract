@@ -15,7 +15,6 @@ import {
   PAGE_FAMILY_MODULES,
   PAGE_MODULE,
   SOURCES_MODULE,
-  TABLE_MODULE,
   VIEW_MODULE,
   documentModule,
   keyedDoc,
@@ -368,11 +367,8 @@ test("revision handles take each module's letter and name its document", () => {
   );
 });
 
-test("the Page family is six modules with distinct kinds and handle letters", () => {
-  assert.deepEqual(
-    [...PAGE_FAMILY.keys()],
-    ["page", "comments", "sources", "view", "state", "table"],
-  );
+test("the Page family is five modules with distinct kinds and handle letters", () => {
+  assert.deepEqual([...PAGE_FAMILY.keys()], ["page", "comments", "sources", "view", "state"]);
   assert.equal(PAGE_FAMILY.get("page"), PAGE_MODULE);
   assert.equal(PAGE_FAMILY.get("comments"), COMMENTS_MODULE);
   assert.equal(PAGE_FAMILY.get("sources"), SOURCES_MODULE);
@@ -380,13 +376,12 @@ test("the Page family is six modules with distinct kinds and handle letters", ()
   assert.equal(PAGE_FAMILY.get("state")?.type, "pages.state");
   assert.deepEqual(
     PAGE_FAMILY_MODULES.map((module) => module.type),
-    [...MEMBER_TYPES, "pages.sources", "pages.view", "pages.state", "pages.table"],
+    [...MEMBER_TYPES, "pages.sources", "pages.view", "pages.state"],
     "one module for each member type of a Page, and one for each type a Page may hold",
   );
   // Journal entries name one view's document by its key.
   assert.equal(keyedDoc(VIEW_MODULE, "revenue"), "view:revenue");
   assert.equal(documentModule("view:revenue"), VIEW_MODULE);
-  assert.equal(documentModule("table:evals"), TABLE_MODULE);
   assert.equal(documentModule("sources"), SOURCES_MODULE);
   assert.equal(documentModule("sources:x"), undefined, "only a keyed module takes a key");
   assert.equal(documentModule("notes"), undefined);
@@ -401,7 +396,7 @@ test("the Page family is six modules with distinct kinds and handle letters", ()
 test("page and comments strip a denied browser write; sources and views refuse every one", () => {
   assert.equal(PAGE_MODULE.deniedWrites, "strip");
   assert.equal(COMMENTS_MODULE.deniedWrites, "strip");
-  for (const module of [SOURCES_MODULE, VIEW_MODULE, TABLE_MODULE]) {
+  for (const module of [SOURCES_MODULE, VIEW_MODULE]) {
     assert.equal(module.deniedWrites, "refuse");
     assert.equal(module.writeAccess, null);
     assert.equal(Object.hasOwn(module, "admit"), false);

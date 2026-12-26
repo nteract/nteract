@@ -74,11 +74,9 @@ import {
   PAGE_MODULE,
   SOURCES_MODULE,
   STATE_MODULE,
-  TABLE_MODULE,
   VIEW_MODULE,
   keyedDoc,
 } from "./document-modules.ts";
-import { PageTables } from "./page-tables.ts";
 import { StateRateLimiter } from "./state-rate-limiter.ts";
 import {
   applyPreparedStateMutation,
@@ -258,16 +256,11 @@ export class Page {
   declare searchPush?: SearchPushWriter | null;
   declare commentInbox?: CommentInboxWriter | null;
   declare views?: Map<string, ViewEntry>;
-  declare tableHost?: PageTables;
   declare contentReadProjection?: RoomReadProjection;
   declare readHeadsChanged?: () => void;
 
   get readProjection(): RoomReadProjection {
     return (this.contentReadProjection ??= new RoomReadProjection());
-  }
-  /** The Page's live tables (page-tables.ts). */
-  get tables(): PageTables {
-    return (this.tableHost ??= new PageTables(this));
   }
   declare contentListener?: (event: HostChange) => void;
   declare commentsListener?: () => void;
@@ -1047,7 +1040,6 @@ export class Page {
         await this.releasingTolerated(viewId, { type: "release" });
       this.forgetIdleView(viewId);
     }
-    await this.tables.boot();
     await this.restoreTitleProjection();
     // After recovery: a replayed journal entry was accepted before the
     // restart, not now.
@@ -1563,7 +1555,6 @@ export class Page {
       | typeof COMMENTS_MODULE
       | typeof SOURCES_MODULE
       | typeof STATE_MODULE
-      | typeof TABLE_MODULE
       | typeof VIEW_MODULE,
     uuid: string,
   ) {
@@ -2645,8 +2636,8 @@ export class Page {
   }
 
   /** The repo document IDs this Page host holds: the Page and, once open,
-   * its comments and sources documents, its views and its live tables. A record
-   * in a format this build doesn't write holds none. */
+   * its comments and sources documents and its views. A record in a format this build
+   * doesn't write holds none. */
   documentIds() {
     if (this.formatRefusal()) return [];
     return [
@@ -2659,7 +2650,6 @@ export class Page {
         : []),
       ...(this.stateHandle ? [derivedDocumentId(loadedPageValue(this.stateUuid, "state ID"))] : []),
       ...this.servedViews().map(([, entry]) => derivedDocumentId(entry.uuid)),
-      ...this.tables.servedDocumentIds(),
     ];
   }
 

@@ -57,7 +57,14 @@ import {
   updateSpansConfig,
 } from "./marks.ts";
 import { DATAFRAME_BLOCK, readDataframe } from "../shared/dataset-assets.ts";
-import { TABLE_ATTR, TABLE_BLOCK, TABLE_ID_ATTR, readTableNode } from "../shared/tables.ts";
+import {
+  TABLE_ATTR,
+  TABLE_BLOCK,
+  TABLE_ID_ATTR,
+  TABLE_VIEW_FIELDS,
+  readTableNode,
+  type TableView,
+} from "../shared/tables.ts";
 import { VIEW_ATTR, VIEW_BLOCK, VIEW_ID_ATTR, readViewNode } from "../shared/views.ts";
 import { imageAttrs } from "./image-attrs.ts";
 import { markerParents } from "./richtext-format.ts";
@@ -83,7 +90,7 @@ type UnknownMarker = {
 type Image = Attributes & { src: string; alt?: string | null; title?: string | null };
 type Dataframe = Attributes & { title?: string | null };
 type View = Attributes & { view_id: string };
-type LiveTable = Attributes & { table_id: string };
+type LiveTable = Attributes & { table_id: string } & TableView;
 type Link = { href: string; title?: string | null };
 type Tag = Plot.Tag<unknown>;
 type Container = { tag: Tag; name: string | null };
@@ -371,9 +378,9 @@ export const PagesView = Leaf.Type.define<View>("PagesView", {
       ),
   },
 });
-// A live table: a block with no text whose `table_id` names one of the Page's
-// tables, rows in their own document (model/table-doc.ts). It stores and draws
-// as PagesView does.
+// A live table: a block with no text whose `table_id` names a table, held by an
+// object of its own (worker/table-host.ts). `sort`, `find` and `layout` are how
+// this Page shows it. It stores and draws as PagesView does.
 export const PagesLiveTable = Leaf.Type.define<LiveTable>("PagesLiveTable", {
   group: Node.Group.Content,
   selectable: true,
@@ -385,7 +392,15 @@ export const PagesLiveTable = Leaf.Type.define<LiveTable>("PagesLiveTable", {
     {
       selector: `figure[${TABLE_ATTR}]`,
       readElement(element) {
-        return readTableNode({ table_id: element.getAttribute(TABLE_ID_ATTR) }) ?? parse.Reject;
+        const view = Object.fromEntries(
+          TABLE_VIEW_FIELDS.map((name) => [
+            name,
+            element.getAttribute(`${TABLE_ATTR}-${name}`) ?? undefined,
+          ]),
+        );
+        return (
+          readTableNode({ ...view, table_id: element.getAttribute(TABLE_ID_ATTR) }) ?? parse.Reject
+        );
       },
     },
   ],
@@ -397,6 +412,11 @@ export const PagesLiveTable = Leaf.Type.define<LiveTable>("PagesLiveTable", {
           class: "wordgard-live-table",
           [TABLE_ATTR]: "",
           [TABLE_ID_ATTR]: value.table_id,
+          ...Object.fromEntries(
+            TABLE_VIEW_FIELDS.flatMap((name) =>
+              value[name] === undefined ? [] : [[`${TABLE_ATTR}-${name}`, value[name]]],
+            ),
+          ),
           "aria-label": `Live table ${value.table_id}`,
         },
         [value.table_id],

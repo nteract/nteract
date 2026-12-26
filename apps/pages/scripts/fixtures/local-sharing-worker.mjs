@@ -2,7 +2,7 @@
 // into a temporary directory without a deployment receipt. Never deploy it.
 import worker from "../../worker/index.ts";
 import { fixtureFetch } from "./local-api-keys.mjs";
-export { Page, Catalog, PageRecords, Space } from "../../worker/index.ts";
+export { Page, Catalog, LiveTable, PageRecords, Space } from "../../worker/index.ts";
 
 const origin = PAGES_E2E_ORIGIN;
 const outbound = fixtureFetch(origin, PAGES_E2E_RESPONSES, globalThis.fetch.bind(globalThis));
