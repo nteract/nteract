@@ -50,6 +50,9 @@ export async function localWorkerd({ project, port, vars }) {
   // directory, so this one sits beside the build's. Both files hold the vars.
   const withVars = path.join(project, "wrangler.local.json");
   const encoded = path.join(project, "workerd.local.bin");
+  // workerd embeds every .bin file under the project as a data module, so an
+  // earlier start's config must be gone before this one compiles.
+  await rm(encoded, { force: true });
   try {
     await writeFile(
       withVars,

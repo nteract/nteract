@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -91,6 +91,31 @@ test("a local host reaches loopback, binds vars verbatim and keeps state across 
     { ...answer, count: "2", rows: 2 },
   ]);
   assert.ok(!(await readdir(project)).includes("wrangler.local.json"));
+});
+
+test("each start compiles the same config, without the previous start's inside it", async (t) => {
+  const project = await mkdtemp(path.join(tmpdir(), "pages-local-workerd-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  await writeFile(path.join(project, "index.js"), worker);
+  await writeFile(
+    path.join(project, "wrangler.json"),
+    JSON.stringify({
+      name: "probe",
+      main: "index.js",
+      no_bundle: true,
+      compatibility_date: "2026-10-01",
+    }),
+  );
+  const configs = [];
+  for (let run = 0; run < 3; run++) {
+    const { args } = await localWorkerd({ project, port: 1, vars: {} });
+    configs.push(await readFile(args[args.indexOf("-b") + 1]));
+  }
+  assert.deepEqual(
+    configs.map((config) => config.length),
+    configs.map(() => configs[0].length),
+  );
+  assert.ok(configs.every((config) => config.equals(configs[0])));
 });
 
 test("waiting for a host that exited fails with the reason and its log", async () => {
