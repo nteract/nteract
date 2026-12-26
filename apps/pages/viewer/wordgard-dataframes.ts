@@ -40,6 +40,16 @@ export type ViewportObserve = (element: Element, onChange: (near: boolean) => vo
 export type MountedRenderer = { destroy(): void };
 export type RendererModule<Attrs = import("./sift-table.tsx").MountOptions> = {
   mount(container: HTMLElement, options: Attrs): MountedRenderer;
+  /** Draws a table that follows a keyed source, for a renderer that has one. */
+  mountKeyed?(container: HTMLElement, options: Attrs): MountedRenderer;
+};
+/** Where a keyed grid sends row edits: the Page session. */
+export type RowWriter = {
+  canWrite?: boolean;
+  saveSourceRows?: (
+    op: import("../model/source-rows.ts").RowOperation,
+    nonce: string,
+  ) => Promise<number>;
 };
 export type DataframeWidgetValue = {
   src?: string;
@@ -50,6 +60,7 @@ export type DataframeWidgetValue = {
   binding: DataframeBinding | null;
   sources: PageSourceStore | null;
   request: typeof fetch | null;
+  rows: RowWriter | null;
 };
 export type DataframeLifecycleHandle = {
   connect(): void;
@@ -74,6 +85,46 @@ export const DATAFRAME_RENDERERS: Readonly<
   [PARQUET_MEDIA_TYPE]: () => import("./sift-table.tsx"),
   [CSV_MEDIA_TYPE]: () => import("./sift-table.tsx"),
 });
+
+/**
+ * The renderer for a table that follows a source: `load`'s editable grid
+ * (keyed-grid.tsx) while the source has a key, and its ordinary table
+ * otherwise. A source that gains or loses its key swaps the mounted one. Any
+ * other table, a pinned revision included, draws as `load` draws it.
+ */
+export function followedRenderer(
+  load: (() => Promise<RendererModule>) | undefined,
+  binding: DataframeBinding | null,
+  sources: PageSourceStore | null,
+): (() => Promise<RendererModule>) | undefined {
+  if (!load || !sources || !binding || !("source_id" in binding) || binding.revision) return load;
+  const id = binding.source_id;
+  return async () => {
+    const module = await load();
+    return {
+      mount(container, options) {
+        const draw = (keyed: boolean) =>
+          (keyed && module.mountKeyed ? module.mountKeyed : module.mount)(container, options);
+        let keyed = !!sources.snapshot()[id]?.table;
+        let current = draw(keyed);
+        const subscription = sources.versions([id]).subscribe((versions) => {
+          // A source this tab doesn't hold keeps the renderer it has.
+          const next = versions[id] ? !!versions[id].table : keyed;
+          if (next === keyed) return;
+          keyed = next;
+          current.destroy();
+          current = draw(keyed);
+        });
+        return {
+          destroy() {
+            subscription.unsubscribe();
+            current.destroy();
+          },
+        };
+      },
+    };
+  };
+}
 
 const boundSourceId = (binding: DataframeBinding | null | undefined): string | null =>
   binding && "source_id" in binding && typeof binding.source_id === "string" && binding.source_id
@@ -421,7 +472,8 @@ const dataframeTable: Widget.Type<DataframeWidgetValue> = Widget.define({
     a.eager === b.eager &&
     bindingKey(a.binding) === bindingKey(b.binding) &&
     a.sources === b.sources &&
-    a.request === b.request,
+    a.request === b.request &&
+    a.rows === b.rows,
   render(attrs, editor) {
     const wideKey = bindingKey(attrs.binding) || attrs.src || attrs.title || "table";
     const frame = dataframeFrame({ ...attrs, wideKey });
@@ -431,12 +483,14 @@ const dataframeTable: Widget.Type<DataframeWidgetValue> = Widget.define({
     mounted.set(frame.dom, {
       lifecycle: dataframeLifecycle({
         ...frame,
+        load: followedRenderer(frame.load, attrs.binding, attrs.sources),
         attrs: {
           src: attrs.src,
           media_type: attrs.media_type,
           pageId: attrs.pageId,
           binding: attrs.binding,
           sources: attrs.sources,
+          rows: attrs.rows,
           ...(attrs.request && { request: attrs.request }),
         },
         onUnavailable: reportRendererUnavailable,
@@ -475,7 +529,8 @@ const dataframeTable: Widget.Type<DataframeWidgetValue> = Widget.define({
  * draws through `sources`, the Page's source store (page-source-store.ts);
  * without one, the node draws its pinned asset. `request` is the `fetch` a
  * pinned asset's bytes are read with (sift-dataset.ts `fetchDataset`);
- * without it, the global `fetch`.
+ * without it, the global `fetch`. `rows` takes the edits of a keyed source's
+ * grid; without it, the grid is read-only.
  */
 export function wordgardDataframes({
   pageId,
@@ -483,12 +538,14 @@ export function wordgardDataframes({
   sources = null,
   binding = storedBinding,
   request = null,
+  rows = null,
 }: {
   pageId?: string;
   eager?: boolean;
   sources?: PageSourceStore | null;
   binding?: (dataframe: ReturnType<typeof readDataframe>) => DataframeBinding | null;
   request?: typeof fetch | null;
+  rows?: RowWriter | null;
 } = {}) {
   if (typeof pageId !== "string" || !pageId)
     throw Error("wordgardDataframes needs the Page id it shows");
@@ -509,6 +566,7 @@ export function wordgardDataframes({
           binding: binding(dataframe),
           sources,
           request,
+          rows,
         });
       },
       { atom: true },

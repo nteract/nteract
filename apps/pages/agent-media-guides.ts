@@ -187,6 +187,14 @@ If your upload receipt has only an asset_id and the Page still needs a new sourc
 
 ## Sharing sources and components across Pages
 
+### Tables people and agents edit row by row
+
+Give a CSV or JSON source a key column and it takes row writes: set_source with key, the name of a column whose values are present and unique. A Parquet asset_id with key is stored as CSV rows. A dataframe that follows the source becomes a grid people edit in place.
+${edit("add-runs-001", [{ op: "upsert_rows", source_id: "runs", rows: [{ run_id: "run-12", status: "done", score: 0.91 }] }])}
+Send only the rows and columns that change. upsert_rows adds a row whose key is new; patch_rows refuses one with row_not_found; delete_rows takes keys. Row writes name no source_revision, so agents writing at the same time all land, and the later write to one cell wins. Values match their column's type (read source_id for key and columns); null clears a cell. Don't resend the whole file to change rows.
+
+Read rows with read_page, source_id and rows: {"where":{"status":["running","failed"]},"columns":["score"],"limit":50}. where also takes bounds, as {"score":{"gte":0.5}}. matched counts every match; pass next_after as rows.after to go on.
+
 To copy any named source (JavaScript module, CSS, JSON, CSV, Parquet, WAV, or binary) from a readable Project or Page onto your Page with provenance tracking, pass source_from on set_source:
 ${edit("install-component-001", [{ op: "set_source", source_id: "pareto-quadrant", source_from: { project_id: "<project_id>", source_id: "pareto-quadrant", revision: "1" } }])}
 Use the inspected source_revision as source_from.revision ("1" here). Omit it to copy the latest version. Use page_id instead of project_id to copy from a Page. On create, name defaults to the upstream source's name. Pages copies the underlying asset to your Page, stores upstream: { from, source_id, revision, asset_id }, and derives modified on read (true when local bytes diverge from the copied asset_id). Editing the local copy preserves upstream and flips modified to true. Running set_source with source_from on a pristine copy fast-forwards it cleanly; on a locally modified copy (modified: true), Pages refuses with 409 modified_source so local tailoring is not silently overwritten—inspect the diff and merge, or pass replace_modified: true to replace it and reset modified to false. To promote a local improvement back up to the canonical Project component, write to the Project with text or asset_id rather than source_from.

@@ -272,6 +272,7 @@ export type WordgardReplica = {
     >;
     demand: () => () => void;
   } | null;
+  saveSourceRows?: import("./wordgard-dataframes.ts").RowWriter["saveSourceRows"];
   saveViewState?: (
     request: import("../shared/view-state.ts").StatePatchRequest,
     options?: { keepalive?: boolean },
@@ -735,6 +736,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
           pageId: replica.doc.page_id,
           sources: replica.pageSources ?? null,
           binding: storedBinding,
+          rows: replica,
         }),
         // Every view node draws its chart from the Page's view and source
         // documents; the chart chunk loads near the viewport. Each embed

@@ -149,6 +149,16 @@ const readSelectors = {
   outline_limit: integer,
   sources: { ...boolean, description: "List sources." },
   source_id: { ...string, description: "Read source text/summary + history." },
+  rows: {
+    type: "object",
+    description: "Keyed source_id.",
+    properties: {
+      where: { type: "object", description: "{col:value|[values]|{gt,gte,lt,lte}}" },
+      columns: { type: "array", items: string },
+      limit: integer,
+      after: string,
+    },
+  },
   views: { ...boolean, description: "List views." },
   view_id: { ...string, description: "Read view spec." },
   max_bytes: readBudget,
@@ -213,6 +223,9 @@ const editOperation = {
         "set_node",
         "set_source",
         "delete_source",
+        "upsert_rows",
+        "patch_rows",
+        "delete_rows",
         "set_view",
         "set_view_state",
       ),
@@ -253,6 +266,9 @@ const editOperation = {
     source_id: string,
     name: string,
     source_revision: { ...nullableString, description: "Revision (omit to create)." },
+    key: { ...nullableString, description: "set_source: key column." },
+    rows: { type: "array", items: { type: "object" } },
+    keys: { type: "array", items: string },
     view_id: string,
     module: {
       ...sourceBinding,
@@ -557,6 +573,7 @@ export const tools: McpToolDescriptor[] = [
       "replace_match: match_text + replacement|replacement_markdown; replace_nodes: {op, node_id, through_node_id?, markdown}.\n" +
       "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (no markdown). set_footnote: {op, note_id, markdown}.\n" +
       "set_source: {op, source_id, source_revision?, text|asset_id|source_from:{project_id,source_id,revision:source_revision}, media_type}.\n" +
+      "upsert_rows|patch_rows: {op, source_id, rows:[{key column, changed columns}]}; delete_rows: {op, source_id, keys}. Send only changed rows; no source_revision.\n" +
       "set_view: {op, view_id, title?, module|spec, data?, state?, persistence?, imports?, view_revision?} (solo; /llms/figures.txt for Figure + FigureControls).\n" +
       "set_view_state: {op, view_id|channel, patch?, expected?, reset?}.\n" +
       "insert_node: {op, type: 'view'|'dataframe', attrs: {view_id} | {binding: {source_id}}, after_node_id?}",
