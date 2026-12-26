@@ -346,6 +346,18 @@ try {
   });
   secondId = second.body.page_id;
   const read = await tool(owner, "read_page", { page_id: secondId });
+  const stale = await tool(owner, "edit_page", {
+    page_id: secondId,
+    revision: read.body.revision,
+    nonce: crypto.randomUUID(),
+    operations: [
+      { op: "insert_node", type: "live-table", attrs: { table_id: tableId } },
+      { op: "replace_match", match_text: "Not on this Page", replacement: "x" },
+    ],
+  });
+  assert.notEqual(stale.status, 200);
+  const shared = await api(owner, `/api/tables/${tableId}/places`, {});
+  assert.equal(shared.body.places.length, 1, "a refused edit shares nothing");
   const placed = await tool(owner, "edit_page", {
     page_id: secondId,
     revision: read.body.revision,

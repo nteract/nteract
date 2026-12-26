@@ -260,9 +260,9 @@ export class LiveTable {
     if (args.undo !== undefined) {
       if (!Number.isSafeInteger(args.undo) || Object.keys(only(args, TABLE_MUTATION_FIELDS)).length)
         throw new HttpError(400, "undo takes the seq of one edit, alone", "invalid_table");
-      const undone = this.store.undo(args.undo as number, by);
+      const undone = this.store.undo(args.undo as number, { ...by, ...(receipt && { receipt }) });
       this.#broadcast(undone);
-      return { ...this.#answer(undone), kept: undone.kept };
+      return this.#answer(undone);
     }
     const committed = this.store.commit(
       { table_id: this.tableId, ...only(args, TABLE_MUTATION_FIELDS) },
@@ -276,8 +276,15 @@ export class LiveTable {
     return this.#answer(committed);
   }
 
-  #answer({ seq, changed, counts }: Committed) {
-    return { ok: true, table_id: this.tableId, seq, changed, rows: counts };
+  #answer({ seq, changed, counts, kept }: Committed & { kept?: number }) {
+    return {
+      ok: true,
+      table_id: this.tableId,
+      seq,
+      changed,
+      rows: counts,
+      ...(kept !== undefined && { kept }),
+    };
   }
 
   async #read(request: Request, args: Record<string, unknown>) {
@@ -300,7 +307,8 @@ export class LiveTable {
   }
 
   /** Put the table on a Page, or take it off one. Either needs edit access to
-   * the table, and putting it on needs that to the Page too. */
+   * the table, and putting it on needs that to the Page too. `check` answers as
+   * putting it on would, and changes nothing. */
   async #place(request: Request, args: Record<string, unknown>) {
     if (!validPageId(args.on)) throw new HttpError(400, "Invalid page_id", "invalid_table");
     await this.#access(request, { hint: args.page_id, write: true });
@@ -313,7 +321,7 @@ export class LiveTable {
           "You need edit access to a Page to put a table on it",
           "table_read_only",
         );
-      this.store.place(args.on, Date.now());
+      this.store.place(args.on, Date.now(), args.check === true);
     }
     return { ok: true, table_id: this.tableId };
   }

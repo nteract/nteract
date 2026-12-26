@@ -203,6 +203,28 @@ test("an undo leaves what someone has changed since", (t) => {
   assert.throws(() => store.undo(999, by()), { code: "table_change_not_found" });
 });
 
+test("a retried undo gets the first answer, and leaves a value written since", (t) => {
+  const { store } = made(t, [{ row_id: "a", cells: { name: "one" } }]);
+  const set = (name) => store.commit({ patch_rows: [{ row_id: "a", cells: { name } }] }, by());
+  const { seq } = set("two");
+  const receipt = { key: "undo", digest: "d" };
+  const first = store.undo(seq, by({ receipt }));
+  set("two");
+  const { forward: _forward, ...kept } = first;
+  assert.deepEqual(store.receipt(receipt), kept);
+  assert.equal(kept.kept, 0);
+  assert.equal(cells(store).a.name, "two");
+});
+
+test("undoing a new row leaves one made again under its id", (t) => {
+  const { store } = made(t, [{ row_id: "a" }]);
+  const { seq } = store.commit({ upsert_rows: [{ row_id: "b" }] }, by());
+  store.commit({ delete_rows: ["b"] }, by());
+  store.commit({ upsert_rows: [{ row_id: "b", after_row_id: null }] }, by());
+  assert.equal(store.undo(seq, by()).kept, 1);
+  assert.deepEqual(order(store), ["b", "a"]);
+});
+
 test("undoing a deleted column brings back its cells and leaves new rows alone", (t) => {
   const rows = Array.from({ length: 2_500 }, (_, i) => ({ row_id: `r${i}`, cells: { score: i } }));
   const { store } = made(t, rows.slice(0, 2_000));

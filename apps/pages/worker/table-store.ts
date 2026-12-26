@@ -224,7 +224,13 @@ export class TableStore {
   }
 
   /** The answer a nonce's write got, or undefined for a new one. */
-  receipt({ key, digest }: { key: string; digest: string }): Committed | undefined {
+  receipt({
+    key,
+    digest,
+  }: {
+    key: string;
+    digest: string;
+  }): (Committed & { kept?: number }) | undefined {
     const [held] = this.#sql
       .exec("SELECT digest, answer FROM receipts WHERE key = ?", key)
       .toArray();
@@ -408,24 +414,38 @@ export class TableStore {
 
   /** Take back edit `seq`. What someone has changed since stays, and is counted
    * in `kept`. */
-  undo(seq: number, by: { actor: TableActor; at: number }): Committed & { kept: number } {
+  undo(
+    seq: number,
+    {
+      receipt,
+      ...by
+    }: { actor: TableActor; at: number; receipt?: { key: string; digest: string } },
+  ): Committed & { kept: number } {
     return this.#storage.transactionSync(() => {
-      const change = this.#change(seq);
-      // The first edit made the table.
-      if (!change || seq <= 1)
-        throw new TableRefusal(404, "table_change_not_found", "That change is too old to undo.");
-      const { edit, positions, kept } = revertOf(this.reader(), change);
-      if (!edit) return { seq: this.seq, changed: false, counts: NO_COUNTS, kept };
-      return {
-        ...this.commit(edit, {
-          ...by,
-          undoes: seq,
-          requestRows: TABLE_LIMITS.rows,
-          positions,
-        }),
-        kept,
-      };
+      const answer = this.#undo(seq, by);
+      // Kept even when nothing moved: the same request later could find
+      // something to take back.
+      if (receipt) this.#keepReceipt(receipt, answer);
+      return answer;
     });
+  }
+
+  #undo(seq: number, by: { actor: TableActor; at: number }): Committed & { kept: number } {
+    const change = this.#change(seq);
+    // The first edit made the table.
+    if (!change || seq <= 1)
+      throw new TableRefusal(404, "table_change_not_found", "That change is too old to undo.");
+    const { edit, positions, kept } = revertOf(this.reader(), change);
+    if (!edit) return { seq: this.seq, changed: false, counts: NO_COUNTS, kept };
+    return {
+      ...this.commit(edit, {
+        ...by,
+        undoes: seq,
+        requestRows: TABLE_LIMITS.rows,
+        positions,
+      }),
+      kept,
+    };
   }
 
   query(input: TableQuery) {
@@ -459,7 +479,8 @@ export class TableStore {
       .toArray()
       .map(({ page_id }) => String(page_id));
   }
-  place(pageId: string, at: number) {
+  /** Put the table on a Page. `check` only finds out whether it could be. */
+  place(pageId: string, at: number, check = false) {
     const held = this.places();
     if (held.includes(pageId) || this.home.page_id === pageId) return;
     if (held.length >= TABLE_LIMITS.places)
@@ -468,7 +489,7 @@ export class TableStore {
         "invalid_table",
         `A table can be on at most ${TABLE_LIMITS.places} Pages.`,
       );
-    this.#sql.exec("INSERT INTO places (page_id, at) VALUES (?, ?)", pageId, at);
+    if (!check) this.#sql.exec("INSERT INTO places (page_id, at) VALUES (?, ?)", pageId, at);
   }
   unplace(pageId: string) {
     this.#sql.exec("DELETE FROM places WHERE page_id = ?", pageId);
