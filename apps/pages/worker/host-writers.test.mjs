@@ -79,19 +79,65 @@ test("an oversized display name is cut to WRITER_LIMITS before it is hashed or s
   );
 });
 
-test("a writer is recorded once; a different record under its id is refused", async () => {
+test("a writer is recorded once; displayName renames update in place while distinct identities conflict", async () => {
   const storage = new Storage();
   const writer = hostWriter(identity, { name: "Rel" });
   const first = await recordWriter(storage, writer);
   assert.deepEqual(Object.keys(first.writes), [WRITER_PREFIX + first.id]);
   await storage.put(first.writes);
   assert.deepEqual(await recordWriter(storage, writer), { id: first.id, writes: {} });
-  // Not a collision anyone can produce: a stored record that disagrees with
-  // its id is refused rather than renamed.
+
+  // Renaming displayName keeps the same writerId and updates plain/writer/<id> in place.
+  const renamed = hostWriter({ ...identity, displayName: "Renamed Writer" }, { name: "Rel" });
+  assert.equal(await writerId(renamed), first.id);
+  const update = await recordWriter(storage, renamed);
+  assert.equal(update.id, first.id);
+  assert.deepEqual(Object.keys(update.writes), [WRITER_PREFIX + first.id]);
+  await storage.put(update.writes);
+  assert.equal(
+    cbor.decode(new Uint8Array(storage.values.get(WRITER_PREFIX + first.id))).displayName,
+    "Renamed Writer",
+  );
+  // Repeating the renamed write is a no-op.
+  assert.deepEqual(await recordWriter(storage, renamed), { id: first.id, writes: {} });
+
+  // Distinct actors produce distinct writerIds; legacy bare actor id matches canonical form.
+  const actorA = hostWriter({ ...identity, driver: "Agent", actor: { id: "agent-1" } });
+  const actorACanonical = hostWriter({
+    ...identity,
+    driver: "Agent",
+    actor: { id: "agent:authsu:agent-1" },
+  });
+  const actorB = hostWriter({ ...identity, driver: "Agent", actor: { id: "agent-2" } });
+  assert.equal(await writerId(actorA), await writerId(actorACanonical));
+  assert.notEqual(await writerId(actorA), await writerId(actorB));
+
+  // Forged hash collision of a distinct identity under the same id still throws writer_conflict.
   await storage.put({
     [WRITER_PREFIX + first.id]: new Uint8Array(cbor.encode(hostWriter(identity))),
   });
   await assert.rejects(recordWriter(storage, writer), { code: "writer_conflict" });
+});
+
+test("resolveWriters stays compatible with historical writer records and normalizes legacy actor ids on read", async () => {
+  const storage = new Storage();
+  const legacyId = "abcdef0123456789";
+  const legacyRecord = {
+    principal: "user:authsu:ada",
+    displayName: "Ada",
+    driver: "Agent",
+    actor: { id: "019e2a999999" },
+  };
+  await storage.put({ [WRITER_PREFIX + legacyId]: cbor.encode(legacyRecord) });
+  const change = { actor: prefix + "11".repeat(8), author: legacyId };
+  const writerOf = await resolveWriters({ storage, prefix }, [change]);
+  assert.deepEqual(writerOf(change), {
+    principal: "user:authsu:ada",
+    displayName: "Ada",
+    driver: "Agent",
+    actor: { id: "agent:authsu:019e2a999999" },
+    via: "tool",
+  });
 });
 
 test("resolveWriters believes an author only under the host prefix, and reads each writer once", async () => {

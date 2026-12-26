@@ -12,6 +12,8 @@
  * thread already holds the account's access to it.
  */
 
+import { normalizeAgentId } from "./agent-id.ts";
+
 export type CommentAuthorLike =
   | {
       principal?: unknown;
@@ -26,7 +28,9 @@ const BROWSER = "browser";
 
 const trimmed = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 const verifiedActorId = (author: CommentAuthorLike): string =>
-  typeof author?.actor?.id === "string" && author.actor.id.length > 0 ? author.actor.id : "";
+  typeof author?.actor?.id === "string" && author.actor.id.length > 0
+    ? normalizeAgentId(author.actor.id)
+    : "";
 
 /**
  * Whether an agent, not the account's person, wrote under `author`.

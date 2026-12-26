@@ -1,5 +1,6 @@
 import { cbor } from "../shared/cbor.ts";
 import { authorOf, boundedWriter } from "../model/author.ts";
+import { normalizeAgentId } from "../model/agent-id.ts";
 
 export type PagesDurableObjectStorage = import("../types/pages.d.ts").PagesDurableObjectStorage;
 export type PagesAgentAssertion = import("../types/pages.d.ts").PagesAgentAssertion;
@@ -18,9 +19,11 @@ export type ActorClaim =
 // Automerge `author` to its writer id. The id names one record under
 // `plain/writer/<id>`: the authorOf shape (model/author.ts) of the
 // authenticated account and the agent labels its client sent, bounded by
-// WRITER_LIMITS. The id is the first 8 bytes of the SHA-256 of that record,
-// so a writer is stored once however many edits it makes, and a retry
-// derives the same id.
+// WRITER_LIMITS. The id is the first 8 bytes of the SHA-256 of the writer's
+// stable identity (principal, driver, normalized actor, agent — excluding
+// mutable displayName), so a writer is stored once however many edits it
+// makes, a retry derives the same id, and a displayName change updates the
+// existing record in place instead of minting a duplicate writer key.
 //
 // Trust rule: an `author` is believed only on a change whose actor is under
 // the host prefix. SyncHost refuses that prefix from every browser, so only
@@ -51,9 +54,23 @@ const canonical = (value: unknown): string =>
   );
 
 /**
+ * The immutable identity of a writer, excluding mutable `displayName` so
+ * account renames update a single `plain/writer/<id>` record in place.
+ */
+const writerIdentity = (writer: StoredAuthor) => ({
+  principal: writer.principal,
+  driver: writer.driver,
+  ...(writer.actor ? { actor: { id: normalizeAgentId(writer.actor.id) } } : {}),
+  ...(writer.agent ? { agent: writer.agent } : {}),
+});
+
+const normalizeStoredWriter = (writer: StoredAuthor): StoredAuthor =>
+  writer.actor?.id ? { ...writer, actor: { id: normalizeAgentId(writer.actor.id) } } : writer;
+
+/**
  * The writer record of a host edit by `identity`, with its client's
  * `agent` labels: the authorOf shape comments and sources store, its display
- * name cut to WRITER_LIMITS (boundedWriter) before it is hashed or stored.
+ * name cut to WRITER_LIMITS (boundedWriter) before it is stored.
  */
 export const hostWriter = (
   identity: AuthorIdentity,
@@ -61,19 +78,24 @@ export const hostWriter = (
 ): StoredAuthor => boundedWriter(authorOf(identity, agent));
 
 /**
- * A writer record's 16-hex id, the `author` its edits carry.
+ * A writer record's 16-hex id, the `author` its edits carry, derived from its
+ * immutable identity (excluding mutable `displayName`).
  */
 export async function writerId(writer: StoredAuthor): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical(writer)));
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(canonical(writerIdentity(writer))),
+  );
   return hex(new Uint8Array(digest).slice(0, 8));
 }
 
 /**
  * The id of `writer` and the storage writes that record it: none when the
- * record is already stored. The caller puts them in the same storage put as
- * the journal entry that holds the edit's change bytes, so no stored history
- * names a writer that has no record. A stored record that differs from
- * `writer` under the same id refuses the write rather than rename anyone.
+ * record is already stored with the same display name, or an in-place update
+ * when only `displayName` changed. The caller puts them in the same storage
+ * put as the journal entry that holds the edit's change bytes, so no stored
+ * history names a writer that has no record. A stored record whose identity
+ * differs from `writer` under the same id refuses the write.
  */
 export async function recordWriter(
   storage: PagesDurableObjectStorage,
@@ -83,12 +105,14 @@ export async function recordWriter(
   const key = WRITER_PREFIX + id;
   const stored = (await storage.get(key)) as ArrayBuffer | Uint8Array | undefined;
   if (stored === undefined) return { id, writes: { [key]: cbor.encode(writer) } };
-  if (canonical(cbor.decode(new Uint8Array(stored))) !== canonical(writer))
+  const existing = cbor.decode(new Uint8Array(stored)) as StoredAuthor;
+  if (canonical(writerIdentity(existing)) !== canonical(writerIdentity(writer)))
     throw Object.assign(new Error("A different writer is recorded under this id"), {
       status: 500,
       code: "writer_conflict",
     });
-  return { id, writes: {} };
+  if (existing.displayName === writer.displayName) return { id, writes: {} };
+  return { id, writes: { [key]: cbor.encode(writer) } };
 }
 
 /**
@@ -125,7 +149,7 @@ export async function resolveWriters(
       bytes === undefined
         ? null
         : {
-            ...(cbor.decode(new Uint8Array(bytes)) as StoredAuthor),
+            ...normalizeStoredWriter(cbor.decode(new Uint8Array(bytes)) as StoredAuthor),
             via: "tool",
           },
     );

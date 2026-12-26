@@ -654,11 +654,30 @@ test("a missing organization doesn't make a live token unusable, and the actor i
   assert.deepEqual([...answer.scopes].sort(), ["pages:read", "pages:share", "pages:write"]);
 });
 
+test("authsu act.sub cannot spoof another provider or overflow ACTOR_ID_LIMIT", async (t) => {
+  const f = await fixture(t);
+  const spoofed = f.authsu.appToken(ada, {
+    scope: "pages:read pages:write",
+    agentId: "agent:kilo:victim",
+  });
+  const identity = await authenticate(mcp(spoofed.token), f.env);
+  assert.deepEqual(identity.actor, { id: "agent:authsu:agent%3Akilo%3Avictim" });
+
+  const oversized = f.authsu.appToken(ada, {
+    scope: "pages:read pages:write",
+    agentId: "a".repeat(250),
+  });
+  await assert.rejects(authenticate(mcp(oversized.token), f.env), {
+    status: 401,
+    code: "actor_invalid",
+  });
+});
+
 test("the agent authsu names is the identity's actor, and the person stays the principal", async (t) => {
   const f = await fixture(t);
   const { token } = f.authsu.appToken(ada, { scope: "pages:read pages:write", agentId: "agent-7" });
   const identity = await authenticate(mcp(token), f.env);
-  assert.deepEqual(identity.actor, { id: "agent-7" });
+  assert.deepEqual(identity.actor, { id: "agent:authsu:agent-7" });
   assert.equal(identity.driver, "Agent");
   assert.equal(
     identity.principal,
@@ -667,7 +686,7 @@ test("the agent authsu names is the identity's actor, and the person stays the p
   // Two agents of one person are two actors under one principal.
   const other = f.authsu.appToken(ada, { scope: "pages:read pages:write", agentId: "agent-8" });
   const second = await authenticate(mcp(other.token), f.env);
-  assert.deepEqual(second.actor, { id: "agent-8" });
+  assert.deepEqual(second.actor, { id: "agent:authsu:agent-8" });
   assert.equal(second.principal, identity.principal);
   // The same person holding the grant themselves is the principal, no actor.
   const own = f.authsu.appToken(ada, { scope: "pages:read pages:write" });
@@ -686,7 +705,7 @@ test("what the client says about itself never sets or changes the actor", async 
   };
   const agent = f.authsu.appToken(ada, { scope: "pages:read pages:write", agentId: "agent-7" });
   const spoofed = await authenticate(mcp(agent.token, { headers }), f.env);
-  assert.deepEqual(spoofed.actor, { id: "agent-7" });
+  assert.deepEqual(spoofed.actor, { id: "agent:authsu:agent-7" });
   // The header is the client's word: it is not read, not kept, and the driver
   // is the host's label for an agent token.
   assert.equal(spoofed.agent, undefined);
