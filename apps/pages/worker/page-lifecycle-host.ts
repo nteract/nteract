@@ -1,3 +1,4 @@
+import { TABLE_INDEX_KEY } from "./table-index.ts";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import * as A from "@automerge/automerge";
 import type { HostEnv } from "./host-env.ts";
@@ -615,6 +616,8 @@ async function lifecycleEffect(
           ...tableDocumentIds,
         ].filter((id): id is string => typeof id === "string" && id.length !== 0),
       );
+      // Table titles.
+      await host.ctx.storage.delete(TABLE_INDEX_KEY);
       // After the documents: a restart that still finds the list repeats
       // the deletes above.
       await clearPrefixes(host.ctx.storage, [

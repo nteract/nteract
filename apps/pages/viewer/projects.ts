@@ -72,6 +72,28 @@ export async function listProjectPages(
   return [...pages.values()];
 }
 
+export type ProjectTable = { table_id: string; title: string };
+/** A live table in a Project, and the Page it is on. */
+export type ProjectTableRow<T extends ProjectPageRow = ProjectPageRow> = {
+  page: T;
+  table: ProjectTable;
+};
+export const tableTitle = (table: ProjectTable): string => table.title || "Untitled table";
+
+/** The live tables in `pages`, in the Project's order. With `query`, those
+ * whose title holds it. */
+export function projectTables<T extends ProjectPageRow>(
+  pages: readonly T[],
+  query = "",
+): ProjectTableRow<T>[] {
+  const text = query.trim().toLowerCase();
+  return projectTree(pages).flatMap(({ page }) =>
+    ((page.tables as readonly ProjectTable[] | undefined) ?? [])
+      .filter((table) => tableTitle(table).toLowerCase().includes(text))
+      .map((table) => ({ page, table })),
+  );
+}
+
 /**
  * Rows for a Project view: top-level Pages, each followed by its descendants in
  * position order. A Page whose parent is missing (in Trash, or not listed)

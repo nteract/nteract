@@ -102,6 +102,20 @@ test("the content activity machine covers every state and event", async () => {
       },
     },
     {
+      case: "soon",
+      label: "a soon change in the window queues a flush at once",
+      state: idle({ latest: known, durable: known, flushedAt: T0 }),
+      event: { type: "changed", now: T0 + 10_000, soon: true },
+      expect: { state: queued({ latest: later, durable: known, flushedAt: T0 }), effects: [] },
+    },
+    {
+      case: "soon",
+      label: "a soon change ends a wait",
+      state: waiting(T0 + WINDOW, { latest: known, flushedAt: T0 }),
+      event: { type: "changed", now: T0 + 10_000, soon: true },
+      expect: { state: queued({ latest: later, flushedAt: T0 }), effects: [] },
+    },
+    {
       label: "a change while a flush is queued moves the newest time",
       state: queued({ latest: known, durable: null }),
       event: { type: "changed", now: T0 + 10_000 },
@@ -150,6 +164,31 @@ test("the content activity machine covers every state and event", async () => {
       },
     },
     {
+      case: "soon-after-failure",
+      label: "a soon change doesn't cut a retry's backoff short",
+      state: waiting(T0 + WINDOW, { latest: known, attempt: 1 }),
+      event: { type: "changed", now: T0 + 10_000, soon: true },
+      expect: { state: waiting(T0 + WINDOW, { latest: later, attempt: 1 }), effects: [] },
+    },
+    {
+      case: "soon",
+      label: "a soon change during a flush is remembered",
+      state: flushing(known),
+      event: { type: "changed", now: T0 + 10_000, soon: true },
+      expect: { state: { ...flushing(known), latest: later, soon: true }, effects: [] },
+    },
+    {
+      case: "newer-soon",
+      label: "and starts the next flush as that one ends",
+      state: { ...flushing(known), latest: later, soon: true },
+      event: { type: "flushed", now: T0 + 1 },
+      expect: {
+        state: flushing(later, { durable: known, flushedAt: T0 + 1 }),
+        effects: [{ type: "flush", value: later }],
+      },
+    },
+    {
+      case: "later",
       label: "a change during a flush waits for the flush to finish",
       state: flushing(known),
       event: { type: "changed", now: T0 + 10_000 },

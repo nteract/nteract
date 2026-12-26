@@ -750,6 +750,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
         wordgardLiveTables({
           pageId: replica.doc.page_id ?? null,
           session: replica.tables && replica.changeTable ? (replica as LiveTableSession) : null,
+          opens: true,
         }),
         // Every view node draws its chart from the Page's view and source
         // documents; the chart chunk loads near the viewport. Each embed

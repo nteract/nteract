@@ -1,12 +1,12 @@
 // Browser history and URL-focus lifecycle for maximized overlays (views,
-// charts, images, diagrams).
+// charts, images, diagrams, live tables).
 //
-// - Clicking Maximize pushes a history entry (with `?view=` or `?image=` when
-//   the item has a stable ID, or a state-only entry for inline diagrams) so
+// - Clicking Maximize pushes a history entry (with `?view=`, `?image=` or
+//   `?table=` when the item has a stable ID, or a state-only entry for inline diagrams) so
 //   Browser Back closes the overlay cleanly.
 // - Closing via UI (Close button, Escape, light-dismiss) pops that synthetic
 //   entry with `history.back()`.
-// - Landing directly on a deeplink (`?view=<id>` or `?image=<id>`) auto-opens
+// - Landing directly on a deeplink (such as `?view=<id>`) auto-opens
 //   once without pushing; closing clears the query param via `replaceState` so
 //   it never kicks the reader off the Page.
 // - A link followed while an overlay is open adds an entry of its own. An
@@ -70,7 +70,7 @@ function canUseHistory(win: WindowLike | null | undefined): win is Required<Wind
 }
 
 /**
- * Whether the current URL names `target` (`?view=` or `?image=`).
+ * Whether the current URL names `target` (such as `?view=`).
  */
 export function matchesCurrentFocus(
   target: FocusTarget | null | undefined,

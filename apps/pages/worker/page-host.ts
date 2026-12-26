@@ -156,6 +156,7 @@ import {
 import { type AfterQueue, serialQueueBounds } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { blockStatsEnabled, reportBlockStats } from "./block-stats.ts";
+import { TABLE_INDEX_KEY, placedTables, placesTable, reportPageTables } from "./table-index.ts";
 import { blockReport } from "../model/block-stats.ts";
 import type { PageDoc } from "../types/pages.d.ts";
 import { RoomReadProjection } from "../model/room-read-projection.ts";
@@ -1015,6 +1016,12 @@ export class Page {
     await this.sourcesEvent({ type: "boot", recorded: recordNamesSources(this.metadata) });
     await this.loadStateIfStored();
     await this.tables.boot();
+    // Names an earlier flush couldn't store, or that no build has stored yet.
+    if (this.tables.ids().length)
+      holdUntilSettled(
+        this.ctx,
+        this.reportTables().catch((error) => logFailure(error, "table-index")),
+      );
     for (const [viewId, format] of await this.storedViews()) {
       // A view in a format this build doesn't write is never opened: not
       // served, replayed, rewritten or released. It still counts toward the
@@ -1122,7 +1129,7 @@ export class Page {
         else this.activeNodes?.passed(heads, beforeHeads, content);
         this.readProjection.invalidate();
         if (content) {
-          loadedPageValue(this.contentActivity, "content activity").changed();
+          loadedPageValue(this.contentActivity, "content activity").changed(placesTable(patches));
           this.cardDueWanted = true;
         }
       };
@@ -1496,14 +1503,38 @@ export class Page {
           catalogIndexTimeouts.write,
         ),
       );
-    // Block stats ride along but never fail the flush: a missed row is
-    // rewritten by the next flush or the hourly backfill.
+    // Table names and block stats ride along but never fail the flush. The
+    // next flush, or the next load, writes names this one couldn't. A missed
+    // stats row is rewritten by the next flush or the hourly backfill.
+    tasks.push(this.reportTables().catch((error) => logFailure(error, "table-index")));
     if (blockStatsEnabled(this.env))
       holdUntilSettled(
         this.ctx,
         this.reportBlockStats(value).catch((error) => logFailure(error, "block-stats")),
       );
     await Promise.all(tasks);
+  }
+
+  /** The live tables in this Page's text (table-index.ts). */
+  placedTables() {
+    return placedTables(
+      loadedPageValue(this.handle, "document handle").doc() as unknown as A.Doc<PageDoc>,
+      (id) => this.tables.title(id),
+    );
+  }
+
+  /** Store the names of the tables in this Page's text (table-index.ts), when
+   * they aren't the ones stored last. */
+  async reportTables() {
+    const epoch = catalogIndexEpoch(this.env);
+    const handle = this.handle;
+    if (epoch === null || !this.metadata || !handle || !this.tables.ids().length) return;
+    if (pageState(this.metadata) !== "active") return;
+    const tables = this.placedTables();
+    const names = JSON.stringify([epoch, tables]);
+    if ((await this.ctx.storage.get<string>(TABLE_INDEX_KEY)) === names) return;
+    await reportPageTables(this.env, this.ctx, { pageId: this.metadata.pageId, tables });
+    await this.ctx.storage.put(TABLE_INDEX_KEY, names);
   }
 
   /** Write this Page's row in the block stats projection (block-stats.ts),
@@ -2022,6 +2053,9 @@ export class Page {
         loadedPageValue(host.plain, "sync host").serve(derivedDocumentId(uuid), TABLE_MODULE.kind),
       flushAll: () => host.flush(),
       editable: () => host.pageEditable(),
+      // A table is part of its Page's content, so an edit to one moves the
+      // Page's content time as an edit to its text does.
+      changed: (renamed) => host.contentActivity?.changed(renamed),
       assertNotAbandoned: () => host.assertNotAbandoned(),
     };
   }

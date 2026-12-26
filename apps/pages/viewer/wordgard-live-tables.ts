@@ -24,6 +24,8 @@ import {
   type ViewportObserve,
 } from "./wordgard-dataframes.ts";
 import { reportRendererUnavailable } from "./wordgard-widgets.ts";
+import { diagramButton } from "./diagram-icons.ts";
+import { liveTableLink, liveTableView, openLiveTable } from "./live-table-view.ts";
 
 type Editor = import("wordgard/editor").Wordgard;
 
@@ -39,6 +41,8 @@ type LiveTableValue = {
   pageId: string | null;
   eager: boolean;
   session: LiveTableSession | null;
+  /** Whether a table here opens on its own, and has a link to that. */
+  opens: boolean;
 };
 
 /** Whether `event` passed through an element matching `selector`. It reads the
@@ -131,9 +135,21 @@ const liveTable: Widget.Type<LiveTableValue> = Widget.define({
     a.tableId === b.tableId &&
     a.pageId === b.pageId &&
     a.eager === b.eager &&
+    a.opens === b.opens &&
     a.session === b.session,
-  render({ tableId, pageId, eager, session }, editor) {
+  render({ tableId, pageId, eager, session, opens }, editor) {
     const { controls, setTitle, ...frame } = liveTableFrame(tableId, pageId);
+    const onOpen = () => session && openLiveTable(session, tableId);
+    if (opens) {
+      const button = diagramButton(
+        "Open table",
+        "maximize",
+        "live-table-open",
+        frame.dom.ownerDocument,
+      );
+      button.onclick = onOpen;
+      controls.parentElement!.append(button);
+    }
     leaveGridOnEscape(editor, frame.dom);
     selectOnTap(editor, frame.dom);
     mounted.set(
@@ -147,6 +163,7 @@ const liveTable: Widget.Type<LiveTableValue> = Widget.define({
               host: session && liveTableHost(session, tableId),
               controls,
               setTitle,
+              ...(opens && { onOpen, link: () => liveTableLink(location.href, tableId) }),
             }),
         }),
         attrs: { tableId, host: null, controls, setTitle },
@@ -170,7 +187,8 @@ const liveTable: Widget.Type<LiveTableValue> = Widget.define({
 
 /**
  * Editor config that draws every live table node. Without a `session` the
- * table says it isn't on this Page. `eager` mounts each grid at once rather
+ * table says it isn't on this Page. `opens` lets a table fill the window by
+ * its own address (live-table-view.ts), as a Page editor does. `eager` mounts each grid at once rather
  * than near the viewport. An editor without this config draws the node's own
  * inert figure, as a card does.
  */
@@ -178,8 +196,17 @@ export function wordgardLiveTables({
   pageId = null,
   session = null,
   eager = false,
-}: { pageId?: string | null; session?: LiveTableSession | null; eager?: boolean } = {}) {
+  opens = false,
+}: {
+  pageId?: string | null;
+  session?: LiveTableSession | null;
+  eager?: boolean;
+  opens?: boolean;
+} = {}) {
   return [
+    ...(opens && session
+      ? [liveTableView(session, (tableId) => liveTableHost(session, tableId))]
+      : []),
     Decoration.Tag.shape(
       PagesLiveTable,
       // The wrapper takes selection attributes, so the grid keeps its place
@@ -191,6 +218,7 @@ export function wordgardLiveTables({
             pageId,
             eager,
             session,
+            opens: opens && !!session,
           }),
         ]),
       { atom: true },

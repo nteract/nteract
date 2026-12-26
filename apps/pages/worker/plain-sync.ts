@@ -234,6 +234,21 @@ export function plainSender<
 export const REPLACEMENT_WINDOW_MS = 60_000;
 export const MAX_REPLACEMENTS_PER_WINDOW = 6;
 const MAX_TRACKED_REPLACEMENT_SENDERS = 128;
+/** Loose changes above this share of a history limit are worth folding. */
+const FOLD_SHARE = 0.05;
+
+/**
+ * Whether a document's history leaves no room for a browser's write.
+ *
+ * What counts is the folded size, within FOLD_SHARE. Loose changes past the
+ * limit are about to be folded (`#admitted`), so a paste sent as several
+ * changes isn't cut off by a fold still running. Twice the limit is full
+ * however it is stored.
+ */
+export const historyFull = (
+  { total, snapshot }: { total: number; snapshot: number },
+  limit: number,
+): boolean => total >= 2 * limit || (total >= limit && snapshot >= (1 - FOLD_SHARE) * limit);
 
 export class ReplacementBudget {
   readonly #windowMs: number;
@@ -325,6 +340,12 @@ export class PlainSync {
   declare onRounds;
   declare onActors;
   declare onWrite;
+
+  declare onCompactionFailed: (
+    doc: HostDocument,
+    error: unknown,
+    attempt: { failures: number },
+  ) => void;
   declare blocked: Set<string>;
   declare recent: Map<string, string>;
   declare hostActorPrefix: string | undefined;
@@ -396,6 +417,7 @@ export class PlainSync {
     this.onRounds = onRounds;
     this.onActors = onActors;
     this.onWrite = onWrite;
+    this.onCompactionFailed = onCompactionFailed;
 
     this.blocked = new Set();
 
@@ -991,18 +1013,19 @@ export class PlainSync {
       throw new Refusal("history_capacity", "This prototype limits document history to 16 MiB");
   }
 
-  #historyBytes(tree: string): { total: number; chunks: number } {
+  /** Bytes stored for a document: `snapshot` folded, `chunks` written since. */
+  #historyBytes(tree: string): { total: number; snapshot: number; chunks: number } {
     const manifest = this.host.store.manifest(tree);
     const chunks = (manifest?.chunks ?? []).reduce((n, c) => n + c.bytes, 0);
-    return { total: (manifest?.snapshot?.bytes ?? 0) + chunks, chunks };
+    const snapshot = manifest?.snapshot?.bytes ?? 0;
+    return { total: snapshot + chunks, snapshot, chunks };
   }
 
   /** Refuse a browser's write to a document at its module's own limit. */
   #requireRoom(module: Readonly<DocumentModule>, doc: HostDocument) {
-    if (
-      module.maxHistoryBytes !== undefined &&
-      this.#historyBytes(doc.id).total >= module.maxHistoryBytes
-    )
+    const limit = module.maxHistoryBytes;
+    if (limit === undefined) return;
+    if (historyFull(this.#historyBytes(doc.id), limit))
       throw new Refusal(
         "history_capacity",
         `This ${module.revisionNoun} has no room for more edits`,
@@ -1042,7 +1065,10 @@ export class PlainSync {
     const limit = this.#moduleOf(doc)?.maxHistoryBytes;
     if (limit !== undefined) {
       const { total, chunks } = this.#historyBytes(doc.id);
-      if (total > 0.75 * limit && chunks > 0.05 * limit) this.host.compact(doc.id).catch(() => {});
+      if (total > 0.75 * limit && chunks > FOLD_SHARE * limit)
+        this.host
+          .compact(doc.id)
+          .catch((error: unknown) => this.onCompactionFailed(doc, error, { failures: 1 }));
     }
     try {
       if (fresh.length) this.onWrite(conn, doc);

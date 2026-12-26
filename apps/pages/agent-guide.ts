@@ -1111,6 +1111,9 @@ a file you replace whole.
 
 A table that isn't placed is stored but not shown. Place it once.
 
+To link to one table, add \`?table=<table_id>\` to its Page's URL. It opens the
+table over the whole window, for whoever can open the Page.
+
 - table_id: lower-case letters, digits, \`_\` and \`-\`, starting with a letter.
 - Column id: lower-case letters, digits and \`_\`, starting with a letter, and not
   \`id\`. \`name\` is what people see. A person can rename it; the id stays.

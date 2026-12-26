@@ -6,7 +6,7 @@ import test from "node:test";
 import * as A from "@automerge/automerge";
 import { VirtualTimeScheduler } from "rxjs";
 import { applyTableOps, tableGenesis } from "../model/table-doc.ts";
-import { TABLE_REFUSED, TableReplicas } from "./table-replicas.ts";
+import { TABLE_FULL, TABLE_REFUSED, TableReplicas } from "./table-replicas.ts";
 
 const PAGE = "0b9f2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -157,6 +157,23 @@ test("a change the host will never take is dropped, and the table reads the host
   assert.equal(shown().notice, TABLE_REFUSED);
   f.tables.edit("papers");
   assert.equal(shown().notice, "", "the next edit clears the notice");
+});
+
+test("edits refused for want of room say so", async () => {
+  const f = fixture();
+  const shown = f.follow("papers");
+  await tick();
+  const handle = f.calls[0].open();
+  await tick();
+  f.tables.edit("papers");
+  handle.change("Refused");
+  const treeOf = (id) => `tree:${id}`;
+  const doc = treeOf(handle.documentId);
+  assert.equal(await f.tables.refused({ code: "history_capacity", doc }, treeOf), true);
+  await tick();
+  f.calls[1].open();
+  await tick();
+  assert.deepEqual([shown().table.rows[0].cells.name, shown().notice], ["A", TABLE_FULL]);
 });
 
 test("retirement closes every table, and nothing opens again", async () => {
