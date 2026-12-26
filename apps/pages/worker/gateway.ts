@@ -702,8 +702,11 @@ async function invoke(
         );
       let response;
       if (operation === "edit_page") {
-        const unplaced = await placeInsertedTables(request, env, pageId, args.operations, signal);
-        if (unplaced) return bufferedResponse(unplaced, signal);
+        const inserted = args.operations;
+        const refused = await placeInsertedTables(request, env, pageId, inserted, signal, {
+          check: true,
+        });
+        if (refused) return bufferedResponse(refused, signal);
         const destination = { page_id: pageId, project_id: projectId ?? undefined };
         const sourceRefs = collectSourceCopies(args, destination);
         let hints;
@@ -789,6 +792,16 @@ async function invoke(
             ...projectContent,
             ...(sourceCopies && { source_copies: sourceCopies }),
           });
+        }
+        if (response.ok) {
+          const unplaced = await placeInsertedTables(request, env, pageId, inserted, signal);
+          // The same nonce again returns the edit's receipt and places the
+          // table. For any other refusal the node offers to share it.
+          if (unplaced && (unplaced.status >= 500 || unplaced.status === 429)) {
+            await response.body?.cancel();
+            return bufferedResponse(await withRepeatSafety(unplaced, safe, signal), signal);
+          }
+          await unplaced?.body?.cancel();
         }
       } else response = await forward({});
       if (!response.ok || render || (operation !== "read_page" && !projectId))

@@ -118,15 +118,17 @@ export async function tableTool(
   return json({ page_id: pageId, tables });
 }
 
-/** Before an edit_page that inserts live-table nodes: put each table on the
- * Page, so the people who read the Page can read it. Answers the refusal of the
- * first that can't be, or undefined. */
+/** Put each table an edit_page inserts on the Page, so the people who read the
+ * Page can read it. Called with `check` before the edit, which refuses a table
+ * that couldn't be put there, and without it once the edit has landed, so a
+ * refused edit shares nothing. Answers the first refusal, or undefined. */
 export async function placeInsertedTables(
   request: Request,
   env: TableEnv,
   pageId: string,
   operations: unknown,
   signal: AbortSignal,
+  { check = false } = {},
 ): Promise<Response | undefined> {
   const ids = new Set<unknown>();
   for (const op of Array.isArray(operations) ? operations : [])
@@ -137,7 +139,7 @@ export async function placeInsertedTables(
     if (!validTableId(id)) continue;
     const answer = await untilAborted(
       tableObject(env, id).fetch(
-        forwarded(request, "/internal/table/place", { page_id: pageId, on: pageId }),
+        forwarded(request, "/internal/table/place", { page_id: pageId, on: pageId, check }),
         { signal },
       ),
       signal,

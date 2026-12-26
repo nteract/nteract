@@ -85,13 +85,14 @@ function world(t, pages) {
         ...extra,
       })
     ).table_id;
-  const insert = (who, on, id) =>
+  const insert = (who, on, id, options) =>
     placeInsertedTables(
       post(who),
       env,
       on,
       [{ op: "insert_node", type: "live-table", attrs: { table_id: id } }],
       signal,
+      options,
     );
   return { env, tables, asked, tool, make, insert, post };
 }
@@ -141,6 +142,12 @@ test("placing shares the table, and takes edit access to both", async (t) => {
   assert.equal((await w.insert("rob", B, table_id)).status, 403);
   assert.equal((await w.insert("ada", C, table_id)).status, 403);
   assert.equal((await w.tool("eve", "read_table", { table_id })).code, "table_not_found");
+  assert.equal(await w.insert("ada", B, table_id, { check: true }), undefined);
+  assert.equal(
+    (await w.tool("eve", "read_table", { table_id })).code,
+    "table_not_found",
+    "a check shares nothing",
+  );
   assert.equal(await w.insert("ada", B, table_id), undefined);
   assert.equal((await w.tool("eve", "read_table", { table_id })).status, 200);
   assert.equal(
@@ -198,7 +205,9 @@ test("a Page lists its tables, and history names who and can be undone", async (
     [["T", 1]],
   );
   const { seq } = await w.tool("ada", "edit_table", { table_id, delete_rows: ["a"] });
-  const undone = await w.tool("ada", "edit_table", { table_id, undo: seq });
+  const undo = { table_id, undo: seq, nonce: "undo-once" };
+  const undone = await w.tool("ada", "edit_table", undo);
+  assert.deepEqual(await w.tool("ada", "edit_table", undo), undone);
   assert.deepEqual([undone.kept, undone.rows.inserted], [0, 1]);
   const { history } = await w.tool("ada", "read_table", { table_id, history: 5 });
   assert.deepEqual(
