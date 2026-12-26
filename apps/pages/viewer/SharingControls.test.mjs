@@ -666,6 +666,54 @@ test("an owner who belongs to no organization and has no grant sees no link acce
   assert.equal(f.container.querySelector(".page-domain-sharing"), null);
 });
 
+test("a personal-account owner shares with anyone signed in, as Can view or Can comment only, and Restricted withdraws it", async (t) => {
+  const posts = [];
+  let current = { ...organizationLedger(null, { proof: "missing" }), signedInLink: null };
+  const f = await fixture(t, async (_url, options) => {
+    if (options.method === "POST") {
+      const body = JSON.parse(options.body);
+      posts.push({ action: body.action, role: body.role });
+      const revision = current.access.revision + 1;
+      current = {
+        ...current,
+        access: { ...current.access, revision },
+        signedInLink: body.role ? { role: body.role } : null,
+      };
+      return json({ ...current, receipt: { revision } });
+    }
+    return json(current);
+  });
+  await f.toggle();
+  assert.match(f.container.textContent, /Only you/);
+  await f.manage();
+  assert.equal(linkSelect(f.container).value, "", "a Page starts Restricted");
+  assert.deepEqual(
+    [...linkSelect(f.container).options].map((option) => option.textContent),
+    ["Restricted", "Anyone signed in with the link"],
+  );
+  await choose(linkSelect(f.container), "link:signed-in");
+  await flush();
+  assert.match(f.container.textContent, /Can view\. Anyone who signs in can open the link/);
+  assert.match(f.container.textContent, /read the comments/);
+  assert.match(f.container.textContent, /also applies to sub-pages/);
+  assert.match(f.container.textContent, /Anyone signed in · Can view/);
+  assert.deepEqual(
+    [...roleSelect(f.container).options].map((option) => option.value),
+    ["viewer", "commenter"],
+  );
+  await choose(roleSelect(f.container), "commenter");
+  await flush();
+  await choose(linkSelect(f.container), "");
+  await flush();
+  assert.deepEqual(posts, [
+    { action: "set_signed_in_link", role: "viewer" },
+    { action: "set_signed_in_link", role: "commenter" },
+    { action: "set_signed_in_link", role: null },
+  ]);
+  assert.equal(linkSelect(f.container).value, "");
+  assert.equal(roleSelect(f.container), null);
+});
+
 test("Copy link keeps the slug the address shows for this Page, and adds none", async (t) => {
   const pageId = "1a160b47-6df1-4983-81eb-489ca5a26812";
   const other = "2b160b47-6df1-4983-81eb-489ca5a26812";

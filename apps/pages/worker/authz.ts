@@ -29,8 +29,8 @@
  * `basis` explains the decision for nteract's own labels: the strongest
  * relation that survived the lifecycle overlay (owner, editor, commenter,
  * viewer) and the
- * path that supplied it (direct, project, organization, group). It names the
- * role a credential holds even when the ceiling removed every write.
+ * path that supplied it (direct, project, organization, group, link). It names
+ * the role a credential holds even when the ceiling removed every write.
  */
 
 export type Capability =
@@ -51,7 +51,7 @@ export type Relation = "owner" | "editor" | "commenter" | "viewer";
 export type HeldRelation = Relation | "none";
 export type MemberRole = "viewer" | "commenter" | "editor" | "none";
 export type LinkRole = "viewer" | "commenter" | "editor";
-export type Via = "direct" | "project" | "parent" | "group" | "organization";
+export type Via = "direct" | "project" | "parent" | "group" | "organization" | "link";
 export type PageLifecycle = "active" | "trashed" | "deleted" | "missing";
 export type Subject = { type: string; id: string | null | undefined };
 export type Membership = { type: string; id: string; expires_at: number };
@@ -60,6 +60,8 @@ export type AuthzPrincipal = {
   expires_at: number | undefined;
   can_write?: boolean;
   memberships?: readonly Membership[];
+  /** Set by heldRelation: a signed-in link's `user:*` subject does not count. */
+  ignore_links?: boolean;
 };
 export type AuthzRelations = {
   owner?: readonly Subject[];
@@ -88,6 +90,7 @@ export type AuthzAncestor = {
   invites?: Record<string, unknown>;
   domainView?: DomainViewRecord | null;
   organizationAccess?: (OrganizationAccessRecord & { name?: string }) | null;
+  signedInLink?: SignedInLinkRecord | null;
   title?: string;
 };
 export type AuthzObject = {
@@ -117,12 +120,15 @@ export type RelationPath = {
 export type MemberRow = { role: MemberRole; generation: number };
 export type DomainViewRecord = { domain?: string; namespace?: string; role?: unknown };
 export type OrganizationAccessRecord = { id?: string; namespace?: string; role?: unknown };
+export type SignedInLinkRole = "viewer" | "commenter";
+export type SignedInLinkRecord = { namespace?: string; role?: unknown };
 export type AclRecord = {
   revision?: number;
   members?: Record<string, unknown>;
   invites?: Record<string, unknown>;
   domainView?: DomainViewRecord | null;
   organizationAccess?: OrganizationAccessRecord | null;
+  signedInLink?: SignedInLinkRecord | null;
 };
 export type PageMetadataRecord = {
   pageId?: string | null;
@@ -254,12 +260,16 @@ const VIA_PREFERENCE: Record<Via, number> = {
   parent: 2,
   group: 3,
   organization: 4,
+  link: 5,
 };
 
 const NO_BASIS: Readonly<DecisionBasis> = Object.freeze({ relation: null, via: null });
 
 const subjects = <T>(value: readonly T[] | null | undefined): readonly T[] =>
   Array.isArray(value) ? value : [];
+
+/** Any signed-in account: SpiceDB's wildcard subject, `user:*`. */
+const ANY_USER = "*";
 
 const user = (id: string | undefined): { type: "user"; id: string | undefined } => ({
   type: "user",
@@ -298,7 +308,9 @@ function reach(
   const found: ReachPath[] = [];
   for (const subject of subjects(relation)) {
     if (subject?.type === "user") {
-      if (subject.id === principal.id) found.push({ via: "direct", until: Infinity });
+      if (subject.id === ANY_USER) {
+        if (!principal.ignore_links) found.push({ via: "link", until: Infinity });
+      } else if (subject.id === principal.id) found.push({ via: "direct", until: Infinity });
     } else if (subject?.type === "organization" || subject?.type === "group") {
       const until = membershipUntil(principal, subject, now);
       if (until !== null) found.push({ via: subject.type, until });
@@ -346,7 +358,7 @@ function relationPaths(
     (subject) => subject?.type === "user" && subject.id === principal.id,
   );
   // A removed principal holds no direct row in these relations, so excluding
-  // them drops only the paths through an organization.
+  // them drops only the paths through a link audience.
   add("owner", GRANTS.page.owner, reach(principal, relations.owner, now));
   add("editor", GRANTS.page.editor, reach(principal, relations.editor, now, { exclude: removed }));
   add(
@@ -488,7 +500,8 @@ export function decide(
 
 /**
  * The strongest relation a principal holds on an object through direct,
- * project or parent grants, ignoring lifecycle, credentials and leased memberships.
+ * project or parent grants, ignoring lifecycle, credentials, leased memberships
+ * and signed-in links.
  * Disclosure of a trashed or deleted item asks this question: the lifecycle
  * overlay removes every capability, but the owner and current grant holders
  * may still learn what happened to it.
@@ -499,7 +512,7 @@ export function heldRelation(
 ): HeldRelation {
   if (typeof principal !== "string" || !object) return "none";
   const paths = relationPaths(
-    { id: principal, expires_at: Infinity, memberships: [] },
+    { id: principal, expires_at: Infinity, memberships: [], ignore_links: true },
     { ...object, lifecycle: "active" },
     -Infinity,
   );
@@ -590,6 +603,29 @@ export function domainViewRole(domainView: DomainViewRecord | null | undefined):
   return typeof role === "string" && LINK_ROLES.has(role) ? (role as LinkRole) : null;
 }
 
+/**
+ * The role a Page's signed-in link grant (`acl.signedInLink`) names: viewer or
+ * commenter, or null for anything else. The grant never edits.
+ */
+export function signedInLinkRole(
+  link: SignedInLinkRecord | null | undefined,
+): SignedInLinkRole | null {
+  return link?.role === "viewer" || link?.role === "commenter" ? link.role : null;
+}
+
+/**
+ * Whether `principal` is an account of the namespace the grant was made for.
+ * An account of another sign-in service is not "anyone signed in" here.
+ */
+const signedInLinkReaches = (
+  link: SignedInLinkRecord | null | undefined,
+  principal: string | null | undefined,
+): boolean =>
+  typeof link?.namespace === "string" &&
+  !!link.namespace &&
+  typeof principal === "string" &&
+  principal.startsWith(`${link.namespace}:`);
+
 function scopedPageRelations(
   acl: AclRecord | null | undefined,
   principal: string | null | undefined,
@@ -624,19 +660,22 @@ function scopedPageRelations(
   const organization = sharedRole && accountOrganization(shared?.namespace, shared?.id);
   if (organization && sharedRole)
     byRole[sharedRole].push({ type: "organization", id: organization });
+  const linkRole = signedInLinkRole(acl?.signedInLink);
+  if (linkRole && signedInLinkReaches(acl?.signedInLink, principal))
+    byRole[linkRole].push(user(ANY_USER));
   return { editor, commenter, viewer, removed };
 }
 
 /**
  * decide()'s object for a Page record, scoped to one principal.
  *
- * The relations hold the owner, the company domain grant and the
- * organization grant each in the relation its role names, and only the
- * principal's own member row, so
+ * The relations hold the owner, the company domain grant, the organization
+ * grant and the signed-in link each in the relation its role names, and only
+ * the principal's own member row, so
  * building one costs a single member lookup however many grants and
  * tombstones the ACL has collected. A viewer, commenter or editor row grants.
  * Any other row (a removal tombstone or an unreadable row) becomes `removed`,
- * which blocks the company domain and organization grants at every role, not
+ * which blocks every link audience at every role, not
  * Project or ancestor Page grants. The optional transient
  * projectAccess and parentAccess come only from the owner's Catalog placement.
  * The immutable Page owner retains direct authority even when leases expire.
@@ -656,7 +695,8 @@ export function pageObject(
           const hasAclFields =
             ancestor.members !== undefined ||
             ancestor.domainView !== undefined ||
-            ancestor.organizationAccess !== undefined;
+            ancestor.organizationAccess !== undefined ||
+            ancestor.signedInLink !== undefined;
           return hasAclFields
             ? {
                 ...ancestor,
@@ -665,6 +705,7 @@ export function pageObject(
                     members: ancestor.members,
                     domainView: ancestor.domainView,
                     organizationAccess: ancestor.organizationAccess,
+                    signedInLink: ancestor.signedInLink,
                   },
                   principal,
                 ),
@@ -694,8 +735,10 @@ export function pageObject(
 
 /**
  * decide()'s ancestor snapshot for a parent Page policy record: its member
- * rows, removal tombstones, domain/organization link grants and pending invites.
- * Descendant Pages reach these through their `parent` chain.
+ * rows, removal tombstones, link audience grants and pending invites.
+ * Descendant Pages reach these through their `parent` chain. `relations` leaves
+ * the signed-in link out because it depends on the principal's namespace;
+ * pageObject adds it from `signedInLink`.
  */
 export function ancestorObject(record: AncestorRecord | null | undefined): AuthzAncestor {
   const relations: {
@@ -736,6 +779,7 @@ export function ancestorObject(record: AncestorRecord | null | undefined): Authz
     ...(record?.acl?.invites ? { invites: record.acl.invites } : {}),
     ...(domainView ? { domainView } : {}),
     ...(shared ? { organizationAccess: shared } : {}),
+    ...(record?.acl?.signedInLink ? { signedInLink: record.acl.signedInLink } : {}),
     ...(typeof record?.title === "string" ? { title: record.title } : {}),
   };
 }

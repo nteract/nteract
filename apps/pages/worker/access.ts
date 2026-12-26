@@ -13,6 +13,7 @@ import {
   pageObject,
   pageState,
   principalOf,
+  signedInLinkRole,
 } from "./authz.ts";
 
 export { pageState };
@@ -25,6 +26,7 @@ export type LinkRole = import("./authz.ts").LinkRole;
 export type Capability = import("./authz.ts").Capability;
 export type DomainViewRecord = import("./authz.ts").DomainViewRecord;
 export type OrganizationAccessRecord = import("./authz.ts").OrganizationAccessRecord;
+export type SignedInLinkRecord = import("./authz.ts").SignedInLinkRecord;
 export type PagesCompactIdentity = import("../types/pages.d.ts").PagesCompactIdentity;
 export type PagesIdentity = import("../types/pages.d.ts").PagesIdentity;
 export type StoredMemberGrant = {
@@ -53,6 +55,7 @@ export type PageAcl = {
   invites?: Record<string, StoredInvite>;
   domainView?: DomainViewRecord | null;
   organizationAccess?: (OrganizationAccessRecord & { name?: string }) | null;
+  signedInLink?: SignedInLinkRecord | null;
   receipts?: Record<string, SharingReceiptRecord>;
 };
 export type AccessMetadata = PageMetadataRecord & {
@@ -67,7 +70,7 @@ export type PageGrant = {
   generation: number | string;
 };
 export type PageAccessProjection = PageGrant & {
-  source?: "organization" | "domain" | "project" | "parent";
+  source?: "organization" | "domain" | "link" | "project" | "parent";
   canRead: boolean;
   canWrite: boolean;
   canComment: boolean;
@@ -251,8 +254,8 @@ export function pageRelation(
  * decide() projected onto the access flags the host and viewer read. The
  * role is the decision's basis, so a read-only credential still reports the
  * role it holds. Grant revision and generation come from pageGrant: a role
- * held through company view or an organization grant has no member row and
- * generation 0, as the owner's does.
+ * held through a link audience has no member row and generation 0, as the
+ * owner's does.
  */
 export function pageAccess(
   metadata: PageMetadataRecord | null | undefined,
@@ -283,13 +286,13 @@ export function pageAccess(
   return {
     ...grant,
     role,
-    // Company view and organization grants never create a durable principal
-    // membership.
+    // A link audience never creates a durable principal membership.
     ...(decision.basis.via === "organization" && {
       source: holdsOrganizationGrant(metadata, identity, options?.now ?? Date.now())
         ? ("organization" as const)
         : ("domain" as const),
     }),
+    ...(decision.basis.via === "link" && { source: "link" as const }),
     ...(decision.basis.via === "project" && { source: "project" as const }),
     ...(decision.basis.via === "parent" && { source: "parent" as const }),
     canRead: can("read"),
@@ -439,12 +442,18 @@ export function restrictAccessDuringCommit<T extends AccessMetadata>(
           },
         ),
       }),
+      ...(acl.signedInLink && {
+        signedInLink: audienceDuringCommit(acl.signedInLink, proposed.acl?.signedInLink, {
+          same: (a, b) => a.namespace === b.namespace,
+          role: signedInLinkRole,
+        }),
+      }),
     },
   };
 }
 
 /**
- * The link audience grant (company domain or organization) both `before`
+ * The link audience grant (company domain, organization or signed-in link) both `before`
  * and `after` allow: `before` when they name the same audience (`same`) and
  * `after`'s role is no weaker, `before` at `after`'s role when it is weaker,
  * and null when the grant goes, names no role, or moves to another audience.

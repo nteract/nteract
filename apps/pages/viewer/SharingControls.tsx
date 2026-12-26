@@ -43,6 +43,7 @@ export type InheritedPageSource = {
   invites: number;
   domainView: { domain: string; role: string } | null;
   organizationAccess: { id: string; name?: string; role: string } | null;
+  signedInLink?: { role: string } | null;
 };
 export type PageSharingAccessValue = {
   access?: {
@@ -63,6 +64,7 @@ export type PageSharingAccessValue = {
   organizationProof?: Record<string, unknown> | null;
   organizationAccess?: { id: string; name: string; role: string } | null;
   organizationAccessOwnerVerified?: boolean;
+  signedInLink?: { role?: unknown } | null;
   domainOptions?: readonly unknown[];
   domainProof?: Record<string, unknown> | null;
   domainView?: { domain?: unknown; role?: unknown } | null;
@@ -112,6 +114,8 @@ function inheritedSourceSummary(source: InheritedPageSource): string {
   if (source.domainView) {
     parts.push(`${source.domainView.domain} (${roleLabel(source.domainView.role).toLowerCase()})`);
   }
+  if (source.signedInLink)
+    parts.push(`Anyone signed in (${roleLabel(source.signedInLink.role).toLowerCase()})`);
   const people = source.members + source.invites;
   if (people > 0) parts.push(`${people} ${people === 1 ? "person" : "people"}`);
   return parts.join(" · ");
@@ -446,7 +450,10 @@ function PageSharing({
       ![401, 403, 404].includes(stateError?.status ?? -1));
   const linkAccess = manage ? linkAccessProjection(value) : null;
   proofExpired.current = !!linkAccess?.expired;
-  const audience = linkAccess?.organization?.name ?? linkAccess?.domain;
+  const audience =
+    linkAccess?.organization?.name ??
+    linkAccess?.domain ??
+    (linkAccess?.signedIn ? "Anyone signed in" : null);
   const pending = value?.invites?.length ?? 0;
   const inheritedPages = value?.inheritedFrom ?? [];
   const summary = [

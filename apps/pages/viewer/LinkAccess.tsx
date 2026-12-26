@@ -6,7 +6,7 @@ import { ROLE_LABELS } from "./sharing-roles.ts";
 export type LinkAccessOption = {
   value: string;
   label: string;
-  kind?: "domain" | "organization";
+  kind?: "domain" | "organization" | "signed-in";
   id?: string;
   disabled?: boolean;
 };
@@ -16,13 +16,15 @@ export type LinkAccessProjection = {
   role: string | null;
   organization?: { id?: string; name: string; role: string } | null;
   domain?: string | null;
+  signedIn?: boolean;
   unverified?: boolean;
   narrowOnly?: boolean;
   expired?: { kind: "domain" | "organization"; name?: string } | null;
 };
 export type LinkAccessChange =
   | { action: "set_domain_view"; domain: string | null; role?: string }
-  | { action: "set_organization_access"; organization_id: string | null; role?: string };
+  | { action: "set_organization_access"; organization_id: string | null; role?: string }
+  | { action: "set_signed_in_link"; role: string | null };
 export type LinkAccessProps = {
   linkAccess: LinkAccessProjection;
   resource: string;
@@ -41,12 +43,13 @@ const ROLES = Object.keys(ROLE_LABELS);
 
 /**
  * The owner's "Link access" control for a Page or a Project: Restricted, then
- * each organization, then each company domain, from `linkAccess`
+ * each organization, each company domain and anyone signed in, from `linkAccess`
  * (`linkAccessProjection` in sharing-projection.ts), and the role the stored
  * audience gives. `resource` names what is shared ("Page" or "Project").
  * `onChange` receives the sharing action to send: choosing an audience sets
  * it at the stored audience's role or Can view, choosing a role sets it on
  * the stored audience, and Restricted clears whichever audience is stored.
+ * Anyone signed in can view or comment, never edit.
  * When the owner can't prove a stored company domain now (`narrowOnly`), only
  * lower roles are offered, as the host allows.
  * `onRefresh` reads sharing again after the owner signs in again in another
@@ -65,7 +68,9 @@ export function LinkAccess({
   const grant = (option: LinkAccessOption, role: string): LinkAccessChange =>
     option.kind === "domain"
       ? { action: "set_domain_view", domain: option.value, role }
-      : { action: "set_organization_access", organization_id: option.id ?? null, role };
+      : option.kind === "signed-in"
+        ? { action: "set_signed_in_link", role }
+        : { action: "set_organization_access", organization_id: option.id ?? null, role };
 
   function choose(selected: string) {
     const option = linkAccess.options.find((candidate) => candidate.value === selected);
@@ -73,7 +78,9 @@ export function LinkAccess({
       return onChange(
         linkAccess.organization
           ? { action: "set_organization_access", organization_id: null }
-          : { action: "set_domain_view", domain: null },
+          : linkAccess.signedIn
+            ? { action: "set_signed_in_link", role: null }
+            : { action: "set_domain_view", domain: null },
       );
     onChange(grant(option, linkAccess.role ?? "viewer"));
   }
@@ -112,15 +119,17 @@ export function LinkAccess({
             disabled={busy || (linkAccess.unverified && !linkAccess.narrowOnly)}
             onChange={(event) => chooseRole(event.target.value)}
           >
-            {Object.entries(ROLE_LABELS).map(([role, label], rank) => (
-              <option
-                key={role}
-                value={role}
-                disabled={linkAccess.narrowOnly && rank > ROLES.indexOf(currentRole)}
-              >
-                {label}
-              </option>
-            ))}
+            {Object.entries(ROLE_LABELS).map(([role, label], rank) =>
+              linkAccess.signedIn && role === "editor" ? null : (
+                <option
+                  key={role}
+                  value={role}
+                  disabled={linkAccess.narrowOnly && rank > ROLES.indexOf(currentRole)}
+                >
+                  {label}
+                </option>
+              ),
+            )}
           </select>
         </>
       )}
@@ -135,6 +144,11 @@ export function LinkAccess({
           <>
             <strong>{roleLabel(linkAccess.role)}.</strong> People who sign in with a verified{" "}
             {linkAccess.domain} email can open the link. They are not added to the people list.
+          </>
+        ) : linkAccess.signedIn ? (
+          <>
+            <strong>{roleLabel(linkAccess.role)}.</strong> Anyone who signs in can open the link and
+            read the comments. They are not added to the people list.
           </>
         ) : (
           `Only you and invited people can open this ${resource}.`
