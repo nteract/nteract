@@ -541,13 +541,20 @@ export function prepareTableMutation(
           const current = table.cell(id, columnId) ?? null;
           // A write that already landed is a retry, not a conflict.
           const landed = Object.hasOwn(cells, columnId) && !writes.has(columnId);
-          if (current !== seen && !landed)
-            throw new TableRefusal(
-              409,
-              "cell_changed",
-              `Row "${id}", column "${columnId}" changed since you read it.`,
-              { row_id: id, column_id: columnId, current },
-            );
+          if (current === seen || landed) continue;
+          // One code for both, because a tab whose column changed type also
+          // sends a value the column can't hold, and `cell_changed` is what
+          // lets its person choose which value to keep.
+          const { type } = columns.get(columnId)!;
+          const problem = seen === null ? null : cellProblem(type, seen);
+          throw new TableRefusal(
+            409,
+            "cell_changed",
+            problem
+              ? `Row "${id}", column "${columnId}": expected can't match this cell. ${seen === "" ? "An empty cell is null" : `A ${type} cell ${problem}`}.`
+              : `Row "${id}", column "${columnId}" changed since you read it.`,
+            { row_id: id, column_id: columnId, current },
+          );
         }
       }
       if (!exists) {

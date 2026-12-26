@@ -1122,8 +1122,9 @@ a Page revision first.
 - \`upsert_rows\` creates a missing row and merges cells into an existing one.
 - \`patch_rows\` merges cells and refuses a missing row with \`row_not_found\`.
   \`expected: {"score": 0.71}\` on a patch refuses with \`cell_changed\` if
-  someone changed that cell since you read it. It may name any column of the
-  row, written or not.
+  someone changed that cell since you read it. Send values as \`read_table\`
+  returns them: \`0.71\`, not \`"0.71"\`. It may name any column of the row,
+  written or not.
 - \`delete_rows\` takes row IDs. An ID already gone is ignored.
 
 A column you leave out of \`cells\` keeps its value, so a person's edit to
