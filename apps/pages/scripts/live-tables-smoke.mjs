@@ -516,6 +516,7 @@ try {
   });
   await phone.goto(`${origin}/p/${pageId}`);
   await expect(table(phone).locator(".live-table-card").first()).toBeVisible({ timeout: 30000 });
+  await expect(table(phone).getByRole("button", { name: "Save view" })).toHaveCount(0);
   await table(phone).scrollIntoViewIfNeeded();
   await phone.waitForTimeout(600);
   await phone.screenshot({ path: `${output}/live-table-phone-cards.png` });
