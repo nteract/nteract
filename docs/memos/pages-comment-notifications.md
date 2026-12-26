@@ -12,8 +12,8 @@ Page hosts push and Catalogs store. `/api/tools` reads the inbox and takes
 read marks, and the library's Inbox shows it. An agent reads its queue with
 `list_page_comments` without a Page, and there is no Recent comments dialog
 or `list_comment_activity` tool. The badge counts the threads waiting on the
-person ([Decided](#decided)); one choice is open
-([Decisions needed](#decisions-needed)).
+person, and a line on tool results tells an agent of its own
+([Decided](#decided)).
 
 ## The need
 
@@ -267,11 +267,11 @@ are accounts, and an agent's account has a Catalog.
 Pages lists 17 tools to an agent, 18 with search on. A tool that exists to
 be polled adds a schema to every session and asks the agent to remember to
 call it. Reading the queue should cost neither, so the inbox adds no tool.
-Three ways to read it, which can ship together. The second is built
-([Decided](#decided)); the other two are proposals:
+Three ways to read it, which can ship together. The first two are built
+([Decided](#decided)); the third is a proposal:
 
 - **A line on answers the agent already gets.** A tool result says how many
-  threads wait on agents and on which Pages. An agent learns of a reply as a
+  threads wait on agents. An agent learns of a reply as a
   side effect of working, the way a harness tells it that notifications are
   pending. It costs no call and no schema. It reaches an agent only while
   the agent is using Pages, and it needs the caller's Catalog on calls that
@@ -297,7 +297,7 @@ spoke last and keeps no marks.
 
 | Harness | Mechanism | Reaches an idle agent | State |
 | --- | --- | --- | --- |
-| Any | The line on tool results, and `list_page_comments` without a Page | No | The queue read is built; the line on tool results is not |
+| Any | The line on tool results, and `list_page_comments` without a Page | No | Built |
 | Any that runs a tool in the background | `wait_seconds` on that same read, which holds the call until a thread arrives | While the session runs | Built. Claude Code moves an MCP call to the background after two minutes and aborts an HTTP call idle for five, so a call returns within 50 seconds and the agent calls again |
 | ChatGPT, and other clients of MCP Events | `events/subscribe` with a signed webhook, or `events/poll` | Yes; an event starts a task run | Built: [MCP Events](../../apps/pages/REFERENCE.md#mcp-events) |
 | Claude Code | A `UserPromptSubmit` or `SessionStart` hook that adds "N threads waiting" | No; only when a turn runs | Works with the queue read; a plugin can ship the hook |
@@ -316,6 +316,13 @@ harnesses with background calls. All three are built.
 
 ## Decided
 
+- **An agent hears of its queue without asking.** A tool result carries
+  `comments_waiting`, a count and how to read the queue
+  ([waiting-comments.ts](../../apps/pages/worker/waiting-comments.ts)). It is
+  said once per arrival, since a queue can hold threads for weeks and a line
+  on every answer would be noise. It names no Page: the count confirms no
+  access, and a title is text a person wrote. A count for each Page in
+  `list_pages` is not built.
 - **An agent reads its queue with `list_page_comments` without a Page.**
   The MCP edge runs the call as the inbox read with `view: "agents"`
   ([mcp.ts](../../apps/pages/mcp.ts)), so the queue has one copy of its
@@ -337,13 +344,6 @@ harnesses with background calls. All three are built.
   person whose access to a shared Page lapsed can therefore see a badge for
   threads the inbox does not list. The screen then says the threads are on
   Pages the account can't open, and Mark all read clears them.
-
-## Decisions needed
-
-1. **Whether an agent also hears of its queue without asking.** The line on
-   tool results and the waiting count on `list_pages`
-   ([The queue, without a new tool](#the-queue-without-a-new-tool)). The
-   proposal is the line on tool results.
 
 ## Wider reach, later
 

@@ -271,6 +271,8 @@ test("Pages-issued tokens authenticate MCP and each host-only forwarding hop loc
     { status: 403 },
   );
   const identities = [];
+  // Without the count beside each call (waiting-comments.ts), a call is one hop.
+  f.env.PAGES_COMMENT_INBOX = "false";
   const namespace = {
     getByName() {
       return {

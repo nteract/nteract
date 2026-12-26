@@ -206,11 +206,14 @@ import {
   CARDS_LANE,
   CARDS_LANE_HEADER,
   CATALOG_LANE_HEADER,
+  COUNT_WAITING_OPERATION,
   EVENT_OPERATIONS,
   INBOX_LANE,
   INBOX_OPERATIONS,
   SEARCH_LANE,
 } from "./catalog-lanes.ts";
+import { commentInboxEnabled } from "./comment-inbox-gate.ts";
+import { waitingCommentsStore, waitingCount } from "./waiting-comments.ts";
 import { legibleEnv, withRepeatSafety } from "./host-busy.ts";
 import { checkArguments, hostArguments } from "./tool-arguments.ts";
 import { handleLinkPreview, readLinkRoute } from "./link-previews.ts";
@@ -238,6 +241,7 @@ type GatewayEnv = import("./project-content.ts").ProjectContentEnv &
     PAGES_OUTPUT_FRAME_URL?: string;
     PAGES_CLOUDFLARE_WEB_ANALYTICS?: string;
     PAGES_RENDER_LINKS?: string;
+    PAGES_COMMENT_INBOX?: string;
     PAGES_THEME_TOKENS?: string;
     PAGES_BRAND_NAME?: string;
     PAGES_BRAND_MARK_URL?: string;
@@ -477,7 +481,8 @@ const safeToRepeat = (operation: string, args: Args) => {
 /** Run one public tool call. `call` is the call as its caller sent it,
  * `{ transport, operation, args }` in the API's names, checked against the
  * arguments its operation takes (tool-arguments.ts) once the credential may
- * make the call: a credential that can't learns that first. */
+ * make the call: a credential that can't learns that first. `accepted` runs once
+ * they pass, as the call's own work starts. */
 async function invoke(
   request: Request,
   env: GatewayEnv,
@@ -485,6 +490,7 @@ async function invoke(
   input: unknown = {},
   seen?: Seen,
   call?: Parameters<typeof checkArguments>[0],
+  accepted: () => void = noop,
 ) {
   const rest = call?.transport === "http-rest";
   const events = call?.transport === EVENTS_TRANSPORT && EVENT_OPERATIONS.includes(operation);
@@ -510,6 +516,7 @@ async function invoke(
     const read = operation.startsWith("get_");
     if (!read) requireWrite(identity);
     if (call) checkArguments(call, identity);
+    accepted();
     if (operation.endsWith("project_access")) {
       requireSpaceIdArgument(args.space_id);
       const response = await env.CATALOGS.getByName(identity.principal).fetch(
@@ -525,6 +532,7 @@ async function invoke(
   }
   if (!READ_OPERATIONS.includes(operation)) requireWrite(identity);
   if (call) checkArguments(call, identity);
+  accepted();
   if (["get_space", "update_space", "delete_project"].includes(operation))
     requireSpaceIdArgument(args.space_id);
   if (operation === "page_cards") return await pageCards(request, env, identity, args);
@@ -1002,6 +1010,25 @@ async function commentInbox(
       ),
     ),
   );
+}
+
+/** How many threads wait on an agent in the caller's own Catalog
+ * (waiting-comments.ts), or null without a usable answer. */
+async function countWaitingComments(request: Request, env: GatewayEnv, principal: string) {
+  const internal = forwarded(request, "/internal/catalog", {
+    operation: COUNT_WAITING_OPERATION,
+    arguments: {},
+  });
+  internal.headers.set(CATALOG_LANE_HEADER, INBOX_LANE);
+  const response = await withinToolDeadline(
+    async (signal) =>
+      bufferedResponse(
+        await untilAborted(env.CATALOGS.getByName(principal).fetch(internal, { signal }), signal),
+        signal,
+      ),
+    { safe: true },
+  );
+  return response.ok ? waitingCount(await response.json()) : null;
 }
 
 /** Headers on every render answer, refusals included: no search index, no
@@ -1778,6 +1805,8 @@ const gateway = {
           );
         }
         const identity = await beforeAnyChange(authenticate(request, env));
+        const waiting =
+          env.DB && commentInboxEnabled(env) ? waitingCommentsStore(env.DB) : undefined;
         return await handleMcp(
           request,
           async (operation, args, { kind = "tool", agent, client } = {}) => {
@@ -1799,11 +1828,28 @@ const gateway = {
             try {
               response = await invokeProjectApi(
                 (internal, internalArgs) =>
-                  invoke(invocationRequest, env, internal, internalArgs, usage.seen, {
-                    transport: kind === "event" ? EVENTS_TRANSPORT : "mcp",
-                    operation,
-                    args,
-                  }),
+                  invoke(
+                    invocationRequest,
+                    env,
+                    internal,
+                    internalArgs,
+                    usage.seen,
+                    {
+                      transport: kind === "event" ? EVENTS_TRANSPORT : "mcp",
+                      operation,
+                      args,
+                    },
+                    // The queue read's own answer says more than a count.
+                    waiting && kind === "tool" && !INBOX_OPERATIONS.includes(operation)
+                      ? () =>
+                          holdUntilSettled(
+                            ctx,
+                            waiting.refresh(identity.principal, () =>
+                              countWaitingComments(mcpRequest, env, identity.principal),
+                            ),
+                          )
+                      : undefined,
+                  ),
                 operation,
                 args,
               );
@@ -1815,6 +1861,14 @@ const gateway = {
           env,
           {
             canShare: maySharePages(identity),
+            ...(waiting && {
+              waitingComments: async (client) => {
+                const asking =
+                  client === undefined ? request : await withModernMcpClient(request, client);
+                const session = await sessionTag(asking, identity.principal);
+                return waiting.view(identity.principal, session ?? "");
+              },
+            }),
             onInitialize: (params) => {
               const declared = declaredLabels(request);
               const mcpClient = mcpClientLabel(params.clientInfo);

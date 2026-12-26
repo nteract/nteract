@@ -72,6 +72,7 @@ import { forwardedPageLimit, quotaError } from "./page-quota.ts";
 import { AfterQueue, serialQueue } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import {
+  COUNT_WAITING_OPERATION,
   EVENT_OPERATIONS,
   INBOX_OPERATIONS,
   OPEN_CATALOG_PATH,
@@ -101,6 +102,7 @@ import {
   applyInboxPush,
   applyInboxRemoval,
   commentInboxExists,
+  inboxWaitingOnAgents,
   migrateCommentInbox,
 } from "./user-comment-inbox.ts";
 import { CatalogAlarm, type AlarmStorage } from "./catalog-alarm.ts";
@@ -850,7 +852,9 @@ export class Catalog {
         lane === "inbox" &&
         !(
           typeof body.operation === "string" &&
-          [...INBOX_OPERATIONS, ...EVENT_OPERATIONS].includes(body.operation)
+          [...INBOX_OPERATIONS, COUNT_WAITING_OPERATION, ...EVENT_OPERATIONS].includes(
+            body.operation,
+          )
         )
       )
         throw new HttpError(
@@ -886,6 +890,10 @@ export class Catalog {
       if (body.operation === "search_pages") return await this.searchPages(request, identity, args);
       if (INBOX_OPERATIONS.includes(body.operation))
         return await this.commentInboxCall(request, identity, body.operation, args);
+      if (body.operation === COUNT_WAITING_OPERATION) {
+        const storage = this.commentInboxStorage();
+        return json(storage ? inboxWaitingOnAgents(storage) : { threads: 0, newest: 0 });
+      }
       if (EVENT_OPERATIONS.includes(body.operation))
         return await this.eventsCall(request, identity, body.operation, args);
       if (body.operation === "list_spaces") {

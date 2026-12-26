@@ -57,8 +57,10 @@
  *   (inbox-wait.ts). MCP Events (mcp-events.ts) runs here too: its
  *   source is this inbox, it writes only its own tables, it reads `page/`
  *   keys without writing them, and a subscribe awaits the callback it checks.
+ *   The count in COUNT_WAITING_OPERATION is one query and awaits nothing.
  *   The Catalog checks that a `/internal/catalog` request in this lane names
- *   one of INBOX_OPERATIONS or EVENT_OPERATIONS and refuses anything else.
+ *   that, or one of INBOX_OPERATIONS or EVENT_OPERATIONS, and refuses anything
+ *   else.
  *
  * An account's own first request also records that its Catalog exists
  * (`Catalog.place`). That writes Catalog keys, so from the `cards`, `search`
@@ -68,7 +70,7 @@
  * The gateway builds every Catalog forward with `forwarded()`, which copies
  * only an allowlist of the caller's headers, so a client can't send
  * CATALOG_LANE_HEADER through it. Only the gateway's `allowedCards`,
- * `searchPages` and `commentInbox` set it.
+ * `searchPages`, `commentInbox` and `countWaitingComments` set it.
  */
 export const CATALOG_LANE_HEADER = "x-pages-catalog-lane";
 /** The `cards` lane's header name, CATALOG_LANE_HEADER. */
@@ -83,6 +85,9 @@ export const OPEN_CATALOG_PATH = "/internal/open";
 
 /** The `/internal/catalog` operations of the `inbox` lane. */
 export const INBOX_OPERATIONS = Object.freeze(["list_comment_inbox", "mark_comment_inbox_read"]);
+/** How many threads wait on an agent (waiting-comments.ts), also in the `inbox`
+ * lane. The gateway asks beside an MCP tool call; no caller can name it. */
+export const COUNT_WAITING_OPERATION = "count_waiting_comments";
 /** MCP Events' operations (mcp-events.ts), also in the `inbox` lane. Only
  * /mcp's `events/*` methods reach them. */
 export const EVENT_OPERATIONS = Object.freeze([
