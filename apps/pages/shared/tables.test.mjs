@@ -339,6 +339,26 @@ test("rows left sharing a position by a merge can still be inserted between", ()
   assert.deepEqual(ids(next), ["a", "x", "b", "c"]);
 });
 
+test("an expected value the column can't hold is told so, not that the cell changed", () => {
+  const doc = start([{ row_id: "a", cells: { score: 4321, done: true } }]);
+  const patch = (expected) => ({ patch_rows: [{ row_id: "a", cells: { name: "B" }, expected }] });
+  const told = (expected, message, current) =>
+    assert.throws(
+      () => write(doc, patch(expected)),
+      (error) => {
+        assert.equal(error.code, "cell_changed");
+        assert.match(error.message, message);
+        assert.equal(error.details.current, current);
+        return true;
+      },
+    );
+  told({ score: "4321" }, /A number cell takes a number\.$/, 4321);
+  told({ done: "true" }, /A checkbox cell takes true or false\.$/, true);
+  told({ notes: "" }, /An empty cell is null\.$/, null);
+  told({ score: 1 }, /changed since you read it/, 4321);
+  told({ score: null }, /changed since you read it/, 4321);
+});
+
 test("expected may name any column of the row", () => {
   const doc = start([{ row_id: "a", cells: { name: "A", score: 1 } }]);
   const patch = (expected) => ({ patch_rows: [{ row_id: "a", cells: { name: "B" }, expected }] });
