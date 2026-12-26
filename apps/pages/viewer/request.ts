@@ -219,6 +219,9 @@ export async function request(
           code: record?.code,
           ...(record?.retryable === true && { retryable: true }),
           ...(retryAfterMs !== undefined && { retryAfterMs }),
+          // A refused live table edit carries the cell's value now.
+          ...(record?.code === "cell_changed" && { current: record.current ?? null }),
+          ...(record?.code === "table_changed" && { seq: Number(record.seq) || 0 }),
         });
       }
       return body;

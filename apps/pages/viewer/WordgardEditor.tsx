@@ -125,6 +125,7 @@ import {
 import { wordgardViews } from "./wordgard-views.ts";
 import { viewHeights } from "./view-heights.ts";
 import { sourcesAnswer$ } from "./page-source-store.ts";
+import { Store } from "./store.ts";
 import { DATASET_ACCEPT } from "../shared/dataset-assets.ts";
 import { markdownShortcuts } from "./wordgard-shortcuts.ts";
 import { displaySymbols } from "./wordgard-symbols.ts";
@@ -148,6 +149,7 @@ import {
 } from "./wordgard-collaboration.ts";
 import { wordgardWidgets, wordgardCodeLanguages } from "./wordgard-widgets.ts";
 import { wordgardDataframes } from "./wordgard-dataframes.ts";
+import { insertLiveTable, wordgardLiveTables } from "./wordgard-live-tables.ts";
 import { storedBinding } from "./dataframe-binding.ts";
 import { COMMENT_ACCESS_EVENT } from "./embed-discussion.ts";
 import { wordgardImages } from "./wordgard-images.ts";
@@ -281,6 +283,7 @@ export type WordgardReplica = {
   } | null;
   pageSources?: import("./page-source-store.ts").PageSourceStore | null;
   views?: import("./wordgard-views.ts").ViewReplicasLike | null;
+  tables?: Pick<import("./table-replicas.ts").TableReplicas, "hold"> | null;
   identity?: { principal?: string | null } | null;
   presenceValue?: { block_id?: string } | null;
   publishPresence: (
@@ -384,6 +387,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
   const toolbarUsable = editable || commentable;
   const latest = useRef(props);
   latest.current = props;
+  const tablesEditable = useRef(new Store(false));
   // The Project whose content this is, if it is one (current-page.ts).
 
   const currentProject: import("react").RefObject<string | null> = useRef(null);
@@ -753,6 +757,11 @@ export function WordgardEditor(props: WordgardEditorProps) {
             account: replica.identity?.principal,
             pageId: replica.doc.page_id,
           }),
+        }),
+        wordgardLiveTables({
+          pageId: replica.doc.page_id ?? replica.pageId,
+          tables: replica.tables ?? null,
+          editable$: tablesEditable.current,
         }),
         // A click selects an image while editing and expands it while
         // reading; Expand and Comment sit in its corner.
@@ -1532,6 +1541,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
     };
   }, [replica, id]);
   useLayoutEffect(() => flushGlide.current(), [remoteCarets]);
+  useLayoutEffect(() => {
+    tablesEditable.current.update(() => editable && replica.canWrite !== false);
+  });
   useEffect(() => {
     const editor = view.current;
     if (!editor) return;
@@ -1735,6 +1747,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       if (name === "link") return openLink();
       const tableCommand = TABLE_COMMANDS[name];
       if (name === "table") insertTable(editor);
+      else if (name === "live-table") insertLiveTable(editor, replica.tables).catch(report);
       else if (tableCommand) {
         if (!selectedTable(editor.state)) return;
         if (tableCommand.length === 2) Command.dispatch(editor, tableCommand[0], tableCommand[1]);

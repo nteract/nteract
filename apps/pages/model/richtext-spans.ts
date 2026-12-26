@@ -10,6 +10,7 @@ import {
   markerType,
 } from "./node-registry.ts";
 import { DATAFRAME_BLOCK, parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
+import { TABLE_BLOCK, readTableNode } from "../shared/tables.ts";
 import { VIEW_BLOCK, readViewNode } from "../shared/views.ts";
 import { PagesUnknownBlock, PagesUnknownEmbed, decode, encode, schema } from "./wordgard-doc.ts";
 import { noticeNode, treeMarkdown } from "./markdown-serializer.ts";
@@ -49,6 +50,8 @@ export function markdownlessNode(
       return DATAFRAME_BLOCK;
     if (type === VIEW_BLOCK && parents.some((parent) => TEXT_CONTAINERS.has(parent)))
       return VIEW_BLOCK;
+    if (type === TABLE_BLOCK && parents.some((parent) => TEXT_CONTAINERS.has(parent)))
+      return TABLE_BLOCK;
     for (const name of [type, ...parents]) if (!isKnownBlock(name)) return name;
   }
   const notice = noticeNode(readTree(block));
@@ -187,6 +190,15 @@ export function validateRichSpans(spans: readonly A.Span[], maxBytes: number = 2
         )
       )
         throw Error("Invalid view: view_id must be a view id");
+      if (
+        type === TABLE_BLOCK &&
+        !readTableNode(
+          Object.fromEntries(
+            Object.entries(attrs).map(([k, v]) => [k, A.isImmutableString(v) ? String(v) : v]),
+          ),
+        )
+      )
+        throw Error("Invalid live table: table_id must be a table id");
     } else throw Error("Unsupported rich span");
   }
   const decoded = decode(codeTextUnmarked(spans));

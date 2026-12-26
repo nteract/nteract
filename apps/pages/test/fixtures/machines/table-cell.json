@@ -1,0 +1,1931 @@
+{
+  "machine": "table-cell",
+  "description": "One edited cell of a live table, from a person's commit to the host's confirmation. The host is the table's only writer: a cell sends one write at a time with the value the person saw, keeps showing theirs until the synced copy reaches the acknowledged mutation, and asks when someone else changed the cell first. Runs against viewer/table-cell-machine.ts in viewer/table-cell-machine.test.mjs.",
+  "states": [
+    "idle",
+    "saving",
+    "retrying",
+    "settling",
+    "conflict",
+    "refused"
+  ],
+  "events": [
+    "commit",
+    "invalid",
+    "saved",
+    "changed",
+    "refused",
+    "failed",
+    "timer",
+    "synced",
+    "keep",
+    "discard"
+  ],
+  "unreachable": [],
+  "cases": {
+    "saving/saved": [
+      "synced",
+      "behind",
+      "queued",
+      "queued-same",
+      "queued-invalid"
+    ],
+    "saving/changed": [
+      "sent",
+      "queued",
+      "queued-invalid"
+    ],
+    "saving/refused": [
+      "sent",
+      "queued",
+      "queued-invalid"
+    ],
+    "saving/failed": [
+      "sent",
+      "queued",
+      "queued-invalid"
+    ],
+    "retrying/timer": [
+      "same",
+      "newer",
+      "invalid",
+      "stale"
+    ],
+    "settling/synced": [
+      "reached",
+      "behind"
+    ],
+    "retrying/commit": [
+      "valid",
+      "invalid"
+    ],
+    "refused/commit": [
+      "corrected",
+      "as-it-was"
+    ]
+  },
+  "rows": [
+    {
+      "label": "a commit sends the value with what the person saw",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "commit",
+        "value": "D",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "D",
+          "base": "A",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "send",
+            "value": "D",
+            "expected": "A",
+            "attempt": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "text that isn't the column's type is refused without a send",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "invalid",
+        "value": "y",
+        "message": "No.",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "y",
+          "message": "No.",
+          "base": "A"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "a second commit waits for the first",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "commit",
+        "value": "D",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 1,
+          "queued": {
+            "value": "D"
+          }
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "a third commit replaces the second",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "C"
+        }
+      },
+      "event": {
+        "type": "commit",
+        "value": "D",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 1,
+          "queued": {
+            "value": "D"
+          }
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the synced copy already holds the write",
+      "case": "synced",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "saved",
+        "seq": 7,
+        "synced": 7
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the synced copy is behind the write",
+      "case": "behind",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "saved",
+        "seq": 7,
+        "synced": 6
+      },
+      "expect": {
+        "state": {
+          "name": "settling",
+          "value": "B",
+          "seq": 7
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the waiting value builds on the one that landed",
+      "case": "queued",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "C"
+        }
+      },
+      "event": {
+        "type": "saved",
+        "seq": 7,
+        "synced": 6
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "C",
+          "base": "B",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "send",
+            "value": "C",
+            "expected": "B",
+            "attempt": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "a waiting value equal to the one that landed isn't sent",
+      "case": "queued-same",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "B"
+        }
+      },
+      "event": {
+        "type": "saved",
+        "seq": 7,
+        "synced": 6
+      },
+      "expect": {
+        "state": {
+          "name": "settling",
+          "value": "B",
+          "seq": 7
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "someone changed the cell first",
+      "case": "sent",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "changed",
+        "current": "T"
+      },
+      "expect": {
+        "state": {
+          "name": "conflict",
+          "value": "B",
+          "theirs": "T"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the conflict is over the person's latest value",
+      "case": "queued",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "C"
+        }
+      },
+      "event": {
+        "type": "changed",
+        "current": "T"
+      },
+      "expect": {
+        "state": {
+          "name": "conflict",
+          "value": "C",
+          "theirs": "T"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the host refused the value",
+      "case": "sent",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "refused",
+        "message": "Too long."
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "B",
+          "message": "Too long.",
+          "base": "A"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the waiting value replaces the refused one",
+      "case": "queued",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "C"
+        }
+      },
+      "event": {
+        "type": "refused",
+        "message": "Too long."
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "C",
+          "base": "A",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "send",
+            "value": "C",
+            "expected": "A",
+            "attempt": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "no answer waits to retry",
+      "case": "sent",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "failed"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "B",
+          "base": "A",
+          "attempt": 1,
+          "landed": "B"
+        },
+        "effects": [
+          {
+            "type": "schedule",
+            "attempt": 1,
+            "delay": 500
+          }
+        ]
+      }
+    },
+    {
+      "label": "the retry remembers what may have landed",
+      "case": "queued",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "C"
+        }
+      },
+      "event": {
+        "type": "failed"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "C",
+          "base": "A",
+          "attempt": 1,
+          "landed": "B"
+        },
+        "effects": [
+          {
+            "type": "schedule",
+            "attempt": 1,
+            "delay": 500
+          }
+        ]
+      }
+    },
+    {
+      "label": "the wait stops growing at 15 seconds",
+      "case": "sent",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 9
+      },
+      "event": {
+        "type": "failed"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "B",
+          "base": "A",
+          "attempt": 9,
+          "landed": "B"
+        },
+        "effects": [
+          {
+            "type": "schedule",
+            "attempt": 9,
+            "delay": 15000
+          }
+        ]
+      }
+    },
+    {
+      "label": "a commit during the wait keeps the timer",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "commit",
+        "value": "D",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "D",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B"
+        },
+        "effects": []
+      },
+      "case": "valid"
+    },
+    {
+      "label": "the same write goes again",
+      "case": "same",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "timer",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 3
+        },
+        "effects": [
+          {
+            "type": "send",
+            "value": "B",
+            "expected": "A",
+            "attempt": 3
+          }
+        ]
+      }
+    },
+    {
+      "label": "the write that may have landed settles before the newer value",
+      "case": "newer",
+      "state": {
+        "name": "retrying",
+        "value": "C",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "timer",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 3,
+          "queued": {
+            "value": "C"
+          }
+        },
+        "effects": [
+          {
+            "type": "send",
+            "value": "B",
+            "expected": "A",
+            "attempt": 3
+          }
+        ]
+      }
+    },
+    {
+      "label": "an earlier attempt's timer",
+      "case": "stale",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "timer",
+        "attempt": 1
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "B",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B"
+        },
+        "effects": [],
+        "rejected": "an earlier attempt's timer"
+      }
+    },
+    {
+      "label": "a commit builds on the confirmed value",
+      "state": {
+        "name": "settling",
+        "value": "B",
+        "seq": 7
+      },
+      "event": {
+        "type": "commit",
+        "value": "D",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "D",
+          "base": "B",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "send",
+            "value": "D",
+            "expected": "B",
+            "attempt": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "bad text after a confirmed write",
+      "state": {
+        "name": "settling",
+        "value": "B",
+        "seq": 7
+      },
+      "event": {
+        "type": "invalid",
+        "value": "y",
+        "message": "No.",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "y",
+          "message": "No.",
+          "base": "B"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the copy reached the write",
+      "case": "reached",
+      "state": {
+        "name": "settling",
+        "value": "B",
+        "seq": 7
+      },
+      "event": {
+        "type": "synced",
+        "seq": 7
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the copy is still behind",
+      "case": "behind",
+      "state": {
+        "name": "settling",
+        "value": "B",
+        "seq": 7
+      },
+      "event": {
+        "type": "synced",
+        "seq": 6
+      },
+      "expect": {
+        "state": {
+          "name": "settling",
+          "value": "B",
+          "seq": 7
+        },
+        "effects": [],
+        "rejected": "the copy is still behind"
+      }
+    },
+    {
+      "label": "typing again answers the conflict",
+      "state": {
+        "name": "conflict",
+        "value": "B",
+        "theirs": "T"
+      },
+      "event": {
+        "type": "commit",
+        "value": "D",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "D",
+          "base": "T",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "send",
+            "value": "D",
+            "expected": "T",
+            "attempt": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "bad text during a conflict",
+      "state": {
+        "name": "conflict",
+        "value": "B",
+        "theirs": "T"
+      },
+      "event": {
+        "type": "invalid",
+        "value": "y",
+        "message": "No.",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "y",
+          "message": "No.",
+          "base": "T"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "keep mine writes over the value the person was shown",
+      "state": {
+        "name": "conflict",
+        "value": "B",
+        "theirs": "T"
+      },
+      "event": {
+        "type": "keep"
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "T",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "send",
+            "value": "B",
+            "expected": "T",
+            "attempt": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "use theirs",
+      "state": {
+        "name": "conflict",
+        "value": "B",
+        "theirs": "T"
+      },
+      "event": {
+        "type": "discard"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "a corrected value is a change to what the person last saw",
+      "case": "corrected",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "commit",
+        "value": "D",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "D",
+          "base": "S",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "send",
+            "value": "D",
+            "expected": "S",
+            "attempt": 1
+          }
+        ]
+      }
+    },
+    {
+      "label": "typing back what was there sends nothing",
+      "case": "as-it-was",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "commit",
+        "value": "S",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "another bad value replaces the first",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "invalid",
+        "value": "y",
+        "message": "No.",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "y",
+          "message": "No.",
+          "base": "S"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "a refused value is discarded",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "discard"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "saved doesn't apply in idle",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "saved",
+        "seq": 7,
+        "synced": 6
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "saved doesn't apply in idle"
+      }
+    },
+    {
+      "label": "changed doesn't apply in idle",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "changed",
+        "current": "T"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "changed doesn't apply in idle"
+      }
+    },
+    {
+      "label": "refused doesn't apply in idle",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "refused",
+        "message": "Too long."
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "refused doesn't apply in idle"
+      }
+    },
+    {
+      "label": "failed doesn't apply in idle",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "failed"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "failed doesn't apply in idle"
+      }
+    },
+    {
+      "label": "timer doesn't apply in idle",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "timer",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "timer doesn't apply in idle"
+      }
+    },
+    {
+      "label": "synced doesn't apply in idle",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "synced",
+        "seq": 7
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "synced doesn't apply in idle"
+      }
+    },
+    {
+      "label": "keep doesn't apply in idle",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "keep"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "keep doesn't apply in idle"
+      }
+    },
+    {
+      "label": "discard doesn't apply in idle",
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "discard"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "discard doesn't apply in idle"
+      }
+    },
+    {
+      "label": "timer doesn't apply in saving",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "timer",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 1
+        },
+        "effects": [],
+        "rejected": "timer doesn't apply in saving"
+      }
+    },
+    {
+      "label": "synced doesn't apply in saving",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "synced",
+        "seq": 7
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 1
+        },
+        "effects": [],
+        "rejected": "synced doesn't apply in saving"
+      }
+    },
+    {
+      "label": "keep doesn't apply in saving",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "keep"
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 1
+        },
+        "effects": [],
+        "rejected": "keep doesn't apply in saving"
+      }
+    },
+    {
+      "label": "discard doesn't apply in saving",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "discard"
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 1
+        },
+        "effects": [],
+        "rejected": "discard doesn't apply in saving"
+      }
+    },
+    {
+      "label": "saved doesn't apply in retrying",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "saved",
+        "seq": 7,
+        "synced": 6
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "B",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B"
+        },
+        "effects": [],
+        "rejected": "saved doesn't apply in retrying"
+      }
+    },
+    {
+      "label": "changed doesn't apply in retrying",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "changed",
+        "current": "T"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "B",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B"
+        },
+        "effects": [],
+        "rejected": "changed doesn't apply in retrying"
+      }
+    },
+    {
+      "label": "refused doesn't apply in retrying",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "refused",
+        "message": "Too long."
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "B",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B"
+        },
+        "effects": [],
+        "rejected": "refused doesn't apply in retrying"
+      }
+    },
+    {
+      "label": "failed doesn't apply in retrying",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "failed"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "B",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B"
+        },
+        "effects": [],
+        "rejected": "failed doesn't apply in retrying"
+      }
+    },
+    {
+      "label": "synced doesn't apply in retrying",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "synced",
+        "seq": 7
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "B",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B"
+        },
+        "effects": [],
+        "rejected": "synced doesn't apply in retrying"
+      }
+    },
+    {
+      "label": "keep doesn't apply in retrying",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "keep"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "B",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B"
+        },
+        "effects": [],
+        "rejected": "keep doesn't apply in retrying"
+      }
+    },
+    {
+      "label": "discard doesn't apply in retrying",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "discard"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "B",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B"
+        },
+        "effects": [],
+        "rejected": "discard doesn't apply in retrying"
+      }
+    },
+    {
+      "label": "saved doesn't apply in settling",
+      "state": {
+        "name": "settling",
+        "value": "B",
+        "seq": 7
+      },
+      "event": {
+        "type": "saved",
+        "seq": 7,
+        "synced": 6
+      },
+      "expect": {
+        "state": {
+          "name": "settling",
+          "value": "B",
+          "seq": 7
+        },
+        "effects": [],
+        "rejected": "saved doesn't apply in settling"
+      }
+    },
+    {
+      "label": "changed doesn't apply in settling",
+      "state": {
+        "name": "settling",
+        "value": "B",
+        "seq": 7
+      },
+      "event": {
+        "type": "changed",
+        "current": "T"
+      },
+      "expect": {
+        "state": {
+          "name": "settling",
+          "value": "B",
+          "seq": 7
+        },
+        "effects": [],
+        "rejected": "changed doesn't apply in settling"
+      }
+    },
+    {
+      "label": "refused doesn't apply in settling",
+      "state": {
+        "name": "settling",
+        "value": "B",
+        "seq": 7
+      },
+      "event": {
+        "type": "refused",
+        "message": "Too long."
+      },
+      "expect": {
+        "state": {
+          "name": "settling",
+          "value": "B",
+          "seq": 7
+        },
+        "effects": [],
+        "rejected": "refused doesn't apply in settling"
+      }
+    },
+    {
+      "label": "failed doesn't apply in settling",
+      "state": {
+        "name": "settling",
+        "value": "B",
+        "seq": 7
+      },
+      "event": {
+        "type": "failed"
+      },
+      "expect": {
+        "state": {
+          "name": "settling",
+          "value": "B",
+          "seq": 7
+        },
+        "effects": [],
+        "rejected": "failed doesn't apply in settling"
+      }
+    },
+    {
+      "label": "timer doesn't apply in settling",
+      "state": {
+        "name": "settling",
+        "value": "B",
+        "seq": 7
+      },
+      "event": {
+        "type": "timer",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "settling",
+          "value": "B",
+          "seq": 7
+        },
+        "effects": [],
+        "rejected": "timer doesn't apply in settling"
+      }
+    },
+    {
+      "label": "keep doesn't apply in settling",
+      "state": {
+        "name": "settling",
+        "value": "B",
+        "seq": 7
+      },
+      "event": {
+        "type": "keep"
+      },
+      "expect": {
+        "state": {
+          "name": "settling",
+          "value": "B",
+          "seq": 7
+        },
+        "effects": [],
+        "rejected": "keep doesn't apply in settling"
+      }
+    },
+    {
+      "label": "discard doesn't apply in settling",
+      "state": {
+        "name": "settling",
+        "value": "B",
+        "seq": 7
+      },
+      "event": {
+        "type": "discard"
+      },
+      "expect": {
+        "state": {
+          "name": "settling",
+          "value": "B",
+          "seq": 7
+        },
+        "effects": [],
+        "rejected": "discard doesn't apply in settling"
+      }
+    },
+    {
+      "label": "saved doesn't apply in conflict",
+      "state": {
+        "name": "conflict",
+        "value": "B",
+        "theirs": "T"
+      },
+      "event": {
+        "type": "saved",
+        "seq": 7,
+        "synced": 6
+      },
+      "expect": {
+        "state": {
+          "name": "conflict",
+          "value": "B",
+          "theirs": "T"
+        },
+        "effects": [],
+        "rejected": "saved doesn't apply in conflict"
+      }
+    },
+    {
+      "label": "changed doesn't apply in conflict",
+      "state": {
+        "name": "conflict",
+        "value": "B",
+        "theirs": "T"
+      },
+      "event": {
+        "type": "changed",
+        "current": "T"
+      },
+      "expect": {
+        "state": {
+          "name": "conflict",
+          "value": "B",
+          "theirs": "T"
+        },
+        "effects": [],
+        "rejected": "changed doesn't apply in conflict"
+      }
+    },
+    {
+      "label": "refused doesn't apply in conflict",
+      "state": {
+        "name": "conflict",
+        "value": "B",
+        "theirs": "T"
+      },
+      "event": {
+        "type": "refused",
+        "message": "Too long."
+      },
+      "expect": {
+        "state": {
+          "name": "conflict",
+          "value": "B",
+          "theirs": "T"
+        },
+        "effects": [],
+        "rejected": "refused doesn't apply in conflict"
+      }
+    },
+    {
+      "label": "failed doesn't apply in conflict",
+      "state": {
+        "name": "conflict",
+        "value": "B",
+        "theirs": "T"
+      },
+      "event": {
+        "type": "failed"
+      },
+      "expect": {
+        "state": {
+          "name": "conflict",
+          "value": "B",
+          "theirs": "T"
+        },
+        "effects": [],
+        "rejected": "failed doesn't apply in conflict"
+      }
+    },
+    {
+      "label": "timer doesn't apply in conflict",
+      "state": {
+        "name": "conflict",
+        "value": "B",
+        "theirs": "T"
+      },
+      "event": {
+        "type": "timer",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "conflict",
+          "value": "B",
+          "theirs": "T"
+        },
+        "effects": [],
+        "rejected": "timer doesn't apply in conflict"
+      }
+    },
+    {
+      "label": "synced doesn't apply in conflict",
+      "state": {
+        "name": "conflict",
+        "value": "B",
+        "theirs": "T"
+      },
+      "event": {
+        "type": "synced",
+        "seq": 7
+      },
+      "expect": {
+        "state": {
+          "name": "conflict",
+          "value": "B",
+          "theirs": "T"
+        },
+        "effects": [],
+        "rejected": "synced doesn't apply in conflict"
+      }
+    },
+    {
+      "label": "saved doesn't apply in refused",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "saved",
+        "seq": 7,
+        "synced": 6
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "x",
+          "message": "A number cell takes a number.",
+          "base": "S"
+        },
+        "effects": [],
+        "rejected": "saved doesn't apply in refused"
+      }
+    },
+    {
+      "label": "changed doesn't apply in refused",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "changed",
+        "current": "T"
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "x",
+          "message": "A number cell takes a number.",
+          "base": "S"
+        },
+        "effects": [],
+        "rejected": "changed doesn't apply in refused"
+      }
+    },
+    {
+      "label": "refused doesn't apply in refused",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "refused",
+        "message": "Too long."
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "x",
+          "message": "A number cell takes a number.",
+          "base": "S"
+        },
+        "effects": [],
+        "rejected": "refused doesn't apply in refused"
+      }
+    },
+    {
+      "label": "failed doesn't apply in refused",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "failed"
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "x",
+          "message": "A number cell takes a number.",
+          "base": "S"
+        },
+        "effects": [],
+        "rejected": "failed doesn't apply in refused"
+      }
+    },
+    {
+      "label": "timer doesn't apply in refused",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "timer",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "x",
+          "message": "A number cell takes a number.",
+          "base": "S"
+        },
+        "effects": [],
+        "rejected": "timer doesn't apply in refused"
+      }
+    },
+    {
+      "label": "synced doesn't apply in refused",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "synced",
+        "seq": 7
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "x",
+          "message": "A number cell takes a number.",
+          "base": "S"
+        },
+        "effects": [],
+        "rejected": "synced doesn't apply in refused"
+      }
+    },
+    {
+      "label": "keep doesn't apply in refused",
+      "state": {
+        "name": "refused",
+        "value": "x",
+        "message": "A number cell takes a number.",
+        "base": "S"
+      },
+      "event": {
+        "type": "keep"
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "x",
+          "message": "A number cell takes a number.",
+          "base": "S"
+        },
+        "effects": [],
+        "rejected": "keep doesn't apply in refused"
+      }
+    },
+    {
+      "label": "bad text waits for the write before it",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1
+      },
+      "event": {
+        "type": "invalid",
+        "value": "y",
+        "message": "No.",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 1,
+          "queued": {
+            "value": "y",
+            "message": "No."
+          }
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "bad text during the wait is kept",
+      "state": {
+        "name": "retrying",
+        "value": "B",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B"
+      },
+      "event": {
+        "type": "invalid",
+        "value": "y",
+        "message": "No.",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "y",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B",
+          "message": "No."
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the waiting bad text is refused once the write lands",
+      "case": "queued-invalid",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "y",
+          "message": "No."
+        }
+      },
+      "event": {
+        "type": "saved",
+        "seq": 7,
+        "synced": 6
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "y",
+          "message": "No.",
+          "base": "B"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "bad text hides a conflict it would replace",
+      "case": "queued-invalid",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "y",
+          "message": "No."
+        }
+      },
+      "event": {
+        "type": "changed",
+        "current": "T"
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "y",
+          "message": "No.",
+          "base": "A"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "bad text replaces the refused value",
+      "case": "queued-invalid",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "y",
+          "message": "No."
+        }
+      },
+      "event": {
+        "type": "refused",
+        "message": "Too long."
+      },
+      "expect": {
+        "state": {
+          "name": "refused",
+          "value": "y",
+          "message": "No.",
+          "base": "A"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the retry keeps the bad text",
+      "case": "queued-invalid",
+      "state": {
+        "name": "saving",
+        "value": "B",
+        "base": "A",
+        "attempt": 1,
+        "queued": {
+          "value": "y",
+          "message": "No."
+        }
+      },
+      "event": {
+        "type": "failed"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "y",
+          "base": "A",
+          "attempt": 1,
+          "landed": "B",
+          "message": "No."
+        },
+        "effects": [
+          {
+            "type": "schedule",
+            "attempt": 1,
+            "delay": 500
+          }
+        ]
+      }
+    },
+    {
+      "label": "a good value replaces the bad text",
+      "case": "invalid",
+      "state": {
+        "name": "retrying",
+        "value": "y",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B",
+        "message": "No."
+      },
+      "event": {
+        "type": "commit",
+        "value": "D",
+        "base": "A"
+      },
+      "expect": {
+        "state": {
+          "name": "retrying",
+          "value": "D",
+          "base": "A",
+          "attempt": 2,
+          "landed": "B"
+        },
+        "effects": []
+      }
+    },
+    {
+      "label": "the retry sends what may have landed, never the bad text",
+      "case": "invalid",
+      "state": {
+        "name": "retrying",
+        "value": "y",
+        "base": "A",
+        "attempt": 2,
+        "landed": "B",
+        "message": "No."
+      },
+      "event": {
+        "type": "timer",
+        "attempt": 2
+      },
+      "expect": {
+        "state": {
+          "name": "saving",
+          "value": "B",
+          "base": "A",
+          "attempt": 3,
+          "queued": {
+            "value": "y",
+            "message": "No."
+          }
+        },
+        "effects": [
+          {
+            "type": "send",
+            "value": "B",
+            "expected": "A",
+            "attempt": 3
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -15,6 +15,7 @@ import {
   initializePage,
   applyPageOperation,
   insertedAssets,
+  insertedTables,
   insertedViews,
 } from "../model/page.ts";
 import { atOperation, refusingOperation, withRefusal } from "../model/edit-refusals.ts";
@@ -293,6 +294,7 @@ export interface PageRouterHost {
   ): Promise<unknown>;
   writeViewState(request: Request, identity: PageIdentity, body: PageToolCall): Promise<unknown>;
   viewDocumentIds(): Record<string, string>;
+  readonly tables: import("./page-tables.ts").PageTables;
   profiles(): Record<string, unknown>;
   actorSnapshot(): Record<string, unknown>;
   activityState(): PageActivity;
@@ -931,6 +933,10 @@ export async function run(
         ),
       );
     }
+    if (url.pathname === "/internal/table" && request.method === "POST") {
+      const args = prepared?.args ?? (await pageArguments(request));
+      return json(await host.tables.mutate(request, identity, args as Record<string, unknown>));
+    }
     if (url.pathname === "/internal/card-image/authorize") {
       // A writer's grid card image (card-images.ts): this host's policy
       // and its loaded document decide, never D1.
@@ -1100,6 +1106,7 @@ export async function run(
           host.stateDoc()
             ? derivedDocumentId(loadedPageValue(host.stateUuid, "state UUID"))
             : undefined,
+          host.tables.documentIds(),
         ),
         view_snapshots: pictures,
         recordStorage: "automerge",
@@ -1223,6 +1230,8 @@ export async function run(
         Object.hasOwn(body.arguments, "render")
       )
         return json(await host.renderLink(identity, body.arguments));
+      if (body.operation === "read_table")
+        return json(await host.tables.read(body.arguments ?? {}));
       if (["read_page", "read_page_changes", "list_page_comments"].includes(body.operation)) {
         host.cacheTitle(identity);
         const options: import("./tool-reads.ts").ReadToolOptions &
@@ -1386,6 +1395,8 @@ export async function run(
               ),
           }),
         );
+      if (body.operation === "edit_table")
+        return json(await host.tables.write(request, identity, body));
       if (body.operation !== "edit_page") throw new HttpError(400, "Unknown document operation");
       const editArgs = body.arguments ?? {};
       const ops = Array.isArray(body.arguments?.operations) ? body.arguments.operations : [];
@@ -1537,6 +1548,18 @@ export async function run(
                       "unknown_view",
                     ),
                     { details: { view_ids: held } },
+                  );
+                }
+              for (const tableId of insertedTables(inserts))
+                if (!host.tables.has(tableId)) {
+                  const held = host.tables.ids();
+                  throw Object.assign(
+                    new HttpError(
+                      400,
+                      `No live table "${tableId}" on this Page, which holds ${held.length ? held.join(", ") : "none"}. Create it with edit_table, then insert its node.`,
+                      "unknown_table",
+                    ),
+                    { details: { table_ids: held } },
                   );
                 }
               // The Page queue orders ACL changes; OAuth/key expiry and revocation

@@ -17,6 +17,7 @@ import { ALIGNMENTS, SETTABLE_ATTRS, retypeTargets } from "./model/node-registry
 import { richContentInstructions } from "./model/rich-content-guide.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "./shared/sources.ts";
 import { DATAFRAME_MEDIA_TYPES } from "./shared/dataset-assets.ts";
+import { COLUMN_TYPES, FILTER_OPS } from "./shared/tables.ts";
 import { RENAMED_TOOLS, refusalCode, withBrowserLinks } from "./worker/project-api.ts";
 import { mcpSessionId, usageDropped } from "./worker/usage.ts";
 import { normalizeAgentAssertions } from "./shared/client-provenance.ts";
@@ -291,8 +292,8 @@ const editOperation = {
     remove: { type: "array", items: choice(...MARK_NAMES) },
     all: { ...boolean, description: "format_match: all in node." },
     type: {
-      ...choice(...retypeTargets("paragraph"), "dataframe", "view"),
-      description: "set_node (paragraph/heading) or insert_node (dataframe/view) type.",
+      ...choice(...retypeTargets("paragraph"), "dataframe", "view", "live-table"),
+      description: "set_node (paragraph/heading) or insert_node (dataframe/view/live-table) type.",
     },
     attrs: {
       type: "object",
@@ -302,6 +303,7 @@ const editOperation = {
         title: nullableString,
         media_type: choice(...DATAFRAME_MEDIA_TYPES),
         view_id: string,
+        table_id: string,
         ...Object.fromEntries(
           Object.entries(SETTABLE_ATTRS).map(([name, attr]) => [name, attrSchema(attr)]),
         ),
@@ -309,6 +311,26 @@ const editOperation = {
     },
   },
   required: ["op"],
+};
+// Live tables. A cell value has no one type, and the portable subset has no
+// union, so `cells` says what it holds in words.
+const tableRow = {
+  type: "object",
+  properties: {
+    row_id: string,
+    cells: { type: "object" },
+    after_row_id: nullableString,
+  },
+  required: ["row_id"],
+};
+const tableRows = (description: string, items = tableRow) => ({
+  type: "array",
+  items,
+  description,
+});
+const patchRow = {
+  ...tableRow,
+  properties: { ...tableRow.properties, expected: { type: "object" } },
 };
 /** MCP clients treat an absent hint as its default: a write that is
  * destructive, non-idempotent and open-world. Every tool states all four. */
@@ -569,6 +591,69 @@ export const tools: McpToolDescriptor[] = [
       operations: { type: "array", items: editOperation },
     },
     ["page_id", "revision", "nonce", "operations"],
+    WRITE,
+  ),
+  tool(
+    "read_table",
+    "Read a live table's rows, or list a Page's tables (omit table_id). Pass page_id or project_id, never both. /llms/tables.txt.",
+    {
+      page_id: page,
+      table_id: string,
+      where: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { column_id: string, op: choice(...FILTER_OPS), value: string },
+          required: ["column_id", "op"],
+        },
+      },
+      search: string,
+      sort: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { column_id: string, descending: boolean },
+          required: ["column_id"],
+        },
+      },
+      column_ids: { type: "array", items: string },
+      row_ids: { type: "array", items: string },
+      limit: { ...integer, description: "Default 100, max 1000." },
+      offset: integer,
+    },
+    ["page_id"],
+    READ,
+  ),
+  tool(
+    "edit_table",
+    "Write a live table by row_id; no read or revision needed. title + columns creates it; insert_node places it. Pass page_id or project_id, never both. /llms/tables.txt.",
+    {
+      page_id: page,
+      table_id: string,
+      title: string,
+      columns: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            column_id: string,
+            name: string,
+            type: choice(...COLUMN_TYPES),
+            after_column_id: nullableString,
+          },
+          required: ["column_id"],
+        },
+      },
+      delete_columns: { type: "array", items: string },
+      upsert_rows: tableRows("Create or merge. cells: column_id -> value; null clears."),
+      patch_rows: tableRows(
+        "Merge into existing rows only. expected: values you last read; refused if changed.",
+        patchRow,
+      ),
+      delete_rows: { type: "array", items: string },
+      nonce,
+    },
+    ["page_id", "table_id", "nonce"],
     WRITE,
   ),
   tool(

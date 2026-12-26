@@ -63,8 +63,8 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // number with room under it: a change that adds a sentence to a description
 // does not edit this line. Raise it only as a decision about what agents pay.
 // Connections a person granted sharing carry two more tools and pay for them.
-const TOOL_CATALOG_BUDGET = 20_500;
-const SHARING_CATALOG_BUDGET = 21_500;
+const TOOL_CATALOG_BUDGET = 23_000;
+const SHARING_CATALOG_BUDGET = 24_500;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {
@@ -263,10 +263,12 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     read_page: read,
     read_asset: read,
     read_page_changes: read,
+    read_table: read,
     list_page_comments: read,
     list_projects: read,
     create_page: write,
     edit_page: write,
+    edit_table: write,
     manage_page_comment: write,
     manage_project: write,
     restore_page: write,
@@ -441,6 +443,8 @@ test("every Page tool takes project_id in place of page_id for Project content",
     "list_page_comments",
     "create_page_asset_upload",
     "edit_page",
+    "read_table",
+    "edit_table",
     "manage_page_comment",
   ];
   for (const name of addressed) {
@@ -1107,6 +1111,7 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
               "read_page",
               "read_asset",
               "read_page_changes",
+              "read_table",
               "list_page_comments",
               "list_projects",
             ].includes(tool.name)

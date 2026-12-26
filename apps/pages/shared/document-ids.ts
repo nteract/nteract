@@ -62,6 +62,8 @@ export const SOURCES_LABEL = "pages-sources";
 export const STATE_LABEL = "pages-state";
 /** The label a view document's UUID derives from, with its view id. */
 export const VIEW_LABEL = "pages-view";
+/** The label a live table document's UUID derives from, with its table id. */
+export const TABLE_LABEL = "pages-table";
 
 /**
  * The sources document UUID for a Page.
@@ -91,3 +93,11 @@ export const viewDocUuid = (pageId: string, viewId: string) =>
  */
 export const viewDocumentId = async (pageId: string, viewId: string) =>
   derivedDocumentId(await viewDocUuid(pageId, viewId));
+
+/** The UUID of live table `tableId`'s document on a Page. */
+export const tableDocUuid = (pageId: string, tableId: string) =>
+  derivedDocUuid(TABLE_LABEL, `${pageId}\0${tableId}`);
+
+/** The Automerge Repo document ID of live table `tableId` on a Page. */
+export const tableDocumentId = async (pageId: string, tableId: string) =>
+  derivedDocumentId(await tableDocUuid(pageId, tableId));

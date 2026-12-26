@@ -2897,6 +2897,111 @@ content.
 Trash and restore keep the views. Permanent deletion deletes every listed
 view's document with the Page's, then the `host/view/` keys.
 
+## Live tables
+
+A live table is typed columns and rows with stable ids, stored in its own
+Automerge document of type `pages.table` format 1
+([model/table-doc.ts](model/table-doc.ts)) and owned by one Page. A Page holds
+up to 10, each up to 64 columns and 10,000 rows
+([shared/tables.ts](shared/tables.ts) `TABLE_LIMITS`). Only the host writes
+them. The document's root is:
+
+```
+{
+  format:  1
+  title:   string
+  seq:     the count of mutations that changed the table
+  columns: { [column_id]: { name, type, position } }
+  rows:    { [row_id]: { $position, [column_id]: value } }
+}
+```
+
+A column's type is `text`, `markdown`, `number`, `date`, `url`, `tag` or
+`checkbox`. An empty cell has no key. Rows and columns are maps ordered by
+fractional positions, so inserting one rewrites no other. Strings are immutable
+scalars: two writes to one cell are ordered by the host, not merged.
+
+Document ids, genesis, keys and lifecycle are a view's
+([Identity and storage](#identity-and-storage)), under `host/table/<table_id>`.
+A host that predates tables ignores the keys and opens the Page. The body holds
+a `live-table` leaf naming a `table_id`, behind the `live-table` schema
+feature, so a build without it opens a Page that holds one read-only. Removing
+the node keeps the table; purging the Page removes its tables. Everyone who can
+read the Page can read every table it holds, placed or not, as with its sources
+and views.
+
+A table whose document or journal can't be opened doesn't keep its Page from
+opening. Requests that name it get `503 table_unavailable`, and each tries again
+to open it.
+
+A table's stored history, which holds every past value of its cells, is held to
+2 MiB (`TABLE_LIMITS.history`). Rewriting every row of a table that size takes
+about 125 MB in a local workerd, and a Page's Durable Object has 128 MB.
+Before a write to a table at the limit, the host rewrites the history as one
+snapshot. If that is still at the limit, it refuses the write with
+`409 table_full` before anything is journaled, and the table is read-only. The
+request that reaches the limit is taken whole, so a table can pass it by one
+request, which is at most 1 MiB.
+
+Automerge copies much of a document for each row a change touches.
+`spreadRows` ([table-doc.ts](model/table-doc.ts)) runs when the host or a browser
+loads a table, and before either applies a large change to one, so a rewrite of every row takes a small multiple of the table's
+size and not hundreds of megabytes.
+
+### Table writes
+
+People and agents send the same request, and `prepareTableMutation` checks it
+for both: `title`, `columns`, `delete_columns`, `upsert_rows`, `patch_rows` and
+`delete_rows`, up to 2,000 rows. One request is one Automerge change, applied
+whole or refused whole. Only a request with a `title` and `columns` creates a
+table. Any other request to an id the Page doesn't hold is refused with
+`404 table_not_found`, so a mistyped id never writes to a new table.
+
+- Agents call `edit_table` with a `nonce` and no Page revision. It is journaled
+  in `edit_page`'s lane, so a retry returns the first receipt.
+- Browsers post to `/api/pages/<page_id>/table`. The request isn't journaled:
+  it sets values, so sending it twice changes nothing the second time. The
+  answer's `seq` is the count the browser's synced copy will reach.
+- A row in `patch_rows` may carry `expected`: values its writer last saw, in any
+  column of the row. The host refuses the request with `409 cell_changed` and the
+  cell's `current` value when a cell holds neither the expected value nor the new
+  one.
+- A browser's request may carry `if_seq`. The host refuses it with
+  `409 table_changed` and the table's `seq` unless the table is at that count.
+- An agent's journaled edit that wasn't applied is applied before the next write
+  to its table, so writes are always made one on top of the other.
+
+A table write doesn't move the Page's revision or its `content_updated_at`, and
+rows aren't in Page search.
+
+Agents read with `read_table`, which filters, sorts, picks columns and limits in
+memory. Its answer stops at 128 KiB and says where to continue.
+
+### Table editing in the browser
+
+Each edited cell runs
+[table-cell-machine.ts](viewer/table-cell-machine.ts). It shows the person's
+value from the commit until the synced copy reaches the acknowledged `seq`,
+sends one write at a time with the value the editor opened on, retries an
+unanswered one from 0.5 up to 15 seconds apart, and asks which value to keep on
+`cell_changed`. An editor that closes for any reason but Escape commits its
+text. Text whose row or column someone deleted is shown back to its writer.
+
+Unconfirmed values are held in memory ([table-edits.ts](viewer/table-edits.ts))
+and don't survive a reload. The browser asks before the tab closes with any, and
+they hold back a reload onto a new build.
+
+Adding, renaming, retyping and deleting rows and columns are operations
+([table-history.ts](viewer/table-history.ts)), done one at a time and shown once
+the host has answered. Each request is worked out from the synced copy and sent
+with its `if_seq`, and worked out again if the table has moved on. So a delete
+records exactly what it took, and the undo of an operation, or its redo, leaves a
+row or column that someone has changed since. An undo that no longer applies is
+dropped with a message, so the edit before it can still be undone; one that
+couldn't be sent stays. Undo and redo (Ctrl or Cmd with
+Z, while the table has the focus) are this tab's own and separate from the
+Page's.
+
 ## Authorization
 
 ### Current behavior
@@ -3602,8 +3707,9 @@ document types as `documentFormats`, `{ "pages.page": 3, "pages.comments":
 formats the build writes ([model/document-types.ts](model/document-types.ts)),
 the comments format included, since the comments document is created at
 boot. The host adds `"pages.sources": 1` once it creates the Page's sources
-document. It never adds `pages.view`: each view's format is stored with its
-`host/view/<view_id>` key ([Views](#views)). `recordDocumentFormats` is the one
+document. It never adds `pages.view` or `pages.table`: each view's format is stored with
+its `host/view/<view_id>` key ([Views](#views)), and each table's with its
+`host/table/<table_id>` key ([Live tables](#live-tables)). `recordDocumentFormats` is the one
 reader; it reads a record without the field as naming no formats.
 
 A record without the field, or whose formats aren't exactly the ones the

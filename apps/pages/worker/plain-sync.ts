@@ -472,6 +472,7 @@ export class PlainSync {
         },
         compactionFailed: (doc, error, attempt) => onCompactionFailed(doc, error, attempt),
         released: (conn) => this.#released(conn),
+        readyForChanges: (doc) => this.#moduleOf(doc)?.readyForChanges,
       },
     });
   }
@@ -983,12 +984,26 @@ export class PlainSync {
       const missing = missingFeatures(stamp, conn.features ?? []);
       if (missing.length) throw refusalFrom(schemaUnsupported(missing));
     }
-    const manifest = this.host.store.manifest(doc.id);
-    const stored =
-      (manifest?.snapshot?.bytes ?? 0) + (manifest?.chunks ?? []).reduce((n, c) => n + c.bytes, 0);
     const added = fresh.reduce((n, c) => n + c.byteLength, 0);
-    if (stored + added > BACKEND_LIMITS.maxSnapshotBytes)
+    if (this.#historyBytes(doc.id) + added > BACKEND_LIMITS.maxSnapshotBytes)
       throw new Refusal("history_capacity", "This prototype limits document history to 16 MiB");
+  }
+
+  #historyBytes(tree: string): number {
+    const manifest = this.host.store.manifest(tree);
+    return (
+      (manifest?.snapshot?.bytes ?? 0) + (manifest?.chunks ?? []).reduce((n, c) => n + c.bytes, 0)
+    );
+  }
+
+  /** Bytes of history stored for `documentId`. */
+  historyBytes(documentId: string): number {
+    return this.#historyBytes(treeOf(documentId));
+  }
+
+  /** Store `documentId`'s history as one snapshot, its smallest form. */
+  compact(documentId: string): Promise<void> {
+    return this.host.compact(treeOf(documentId));
   }
 
   /**

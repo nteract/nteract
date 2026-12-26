@@ -43,6 +43,7 @@ test("the Wordgard model draws every block type as a known node", () => {
   // A minimal stored form of each type, as the editor encodes it.
   const forms = {
     "display-math": [marker("display-math"), text],
+    "live-table": [marker("live-table", [], { table_id: S("evals") })],
     "footnote-ref": [
       marker("paragraph"),
       {
@@ -194,9 +195,10 @@ test("helpers read the registry", () => {
     insert_node: {
       dataframe: { asset: "dataset", view: false },
       view: { asset: null, view: true },
+      "live-table": { asset: null, view: false },
     },
   });
-  assert.deepEqual([...DATA_LEAVES].sort(), ["dataframe", "view"]);
+  assert.deepEqual([...DATA_LEAVES].sort(), ["dataframe", "live-table", "view"]);
   for (const block of DATA_LEAVES) assert.equal(nodeType(block).kind, "leaf");
 });
 

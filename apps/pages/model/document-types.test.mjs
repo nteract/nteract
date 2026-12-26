@@ -19,13 +19,14 @@ import {
   MEMBER_TYPES,
 } from "./document-types.ts";
 
-test("the registry names Page format 3, comments format 2, sources format 1, view format 1 and state format 1", () => {
+test("the registry names Page format 3, comments format 2, sources format 1, view format 1, state format 1 and table format 1", () => {
   assert.deepEqual(DOCUMENT_TYPES, {
     "pages.page": { 3: { type: "pages.page", format: 3 } },
     "pages.comments": { 2: { type: "pages.comments", format: 2 } },
     "pages.sources": { 1: { type: "pages.sources", format: 1 } },
     "pages.view": { 1: { type: "pages.view", format: 1 } },
     "pages.state": { 1: { type: "pages.state", format: 1 } },
+    "pages.table": { 1: { type: "pages.table", format: 1 } },
   });
   assert.ok(Object.isFrozen(DOCUMENT_TYPES));
   for (const formats of Object.values(DOCUMENT_TYPES)) {
@@ -85,6 +86,7 @@ test("a host record's formats are its documentFormats stamp", () => {
     "pages.sources": 1,
     "pages.view": 1,
     "pages.state": 1,
+    "pages.table": 1,
   });
   assert.ok(Object.isFrozen(WRITTEN_FORMATS));
   const stamped = { pageId: "p", documentFormats: { "pages.page": 99, "pages.comments": 2 } };
@@ -213,6 +215,7 @@ test("a build reads and writes the formats the registry lists", () => {
     "pages.sources": [1],
     "pages.view": [1],
     "pages.state": [1],
+    "pages.table": [1],
   });
   assert.deepEqual(readableFormats(), [
     { type: "pages.page", format: 3 },
@@ -220,11 +223,12 @@ test("a build reads and writes the formats the registry lists", () => {
     { type: "pages.sources", format: 1 },
     { type: "pages.view", format: 1 },
     { type: "pages.state", format: 1 },
+    { type: "pages.table", format: 1 },
   ]);
   assert.deepEqual(formatPairs(WRITTEN_FORMATS), readableFormats());
   assert.equal(
     BUILD_FORMATS,
-    "pages.comments:2,pages.page:3,pages.sources:1,pages.state:1,pages.view:1",
+    "pages.comments:2,pages.page:3,pages.sources:1,pages.state:1,pages.table:1,pages.view:1",
   );
 });
 

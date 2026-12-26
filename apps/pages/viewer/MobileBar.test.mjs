@@ -288,6 +288,7 @@ test("inside a table, Insert offers row and column actions instead of Insert tab
   assert.deepEqual(on(view), [
     "Insert image or dataset",
     "Insert table",
+    "Insert live table",
     "Link",
     "Bulleted list",
     "Numbered list",
@@ -345,6 +346,7 @@ test("in a code block the marks are disabled; text style, lists and the rest sta
   assert.deepEqual(on(view), [
     "Insert image or dataset",
     "Insert table",
+    "Insert live table",
     "Bulleted list",
     "Numbered list",
     "Task list",
