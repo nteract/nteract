@@ -2763,6 +2763,11 @@ td:not([data-active]) > .live-table-value {
     max-height: clamp(360px, 60svh, 560px);
   }
 }
+/* Up to 20 rows show whole. A scroll area just short of its rows would hide
+ * part of the last one. */
+.live-table-scroll:not(:has(tbody > tr:nth-child(21))) {
+  max-height: none;
+}
 /* A render link's picture shows every row it drew. */
 .render-page .live-table-scroll {
   max-height: none;

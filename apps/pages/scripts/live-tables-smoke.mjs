@@ -116,6 +116,22 @@ try {
   [a, b] = await Promise.all(contexts.map((context) => context.newPage()));
   for (const page of [a, b]) {
     page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
+    await page.addInitScript(() => {
+      const events = (globalThis.gridEvents = []);
+      for (const type of ["click", "keydown", "input", "focusin", "focusout"])
+        document.addEventListener(
+          type,
+          (event) => {
+            const cell = event.target.closest?.("td[data-column]");
+            events.push(
+              [type, event.key, cell?.dataset.column ?? event.target.tagName, event.target.value]
+                .filter((part) => part !== undefined)
+                .join(" "),
+            );
+          },
+          true,
+        );
+    });
     await page.goto(origin + "/api/auth/login");
     await expect(page.locator(".account-actions")).toBeVisible();
   }
@@ -439,6 +455,26 @@ try {
   await expect(grid(a).first()).toBeVisible();
   checkpoint();
 
+  stage = "Widen gives the table the room beside the text, and a reload keeps it";
+  await a.setViewportSize({ width: 1600, height: 900 });
+  const widths = () =>
+    a.evaluate(() => {
+      const width = (selector) => document.querySelector(selector).getBoundingClientRect().width;
+      return { table: width(".live-table-scroll"), text: width("wg-content > p") };
+    });
+  const fit = await widths();
+  assert.equal(fit.table, fit.text);
+  await a.getByRole("button", { name: "Widen table" }).first().click();
+  const wide = await widths();
+  assert.ok(wide.table > fit.table + 50, JSON.stringify({ fit, wide }));
+  assert.equal(wide.text, fit.text);
+  await a.reload();
+  await expect(grid(a).first()).toBeVisible();
+  await expect.poll(async () => (await widths()).table).toBe(wide.table);
+  await a.getByRole("button", { name: "Fit table to page width" }).first().click();
+  assert.deepEqual(await widths(), fit);
+  checkpoint();
+
   stage = "phone width and the dark theme";
   await b.emulateMedia({ colorScheme: "dark" });
   await b.screenshot({ path: output + "/dark.png" });
@@ -461,10 +497,26 @@ try {
     ["a", a],
     ["b", b],
   ])
-    if (page)
+    if (page) {
+      // What this browser saw, for a failure that only happens elsewhere.
+      const seen = await page
+        .evaluate(() => ({
+          url: location.pathname,
+          focus: [document.hasFocus(), document.activeElement?.outerHTML.slice(0, 160)],
+          status: [...document.querySelectorAll('[role="status"], [role="alert"]')]
+            .map((one) => one.textContent.trim())
+            .filter(Boolean),
+          rows: [...document.querySelectorAll(".live-table tbody tr")]
+            .slice(0, 8)
+            .map((one) => [one.dataset.row, one.innerText.replaceAll(/\s+/g, " ")].join(": ")),
+          events: globalThis.gridEvents?.slice(-40),
+        }))
+        .catch(String);
+      console.error(`Browser ${name}: ${JSON.stringify(seen)}`);
       await page
         .screenshot({ path: `${output}/failure-${name}.png`, fullPage: true })
         .catch(() => {});
+    }
   console.error("FAIL " + stage + "\n" + report.failure);
   if (errors.length) console.error("Page errors:\n" + errors.join("\n"));
   process.exitCode = 1;
