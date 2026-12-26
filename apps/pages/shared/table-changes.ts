@@ -305,9 +305,12 @@ export function revertOf(
     const values = Object.entries(cells);
     if (position && position[0] === null) {
       if (!table.hasRow(id)) continue;
-      const untouched = [...table.columns.keys()].every((columnId) =>
-        same(id, columnId, cells[columnId]?.[1] ?? null),
-      );
+      // One moved, or deleted and made again under this id, is someone's since.
+      const untouched =
+        table.rowPosition(id) === position[1] &&
+        [...table.columns.keys()].every((columnId) =>
+          same(id, columnId, cells[columnId]?.[1] ?? null),
+        );
       if (untouched) (edit.delete_rows ??= []).push(id);
       else kept++;
       continue;
