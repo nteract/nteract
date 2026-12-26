@@ -813,6 +813,10 @@ export function tableRowMarkdown(table: WordgardNode, rowIndex: number) {
   return { markdown, cells };
 }
 
+/** One cell's inline Markdown, as tableRowMarkdown gives it in `cells`. */
+export const tableCellMarkdown = (cell: WordgardNode): string =>
+  cell.isPlot ? literalCell(cellMarkdown(cell).replace(/\n/g, "<br>")) : "";
+
 const alignmentRow = (cell: WordgardNode) => {
   const align = cell.isPlot ? Alignment.isInSet(cell.tag.marks)?.value : undefined;
   return align === "center"

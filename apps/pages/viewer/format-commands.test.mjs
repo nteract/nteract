@@ -77,8 +77,13 @@ test("inside a table, Insert offers the row and column actions in place of Inser
   assert.deepEqual(names(insertCommands({ table: true })), [
     "image",
     ...names(TABLE_ACTIONS),
+    "column-key",
     "link",
   ]);
+  const label = (keyColumn) =>
+    insertCommands({ table: true, keyColumn }).find(([name]) => name === "column-key")[1];
+  assert.equal(label(false), "Use column as row key");
+  assert.equal(label(true), "Stop using column as row key");
   for (const name of names(TABLE_ACTIONS))
     assert.equal(commandEnabled(name, { table: true }, true), true, name);
   assert.equal(commandEnabled("table", { table: true }, true), false);

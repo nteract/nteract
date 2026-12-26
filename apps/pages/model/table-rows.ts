@@ -1,7 +1,7 @@
 import * as A from "@automerge/automerge/slim";
 import { splitGfmRow } from "./table-row-markdown.ts";
 import { textPath } from "./richtext-format.ts";
-import { Table, Alignment, LineBreak, PagesImage } from "./wordgard-doc.ts";
+import { Table, Alignment, LineBreak, PagesImage, TableKey } from "./wordgard-doc.ts";
 import { blockAddresses } from "./node-addresses.ts";
 import { parseInlineMarkdown } from "./markdown-inline.ts";
 import { markExpand } from "./marks.ts";
@@ -28,6 +28,10 @@ export type TableCellInfo = {
   align: string | null;
   text: string;
   displayText?: string;
+  /** Whether this cell carries the table's key mark (model/keyed-tables.ts). */
+  isKey: boolean;
+  /** The cell in the block's decoded tree. */
+  node: Node;
 };
 export type TableRowInfo = {
   id: string | null;
@@ -121,6 +125,8 @@ export function tableRowsInBlock(
           align: typeof align === "string" ? align : null,
           text,
           ...(displayText !== undefined && { displayText }),
+          isKey: cell.mark(TableKey) === true,
+          node: cell,
         });
         cellWg += cell.length;
       }
@@ -234,7 +240,7 @@ export function resolveTableCell(
 /**
  * Build a stored block marker object matching `model/wordgard-doc.ts`.
  */
-function makeMarker(type: string, parents: string[], attrs: Record<string, unknown> = {}) {
+export function makeMarker(type: string, parents: string[], attrs: Record<string, unknown> = {}) {
   return {
     type: new A.ImmutableString(type),
     parents: parents.map((p) => new A.ImmutableString(p)),
@@ -347,6 +353,54 @@ export function parseInsertedTableRows(markdown: string, header: TableRowInfo) {
 }
 
 /**
+ * Write table rows (`spans`: row and cell markers with their text) into block
+ * `key` at `start`, a row boundary, and return where they end. The new cells
+ * carry exactly the marks `spans` names.
+ */
+export function spliceRowSpans(
+  doc: A.Doc<PageDoc>,
+  key: string,
+  start: number,
+  spans: readonly A.Span[],
+): number {
+  const path = textPath(key);
+  let at = start;
+
+  const runs: Array<{ at: number; length: number; marks: A.MarkSet }> = [];
+  for (const span of spans) {
+    if (span.type === "block") A.splitBlock(doc, path, at, span.value);
+    else {
+      A.splice(doc, path, at, 0, span.value);
+      runs.push({ at, length: span.value.length, marks: span.marks ?? {} });
+    }
+    at += width(span);
+  }
+  const end = at;
+  const present = new Set(
+    A.marks(doc, path)
+      .filter((mark) => mark.start < end && mark.end > start)
+      .map((mark) => mark.name),
+  );
+  for (const name of present) A.unmark(doc, path, { start, end, expand: "after" }, name);
+  for (const run of runs)
+    for (const name of Object.keys(run.marks))
+      if (run.marks[name] !== undefined && run.marks[name] !== null)
+        A.mark(
+          doc,
+          path,
+          {
+            start: run.at,
+            end: run.at + run.length,
+            expand: markExpand(name) as "none" | "both" | "after" | "before",
+          },
+          name,
+          run.marks[name],
+        );
+  stampSpans(doc, spans);
+  return end;
+}
+
+/**
  * Insert one or more GFM table rows directly after `anchor` (`table-row` target)
  * inside `anchor.key`, preserving the table's `node_id` and every untouched
  * row's `node_id`.
@@ -395,41 +449,8 @@ export function insertTableRows(
   const beforeIds = beforeRows.map((row) => row.id);
   const { spans, rowCount } = parseInsertedTableRows(markdown, header);
 
-  const path = textPath(key);
   const start = row.end;
-  let at = start;
-
-  const runs: Array<{ at: number; length: number; marks: A.MarkSet }> = [];
-  for (const span of spans) {
-    if (span.type === "block") A.splitBlock(doc, path, at, span.value);
-    else {
-      A.splice(doc, path, at, 0, span.value);
-      runs.push({ at, length: span.value.length, marks: span.marks ?? {} });
-    }
-    at += width(span);
-  }
-  const end = at;
-  const present = new Set(
-    A.marks(doc, path)
-      .filter((mark) => mark.start < end && mark.end > start)
-      .map((mark) => mark.name),
-  );
-  for (const name of present) A.unmark(doc, path, { start, end, expand: "after" }, name);
-  for (const run of runs)
-    for (const name of Object.keys(run.marks))
-      if (run.marks[name] !== undefined && run.marks[name] !== null)
-        A.mark(
-          doc,
-          path,
-          {
-            start: run.at,
-            end: run.at + run.length,
-            expand: markExpand(name) as "none" | "both" | "after" | "before",
-          },
-          name,
-          run.marks[name],
-        );
-  stampSpans(doc, spans);
+  const end = spliceRowSpans(doc, key, start, spans);
   r.wrote(key);
 
   const afterAddresses = r.addresses(key);

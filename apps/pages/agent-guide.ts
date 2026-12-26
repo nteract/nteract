@@ -1337,6 +1337,7 @@ function readingDetailsSection() {
 | One section | \`section\`: exact heading text, optional 1-based \`section_occurrence\` | Reads until the next same-or-higher heading. Duplicate heading returns \`ambiguous_section\`. Add \`search\` to search inside it. |
 | Text search | \`search: ["term"]\`, \`context_nodes\` (0–2, default 1) | Literal, any case. Returns matching top-level nodes + neighbors (lists/tables stay whole), and \`matches\` (\`node_id\`, \`type\`, \`heading_path\`, \`snippet\`). Add \`include_content: false\` to check placement without content. |
 | Specific nodes | \`node_ids: [...] \` (1–100 ids) | Returns full Markdown + typed fields; row/item ids return that row/item alone. Image id → \`wrong_address_kind\`; missing → \`read_target_not_found\`. |
+| Keyed table rows | \`rows: {node_id?, where?, columns?, offset?, limit?}\` | Only matching rows, as \`table.rows\` objects of column to value; empty cells are left out. A formatted cell reads \`{"md": "..."}\`. \`where: {"Status": ["Open", null]}\` matches a cell's whole text; null is empty. |
 
 \`outline\` picks the navigation: \`"none"\`, \`"toc"\` (headings only) or
 \`"nodes"\` (per-node entries). Omitted, content reads get nodes and
@@ -1371,6 +1372,30 @@ keeping untouched neighbors' ids.
   shrinks before a read is refused: a shorter \`outline\` page,
   \`toc_omitted\`, \`matches_truncated\`. Native image attachments have a separate 5 MiB
   budget; omit \`include_content: false\` to receive image bytes.
+
+### Keyed tables
+
+A table whose \`summary\` has a \`key\` identifies each row by that column's
+text. Read rows with \`read_page\` \`rows\`, then write only what changed, at the
+revision that read gave:
+
+\`\`\`json
+[
+  {"op":"upsert_rows","node_id":"<table_id>","rows":[{"ID":"PAY-14","Status":"Done","PR":{"md":"[#12](https://example.com/12)"}}]},
+  {"op":"delete_rows","node_id":"<table_id>","keys":["PAY-9"]}
+]
+\`\`\`
+
+- Every row names the key column. Columns you leave out are untouched; null
+  empties a cell. Text is literal; use \`{"md": "..."}\` for links and formatting.
+- \`upsert_rows\` adds missing rows at the end. \`patch_rows\` refuses
+  \`row_not_found\` instead. Add \`"key":"ID"\` to \`upsert_rows\` to key a table
+  that isn't; ask before keying a person's table.
+- Put all of a table's rows in one operation: each operation reads the table again.
+- Edits to prose, other rows and other cells never conflict. \`edit_conflict\`
+  names the \`key\` and \`column\` someone changed: read those rows again.
+- \`row_key_duplicate\`: fix the repeated key first, by its \`node_id\` in \`table.repair\`.
+- \`replace_nodes\` on a keyed table loses the key.
 
 ### Catch up before editing (\`read_page_changes\`)
 
@@ -1423,13 +1448,13 @@ and \`sources_revision\` (\`s…\`) version comments and sources separately.
   identical nonce is another request) and kept up to 7 days (or the newest
   1,000 per Page/catalog). Resending the exact same payload and \`nonce\` replays
   the original receipt; a different payload with a used \`nonce\` returns
-  \`nonce_conflict\`.   Past receipt retention, a write that names a revision answers resync_required.
+  \`nonce_conflict\`. Past receipt retention, a write that names a revision answers resync_required.
   A write that names no revision has no fence (\`create_page\`, \`move_page\`,
   \`restore_page\`, \`delete_page\` without \`revision\`) and runs as a new request —
   read back before retrying an uncertain result under a new nonce.
 - **Rebasing past concurrent edits (default, no \`conflict_scope\`):** batches
   containing only \`replace_match\`, \`format_match\` (without \`all\`), \`set_node\`
-  (non-dataframe), and inserts (\`insert_markdown\`, \`insert_image\`,
+  (non-dataframe), keyed row ops, and inserts (\`insert_markdown\`, \`insert_image\`,
   \`insert_node\`) apply past unrelated edits if their addressed passages or
   \`after_node_id\` anchor still stand unchanged. Changed passages return
   \`edit_conflict\` with \`conflicts[].node_id\` and \`reason\`
@@ -1485,10 +1510,10 @@ For repeated +12%, skip header \`rows[0]\`. Pass row IDs to
 
 ### Table rows and list items
 
+- **Keyed tables**: rows by key; see /llms/reading.txt.
 - **Table rows**: use \`rows[].node_id\` with \`replace_match\`/\`format_match\` and
   \`column\` (header text). Omit \`match_text\` for the whole cell. Insert GFM rows
   with \`insert_markdown\` and a row ID as \`after_node_id\`. \`delete_node\` accepts body row IDs.
-  The table ID targets the whole table.
 - **List items** (\`items: [{node_id}]\`): use an item's \`node_id\` with
   \`replace_match\`/\`format_match\`, \`set_node\` (\`attrs: {checked}\` without
   \`match_text\` on task items), \`insert_markdown\` (\`after_node_id\` inserts

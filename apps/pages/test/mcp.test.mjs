@@ -63,8 +63,8 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // number with room under it: a change that adds a sentence to a description
 // does not edit this line. Raise it only as a decision about what agents pay.
 // Connections a person granted sharing carry two more tools and pay for them.
-const TOOL_CATALOG_BUDGET = 20_500;
-const SHARING_CATALOG_BUDGET = 21_500;
+const TOOL_CATALOG_BUDGET = 21_000;
+const SHARING_CATALOG_BUDGET = 22_500;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {

@@ -9,6 +9,9 @@
 //   depends on the node its after_node_id names, and on nothing when it goes
 //   to the Page's start or end.
 //
+// - A row operation (upsert_rows, patch_rows, delete_rows) depends on the
+//   rows and columns it names. keyed-tables.ts compares them.
+//
 // Every other operation removes, moves or rewrites content the caller may
 // not have read, so a batch that holds one needs the exact revision. So does
 // insert_markdown that gives a footnote the Page holds a new body: the
@@ -27,6 +30,7 @@
 // text another writer changed.
 import * as A from "@automerge/automerge/slim";
 import { addressIndex } from "./addresses.ts";
+import { guardRowEdits, ROW_OPS } from "./keyed-tables.ts";
 import { blockReads } from "./block-reads.ts";
 import { noteKey } from "./footnote-ref.ts";
 import { definableNoteIds } from "./markdown-tokenizer.ts";
@@ -36,6 +40,7 @@ import {
   rebasePassageEdits,
   revisionHeads,
   revisionSnapshot,
+  selectorRefusal,
 } from "./passage-edits.ts";
 
 type PageDoc = import("../types/pages.d.ts").PageDoc;
@@ -150,9 +155,9 @@ function anchorsHold(current: A.Doc<PageDoc>, baseHeads: A.Heads, inserts: Inser
 /**
  * Admit a batch that names no conflict_scope and read `baseHeads`, a
  * revision `current` has moved past. Returns the batch when every operation
- * is a passage operation or an insert and nothing they depend on changed.
- * Throws edit_conflict when something did: a passage (passage-edits.ts) or
- * the node an insert follows.
+ * is a passage operation, a row operation or an insert and nothing they
+ * depend on changed. Throws edit_conflict when something did: a passage
+ * (passage-edits.ts), a row (keyed-tables.ts) or the node an insert follows.
  *
  * Returns null when it can't decide: the batch holds another operation or
  * Markdown that rewrites a footnote, the passage guard can't decide its
@@ -179,8 +184,9 @@ export function rebaseEdits(
     return null;
   const ops: Insert[] = operations;
   const inserts = ops.filter((op) => isInsert(op.op));
-  if (!inserts.length) return rebasePassageEdits(current, baseHeads, ops);
-  const passages = ops.filter((op) => !isInsert(op.op));
+  const rowEdits = ops.filter((op) => ROW_OPS.has(op.op));
+  if (!inserts.length && !rowEdits.length) return rebasePassageEdits(current, baseHeads, ops);
+  const passages = ops.filter((op) => !isInsert(op.op) && !ROW_OPS.has(op.op));
   if (passages.some((op) => !PASSAGE_OPS.has(op.op))) return null;
   if (inserts.some((op) => rewritesFootnote(current, op))) return null;
   const heads = revisionHeads(baseHeads);
@@ -189,6 +195,18 @@ export function rebaseEdits(
   // The Page's start (null) and end (omitted) name no node.
   const anchored = inserts.filter((op) => (op.after_node_id ?? null) !== null);
   if (anchored.length && !anchorsHold(current, heads, anchored)) return null;
+  if (rowEdits.length) {
+    const snapshot = revisionSnapshot(current, heads);
+    try {
+      if (!guardRowEdits(current, snapshot.doc, ops)) return null;
+    } catch (error) {
+      // A malformed operation is refused as it is at a current revision.
+      const { code, editReason } = error as { code?: unknown; editReason?: unknown };
+      throw code === undefined && editReason !== undefined ? selectorRefusal(error) : error;
+    } finally {
+      snapshot.free();
+    }
+  }
   return {
     operations: ops,
     rebased: true,

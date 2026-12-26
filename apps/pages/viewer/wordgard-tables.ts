@@ -9,6 +9,13 @@ import { computeTableLayout, shouldPinFirstColumn } from "../model/table-layout.
 import { browserTableMeasurer, onTableFontsLoaded } from "./table-metrics.ts";
 import { expandedTable, tableMaximizeButton } from "./wordgard-table-maximize.ts";
 import { createWideToggle, widePreference } from "./wide-blocks.ts";
+import {
+  keyColumn,
+  keyProblems,
+  tableToolsWidget,
+  tableViews,
+  viewOrder,
+} from "./keyed-table-view.ts";
 
 export type PosPlot = import("wordgard/doc").Pos.Plot;
 export type Wordgard = import("wordgard/editor").Wordgard;
@@ -51,6 +58,10 @@ export const pasteWholeTables = WordgardView.clipboardInputFilter.of((slice, sta
   for (; depth > 0; depth--) content.push(Plot.End);
   return Slice.of(content, slice.context.slice(table + 1));
 });
+
+// Past this many cells a table's cells are laid out apart from each other
+// (wordgard.css), which is most of what a keystroke costs in one that size.
+const LARGE_TABLE_CELLS = 1000;
 
 const tableMetricsRefresh = Transaction.Annotation.define<boolean>();
 
@@ -124,8 +135,22 @@ function buildTableDecorations(state: GardState): Decoration.Point.Set {
       "data-table-cols": String(layout.columns.length),
     };
     if (layout.prefersWide) blockAttrs["data-table-prefers-wide"] = "true";
+    if (node.content.length * layout.columns.length > LARGE_TABLE_CELLS)
+      blockAttrs["data-table-large"] = "true";
     if (active === position) blockAttrs["data-table-expanded"] = "true";
     if (wide) blockAttrs["data-wide"] = "true";
+
+    // Only Page editors hold views; elsewhere a keyed table draws as any other.
+    const views = state.field(tableViews, false);
+    const key = views ? keyColumn(node) : -1;
+    const problems = key >= 0 ? keyProblems(node, key) : undefined;
+    const view = key >= 0 ? viewOrder(state, node, position) : null;
+    const lastPlace = view?.order.reduce<number>((last, place) => Math.max(last, place ?? 0), 0);
+    if (view) blockAttrs["data-table-view"] = view.sorted ? "sorted" : "filtered";
+    if (view?.sorted) {
+      const tracks = `--pages-table-columns: ${layout.columns.map((col) => `${col.widthPct}fr`).join(" ")}`;
+      tableAttrs.style = tableAttrs.style ? `${tableAttrs.style}; ${tracks}` : tracks;
+    }
 
     const tableChildren = cols.length
       ? [Elt.mk<Widget>("colgroup", cols), Elt.mk<Widget>("tbody", [0])]
@@ -138,6 +163,7 @@ function buildTableDecorations(state: GardState): Decoration.Point.Set {
             blockKey,
             expanded: active === undefined ? undefined : active === position,
           }),
+          ...(key >= 0 ? [tableToolsWidget.of(null)] : []),
           Elt.mk<Widget>("div", { class: "pages-table-scroll" }, [
             Elt.mk<Widget>("table", tableAttrs, tableChildren),
           ]),
@@ -150,6 +176,18 @@ function buildTableDecorations(state: GardState): Decoration.Point.Set {
     node.content.forEach((row, index) => {
       if (row.isPlot) {
         let cellPos = rowPos + 1;
+        const place = view?.order[index];
+        if (place === null)
+          entries.push([Decoration.Point.attributes({ "data-row-hidden": "true" }), rowPos]);
+        else if (view && (view.sorted || place === lastPlace))
+          entries.push([
+            Decoration.Point.attributes({
+              ...(view.sorted && { role: "row", style: `order: ${place}` }),
+              ...(place === lastPlace && { "data-row-last": "true" }),
+            }),
+            rowPos,
+          ]);
+        const problem = problems?.get(index);
         row.content.forEach((cell, colIndex) => {
           const align = cell.mark(Alignment);
 
@@ -164,6 +202,13 @@ function buildTableDecorations(state: GardState): Decoration.Point.Set {
             // persists inferred numeric alignment as an explicit cell mark.
             const defaultAlign = layout.columns[colIndex]?.defaultAlign;
             if (defaultAlign) attrs["data-auto-align"] = defaultAlign;
+          }
+          if (problem && colIndex === key) {
+            attrs["data-key-problem"] = problem;
+            attrs.title =
+              problem === "empty"
+                ? "This row has no key, so agents can't address it"
+                : "Another row has this key, so agents can't address either one";
           }
           entries.push([Decoration.Point.attributes(attrs), cellPos]);
           cellPos += cell.length;
@@ -185,6 +230,9 @@ const tablePresentationField: GardState.Field<Decoration.Point.Set> = GardState.
   update: (value: Decoration.Point.Set, tr: Transaction) =>
     tr.docChanged ||
     tr.annotation(tableMetricsRefresh) ||
+    tr.startState.field(tableViews, false) !== tr.state.field(tableViews, false) ||
+    // The row being edited stays in a filtered view until the caret leaves.
+    (tr.selection && tr.state.field(tableViews, false)?.size) ||
     tr.startState.field(expandedTable, false) !== tr.state.field(expandedTable, false)
       ? buildTableDecorations(tr.state)
       : value,
@@ -445,6 +493,16 @@ export function moveTableCell(editor: Wordgard, direction: number): boolean {
     }
     pos += row.length;
   }
+  // In a sorted or filtered view, Tab follows the rows as they are drawn.
+  const order = viewOrder(editor.state, table.node, table.before)?.order;
+  if (order) {
+    const width = table.node.content.map((row) => (row.isPlot ? row.content.length : 0));
+    const byRow = width.map((count) => positions.splice(0, count));
+    order
+      .flatMap((place, row) => (place === null ? [] : [[place, row]]))
+      .sort(([a], [b]) => a - b)
+      .forEach(([, row]) => positions.push(...byRow[row]));
+  }
   const index = positions.indexOf(cell.before);
   if (index < 0) return false;
   const next = positions[index + direction];
@@ -452,7 +510,8 @@ export function moveTableCell(editor: Wordgard, direction: number): boolean {
     editor.dispatch({ selection: GardSelection.cursor(next + 1), scrollIntoView: true });
     return true;
   }
-  if (direction < 0) return false;
+  // A blank row appended here would sort or filter out of place.
+  if (direction < 0 || order) return false;
   const append = addRow({ state: editor.state }, "after");
   if (!append) return false;
   editor.dispatch(append);

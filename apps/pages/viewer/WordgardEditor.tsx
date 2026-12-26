@@ -35,6 +35,12 @@ import {
   tableKeys,
   selectedTable,
 } from "./wordgard-tables.ts";
+import {
+  keyedTableView,
+  leaveDeletedRow,
+  selectedKeyColumn,
+  toggleKeyColumn,
+} from "./keyed-table-view.ts";
 import { closeExpandedTable, expandedTable, tableMaximization } from "./wordgard-table-maximize.ts";
 
 // The table actions, by their TABLE_ACTIONS name (format-commands.ts).
@@ -213,6 +219,7 @@ export type EditorFormatSnapshot = ColorState & {
   imageAlign: string;
   atom: "dataframe" | "chart" | "image" | null;
   table: boolean;
+  keyColumn: boolean;
   expandedTable: boolean;
   codeBlock: boolean;
   nodeSelected: boolean;
@@ -708,6 +715,8 @@ export function WordgardEditor(props: WordgardEditorProps) {
         markdownShortcuts(),
         tables({ cellContent: "inline", cellSpanning: false }),
         tableMaximization,
+        keyedTableView,
+        leaveDeletedRow(report),
         tablePresentation,
         // Before the table keys: in a code block Tab indents.
         codeIndentation,
@@ -1360,6 +1369,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
                 ? "image"
                 : null,
         table: !!selectedTable(state),
+        keyColumn: selectedKeyColumn(state),
         expandedTable: state.field(expandedTable) !== null,
         // A selection inside one code block. Code text carries no marks
         // (wordgardCodeNewlines), so the mark controls don't apply. `code`
@@ -1735,6 +1745,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       if (name === "link") return openLink();
       const tableCommand = TABLE_COMMANDS[name];
       if (name === "table") insertTable(editor);
+      else if (name === "column-key") toggleKeyColumn(editor);
       else if (tableCommand) {
         if (!selectedTable(editor.state)) return;
         if (tableCommand.length === 2) Command.dispatch(editor, tableCommand[0], tableCommand[1]);

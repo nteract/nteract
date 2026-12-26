@@ -63,6 +63,7 @@ export const SUITES = Object.freeze(
       imageSource: true,
     },
     { flag: "--task-lists", script: "scripts/task-lists-smoke.mjs" },
+    { flag: "--keyed-tables", script: "scripts/keyed-tables-smoke.mjs" },
     {
       flag: "--admission",
       script: "scripts/admission-smoke.mjs",

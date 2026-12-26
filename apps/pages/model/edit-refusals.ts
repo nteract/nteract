@@ -56,6 +56,12 @@ export const EDIT_REFUSAL_REASONS = Object.freeze([
   "column_ambiguous",
   // A table row is wider than its header row; repair with replace_nodes on the table.
   "ragged_table",
+  // A row operation on a table with no key column.
+  "table_not_keyed",
+  // Several rows of a keyed table have the key a row operation names.
+  "row_key_duplicate",
+  // patch_rows names a key no row has.
+  "row_not_found",
   "other",
 ]);
 

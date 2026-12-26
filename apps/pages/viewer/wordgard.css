@@ -1016,6 +1016,113 @@
     }
   }
 }
+/* Keyed tables: a key on the key column's header, and a sort and filter bar
+   that changes only this browser's view (keyed-table-view.ts). */
+.wordgard-document wg-content [data-table-header="true"][data-table-key="true"]::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4'/%3E%3Cpath d='m21 2-9.6 9.6'/%3E%3Ccircle cx='7.5' cy='15.5' r='5.5'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.wordgard-document wg-content [data-key-problem] {
+  box-shadow: inset 2px 0 0 var(--sev-warn);
+}
+.pages-table-tools {
+  /* Over the scroll shadows, which span the whole block. */
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  max-width: calc(100% - 84px);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  user-select: none;
+}
+.pages-table-tools > :is(input, select, button) {
+  box-sizing: border-box;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+}
+.pages-table-tools > input {
+  width: 160px;
+  padding: 0 8px;
+}
+.pages-table-tools > select {
+  max-width: 160px;
+  padding: 0 4px;
+}
+.pages-table-tools > button {
+  width: 28px;
+  padding: 0;
+}
+.pages-table-tools > [hidden] {
+  display: none;
+}
+.pages-table-tools > :focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.wordgard-document wg-content tr[data-row-hidden] {
+  display: none;
+}
+/* Chromium composites every cell again on each keystroke, about 600 ms for
+   7,500 cells, unless each cell contains its own layout. */
+.wordgard-document wg-content .pages-table-block[data-table-large] td {
+  contain: layout;
+}
+/* The row without a line below it is the last one drawn, not the last stored. */
+.wordgard-document wg-content [data-table-view] tr {
+  & > :is(td, th) {
+    border-bottom: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  }
+  &[data-row-last] > :is(td, th) {
+    border-bottom: 0;
+  }
+}
+/* Rows drawn in another order need a flex parent, and so columns of their
+   own: a grid with the column widths the table was given. */
+.wordgard-document wg-content [data-table-view="sorted"] table {
+  display: block;
+  & > colgroup {
+    display: none;
+  }
+  & > tbody {
+    display: flex;
+    flex-direction: column;
+  }
+  & > tbody > tr:not([data-row-hidden]) {
+    display: grid;
+    grid-template-columns: var(--pages-table-columns);
+  }
+}
+@media (hover: none), (pointer: coarse), (max-width: 600px) {
+  .pages-table-tools {
+    max-width: 100%;
+  }
+  .pages-table-tools > :is(input, select, button) {
+    height: 44px;
+    font-size: 16px;
+  }
+  .pages-table-tools > input {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+  .pages-table-tools > button {
+    width: 44px;
+  }
+}
 /* Touch has no hover. Give the controls their own row so the last
    column header remains editable, even on a phone. */
 @media (hover: none), (pointer: coarse), (max-width: 600px) {
