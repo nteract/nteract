@@ -21,9 +21,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCommentAuthorPictures } from "./comment-author-pictures.ts";
+import {
+  clearPageProfiles,
+  useCommentAuthorPictures,
+  usePageProfiles,
+} from "./comment-author-pictures.ts";
 import { sharingAvailable } from "./sharing-access.ts";
-import { CommentAuthorPictures, ViewerProfile } from "./ProfilePicture.tsx";
+import { CommentAuthorPictures, LiveProfiles, ViewerProfile } from "./ProfilePicture.tsx";
 import { isUnansweredFailure, observeSignedOut, request, tool } from "./request.ts";
 import {
   PAGE_RECONNECTING,
@@ -356,7 +360,10 @@ const inboxMarks = new InboxMarks({
  * here starts a request. With `device`, the library's device cache goes too
  * (every account's); resolves once that removal settles. */
 function forgetAccountData({ device = true } = {}) {
-  const cleared = device ? listingCache.clearDevice() : (listingCache.clear(), Promise.resolve());
+  const cleared = Promise.all([
+    device ? listingCache.clearDevice() : (listingCache.clear(), Promise.resolve()),
+    clearPageProfiles(),
+  ]).then(() => undefined);
   projectList.reset();
   picker.forget();
   projectWalk.forget();
@@ -1652,13 +1659,16 @@ function App() {
       });
     }
   }
-  const authorPictures = useCommentAuthorPictures(
+  const authorPicturesPageId =
     session && sharingAvailable(session) && session.identity?.principal === account?.principal
       ? session.pageId
-      : undefined,
+      : undefined;
+  const authorPictures = useCommentAuthorPictures(
+    authorPicturesPageId,
     account?.principal,
     threads,
   );
+  const liveProfiles = usePageProfiles(authorPicturesPageId, account?.principal, threads);
   // The Project whose content is open. A link to it there is no Project link
   // (current-page.ts); in an ordinary Page of the Project it still is.
   // projectOpen alone: it's set with the placement that finds the content and
@@ -3006,9 +3016,11 @@ function App() {
     <CurrentPage.Provider value={session?.pageId ?? null}>
       <CurrentProject.Provider value={currentProjectId}>
         <ViewerProfile.Provider value={menuAccount}>
-          <CommentAuthorPictures.Provider value={authorPictures}>
-            {body}
-          </CommentAuthorPictures.Provider>
+          <LiveProfiles.Provider value={liveProfiles}>
+            <CommentAuthorPictures.Provider value={authorPictures}>
+              {body}
+            </CommentAuthorPictures.Provider>
+          </LiveProfiles.Provider>
         </ViewerProfile.Provider>
       </CurrentProject.Provider>
     </CurrentPage.Provider>

@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Avatar, useNow } from "./CommentAvatar.tsx";
+import { LiveProfiles } from "./ProfilePicture.tsx";
 import { attribution, plainText, relativeTime, threadTitle } from "./comment-thread-display.ts";
 import { layoutMargin, marginFits } from "./comment-margin-layout.ts";
 
@@ -42,6 +43,7 @@ export function MarginThreads({
   const [geometry, setGeometry] = useState(null as MarginGeometry | null);
   const [heights, setHeights] = useState({} as Record<string, number>);
   const now = useNow();
+  const liveProfiles = useContext(LiveProfiles);
   const open = threads.filter((thread) => thread.state === "open");
   const idsKey = open.map((thread) => thread.id).join(" ");
 
@@ -143,7 +145,9 @@ export function MarginThreads({
               >
                 <span className="margin-thread-meta">
                   {first && <Avatar author={first.author} size={18} />}
-                  <span className="margin-thread-author">{attribution(first?.author).name}</span>
+                  <span className="margin-thread-author">
+                    {attribution(first?.author, liveProfiles).name}
+                  </span>
                   {last?.createdAt && (
                     <span className="muted">{relativeTime(last.createdAt, now)}</span>
                   )}

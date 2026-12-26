@@ -158,6 +158,7 @@ import {
   handleAgentProfileRoutes,
   lookupAgentAvatars,
 } from "./agent-profiles.ts";
+import { handlePageProfiles } from "./profiles-route.ts";
 import { enrichAccessProfilePictures, lookupProfilePictures } from "./profile-pictures.ts";
 import {
   PREVIEW_MANAGE,
@@ -2079,6 +2080,8 @@ const gateway = {
           }),
         );
       }
+      const profilesRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/profiles$/);
+      if (profilesRoute) return await handlePageProfiles(request, env, profilesRoute[1]);
       const picturesRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/comment-author-pictures$/);
       if (picturesRoute) {
         if (request.method !== "POST") throw new HttpError(405, "Use POST");

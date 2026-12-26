@@ -112,6 +112,7 @@ import { BLOCK_STATS_ROUTE, blockStatsEnabled } from "./block-stats.ts";
 import { readTool } from "./tool-reads.ts";
 import type { RoomReadProjection } from "../model/room-read-projection.ts";
 import { readChangesTool } from "./tool-changes.ts";
+import { normalizeAgentId } from "../model/author.ts";
 import { resolveWriters } from "./host-writers.ts";
 import type { PageActivity } from "./page-activity.ts";
 import { discussionOf, publicTrash } from "./trash.ts";
@@ -338,6 +339,39 @@ function firstPreviewView(nodes: unknown[]): string | undefined {
     if (nested) return nested;
   }
   return undefined;
+}
+
+const MAX_PROFILE_SUBJECTS = 200;
+
+/**
+ * Collects the distinct human principals and verified canonical agent actors
+ * from visible (non-deleted) comments on this Page, bounded to
+ * `MAX_PROFILE_SUBJECTS`.
+ */
+async function pageProfileSubjects(
+  host: PageRouterHost,
+): Promise<{ authors: string[]; principals: string[]; actors: string[] }> {
+  const principals = new Set<string>();
+  const actors = new Set<string>();
+  const canAdd = () => principals.size + actors.size < MAX_PROFILE_SUBJECTS;
+
+  await host.loadComments();
+  threads: for (const thread of Object.values(commentThreads(host.commentsView()))) {
+    for (const message of Object.values(thread.messages)) {
+      if (message.deletedAt) continue;
+      const author = message.author;
+      if (typeof author?.principal === "string" && author.principal.length > 0 && canAdd()) {
+        principals.add(author.principal);
+      }
+      if (typeof author?.actor?.id === "string" && author.actor.id.length > 0 && canAdd()) {
+        actors.add(normalizeAgentId(author.actor.id));
+      }
+      if (!canAdd()) break threads;
+    }
+  }
+
+  const authors = [...principals];
+  return { authors, principals: authors, actors: [...actors] };
 }
 
 export async function run(
@@ -793,7 +827,11 @@ export async function run(
     if (!unqueued && host.metadata?.memberListing === 1 && host.hasTitleDrift())
       await host.withdrawListing();
     if (url.pathname === "/internal/comment-authors") {
-      const { principals = [], agents = [] } = await pageArguments(request);
+      const args = await pageArguments(request);
+      if (args.all === true) {
+        return json(await pageProfileSubjects(host));
+      }
+      const { principals = [], agents = [] } = args;
       if (
         !Array.isArray(principals) ||
         !principals.every((value: unknown) => typeof value === "string") ||

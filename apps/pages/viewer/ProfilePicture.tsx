@@ -1,4 +1,5 @@
 import { createContext, useState } from "react";
+import type { ProfileResolver } from "./profile-client.ts";
 
 export type ViewerProfileValue = {
   principal?: string;
@@ -14,6 +15,7 @@ export type ProfilePictureProps = {
 };
 
 export const CommentAuthorPictures = createContext(null as ReadonlyMap<string, string> | null);
+export const LiveProfiles = createContext(null as ProfileResolver | null);
 export const ViewerProfile = createContext(null as ViewerProfileValue | null);
 
 /**

@@ -7,6 +7,7 @@ import { orderedBlockIds } from "../model/order.ts";
 import { markerParents } from "../model/richtext-format.ts";
 import { actorIdOf, agentDisplayName } from "./agent-identity.ts";
 import { presenceColor } from "./presence-color.ts";
+import type { ProfileResolver } from "./profile-client.ts";
 
 export type CommentAuthor =
   | {
@@ -152,12 +153,21 @@ const label = (value: unknown): string | null =>
  * the driver follows as `via`, unless the two are the same name: "Kilo via
  * Kilo" says nothing twice. The model is shown as reported by the client.
  */
-export function attribution(author: CommentAuthor): CommentAttribution {
-  const person = author?.displayName?.trim() || "Collaborator";
+export function attribution(
+  author: CommentAuthor,
+  resolveProfile?: ProfileResolver | null,
+): CommentAttribution {
   const actor = actorIdOf(author);
+  const liveHuman = author?.principal ? (resolveProfile?.(author.principal) ?? null) : null;
+  const liveAgent = actor ? (resolveProfile?.(null, actor) ?? null) : null;
+  const person = liveHuman?.displayName?.trim() || author?.displayName?.trim() || "Collaborator";
   const driver = actor ? "" : author?.driver?.trim() || "";
   const agent = Boolean(actor) || isAgentAuthor(author);
-  const agentName = actor ? agentDisplayName(actor) : agent ? label(author?.agent?.name) : null;
+  const agentName = actor
+    ? liveAgent?.displayName?.trim() || agentDisplayName(actor)
+    : agent
+      ? label(author?.agent?.name)
+      : null;
   const model = actor || !agent ? null : label(author?.agent?.model);
   const icon = actor || !agent ? null : label(author?.agent?.icon);
   const name = agentName ?? (agent ? driver : person);

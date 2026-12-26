@@ -7,7 +7,18 @@ import {
   agentProfileSlug,
   normalizeAgentAvatarPath,
 } from "../shared/agent-avatars.ts";
+import { ProfileClient, type ProfileResolver } from "./profile-client.ts";
 import { isUnansweredFailure, request } from "./request.ts";
+
+const sharedProfileClient = new ProfileClient();
+
+/**
+ * Clears all cached live profiles in memory and IndexedDB. Call on sign-out or
+ * account switch so no profile data survives across sessions.
+ */
+export function clearPageProfiles(): Promise<void> {
+  return sharedProfileClient.clear();
+}
 
 type CommentAuthorLike = {
   principal?: string;
@@ -128,4 +139,64 @@ export function useCommentAuthorPictures(
   return pageId && reader && result?.pageId === pageId && result.reader === reader
     ? result.pictures
     : null;
+}
+
+function visibleSubjectSignature(threads: CommentThreadLike[]): string {
+  const subjects = new Set<string>();
+  for (const thread of threads) {
+    for (const { author, deletedAt } of thread.messages ?? []) {
+      if (deletedAt || !author) continue;
+      if (typeof author.principal === "string" && author.principal) {
+        subjects.add(`user:${author.principal}`);
+      }
+      if (typeof author.actor?.id === "string" && author.actor.id) {
+        subjects.add(`agent:${author.actor.id}`);
+      }
+    }
+  }
+  return [...subjects].sort().join("\n");
+}
+
+/**
+ * Fetches live profiles for the open Page via `POST /api/pages/:id/profiles`
+ * using the shared zero-WASM `ProfileClient` (IndexedDB-cached, monotonic
+ * versions). Returns a fresh `ProfileResolver` whenever cached profiles update.
+ */
+export function usePageProfiles(
+  pageId: string | undefined,
+  reader: string | undefined,
+  threads: CommentThreadLike[],
+): ProfileResolver | null {
+  const signature = useMemo(() => visibleSubjectSignature(threads), [threads]);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    return sharedProfileClient.subscribe(() => setRevision((value) => value + 1));
+  }, []);
+
+  useEffect(() => {
+    if (!pageId || !reader) return;
+    const controller = new AbortController();
+    function load() {
+      void sharedProfileClient
+        .fetchPageProfiles(pageId!, { signal: controller.signal })
+        .catch(() => {
+          // Live profiles are best-effort; cached and legacy values remain visible.
+        });
+    }
+    load();
+    window.addEventListener("online", load);
+    window.addEventListener("focus", load);
+    return () => {
+      controller.abort();
+      window.removeEventListener("online", load);
+      window.removeEventListener("focus", load);
+    };
+  }, [pageId, reader, signature]);
+
+  return useMemo<ProfileResolver | null>(() => {
+    if (!pageId || !reader) return null;
+    void revision;
+    return (principal, actorId) => sharedProfileClient.resolveProfile(principal, actorId);
+  }, [pageId, reader, revision]);
 }

@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const bundled = await build({
   stdin: {
     contents:
-      'export { Avatar, MessageAuthor } from "./CommentThreadParts.tsx"; export { ViewerProfile, CommentAuthorPictures } from "./ProfilePicture.tsx";',
+      'export { Avatar, MessageAuthor } from "./CommentThreadParts.tsx"; export { ViewerProfile, CommentAuthorPictures, LiveProfiles } from "./ProfilePicture.tsx";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
   },
   bundle: true,
@@ -29,7 +29,7 @@ const bundled = await build({
     },
   ],
 });
-const { Avatar, MessageAuthor, ViewerProfile, CommentAuthorPictures } = await import(
+const { Avatar, MessageAuthor, ViewerProfile, CommentAuthorPictures, LiveProfiles } = await import(
   `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString("base64")}`
 );
 const { createElement } = await import("react");
@@ -222,4 +222,48 @@ test("a registered agent avatar takes precedence over persona icons and driver m
     agent: { name: "Voice Scribe" },
   });
   assert.doesNotMatch(actor, /agent-avatars/);
+});
+
+test("live profile with imageUrl: null clears stale legacy avatar while null liveUser falls back to legacy", () => {
+  const legacyUrl = "https://issuer.example/pictures/stale";
+  const liveUrl = "https://avatars.example/live.png";
+  const pictures = new Map([[kyle.principal, legacyUrl]]);
+  const renderWithLive = (resolver, author = { ...kyle, driver: "Browser" }) =>
+    renderToStaticMarkup(
+      createElement(
+        ViewerProfile.Provider,
+        { value: { principal: "reader" } },
+        createElement(
+          CommentAuthorPictures.Provider,
+          { value: pictures },
+          createElement(
+            LiveProfiles.Provider,
+            { value: resolver },
+            createElement(Avatar, { author }),
+          ),
+        ),
+      ),
+    );
+
+  // When liveUser is null, falls back to legacyPicture.
+  const fallbackHtml = renderWithLive(() => null);
+  assert.match(fallbackHtml, /src="https:\/\/issuer\.example\/pictures\/stale"/);
+
+  // When liveUser has imageUrl: null, clears stale legacyPicture and renders initials.
+  const clearedHtml = renderWithLive(() => ({
+    displayName: "Kyle Kelley",
+    imageUrl: null,
+    version: 3,
+  }));
+  assert.doesNotMatch(clearedHtml, /<img/);
+  assert.doesNotMatch(clearedHtml, /pictures\/stale/);
+  assert.match(clearedHtml, />KK</);
+
+  // When liveUser has a live imageUrl, uses live imageUrl over legacyPicture.
+  const liveHtml = renderWithLive(() => ({
+    displayName: "Kyle Kelley",
+    imageUrl: liveUrl,
+    version: 4,
+  }));
+  assert.match(liveHtml, /src="https:\/\/avatars\.example\/live\.png"/);
 });
