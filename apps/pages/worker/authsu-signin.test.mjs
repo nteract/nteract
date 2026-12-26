@@ -28,6 +28,12 @@ import { browserSessionProvider, handleProviderDocument } from "./custom-provide
 import { handleOAuth } from "./oauth.ts";
 import { authenticate } from "./auth.ts";
 import { authsuProfilePictures } from "./authsu-profile-pictures.ts";
+import {
+  PROFILE_NAMESPACE,
+  profileSubjectKey,
+  readProfiles,
+  upsertProfile,
+} from "./profiles-store.ts";
 import { AUTHSU_ORGANIZATION_NAME, authsuDirectory } from "./authsu-directory.ts";
 import {
   organizationDirectory,
@@ -633,6 +639,22 @@ test("a renewal keeps the name and profile picture authsu gave at sign-in", asyn
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
   const principal = principalFor(person);
   assert.equal((await authsuProfilePictures(f.env, [principal])).get(principal), picture);
+  const profileKey = await profileSubjectKey(PROFILE_NAMESPACE.USER, principal);
+  let storedProfile = (
+    await readProfiles(f.env.DB, [{ namespace: PROFILE_NAMESPACE.USER, subjectId: principal }])
+  ).get(profileKey);
+  assert.equal(storedProfile?.displayName, "Ada");
+  assert.equal(storedProfile?.version, 1);
+  // Seed a public HTTPS avatar to verify that an authsu sign-in without a picture clears it.
+  await upsertProfile(
+    f.env.DB,
+    {
+      namespace: PROFILE_NAMESPACE.USER,
+      subjectId: principal,
+      imageUrl: "https://avatars.example/ada.png",
+    },
+    Date.now(),
+  );
   const cookie = setCookie(done, SERVER_SESSION_COOKIE);
   f.env.DB.sqlite
     .prepare("UPDATE oidc_server_sessions SET access_expires_at = ?, retry_after = 0")
@@ -655,6 +677,12 @@ test("a renewal keeps the name and profile picture authsu gave at sign-in", asyn
   const nextDone = await callback(f, await throughAuthsu(nextLogin.authorize), nextLogin.cookie);
   assert.equal(nextDone.status, 303);
   assert.equal((await authsuProfilePictures(f.env, [principal])).has(principal), false);
+  storedProfile = (
+    await readProfiles(f.env.DB, [{ namespace: PROFILE_NAMESPACE.USER, subjectId: principal }])
+  ).get(profileKey);
+  assert.equal(storedProfile?.displayName, "Ada");
+  assert.equal(storedProfile?.imageUrl, null);
+  assert.equal(storedProfile?.version, 3);
 });
 
 test("a renewal whose ID token names another person ends the session", async (t) => {

@@ -46,6 +46,7 @@ import {
   secretHash,
 } from "@nteract/session";
 import { recordAuthsuProfilePicture } from "./authsu-profile-pictures.ts";
+import { PROFILE_NAMESPACE, upsertProfile } from "./profiles-store.ts";
 import { browserSessionOptions } from "./browser-account.ts";
 import { recordOidcEvent } from "./auth-events.ts";
 import { migrateSchema } from "./catalog-index.ts";
@@ -520,18 +521,34 @@ async function rememberPicture(
   issuedAt: number,
   sentAt: number,
 ) {
-  try {
-    await recordAuthsuProfilePicture(
+  await Promise.all([
+    recordAuthsuProfilePicture(
       db,
       issuer,
       identity.principal,
       identity.metadata.avatarUrl,
       issuedAt,
       sentAt,
-    );
-  } catch {
-    console.warn("Authsu profile picture could not be recorded");
-  }
+    ).catch(() => {
+      console.warn("Authsu profile picture could not be recorded");
+    }),
+    upsertProfile(
+      db as unknown as PagesD1Database,
+      {
+        namespace: PROFILE_NAMESPACE.USER,
+        subjectId: identity.principal,
+        displayName:
+          typeof identity.metadata.displayName === "string"
+            ? identity.metadata.displayName
+            : undefined,
+        imageUrl:
+          typeof identity.metadata.avatarUrl === "string" ? identity.metadata.avatarUrl : null,
+      },
+      sentAt,
+    ).catch(() => {
+      console.warn("Authsu profile could not be recorded");
+    }),
+  ]);
 }
 
 /**
