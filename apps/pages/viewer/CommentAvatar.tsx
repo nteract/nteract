@@ -15,7 +15,13 @@ import {
   markHasTile,
   modelMarkFor,
 } from "./AgentMark.tsx";
-import { CommentAuthorPictures, ProfilePicture, ViewerProfile } from "./ProfilePicture.tsx";
+import {
+  CommentAuthorPictures,
+  LiveProfiles,
+  ProfilePicture,
+  ViewerProfile,
+} from "./ProfilePicture.tsx";
+import { actorIdOf } from "./agent-identity.ts";
 import { attribution, modelNote } from "./comment-thread-display.ts";
 
 export type CommentAuthor = {
@@ -89,24 +95,30 @@ function AvatarBadge({
 export function Avatar({ author, size = 24 }: { author?: CommentAuthor | null; size?: number }) {
   const viewer = useContext(ViewerProfile);
   const pictures = useContext(CommentAuthorPictures);
-  const picture =
+  const liveProfiles = useContext(LiveProfiles);
+  const actor = actorIdOf(author);
+  const liveUser = author?.principal ? (liveProfiles?.(author.principal) ?? null) : null;
+  const liveAgent = actor ? (liveProfiles?.(null, actor) ?? null) : null;
+  const legacyPicture =
     author?.principal === viewer?.principal
       ? viewer?.picture
       : author?.principal
         ? pictures?.get(author.principal)
         : undefined;
+  const picture = liveUser ? (liveUser.imageUrl ?? undefined) : legacyPicture;
 
   const [failedAgentAvatar, setFailedAgentAvatar] = useState<string | null>(null);
-  const who: CommentAttribution = attribution(author);
+  const who: CommentAttribution = attribution(author, liveProfiles);
   const agentLookupLabel =
-    who.agent && !author?.actor?.id && author?.principal
+    who.agent && !actor && author?.principal
       ? agentProfileLabel({ agentName: author.agent?.name, driver: author.driver })
       : null;
   const agentKey =
     agentLookupLabel && author?.principal
       ? agentPictureKey(author.principal, agentLookupLabel)
       : null;
-  const rawAgentAvatar = agentKey ? normalizeAgentAvatarPath(pictures?.get(agentKey)) : null;
+  const rawAgentAvatar =
+    liveAgent?.imageUrl ?? (agentKey ? normalizeAgentAvatarPath(pictures?.get(agentKey)) : null);
   const agentAvatar =
     rawAgentAvatar && rawAgentAvatar !== failedAgentAvatar ? rawAgentAvatar : null;
   const fallbackIcon = who.agent ? agentIconFor(who.icon) : null;

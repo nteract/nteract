@@ -4,6 +4,7 @@ import { Notice } from "@/components/ui/notice";
 import { EmptyStateArt } from "./EmptyStateArt.tsx";
 import { editorErrorMessage } from "./error-message.ts";
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -35,6 +36,7 @@ import { PaneBack, PaneClose, PaneExpand, PaneHeader, PaneNavigation } from "./P
 import { COMMENTS_SHEET_QUERY } from "./comments-layout.ts";
 import { CommentRichText } from "./CommentRichText.tsx";
 import { Avatar, Message, MessageRuns, useNow } from "./CommentThreadParts.tsx";
+import { LiveProfiles } from "./ProfilePicture.tsx";
 import {
   attribution,
   passageExcerpt,
@@ -1249,7 +1251,8 @@ function ThreadRow({
   const preview = threadPreview(first?.body) || (title ? "" : plainText(first?.body));
   const replies = messages.length - 1;
   const repliers = replyAuthors(messages);
-  const who = attribution(first?.author);
+  const liveProfiles = useContext(LiveProfiles);
+  const who = attribution(first?.author, liveProfiles);
   const anchor = location.anchor;
 
   const rowStyle: CustomStyle = { "--rail": who.color };
@@ -1352,6 +1355,7 @@ function ThreadView({
 }) {
   const messages = thread.messages.filter((message) => !message.deletedAt);
   const [first, ...replies] = messages;
+  const liveProfiles = useContext(LiveProfiles);
   const { title } = threadTitle(first?.body);
   const canReply = session.canComment && thread.state === "open";
   // A typed reply that can't be sent (edits paused, access lost, or the
@@ -1551,7 +1555,7 @@ function ThreadView({
               <span>
                 {hasDraft(value)
                   ? "Continue reply"
-                  : `Reply to ${attribution(messages.at(-1)?.author).name}…`}
+                  : `Reply to ${attribution(messages.at(-1)?.author, liveProfiles).name}…`}
               </span>
               <kbd aria-hidden="true">R</kbd>
             </button>

@@ -1,8 +1,10 @@
 // The pieces every comments layout shares: avatars, the author line, the
 // anchor chip, a message body and runs of replies. Display only.
+import { useContext } from "react";
 import { ListChecks, Table, Text, Unlink } from "lucide-react";
 import { CommentContent } from "./CommentRichText.tsx";
 import { Avatar, useNow } from "./CommentAvatar.tsx";
+import { LiveProfiles } from "./ProfilePicture.tsx";
 import {
   attribution,
   bylineParts,
@@ -36,7 +38,8 @@ export { Avatar, useNow };
  * tooltip. Agent and model are client assertions, drawn as text.
  */
 export function MessageAuthor({ message, now }: { message: ThreadMessage; now?: number }) {
-  const who = attribution(message.author);
+  const liveProfiles = useContext(LiveProfiles);
+  const who = attribution(message.author, liveProfiles);
   const byline = bylineParts(who);
   const time = message.createdAt ? fullTime(message.createdAt) : "";
   const title = [time ? `${who.label} · ${time}` : who.label, modelNote(who)]
@@ -133,7 +136,8 @@ export function Message({
   continued?: boolean;
   editFor?: (message: ThreadMessage, source: unknown) => import("react").ReactNode;
 }) {
-  const who = attribution(message.author);
+  const liveProfiles = useContext(LiveProfiles);
+  const who = attribution(message.author, liveProfiles);
 
   const style: AuthorColorStyle = { "--author-color": who.color };
   return (
