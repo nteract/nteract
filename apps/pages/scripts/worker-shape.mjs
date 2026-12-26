@@ -26,12 +26,15 @@ export function workerShape() {
         // Projects keep the Space class: the class name is the storage identity for
         // Projects, and celld 0.6.3 refuses renamed_classes migrations.
         { name: "PROJECTS", class_name: "Space" },
+        // One object per live table (worker/table-host.ts).
+        { name: "TABLES", class_name: "LiveTable" },
       ],
     },
     migrations: [
       { tag: "v1", new_sqlite_classes: ["Page", "Catalog"] },
       { tag: "v2", new_sqlite_classes: ["PageRecords"] },
       { tag: "v3", new_sqlite_classes: ["Space"] },
+      { tag: "v4", new_sqlite_classes: ["LiveTable"] },
     ],
     triggers: { crons: [...CRONS] },
     // The Worker runs in server flow on every deployment.

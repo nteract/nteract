@@ -220,6 +220,7 @@ import { SOCIAL_CARD_PATH } from "../shared/social-card.ts";
 import { siteShellResponse, socialCard, socialCardResponse } from "./site-tags.ts";
 import { outputFrameAssets } from "./output-frame-config.ts";
 import { libraryCatalogResponse } from "./library-catalog.ts";
+import { TABLE_OPERATIONS, placeInsertedTables, tableRoute, tableTool } from "./table-tools.ts";
 
 type Args = Record<string, unknown>;
 type Identity = Awaited<ReturnType<typeof authenticate>>;
@@ -586,6 +587,19 @@ async function invoke(
     );
     return response;
   }
+  if (TABLE_OPERATIONS.includes(operation))
+    return withinToolDeadline(
+      async (signal) =>
+        bufferedResponse(
+          await withRepeatSafety(
+            await tableTool(request, env, operation, args, identity.principal, signal),
+            safeToRepeat(operation, args),
+            signal,
+          ),
+          signal,
+        ),
+      { safe: safeToRepeat(operation, args) },
+    );
   // A render link is for one Page, and its arguments name nothing else
   // (render-links.ts). With the feature off no Page host is asked; the host
   // checks the flag again. `render: undefined` is no render: the forwarded
@@ -688,6 +702,8 @@ async function invoke(
         );
       let response;
       if (operation === "edit_page") {
+        const unplaced = await placeInsertedTables(request, env, pageId, args.operations, signal);
+        if (unplaced) return bufferedResponse(unplaced, signal);
         const destination = { page_id: pageId, project_id: projectId ?? undefined };
         const sourceRefs = collectSourceCopies(args, destination);
         let hints;
@@ -2191,15 +2207,8 @@ const gateway = {
           forwarded(request, "/internal/view-state", await readJson(request)),
         );
       }
-      const tableRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/table$/);
-      if (tableRoute && request.method === "POST") {
-        const pageId = tableRoute[1];
-        if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id");
-        requireWrite(await authenticate(request, env));
-        return await env.PAGES.getByName(pageId).fetch(
-          forwarded(request, "/internal/table", await readJson(request)),
-        );
-      }
+      const table = await tableRoute(request, env, url.pathname);
+      if (table) return table;
       const cardImageRoute = url.pathname.match(
         /^\/api\/pages\/([^/]+)\/card-image(?:\/([^/]+))?$/,
       );

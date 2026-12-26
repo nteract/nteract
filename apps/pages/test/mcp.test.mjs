@@ -443,10 +443,14 @@ test("every Page tool takes project_id in place of page_id for Project content",
     "list_page_comments",
     "create_page_asset_upload",
     "edit_page",
-    "read_table",
-    "edit_table",
     "manage_page_comment",
   ];
+  // A table is named by itself; the Page only says where to make or list them.
+  for (const name of ["read_table", "edit_table"]) {
+    const { inputSchema } = tools.find((tool) => tool.name === name);
+    assert.equal(inputSchema.properties.project_id.type, "string", name);
+    assert.deepEqual(inputSchema.required, name === "edit_table" ? ["nonce"] : [], name);
+  }
   for (const name of addressed) {
     const { description, inputSchema } = tools.find((tool) => tool.name === name);
     assert.match(description, /Pass page_id or project_id, never both/, name);

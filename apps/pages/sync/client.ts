@@ -8,7 +8,6 @@ import {
   treeIdForDocument,
 } from "../shared/automerge-url.ts";
 import { concat } from "./doc-store.ts";
-import { LARGE_CHANGE_BYTES, loadStored, type ReadyForChanges } from "./load-stored.ts";
 
 // Direct Automerge sync client for Pages browsers and peers.
 //
@@ -314,8 +313,6 @@ export class SyncClient {
     scheduleLocalSync?: (id: string, start: () => void) => void;
     onRefusal?: (refusal: SyncRefusalEvent) => void;
     peerId?: string;
-    /** Run on a document before a large change is applied to it. */
-    readyForChanges?: ReadyForChanges;
   }) {
     const defaultTimer: SyncTimer = {
       set: (fire, ms) => setTimeout(fire, ms),
@@ -328,7 +325,6 @@ export class SyncClient {
       syncTimer: options.syncTimer ?? defaultTimer,
       scheduleLocalSync: options.scheduleLocalSync ?? ((_id, start) => queueMicrotask(start)),
       onRefusal: options.onRefusal ?? (() => {}),
-      readyForChanges: options.readyForChanges,
     };
     this.#store = options.store;
     this.#peerId = options.peerId ?? `client-${crypto.randomUUID()}`;
@@ -351,8 +347,10 @@ export class SyncClient {
       const tree = this.#tree(id);
       tree.persisted = true;
       tree.sync.state = decodeSyncState(await this.#store.syncState(id));
-      if (stored.snapshot?.byteLength || stored.chunks.some((chunk) => chunk.byteLength))
-        tree.doc = loadStored(stored, this.#opts.readyForChanges);
+      const joined = concat(
+        [stored.snapshot, ...stored.chunks].filter((part): part is Uint8Array => part !== null),
+      );
+      if (joined.byteLength) tree.doc = A.load(joined);
     }
   }
 
@@ -1066,7 +1064,6 @@ export class SyncClient {
     let patches: A.Patch[] = [];
 
     let patchInfo: A.PatchInfo<ClientDocContent> | null = null;
-    if (before && message.byteLength >= LARGE_CHANGE_BYTES) this.#opts.readyForChanges?.(before);
     const [next, nextState] = A.receiveSyncMessage(base, tree.sync.state, message, {
       patchCallback(p, info) {
         patches = p;

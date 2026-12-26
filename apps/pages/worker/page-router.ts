@@ -15,8 +15,8 @@ import {
   initializePage,
   applyPageOperation,
   insertedAssets,
-  insertedTables,
   insertedViews,
+  placedTables,
 } from "../model/page.ts";
 import { atOperation, refusingOperation, withRefusal } from "../model/edit-refusals.ts";
 import { insertOperation } from "../model/node-registry.ts";
@@ -294,7 +294,6 @@ export interface PageRouterHost {
   ): Promise<unknown>;
   writeViewState(request: Request, identity: PageIdentity, body: PageToolCall): Promise<unknown>;
   viewDocumentIds(): Record<string, string>;
-  readonly tables: import("./page-tables.ts").PageTables;
   profiles(): Record<string, unknown>;
   actorSnapshot(): Record<string, unknown>;
   activityState(): PageActivity;
@@ -933,9 +932,37 @@ export async function run(
         ),
       );
     }
-    if (url.pathname === "/internal/table" && request.method === "POST") {
-      const args = prepared?.args ?? (await pageArguments(request));
-      return json(await host.tables.mutate(request, identity, args as Record<string, unknown>));
+    if (url.pathname === "/internal/table-access") {
+      // A live table on this Page asks what the caller may do here
+      // (table-host.ts). Its rows aren't this host's.
+      const access = loadedPageValue(host.policy, "access policy").account(identity);
+      const project = host.projectAccessForCaller(identity);
+      const label = (identity as { displayName?: unknown }).displayName;
+      const assertion = agentFromProvenance(
+        "clientProvenance" in identity ? identity.clientProvenance : undefined,
+      );
+      return json({
+        page_id: loadedPageValue(host.metadata, "metadata").pageId,
+        title: String(
+          pageDocument(loadedPageValue(host.handle, "document handle").doc()).title ?? "",
+        ).slice(0, 200),
+        can_write:
+          access.canWrite &&
+          identity.canWrite === true &&
+          !host.recoveryBlocked &&
+          pageState(host.metadata) === "active",
+        project_id: project?.id ?? null,
+        project_content: project?.content === true,
+        actor: {
+          principal: identity.principal,
+          name: typeof label === "string" && label ? label : null,
+          // "Browser" is a person in the web app (auth.ts driverLabel).
+          agent:
+            identity.driver && identity.driver !== "Browser"
+              ? (assertion?.name ?? identity.driver)
+              : null,
+        },
+      } satisfies import("./table-host.ts").PageTableAccess);
     }
     if (url.pathname === "/internal/card-image/authorize") {
       // A writer's grid card image (card-images.ts): this host's policy
@@ -1106,7 +1133,6 @@ export async function run(
           host.stateDoc()
             ? derivedDocumentId(loadedPageValue(host.stateUuid, "state UUID"))
             : undefined,
-          host.tables.documentIds(),
         ),
         view_snapshots: pictures,
         recordStorage: "automerge",
@@ -1231,7 +1257,14 @@ export async function run(
       )
         return json(await host.renderLink(identity, body.arguments));
       if (body.operation === "read_table")
-        return json(await host.tables.read(body.arguments ?? {}));
+        // The tables placed in the Page, in order. Each is asked for the rest
+        // (table-tools.ts).
+        return json({
+          page_id: loadedPageValue(host.metadata, "metadata").pageId,
+          table_ids: placedTables(
+            pageDocument(loadedPageValue(host.handle, "document handle").doc()),
+          ),
+        });
       if (["read_page", "read_page_changes", "list_page_comments"].includes(body.operation)) {
         host.cacheTitle(identity);
         const options: import("./tool-reads.ts").ReadToolOptions &
@@ -1395,8 +1428,6 @@ export async function run(
               ),
           }),
         );
-      if (body.operation === "edit_table")
-        return json(await host.tables.write(request, identity, body));
       if (body.operation !== "edit_page") throw new HttpError(400, "Unknown document operation");
       const editArgs = body.arguments ?? {};
       const ops = Array.isArray(body.arguments?.operations) ? body.arguments.operations : [];
@@ -1548,18 +1579,6 @@ export async function run(
                       "unknown_view",
                     ),
                     { details: { view_ids: held } },
-                  );
-                }
-              for (const tableId of insertedTables(inserts))
-                if (!host.tables.has(tableId)) {
-                  const held = host.tables.ids();
-                  throw Object.assign(
-                    new HttpError(
-                      400,
-                      `No live table "${tableId}" on this Page, which holds ${held.length ? held.join(", ") : "none"}. Create it with edit_table, then insert its node.`,
-                      "unknown_table",
-                    ),
-                    { details: { table_ids: held } },
                   );
                 }
               // The Page queue orders ACL changes; OAuth/key expiry and revocation

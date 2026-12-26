@@ -1,0 +1,184 @@
+/**
+ * The gateway's side of live tables: read_table and edit_table, the browser's
+ * /api/tables routes, and the tables an edit_page places. Each finds the table
+ * object by id and forwards the caller's credentials; the object decides access
+ * (table-host.ts).
+ */
+import { TABLE_BLOCK, TABLE_QUERY_FIELDS, validTableId } from "../shared/tables.ts";
+import { validNonce } from "../model/nonce.ts";
+import { isMap } from "../model/view-record.ts";
+import { HttpError, authenticate, json, readJson, requireWrite } from "./auth.ts";
+import { forwarded, requireProjectReader } from "./gateway-forward.ts";
+import {
+  contentSelector,
+  resolveProjectContent,
+  type NamedDurableObjectNamespace,
+  type ProjectContentEnv,
+} from "./project-content.ts";
+import { requirePageIdArgument } from "./spaces.ts";
+import { readResponseJson, untilAborted } from "./tool-deadline.ts";
+
+export const TABLE_OPERATIONS: readonly string[] = Object.freeze(["read_table", "edit_table"]);
+export type TableEnv = ProjectContentEnv & { TABLES?: NamedDurableObjectNamespace };
+type Args = Record<string, unknown>;
+
+const invalidId = () =>
+  new HttpError(400, "table_id is the tbl_… id edit_table returned", "invalid_table");
+
+function tableObject(env: TableEnv, tableId: unknown) {
+  if (!validTableId(tableId)) throw invalidId();
+  if (!env.TABLES) throw new HttpError(503, "Live tables are off here", "table_unavailable");
+  return env.TABLES.getByName(tableId);
+}
+
+/** A new table's id. It is worked out from the maker and the nonce, so a create
+ * sent again finds the table the first one made. The principal comes from the
+ * credential, so nobody else can arrive at the same id. */
+export async function newTableId(principal: string, nonce: unknown): Promise<string> {
+  if (!validNonce(nonce))
+    throw new HttpError(
+      400,
+      "nonce must be 1–128 characters, new for each request",
+      "invalid_nonce",
+    );
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(["pages-table", principal, nonce])),
+  );
+  return `tbl_${[...new Uint8Array(digest).subarray(0, 16)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+/** The Page a call names, by page_id or by a Project whose content it is. */
+async function namedPage(request: Request, env: TableEnv, args: Args, signal: AbortSignal) {
+  if (args.page_id === undefined && args.project_id === undefined) return undefined;
+  const projectId = contentSelector(args);
+  if (!projectId) return requirePageIdArgument(args.page_id);
+  await untilAborted(requireProjectReader(request, env, projectId), signal);
+  const target = await resolveProjectContent(env, { project_id: projectId }, signal);
+  return requirePageIdArgument(target.page_id);
+}
+
+/** Run read_table or edit_table. */
+export async function tableTool(
+  request: Request,
+  env: TableEnv,
+  operation: string,
+  input: Args,
+  principal: string,
+  signal: AbortSignal,
+): Promise<Response> {
+  const pageId = await namedPage(request, env, input, signal);
+  const { page_id: _page, project_id: _project, table_id: tableId, ...args } = input;
+  const call = (id: unknown, path: string, body: Args) =>
+    untilAborted(
+      tableObject(env, id).fetch(
+        forwarded(request, path, { ...body, ...(pageId && { page_id: pageId }) }),
+        { signal },
+      ),
+      signal,
+    );
+  if (operation === "edit_table") {
+    if (tableId !== undefined) {
+      if (!validNonce(args.nonce))
+        throw new HttpError(400, "nonce must be 1–128 characters", "invalid_nonce");
+      return call(tableId, "/internal/table/edit", args);
+    }
+    if (!pageId)
+      throw new HttpError(
+        400,
+        "Name a table_id to change a table, or a page_id or project_id to make one there",
+        "invalid_table",
+      );
+    return call(await newTableId(principal, args.nonce), "/internal/table/create", args);
+  }
+  if (tableId !== undefined) return call(tableId, "/internal/table/read", args);
+  if (!pageId)
+    throw new HttpError(400, "Pass a table_id, or a page_id to list its tables", "invalid_table");
+  if (TABLE_QUERY_FIELDS.some((name) => args[name] !== undefined) || args.history !== undefined)
+    throw new HttpError(400, "Name a table_id to read rows", "invalid_table");
+  const listed = await untilAborted(
+    env.PAGES.getByName(pageId).fetch(
+      forwarded(request, "/internal/tool", { operation, arguments: { page_id: pageId } }),
+      { signal },
+    ),
+    signal,
+  );
+  if (!listed.ok) return listed;
+  const found = await readResponseJson(listed, signal);
+  const ids = isMap(found) && Array.isArray(found.table_ids) ? found.table_ids : [];
+  const tables = await Promise.all(
+    ids.slice(0, 20).map(async (id) => {
+      const answer = await call(id, "/internal/table/read", { describe: true });
+      const body = await readResponseJson(answer, signal);
+      return answer.ok && isMap(body) ? body : { table_id: id, unavailable: true };
+    }),
+  );
+  return json({ page_id: pageId, tables });
+}
+
+/** Before an edit_page that inserts live-table nodes: put each table on the
+ * Page, so the people who read the Page can read it. Answers the refusal of the
+ * first that can't be, or undefined. */
+export async function placeInsertedTables(
+  request: Request,
+  env: TableEnv,
+  pageId: string,
+  operations: unknown,
+  signal: AbortSignal,
+): Promise<Response | undefined> {
+  const ids = new Set<unknown>();
+  for (const op of Array.isArray(operations) ? operations : [])
+    if (isMap(op) && op.op === "insert_node" && op.type === TABLE_BLOCK && isMap(op.attrs))
+      ids.add(op.attrs.table_id);
+  for (const id of ids) {
+    // The Page's own check words this refusal.
+    if (!validTableId(id)) continue;
+    const answer = await untilAborted(
+      tableObject(env, id).fetch(
+        forwarded(request, "/internal/table/place", { page_id: pageId, on: pageId }),
+        { signal },
+      ),
+      signal,
+    );
+    if (!answer.ok) return answer;
+    await answer.body?.cancel();
+  }
+  return undefined;
+}
+
+const BROWSER_PATHS: Readonly<Record<string, string>> = Object.freeze({
+  "": "/internal/table/edit",
+  read: "/internal/table/read",
+  place: "/internal/table/place",
+  places: "/internal/table/places",
+});
+
+/** The browser's routes, or undefined for a path that isn't one:
+ * `POST /api/tables` makes a table on `page_id`; `POST /api/tables/<id>` edits
+ * it; `/read`, `/place` and `/places` go with it; `GET …/live` is the feed. */
+export async function tableRoute(
+  request: Request,
+  env: TableEnv,
+  pathname: string,
+): Promise<Response | undefined> {
+  const match = /^\/api\/tables(?:\/([^/]+)(?:\/(live|read|place|places))?)?$/.exec(pathname);
+  if (!match) return undefined;
+  const [, tableId, action = ""] = match;
+  if (action === "live") {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+      throw new HttpError(426, "Use a WebSocket");
+    return tableObject(env, tableId).fetch(request);
+  }
+  if (request.method !== "POST") throw new HttpError(405, "Use POST");
+  const identity = await authenticate(request, env);
+  if (action !== "read" && action !== "places") requireWrite(identity);
+  const body = await readJson(request);
+  if (!isMap(body)) throw new HttpError(400, "Table arguments must be an object");
+  if (tableId === undefined)
+    return tableObject(env, await newTableId(identity.principal, body.nonce)).fetch(
+      forwarded(request, "/internal/table/create", body),
+    );
+  return tableObject(env, tableId).fetch(forwarded(request, BROWSER_PATHS[action], body));
+}

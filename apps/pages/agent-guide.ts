@@ -344,9 +344,9 @@ project_id instead of page_id:
 \`\`\`
 
 Content tools accept exactly one of page_id or project_id: read_page,
-read_asset, read_page_changes, edit_page, read_table, edit_table,
-list_page_comments, manage_page_comment and create_page_asset_upload (the JSON API also accepts
-reply_page_comment). list_page_comments with neither reads your comment queue.
+read_asset, read_page_changes, edit_page, list_page_comments,
+manage_page_comment and create_page_asset_upload (the JSON API also accepts
+reply_page_comment). read_table and edit_table take one too, or a table_id alone. list_page_comments with neither reads your comment queue.
 A project_id address needs read access to the Project and never widens it; the
 content document's own permissions still decide each operation. For retries,
 replace only the selector in the same payload position; keep all other
@@ -425,7 +425,7 @@ ${part.authErrorItems}
 - dataset_not_found (404): missing asset_id on this Page or asset_from source.
 - source_not_readable (403), not_a_dataset (415, Parquet only), dataset_too_large (413, >5 MiB), too_many_copies (400, max 8/batch).
 - Sources & views: invalid_source (400; JSON >1 MiB can 413), source_not_found (404), stale_source (409, returns current \`source_revision\`), modified_source (409, local edits; pass \`replace_modified: true\` to replace), invalid_view, unknown_source, unknown_source_revision, view_limit (400), view_not_found (404), stale_view (409), unknown_view (400), view_unavailable (503, retryable:true), document_conflict (409).
-- Live tables: invalid_table, invalid_cell, unknown_column, unknown_table, table_limit (400), table_not_found, row_not_found (404), cell_changed, table_changed, column_type_mismatch, table_full (409), table_read_only (403), table_rate_limited (429), table_unavailable (503, retry). See /llms/tables.txt.
+- Live tables: invalid_table, invalid_cell, unknown_column (400), table_not_found, row_not_found, table_change_not_found (404), cell_changed, table_changed, column_type_mismatch, table_full (409), table_read_only (403), table_rate_limited (429), table_unavailable (503, retry). See /llms/tables.txt.
 - Uploads: unsupported_file_download_host (400), invalid_file_download_url (400; see \`/llms/assets-and-sources.txt\`), unsupported_media_type (415), request_canceled (408), upload_capability_expired (401), upload_capability_invalid (401), upload_mismatch (400).
 - Reads: invalid_read_selector, invalid_change_selector, read_target_not_found, ambiguous_section, comment_not_found, read_revision_changed, read_budget_exceeded, changes_budget_exceeded, read_metadata_budget_exceeded, mcp_request_id_too_large (413), search_unavailable (404, search off), search_scope_unavailable (404, Project not owned).
 - Sharing: company_email_proof_required (403), organization_proof_required (403), member_search_unavailable (404/503), member_not_found (404), link_audience_set (409).
@@ -1082,29 +1082,36 @@ restore_page return page_quota_exceeded — tell the person rather than retrying
 function tablesGuide({ origin }: GuideContext) {
   return `# ${PRODUCT_NAME}: Live tables
 
-A live table is rows with stable IDs and typed columns, stored apart from the
-Page's text. People edit its cells in the Page while agents write it with
-\`edit_table\`. Use one for data that changes a row at a time. Use a Markdown
-table for a few fixed rows, and a Parquet source for data a chart reads.
+A live table is rows with stable IDs and typed columns, stored on its own. Any
+number of Pages can show it, and it has a page of its own at \`/t/<table_id>\`.
+People edit its cells while agents write it with \`edit_table\`. Use one for data
+that changes a row at a time. Use a Markdown table for a few fixed rows, and a
+Parquet source for data a chart reads.
 
 ## Create and place
 
+Leave out \`table_id\`, and name the Page the table is for:
+
 \`\`\`json
-{"operation":"edit_table","arguments":{"page_id":"<page_id>","table_id":"evals","nonce":"<uuid>",
+{"operation":"edit_table","arguments":{"page_id":"<page_id>","nonce":"<uuid>",
  "title":"Evals","columns":[{"column_id":"name","name":"Name","type":"text"},
  {"column_id":"score","name":"Score","type":"number"},{"column_id":"notes","name":"Notes","type":"markdown"}],
  "upsert_rows":[{"row_id":"run-1","cells":{"name":"Baseline","score":0.71}}]}}
 \`\`\`
 
-Then place it with \`edit_page\`:
+The answer holds the new \`table_id\` (\`tbl_…\`). Place it with \`edit_page\`, on that
+Page or any other you can edit:
 
 \`\`\`json
-{"op":"insert_node","type":"live-table","attrs":{"table_id":"evals"},"after_node_id":"<node_id>"}
+{"op":"insert_node","type":"live-table","attrs":{"table_id":"tbl_…","sort":"-score"},"after_node_id":"<node_id>"}
 \`\`\`
 
-Only a request with \`title\` and \`columns\` creates a table. Any other write to
-an unknown \`table_id\` is refused with \`table_not_found\`, so a mistyped ID
-never starts a second table.
+\`sort\` (a column_id, \`-\` first for descending), \`find\` and \`layout\`
+(\`grid\` or \`cards\`) set how that Page shows the table, and change nothing in it.
+
+Placing a table on a Page shares it: the Page's readers can read the table and
+its editors can edit it. A table made in a Project is the Project's when you can
+edit the Project's own content.
 
 ## Write rows
 
@@ -1131,14 +1138,19 @@ Column types: \`text\`, \`markdown\`, \`number\` (a JSON number), \`date\`
 \`checkbox\` (a JSON boolean). Changing a column's type converts its values, and
 is refused with \`column_type_mismatch\` if one doesn't fit.
 
-A Page holds up to ${TABLE_LIMITS.tables} live tables, each up to ${TABLE_LIMITS.columns} columns and ${TABLE_LIMITS.rows} rows.
+A table holds up to ${TABLE_LIMITS.columns} columns, ${TABLE_LIMITS.rows.toLocaleString("en-US")} rows and ${TABLE_LIMITS.bytes / 2 ** 20} MiB of cells.
+
+Every edit is kept with who made it. \`read_table\` with \`history: 20\` lists the
+last 20, and \`edit_table\` with \`undo: <seq>\` takes one back. Values changed since
+that edit stay, and \`kept\` counts them.
 
 ## Read rows
 
-\`read_table\` without \`table_id\` lists the Page's tables and columns. With one:
+\`read_table\` with a \`page_id\` alone lists the Page's tables and their columns.
+With a \`table_id\`, it needs no Page:
 
 \`\`\`json
-{"operation":"read_table","arguments":{"page_id":"<page_id>","table_id":"evals",
+{"operation":"read_table","arguments":{"table_id":"tbl_…",
  "where":[{"column_id":"score","op":"gte","value":"0.7"}],
  "sort":[{"column_id":"score","descending":true}],"column_ids":["name","score"],"limit":20}}
 \`\`\`

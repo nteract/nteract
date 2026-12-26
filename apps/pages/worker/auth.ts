@@ -258,6 +258,8 @@ const AGENT_ROUTES = Object.freeze([
   "/internal/space/delete",
   "/internal/space/access",
   "/internal/access",
+  // The table object asks each Page it is on what the caller may do there.
+  "/internal/table-access",
 ]);
 
 function onAgentRoute(request: Request, extra: readonly (string | RegExp)[] = []): boolean {
@@ -1050,7 +1052,7 @@ export const RETRYABLE_SERVER_CODES = Object.freeze([
   // A view slot's release after a failed write hasn't finished
   // (view-lifecycle.ts `releasing`).
   "view_unavailable",
-  // A live table's document failed to open (page-tables.ts). Its rows are kept.
+  // A Page a live table is on couldn't say what the caller may do (table-host.ts).
   "table_unavailable",
   // A Page's Project could not be read, so inherited access is unknown
   // (project-access.ts).

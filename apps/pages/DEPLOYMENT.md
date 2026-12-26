@@ -28,6 +28,7 @@ state, find out which kind it is.
 | Kind | Where | What | If lost or wrong |
 | --- | --- | --- | --- |
 | Normative, in a Durable Object | Page host, per-account Catalog, Project (`Space`) objects | The Page's host record, access list, lifecycle, receipts and its documents; each account's `page/<id>`, `shared/<id>`, `trash/<id>` and `space/<id>` entries | Backup only |
+| Normative, in a Durable Object | Live table (`LiveTable`) objects | Each [live table](REFERENCE.md#live-tables): its rows, its edit log, its receipts and the Pages it is on. A Page holds only the id | Backup only |
 | Projection, in D1 | `pages_catalog_pages`, `pages_catalog_access`, `pages_catalog_spaces`, `pages_catalog_accounts` | A copy of the Durable Object state above, written from it for listing and search | Rebuild: reconciliation regenerates the rows from the Durable Objects. Never edit by hand |
 | Projection, in D1 | `pages_catalog_page_blocks` | How each Page document is split into storage blocks: counts only (blocks, top-level nodes per block, blank blocks), written by its Page host. Needs `PAGES_CATALOG_INDEX`; nothing writes it with `PAGES_BLOCK_STATS=false` | Rebuild: clear it and the hourly backfill asks each active Page host again, at most 24 per hour |
 | Normative, in D1 only | `page_tags` | Every Page's tags | Backup only. Nothing can rebuild it |
@@ -571,6 +572,12 @@ migration 4 (placement columns on `pages_catalog_pages`, unused now, and
   top level, and a resumed creation under such a parent answers
   `parent_unavailable`.
 
+**Live table storage.** Live tables add a Durable Object class (`LiveTable`,
+binding `TABLES`, migration tag `v4`). A rollback must keep exporting the class
+and its binding: on Cloudflare, removing it takes a `deleted_classes` migration
+that erases every table. A build without the `live-table` schema feature opens a
+Page that shows one read-only.
+
 **Project content document (location shape 2).** A Project's content is its own
 document, not a Page in the tree:
 
@@ -660,7 +667,7 @@ and a Durable Object that stores one value showed:
   rename, delete, transfer, and non-SQLite migration semantics need an explicit
   persisted-state contract before deployment.`` The old build then started again
   with its value intact.
-- A new `Project` class beside `Space` (`new_sqlite_classes` in `v4`) starts
+- A new `Project` class beside `Space` (`new_sqlite_classes` in a new tag) starts
   empty. celld keys Durable Object storage by `Class:ID`.
 - Renaming only the binding (`SPACES` to `PROJECTS`, `class_name: "Space"`)
   reads the existing value back.

@@ -1,0 +1,1023 @@
+{
+  "machine": "table-feed",
+  "description": "One open live table's socket (viewer/table-feed-machine.ts).",
+  "states": [
+    "idle",
+    "connecting",
+    "live",
+    "waiting",
+    "refused",
+    "parked",
+    "closed"
+  ],
+  "events": [
+    "open",
+    "ready",
+    "dropped",
+    "refused",
+    "timer",
+    "wake",
+    "close"
+  ],
+  "unreachable": [],
+  "rows": [
+    {
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "open"
+      },
+      "expect": {
+        "state": {
+          "name": "connecting",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "connect"
+          },
+          {
+            "type": "schedule",
+            "delay": 20000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "ready"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "idle"
+      }
+    },
+    {
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "dropped"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "idle"
+      }
+    },
+    {
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "idle"
+      }
+    },
+    {
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "timer",
+        "hidden": false
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "idle"
+      }
+    },
+    {
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "timer",
+        "hidden": true
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "idle"
+      }
+    },
+    {
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "wake"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "idle"
+      }
+    },
+    {
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "close"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": []
+      }
+    },
+    {
+      "state": {
+        "name": "connecting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "open"
+      },
+      "expect": {
+        "state": {
+          "name": "connecting",
+          "attempt": 3
+        },
+        "effects": [],
+        "rejected": "under-way"
+      }
+    },
+    {
+      "state": {
+        "name": "connecting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "ready"
+      },
+      "expect": {
+        "state": {
+          "name": "live"
+        },
+        "effects": [
+          {
+            "type": "schedule",
+            "delay": 48000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "connecting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "dropped"
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempt": 3
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          },
+          {
+            "type": "schedule",
+            "delay": 1000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "connecting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "refused"
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          },
+          {
+            "type": "schedule",
+            "delay": 30000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "connecting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "timer",
+        "hidden": false
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempt": 3
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          },
+          {
+            "type": "schedule",
+            "delay": 1000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "connecting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "timer",
+        "hidden": true
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempt": 3
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          },
+          {
+            "type": "schedule",
+            "delay": 1000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "connecting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "wake"
+      },
+      "expect": {
+        "state": {
+          "name": "connecting",
+          "attempt": 3
+        },
+        "effects": [],
+        "rejected": "under-way"
+      }
+    },
+    {
+      "state": {
+        "name": "connecting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "close"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "live"
+      },
+      "event": {
+        "type": "open"
+      },
+      "expect": {
+        "state": {
+          "name": "live"
+        },
+        "effects": [],
+        "rejected": "live"
+      }
+    },
+    {
+      "state": {
+        "name": "live"
+      },
+      "event": {
+        "type": "ready"
+      },
+      "expect": {
+        "state": {
+          "name": "live"
+        },
+        "effects": [],
+        "rejected": "live"
+      }
+    },
+    {
+      "state": {
+        "name": "live"
+      },
+      "event": {
+        "type": "dropped"
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          },
+          {
+            "type": "schedule",
+            "delay": 250
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "live"
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "live"
+        },
+        "effects": [],
+        "rejected": "live"
+      }
+    },
+    {
+      "state": {
+        "name": "live"
+      },
+      "event": {
+        "type": "timer",
+        "hidden": false
+      },
+      "expect": {
+        "state": {
+          "name": "connecting",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "connect"
+          },
+          {
+            "type": "schedule",
+            "delay": 20000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "live"
+      },
+      "event": {
+        "type": "timer",
+        "hidden": true
+      },
+      "expect": {
+        "state": {
+          "name": "parked"
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "live"
+      },
+      "event": {
+        "type": "wake"
+      },
+      "expect": {
+        "state": {
+          "name": "connecting",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "connect"
+          },
+          {
+            "type": "schedule",
+            "delay": 20000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "live"
+      },
+      "event": {
+        "type": "close"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "waiting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "open"
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempt": 3
+        },
+        "effects": [],
+        "rejected": "waiting"
+      }
+    },
+    {
+      "state": {
+        "name": "waiting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "ready"
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempt": 3
+        },
+        "effects": [],
+        "rejected": "waiting"
+      }
+    },
+    {
+      "state": {
+        "name": "waiting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "dropped"
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempt": 3
+        },
+        "effects": [],
+        "rejected": "waiting"
+      }
+    },
+    {
+      "state": {
+        "name": "waiting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempt": 3
+        },
+        "effects": [],
+        "rejected": "waiting"
+      }
+    },
+    {
+      "state": {
+        "name": "waiting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "timer",
+        "hidden": false
+      },
+      "expect": {
+        "state": {
+          "name": "connecting",
+          "attempt": 4
+        },
+        "effects": [
+          {
+            "type": "connect"
+          },
+          {
+            "type": "schedule",
+            "delay": 20000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "waiting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "timer",
+        "hidden": true
+      },
+      "expect": {
+        "state": {
+          "name": "parked"
+        },
+        "effects": []
+      }
+    },
+    {
+      "state": {
+        "name": "waiting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "wake"
+      },
+      "expect": {
+        "state": {
+          "name": "connecting",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "connect"
+          },
+          {
+            "type": "schedule",
+            "delay": 20000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "waiting",
+        "attempt": 3
+      },
+      "event": {
+        "type": "close"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "refused"
+      },
+      "event": {
+        "type": "open"
+      },
+      "expect": {
+        "state": {
+          "name": "refused"
+        },
+        "effects": [],
+        "rejected": "refused"
+      }
+    },
+    {
+      "state": {
+        "name": "refused"
+      },
+      "event": {
+        "type": "ready"
+      },
+      "expect": {
+        "state": {
+          "name": "refused"
+        },
+        "effects": [],
+        "rejected": "refused"
+      }
+    },
+    {
+      "state": {
+        "name": "refused"
+      },
+      "event": {
+        "type": "dropped"
+      },
+      "expect": {
+        "state": {
+          "name": "refused"
+        },
+        "effects": [],
+        "rejected": "refused"
+      }
+    },
+    {
+      "state": {
+        "name": "refused"
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "refused"
+        },
+        "effects": [],
+        "rejected": "refused"
+      }
+    },
+    {
+      "state": {
+        "name": "refused"
+      },
+      "event": {
+        "type": "timer",
+        "hidden": false
+      },
+      "expect": {
+        "state": {
+          "name": "connecting",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "connect"
+          },
+          {
+            "type": "schedule",
+            "delay": 20000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "refused"
+      },
+      "event": {
+        "type": "timer",
+        "hidden": true
+      },
+      "expect": {
+        "state": {
+          "name": "parked"
+        },
+        "effects": []
+      }
+    },
+    {
+      "state": {
+        "name": "refused"
+      },
+      "event": {
+        "type": "wake"
+      },
+      "expect": {
+        "state": {
+          "name": "connecting",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "connect"
+          },
+          {
+            "type": "schedule",
+            "delay": 20000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "refused"
+      },
+      "event": {
+        "type": "close"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "parked"
+      },
+      "event": {
+        "type": "open"
+      },
+      "expect": {
+        "state": {
+          "name": "parked"
+        },
+        "effects": [],
+        "rejected": "parked"
+      }
+    },
+    {
+      "state": {
+        "name": "parked"
+      },
+      "event": {
+        "type": "ready"
+      },
+      "expect": {
+        "state": {
+          "name": "parked"
+        },
+        "effects": [],
+        "rejected": "parked"
+      }
+    },
+    {
+      "state": {
+        "name": "parked"
+      },
+      "event": {
+        "type": "dropped"
+      },
+      "expect": {
+        "state": {
+          "name": "parked"
+        },
+        "effects": [],
+        "rejected": "parked"
+      }
+    },
+    {
+      "state": {
+        "name": "parked"
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "parked"
+        },
+        "effects": [],
+        "rejected": "parked"
+      }
+    },
+    {
+      "state": {
+        "name": "parked"
+      },
+      "event": {
+        "type": "timer",
+        "hidden": false
+      },
+      "expect": {
+        "state": {
+          "name": "parked"
+        },
+        "effects": [],
+        "rejected": "parked"
+      }
+    },
+    {
+      "state": {
+        "name": "parked"
+      },
+      "event": {
+        "type": "timer",
+        "hidden": true
+      },
+      "expect": {
+        "state": {
+          "name": "parked"
+        },
+        "effects": [],
+        "rejected": "parked"
+      }
+    },
+    {
+      "state": {
+        "name": "parked"
+      },
+      "event": {
+        "type": "wake"
+      },
+      "expect": {
+        "state": {
+          "name": "connecting",
+          "attempt": 1
+        },
+        "effects": [
+          {
+            "type": "connect"
+          },
+          {
+            "type": "schedule",
+            "delay": 20000
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "parked"
+      },
+      "event": {
+        "type": "close"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "closed"
+      },
+      "event": {
+        "type": "open"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [],
+        "rejected": "closed"
+      }
+    },
+    {
+      "state": {
+        "name": "closed"
+      },
+      "event": {
+        "type": "ready"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [],
+        "rejected": "closed"
+      }
+    },
+    {
+      "state": {
+        "name": "closed"
+      },
+      "event": {
+        "type": "dropped"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [],
+        "rejected": "closed"
+      }
+    },
+    {
+      "state": {
+        "name": "closed"
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [],
+        "rejected": "closed"
+      }
+    },
+    {
+      "state": {
+        "name": "closed"
+      },
+      "event": {
+        "type": "timer",
+        "hidden": false
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [],
+        "rejected": "closed"
+      }
+    },
+    {
+      "state": {
+        "name": "closed"
+      },
+      "event": {
+        "type": "timer",
+        "hidden": true
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [],
+        "rejected": "closed"
+      }
+    },
+    {
+      "state": {
+        "name": "closed"
+      },
+      "event": {
+        "type": "wake"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [],
+        "rejected": "closed"
+      }
+    },
+    {
+      "state": {
+        "name": "closed"
+      },
+      "event": {
+        "type": "close"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [],
+        "rejected": "closed"
+      }
+    }
+  ]
+}

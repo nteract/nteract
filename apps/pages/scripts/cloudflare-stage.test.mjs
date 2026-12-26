@@ -92,7 +92,7 @@ test("the Worker's classes, migrations, schedule and asset handling come from th
   assert.deepEqual(config.triggers, { crons: ["5 0 * * *", "35 * * * *"] });
   assert.deepEqual(
     config.durable_objects.bindings.map((binding) => binding.name),
-    ["PAGES", "CATALOGS", "PAGE_RECORDS", "PROJECTS"],
+    ["PAGES", "CATALOGS", "PAGE_RECORDS", "PROJECTS", "TABLES"],
   );
   assert.equal(config.vars.NOTEBOOK_CLOUD_OIDC_FLOW, "server");
 });

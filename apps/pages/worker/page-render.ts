@@ -34,13 +34,7 @@ import {
   json,
   withDomainAccess,
 } from "./auth.ts";
-import {
-  PAGE_MODULE,
-  SOURCES_MODULE,
-  STATE_MODULE,
-  TABLE_MODULE,
-  VIEW_MODULE,
-} from "./document-modules.ts";
+import { PAGE_MODULE, SOURCES_MODULE, STATE_MODULE, VIEW_MODULE } from "./document-modules.ts";
 import type { HOST_SENDER_ID } from "./plain-sync.ts";
 import { DocumentPolicy } from "./policy.ts";
 import { pageState } from "./access.ts";
@@ -68,14 +62,13 @@ import {
   pageArguments,
 } from "./page-host-types.ts";
 
-/** What a render socket reads: the Page and its sources, views, shared
- * view state and live tables, never its comments. */
+/** What a render socket reads: the Page and its sources, views, and shared
+ * view state, never its comments. */
 const RENDER_READABLE_KINDS: ReadonlySet<string> = new Set([
   PAGE_MODULE.kind,
   SOURCES_MODULE.kind,
   VIEW_MODULE.kind,
   STATE_MODULE.kind,
-  TABLE_MODULE.kind,
 ]);
 
 export interface PageRenderHost {
@@ -114,7 +107,6 @@ export interface PageRenderHost {
   sourcesView(): unknown;
   stateDoc(): unknown;
   viewDocumentIds(): Record<string, string>;
-  readonly tables: import("./page-tables.ts").PageTables;
   viewReads(): Parameters<typeof requireView>[0];
 }
 
@@ -335,7 +327,6 @@ export async function render(host: PageRenderHost, request: Request, identity: P
       host.stateDoc()
         ? derivedDocumentId(loadedPageValue(host.stateUuid, "state UUID"))
         : undefined,
-      host.tables.documentIds(),
     ),
     recordStorage: "automerge",
     serverSenderId: host.serverSenderId,

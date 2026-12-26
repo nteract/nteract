@@ -312,7 +312,6 @@ for (const fails of [true, false])
             "pages.page": [3],
             "pages.comments": [2],
             "pages.sources": [1],
-            "pages.table": [1],
             "pages.view": [1],
             "pages.state": [1],
           });

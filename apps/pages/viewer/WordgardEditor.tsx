@@ -283,7 +283,7 @@ export type WordgardReplica = {
   } | null;
   pageSources?: import("./page-source-store.ts").PageSourceStore | null;
   views?: import("./wordgard-views.ts").ViewReplicasLike | null;
-  tables?: Pick<import("./table-replicas.ts").TableReplicas, "hold"> | null;
+  tables?: Pick<import("./table-replicas.ts").TableReplicas, "hold" | "pageId"> | null;
   identity?: { principal?: string | null } | null;
   presenceValue?: { block_id?: string } | null;
   publishPresence: (

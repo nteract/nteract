@@ -44,6 +44,7 @@ export type PageRoute =
   | { kind: "projects"; path: string }
   | { kind: "inbox"; inbox: InboxView; path: string }
   | { kind: "trash"; path: string }
+  | { kind: "table"; tableId: string; path: string }
   | { kind: "pages"; library: LibraryView; path: string }
   | { kind: "project"; projectId: string; path: string; slug: string | null }
   | { kind: "page"; pageId: string; path: string; slug: string | null }
@@ -461,11 +462,12 @@ export const TRASH_PATH = "/trash";
  */
 export const isIndexRoute = (
   route: PageRoute | null | undefined,
-): route is Extract<PageRoute, { kind: "projects" | "pages" | "inbox" | "trash" }> =>
+): route is Extract<PageRoute, { kind: "projects" | "pages" | "inbox" | "trash" | "table" }> =>
   route?.kind === "projects" ||
   route?.kind === "pages" ||
   route?.kind === "inbox" ||
-  route?.kind === "trash";
+  route?.kind === "trash" ||
+  route?.kind === "table";
 /**
  * Both addresses of the Pages library.
  */
@@ -487,6 +489,10 @@ export function readPageRoute(input: string | URL): PageRoute {
     return { kind: "inbox", inbox, path: inboxPath(inbox) };
   }
   if (/^\/trash\/?$/.test(url.pathname)) return { kind: "trash", path: TRASH_PATH };
+  // A live table's own page. Its id is the one shared/tables.ts describes; this
+  // file is in the head script, so it doesn't import that one.
+  const table = /^\/t\/(tbl_[0-9a-f]{32})\/?$/.exec(url.pathname);
+  if (table) return { kind: "table", tableId: table[1], path: `/t/${table[1]}` };
   if (/^\/pages\/?$/.test(url.pathname)) {
     const library = readLibraryView(url.searchParams);
     return { kind: "pages", library, path: libraryPath(PAGES_PATH, library) };

@@ -50,7 +50,7 @@
     },
     {
       "id": "live-table",
-      "description": "Live table nodes: a block with no text whose one attr, table_id, names one of the Page's live tables, stored in its own pages.table document. It reads in Markdown as a [Live table: <table_id>] line of text: agents write one with the insert_node operation.",
+      "description": "Live table nodes: a block with no text whose table_id names a live table, stored in an object of its own. sort, find and layout set how this Page shows it. It reads in Markdown as a [Live table: <table_id>] line of text: agents write one with the insert_node operation.",
       "blocks": ["live-table"]
     },
     {

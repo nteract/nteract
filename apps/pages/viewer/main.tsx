@@ -138,13 +138,14 @@ import type { LibraryProps } from "./Library.tsx";
 import type { CommentThread } from "./CommentsPanel.tsx";
 import type { NoAccessState } from "./no-access.ts";
 
-type ScreenKind = "home" | "pages" | "projects" | "inbox" | "trash";
+type ScreenKind = "home" | "pages" | "projects" | "inbox" | "trash" | "table";
 type Visit = {
   kind: ScreenKind;
   principal: string | null;
   visit: number;
   library: LibraryView;
   inbox?: InboxView;
+  tableId?: string;
   canWrite: boolean;
 };
 type ProjectState =
@@ -1147,9 +1148,12 @@ function App() {
     if (!isIndexRoute(route)) return;
     home(null, { historyMode: "none", refreshCatalog: false });
     if (historyMode !== "none") writeRoute(route.path, { replace: historyMode === "replace" });
+    // A table draws with the editor's grid.
+    if (route.kind === "table") editor.start();
     setIndex({
       ...listingVisit(route.kind, route.kind === "pages" ? route.library : undefined),
       inbox: route.kind === "inbox" ? route.inbox : undefined,
+      tableId: route.kind === "table" ? route.tableId : undefined,
     });
   }
   /** Header Inbox, Back to Pages links, and the switcher's index links.
@@ -1556,6 +1560,7 @@ function App() {
     dashboardScreen &&
     index?.kind !== "trash" &&
     index?.kind !== "inbox" &&
+    index?.kind !== "table" &&
     index?.kind !== "projects";
   const currentLibraryRoute = readPageRoute(location.href);
   const currentLibraryView = index?.library ?? libraryOf(currentLibraryRoute);
@@ -2117,6 +2122,7 @@ function App() {
       );
     element?.scrollIntoView({ block: "center", inline: "nearest" });
   }
+  const [tableTitle, setTableTitle] = useState<string | undefined>();
   useEffect(() => {
     // /pages is headed "Pages", the product name, so its tab is the product
     // name alone rather than "Pages · Pages".
@@ -2129,9 +2135,11 @@ function App() {
             ? "Inbox"
             : index?.kind === "trash" && !projectOpen && !opening
               ? "Trash"
-              : undefined,
+              : index?.kind === "table" && !projectOpen && !opening
+                ? (tableTitle ?? "Table")
+                : undefined,
     );
-  }, [page?.title, index, projectOpen, opening]);
+  }, [page?.title, index, projectOpen, opening, tableTitle]);
   // The open Page's title as this tab has it, over a listing's older copy.
   const ownTitle = <T extends { page_id: string }>(item: T) =>
     page && item.page_id === page.page_id ? { ...item, title: page.title } : item;
@@ -2903,6 +2911,17 @@ function App() {
                 onOtherAccount={() => accountHooks.otherAccount()}
               />
             </Suspense>
+          ) : index?.kind === "table" && index.tableId ? (
+            editorModule ? (
+              <editorModule.LiveTablePage
+                key={index.tableId}
+                tableId={index.tableId}
+                onHome={(event) => home(event)}
+                onTitle={setTableTitle}
+              />
+            ) : (
+              <main className="live-table-page" aria-busy="true" />
+            )
           ) : index?.kind === "trash" ? (
             <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
               <LazyTrashView

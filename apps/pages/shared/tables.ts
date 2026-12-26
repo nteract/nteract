@@ -1,13 +1,13 @@
 /**
- * Live tables: the contract the Page host, the model, the MCP schemas and the
- * viewer share. A table is one `pages.table` document (model/table-doc.ts)
- * placed in the Page body by a `live-table` node. The host is its only writer.
+ * Live tables: the contract the table object, the model, the MCP schemas and
+ * the viewer share. A table is its own Durable Object (worker/table-host.ts),
+ * and a `live-table` node places it in a Page. The object is its only writer.
  *
  * `prepareTableMutation` is the one validator. A person's cell edit and an
  * agent's thousand-row upsert are the same request and pass through it. It
  * reads a table and returns the writes that remain once unchanged cells are
- * dropped; it writes nothing. No Automerge import, so the viewer can check a
- * value before sending it.
+ * dropped; it writes nothing. The viewer uses it to check a value before
+ * sending it.
  */
 import { generateNKeysBetween } from "fractional-indexing";
 
@@ -18,7 +18,8 @@ export const TABLE_ATTR = "data-pages-live-table";
 export const TABLE_ID_ATTR = "data-table-id";
 
 export const TABLE_LIMITS = Object.freeze({
-  tables: 10,
+  /** Pages one table can be placed on. */
+  places: 20,
   columns: 64,
   rows: 10_000,
   /** Rows one request may name. */
@@ -26,10 +27,11 @@ export const TABLE_LIMITS = Object.freeze({
   title: 200,
   columnName: 120,
   tag: 100,
-  /** Bytes of stored history, which holds every past value of a cell. A full
-   * rewrite of a table this size takes about 125 MB in a local workerd, and a
-   * Page's Durable Object has 128 MB. */
-  history: 2 * 1024 * 1024,
+  /** Bytes of cells in one row, which is one SQLite value. The runtime stops at
+   * 2 MB. */
+  rowBytes: 1_000_000,
+  /** Bytes of cells in the whole table. Every open tab holds all of them. */
+  bytes: 16 * 1024 * 1024,
   /** UTF-16 code units in a text, URL or date cell, and in a markdown cell. */
   text: 4_096,
   markdown: 32_768,
@@ -47,30 +49,63 @@ export const COLUMN_TYPES = Object.freeze([
 export type ColumnType = (typeof COLUMN_TYPES)[number];
 export type CellValue = string | number | boolean;
 
-/** A row's own fields in its cell map. No column id can start with `$`. */
-export const ROW_POSITION = "$position";
-
-export const TABLE_ID_PATTERN = "^[a-z][a-z0-9_-]{0,63}$";
-export const COLUMN_ID_PATTERN = TABLE_ID_PATTERN;
+/** A table's id is the same everywhere: it names one object, not a slot on a
+ * Page. The host makes it (worker/table-tools.ts newTableId). */
+export const TABLE_ID_PATTERN = "^tbl_[0-9a-f]{32}$";
+export const COLUMN_ID_PATTERN = "^[a-z][a-z0-9_-]{0,63}$";
 export const ROW_ID_PATTERN = "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$";
 
 const TABLE_ID = new RegExp(TABLE_ID_PATTERN);
+const COLUMN_ID = new RegExp(COLUMN_ID_PATTERN);
 const ROW_ID = new RegExp(ROW_ID_PATTERN);
 const RESERVED = new Set(["constructor", "prototype", "__proto__"]);
 
 export const validTableId = (id: unknown): id is string =>
-  typeof id === "string" && TABLE_ID.test(id) && !RESERVED.has(id);
-export const validColumnId = validTableId;
+  typeof id === "string" && TABLE_ID.test(id);
+export const validColumnId = (id: unknown): id is string =>
+  typeof id === "string" && COLUMN_ID.test(id) && !RESERVED.has(id);
 export const validRowId = (id: unknown): id is string =>
   typeof id === "string" && ROW_ID.test(id) && !RESERVED.has(id);
 export const validColumnType = (type: unknown): type is ColumnType =>
   typeof type === "string" && (COLUMN_TYPES as readonly string[]).includes(type);
 
-/** A stored table node's attrs, read leniently: `{ table_id }`, or null. */
-export function readTableNode(value: unknown): { table_id: string } | null {
-  if (!isRecord(value)) return null;
-  return validTableId(value.table_id) ? { table_id: value.table_id } : null;
+/** How one Page shows a table: the order, the words its rows must hold, and the
+ * layout. It is stored in that Page's node, so each place has its own and the
+ * table has none. `sort` is a column id, with `-` before it for descending. */
+export type TableView = { sort?: string; find?: string; layout?: "grid" | "cards" };
+export const TABLE_VIEW_FIELDS = Object.freeze(["sort", "find", "layout"] as const);
+const VIEW_FIND_MAX = 200;
+
+/** Why `view` can't be stored in a node, or null. */
+export function tableViewProblem(view: Record<string, unknown>): string | null {
+  const { sort, find, layout } = view;
+  if (sort !== undefined && !(typeof sort === "string" && validColumnId(sort.replace(/^-/, ""))))
+    return "attrs.sort is a column_id, or -column_id for descending";
+  if (
+    find !== undefined &&
+    !(typeof find === "string" && find.trim() && find.length <= VIEW_FIND_MAX)
+  )
+    return `attrs.find is up to ${VIEW_FIND_MAX} characters of text`;
+  if (layout !== undefined && layout !== "grid" && layout !== "cards")
+    return "attrs.layout is grid or cards";
+  return null;
 }
+
+/** A stored table node's attrs, or null when they name no table. A view field
+ * this build can't read is left out. */
+export function readTableNode(value: unknown): ({ table_id: string } & TableView) | null {
+  if (!isRecord(value) || !validTableId(value.table_id)) return null;
+  const view = Object.fromEntries(
+    TABLE_VIEW_FIELDS.flatMap((name) =>
+      value[name] !== undefined && !tableViewProblem({ [name]: value[name] })
+        ? [[name, value[name]]]
+        : [],
+    ),
+  ) as TableView;
+  return { table_id: value.table_id, ...view };
+}
+/** A table's own address. */
+export const tablePath = (tableId: string) => `/t/${tableId}`;
 /** A table node's Markdown line. */
 export const tableLine = (tableId: string) => `[Live table: ${tableId}]`;
 
@@ -96,6 +131,8 @@ export type TableReader = {
   rowPosition(rowId: string): string | undefined;
   /** Row ids in display order. */
   rowIds(): string[];
+  /** The last of them, found without reading the rest. */
+  lastRowId(): string | undefined;
 };
 
 export type RowInput = {
@@ -151,8 +188,6 @@ export const TABLE_ERROR_CODES: readonly string[] = Object.freeze([
   "invalid_table",
   "invalid_cell",
   "unknown_column",
-  "unknown_table",
-  "table_limit",
   "table_not_found",
   "row_not_found",
   "cell_changed",
@@ -162,6 +197,7 @@ export const TABLE_ERROR_CODES: readonly string[] = Object.freeze([
   "table_full",
   "table_rate_limited",
   "table_unavailable",
+  "table_change_not_found",
 ]);
 
 export class TableRefusal extends Error {
@@ -333,7 +369,12 @@ function placements(
  * Check `request` against `table` and return what is left to write. Throws a
  * TableRefusal for a request that can't apply; nothing of it applies then.
  */
-export function prepareTableMutation(table: TableReader, request: unknown): PreparedTableMutation {
+export function prepareTableMutation(
+  table: TableReader,
+  request: unknown,
+  /** Rows one list may name. The table's own undo may name them all. */
+  requestRows: number = TABLE_LIMITS.requestRows,
+): PreparedTableMutation {
   const input = fields(request, ["table_id", ...TABLE_MUTATION_FIELDS], "A table edit");
   if (!TABLE_MUTATION_FIELDS.some((name) => input[name] !== undefined))
     invalid(`A table edit needs one of ${TABLE_MUTATION_FIELDS.join(", ")}`);
@@ -404,7 +445,13 @@ export function prepareTableMutation(table: TableReader, request: unknown): Prep
       placedColumns,
       (id) => invalid(`after_column_id names no column "${String(id).slice(0, 64)}"`),
     );
-    for (const [id, position] of keys) out.columns.set(id, { ...out.columns.get(id), position });
+    for (const [id, position] of keys) {
+      const change = out.columns.get(id);
+      if (position !== table.columns.get(id)?.position)
+        out.columns.set(id, { ...change, position });
+      // Asked to go where it already is.
+      else if (change && !Object.keys(change).length) out.columns.delete(id);
+    }
   }
 
   const deletedRows = new Set<string>();
@@ -449,7 +496,7 @@ export function prepareTableMutation(table: TableReader, request: unknown): Prep
   const placedRows: [string, string | null | undefined][] = [];
   const named = new Set<string>();
   const rowEdits = (value: unknown, where: "upsert_rows" | "patch_rows") => {
-    for (const entry of list(value, where, TABLE_LIMITS.requestRows)) {
+    for (const entry of list(value, where, requestRows)) {
       const row = fields(
         entry,
         where === "patch_rows"
@@ -522,19 +569,36 @@ export function prepareTableMutation(table: TableReader, request: unknown): Prep
   rowEdits(input.patch_rows, "patch_rows");
   // Rows whose cells a column's new type converted are updates too.
   out.counts.updated = out.rows.size - out.counts.inserted;
-  if (table.rowCount - out.counts.deleted + out.counts.inserted > TABLE_LIMITS.rows)
+  if (
+    out.counts.inserted &&
+    table.rowCount - out.counts.deleted + out.counts.inserted > TABLE_LIMITS.rows
+  )
     invalid(`A table holds at most ${TABLE_LIMITS.rows} rows`);
   if (placedRows.length) {
     const moved = new Set(placedRows.map(([id]) => id));
+    // Rows that only go on the end need the last row's place, not every row's.
+    const last = table.lastRowId();
+    const appends = placedRows.every(([, after]) => after === undefined);
     const keys = placements(
-      table.rowIds().filter((id) => !moved.has(id) && !deletedRows.has(id)),
+      appends && !(last !== undefined && moved.has(last))
+        ? last === undefined
+          ? []
+          : [last]
+        : table.rowIds().filter((id) => !moved.has(id) && !deletedRows.has(id)),
       (id) => table.rowPosition(id),
       placedRows,
       (id) => invalid(`after_row_id names no row "${String(id).slice(0, 64)}"`),
     );
     for (const [id, position] of keys) {
       const row = out.rows.get(id);
-      if (row) row.position = position;
+      if (position === table.rowPosition(id)) {
+        // Asked to go where it already is.
+        if (row && !row.cells.size) {
+          out.rows.delete(id);
+          out.counts.updated--;
+          out.counts.unchanged++;
+        }
+      } else if (row) row.position = position;
       else out.rows.set(id, { position, cells: new Map() });
     }
   }
@@ -603,6 +667,15 @@ export function compareCells(a: CellValue | undefined, b: CellValue | undefined)
   return Number(a) - Number(b);
 }
 
+/** What a query reads. The rows may come one at a time from storage, so only
+ * those that match are held. */
+export type TableRows = {
+  title: string;
+  columns: TableColumn[];
+  rowCount: number;
+  rows: Iterable<TableRow>;
+};
+
 /**
  * The rows of `table` a query asks for: filtered, sorted, cut to its columns
  * and its page. Every condition must hold. A sort puts empty cells last in
@@ -610,7 +683,7 @@ export function compareCells(a: CellValue | undefined, b: CellValue | undefined)
  * fewer rows than `limit`, with `next_offset`, once the answer would pass
  * QUERY_LIMITS.bytes.
  */
-export function queryTable(table: TableSnapshot, input: TableQuery) {
+export function queryTable(table: TableRows, input: TableQuery) {
   const query = fields(input, TABLE_QUERY_FIELDS, "A table read") as TableQuery;
   const byId = new Map(table.columns.map((column) => [column.id, column]));
   const known = (id: unknown): TableColumn =>
@@ -685,9 +758,8 @@ export function queryTable(table: TableSnapshot, input: TableQuery) {
     const ids = new Set(list(query.row_ids, "row_ids", TABLE_LIMITS.requestRows));
     tests.push(({ id }) => ids.has(id));
   }
-  const matched = tests.length
-    ? table.rows.filter((row) => tests.every((test) => test(row)))
-    : [...table.rows];
+  const matched: TableRow[] = [];
+  for (const row of table.rows) if (tests.every((test) => test(row))) matched.push(row);
   const order = list(query.sort, "sort", 8).map((entry) => {
     const key = fields(entry, ["column_id", "descending"], "A sort key");
     return { id: known(key.column_id).id, sign: key.descending === true ? -1 : 1 };
@@ -723,7 +795,7 @@ export function queryTable(table: TableSnapshot, input: TableQuery) {
   return {
     title: table.title,
     columns: shown.map(({ id, name, type }) => ({ column_id: id, name, type })),
-    row_count: table.rows.length,
+    row_count: table.rowCount,
     matched: matched.length,
     rows,
     ...(next < matched.length && { next_offset: next }),
