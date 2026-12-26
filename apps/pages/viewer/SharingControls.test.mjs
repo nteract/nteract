@@ -666,6 +666,54 @@ test("an owner who belongs to no organization and has no grant sees no link acce
   assert.equal(f.container.querySelector(".page-domain-sharing"), null);
 });
 
+test("a personal-account owner shares with anyone signed in, as Can view or Can comment only, and Restricted withdraws it", async (t) => {
+  const posts = [];
+  let current = { ...organizationLedger(null, { proof: "missing" }), signedInLink: null };
+  const f = await fixture(t, async (_url, options) => {
+    if (options.method === "POST") {
+      const body = JSON.parse(options.body);
+      posts.push({ action: body.action, role: body.role });
+      const revision = current.access.revision + 1;
+      current = {
+        ...current,
+        access: { ...current.access, revision },
+        signedInLink: body.role ? { role: body.role } : null,
+      };
+      return json({ ...current, receipt: { revision } });
+    }
+    return json(current);
+  });
+  await f.toggle();
+  assert.match(f.container.textContent, /Only you/);
+  await f.manage();
+  assert.equal(linkSelect(f.container).value, "", "a Page starts Restricted");
+  assert.deepEqual(
+    [...linkSelect(f.container).options].map((option) => option.textContent),
+    ["Restricted", "Anyone signed in with the link"],
+  );
+  await choose(linkSelect(f.container), "link:signed-in");
+  await flush();
+  assert.match(f.container.textContent, /Can view\. Anyone who signs in can open the link/);
+  assert.match(f.container.textContent, /read the comments/);
+  assert.match(f.container.textContent, /also applies to sub-pages/);
+  assert.match(f.container.textContent, /Anyone signed in · Can view/);
+  assert.deepEqual(
+    [...roleSelect(f.container).options].map((option) => option.value),
+    ["viewer", "commenter"],
+  );
+  await choose(roleSelect(f.container), "commenter");
+  await flush();
+  await choose(linkSelect(f.container), "");
+  await flush();
+  assert.deepEqual(posts, [
+    { action: "set_signed_in_link", role: "viewer" },
+    { action: "set_signed_in_link", role: "commenter" },
+    { action: "set_signed_in_link", role: null },
+  ]);
+  assert.equal(linkSelect(f.container).value, "");
+  assert.equal(roleSelect(f.container), null);
+});
+
 test("Copy link keeps the slug the address shows for this Page, and adds none", async (t) => {
   const pageId = "1a160b47-6df1-4983-81eb-489ca5a26812";
   const other = "2b160b47-6df1-4983-81eb-489ca5a26812";
@@ -1435,6 +1483,35 @@ test("SharingControls shows inherited parent Pages to owners and parent-inherite
   const g = await fixture(t, () => json(ledger()), { current: collab });
   await g.toggle();
   assert.match(g.container.textContent, /Your access is inherited from a parent Page/);
+});
+
+test("restricting a sub-page keeps showing the signed-in link its parent still gives", async (t) => {
+  const inheritedFrom = [
+    {
+      page_id: "0b4d6e1c-2f3a-4b5c-8d7e-9f0a1b2c3d4e",
+      title: "Trip plan",
+      members: 0,
+      invites: 0,
+      domainView: null,
+      organizationAccess: null,
+      signedInLink: { role: "viewer" },
+    },
+  ];
+  const f = await fixture(t, async (_url, options) =>
+    // The host's answer to a change names no inherited sources.
+    options.method === "POST"
+      ? json({ ...ledger(2), signedInLink: null, receipt: { revision: 2 } })
+      : json({ ...ledger(1), signedInLink: { role: "commenter" }, inheritedFrom }),
+  );
+  await f.toggle();
+  await f.manage();
+  await choose(linkSelect(f.container), "");
+  await flush();
+  assert.equal(linkSelect(f.container).value, "");
+  assert.match(f.container.textContent, /Trip plan \(Anyone signed in \(can view\)\)/);
+  assert.match(f.container.textContent, /plus people with the inherited access listed below/);
+  assert.match(f.container.querySelector(".share-access-entry").textContent, /Parent: Trip plan/);
+  assert.doesNotMatch(f.container.textContent, /Only you(?! and invited)/);
 });
 
 test("SharingControls tells the owner when inherited access could not be checked", async (t) => {

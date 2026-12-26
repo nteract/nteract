@@ -24,7 +24,11 @@ import {
   recordOrganizationMemberships,
   resetMembershipCache,
 } from "./organization-memberships.ts";
-import { identityAudienceKeys, organizationAudienceKey } from "./organization-access.ts";
+import {
+  SIGNED_IN_AUDIENCE_KEY,
+  identityAudienceKeys,
+  organizationAudienceKey,
+} from "./organization-access.ts";
 import { projectObject } from "./authz.ts";
 import { PROJECT_ACCESS_LEASE_MS } from "./project-access.ts";
 import { plainStub } from "./plain-stub.mjs";
@@ -445,7 +449,10 @@ test("an organization reader's listing row appears on open, lists under that aud
   assert.equal((await listed(["example.com", key])).length, 1);
   assert.equal((await listed([])).length, 0);
   assert.equal((await listed([organizationAudienceKey(other.id)])).length, 0);
-  assert.deepEqual(identityAudienceKeys(member([lease(), lease(other, now - 1)]), now), [key]);
+  assert.deepEqual(identityAudienceKeys(member([lease(), lease(other, now - 1)]), now), [
+    SIGNED_IN_AUDIENCE_KEY,
+    key,
+  ]);
   // A downgrade rewrites the row's role at the next report; a commenter lists
   // as a viewer.
   const commenter = {

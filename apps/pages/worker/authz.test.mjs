@@ -163,6 +163,7 @@ test("fixture cases cover the required shapes", () => {
     /Trash/,
     /deleted/,
     /tombstone/,
+    /signed-in link/,
     /group/,
     /agent/,
   ])
@@ -264,14 +265,16 @@ test("schema.zed declares the model decide() implements", () => {
     assert.deepEqual(relations.org, ["organization"]);
     assert.deepEqual(relations.owner, ["user"]);
     assert.deepEqual(relations.editor, shared);
-    assert.deepEqual(relations.viewer, shared);
+    // Only a Page has a signed-in link (`user:*`), and it never edits.
+    const linked = type === "page" ? ["user", "user:*", ...shared.slice(1)] : shared;
+    assert.deepEqual(relations.viewer, linked);
+    assert.deepEqual(relations.commenter, linked);
     const capabilities = Object.keys(permissions).filter((name) => CAPABILITIES.includes(name));
     assert.deepEqual(capabilities.sort(), [...OBJECT_CAPABILITIES[type]].sort(), type);
   }
   assert.deepEqual(definitions.page.relations.project, ["project"]);
   assert.deepEqual(definitions.page.relations.parent, ["page"]);
   assert.deepEqual(definitions.page.relations.removed, ["user"]);
-  assert.deepEqual(definitions.page.relations.commenter, shared);
   // The proposal's rewrites.
   const { project, page } = definitions;
   assert.equal(project.permissions.contribute, "owner + editor");

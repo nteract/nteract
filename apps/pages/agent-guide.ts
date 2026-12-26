@@ -856,8 +856,8 @@ ${part.sharingScopeParagraph}${emailInviteNote}
   or Your items updates its inherited Project access while leaving direct Page
   grants unchanged.
 - get_access with page_id returns effective access; owners also get
-  members, pending invitations, domainOptions, domainView, organizationOptions
-  and organizationAccess.
+  members, pending invitations, domainOptions, domainView, organizationOptions,
+  organizationAccess and signedInLink.
   manage_access with page_id takes action, expected_revision from access.revision,
   a nonce, and the action's fields described below.
 
@@ -875,9 +875,9 @@ expire after seven days. The service does not send email; the owner shares the l
 `
     : ""
 }
-list_pages includes owned Pages, accepted shared Pages, and company-shared Pages
-the account has opened by link while access is still allowed. No anonymous link access
-exists. A Page grant applies to that Page and its active descendants; list_pages with
+list_pages includes owned Pages, accepted shared Pages, and Pages the account has
+opened by link (company, organization or signed-in link) while access is still
+allowed. No anonymous link access exists: every link needs a signed-in account. A Page grant applies to that Page and its active descendants; list_pages with
 parent_id lists accessible sub-pages under a shared parent.
 For Project membership, list_projects discovers accessible Projects and claims
 matching pending invitations; list_pages with project_id lists their accessible
@@ -1808,9 +1808,16 @@ renews it (expired) or not (missing). organizationAccess is { id, name, role }
 or null; organizationAccessOwnerVerified: false means it still applies but you
 can't prove membership now, and you can set Restricted. A Page has one link
 audience: set a domain or organization while the other is set and you get 409
-link_audience_set. Members reach the Page only while their own membership is
+link_audience_set; a signed-in link counts too. Members reach the Page only while their own membership is
 current; an
 agent connected by OAuth holds its person's organizations on the same terms.`;
+
+/** Signed-in link sharing in the access tools, the same for every provider. */
+const signedInLinkSharing = `set_signed_in_link (Pages only) takes role viewer or
+commenter, or none for Restricted, and never editor. Anyone who signs in here can
+then open the Page and its sub-pages by link and read the comments. It is off
+until an owner sets it. signedInLink is { role } or null. Readers are not added
+to members; an explicit removal overrides the link.`;
 
 /** The OAuth clients a deployment admits besides the ones Pages names. */
 const acceptedOAuthClients =
@@ -1952,7 +1959,7 @@ can manage access. Editing consent alone never authorizes sharing. An OAuth
 scope refusal requires fresh consent, not a different account or a guessed key.
 ${SHARING_IS_A_PERSONS_CHOICE}`,
     accessEndpointParagraph: `get_access with page_id returns your effective access; owners also
-receive members, pending invitations, domainOptions, and domainView.
+receive members, pending invitations, domainOptions, domainView, and signedInLink.
 domainOptions lists only company domains your own credential proves with a fresh
 verified email; it is empty otherwise. domainProof maps each company domain to
 verified, expired (sign in again with the same account), or missing.
@@ -1962,7 +1969,7 @@ set Restricted. Owners call manage_access with page_id (or project_id),
 an action, expected_revision from access.revision, and a new nonce.
 Actions are invite (email, role: viewer, commenter or editor), set_role (principal,
 role: viewer, commenter, editor or none to remove), revoke_invite (invite_id), and
-set_domain_view. ${companyDomainSharing} ${organizationSharing}
+set_domain_view. ${companyDomainSharing} ${organizationSharing} ${signedInLinkSharing}
 A 409 requires reading access again. An uncertain request can be retried with its identical nonce and body.`,
     fileImportParagraph: `A file import requires pages:read and pages:write plus current Page edit
 access. It does not insert content. It copies the file into private Page storage and returns asset_id,
@@ -2422,6 +2429,7 @@ function oauthOnlyParts({ origin, provider, acceptedClients, uploadCommand }: Gu
     "set_role (principal, role: viewer, commenter, editor or none to remove)",
     "revoke_invite (invite_id)",
     ...(hasCompanyDomains ? ["set_domain_view"] : []),
+    "set_signed_in_link (role: viewer, commenter or none to turn off)",
   ];
   const pageAccessActionsList =
     pageAccessActions.length === 2
@@ -2430,19 +2438,20 @@ function oauthOnlyParts({ origin, provider, acceptedClients, uploadCommand }: Gu
   const accessEndpointParagraph = [
     hasCompanyDomains
       ? `get_access with page_id returns your effective access; owners also receive members,
-pending invitations, domainOptions, and domainView. domainOptions lists only
+pending invitations, domainOptions, domainView, and signedInLink. domainOptions lists only
 company domains your own credential proves with a fresh verified email; it is
 empty otherwise. domainProof maps each company domain to verified, expired (sign
 in again with the same account), or missing. domainViewOwnerVerified: false
 means the Page is still shared with that company but you cannot currently prove
 it; you can set Restricted.`
-      : `get_access with page_id returns your effective access; owners also receive members
-and pending invitations.`,
+      : `get_access with page_id returns your effective access; owners also receive members,
+pending invitations, and signedInLink.`,
     `Owners call manage_access with page_id (or project_id), an action,
 expected_revision from access.revision, and a new nonce. Actions are
 ${pageAccessActionsList}.`,
     ...(hasCompanyDomains ? [companyDomainSharing] : []),
     organizationSharing,
+    signedInLinkSharing,
     `A 409 requires reading access again. An uncertain request can be
 retried with its identical nonce and body.`,
   ].join(" ");

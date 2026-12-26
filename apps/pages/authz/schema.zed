@@ -128,18 +128,20 @@ definition page {
 	/**
 	 * editor, commenter and viewer are direct grants to write, to comment and to
 	 * read. organization#member in any of them is a link audience: a company
-	 * domain or an organization grant, in the relation its role names.
+	 * domain or an organization grant, in the relation its role names. user:* is
+	 * the signed-in link audience: anyone with an account who has the link. It
+	 * views or comments, so editor does not accept it.
 	 */
 	relation editor: user | group#member | organization#member
-	relation commenter: user | group#member | organization#member
-	relation viewer: user | group#member | organization#member
+	relation commenter: user | user:* | group#member | organization#member
+	relation viewer: user | user:* | group#member | organization#member
 
 	/**
 	 * removed records a revoked direct grant. It subtracts from this item's own
 	 * editor, commenter and viewer paths, so a removed person loses a link
-	 * audience's role on the item even while they remain a member of the
-	 * organization. A removed person holds no direct grant, so only the
-	 * organization paths change. Project roles are revoked on the project.
+	 * audience's role on the item even while they still belong to that audience.
+	 * A removed person holds no direct grant, so only the link audience paths
+	 * change. Project roles are revoked on the project.
 	 */
 	relation removed: user
 

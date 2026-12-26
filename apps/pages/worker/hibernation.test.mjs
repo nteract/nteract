@@ -822,7 +822,7 @@ test("hibernating Page survives cold DO eviction, fires dwell/lease/OIDC alarms,
   await page.plain?.close();
 });
 
-test("domain-grant and organization-grant readers hibernate and survive cold DO eviction, and env context change closes on alarm", async (t) => {
+test("domain-grant, organization-grant and signed-in-link readers hibernate and survive cold DO eviction, and env context change closes on alarm", async (t) => {
   installHibernatingPair(t);
   resetMembershipCache();
   const startMs = Date.UTC(2026, 10, 21, 14, 0, 0);
@@ -840,6 +840,7 @@ test("domain-grant and organization-grant readers hibernate and survive cold DO 
   const orgPrincipal = `${namespace}:org-reader`;
   const domainPageId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const orgPageId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const linkPageId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
   const nowSeconds = Math.floor(startMs / 1000);
 
   const env = {
@@ -976,6 +977,7 @@ test("domain-grant and organization-grant readers hibernate and survive cold DO 
     { organizationAccess: { id: "org-acme", name: "Acme", namespace, role: "viewer" } },
     env,
   );
+  const linkHost = await makePageHost(linkPageId, { signedInLink: { namespace, role: "viewer" } });
 
   const openCookieSync = async (host, pageId, cookie, presenceId) => {
     const res = await host.page.fetch(
@@ -1007,6 +1009,14 @@ test("domain-grant and organization-grant readers hibernate and survive cold DO 
     orgCookie,
     "22222222-2222-4222-8222-222222222222",
   );
+  const linkClient = await openCookieSync(
+    linkHost,
+    linkPageId,
+    orgCookie,
+    "55555555-5555-4555-8555-555555555555",
+  );
+  assert.equal(linkHost.acceptedSockets.size, 1, "link reader accepted via hibernation");
+  assert.equal(linkClient.closed, null);
   assert.equal(domainHost.acceptedSockets.size, 1, "domain reader accepted via hibernation");
   assert.equal(orgHost.acceptedSockets.size, 1, "org reader accepted via hibernation");
   assert.equal(domainClient.closed, null);
@@ -1019,6 +1029,30 @@ test("domain-grant and organization-grant readers hibernate and survive cold DO 
   await new Page(orgHost.makeCtx(), env).alarm();
   assert.equal(domainClient.closed, null, "domain reader survives cold eviction and 60 s alarm");
   assert.equal(orgClient.closed, null, "org reader survives cold eviction and 60 s alarm");
+
+  // The attachment keeps the reader's own `namespace`, which a signed-in link
+  // matches. Withdrawing the link on a cold object closes the sleeping socket.
+  await new Page(linkHost.makeCtx(), env).alarm();
+  assert.equal(linkClient.closed, null, "link reader survives cold eviction and 60 s alarm");
+  const withdrawn = await new Page(linkHost.makeCtx(), env).fetch(
+    new Request("https://pages.invalid/internal/access", {
+      method: "POST",
+      headers: {
+        origin: "https://pages.invalid",
+        cookie: ownerCookie,
+        "x-pages-driver": "Browser",
+      },
+      body: JSON.stringify({
+        page_id: linkPageId,
+        action: "set_signed_in_link",
+        role: null,
+        expected_revision: 1,
+        nonce: "withdraw-link",
+      }),
+    }),
+  );
+  assert.equal(withdrawn.status, 200, await withdrawn.text());
+  assert.deepEqual(linkClient.closed, { code: 4409, reason: "access_changed" });
 
   // Removing the org reader from the organization directory closes their hibernated
   // socket with 4409 access_changed on the next 60 s alarm.

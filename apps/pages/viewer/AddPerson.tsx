@@ -119,7 +119,7 @@ export function AddPerson({
     return (
       <p className="page-sharing-note">
         {hasLinkAccess
-          ? "Open Manage access to share with a group."
+          ? "Open Manage access to share by link."
           : "Adding people is unavailable on this site."}
       </p>
     );

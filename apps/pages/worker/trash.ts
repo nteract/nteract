@@ -1,6 +1,6 @@
 import * as A from "@automerge/automerge";
 import { threadsOf } from "../model/comments.ts";
-import { domainViewRole } from "./authz.ts";
+import { domainViewRole, signedInLinkRole } from "./authz.ts";
 
 export type PagesDurableObjectStorage = import("../types/pages.d.ts").PagesDurableObjectStorage;
 export type PageDoc = import("../types/pages.d.ts").PageDoc;
@@ -157,6 +157,9 @@ export function purgeImpact(
           name: metadata.acl.organizationAccess.name,
           role: metadata.acl.organizationAccess.role,
         }
+      : null,
+    signed_in_link: metadata.acl?.signedInLink
+      ? { role: signedInLinkRole(metadata.acl.signedInLink) }
       : null,
   };
 }

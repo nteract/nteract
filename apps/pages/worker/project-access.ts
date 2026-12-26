@@ -5,10 +5,12 @@ import {
   domainViewRole,
   memberRow,
   projectObject,
+  signedInLinkRole,
   type AncestorRecord,
   type AuthzAncestor,
   type DomainViewRecord,
   type OrganizationAccessRecord,
+  type SignedInLinkRecord,
 } from "./authz.ts";
 import { forwarded } from "./gateway-forward.ts";
 import { projectPolicyUnavailable } from "./policy.ts";
@@ -121,7 +123,7 @@ export function aclHasSharedAccess(
   now: number = Date.now(),
 ): boolean {
   if (!acl) return false;
-  if (acl.domainView || acl.organizationAccess) return true;
+  if (acl.domainView || acl.organizationAccess || acl.signedInLink) return true;
   if (acl.members) {
     for (const principal of Object.keys(acl.members)) {
       const row = memberRow(acl.members, principal);
@@ -439,6 +441,7 @@ export async function inheritedAudience(
             invites: parent.invites,
             domainView: parent.domainView,
             organizationAccess: parent.organizationAccess,
+            signedInLink: parent.signedInLink,
           } as AclRecord),
       )
     )
@@ -459,6 +462,7 @@ export type ListingAncestor = {
   member: ReturnType<typeof memberRow>;
   domainView?: DomainViewRecord | null;
   organizationAccess?: OrganizationAccessRecord | null;
+  signedInLink?: SignedInLinkRecord | null;
 };
 
 /** Only the caller's member row and link audience rules travel to a
@@ -530,6 +534,7 @@ export function listingAncestors(
       member: memberRow(parent.acl?.members, principal),
       domainView: parent.acl?.domainView ?? null,
       organizationAccess: parent.acl?.organizationAccess ?? null,
+      signedInLink: parent.acl?.signedInLink ?? null,
     },
   ];
   for (const ancestor of ancestors ?? []) {
@@ -541,6 +546,7 @@ export function listingAncestors(
       member: memberRow(ancestor.members, principal),
       domainView: ancestor.domainView ?? null,
       organizationAccess: ancestor.organizationAccess ?? null,
+      signedInLink: ancestor.signedInLink ?? null,
     });
   }
   return list;
@@ -604,6 +610,7 @@ export function listingSnapshot(
         organizationAccess: isMap(raw.organizationAccess)
           ? (raw.organizationAccess as OrganizationAccessRecord)
           : null,
+        signedInLink: isMap(raw.signedInLink) ? (raw.signedInLink as SignedInLinkRecord) : null,
       },
     });
     parents.push({
@@ -796,6 +803,7 @@ export type InheritedPageSource = {
   invites: number;
   domainView: { domain: string; role: string } | null;
   organizationAccess: { id: string; name?: string; role: string } | null;
+  signedInLink: { role: string } | null;
 };
 
 /**
@@ -813,7 +821,9 @@ export function inheritedFromSources(
       invites: ancestor.invites,
       domainView: ancestor.domainView,
       organizationAccess: ancestor.organizationAccess,
+      signedInLink: ancestor.signedInLink,
     };
+    const linkRole = signedInLinkRole(ancestor.signedInLink);
     if (!aclHasSharedAccess(acl, now)) continue;
     let members = 0;
     for (const principal of Object.keys(ancestor.members ?? {})) {
@@ -847,6 +857,7 @@ export function inheritedFromSources(
               role: ancestor.organizationAccess.role,
             }
           : null,
+      signedInLink: linkRole ? { role: linkRole } : null,
     });
   }
   return result;

@@ -391,7 +391,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "manage_access",
-    "Share a Page (and its sub-pages) or whole Project as owner (pages:share). Pass page_id or project_id, never both. role:'none' removes; no invite email sent.",
+    "Share a Page (and sub-pages) or Project as owner (pages:share). Pass page_id or project_id, never both. role:'none' removes; no invite email sent.",
     {
       page_id: page,
       project_id: project,
@@ -401,6 +401,7 @@ export const tools: McpToolDescriptor[] = [
         "revoke_invite",
         "set_domain_view",
         "set_organization_access",
+        "set_signed_in_link",
       ),
       email: string,
       principal: accessPrincipal,
