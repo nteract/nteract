@@ -248,28 +248,35 @@ test("viewer attribution and activity display verified actors as Agent <prefix> 
     actor: { id: "019e2a999999" },
   };
   assert.equal(isAgentAuthor(verifiedAuthor), true);
+  const canonicalVerifiedAuthor = {
+    ...verifiedAuthor,
+    actor: { id: "agent:authsu:019e2a999999" },
+  };
+  assert.equal(actorKey(verifiedAuthor), actorKey(canonicalVerifiedAuthor));
   assert.notEqual(
     actorKey(verifiedAuthor),
     actorKey({ ...verifiedAuthor, actor: { id: "019e2b000000" } }),
   );
-  const attr = attribution(verifiedAuthor);
-  assert.equal(attr.agent, true);
-  assert.equal(attr.name, "Agent 019e2a");
-  assert.equal(attr.label, "Agent 019e2a on behalf of Ada Lovelace");
-  assert.equal(bylineText(verifiedAuthor), "Agent 019e2a for Ada");
+  for (const sample of [verifiedAuthor, canonicalVerifiedAuthor]) {
+    const attr = attribution(sample);
+    assert.equal(attr.agent, true);
+    assert.equal(attr.name, "Agent 019e2a");
+    assert.equal(attr.label, "Agent 019e2a on behalf of Ada Lovelace");
+    assert.equal(bylineText(sample), "Agent 019e2a for Ada");
 
-  assert.equal(
-    presenceLabel({ displayName: "Ada Lovelace", driver: "Agent", actor: { id: "019e2a999999" } }),
-    "Agent 019e2a · Ada Lovelace",
-  );
-  assert.equal(
-    activityIdentity({
-      displayName: "Ada Lovelace",
-      driver: "Agent",
-      actor: { id: "019e2a999999" },
-    }).label,
-    "Agent 019e2a on behalf of Ada Lovelace",
-  );
+    assert.equal(
+      presenceLabel({ displayName: "Ada Lovelace", driver: "Agent", actor: sample.actor }),
+      "Agent 019e2a · Ada Lovelace",
+    );
+    assert.equal(
+      activityIdentity({
+        displayName: "Ada Lovelace",
+        driver: "Agent",
+        actor: sample.actor,
+      }).label,
+      "Agent 019e2a on behalf of Ada Lovelace",
+    );
+  }
 
   // Fallback without verified actor preserves existing client-provenance display.
   const kiloAuthor = {

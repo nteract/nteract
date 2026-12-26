@@ -585,7 +585,7 @@ test("activity snapshots keep canonical agent icons, drop invalid ones, and supp
   );
   assert.equal(merged.find((item) => item.agent === "Voice Scribe").icon, "mic");
   assert.equal(merged.find((item) => item.agent === "Chalkie").icon, "graduation-cap");
-  assert.equal(merged.find((item) => item.actor === "agent-7").icon, null);
+  assert.equal(merged.find((item) => item.actor === "agent:authsu:agent-7").icon, null);
 
   // Live presence clearing its icon overrides an older progress lease's icon.
   const clearedSnap = activitySnapshot(
@@ -706,5 +706,5 @@ test("activity snapshots keep canonical agent icons, drop invalid ones, and supp
   );
   assert.equal(avatarMerged.find((item) => item.agent === "Voice Scribe").avatar, validAvatar);
   assert.equal(avatarMerged.find((item) => item.agent === "Chalkie").avatar, validAvatar);
-  assert.equal(avatarMerged.find((item) => item.actor === "agent-7").avatar, null);
+  assert.equal(avatarMerged.find((item) => item.actor === "agent:authsu:agent-7").avatar, null);
 });

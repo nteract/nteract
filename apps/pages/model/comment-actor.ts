@@ -12,6 +12,27 @@
  * thread already holds the account's access to it.
  */
 
+const CANONICAL_AGENT = /^agent:(?:authsu|kilo|tailscale|oidc|cimd):([^:]+)$/;
+const ACTOR_ID_MAX = 256;
+
+function normalizeLegacyActorId(raw: string): string {
+  const match = CANONICAL_AGENT.exec(raw);
+  if (match) {
+    try {
+      const decoded = decodeURIComponent(match[1]);
+      if (decoded.length > 0 && encodeURIComponent(decoded) === match[1]) return raw;
+    } catch {
+      // Fall through to legacy qualification.
+    }
+  }
+  try {
+    const canonical = `agent:authsu:${encodeURIComponent(raw)}`;
+    return canonical.length <= ACTOR_ID_MAX ? canonical : raw;
+  } catch {
+    return raw;
+  }
+}
+
 export type CommentAuthorLike =
   | {
       principal?: unknown;
@@ -26,7 +47,9 @@ const BROWSER = "browser";
 
 const trimmed = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 const verifiedActorId = (author: CommentAuthorLike): string =>
-  typeof author?.actor?.id === "string" && author.actor.id.length > 0 ? author.actor.id : "";
+  typeof author?.actor?.id === "string" && author.actor.id.length > 0
+    ? normalizeLegacyActorId(author.actor.id)
+    : "";
 
 /**
  * Whether an agent, not the account's person, wrote under `author`.

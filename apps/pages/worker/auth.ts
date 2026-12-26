@@ -12,7 +12,7 @@ import { REVISION_PATTERN } from "./revisions.ts";
 import { kiloIdentity } from "./kilo-config.ts";
 import { kiloToken, kiloTokenAccount } from "./kilo-token.ts";
 import { authsuIdentity } from "./authsu-config.ts";
-import { requireActor } from "../model/author.ts";
+import { IDENTITY_PROVIDER, canonicalAgentId, requireActor } from "../model/author.ts";
 import {
   AUTHSU_PAGES_READ_SCOPE,
   AUTHSU_PAGES_SHARE_SCOPE,
@@ -429,6 +429,14 @@ async function authenticateAuthsuToken(
       "credential_unverified",
     );
   }
+  let actor: { id: string } | undefined;
+  if (answer.actorId) {
+    try {
+      actor = { id: canonicalAgentId(IDENTITY_PROVIDER.AUTHSU, answer.actorId) };
+    } catch {
+      throw new HttpError(401, "Invalid actor", "actor_invalid");
+    }
+  }
   return accountAccess(
     request,
     {
@@ -439,8 +447,8 @@ async function authenticateAuthsuToken(
       // Host-assigned label: an agent holds this grant when authsu names an
       // actor, and the person themselves otherwise. Client-supplied headers do
       // not override verified authsu actor attribution.
-      driver: answer.actorId ? "Agent" : "API",
-      ...(answer.actorId && { actor: { id: answer.actorId } }),
+      driver: actor ? "Agent" : "API",
+      ...(actor && { actor }),
       ...(await mcpSession(request, identity.principal)),
       canWrite,
       canShare,
