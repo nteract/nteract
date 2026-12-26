@@ -856,8 +856,8 @@ ${part.sharingScopeParagraph}${emailInviteNote}
   or Your items updates its inherited Project access while leaving direct Page
   grants unchanged.
 - get_access with page_id returns effective access; owners also get
-  members, pending invitations, domainOptions, domainView, organizationOptions
-  and organizationAccess.
+  members, pending invitations, domainOptions, domainView, organizationOptions,
+  organizationAccess and signedInLink.
   manage_access with page_id takes action, expected_revision from access.revision,
   a nonce, and the action's fields described below.
 
@@ -1959,7 +1959,7 @@ can manage access. Editing consent alone never authorizes sharing. An OAuth
 scope refusal requires fresh consent, not a different account or a guessed key.
 ${SHARING_IS_A_PERSONS_CHOICE}`,
     accessEndpointParagraph: `get_access with page_id returns your effective access; owners also
-receive members, pending invitations, domainOptions, and domainView.
+receive members, pending invitations, domainOptions, domainView, and signedInLink.
 domainOptions lists only company domains your own credential proves with a fresh
 verified email; it is empty otherwise. domainProof maps each company domain to
 verified, expired (sign in again with the same account), or missing.
@@ -2438,14 +2438,14 @@ function oauthOnlyParts({ origin, provider, acceptedClients, uploadCommand }: Gu
   const accessEndpointParagraph = [
     hasCompanyDomains
       ? `get_access with page_id returns your effective access; owners also receive members,
-pending invitations, domainOptions, and domainView. domainOptions lists only
+pending invitations, domainOptions, domainView, and signedInLink. domainOptions lists only
 company domains your own credential proves with a fresh verified email; it is
 empty otherwise. domainProof maps each company domain to verified, expired (sign
 in again with the same account), or missing. domainViewOwnerVerified: false
 means the Page is still shared with that company but you cannot currently prove
 it; you can set Restricted.`
-      : `get_access with page_id returns your effective access; owners also receive members
-and pending invitations.`,
+      : `get_access with page_id returns your effective access; owners also receive members,
+pending invitations, and signedInLink.`,
     `Owners call manage_access with page_id (or project_id), an action,
 expected_revision from access.revision, and a new nonce. Actions are
 ${pageAccessActionsList}.`,

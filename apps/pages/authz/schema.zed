@@ -139,9 +139,9 @@ definition page {
 	/**
 	 * removed records a revoked direct grant. It subtracts from this item's own
 	 * editor, commenter and viewer paths, so a removed person loses a link
-	 * audience's role on the item even while they remain a member of the
-	 * organization. A removed person holds no direct grant, so only the
-	 * organization paths change. Project roles are revoked on the project.
+	 * audience's role on the item even while they still belong to that audience.
+	 * A removed person holds no direct grant, so only the link audience paths
+	 * change. Project roles are revoked on the project.
 	 */
 	relation removed: user
 

@@ -316,36 +316,50 @@ test("through the worker: a stranger opens a linked Page and its sub-page, and R
   const listed = await w.call("member", "list_pages", {});
   assert.ok(listed.body.pages.some((entry) => entry.page_id === parent));
 
-  const host = new Page(
-    {
-      id: { name: parent },
-      storage: w.page(parent).ctx.storage,
-      blockConcurrencyWhile: (run) => run(),
-      waitUntil: () => {},
-      getWebSockets: () => [],
-    },
-    w.env,
-  );
-  await host.ready;
-  w.pages.set(parent, host);
-  const response = await host.fetch(
-    new Request(
-      `https://pages.invalid/api/sync?sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}&presence_id=p1&page_id=${parent}`,
+  const openSocket = async (pageId) => {
+    const host = new Page(
       {
-        headers: {
-          upgrade: "websocket",
-          authorization: `Bearer ${w.token("member")}`,
-          "x-pages-driver": "Browser",
-        },
+        id: { name: pageId },
+        storage: w.page(pageId).ctx.storage,
+        blockConcurrencyWhile: (run) => run(),
+        waitUntil: () => {},
+        getWebSockets: () => [],
       },
-    ),
+      w.env,
+    );
+    await host.ready;
+    w.pages.set(pageId, host);
+    const response = await host.fetch(
+      new Request(
+        `https://pages.invalid/api/sync?sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}&presence_id=p1&page_id=${pageId}`,
+        {
+          headers: {
+            upgrade: "websocket",
+            authorization: `Bearer ${w.token("member")}`,
+            "x-pages-driver": "Browser",
+          },
+        },
+      ),
+    );
+    assert.equal(response.status, 101);
+    t.after(() => response.webSocket.close());
+    return response.webSocket;
+  };
+  const sockets = [await openSocket(parent), await openSocket(child)];
+  assert.deepEqual(
+    sockets.map((socket) => socket.closed),
+    [null, null],
   );
-  assert.equal(response.status, 101);
-  t.after(() => response.webSocket.close());
 
   assert.equal((await setLink("none", 1)).status, 200);
   await w.settle();
-  assert.equal(response.webSocket.closed?.code, 4409);
+  assert.deepEqual(
+    sockets.map((socket) => socket.closed),
+    [
+      { code: 4409, reason: "access_changed" },
+      { code: 4409, reason: "access_changed" },
+    ],
+  );
   assert.equal((await read(parent)).status, 403);
   assert.equal((await read(child)).status, 403);
 });
