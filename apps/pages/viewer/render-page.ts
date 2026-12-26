@@ -450,7 +450,7 @@ export function renderPage({
     const draw = () => {
       if (!reader) throw Error("The reader isn't open");
       const doc = reader.doc;
-      const { views, sources, sourcesAnswer$, stateDoc$ } = reader;
+      const { views, tables, sources, sourcesAnswer$, stateDoc$ } = reader;
       document.title = doc.title || "Untitled";
       drawn = drawPage(document, mount, doc, {
         viewId,
@@ -459,6 +459,7 @@ export function renderPage({
             pageId,
             eagerDataframes: true,
             views,
+            tables,
             sources,
             card: false,
             eager: true,

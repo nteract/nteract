@@ -15,6 +15,7 @@ import { PAGES_BUILD } from "./shared/build-identity.ts";
 import { MARK_NAMES, formatAddSchema } from "./model/marks.ts";
 import { ALIGNMENTS, SETTABLE_ATTRS, retypeTargets } from "./model/node-registry.ts";
 import { richContentInstructions } from "./model/rich-content-guide.ts";
+import { COLUMN_TYPES } from "./shared/live-tables.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "./shared/sources.ts";
 import { DATAFRAME_MEDIA_TYPES } from "./shared/dataset-assets.ts";
 import { RENAMED_TOOLS, refusalCode, withBrowserLinks } from "./worker/project-api.ts";
@@ -291,8 +292,8 @@ const editOperation = {
     remove: { type: "array", items: choice(...MARK_NAMES) },
     all: { ...boolean, description: "format_match: all in node." },
     type: {
-      ...choice(...retypeTargets("paragraph"), "dataframe", "view"),
-      description: "set_node (paragraph/heading) or insert_node (dataframe/view) type.",
+      ...choice(...retypeTargets("paragraph"), "dataframe", "view", "live-table"),
+      description: "set_node (paragraph/heading) or insert_node (dataframe/view/live-table) type.",
     },
     attrs: {
       type: "object",
@@ -559,7 +560,7 @@ export const tools: McpToolDescriptor[] = [
       "set_source: {op, source_id, source_revision?, text|asset_id|source_from:{project_id,source_id,revision:source_revision}, media_type}.\n" +
       "set_view: {op, view_id, title?, module|spec, data?, state?, persistence?, imports?, view_revision?} (solo; /llms/figures.txt for Figure + FigureControls).\n" +
       "set_view_state: {op, view_id|channel, patch?, expected?, reset?}.\n" +
-      "insert_node: {op, type: 'view'|'dataframe', attrs: {view_id} | {binding: {source_id}}, after_node_id?}",
+      "insert_node: {op, type: 'view'|'dataframe'|'live-table', attrs: {view_id} | {binding: {source_id}} | {table_id}, after_node_id?}",
     {
       ...guard,
       conflict_scope: {
@@ -569,6 +570,66 @@ export const tools: McpToolDescriptor[] = [
       operations: { type: "array", items: editOperation },
     },
     ["page_id", "revision", "nonce", "operations"],
+    WRITE,
+  ),
+  tool(
+    "query_table",
+    "Read rows of a live table (a shared table people and agents edit). Pass page_id or project_id, never both. No table_id lists tables + columns. /llms/tables.txt.",
+    {
+      page_id: page,
+      table_id: string,
+      filter: {
+        type: "object",
+        description:
+          'e.g. {"status":"new","score":{"gt":3},"id":["a","b"]}. eq/ne/gt/gte/lt/lte/contains/empty.',
+      },
+      search: { ...string, description: "Text in any cell." },
+      sort: { type: "array", items: string, description: "Column IDs; -col descends." },
+      fields: { type: "array", items: string },
+      limit: { ...integer, description: "0-500, default 50. 0=counts." },
+      offset: { ...integer, description: "Prior next_offset." },
+    },
+    ["page_id"],
+    READ,
+  ),
+  tool(
+    "write_table",
+    "Create a live table or change its rows by ID; no Page revision. Only cells you send change. Pass page_id or project_id, never both. Place a new one with insert_node. /llms/tables.txt.",
+    {
+      page_id: page,
+      nonce,
+      table_id: string,
+      title: string,
+      columns: {
+        type: "array",
+        description: "Add/change columns. Required to create.",
+        items: {
+          type: "object",
+          properties: {
+            id: string,
+            name: string,
+            type: choice(...COLUMN_TYPES),
+            delete: boolean,
+          },
+          required: ["id"],
+        },
+      },
+      rows: {
+        type: "array",
+        description: "Upsert, up to 500: {id, col: value}; null clears.",
+        // The columns are the table's own, so they can't be listed. Without
+        // additionalProperties, a client that holds a model to the schema
+        // drops every cell and sends the id alone.
+        items: {
+          type: "object",
+          properties: { id: string },
+          required: ["id"],
+          additionalProperties: true,
+        },
+      },
+      delete_rows: { type: "array", items: string, description: "Row IDs." },
+    },
+    ["page_id", "nonce", "table_id"],
     WRITE,
   ),
   tool(

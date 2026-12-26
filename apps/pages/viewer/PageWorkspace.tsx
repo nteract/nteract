@@ -65,7 +65,14 @@ export type PageWorkspaceProps = {
   onNewProject: () => void;
   creating: boolean;
   onOpenProject: (id: string) => void;
-  onOpenPage: (id: string, options?: { slug?: string | null; thread?: string | null }) => unknown;
+  onOpenPage: (
+    id: string,
+    options?: {
+      slug?: string | null;
+      thread?: string | null;
+      item?: import("../shared/routes.ts").FocusTarget | null;
+    },
+  ) => unknown;
   onCreateIn: (placement: PagePlacement) => void;
   tool: typeof tool;
   onOtherAccount: () => void;

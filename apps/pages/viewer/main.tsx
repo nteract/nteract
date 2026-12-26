@@ -194,7 +194,8 @@ type OpenOptions = {
   anchor?: string | null;
   slug?: string | null;
   thread?: string | null;
-  /** The view or image to open maximized, as ?view= and ?image= do. */
+  /** The view, image or table to open maximized, as ?view=, ?image= and
+   * ?table= do. */
   item?: FocusTarget | null;
 };
 
@@ -1097,8 +1098,8 @@ function App() {
     }
     return open(null, { projectId, project, historyMode, anchor, slug, thread, item });
   }
-  /** A link within the open document is in the address: a view or image it
-   * names opens, and an overlay it doesn't name closes. */
+  /** A link within the open document is in the address: a view, image or
+   * table it names opens, and an overlay it doesn't name closes. */
   function linkFollowed() {
     window.dispatchEvent(new Event(FOCUS_LINK_EVENT));
   }

@@ -34,7 +34,13 @@ import {
   json,
   withDomainAccess,
 } from "./auth.ts";
-import { PAGE_MODULE, SOURCES_MODULE, STATE_MODULE, VIEW_MODULE } from "./document-modules.ts";
+import {
+  PAGE_MODULE,
+  SOURCES_MODULE,
+  STATE_MODULE,
+  VIEW_MODULE,
+  TABLE_MODULE,
+} from "./document-modules.ts";
 import type { HOST_SENDER_ID } from "./plain-sync.ts";
 import { DocumentPolicy } from "./policy.ts";
 import { pageState } from "./access.ts";
@@ -62,13 +68,14 @@ import {
   pageArguments,
 } from "./page-host-types.ts";
 
-/** What a render socket reads: the Page and its sources, views, and shared
- * view state, never its comments. */
+/** What a render socket reads: the Page and its sources, views, live
+ * tables and shared view state, never its comments. */
 const RENDER_READABLE_KINDS: ReadonlySet<string> = new Set([
   PAGE_MODULE.kind,
   SOURCES_MODULE.kind,
   VIEW_MODULE.kind,
   STATE_MODULE.kind,
+  TABLE_MODULE.kind,
 ]);
 
 export interface PageRenderHost {

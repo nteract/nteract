@@ -289,3 +289,22 @@
     min-height: 44px;
   }
 }
+.sub-pages-heading {
+  margin: 0.35rem 0 0;
+  padding: 0.35rem 0.5rem 0.15rem;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+/* The Page a table is on. */
+.sub-pages-item > small {
+  flex-shrink: 2;
+  min-width: 0;
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

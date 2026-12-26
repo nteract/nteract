@@ -2,6 +2,7 @@ import * as A from "@automerge/automerge";
 import { cbor } from "../shared/cbor.ts";
 import { ADMISSION_OUTCOMES } from "../shared/admission.ts";
 import { concat, DocStore } from "./doc-store.ts";
+import { LARGE_CHANGE_BYTES, loadStored, type ReadyForChanges } from "./load-stored.ts";
 import { COMPACTION_READY, compactionStep } from "./compaction-machine.ts";
 import { RECEIVE_LIMITS, RECEIVE_OPEN, receiveStep } from "./receive-queue.ts";
 
@@ -218,6 +219,7 @@ export type SyncHostPolicy = {
   synced(conn: HostConnection, doc: HostDocument, round: SyncRoundMetrics): void;
   compactionFailed(doc: HostDocument, error: unknown, attempt: { failures: number }): void;
   released(conn: HostConnection): void;
+  readyForChanges(doc: HostDocument): ReadyForChanges | undefined;
   ephemeral?: (conn: HostConnection, doc: HostDocument, envelope: EphemeralEnvelope) => boolean;
 };
 
@@ -354,6 +356,8 @@ export const defaultPolicy: SyncHostPolicy = {
   /** A closed browser connection has nothing left running: no later
    * refusal or round will be reported for it. */
   released() {},
+  /** What to run on `doc` when it is loaded and before a large change. */
+  readyForChanges: () => undefined,
 };
 
 export class SyncHost {
@@ -970,15 +974,7 @@ export class SyncHost {
       .then(() => this.store.read(doc.id))
       .then((stored) => {
         const previous = doc.live;
-        doc.live = stored
-          ? A.load(
-              concat(
-                [stored.snapshot, ...stored.chunks].filter(
-                  (part): part is Uint8Array => part !== null,
-                ),
-              ),
-            )
-          : A.init();
+        doc.live = stored ? loadStored(stored, this.policy.readyForChanges(doc)) : A.init();
         doc.reloadNeeded = false;
         this.#repair(doc, doc.live);
         this.#committed(doc);
@@ -1047,6 +1043,18 @@ export class SyncHost {
     await this.#compact(doc);
   }
 
+  /** Rewrite `id`'s stored history as one snapshot now, whatever its chunks. */
+  compact(id: string): Promise<void> {
+    const doc = this.#docs.get(id);
+    if (!doc) return Promise.reject(new Error(`Unknown document ${id}`));
+    return this.#run(doc, async () => {
+      const live = await this.#live(doc);
+      if (!this.store.manifest(id)?.chunks.length) return;
+      await this.store.compact(id, A.save(live), A.getHeads(live));
+      this.stats.compactions++;
+    });
+  }
+
   /**
    * Fold the chunks into one snapshot, after the ack. The frame's history is
    * already stored, so a failure is reported and left for the next write.
@@ -1085,6 +1093,8 @@ export class SyncHost {
     changes: ReadonlyArray<Uint8Array>,
     round: SyncRoundAccumulator,
   ): Promise<HostAutomergeDoc | null> {
+    if (changes.reduce((bytes, change) => bytes + change.byteLength, 0) >= LARGE_CHANGE_BYTES)
+      this.policy.readyForChanges(doc)?.(live);
     const clone = A.clone(live);
 
     let preview: HostAutomergeDoc;

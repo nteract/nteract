@@ -953,7 +953,7 @@ rewritten. Children of a shared parent come from IDs alone and order by Page ID
 in every sort.
 
 Every listed Page carries `content_updated_at`: when its Page host last accepted
-a change to its title or blocks, or `null` when no host has reported one. It is
+a change to its title, blocks or live tables, or `null` when no host has reported one. It is
 the host's clock at acceptance, from any writer: a browser, an agent tool, a
 peer syncing old offline edits. Comments (their own document), presence, sharing,
 Trash and moves don't change it. `updated_at` keeps its meaning: the newest
@@ -1765,8 +1765,9 @@ hibernation (`ctx.acceptWebSocket` and `alarm()`) when supported by the host
 runtime, keeping only non-secret policy fields and HMAC-derived `{ kid, id }`
 lookup entries in each socket attachment ([hibernation.ts](worker/hibernation.ts));
 non-OIDC credentials (API keys, OAuth, Kilo tokens) and attachments that don't fit
-when the socket is accepted stay on the resident path. A socket joins up to 13
-documents: the Page, its comments, its sources and up to `MAX_VIEWS` (10) views.
+when the socket is accepted stay on the resident path. A socket joins up to 24
+documents: the Page, its comments, its sources and view state, up to `MAX_VIEWS`
+(10) views and up to `MAX_TABLES` (10) live tables.
 The ids it asked for that the host doesn't have are kept with them. With a large
 identity they don't fit in the attachment. The Page DO then keeps them
 under `host/socket-joined/<sender>` and the attachment moves to version 2, which
@@ -2896,6 +2897,143 @@ content.
 
 Trash and restore keep the views. Permanent deletion deletes every listed
 view's document with the Page's, then the `host/view/` keys.
+
+## Live tables
+
+A live table is a table that people and agents edit row by row. It has its own
+Automerge document of type `pages.table` format 1
+([model/table-doc.ts](model/table-doc.ts)), owned by one Page or Project. A
+`live-table` node in the body (`{ table_id }`) places it, as a `view` node
+places a view. The node carries the `live-table` schema feature. The document's
+root is:
+
+```
+{
+  format:  1
+  title:   string, up to 200 characters
+  columns: { [column_id]: { name, type, position } }
+  rows:    { [row_id]: { "@position": position, [column_id]: value } }
+}
+```
+
+Types are `text`, `number`, `checkbox`, `date`, `url` and `tag`. Text is stored
+as an immutable string, so a cell is replaced whole. `position` is a fractional
+index, and the id breaks ties. The document holds no Automerge list.
+
+### Who writes a table
+
+Browsers write cells straight into the document, as they do the Page body, and
+the host writes for agents (`write_table`). `applyTableOps` is the one writer
+for both. What two writers do at once:
+
+| At the same time | Result |
+|---|---|
+| Edits to different cells of a row | Both stay |
+| Edits to the same cell | One stays, the same one everywhere |
+| A row deleted, and a cell of it edited | The row stays deleted |
+| A column deleted, and a cell of it edited | The column is hidden and the cell is kept |
+| Two rows added in one place | Both stay, in the same order everywhere |
+
+Deleting a column removes its declaration. Its cells stay stored and unread, and
+declaring the id again shows them. A write to a row that holds more than 128 cells
+clears its cells of deleted columns. The viewer never gives a new column the id of
+one whose cells are stored.
+
+The host checks each browser change before it admits it (`tableChangeRefusal`):
+keys, ids, value types and lengths, positions, and the row and column limits. It
+judges only what the change touched, and every conflicting value, since a value
+that loses now can show later. A refusal is `invalid_table`. The viewer then
+drops its copy, reads the host's and says the last edits weren't saved, because
+an edit made on top of a refused change could never sync.
+
+An agent's value must fit its column's type, and its columns must exist. What a
+person types is kept as text when the type can't hold it. The grid underlines
+it, and `query_table` names the column in `mismatched_columns`.
+
+### Table identity and storage
+
+A table's document id derives from the Page id and `table_id`
+(`tableDocumentId`), as a view's does. The host lists tables under
+`host/table/<table_id>`, one key per table, holding `{ format }`: the only record
+of a table, read at boot, for the cap and on purge. `PageTables`
+([worker/page-tables.ts](worker/page-tables.ts)) records the key before it serves
+the document, so every table a browser can have written to is listed for the next
+boot and for a purge. A crash after the key leaves an empty table that the retry
+fills.
+Discovery doesn't list tables; the viewer derives the id from the node. There is
+no table delete: removing the node leaves the table on the Page. At the
+limit, the Insert menu uses a blank table that isn't in the text again.
+
+A table whose key names a format this build doesn't write is neither served nor
+written, counts toward the cap, and is purged with the Page.
+
+`write_table` runs through the operation journal in its own lane, so a retry
+with the same nonce returns the first receipt after a restart too. It names no
+Page revision, and it doesn't move one. A first write is tried against an empty
+table before the slot is taken, so a refused one creates nothing.
+
+### Limits of a table
+
+10 tables on a Page, 5,000 rows and 64 columns in a table, 16,384 characters in
+a cell, 500 rows in one `write_table` or `query_table`. `query_table` scans the
+document in memory; there is no index.
+
+A table's stored history may reach 2 MiB (`MAX_TABLE_HISTORY`), below the 16 MiB
+of other documents. Rewriting every row takes memory in proportion to the table,
+and a Page's Durable Object has 128 MB. The write that reaches the limit is taken
+whole. After it the host folds the history into one snapshot, and if that is
+still at the limit the table is read-only: an agent gets `409 table_full`, and a
+browser's edit is refused as `history_capacity`. A browser can send one paste as
+several changes, so its edits are still taken while a fold that would make room
+is running, up to twice the limit (`historyFull` in
+[worker/plain-sync.ts](worker/plain-sync.ts)).
+
+Automerge copies much of a freshly loaded document for each row a change
+touches. `spreadRows` ([model/table-doc.ts](model/table-doc.ts)) runs when the
+host or a browser loads a table and before a large change to one, which keeps a
+rewrite to a small multiple of the table's size.
+
+### The grid
+
+[viewer/LiveTable.tsx](viewer/LiveTable.tsx) draws the rows as a native
+`<table>`. [viewer/live-table-edit.ts](viewer/live-table-edit.ts) holds the
+editing rules: which cell is open, when it is written, undo and paste. Text is
+written when typing pauses; numbers, dates and checkboxes when the person leaves
+the cell. Undo covers this person's edits only and puts back only what still
+reads as they left it. Sorting and search are the reader's own and aren't
+stored. Rows draw 100 at a time.
+
+`TableReplicas` ([viewer/table-replicas.ts](viewer/table-replicas.ts)) holds the
+documents. A save receipt names the heads of every table edited in the tab
+(`table_heads` on `/api/saved`), so "Saved" covers them. A tab that closes with
+unsent table edits records those tables in its local Page record
+(`pending_tables`), and the next one opens them to send the edits.
+
+### A table on its own
+
+`?table=<table_id>` on a Page's or Project's address opens that table over the
+whole window ([viewer/live-table-view.ts](viewer/live-table-view.ts)). It works
+as `?view=` and `?image=` do: Back closes it, and closing one a link opened
+leaves the reader on the Page. The table's Open button and its menu's Copy link
+use the same address. The view is a second grid on the table's document, so it
+also opens a table that isn't in the text, and says so when the Page has no such
+table. It has the Page's access and nothing more.
+
+### A Project's tables
+
+`list_pages` with a `project_id` gives each Page that has some a `tables` list,
+`[{ table_id, title }]`: the tables in its text, in order. The Project's Pages
+line and the side rail list them from it. A Project's own content isn't one of
+its Pages, so tables in it aren't listed.
+
+The names come from the D1 table `pages_catalog_page_tables`
+([worker/table-index.ts](worker/table-index.ts)), a projection each Page host
+writes with its content time. Placing or renaming a table is reported without
+waiting for the one-minute window. The listing reads the names only for
+Pages it has checked the caller can open, and leaves `tables` out when D1 can't
+answer.
+
+An edit to a table moves its Page's content time, as an edit to the text does.
 
 ## Authorization
 

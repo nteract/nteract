@@ -314,6 +314,7 @@ for (const fails of [true, false])
             "pages.sources": [1],
             "pages.view": [1],
             "pages.state": [1],
+            "pages.table": [1],
           });
           // The receipt records the bootstrap an installer must find served.
           assert.equal(options.outputFrameBootstrapSha256, "fixture-bootstrap-sha256");

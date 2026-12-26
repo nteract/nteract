@@ -66,6 +66,7 @@ import {
   type ViewEntry,
   loadedPageValue,
 } from "./page-host-types.ts";
+import { writeTable } from "./table-tools.ts";
 
 export interface PageToolsHost {
   readonly ctx: DurableObjectState;
@@ -94,6 +95,7 @@ export interface PageToolsHost {
   sourceBytesCache(): SourceBytesCache | null;
   servedViews(): [string, ViewEntry][];
   viewDoc(viewId: string): ReturnType<HostHandle["doc"]> | undefined;
+  readonly tables: import("./page-tables.ts").PageTables;
   sourcesEvent(event: SourcesEvent): Promise<unknown>;
   datasetSummary(assetId: string): Promise<unknown>;
   viewSlot<T>(step: () => Promise<T>): Promise<T>;
@@ -887,4 +889,39 @@ export async function writeViewState(
     },
     flush: () => host.flush(),
   });
+}
+
+/** `write_table`: rows, columns and the title of one live table
+ * (table-tools.ts). The caller holds edit access. */
+export function writePageTable(
+  host: PageToolsHost,
+  request: Request,
+  identity: PageIdentity,
+  body: PageToolCall,
+) {
+  return writeTable(
+    {
+      storage: host.ctx.storage,
+      hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
+      pageId: loadedPageValue(host.metadata, "metadata").pageId,
+      tables: host.tables,
+      pageDoc: () => loadedPageValue(host.handle, "document handle").doc(),
+      editable: () => host.pageEditable(),
+      flush: () => host.flush(),
+      recheck: async () => {
+        const current = await host.identify(request);
+        if (current.principal !== identity.principal)
+          throw new HttpError(403, "Document access denied");
+        loadedPageValue(host.policy, "access policy").account(current, true);
+      },
+    },
+    {
+      operation: body.operation,
+      args: body.arguments ?? {},
+      identity,
+      agent: agentFromProvenance(
+        "clientProvenance" in identity ? identity.clientProvenance : undefined,
+      ),
+    },
+  );
 }

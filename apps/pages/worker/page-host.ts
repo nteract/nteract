@@ -74,6 +74,7 @@ import {
   PAGE_MODULE,
   SOURCES_MODULE,
   STATE_MODULE,
+  TABLE_MODULE,
   VIEW_MODULE,
   keyedDoc,
 } from "./document-modules.ts";
@@ -155,6 +156,7 @@ import {
 import { type AfterQueue, serialQueueBounds } from "./serial-queue.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import { blockStatsEnabled, reportBlockStats } from "./block-stats.ts";
+import { TABLE_INDEX_KEY, placedTables, placesTable, reportPageTables } from "./table-index.ts";
 import { blockReport } from "../model/block-stats.ts";
 import type { PageDoc } from "../types/pages.d.ts";
 import { RoomReadProjection } from "../model/room-read-projection.ts";
@@ -218,6 +220,7 @@ import * as pageRender from "./page-render.ts";
 import * as pageRouter from "./page-router.ts";
 import * as pageSyncConnect from "./page-sync-connect.ts";
 import * as pageTools from "./page-tools.ts";
+import { PageTables } from "./page-tables.ts";
 import * as pageLifecycleHost from "./page-lifecycle-host.ts";
 
 type HostChange = import("../sync/host-handle.ts").HostHandleEventMap["change"];
@@ -256,6 +259,11 @@ export class Page {
   declare searchPush?: SearchPushWriter | null;
   declare commentInbox?: CommentInboxWriter | null;
   declare views?: Map<string, ViewEntry>;
+  /** The Page's live tables (page-tables.ts). */
+  get tables(): PageTables {
+    return (this.liveTables ??= new PageTables(this.tableHost()));
+  }
+  declare liveTables?: PageTables;
   declare contentReadProjection?: RoomReadProjection;
   declare readHeadsChanged?: () => void;
 
@@ -1007,6 +1015,13 @@ export class Page {
     await this.loadComments();
     await this.sourcesEvent({ type: "boot", recorded: recordNamesSources(this.metadata) });
     await this.loadStateIfStored();
+    await this.tables.boot();
+    // Names an earlier flush couldn't store, or that no build has stored yet.
+    if (this.tables.ids().length)
+      holdUntilSettled(
+        this.ctx,
+        this.reportTables().catch((error) => logFailure(error, "table-index")),
+      );
     for (const [viewId, format] of await this.storedViews()) {
       // A view in a format this build doesn't write is never opened: not
       // served, replayed, rewritten or released. It still counts toward the
@@ -1114,7 +1129,7 @@ export class Page {
         else this.activeNodes?.passed(heads, beforeHeads, content);
         this.readProjection.invalidate();
         if (content) {
-          loadedPageValue(this.contentActivity, "content activity").changed();
+          loadedPageValue(this.contentActivity, "content activity").changed(placesTable(patches));
           this.cardDueWanted = true;
         }
       };
@@ -1488,14 +1503,38 @@ export class Page {
           catalogIndexTimeouts.write,
         ),
       );
-    // Block stats ride along but never fail the flush: a missed row is
-    // rewritten by the next flush or the hourly backfill.
+    // Table names and block stats ride along but never fail the flush. The
+    // next flush, or the next load, writes names this one couldn't. A missed
+    // stats row is rewritten by the next flush or the hourly backfill.
+    tasks.push(this.reportTables().catch((error) => logFailure(error, "table-index")));
     if (blockStatsEnabled(this.env))
       holdUntilSettled(
         this.ctx,
         this.reportBlockStats(value).catch((error) => logFailure(error, "block-stats")),
       );
     await Promise.all(tasks);
+  }
+
+  /** The live tables in this Page's text (table-index.ts). */
+  placedTables() {
+    return placedTables(
+      loadedPageValue(this.handle, "document handle").doc() as unknown as A.Doc<PageDoc>,
+      (id) => this.tables.title(id),
+    );
+  }
+
+  /** Store the names of the tables in this Page's text (table-index.ts), when
+   * they aren't the ones stored last. */
+  async reportTables() {
+    const epoch = catalogIndexEpoch(this.env);
+    const handle = this.handle;
+    if (epoch === null || !this.metadata || !handle || !this.tables.ids().length) return;
+    if (pageState(this.metadata) !== "active") return;
+    const tables = this.placedTables();
+    const names = JSON.stringify([epoch, tables]);
+    if ((await this.ctx.storage.get<string>(TABLE_INDEX_KEY)) === names) return;
+    await reportPageTables(this.env, this.ctx, { pageId: this.metadata.pageId, tables });
+    await this.ctx.storage.put(TABLE_INDEX_KEY, names);
   }
 
   /** Write this Page's row in the block stats projection (block-stats.ts),
@@ -1555,6 +1594,7 @@ export class Page {
       | typeof COMMENTS_MODULE
       | typeof SOURCES_MODULE
       | typeof STATE_MODULE
+      | typeof TABLE_MODULE
       | typeof VIEW_MODULE,
     uuid: string,
   ) {
@@ -1996,6 +2036,28 @@ export class Page {
         .filter(([viewId]) => this.viewDoc(viewId)?.revision !== undefined)
         .map(([viewId, entry]) => [viewId, derivedDocumentId(entry.uuid)]),
     );
+  }
+
+  /** What the live tables use of this host (page-tables.ts). */
+  tableHost(): import("./page-tables.ts").TableHost {
+    const host = this;
+    return {
+      get storage() {
+        return host.ctx.storage;
+      },
+      pageId: () => loadedPageValue(host.metadata, "metadata").pageId,
+      open: (uuid) => host.importDerived(TABLE_MODULE, uuid),
+      historyBytes: (id) => loadedPageValue(host.plain, "sync host").historyBytes(id),
+      compact: (id) => loadedPageValue(host.plain, "sync host").compact(id),
+      claim: (uuid) =>
+        loadedPageValue(host.plain, "sync host").serve(derivedDocumentId(uuid), TABLE_MODULE.kind),
+      flushAll: () => host.flush(),
+      editable: () => host.pageEditable(),
+      // A table is part of its Page's content, so an edit to one moves the
+      // Page's content time as an edit to its text does.
+      changed: (renamed) => host.contentActivity?.changed(renamed),
+      assertNotAbandoned: () => host.assertNotAbandoned(),
+    };
   }
 
   /** What a read sees of the Page's views: the ids of the views that hold
@@ -2636,7 +2698,7 @@ export class Page {
   }
 
   /** The repo document IDs this Page host holds: the Page and, once open,
-   * its comments and sources documents and its views. A record in a format this build
+   * its comments and sources documents, its views and its live tables. A record in a format this build
    * doesn't write holds none. */
   documentIds() {
     if (this.formatRefusal()) return [];
@@ -2650,6 +2712,7 @@ export class Page {
         : []),
       ...(this.stateHandle ? [derivedDocumentId(loadedPageValue(this.stateUuid, "state ID"))] : []),
       ...this.servedViews().map(([, entry]) => derivedDocumentId(entry.uuid)),
+      ...this.tables.documentIds(),
     ];
   }
 
@@ -2998,6 +3061,10 @@ export class Page {
 
   writeView(request: Request, identity: PageIdentity, body: PageToolCall) {
     return pageTools.writeView(this, request, identity, body);
+  }
+
+  writeTable(request: Request, identity: PageIdentity, body: PageToolCall) {
+    return pageTools.writePageTable(this, request, identity, body);
   }
 
   writeViewState(request: Request, identity: PageIdentity, body: PageToolCall) {

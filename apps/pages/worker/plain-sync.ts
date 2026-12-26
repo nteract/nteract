@@ -234,6 +234,21 @@ export function plainSender<
 export const REPLACEMENT_WINDOW_MS = 60_000;
 export const MAX_REPLACEMENTS_PER_WINDOW = 6;
 const MAX_TRACKED_REPLACEMENT_SENDERS = 128;
+/** Loose changes above this share of a history limit are worth folding. */
+const FOLD_SHARE = 0.05;
+
+/**
+ * Whether a document's history leaves no room for a browser's write.
+ *
+ * What counts is the folded size, within FOLD_SHARE. Loose changes past the
+ * limit are about to be folded (`#admitted`), so a paste sent as several
+ * changes isn't cut off by a fold still running. Twice the limit is full
+ * however it is stored.
+ */
+export const historyFull = (
+  { total, snapshot }: { total: number; snapshot: number },
+  limit: number,
+): boolean => total >= 2 * limit || (total >= limit && snapshot >= (1 - FOLD_SHARE) * limit);
 
 export class ReplacementBudget {
   readonly #windowMs: number;
@@ -325,6 +340,12 @@ export class PlainSync {
   declare onRounds;
   declare onActors;
   declare onWrite;
+
+  declare onCompactionFailed: (
+    doc: HostDocument,
+    error: unknown,
+    attempt: { failures: number },
+  ) => void;
   declare blocked: Set<string>;
   declare recent: Map<string, string>;
   declare hostActorPrefix: string | undefined;
@@ -396,6 +417,7 @@ export class PlainSync {
     this.onRounds = onRounds;
     this.onActors = onActors;
     this.onWrite = onWrite;
+    this.onCompactionFailed = onCompactionFailed;
 
     this.blocked = new Set();
 
@@ -442,6 +464,7 @@ export class PlainSync {
           if (module.deniedWrites === "refuse" && !this.#mayWrite(conn, module))
             throw hostOnly(doc);
           this.#gate(conn, module, doc, live, fresh);
+          this.#requireRoom(module, doc);
           if (!module.admit) throw hostOnly(doc);
           return module.admit(conn, doc, live, fresh, preview, actorPrincipal, family);
         },
@@ -472,6 +495,7 @@ export class PlainSync {
         },
         compactionFailed: (doc, error, attempt) => onCompactionFailed(doc, error, attempt),
         released: (conn) => this.#released(conn),
+        readyForChanges: (doc) => this.#moduleOf(doc)?.readyForChanges,
       },
     });
   }
@@ -983,12 +1007,39 @@ export class PlainSync {
       const missing = missingFeatures(stamp, conn.features ?? []);
       if (missing.length) throw refusalFrom(schemaUnsupported(missing));
     }
-    const manifest = this.host.store.manifest(doc.id);
-    const stored =
-      (manifest?.snapshot?.bytes ?? 0) + (manifest?.chunks ?? []).reduce((n, c) => n + c.bytes, 0);
+    const stored = this.#historyBytes(doc.id).total;
     const added = fresh.reduce((n, c) => n + c.byteLength, 0);
     if (stored + added > BACKEND_LIMITS.maxSnapshotBytes)
       throw new Refusal("history_capacity", "This prototype limits document history to 16 MiB");
+  }
+
+  /** Bytes stored for a document: `snapshot` folded, `chunks` written since. */
+  #historyBytes(tree: string): { total: number; snapshot: number; chunks: number } {
+    const manifest = this.host.store.manifest(tree);
+    const chunks = (manifest?.chunks ?? []).reduce((n, c) => n + c.bytes, 0);
+    const snapshot = manifest?.snapshot?.bytes ?? 0;
+    return { total: snapshot + chunks, snapshot, chunks };
+  }
+
+  /** Refuse a browser's write to a document at its module's own limit. */
+  #requireRoom(module: Readonly<DocumentModule>, doc: HostDocument) {
+    const limit = module.maxHistoryBytes;
+    if (limit === undefined) return;
+    if (historyFull(this.#historyBytes(doc.id), limit))
+      throw new Refusal(
+        "history_capacity",
+        `This ${module.revisionNoun} has no room for more edits`,
+      );
+  }
+
+  /** Bytes of history stored for `documentId`. */
+  historyBytes(documentId: string): number {
+    return this.#historyBytes(treeOf(documentId)).total;
+  }
+
+  /** Store `documentId`'s history as one snapshot, its smallest form. */
+  compact(documentId: string): Promise<void> {
+    return this.host.compact(treeOf(documentId));
   }
 
   /**
@@ -1009,6 +1060,16 @@ export class PlainSync {
     claims: Map<string, ActorClaim>,
   ) {
     if (conn.trusted) return;
+    // Loose changes take many times the room they do in a snapshot, so near
+    // the limit they are folded in before a write is refused for them.
+    const limit = this.#moduleOf(doc)?.maxHistoryBytes;
+    if (limit !== undefined) {
+      const { total, chunks } = this.#historyBytes(doc.id);
+      if (total > 0.75 * limit && chunks > FOLD_SHARE * limit)
+        this.host
+          .compact(doc.id)
+          .catch((error: unknown) => this.onCompactionFailed(doc, error, { failures: 1 }));
+    }
     try {
       if (fresh.length) this.onWrite(conn, doc);
     } catch {

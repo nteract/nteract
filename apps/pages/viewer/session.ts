@@ -20,7 +20,7 @@ import {
   take,
   timer,
 } from "rxjs";
-import { documentIdToBinary } from "../shared/automerge-url.ts";
+import { documentIdToBinary, treeIdForDocument } from "../shared/automerge-url.ts";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore } from "../sync/doc-store.ts";
 import { IdbByteStore } from "../sync/idb-byte-store.ts";
@@ -79,9 +79,13 @@ import {
   derivedDocumentId,
   sourcesDocUuid,
   stateDocUuid,
+  tableDocumentId,
   viewDocumentId as deriveViewDocumentId,
 } from "../shared/document-ids.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
+import { TableReplicas, type TableHeads } from "./table-replicas.ts";
+import { applyTableOps, spreadRows, type TableDoc, type TableOp } from "../model/table-doc.ts";
+import { splitOps } from "./live-table-edit.ts";
 import { fullStatus, overlayStatus, viewerSyncStatusMachine } from "./sync-status-machine.ts";
 import { FORMAT_GATE_INITIAL, PAGE_FORMAT_UNSUPPORTED, formatGateStep } from "./format-gate.ts";
 import { validNonce } from "../model/nonce.ts";
@@ -272,6 +276,7 @@ type ReceiptState = {
   revision: number | undefined;
   heads: string[];
   commentHeads: string[];
+  tableHeads: TableHeads;
   blocked: boolean;
   problem: string;
   outage?: boolean;
@@ -574,6 +579,8 @@ export class PageSession {
   declare storage?: IdbByteStore | undefined;
   declare local?: Awaited<ReturnType<typeof exclusiveIdentity>> | undefined;
   declare handle?: ClientHandle;
+  /** The Page's live tables (table-replicas.ts). */
+  declare tables: TableReplicas<ClientHandle>;
   declare commentsHandle?: ClientHandle | undefined;
   declare commentsFound?: ClientHandle | undefined;
   declare pendingComments?: ClientHandle | undefined;
@@ -888,6 +895,16 @@ export class PageSession {
       viewDocumentId,
       closeDelay: VIEW_CLOSE_DELAY_MS,
     });
+    this.tables = new TableReplicas<ClientHandle>({
+      ...lookups,
+      find: (id, options) => present(this.repo, "replica").find(id, options),
+      forget: async (id) => void (await this.repo?.deleteLocal(id)),
+      changed: () => {
+        if (this.alive && this.localDepth === 0) this.queueSaved();
+      },
+      pageId,
+      tableDocumentId,
+    });
     this.recoveryCapture = new RecoveryCapture({
       capture: (id) => this.captureRecoveryCopy(id),
       persist: (copy) => saveRecoveryCopy({ principal: copy.principal }, copy),
@@ -986,6 +1003,7 @@ export class PageSession {
     this.sources.discovered(this.connection);
     this.viewState.discovered(this.connection, "state", "pages.state");
     this.views.connected();
+    this.tables.connected();
   }
 
   /** Send an authenticated shared view state mutation to `PageHost`. */
@@ -1411,6 +1429,7 @@ export class PageSession {
     this.sources.retire();
     this.viewState.retire();
     this.views.retire();
+    this.tables.retire();
     let live = this.closedRecovery;
     if (!live) {
       try {
@@ -1738,7 +1757,8 @@ export class PageSession {
       !!this.localPage?.pending ||
       (!!this.doc && !A.getHeads(this.doc).every((head) => this.savedHeads.includes(head))) ||
       (!!this.commentsDoc &&
-        !A.getHeads(this.commentsDoc).every((head) => this.savedCommentHeads.includes(head)))
+        !A.getHeads(this.commentsDoc).every((head) => this.savedCommentHeads.includes(head))) ||
+      this.tables.unsaved.length > 0
     );
   }
   disconnectSockets() {
@@ -2039,7 +2059,9 @@ export class PageSession {
     };
   }
   observeRefusal(evidence: SyncRefusalEvent) {
-    if (!this.alive || this.hidden || !evidence.correlated) return;
+    if (!this.alive || this.hidden) return;
+    void this.tables.refused(evidence, treeIdForDocument).catch(() => {});
+    if (!evidence.correlated) return;
     this.refusalEvidence = evidence;
     this.emit();
   }
@@ -2485,12 +2507,16 @@ export class PageSession {
     this.handle.on("change", (event) => this.receiveChange(event));
     this.handle.on("ephemeral-message", (event) => this.ephemeral(event));
     this.openComments();
+    this.tables.resume(this.localPage?.pending_tables);
     // A connection admitted before the handle opened named the sources.
     if (this.sockets.size) this.openSources();
     // A Trash pause keeps its own notice.
     if (this.accessDenied && pauseOf(this.phase$.snapshot()).access !== "trash")
       this.accessProblem = DENIED_COPY;
-    this.syncStatus({ type: "opened", pending: unconfirmed });
+    this.syncStatus({
+      type: "opened",
+      pending: unconfirmed || this.tables.unsaved.length > 0,
+    });
     // A socket admitted before the handle opened starts catch-up now.
     if (this.sync$.snapshot().link === "connected") this.startCatchUp();
     this.renderStatus();
@@ -2617,6 +2643,7 @@ export class PageSession {
       onRefusal: (evidence) => {
         if (this.backend === backend) this.observeRefusal(evidence);
       },
+      readyForChanges: spreadRows,
     });
     this.backend = backend;
     this.repo = backend;
@@ -2690,6 +2717,8 @@ export class PageSession {
       }),
       access: this.access,
       replicaKey: this.replicaKey,
+      // Tables whose stored edits the next session must send (tables.resume).
+      pending_tables: this.tables.unsaved,
       ...patch,
     };
     const work = (this.cacheTail ?? Promise.resolve())
@@ -3189,15 +3218,50 @@ export class PageSession {
     if (!this.canWrite) throw Error("This Page is read only");
     return this.#write(this.handle, (doc) => fn(doc as SessionDoc));
   }
-  /** One local change to `handle`, with its receipt. */
-  #write(handle: ClientHandle | undefined, fn: Parameters<ClientHandle["change"]>[0]) {
+  /** Edit live table `tableId` (model/table-doc.ts), in as many changes as the
+   * record limit asks for. Throws a table refusal, having written nothing,
+   * when the edit passes a limit. */
+  changeTable(tableId: string, ops: readonly TableOp[]) {
+    if (!this.alive) throw Error("Page closed");
+    if (!this.canWrite) throw Error("This Page is read only");
+    const handle = this.tables.handle(tableId);
+    if (!handle) throw Error("This table is still loading");
+    const runs = splitOps(ops);
+    if (ops.length > 32) spreadRows(present(handle.doc(), "table document"));
+    if (runs.length > 1) {
+      // Refuse the whole edit before any of it is written.
+      const trial = A.clone(present(handle.doc(), "table document"));
+      try {
+        A.free(A.change(trial, (doc) => void applyTableOps(doc as unknown as TableDoc, ops)));
+      } catch (error) {
+        A.free(trial);
+        throw error;
+      }
+    }
+    this.tables.edit(tableId);
+    let stored: Promise<void> | undefined;
+    for (const run of runs)
+      stored = this.#write(
+        handle,
+        (doc) => void applyTableOps(doc as unknown as TableDoc, run),
+        false,
+      );
+    return stored;
+  }
+  /** One local change to `handle`, with its receipt. The Page's and comments'
+   * documents carry their own feature stamps (`stamped`). */
+  #write(
+    handle: ClientHandle | undefined,
+    fn: Parameters<ClientHandle["change"]>[0],
+    stamped = true,
+  ) {
     this.localDepth++;
     try {
       const stored = present(handle, "document handle").change((doc) => {
         fn(doc);
         // Every local write repairs a stamp left incomplete by concurrent
         // first stamps, in the same change.
-        stampFeatures(doc);
+        if (stamped) stampFeatures(doc);
       });
       this.queueSaved({ edit: true });
       const receipt = this.receiptState;
@@ -3808,6 +3872,7 @@ export class PageSession {
     const commentHeads = this.commentsHandle
       ? A.getHeads(present(this.commentsDoc, "comments document"))
       : [];
+    const tableHeads = this.tables.heads();
     const blocked = !!(this.authRequired || this.accessDenied || this.accessReloadRequired);
     // Reconnects and duplicate change events don't create new edits.
     // Keep their in-flight HTTP receipt and bounded retry budget intact.
@@ -3818,7 +3883,8 @@ export class PageSession {
       this.receiptState.blocked === blocked &&
       !(this.receiptState.localOnly && this.connection) &&
       this.sameReceiptHeads(this.receiptState.heads, heads) &&
-      this.sameReceiptHeads(this.receiptState.commentHeads ?? [], commentHeads)
+      this.sameReceiptHeads(this.receiptState.commentHeads ?? [], commentHeads) &&
+      this.sameTableHeads(this.receiptState.tableHeads, tableHeads)
     ) {
       this.showReceiptState();
       return;
@@ -3836,6 +3902,7 @@ export class PageSession {
       revision: this.receiptRevision,
       heads,
       commentHeads,
+      tableHeads,
       blocked,
       problem: outage ? SAVE_UNCONFIRMED : "",
       outage,
@@ -3894,6 +3961,13 @@ export class PageSession {
     if (!this.doc || !A.hasHeads(this.doc, page)) return false;
     if (!comments || ["closed", "failed"].includes(this.commentsOpen$.snapshot().name)) return true;
     return !!this.commentsDoc && A.hasHeads(this.commentsDoc, comments);
+  }
+  sameTableHeads(left: TableHeads = {}, right: TableHeads = {}) {
+    const ids = Object.keys(left);
+    return (
+      ids.length === Object.keys(right).length &&
+      ids.every((id) => !!right[id] && this.sameReceiptHeads(left[id]!, right[id]!))
+    );
   }
   sameReceiptHeads(left: readonly string[], right: readonly string[]) {
     return left.length === right.length && left.every((head) => right.includes(head));
@@ -4002,14 +4076,16 @@ export class PageSession {
       }
     }
   }
-  /** Whether `state` names both documents' current heads. */
+  /** Whether `state` names the current heads of the Page, its comments and
+   * the tables edited here. */
   receiptCurrent(state: ReceiptState) {
     return (
       this.sameReceiptHeads(state.heads, A.getHeads(present(this.doc, "Page document"))) &&
       this.sameReceiptHeads(
         state.commentHeads ?? [],
         this.commentsHandle ? A.getHeads(present(this.commentsDoc, "comments document")) : [],
-      )
+      ) &&
+      this.sameTableHeads(state.tableHeads, this.tables.heads())
     );
   }
   saveReceipt(options = {}) {
@@ -4022,6 +4098,7 @@ export class PageSession {
         commentHeads: this.commentsHandle
           ? A.getHeads(present(this.commentsDoc, "comments document"))
           : [],
+        tableHeads: this.tables.heads(),
         blocked: !!(this.authRequired || this.accessDenied || this.accessReloadRequired),
         problem: "",
       };
@@ -4125,7 +4202,8 @@ export class PageSession {
         // A sync request can time out while its WebSocket stays open. Re-arm
         // catch-up on that connection without replacing the live document or
         // resetting this receipt's bounded retry budget.
-        for (const handle of [this.handle, this.commentsHandle].filter(
+        const tables = Object.keys(state.tableHeads).map((id) => this.tables.handle(id));
+        for (const handle of [this.handle, this.commentsHandle, ...tables].filter(
           (handle) => handle !== undefined,
         )) {
           await present(this.backend, "sync backend").synchronizeTree(
@@ -4157,6 +4235,7 @@ export class PageSession {
           body: JSON.stringify({
             heads,
             ...(commentHeads.length && { comment_heads: commentHeads }),
+            ...(Object.keys(state.tableHeads).length && { table_heads: state.tableHeads }),
             schema_features: this.buildFeatures,
           }),
         },
@@ -4176,6 +4255,7 @@ export class PageSession {
       // in its newer durableHeads cannot decide whether this client is saved.
       this.savedHeads = heads;
       this.savedCommentHeads = commentHeads;
+      this.tables.acknowledged(state.tableHeads);
       if (this.problem === state.problem) this.problem = "";
       state.problem = "";
       state.outage = false;
@@ -4354,6 +4434,7 @@ export class PageSession {
       this.sources.close();
       this.viewState.close();
       this.views.close();
+      this.tables.close();
       this.repo = this.backend = this.storage = this.local = undefined;
       this.commentsHandle = this.pendingComments = undefined;
     }

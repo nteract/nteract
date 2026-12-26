@@ -3,10 +3,13 @@ import { commentsGenesis } from "../model/comments-doc.ts";
 import { documentFeatures } from "../model/schema-features.ts";
 import { sourcesGenesis } from "../model/sources-doc.ts";
 import { stateGenesis } from "../model/view-state-doc.ts";
+import { spreadRows, tableChangeRefusal, tableGenesis } from "../model/table-doc.ts";
 import { viewGenesis } from "../model/view-doc.ts";
-import { SOURCES_LABEL, STATE_LABEL, VIEW_LABEL } from "../shared/document-ids.ts";
+import { SOURCES_LABEL, STATE_LABEL, TABLE_LABEL, VIEW_LABEL } from "../shared/document-ids.ts";
 import { BLOCKING, commentAdmission } from "../sync/comments.ts";
 import { Refusal } from "../sync/host.ts";
+import type { ReadyForChanges } from "../sync/load-stored.ts";
+import { MAX_TABLE_HISTORY } from "../shared/live-tables.ts";
 import { COMMENTS_LABEL } from "./comments-store.ts";
 
 export type HostAutomergeDoc = import("../sync/host.ts").HostAutomergeDoc;
@@ -18,7 +21,13 @@ export type DocumentModuleHost = {
   block: (principal: string, code: string) => void;
 };
 export type DocumentModule = {
-  type: "pages.page" | "pages.comments" | "pages.sources" | "pages.view" | "pages.state";
+  type:
+    | "pages.page"
+    | "pages.comments"
+    | "pages.sources"
+    | "pages.view"
+    | "pages.state"
+    | "pages.table";
   kind: string;
   revisionLetter: string | null;
   revisionNoun: string;
@@ -29,6 +38,12 @@ export type DocumentModule = {
   hostMessages: boolean;
   keyed?: boolean;
   derived?: Readonly<{ label: string; genesis: (uuid: string) => unknown }>;
+  /** Run on the document before a change that touches much of it
+   * (sync/load-stored.ts). */
+  readyForChanges?: ReadyForChanges;
+  /** Stored history at which the document takes no more writes, below the
+   * limit every document has. */
+  maxHistoryBytes?: number;
   featureStamps?: (live: HostAutomergeDoc) => string[][];
   admit?: (
     conn: HostConnection,
@@ -225,6 +240,33 @@ export const STATE_MODULE = Object.freeze({
   derived: Object.freeze({ label: STATE_LABEL, genesis: stateGenesis }),
 } satisfies Readonly<DocumentModule>);
 
+/** One of the Page's live tables (model/table-doc.ts): written by editors, as
+ * the Page document is, and by the host for agents (table-tools.ts). A browser
+ * change that leaves the table out of shape is refused, which blocks no one.
+ * An agent addresses rows by id, so the edge names no revision for it.
+ * @satisfies {Readonly<DocumentModule>}
+ */
+export const TABLE_MODULE = Object.freeze({
+  type: "pages.table" as const,
+  kind: "table",
+  revisionLetter: null,
+  revisionNoun: "table",
+  revisionField: null,
+  writeAccess: true as const,
+  deniedWrites: "strip" as const,
+  writeAction: "page.write",
+  hostMessages: false,
+  keyed: true,
+  derived: Object.freeze({ label: TABLE_LABEL, genesis: tableGenesis }),
+  readyForChanges: spreadRows,
+  maxHistoryBytes: MAX_TABLE_HISTORY,
+  admit(_conn, _doc, live, fresh, preview) {
+    const refused = tableChangeRefusal(live, preview, fresh);
+    if (refused) throw new Refusal(refused.code, refused.message);
+    return preview;
+  },
+} satisfies Readonly<DocumentModule>);
+
 /**
  * The documents a Page's host serves, in registration order.
  */
@@ -234,6 +276,7 @@ export const PAGE_FAMILY_MODULES: readonly Readonly<DocumentModule>[] = Object.f
   SOURCES_MODULE,
   VIEW_MODULE,
   STATE_MODULE,
+  TABLE_MODULE,
 ]);
 
 /**

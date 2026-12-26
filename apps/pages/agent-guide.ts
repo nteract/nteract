@@ -1,3 +1,14 @@
+import {
+  COLUMN_TYPES,
+  FILTER_OPERATORS,
+  MAX_CELL_LENGTH,
+  MAX_ROWS_PER_WRITE,
+  MAX_ROW_ID,
+  MAX_TABLES,
+  MAX_TABLE_COLUMNS,
+  MAX_TABLE_ROWS,
+  DEFAULT_ROWS,
+} from "./shared/live-tables.ts";
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 import { CHECK_VIEW_PATH, checkViewScript } from "./agent-check-view.ts";
 import { CLAUDE_PLUGIN_PATH, claudePluginEnabled } from "./claude-plugin.ts";
@@ -143,6 +154,12 @@ export const CORE_GUIDES = Object.freeze([
       "Image uploads and dark variants, Parquet/CSV dataframes, named sources, cross-Page asset_from, and Vega-Lite charts.",
   },
   {
+    path: "/llms/tables.txt",
+    title: "Live tables",
+    description:
+      "query_table and write_table: shared tables with row IDs and typed columns that people and agents edit together.",
+  },
+  {
     path: "/llms/errors.txt",
     title: "Error codes",
     description: "Complete catalog of refusal codes, HTTP statuses, retryability, and recovery.",
@@ -280,6 +297,7 @@ ${searchGuideLine(env, origin)}
 ### Rich content and media
 ${guideEntry(origin, "/llms/rich-content.txt")}
 ${guideEntry(origin, "/llms/images-and-datasets.txt")}
+${guideEntry(origin, "/llms/tables.txt")}
 ${mediaGuideIndex(origin)}
 
 ### Reference
@@ -417,6 +435,7 @@ ${part.authErrorItems}
 - dataset_not_found (404): missing asset_id on this Page or asset_from source.
 - source_not_readable (403), not_a_dataset (415, Parquet only), dataset_too_large (413, >5 MiB), too_many_copies (400, max 8/batch).
 - Sources & views: invalid_source (400; JSON >1 MiB can 413), source_not_found (404), stale_source (409, returns current \`source_revision\`), modified_source (409, local edits; pass \`replace_modified: true\` to replace), invalid_view, unknown_source, unknown_source_revision, view_limit (400), view_not_found (404), stale_view (409), unknown_view (400), view_unavailable (503, retryable:true), document_conflict (409).
+- Live tables: unknown_table (404), unknown_column, invalid_column, invalid_cell, invalid_row_id, invalid_table_title, invalid_table_query, table_limit (400), table_full (409; see ${link(origin, "/llms/tables.txt", "Live tables")}).
 - Uploads: unsupported_file_download_host (400), invalid_file_download_url (400; see \`/llms/assets-and-sources.txt\`), unsupported_media_type (415), request_canceled (408), upload_capability_expired (401), upload_capability_invalid (401), upload_mismatch (400).
 - Reads: invalid_read_selector, invalid_change_selector, read_target_not_found, ambiguous_section, comment_not_found, read_revision_changed, read_budget_exceeded, changes_budget_exceeded, read_metadata_budget_exceeded, mcp_request_id_too_large (413), search_unavailable (404, search off), search_scope_unavailable (404, Project not owned).
 - Sharing: company_email_proof_required (403), organization_proof_required (403), member_search_unavailable (404/503), member_not_found (404), link_audience_set (409).
@@ -1070,6 +1089,89 @@ reservations in the owned catalog slots. At the limit, create_page and
 restore_page return page_quota_exceeded — tell the person rather than retrying.`;
 }
 
+function tablesGuide({ origin }: GuideContext) {
+  return `# ${PRODUCT_NAME}: Live tables
+
+A live table is a shared table of rows on a Page or Project. People edit its
+cells in the browser while agents write rows by ID. Each table is its own
+document, so a row write needs no Page revision and never conflicts with an
+edit to the text. Use one for data that keeps changing: a tracker, a log, a
+list of papers. Use a Markdown table for a few fixed rows, and a dataframe for
+a file you replace whole.
+
+## Create one and place it
+
+\`\`\`json
+{"operation":"write_table","arguments":{"page_id":"<page_id>","nonce":"<new UUID>","table_id":"papers","title":"Papers","columns":[{"id":"title","name":"Title"},{"id":"status","name":"Status","type":"tag"},{"id":"score","name":"Score","type":"number"}],"rows":[{"id":"arxiv:2612.40749","title":"Example","status":"new","score":3}]}}
+\`\`\`
+
+\`\`\`json
+{"operation":"edit_page","arguments":{"page_id":"<page_id>","revision":"<r…>","nonce":"<new UUID>","operations":[{"op":"insert_node","type":"live-table","attrs":{"table_id":"papers"},"after_node_id":"<node_id>"}]}}
+\`\`\`
+
+A table that isn't placed is stored but not shown. Place it once.
+
+To link to one table, add \`?table=<table_id>\` to its Page's URL. It opens the
+table over the whole window, for whoever can open the Page.
+
+- table_id: lower-case letters, digits, \`_\` and \`-\`, starting with a letter.
+- Column id: lower-case letters, digits and \`_\`, starting with a letter, and not
+  \`id\`. \`name\` is what people see. A person can rename it; the id stays.
+- Column type: ${COLUMN_TYPES.map((type) => `\`${type}\``).join(", ")}. Default \`text\`. Dates are
+  \`YYYY-MM-DD\`, with an optional time.
+- Row id: any text up to ${MAX_ROW_ID} characters. Use a key you can compute
+  again, such as a post URL or a paper ID, so a repeat write updates the row
+  instead of adding a second one.
+
+## Write rows
+
+\`rows\` upserts by id. **Only the cells you send change.** Leave a cell out to
+keep it, and send \`null\` to clear it. \`delete_rows\` takes row ids. One call
+takes up to ${MAX_ROWS_PER_WRITE} rows and applies whole or not at all.
+
+\`\`\`json
+{"operation":"write_table","arguments":{"page_id":"<page_id>","nonce":"<new UUID>","table_id":"papers","rows":[{"id":"arxiv:2612.40749","status":"read"},{"id":"arxiv:2612.51234","title":"New one","status":"new"}],"delete_rows":["arxiv:2612.00001"]}}
+\`\`\`
+
+The receipt counts rows created, updated, unchanged and deleted, and lists
+delete_rows ids it didn't find in \`not_found\`. Check \`created\` when you meant
+to update: it is above zero if an id was new. After an uncertain result, resend
+the same nonce and arguments; the original receipt comes back.
+
+To add a column, send it in \`columns\` in the same call as rows that use it.
+\`{"id":"score","delete":true}\` removes one.
+
+## Read rows
+
+\`query_table\` with only a page_id lists the tables and their columns. With a
+table_id it returns rows, ${DEFAULT_ROWS} at a time:
+
+\`\`\`json
+{"operation":"query_table","arguments":{"page_id":"<page_id>","table_id":"papers","filter":{"status":"new","score":{"gte":3}},"sort":["-score"],"fields":["title","score"],"limit":20}}
+\`\`\`
+
+- filter: every condition must hold. A value means equal, a list means any of
+  them, \`null\` means empty. Operators: ${FILTER_OPERATORS.map((op) => `\`${op}\``).join(", ")}.
+  Filter on \`id\` to read known rows: \`{"id":["arxiv:2612.40749"]}\`.
+- search matches text in any cell or the row id, ignoring case.
+- matched_rows counts every match, so \`limit: 0\` answers "how many".
+- next_offset is the next page's offset, or null at the end.
+- mismatched_columns names columns where a person typed something the type can't
+  hold, such as "about 5" in a number column. The text is kept as typed.
+
+Query before you merge new items, by id, so you know which are new. You don't
+need to read the table to change a row whose id you know.
+
+## Limits and refusals
+
+A Page holds ${MAX_TABLES} live tables. A table holds ${MAX_TABLE_ROWS.toLocaleString("en-US")} rows and ${MAX_TABLE_COLUMNS} columns, and a
+cell ${MAX_CELL_LENGTH.toLocaleString("en-US")} characters. A refusal changes nothing and names the row and column:
+unknown_table, unknown_column, invalid_column, invalid_cell, invalid_row_id,
+invalid_table_title, invalid_table_query, table_limit. table_full means the
+table's edit history reached 2 MiB: copy its rows to a new table.
+${relatedGuides(origin, ["/llms/editing.txt", "/llms/images-and-datasets.txt", "/llms/errors.txt"])}`;
+}
+
 function tagsGuide({ origin, part }: GuideContext) {
   return `# ${PRODUCT_NAME}: Page tags
 
@@ -1715,6 +1817,8 @@ export function agentSubGuide(path: string, env: OnboardingEnvironment): string 
       return richContentSubGuide(ctx);
     case "/llms/images-and-datasets.txt":
       return imagesAndDatasetsGuide(ctx);
+    case "/llms/tables.txt":
+      return tablesGuide(ctx);
     case "/llms/errors.txt":
       return errorsGuide(ctx);
     case "/llms/mcp.txt":

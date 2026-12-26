@@ -16,7 +16,15 @@ import {
   Trash2,
 } from "lucide-react";
 import "./page-rail.css";
-import { isPlainNavigation, pageLinkPath, pageTitleSlug, projectPath } from "../shared/routes.ts";
+import {
+  isPlainNavigation,
+  pageLinkPath,
+  pageTitleSlug,
+  projectPath,
+  tableLinkPath,
+} from "../shared/routes.ts";
+import { projectTables, tableTitle } from "./projects.ts";
+import type { ProjectPageRow } from "./ProjectView.tsx";
 import { groupAccent } from "./library-groups.ts";
 import {
   railShown,
@@ -41,7 +49,13 @@ export type PageRailProps = {
   projects: readonly RailProject[];
   /** The Page's outline, drawn as the rail's outline level. */
   outline: import("react").ReactNode;
-  onOpenPage: (pageId: string, options?: { slug?: string | null }) => unknown;
+  onOpenPage: (
+    pageId: string,
+    options?: {
+      slug?: string | null;
+      item?: import("../shared/routes.ts").FocusTarget | null;
+    },
+  ) => unknown;
   onOpenProject: (projectId: string) => void;
   onHome: () => void;
   onTrash?: () => void;
@@ -89,6 +103,15 @@ const PanelIcon = ({ open }: { open: boolean }) => (
     <rect width="18" height="18" x="3" y="3" rx="2" />
     <path d="M9 3v18" />
     <path d={open ? "m16 15-3-3 3-3" : "m14 9 3 3-3 3"} />
+  </RailIcon>
+);
+
+const TableIcon = () => (
+  <RailIcon size={15}>
+    <path d="M12 3v18" />
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+    <path d="M3 9h18" />
+    <path d="M3 15h18" />
   </RailIcon>
 );
 
@@ -172,6 +195,9 @@ function TreeLevel({
   const { rows, total } = tree.pages
     ? railTreeRows(tree.pages, { folds, currentId: pageId, query })
     : { rows: [], total: 0 };
+  const pages = (tree.pages ?? []) as readonly ProjectPageRow[];
+  const tables = projectTables(pages, query);
+  const listsTables = projectTables(pages).length > 0;
   return (
     <>
       <div className="page-rail-lead">
@@ -202,9 +228,11 @@ function TreeLevel({
         </a>
       </div>
       <Filter
-        label="Filter Pages"
+        label={listsTables ? "Filter Pages and tables" : "Filter Pages"}
         placeholder={
-          tree.pages ? `Filter ${total} ${total === 1 ? "Page" : "Pages"}…` : "Filter Pages…"
+          tree.pages
+            ? `Filter ${total} ${total === 1 ? "Page" : "Pages"}${listsTables ? " and tables" : ""}…`
+            : "Filter Pages…"
         }
         value={query}
         onChange={setQuery}
@@ -273,6 +301,34 @@ function TreeLevel({
           );
         })}
         {!tree.pages && !tree.failed && <SkeletonRows />}
+        {tables.length > 0 && (
+          <li className="page-rail-group">
+            <h3 id="page-rail-tables">Tables</h3>
+            <ul aria-labelledby="page-rail-tables">
+              {tables.map(({ page, table }) => (
+                <li className="page-rail-item" key={`${page.page_id} ${table.table_id}`}>
+                  <span className="page-rail-twist" aria-hidden="true" />
+                  <a
+                    className="page-rail-link"
+                    href={tableLinkPath(page, table.table_id)}
+                    title={`${tableTitle(table)}, in ${titled(page.title)}`}
+                    onClick={(event) => {
+                      if (!isPlainNavigation(event)) return;
+                      event.preventDefault();
+                      void onOpenPage(page.page_id, {
+                        slug: pageTitleSlug(page.title),
+                        item: { kind: "table", id: table.table_id },
+                      });
+                    }}
+                  >
+                    <TableIcon />
+                    <span className="page-rail-name">{tableTitle(table)}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </li>
+        )}
       </ul>
       {tree.failed ? (
         <p className="page-rail-empty" role="status">
@@ -280,9 +336,10 @@ function TreeLevel({
         </p>
       ) : (
         tree.pages &&
-        rows.length === 0 && (
+        rows.length === 0 &&
+        tables.length === 0 && (
           <p className="page-rail-empty" role="status">
-            {query.trim() ? "No matching Pages." : "No Pages yet."}
+            {query.trim() ? "No matching Pages or tables." : "No Pages yet."}
           </p>
         )
       )}

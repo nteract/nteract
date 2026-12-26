@@ -1,15 +1,15 @@
 export const EXPANDED_STATE_KEY = "pagesExpanded";
 /** Fired on the window when a link within the open document is in the
- * address. The embed of a view or image it names opens, and any other overlay
+ * address. The view, image or table it names opens, and any other overlay
  * closes (viewer/expanded-history.ts). History only gained an entry, so this
  * is no popstate. */
 export const FOCUS_LINK_EVENT = "pages:focus-link";
-export type FocusKind = "view" | "image";
+export type FocusKind = "view" | "image" | "table";
 export type FocusTarget = {
   readonly kind: FocusKind;
   readonly id: string;
 };
-export const FOCUS_PARAMS = Object.freeze(["view", "image"] as const);
+export const FOCUS_PARAMS = Object.freeze(["view", "image", "table"] as const);
 
 export type LibrarySort = "activity" | "title";
 export type LibrarySortEntry = {
@@ -552,6 +552,8 @@ const FOCUS_RESERVED = new Set(["constructor", "prototype", "__proto__"]);
 const FOCUS_PATTERNS: Readonly<Record<FocusKind, RegExp>> = Object.freeze({
   view: /^[a-z][a-z0-9_-]{0,63}$/,
   image: /^[a-f0-9]{64}$/,
+  // shared/live-tables.ts TABLE_ID_PATTERN; routes.test.mjs compares the two.
+  table: /^[a-z][a-z0-9_-]{0,63}$/,
 });
 
 function validFocusId(kind: FocusKind, value: string | null): value is string {
@@ -561,7 +563,7 @@ function validFocusId(kind: FocusKind, value: string | null): value is string {
 }
 
 /**
- * The expanded or focused item `href` names (`?view=` or `?image=`) on a Page or Project route, or null when none is valid.
+ * The expanded or focused item `href` names (`?view=`, `?image=` or `?table=`) on a Page or Project route, or null when none is valid.
  */
 export function readFocusParam(href: string = globalThis.location?.href): FocusTarget | null {
   if (!href) return null;
@@ -604,6 +606,10 @@ export function focusUrl(href: string, focus: FocusTarget | null): string {
   if (focus && validFocusId(focus.kind, focus.id)) url.searchParams.set(focus.kind, focus.id);
   return `${url.pathname}${url.search}${url.hash}`;
 }
+
+/** The address of live table `tableId` on a listed Page. */
+export const tableLinkPath = (page: { page_id: string; title?: string }, tableId: string) =>
+  focusUrl(pageLinkPath(page), { kind: "table", id: tableId });
 
 /**
  * The slug address `href` shows for Page or Project `id`, or null when it

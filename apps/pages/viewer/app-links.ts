@@ -19,7 +19,7 @@ export type AppLink =
     }
   | { kind: "index"; route: Exclude<PageRoute, DocumentRoute | { kind: "missing" }> };
 
-/** The thread, view or image a document link asks to open. */
+/** The thread, view, image or table a document link asks to open. */
 export function linkQuery(url: URL): { thread: string | null; item: FocusTarget | null } {
   return { thread: url.searchParams.get("thread") || null, item: readFocusParam(url.href) };
 }

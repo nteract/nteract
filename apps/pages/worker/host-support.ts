@@ -196,6 +196,13 @@ function documentRefusal(error: unknown, fallback: string) {
 export const VIEW_KEY_PREFIX = "host/view/";
 export const viewKey = (viewId: string) => `${VIEW_KEY_PREFIX}${viewId}`;
 
+/** Page host keys that list the Page's live tables, one per table the host
+ * created, `host/table/<table_id>` → `{ format }`. Normative, as the view
+ * keys are: written by the table's record step (page-tables.ts), read at
+ * boot, for the table cap and for purge. */
+export const TABLE_KEY_PREFIX = "host/table/";
+export const tableKey = (tableId: string) => `${TABLE_KEY_PREFIX}${tableId}`;
+
 /** Page host routes a record in a format this build doesn't write still
  * answers once the caller may read it: the shared-Page check and sharing
  * read the record alone, and the socket refuses in connect(). Trash,

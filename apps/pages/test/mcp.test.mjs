@@ -63,8 +63,8 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // number with room under it: a change that adds a sentence to a description
 // does not edit this line. Raise it only as a decision about what agents pay.
 // Connections a person granted sharing carry two more tools and pay for them.
-const TOOL_CATALOG_BUDGET = 20_500;
-const SHARING_CATALOG_BUDGET = 21_500;
+const TOOL_CATALOG_BUDGET = 22_500;
+const SHARING_CATALOG_BUDGET = 24_000;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {
@@ -259,6 +259,8 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     get_access: read,
     manage_access: destructive,
     list_pages: read,
+    query_table: read,
+    write_table: write,
     search_pages: read,
     read_page: read,
     read_asset: read,
@@ -1107,6 +1109,7 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
               "read_page",
               "read_asset",
               "read_page_changes",
+              "query_table",
               "list_page_comments",
               "list_projects",
             ].includes(tool.name)
@@ -1524,7 +1527,12 @@ test("tool schemas omit wire-bloat validation constraints enforced by the host",
   ];
   const visit = (schema, path) => {
     for (const keyword of bloated)
-      if (keyword !== "pattern" || !path.endsWith(".add.highlight"))
+      if (
+        (keyword !== "pattern" || !path.endsWith(".add.highlight")) &&
+        // Not a constraint: it opens a row to the table's own columns. Without
+        // it, models held to the schema send a row's id and none of its cells.
+        (keyword !== "additionalProperties" || path !== "write_table.rows[]")
+      )
         assert.equal(Object.hasOwn(schema, keyword), false, `${path} carries ${keyword}`);
     for (const [name, property] of Object.entries(schema.properties ?? {}))
       visit(property, `${path}.${name}`);

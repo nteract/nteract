@@ -316,7 +316,8 @@ try {
  * A Page with every kind of widget, made by the owner's agent: text, a
  * heading, a list, code, math, a Mermaid diagram and a footnote in Markdown,
  * then an image, a pinned CSV table, a Vega-Lite chart with inline values,
- * a module view, and a chart and a table that read the CSV source `sales`.
+ * a module view, a chart and a table that read the CSV source `sales`, and a
+ * live table `papers`.
  * A second module view, `draft`, is saved and never placed on the Page.
  */
 async function widgetPage(owner) {
@@ -477,6 +478,21 @@ async function widgetPage(owner) {
       view_revision: null,
     },
   ]);
+  const table = await tool(owner, "write_table", {
+    page_id: pageId,
+    table_id: "papers",
+    nonce: crypto.randomUUID(),
+    title: "Papers",
+    columns: [
+      { id: "title", name: "Title" },
+      { id: "score", name: "Score", type: "number" },
+    ],
+    rows: [
+      { id: "p1", title: "Sparse attention", score: 3 },
+      { id: "p2", title: "Long contexts", score: 5 },
+    ],
+  });
+  assert.equal(table.status, 200, JSON.stringify(table.body));
   await edit([
     { op: "insert_image", asset_id: image, alt: "An uploaded image" },
     { op: "insert_node", type: "view", attrs: { view_id: "chart" } },
@@ -492,6 +508,7 @@ async function widgetPage(owner) {
       type: "dataframe",
       attrs: { binding: { source_id: "sales" }, title: "Sales" },
     },
+    { op: "insert_node", type: "live-table", attrs: { table_id: "papers" } },
   ]);
   return { pageId, image, csv, sales, chartPreviewUrl, draftCreateReceipt, mcpEdit };
 }
@@ -636,7 +653,7 @@ async function renderPageSteps(owner) {
   const { pageId, image, csv, sales, chartPreviewUrl, draftCreateReceipt, mcpEdit } =
     await widgetPage(owner);
   complete(
-    "The owner's agent wrote a Page with text, math, a diagram, a footnote and seven widgets, two of them reading a CSV source",
+    "The owner's agent wrote a Page with text, math, a diagram, a footnote and eight widgets, two of them reading a CSV source",
   );
   const link = chartPreviewUrl;
   const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
@@ -717,6 +734,7 @@ async function renderPageSteps(owner) {
   assert.equal(rendered.error, null);
   const everyWidgetDrawn = [
     `dataframe:${csv}:drawn`,
+    "dataframe:papers:drawn",
     "dataframe:sales:drawn",
     "diagram:0:drawn",
     `image:${image}:drawn`,
@@ -741,6 +759,14 @@ async function renderPageSteps(owner) {
   await expect(page.locator(".katex").first()).toBeVisible();
   assert.equal(await page.locator(chrome()).count(), 0, "no editor or app chrome");
   assert.equal(await page.locator("a[href]").count(), 0, "links draw as text");
+  await expect(page.locator('.live-table tr[data-row="p2"] td[data-column="title"]')).toHaveText(
+    "Long contexts",
+  );
+  assert.equal(
+    await page.locator(".live-table :is(tbody, .live-table-foot) button:visible").count(),
+    0,
+    "a live table draws no row controls",
+  );
   assert.equal(
     await page.locator(".wordgard-diagram-actions:visible").count(),
     0,
@@ -817,7 +843,7 @@ async function renderPageSteps(owner) {
   const measure = (target) =>
     target.evaluate(() => {
       const WIDGET =
-        ".wordgard-view-embed, .wordgard-dataframe-table, .pages-image, .wordgard-diagram";
+        ".wordgard-view-embed, .wordgard-dataframe-table, .wordgard-live-table, .pages-image, .wordgard-diagram";
       const contents = [
         ...document.querySelectorAll(
           "main.workspace.document > article section.page-block wg-content",
