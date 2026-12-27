@@ -210,10 +210,11 @@ try {
       .getByRole("region", { name: "Current Page access" })
       .getByText("Owner", { exact: true }),
   ).toBeVisible();
-  assert.equal(
-    await consumer.getByRole("combobox", { name: "Link access", exact: true }).count(),
-    0,
-  );
+  const consumerOptions = await consumer
+    .getByRole("combobox", { name: "Link access", exact: true })
+    .locator("option")
+    .allTextContents();
+  assert.deepEqual(consumerOptions, ["Restricted", "Anyone signed in with the link"]);
   assert.equal((await api(employee, `/api/connect?page=${outsiderPageId}`)).status, 403);
   complete("Consumer owner is offered no company audience and cannot set one");
   const catalog = (await tool(owner, "list_pages")).body;
@@ -234,7 +235,11 @@ try {
     .getByRole("combobox", { name: "Link access", exact: true })
     .locator("option")
     .allTextContents();
-  assert.deepEqual(options, ["Restricted", "Anyone at anaconda.com with the link"]);
+  assert.deepEqual(options, [
+    "Restricted",
+    "Anyone at anaconda.com with the link",
+    "Anyone signed in with the link",
+  ]);
   const initial = (await api(owner, `/api/access?page=${pageId}`)).body;
   assert.deepEqual(initial.domainOptions, ["anaconda.com"]);
   assert.deepEqual(initial.domainProof, { "anaconda.com": "verified" });
