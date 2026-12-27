@@ -2288,7 +2288,7 @@ export class Page {
     if (!this.handle && this.pageTitle() === undefined) return;
     const title = catalogTitle(this.pageTitle());
     // A link audience's reader: someone who opened the Page through company
-    // view or its organization grant.
+    // view, its organization grant or its signed-in link.
     const audience = identity
       ? openedAudienceKey(this.metadata, identity, pageAccess(this.metadata, identity))
       : null;

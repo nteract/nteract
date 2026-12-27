@@ -20,6 +20,7 @@ export type SharingProjectionInput = {
   organizationProof?: Record<string, unknown> | null;
   organizationAccess?: { id?: unknown; name?: unknown; role?: unknown } | null;
   organizationAccessOwnerVerified?: boolean;
+  signedInLink?: { role?: unknown } | null;
 };
 export type DomainSharingProjection = {
   selected: string;
@@ -39,13 +40,14 @@ export type LinkAccessOption = {
   value: string;
   label: string;
   disabled: boolean;
-  kind?: "organization" | "domain";
+  kind?: "organization" | "domain" | "signed-in";
   id?: string;
 };
 export type LinkAccessProjection = {
   selected: string;
   organization: StoredOrganizationAccess | null;
   domain: string | null;
+  signedIn: boolean;
   role: LinkRole | null;
   unverified: boolean;
   narrowOnly: boolean;
@@ -248,12 +250,17 @@ export function organizationSharingProjection(
   };
 }
 
+/** The signed-in link option's value. No domain or organization key equals it. */
+const SIGNED_IN_VALUE = "link:signed-in";
+
 /**
  * The owner's one "Link access" control: Restricted, then each organization,
- * then each company domain. A Page has one link audience at a time, so while
- * one kind is stored the other kind's options are disabled; choosing
- * Restricted clears whichever is stored. `organization` is the stored
- * organization grant, `domain` the stored company domain, `role` the stored
+ * then each company domain, then anyone signed in when the host reports
+ * `signedInLink` (a Project never does). A Page has one link audience at a
+ * time, so while one kind is stored the other kinds' options are disabled;
+ * choosing Restricted clears whichever is stored. `organization` is the stored
+ * organization grant, `domain` the stored company domain, `signedIn` whether
+ * the signed-in link is stored, `role` the stored
  * audience's role (null when Restricted), and `expired` names the audience
  * whose proof a fresh sign-in restores. `narrowOnly` is true for a stored
  * company domain the owner can't prove now: the host still lets the owner
@@ -264,14 +271,18 @@ export function linkAccessProjection(
 ): LinkAccessProjection | null {
   const domain = domainSharingProjection(value);
   const organization = organizationSharingProjection(value);
-  if (!domain && !organization) return null;
+  const offersSignedIn = !!value?.access?.canManageAccess && value.signedInLink !== undefined;
+  if (!domain && !organization && !offersSignedIn) return null;
   const storedDomain = domain?.selected || null;
   const stored = organization?.stored ?? null;
+  const linkRole = offersSignedIn ? value?.signedInLink?.role : null;
+  const signedInRole = linkRole === "viewer" || linkRole === "commenter" ? linkRole : null;
   return {
-    selected: organization?.selected || storedDomain || "",
+    selected: organization?.selected || storedDomain || (signedInRole ? SIGNED_IN_VALUE : ""),
     organization: stored,
     domain: storedDomain,
-    role: stored?.role ?? domain?.role ?? null,
+    signedIn: !stored && !storedDomain && !!signedInRole,
+    role: stored?.role ?? domain?.role ?? signedInRole,
     unverified: stored ? Boolean(organization?.unverified) : !!domain?.unverified,
     narrowOnly: !stored && !!storedDomain && !!domain?.unverified,
     expired: organization?.expired
@@ -285,16 +296,26 @@ export function linkAccessProjection(
         (option): LinkAccessOption => ({
           ...option,
           kind: "organization",
-          disabled: option.disabled || !!storedDomain,
+          disabled: option.disabled || !!storedDomain || !!signedInRole,
         }),
       ),
       ...(domain?.options.slice(1) ?? []).map(
         (option): LinkAccessOption => ({
           ...option,
           kind: "domain",
-          disabled: option.disabled || !!stored,
+          disabled: option.disabled || !!stored || !!signedInRole,
         }),
       ),
+      ...(offersSignedIn
+        ? [
+            {
+              value: SIGNED_IN_VALUE,
+              label: "Anyone signed in with the link",
+              kind: "signed-in" as const,
+              disabled: !!stored || !!storedDomain,
+            },
+          ]
+        : []),
     ],
   };
 }

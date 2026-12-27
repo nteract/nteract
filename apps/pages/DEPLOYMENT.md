@@ -213,7 +213,8 @@ Render links are off by default
 
 - **What turning it on allows.** A member's agent can open a Page it can
   read in a browser that has not signed in, for up to ten minutes per link.
-  That includes a Page limited to an organization or a company domain. An
+  That includes a Page limited to an organization, a company domain or
+  signed-in accounts. An
   operator who needs every reader signed in leaves the flag off.
 - **On.** `edit_page` `set_view` answers for eligible agent credentials on
   Pages include `preview: { url, expires_at, hint }` for that view.

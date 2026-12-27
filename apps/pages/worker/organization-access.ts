@@ -9,11 +9,12 @@
  * from a membership lease (organization-memberships.ts) matching `id` in the same
  * `namespace`, and ends with that lease.
  *
- * A Page has at most one link audience: a company domain (`acl.domainView`)
- * or an organization, never both. */
+ * A Page has at most one link audience: a company domain (`acl.domainView`),
+ * an organization, or anyone signed in (`acl.signedInLink`). */
 import { identityProvider } from "../identity-provider.ts";
 import { MEMBER_ROLES } from "./access.ts";
 import { configuredDomainView } from "./domain-access.ts";
+import { signedInLinkRole } from "./authz.ts";
 import { organizationDirectory } from "./organization-memberships.ts";
 
 export type DomainAccessEnv = import("./domain-access.ts").DomainAccessEnv;
@@ -27,6 +28,12 @@ export type LinkRole = import("./authz.ts").LinkRole;
  * its own key; a domain never holds a colon, so the two can't collide.
  */
 export const organizationAudienceKey = (id: string): string => `org:${encodeURIComponent(id)}`;
+
+/**
+ * The listing index's audience key for a signed-in link. Every account holds
+ * it; a listing still names only Pages the account has opened.
+ */
+export const SIGNED_IN_AUDIENCE_KEY = "link:signed-in";
 
 /**
  * The Page's organization grant when this deployment's provider reports
@@ -68,13 +75,15 @@ export function pageAudience(
   if (organization)
     return { key: organizationAudienceKey(organization.id), role: organization.role };
   const domain = configuredDomainView(metadata, env);
-  return domain ? { key: domain.domain, role: domain.role } : null;
+  if (domain) return { key: domain.domain, role: domain.role };
+  const link = signedInLinkRole(metadata?.acl?.signedInLink);
+  return link ? { key: SIGNED_IN_AUDIENCE_KEY, role: link } : null;
 }
 
 /**
  * The audience key a reader opened the Page through, from its access
- * (`pageAccess`): its company domain, or the Page's organization grant. Null
- * for an owner, a member or a Project member.
+ * (`pageAccess`): its company domain, the Page's organization grant or its
+ * signed-in link. Null for an owner, a member or a Project member.
  */
 export function openedAudienceKey(
   metadata: AccessMetadata | null | undefined,
@@ -86,18 +95,19 @@ export function openedAudienceKey(
     return typeof id === "string" ? organizationAudienceKey(id) : null;
   }
   if (access.source === "domain") return identity?.domainAccess?.domain ?? null;
+  if (access.source === "link") return SIGNED_IN_AUDIENCE_KEY;
   return null;
 }
 
 /**
- * Every audience key `identity` holds a current lease for: its company
- * domain and each of its organizations.
+ * Every audience key `identity` holds now: the signed-in link's, and one for
+ * each current lease on a company domain or an organization.
  */
 export function identityAudienceKeys(
   identity: Partial<PagesCompactIdentity> | null | undefined,
   now: number = Date.now(),
 ): string[] {
-  const keys: string[] = [];
+  const keys: string[] = [SIGNED_IN_AUDIENCE_KEY];
   const domain = identity?.domainAccess;
   if (domain && typeof domain.expiresAt === "number" && domain.expiresAt > now)
     keys.push(domain.domain);

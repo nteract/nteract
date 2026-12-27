@@ -822,6 +822,95 @@
           "basis": { "relation": "viewer", "via": "direct" }
         }
       ]
+    },
+    {
+      "name": "a signed-in link at viewer lets any account read, a direct grant wins, and a removal tombstone beats it",
+      "modes": ["built-in", "external"],
+      "object": "page:signed-in",
+      "lifecycle": "active",
+      "revision": 9,
+      "relationships": [
+        "page:signed-in#owner@user:alice",
+        "page:signed-in#viewer@user:*",
+        "page:signed-in#editor@user:bob",
+        "page:signed-in#removed@user:gail"
+      ],
+      "principals": [
+        {
+          "subject": "user:mallory",
+          "credential": "write",
+          "capabilities": ["read"],
+          "basis": { "relation": "viewer", "via": "link" },
+          "valid_until": 8200000
+        },
+        {
+          "subject": "user:bob",
+          "credential": "write",
+          "capabilities": ["read", "comment", "edit"],
+          "basis": { "relation": "editor", "via": "direct" }
+        },
+        { "subject": "user:gail", "credential": "write", "capabilities": [] }
+      ]
+    },
+    {
+      "name": "a signed-in link at commenter lets any account comment, never edit",
+      "modes": ["built-in", "external"],
+      "object": "page:signed-in-comment",
+      "lifecycle": "active",
+      "revision": 2,
+      "relationships": [
+        "page:signed-in-comment#owner@user:alice",
+        "page:signed-in-comment#commenter@user:*"
+      ],
+      "principals": [
+        {
+          "subject": "user:mallory",
+          "credential": "write",
+          "capabilities": ["read", "comment"],
+          "basis": { "relation": "commenter", "via": "link" }
+        },
+        {
+          "subject": "user:mallory",
+          "credential": "read",
+          "capabilities": ["read"],
+          "basis": { "relation": "commenter", "via": "link" }
+        }
+      ]
+    },
+    {
+      "name": "sub-pages inherit a parent's signed-in link",
+      "modes": ["built-in", "external"],
+      "object": "page:signed-in-child",
+      "lifecycle": "active",
+      "revision": 0,
+      "relationships": [
+        "page:signed-in-child#owner@user:alice",
+        "page:signed-in-child#parent@page:signed-in-parent",
+        "page:signed-in-parent#owner@user:alice",
+        "page:signed-in-parent#viewer@user:*",
+        "page:signed-in-parent#removed@user:gail"
+      ],
+      "principals": [
+        {
+          "subject": "user:mallory",
+          "credential": "write",
+          "capabilities": ["read"],
+          "basis": { "relation": "viewer", "via": "parent" }
+        },
+        { "subject": "user:gail", "credential": "write", "capabilities": [] }
+      ]
+    },
+    {
+      "name": "Trash: a signed-in link reads nothing",
+      "modes": ["built-in", "external"],
+      "object": "page:signed-in-trashed",
+      "lifecycle": "trashed",
+      "revision": 3,
+      "relationships": [
+        "page:signed-in-trashed#owner@user:alice",
+        "page:signed-in-trashed#viewer@user:*"
+      ],
+      "principals": [{ "subject": "user:mallory", "credential": "write", "capabilities": [] }]
     }
   ]
 }
