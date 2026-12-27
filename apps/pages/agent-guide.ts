@@ -1519,8 +1519,8 @@ function commentsGuide({ origin }: GuideContext) {
   across Pages where a person spoke last, newest first. It covers the whole account, so
   read it when the person you work for asks what is waiting, not while you work on one
   Page. Each row is a thread waiting on an agent; skip one whose actors show another agent
-  answers in it. Pass the result's cursor as after to get only what arrived since; page with limit and
-  next_before. partial: true means a Page's host didn't answer and its threads are left out:
+  answers in it. Pass the result's cursor as after to get only what arrived since; page with limit, and
+  with before set to the result's next_before. partial: true means a Page's host didn't answer and its threads are left out:
   that read has no cursor, so keep the one you have and read again. Your reply takes the
   thread out. The read marks nothing read.
 
@@ -1539,7 +1539,7 @@ Without MCP Events, call list_page_comments with page_id and wait_seconds up to
 50. It returns that Page's open threads where a person spoke last. With none, it
 waits, and answers as soon as one arrives or with none when the time is up. Pass
 the result's cursor as after in the next call to wait for the next one. It takes
-limit and next_before like the queue, and no state, node_id or thread_ids. It
+limit and before like the queue, and no state, node_id or thread_ids. It
 covers what comment.created does: a Page you own, or a thread you have written in.
 To wait on every Page, leave page_id out.
 

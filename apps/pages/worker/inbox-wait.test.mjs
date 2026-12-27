@@ -144,6 +144,11 @@ test("a read that watches one Page hears of no other", async (t) => {
   // A cursor from any read of this account's queue works in a watch.
   assert.deepEqual(threads(await list({ page_id: id(1), after: answer.body.cursor })), []);
   assert.deepEqual(threads(await list({ page_id: id(2), after: 0 })), ["t2"]);
+  for (const view of ["unread", "open"]) {
+    const one = await list({ page_id: id(2), view });
+    assert.deepEqual(threads(one), ["t2"], view);
+    assert.equal(one.body.unread.total, 2, "the counts stay the account's");
+  }
 });
 
 test("a Page the caller can't open is refused, not waited on", async (t) => {

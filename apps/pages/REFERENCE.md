@@ -6775,7 +6775,9 @@ The queue form takes `after`, `before`, `limit` (1 to 100, default 50) and
 `page_id` with `after` or `wait_seconds` watches one Page: the same read, with
 only that Page's threads. A comment on another Page doesn't end its wait. The
 `cursor` is still the account's, so one from any queue read works as `after`. A
-Page the caller neither owns nor can open is 404 `page_not_found`. On a Page
+Page the caller neither owns nor can open is 404 `page_not_found`. If the
+Page's host doesn't answer that check, the read goes on without the refusal, and
+any threads it can't confirm are left out with `partial: true`. On a Page
 someone else owns, the queue holds only threads the account has written in, as
 `comment.created` does.
 
@@ -6813,8 +6815,8 @@ The person's fields (each row's `unread` and `participating`, the `unread`
 counts, and the answer's own `principal`) and the storage fields (`source`,
 `page_truncated`) are left out. Each writer in `actors` and `last.author`
 keeps its `principal`, as a one-Page read gives it. With the inbox off the
-queue form is 404 `comment_inbox_unavailable`;
-the one-Page form is unaffected. A call to the retired
+queue form and a watch on one Page are 404 `comment_inbox_unavailable`;
+listing a Page's threads by `page_id` alone is unaffected. A call to the retired
 `list_comment_activity`, over MCP or `/api/tools`, is 400 `tool_renamed`
 naming `list_page_comments`.
 
