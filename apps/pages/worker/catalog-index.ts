@@ -130,6 +130,7 @@ export type PageHostMetadata = {
     members?: Record<string, MemberRow>;
     domainView?: DomainViewRecord | null;
     organizationAccess?: OrganizationAccessRecord | null;
+    signedInLink?: import("./authz.ts").SignedInLinkRecord | null;
   } | null;
   trash?: {
     trashed_at?: string | number | null;
@@ -416,8 +417,8 @@ export const CATALOG_MIGRATIONS = Object.freeze([
         role TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'viewer')),
         source TEXT NOT NULL CHECK (source IN ('owner', 'member', 'domain_opened')),
         -- A domain_opened row's link audience key: a company domain, or
-        -- org:<encodeURIComponent(id)> for an organization. A domain holds no
-        -- colon. Null on owner and member rows.
+        -- org:<encodeURIComponent(id)> for an organization, or link:signed-in.
+        -- A domain holds no colon. Null on owner and member rows.
         domain TEXT,
         updated_revision INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL,
@@ -928,8 +929,8 @@ const listedRole = (role: "owner" | "editor" | "viewer" | "commenter"): ListedRo
 
 /**
  * Principals a Page's host record lists. A link audience's readers (a
- * company domain or an organization grant, `domain_opened` rows keyed by the
- * audience) appear only when observed opening the Page through the current
+ * company domain, an organization grant or a signed-in link, `domain_opened`
+ * rows keyed by the audience) appear only when observed opening the Page through the current
  * audience, and list with the grant's role.
  */
 export function accessRows(

@@ -1713,6 +1713,18 @@ principal grants only after verified provider email admission, and do not send
 email. Pending invitations cannot authorize sockets or override a newer role.
 There is no public/anonymous access, guest commenting, or ownership transfer.
 
+The owner can also open a Page to **Anyone signed in with the link**, as Can view
+or Can comment, never Can edit (`set_signed_in_link`, stored as
+`acl.signedInLink`). It is off on every Page until the owner chooses it, and it
+needs no company or organization, so a personal account can use it. A reader
+signs in with any account of the deployment's own sign-in, reaches the Page and
+its sub-pages, and can read the comments. Nobody is added to the member list, so
+the owner sees no list of readers; removing a member blocks that account from
+the link too. A reader's library lists the Page after they open it. A Page has
+one link audience at a time: a company domain, an organization or anyone signed
+in. Choosing another answers 409 `link_audience_set` until the owner picks
+Restricted. Projects have no signed-in link.
+
 When the deployment's sign-in has an organization directory (Kilo's today,
 [worker/organization-directory.ts](worker/organization-directory.ts)), the
 owner can also add a colleague by name, without an email. The share dialog for a Page or a Project searches one of the owner's
@@ -2938,8 +2950,10 @@ decide() runs three steps, in this order:
    tombstone becomes `removed`. A company domain grant is an
    `organization#member` userset in the relation its role names. Built-in mode
    has no tenants, so the verified email-domain lease stands in for
-   organization membership. A tombstone subtracts from the item's own viewer,
-   commenter and editor paths, so it beats a company grant at any role. A Page placed in a
+   organization membership. A signed-in link is `user:*` in the viewer or
+   commenter relation, and reaches only accounts of the namespace it was set in.
+   A tombstone subtracts from the item's own viewer,
+   commenter and editor paths, so it beats every link audience at any role. A Page placed in a
    Project has the `project` relation instead of `owner`. A sub-page also carries
    the `parent` relation to its active ancestors (`parent->inherited_edit`,
    `inherited_comment`, `inherited_read`), so grants on an ancestor flow downward

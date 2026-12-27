@@ -2,7 +2,7 @@ import { appSessionHasFreshVerifiedEmail } from "@nteract/session";
 import { identityProvider } from "../identity-provider.ts";
 import { MEMBER_ROLES, pageAccess, proposeAccessUpdate } from "./access.ts";
 import { HttpError } from "./auth.ts";
-import { domainViewRole } from "./authz.ts";
+import { domainViewRole, signedInLinkRole } from "./authz.ts";
 import { inviteEmail } from "./invite-email.ts";
 import { fingerprint, operationKey } from "./mutations.ts";
 import { companyDomainProof, companyViewDomains, configuredDomainView } from "./domain-access.ts";
@@ -18,6 +18,7 @@ export type StoredInvite = import("./access.ts").StoredInvite;
 export type StoredMemberGrant = import("./access.ts").StoredMemberGrant;
 export type DomainViewRecord = import("./authz.ts").DomainViewRecord;
 export type LinkRole = import("./authz.ts").LinkRole;
+export type SignedInLinkRole = import("./authz.ts").SignedInLinkRole;
 export type DomainIdentity = import("./domain-access.ts").DomainIdentity;
 export type SharingIdentity = DomainIdentity & {
   accountDisplayName?: string | null;
@@ -42,6 +43,10 @@ export type SharingMutationArgs = {
  * (organization-members.ts): `{ organization_id, member_id, role }`. */
 export const GRANT_ORGANIZATION_MEMBER = "grant_organization_member";
 
+/** Lets anyone signed in open the Page by link, or stops it: `{ role }`,
+ * viewer, commenter or null. Pages only; a Project refuses it. */
+export const SET_SIGNED_IN_LINK = "set_signed_in_link";
+
 const lifetime = 7 * 24 * 60 * 60 * 1000;
 
 const roleValid = (role: unknown): role is LinkRole =>
@@ -62,6 +67,10 @@ const stronger = (a: LinkRole, b: LinkRole): LinkRole =>
  * the proof state of each option and of the stored grant, and a stored
  * organizationAccess the owner cannot prove now is flagged with
  * organizationAccessOwnerVerified: false.
+ *
+ * signedInLink is `{ role }`, or null when that audience is off. It needs no
+ * proof, so it has no options or proof state. Its presence on a Page's answer
+ * is what tells the viewer this host supports it; a Project's answer omits it.
  */
 /**
  * The owner's organization sharing state for a Page or Project record
@@ -123,6 +132,7 @@ export async function sharingProjection(
     (domain) => domainProof[domain] === "verified",
   );
   const domainView = configuredDomainView(metadata, env);
+  const linkRole = signedInLinkRole(acl.signedInLink);
   return {
     access,
     owner: { principal: metadata.owner, displayName: metadata.ownerName },
@@ -131,6 +141,7 @@ export async function sharingProjection(
     domainView,
     ...(domainView && { domainViewOwnerVerified: domainOptions.includes(domainView.domain) }),
     ...(await organizationSharing(metadata, identity, env, now)),
+    signedInLink: linkRole ? { role: linkRole } : null,
     members: Object.entries(acl.members ?? {})
       .filter(([, member]) => roleValid(member.role))
       .map(([principal, member]) => ({ principal, ...member })),
@@ -294,6 +305,20 @@ const audienceSet = (current: string): HttpError =>
   );
 
 /**
+ * Refuses a grant to one kind of link audience while another kind is stored.
+ */
+function checkOnlyAudience(
+  acl: PageAcl,
+  kind: "domainView" | "organizationAccess" | "signedInLink",
+): void {
+  if (kind !== "organizationAccess" && acl.organizationAccess)
+    throw audienceSet(acl.organizationAccess.name || "an organization");
+  if (kind !== "domainView" && acl.domainView)
+    throw audienceSet(`everyone at ${acl.domainView.domain}`);
+  if (kind !== "signedInLink" && acl.signedInLink) throw audienceSet("anyone who signs in");
+}
+
+/**
  * The company domain grant `set_domain_view` asks for, or null to withdraw
  * it. `role` is viewer when omitted. Choosing a domain, or a higher role for
  * the one already set, needs the caller's own fresh verified email at that
@@ -313,7 +338,7 @@ async function domainGrant(
     throw new HttpError(400, "Choose a supported company domain");
   const role = args.role === undefined ? "viewer" : args.role;
   if (!roleValid(role)) throw new HttpError(400, "Choose Can view, Can comment or Can edit");
-  if (acl.organizationAccess) throw audienceSet(acl.organizationAccess.name || "an organization");
+  checkOnlyAudience(acl, "domainView");
   const namespace =
     typeof env.NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE === "string"
       ? env.NOTEBOOK_CLOUD_OIDC_PRINCIPAL_NAMESPACE.trim()
@@ -368,7 +393,7 @@ async function organizationGrant(
   if (id === null) return null;
   if (typeof id !== "string" || !id) throw new HttpError(400, "Choose an organization");
   if (!roleValid(args.role)) throw new HttpError(400, "Choose Can view, Can comment or Can edit");
-  if (acl.domainView) throw audienceSet(`everyone at ${acl.domainView.domain}`);
+  checkOnlyAudience(acl, "organizationAccess");
   const lease = (await organizationLeases(env, identity, now)).find(
     (value: { id: string; name: string; namespace: string }) => value.id === id,
   );
@@ -387,6 +412,25 @@ async function organizationGrant(
     );
   }
   return { id, name: lease.name, namespace: lease.namespace, role: args.role };
+}
+
+/**
+ * The signed-in link `set_signed_in_link` asks for, or null to withdraw it. It
+ * reaches accounts of the owner's own namespace and grants viewer or
+ * commenter, never editor. An omitted role is refused, so a malformed request
+ * neither opens nor closes the Page.
+ */
+function signedInLinkGrant(
+  acl: PageAcl,
+  identity: SharingIdentity,
+  args: SharingMutationArgs,
+): { namespace: string; role: SignedInLinkRole } | null {
+  if (args.role === null) return null;
+  const role = signedInLinkRole({ role: args.role });
+  if (!role) throw new HttpError(400, "Choose Can view or Can comment");
+  checkOnlyAudience(acl, "signedInLink");
+  if (!identity.namespace) throw new HttpError(400, "Sign in again before sharing by link");
+  return { namespace: identity.namespace, role };
 }
 
 /**
@@ -513,6 +557,9 @@ export async function proposeSharingMutation<T extends AccessMetadata>(
     acl.revision++;
   } else if (args.action === "set_organization_access") {
     acl.organizationAccess = await organizationGrant(acl, identity, args, env, now);
+    acl.revision++;
+  } else if (args.action === SET_SIGNED_IN_LINK) {
+    acl.signedInLink = signedInLinkGrant(acl, identity, args);
     acl.revision++;
   } else if (args.action === "set_role") {
     const update = proposeAccessUpdate(metadata, identity, args, { now });

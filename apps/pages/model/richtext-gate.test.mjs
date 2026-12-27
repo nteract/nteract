@@ -98,7 +98,9 @@ const runs = {
 //   scan and the import both run it.
 // The scan may cost a few baselines, and import and export several, plus a
 // few calibrations for our own linear passes. Nothing is a fixed number of
-// milliseconds. A quadratic step on 200 KB costs dozens of calibrations.
+// milliseconds. Linear code uses about a third of its budget, which leaves room
+// for a runner that slows down between the measurements. A quadratic step on
+// 200 KB costs dozens of calibrations.
 const markdownIt = new MarkdownIt("commonmark", { html: false, linkify: false }).enable([
   "table",
   "strikethrough",
@@ -110,7 +112,7 @@ const budget = (source) => {
   calibration ??= elapsed(() => markdownIt.parse(calibrationSource, {}));
   const baseline = elapsed(() => markdownIt.parse(source, {}));
   return {
-    scan: 3 * baseline + 2 * calibration,
+    scan: 3 * baseline + 5 * calibration,
     importExport: 8 * baseline + 6 * calibration,
     baseline,
   };

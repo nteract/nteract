@@ -432,6 +432,55 @@ try {
   report.completed.push(
     "Revocation closes browser/MCP access; reload and fresh connection remain denied",
   );
+  // The removed person can use another Page's signed-in link: nobody invited
+  // them there, and their removal is this Page's alone.
+  const linked = await tool(owner, "create_page", {
+    title: "Signed-in link fixture",
+    markdown: "A garden by link.",
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(linked.status, 200);
+  const linkedId = linked.body.page_id;
+  try {
+    assert.equal((await api(viewer, `/api/connect?page=${linkedId}`)).status, 403);
+    await owner.goto(`${origin}/p/${linkedId}`);
+    await expect(content(owner)).toContainText("A garden by link.");
+    await owner.getByRole("button", { name: "Share", exact: true }).click();
+    await owner.getByRole("button", { name: /^Manage access/ }).click();
+    const audience = owner.getByRole("combobox", { name: "Link access", exact: true });
+    const role = owner.getByRole("combobox", { name: "People can", exact: true });
+    await expect(audience).toHaveValue("");
+    await audience.selectOption({ label: "Anyone signed in with the link" });
+    await expect(role).toHaveValue("viewer");
+    await expect(role.locator("option")).toHaveText(["Can view", "Can comment"]);
+    await owner.screenshot({ path: `${output}/signed-in-link.png` });
+    await viewer.goto(`${origin}/p/${linkedId}`);
+    await expect(content(viewer)).toContainText("A garden by link.");
+    await expect(content(viewer)).toHaveAttribute("contenteditable", "false");
+    await viewer.screenshot({ path: `${output}/signed-in-link-reader.png` });
+    await role.selectOption("commenter");
+    await expect
+      .poll(async () => (await api(viewer, `/api/access?page=${linkedId}`)).body.access?.canComment)
+      .toBe(true);
+    await expect(audience).toBeEnabled();
+    await audience.selectOption({ label: "Restricted" });
+    await expect(viewer.getByText(/no longer have access/i).first()).toBeVisible({
+      timeout: 15000,
+    });
+    assert.equal((await tool(viewer, "read_page", { page_id: linkedId })).status, 403);
+  } finally {
+    const read = await tool(owner, "read_page", { page_id: linkedId });
+    await tool(owner, "delete_page", {
+      page_id: linkedId,
+      revision: read.body.revision,
+      nonce: crypto.randomUUID(),
+    });
+  }
+  report.completed.push(
+    "Signed-in link: off by default, opens to an uninvited account as Can view or Can comment, and Restricted closes it live",
+  );
+  await owner.goto(`${origin}/p/${pageId}`);
+  await expect(content(owner)).toContainText("garden");
   await owner.setViewportSize({ width: 390, height: 844 });
   if (!(await owner.getByRole("dialog", { name: "Share Page" }).isVisible()))
     await owner.getByRole("button", { name: "Share", exact: true }).click();

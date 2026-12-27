@@ -112,14 +112,16 @@ export function createSharingAccess(
     options: RequestInit,
     { busy = null, preserveError = false }: { busy?: string | null; preserveError?: boolean } = {},
   ): Promise<SharingAccessValue | null> {
+    const inherited = busy ? inheritedOf(snapshot.value) : {};
     const revision = ++generation,
       controller = new AbortController(),
       previousError = preserveError ? snapshot.error : null;
     publish({ refreshing: !busy, busy, error: previousError });
     const work = Promise.resolve()
       .then(() => send(endpoint, { ...options, signal: controller.signal }))
-      .then((value) => {
+      .then((answer) => {
         if (!current() || revision !== generation) return null;
+        const value = answer && { ...inherited, ...answer };
         // Owner ledgers are private. A cookie/account change must not install
         // another account's owner response into this session's cache.
         if (value?.access?.canManageAccess && value.owner?.principal !== principal)
@@ -160,6 +162,18 @@ export function createSharingAccess(
     if (!force && snapshot.value && !snapshot.error && now() - updatedAt < freshMs)
       return Promise.resolve(snapshot.value);
     return operation({}, { preserveError });
+  }
+
+  /**
+   * What the Page inherits, which a change to its own sharing never alters.
+   * The answer to a change leaves it out, so the ledger keeps what it last read.
+   */
+  function inheritedOf(value: SharingAccessValue | null): Partial<SharingAccessValue> {
+    const { inheritedFrom, inheritedFromUnavailable } = (value ?? {}) as Record<string, unknown>;
+    return {
+      ...(inheritedFrom !== undefined && { inheritedFrom }),
+      ...(inheritedFromUnavailable !== undefined && { inheritedFromUnavailable }),
+    };
   }
 
   async function mutate(

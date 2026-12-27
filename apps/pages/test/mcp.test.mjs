@@ -547,7 +547,14 @@ test("sharing tools preserve access guards and require separate OAuth consent", 
   }
   assert.deepEqual(descriptor.inputSchema.properties.action, {
     type: "string",
-    enum: ["invite", "set_role", "revoke_invite", "set_domain_view", "set_organization_access"],
+    enum: [
+      "invite",
+      "set_role",
+      "revoke_invite",
+      "set_domain_view",
+      "set_organization_access",
+      "set_signed_in_link",
+    ],
   });
 });
 
