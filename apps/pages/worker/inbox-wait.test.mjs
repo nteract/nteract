@@ -55,7 +55,9 @@ test("wait_seconds is a whole number of seconds up to 50", () => {
     });
 });
 
-test("a held queue read answers when a Page host pushes a comment", async (t) => {
+/** The owner's Catalog: `list` reads its agent queue, `push` is a person's
+ * comment arriving on Page `n`. */
+async function queue(t) {
   const f = await catalogFixture(t, { sql: true });
   f.env.PAGES_SEARCH_INDEX = "false";
   const list = async (args) => {
@@ -67,51 +69,92 @@ test("a held queue read answers when a Page host pushes a comment", async (t) =>
     );
     return { status: response.status, body: await response.json() };
   };
+  const author = { principal: "user:fixture:guest", displayName: "Gus", driver: "Browser" };
+  const push = async (n) => {
+    const response = await f.catalog(owner).fetch(
+      new Request("https://pages.internal/internal/comment-inbox-push", {
+        method: "POST",
+        body: JSON.stringify({
+          source: "owned",
+          push: {
+            page_id: id(n),
+            title: "Plan",
+            acl_revision: 1,
+            lifecycle_revision: 1,
+            revision: 1,
+            truncated: false,
+            threads: [
+              {
+                thread_id: `t${n}`,
+                status: "open",
+                quote: "",
+                opening: "Hello",
+                message_count: 1,
+                participating: false,
+                actors: [author],
+                last: {
+                  message_id: `m${n}`,
+                  created_at: "2026-12-24T12:00:00.000Z",
+                  author,
+                  preview: "Hello",
+                },
+              },
+            ],
+          },
+        }),
+      }),
+    );
+    assert.equal(response.status, 200);
+  };
+  return { f, list, push };
+}
+const threads = ({ status, body }) => {
+  assert.equal(status, 200, JSON.stringify(body));
+  return body.threads.map((row) => row.thread_id);
+};
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("a held queue read answers when a Page host pushes a comment", async (t) => {
+  const { list, push } = await queue(t);
   const { cursor } = (await list({})).body;
   const held = Promise.all([50, "50"].map((wait) => list({ after: cursor, wait_seconds: wait })));
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  const author = { principal: "user:fixture:guest", displayName: "Gus", driver: "Browser" };
-  await f.catalog(owner).fetch(
-    new Request("https://pages.internal/internal/comment-inbox-push", {
-      method: "POST",
-      body: JSON.stringify({
-        source: "owned",
-        push: {
-          page_id: id(1),
-          title: "Plan",
-          acl_revision: 1,
-          lifecycle_revision: 1,
-          revision: 1,
-          truncated: false,
-          threads: [
-            {
-              thread_id: "t1",
-              status: "open",
-              quote: "",
-              opening: "Hello",
-              message_count: 1,
-              participating: false,
-              actors: [author],
-              last: {
-                message_id: "m1",
-                created_at: "2026-12-24T12:00:00.000Z",
-                author,
-                preview: "Hello",
-              },
-            },
-          ],
-        },
-      }),
-    }),
-  );
-  for (const { status, body } of await held) {
-    assert.equal(status, 200);
-    assert.deepEqual(
-      body.threads.map((row) => row.thread_id),
-      ["t1"],
-    );
-  }
+  await pause(20);
+  await push(1);
+  for (const answer of await held) assert.deepEqual(threads(answer), ["t1"]);
   assert.equal((await list({ wait_seconds: 51 })).status, 400);
+});
+
+test("a read that watches one Page hears of no other", async (t) => {
+  const { f, list, push } = await queue(t);
+  for (const n of [1, 2])
+    await f.catalog(owner).storage.put(`page/${id(n)}`, { page_id: id(n), title: "Plan" });
+  let answered = false;
+  const held = list({ page_id: id(1), wait_seconds: 50 }).then((answer) => {
+    answered = true;
+    return answer;
+  });
+  await pause(20);
+  await push(2);
+  await pause(20);
+  assert.equal(answered, false, "a comment on another Page doesn't end the wait");
+  assert.deepEqual(threads(await list({})), ["t2"], "the account's queue has it");
+  await push(1);
+  const answer = await held;
+  assert.deepEqual(threads(answer), ["t1"]);
+  // A cursor from any read of this account's queue works in a watch.
+  assert.deepEqual(threads(await list({ page_id: id(1), after: answer.body.cursor })), []);
+  assert.deepEqual(threads(await list({ page_id: id(2), after: 0 })), ["t2"]);
+});
+
+test("a Page the caller can't open is refused, not waited on", async (t) => {
+  const { f, list } = await queue(t);
+  const catalog = f.catalog(owner);
+  const answers = { [id(7)]: "denied", [id(8)]: "ok", [id(9)]: "unavailable" };
+  catalog.confirmInboxPage = async (_request, pageId) => answers[pageId];
+  const refused = await list({ page_id: id(7), wait_seconds: 50 });
+  assert.deepEqual([refused.status, refused.body.code], [404, "page_not_found"]);
+  for (const n of [8, 9]) assert.deepEqual(threads(await list({ page_id: id(n), after: 0 })), []);
+  assert.equal((await list({ page_id: "nope", wait_seconds: 50 })).status, 400);
 });
 
 test("a held read whose timer never fires gives its place up on time", async (t) => {

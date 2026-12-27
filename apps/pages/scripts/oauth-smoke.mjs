@@ -614,6 +614,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     const queue = await call(ownerClient, "list_page_comments");
     const asked = Date.now();
     const held = call(ownerClient, "list_page_comments", {
+      page_id: pageId,
       after: queue.cursor,
       wait_seconds: 15,
     });
@@ -621,7 +622,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     await personComments("First question");
     assert.equal((await held).threads[0].last.preview, "First question");
     assert.ok(Date.now() - asked < 10_000, "the held read answered when the comment arrived");
-    complete("A held comment queue read answers when a person comments");
+    complete("A client that waits on one Page hears when a person comments there");
     const delivered = await webhookFor("First question");
     const polled = await events(ownerToken(), "events/poll", { name: "comment.created", cursor });
     assert.deepEqual(
@@ -634,18 +635,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
       clients.clear();
       await restart();
       ownerClient = await sdkConnection(ownerGrant);
-      // The count is asked for beside the first call, so that call or a later
-      // one says it.
-      let { comments_waiting: waiting } = await call(ownerClient, "read_page", {
-        page_id: pageId,
-      });
-      for (let tries = 0; !waiting && tries < 20; tries++) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        waiting = (await call(ownerClient, "list_pages")).comments_waiting;
-      }
-      assert.match(waiting ?? "", /^1 comment thread waits for a reply\./);
-      assert.equal((await call(ownerClient, "list_pages")).comments_waiting, undefined);
-      complete("A tool result says once that a person's comment waits");
+      await call(ownerClient, "read_page", { page_id: pageId });
       await personComments("Second question");
       await webhookFor("Second question");
       complete("An MCP Events subscription survives a workerd restart");

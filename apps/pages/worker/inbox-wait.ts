@@ -2,8 +2,8 @@
  * Holding a comment queue read until something arrives, for a client that
  * has no MCP Events: one call that waits replaces many that poll.
  *
- * A held read is woken by any change to the account's inbox and reads again;
- * most wakes find what it asked for. The wait lives in the Catalog object's
+ * A held read is woken by any change to the account's inbox and reads again.
+ * One that asked for a single Page keeps waiting through other Pages' changes. The wait lives in the Catalog object's
  * memory. If the object is lost, the call fails and the client reads again with
  * the cursor it has, so nothing is missed.
  */

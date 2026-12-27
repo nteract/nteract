@@ -32,7 +32,7 @@ const SCHEMA_ARGUMENTS: Map<string, string[]> = new Map([
   // The comment inbox read (comment-inbox-read.ts). list_page_comments
   // without a Page runs it with view "agents" (mcp.ts); the viewer calls
   // it over /api/tools with any view.
-  [QUEUE_OPERATION, ["view", ...QUEUE_ARGUMENTS]],
+  [QUEUE_OPERATION, ["view", "page_id", ...QUEUE_ARGUMENTS]],
   // Internal operations fronted by consolidated MCP tools (get_access,
   // manage_access, list_projects, manage_project) and still called directly
   // over /api/tools and REST routes.

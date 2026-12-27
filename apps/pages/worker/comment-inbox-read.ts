@@ -111,7 +111,8 @@ function namedCounts(
  * }
  * ```
  *
- * `args` are listInbox's: `view`, `after`, `before` and `limit`. A row
+ * `args` are listInbox's: `view`, `after`, `before`, `limit` and `page_id`.
+ * With `page_id` the rows are that Page's; the counts stay the account's. A row
  * whose Page the host denies is left out without a word, as a search hit
  * is. `next_before` is the last row the store returned, kept or not, so a
  * page that lost every row to the check still leads to the next one. A
@@ -144,6 +145,7 @@ export async function readInbox({
     after: args.after ?? undefined,
     before: args.before ?? undefined,
     limit: args.limit ?? undefined,
+    page_id: args.page_id ?? undefined,
   });
   const counts = inboxUnread(storage, { principal });
   const shared = [
