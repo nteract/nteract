@@ -372,14 +372,6 @@
   overflow: auto;
   text-align: center;
 }
-/* Pele draws its zoom controls over the canvas's top-right corner when it
-   shrinks a diagram to fit. Give them a gutter of their own (30px controls at
-   8px from the edge) so they never cover the diagram's rightmost shapes. A
-   short diagram still leaves room for all three controls (82px at 8px). */
-.wordgard-diagram-canvas:has(> .pele-zoom:not([hidden])) {
-  padding-inline-end: 44px;
-  min-height: 96px;
-}
 /* Pele retains these CSS references in its sanitized SVG. Color changes flow
    through the existing diagram without remounting it or changing editor state.
    The expanded viewer's copy of the SVG reads the same ones. */
@@ -953,9 +945,22 @@
   height: 16px;
   pointer-events: none;
 }
-.wordgard-diagram-actions .wordgard-diagram-action:hover:not(:disabled) {
+.wordgard-diagram-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.wordgard-diagram-zoom[hidden] {
+  display: none;
+}
+.wordgard-diagram-actions
+  .wordgard-diagram-action:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--accent);
   color: var(--accent-foreground);
+}
+.wordgard-diagram-actions .wordgard-diagram-action:is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.35;
+  cursor: default;
 }
 .wordgard-diagram-actions .embed-discussion > .wordgard-diagram-action:is(:hover, :focus-visible) {
   background: var(--accent);

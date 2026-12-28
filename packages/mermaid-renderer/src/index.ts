@@ -144,9 +144,12 @@ export function mountMermaid(
   element: HTMLElement,
   source: string,
   id: string,
-  callbacks: Pick<MountOptions, "onRender" | "onError"> & { typeset?: MermaidTypesetter },
+  callbacks: Pick<MountOptions, "onRender" | "onError"> & {
+    typeset?: MermaidTypesetter;
+    zoomControls?: boolean;
+  },
 ) {
-  const { typeset, ...events } = callbacks;
+  const { typeset, zoomControls = true, ...events } = callbacks;
   return mount(element, source, {
     ...events,
     idPrefix: `nteract-mermaid-${id.replace(/[^a-zA-Z0-9_-]/g, "")}`,
@@ -159,6 +162,6 @@ export function mountMermaid(
     ...(typeset
       ? equationLabels(element.ownerDocument, typeset)
       : { sanitize: sanitizeMermaidSvg }),
-    zoom: "auto",
+    zoom: zoomControls ? "auto" : { controls: false },
   });
 }
