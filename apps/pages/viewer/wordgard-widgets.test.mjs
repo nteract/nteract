@@ -15,6 +15,7 @@ const {
   selectCodeLanguage,
   diagramFrame,
   maximizeButton,
+  createDiagramZoomControls,
   renderedSvg,
 } = await import("./wordgard-widgets.ts");
 
@@ -187,4 +188,140 @@ test("a code block's controls are drawn before its content, with none at its end
   assert.equal(controls.length, 2, "the language menu and the Preview button");
   for (const control of controls) assert.ok(control.side < 0);
   for (const set of sets) assert.equal(set.at(end), undefined);
+});
+
+test("external diagram zoom controls track fit, zoom state, focus, and viewBox changes", async () => {
+  const { window } = new JSDOM("<!doctype html><body></body>");
+  const doc = window.document;
+  let resizeCallback = null;
+  let resizeDisconnects = 0;
+  window.ResizeObserver = class {
+    constructor(callback) {
+      resizeCallback = callback;
+    }
+    observe() {}
+    disconnect() {
+      resizeDisconnects++;
+      resizeCallback = null;
+    }
+  };
+  try {
+    const canvas = doc.createElement("div");
+    const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 1200 400");
+    canvas.append(svg);
+
+    const actions = doc.createElement("div");
+    actions.className = "wordgard-diagram-actions";
+    const controls = createDiagramZoomControls(canvas, doc);
+    const copy = doc.createElement("button");
+    copy.type = "button";
+    actions.append(controls.element, copy);
+    doc.body.append(actions, canvas);
+    assert.equal(controls.element.hidden, true);
+    // Reset leads the right-anchored row, so showing it moves neither neighbour.
+    assert.deepEqual(
+      [...controls.element.children],
+      [controls.reset, controls.zoomOut, controls.zoomIn],
+    );
+
+    const calls = [];
+    const zoom = {
+      fit: 1,
+      scale: 1,
+      zoomBy(factor) {
+        calls.push(["zoomBy", factor]);
+        this.scale = Math.min(3, Math.max(this.fit, this.scale * factor));
+        svg.setAttribute("viewBox", `0 0 ${1200 / this.scale} ${400 / this.scale}`);
+      },
+      reset() {
+        calls.push(["reset"]);
+        this.scale = this.fit;
+        svg.setAttribute("viewBox", "0 0 1200 400");
+      },
+    };
+
+    // Fits without shrinking: controls stay hidden even for viewBox-only SVGs.
+    controls.attach(svg, zoom);
+    assert.equal(controls.element.hidden, true);
+
+    // Shrunk to fit via ResizeObserver: zoom group appears with Zoom out disabled.
+    zoom.fit = 0.8;
+    zoom.scale = 0.8;
+    resizeCallback();
+    assert.equal(controls.element.hidden, false);
+    assert.equal(controls.zoomOut.getAttribute("aria-disabled"), "true");
+    assert.equal(controls.zoomIn.hasAttribute("aria-disabled"), false);
+    assert.equal(controls.reset.hidden, true);
+
+    // Disabled click on Zoom out is ignored.
+    controls.zoomOut.click();
+    assert.equal(calls.length, 0);
+
+    // Zooming in enables Zoom out and shows Reset.
+    controls.zoomIn.click();
+    assert.equal(calls.at(-1)[0], "zoomBy");
+    assert.equal(controls.zoomOut.hasAttribute("aria-disabled"), false);
+    assert.equal(controls.reset.hidden, false);
+
+    // Disabled click at maxScale is ignored.
+    zoom.scale = 3;
+    controls.sync();
+    assert.equal(controls.zoomIn.getAttribute("aria-disabled"), "true");
+    const countBefore = calls.length;
+    controls.zoomIn.click();
+    assert.equal(calls.length, countBefore);
+
+    // Resetting while Reset is focused moves focus to Zoom in instead of losing it.
+    controls.reset.focus();
+    controls.reset.click();
+    assert.equal(calls.at(-1)[0], "reset");
+    assert.equal(controls.reset.hidden, true);
+    assert.equal(doc.activeElement, controls.zoomIn);
+
+    // External zoom (double-click/pinch/wheel/keys) updates buttons via viewBox mutation.
+    zoom.scale = 1.6;
+    svg.setAttribute("viewBox", "0 0 750 250");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(controls.reset.hidden, false);
+    assert.equal(controls.zoomOut.hasAttribute("aria-disabled"), false);
+
+    // Re-attaching to a replacement SVG ignores mutations on the old SVG.
+    const nextSvg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    nextSvg.setAttribute("width", "1200");
+    nextSvg.setAttribute("viewBox", "0 0 1200 400");
+    zoom.scale = zoom.fit;
+    controls.attach(nextSvg, zoom);
+    assert.equal(controls.reset.hidden, true);
+    zoom.scale = 1.8;
+    svg.setAttribute("viewBox", "0 0 667 222");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(controls.reset.hidden, true);
+    nextSvg.setAttribute("viewBox", "0 0 667 222");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(controls.reset.hidden, false);
+
+    // Hiding controls while focused moves focus to the next visible action button.
+    controls.zoomIn.focus();
+    zoom.fit = 1;
+    zoom.scale = 1;
+    resizeCallback();
+    assert.equal(controls.element.hidden, true);
+    assert.equal(doc.activeElement, copy);
+
+    // Detaching on error disconnects ResizeObserver too.
+    const disconnectsBefore = resizeDisconnects;
+    controls.attach(null, undefined);
+    assert.equal(resizeDisconnects, disconnectsBefore + 1);
+    assert.equal(resizeCallback, null);
+
+    // Dispose hides controls and ignores subsequent mutations.
+    controls.dispose();
+    assert.equal(controls.element.hidden, true);
+    nextSvg.setAttribute("viewBox", "0 0 600 200");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(controls.element.hidden, true);
+  } finally {
+    window.close();
+  }
 });

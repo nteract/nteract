@@ -471,8 +471,8 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   Preview, and Copy diagram code controls switch the local view. Maximize
   opens a copy of the rendered SVG in a full-viewport dialog that fits it to
   the screen; wheel, pinch, drag, the zoom buttons and Fit move it, and Escape
-  or Close returns focus to Maximize. The dialog never edits. Pele's inline
-  zoom controls get a gutter beside a shrunk diagram. Source and
+  or Close returns focus to Maximize. The dialog never edits. A diagram shrunk
+  to fit has its own zoom buttons in the header, on a render link too. Source and
   language are shared content; rendered SVG is not stored. Cmd/Ctrl+Enter
   continues in a paragraph. Pages does not execute code.
 - **Dataframes:**

@@ -99,4 +99,20 @@ describe("Mermaid SVG admission", () => {
       element.remove();
     }
   });
+
+  it("keeps Pele zoom controls enabled by default and disables them when requested", () => {
+    const element = document.createElement("div");
+    const defaultDiagram = mountMermaid(element, "", "default-zoom", {});
+    try {
+      expect(vi.mocked(mount).mock.lastCall?.[2]?.zoom).toBe("auto");
+    } finally {
+      defaultDiagram.destroy();
+    }
+    const headlessDiagram = mountMermaid(element, "", "external-zoom", { zoomControls: false });
+    try {
+      expect(vi.mocked(mount).mock.lastCall?.[2]?.zoom).toEqual({ controls: false });
+    } finally {
+      headlessDiagram.destroy();
+    }
+  });
 });

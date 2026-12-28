@@ -5,21 +5,37 @@ import { CodeBlock, CodeBlockLanguage } from "./wordgard-model.ts";
 import { mermaidTitle } from "./mermaid-title.ts";
 import { diagramButton, diagramIcon, maximizeButton } from "./diagram-icons.ts";
 import { isDiagramLanguage } from "../shared/code-languages.ts";
-import { openDiagramViewer } from "./diagram-viewer.ts";
+import { openDiagramViewer, svgSize } from "./diagram-viewer.ts";
 import { createWideToggle } from "./wide-blocks.ts";
 
 export type WGNode = import("wordgard/doc").Node;
 export type Plot = import("wordgard/doc").Plot;
 export type Wordgard = import("wordgard/editor").Wordgard;
 export type DiagramModeValue = { pos: number; editing: boolean };
+export type DiagramZoom = {
+  readonly scale: number;
+  readonly fit: number;
+  zoomBy(factor: number): void;
+  reset(): void;
+};
+export type DiagramZoomControls = {
+  element: HTMLDivElement;
+  zoomOut: HTMLButtonElement;
+  zoomIn: HTMLButtonElement;
+  reset: HTMLButtonElement;
+  attach(svg: SVGSVGElement | null, zoom: DiagramZoom | undefined): void;
+  sync(): void;
+  dispose(): void;
+};
 export type DiagramMountState = {
   alive: boolean;
   source: string;
   canvas: HTMLDivElement;
   status: HTMLParagraphElement;
   maximize: HTMLButtonElement;
+  zoomControls: DiagramZoomControls;
   syncWide: () => void;
-  instance: { destroy(): void } | null;
+  instance: { destroy(): void; readonly zoom?: DiagramZoom } | null;
   timer: ReturnType<typeof setTimeout> | null;
   viewer: { close(options?: { unmounting?: boolean }): void } | null;
 };
@@ -167,13 +183,15 @@ function diagramActions(
   toggle?: HTMLElement,
   extra?: HTMLElement,
   wide?: HTMLElement,
+  zoom?: HTMLElement,
 ): HTMLDivElement {
   const actions = document.createElement("div");
   actions.className = "wordgard-diagram-actions";
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "Diagram actions");
-  // `wide` and `extra` (Maximize) lead, so Edit/Preview and Copy keep the same
-  // corner positions in the rendered and source views.
+  // `zoom`, `wide` and `extra` (Maximize) lead, so Edit/Preview and Copy keep
+  // the same corner positions in the rendered and source views.
+  if (zoom) actions.append(zoom);
   if (wide) actions.append(wide);
   if (extra) actions.append(extra);
   if (toggle) actions.append(toggle);
@@ -222,6 +240,134 @@ function diagramActions(
 
 export { maximizeButton };
 
+// Match Pele's built-in zoom button step (1.25^2) and default maxScale (3).
+const DIAGRAM_ZOOM_STEP = 1.25 * 1.25;
+const DIAGRAM_MAX_SCALE = 3;
+
+/**
+ * External zoom controls for an inline Pele diagram, placed in
+ * `.wordgard-diagram-actions` outside the ResizeObserver-measured canvas so
+ * showing or hiding them never changes the diagram's available width.
+ */
+export function createDiagramZoomControls(
+  canvas: HTMLElement,
+  doc: Document = canvas.ownerDocument,
+): DiagramZoomControls {
+  const element = doc.createElement("div");
+  element.className = "wordgard-diagram-zoom";
+  element.setAttribute("role", "group");
+  element.setAttribute("aria-label", "Zoom");
+  element.hidden = true;
+
+  // The action row is right-anchored, so Reset leads: showing it widens the row
+  // to the left and Zoom in stays under a pointer that clicks it repeatedly.
+  const reset = element.appendChild(
+    diagramButton("Reset zoom", "resetZoom", "wordgard-diagram-zoom-reset", doc),
+  );
+  reset.hidden = true;
+  const zoomOut = element.appendChild(
+    diagramButton("Zoom out", "zoomOut", "wordgard-diagram-zoom-out", doc),
+  );
+  const zoomIn = element.appendChild(
+    diagramButton("Zoom in", "zoomIn", "wordgard-diagram-zoom-in", doc),
+  );
+
+  let currentSvg: SVGSVGElement | null = null;
+  let currentZoom: DiagramZoom | null = null;
+  let viewBoxObserver: MutationObserver | null = null;
+  let resizeObserver: ResizeObserver | null = null;
+
+  const setAriaDisabled = (button: HTMLButtonElement, disabled: boolean) => {
+    if (disabled) button.setAttribute("aria-disabled", "true");
+    else button.removeAttribute("aria-disabled");
+  };
+
+  const restoreFocusFromHidden = () => {
+    const active = doc.activeElement as HTMLElement | null;
+    if (!active || !element.contains(active)) return;
+    const actions = element.closest(".wordgard-diagram-actions");
+    const buttons = actions
+      ? (Array.from(
+          actions.querySelectorAll("button:not([hidden]):not([aria-disabled='true'])"),
+        ) as HTMLButtonElement[])
+      : [];
+    const sibling = buttons.find((button) => !element.contains(button));
+    if (sibling) sibling.focus({ preventScroll: true });
+    else active.blur?.();
+  };
+
+  const sync = (disposing = false) => {
+    const naturalWidth = currentSvg ? svgSize(currentSvg).width : 0;
+    const canZoom = !!currentZoom && !!currentSvg && naturalWidth > 0 && currentZoom.fit < 0.999;
+    if (!canZoom || !currentZoom) {
+      if (!disposing) restoreFocusFromHidden();
+      element.hidden = true;
+      reset.hidden = true;
+      setAriaDisabled(zoomIn, true);
+      setAriaDisabled(zoomOut, true);
+      return;
+    }
+    const { scale, fit } = currentZoom;
+    const maxScale = Math.max(fit, DIAGRAM_MAX_SCALE);
+    const zoomed = scale > fit * 1.001;
+    element.hidden = false;
+    setAriaDisabled(zoomIn, scale >= maxScale * 0.999);
+    setAriaDisabled(zoomOut, !zoomed);
+    if (!zoomed && doc.activeElement === reset) zoomIn.focus({ preventScroll: true });
+    reset.hidden = !zoomed;
+  };
+
+  zoomOut.onclick = () => {
+    if (!currentZoom || zoomOut.getAttribute("aria-disabled") === "true") return;
+    currentZoom.zoomBy(1 / DIAGRAM_ZOOM_STEP);
+    sync();
+  };
+  zoomIn.onclick = () => {
+    if (!currentZoom || zoomIn.getAttribute("aria-disabled") === "true") return;
+    currentZoom.zoomBy(DIAGRAM_ZOOM_STEP);
+    sync();
+  };
+  reset.onclick = () => {
+    if (!currentZoom) return;
+    currentZoom.reset();
+    sync();
+  };
+
+  const attach = (svg: SVGSVGElement | null, zoom: DiagramZoom | undefined) => {
+    viewBoxObserver?.disconnect();
+    viewBoxObserver = null;
+    currentSvg = svg;
+    currentZoom = zoom ?? null;
+    const win = doc.defaultView;
+    if (svg && currentZoom) {
+      if (win?.MutationObserver) {
+        viewBoxObserver = new win.MutationObserver(() => sync());
+        viewBoxObserver.observe(svg, { attributes: true, attributeFilter: ["viewBox"] });
+      }
+      if (!resizeObserver && win?.ResizeObserver) {
+        resizeObserver = new win.ResizeObserver(() => sync());
+        resizeObserver.observe(canvas);
+      }
+    } else {
+      resizeObserver?.disconnect();
+      resizeObserver = null;
+    }
+    sync();
+  };
+
+  const dispose = () => {
+    viewBoxObserver?.disconnect();
+    viewBoxObserver = null;
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    currentSvg = null;
+    currentZoom = null;
+    sync(true);
+  };
+
+  return { element, zoomOut, zoomIn, reset, attach, sync, dispose };
+}
+
 /**
  * The SVG Pele rendered into `canvas`, if it has rendered one.
  */
@@ -263,12 +409,15 @@ const diagram: Widget.Type<{ source: string; editable: boolean }> = Widget.defin
       defaultWide: false,
       noun: "diagram",
     });
-    header.append(diagramActions(editor, dom, edit, maximize, wideToggle.button));
     const status = dom.appendChild(document.createElement("p"));
     status.textContent = "Rendering diagram…";
     status.setAttribute("role", "status");
     const canvas = dom.appendChild(document.createElement("div"));
     canvas.className = "wordgard-diagram-canvas";
+    const zoomControls = createDiagramZoomControls(canvas);
+    header.append(
+      diagramActions(editor, dom, edit, maximize, wideToggle.button, zoomControls.element),
+    );
 
     const state: DiagramMountState = {
       alive: false,
@@ -276,6 +425,7 @@ const diagram: Widget.Type<{ source: string; editable: boolean }> = Widget.defin
       canvas,
       status,
       maximize,
+      zoomControls,
       syncWide: wideToggle.sync,
       instance: null,
       timer: null,
@@ -317,14 +467,20 @@ const diagram: Widget.Type<{ source: string; editable: boolean }> = Widget.defin
               state.source,
               `pages-wordgard-${++diagramId}`,
               {
+                zoomControls: false,
                 typeset: equations?.diagramMath,
                 onRender: () => {
+                  if (!state.alive) return;
                   state.status.hidden = true;
-                  state.maximize.hidden = !renderedSvg(state.canvas);
+                  const svg = renderedSvg(state.canvas);
+                  state.maximize.hidden = !svg;
+                  state.zoomControls.attach(svg, state.instance?.zoom);
                 },
                 onError: (error) => {
+                  if (!state.alive) return;
                   state.status.hidden = false;
                   state.maximize.hidden = true;
+                  state.zoomControls.attach(null, undefined);
                   state.status.textContent =
                     error instanceof Error
                       ? `Diagram unavailable: ${error.message}`
@@ -332,6 +488,9 @@ const diagram: Widget.Type<{ source: string; editable: boolean }> = Widget.defin
                 },
               },
             );
+            // Pele runs the initial onRender synchronously before returning
+            // the handle and initializing `.zoom`, so attach once it exists.
+            state.zoomControls.attach(renderedSvg(state.canvas), state.instance.zoom);
           })
           .catch(() => {
             if (state.alive) state.status.textContent = "Diagram unavailable.";
@@ -344,8 +503,10 @@ const diagram: Widget.Type<{ source: string; editable: boolean }> = Widget.defin
     if (!state) return;
     state.alive = false;
     if (state.timer !== null) clearTimeout(state.timer);
-    state.instance?.destroy();
+    const instance = state.instance;
     state.instance = null;
+    state.zoomControls.dispose();
+    instance?.destroy();
     // The Page moved on (navigation, or a peer replaced this diagram): an
     // expanded copy of it must not outlive the editor that showed it.
     state.viewer?.close({ unmounting: true });
