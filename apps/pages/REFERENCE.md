@@ -6770,14 +6770,30 @@ it out. The read keeps no marks and changes nothing, so it needs only
 `pages:read`.
 
 The queue form takes `after`, `before`, `limit` (1 to 100, default 50) and
-`wait_seconds`, and nothing else; the one-Page form takes none of them. Either
-mix is 400 `invalid_arguments` before anything runs.
+`wait_seconds`, and nothing else.
+
+`page_id` with `after` or `wait_seconds` watches one Page: the same read, with
+only that Page's threads. A comment on another Page doesn't end its wait. The
+`cursor` is still the account's, so one from any queue read works as `after`. A
+Page the caller neither owns nor can open is 404 `page_not_found`. If the
+Page's host doesn't answer that check, the read goes on without the refusal, and
+any threads it can't confirm are left out with `partial: true`. On a Page
+someone else owns, the queue holds only threads the account has written in, as
+`comment.created` does.
+
+The other mixes are 400 `invalid_arguments` before anything runs: `page_id`
+with only `limit` or `before`, `project_id` with any of the four, and `state`,
+`node_id`, `thread_ids`, `include_messages`, `max_bytes` or `revision` with any
+of them.
+
+No tool result mentions comments the caller didn't ask about. An agent opts in
+to each Page, with an Events subscription or with this read. Each request names
+its Page, so the server keeps no list of what a session watches.
 
 `wait_seconds` (up to 50) holds a read that would answer with no threads until
 one arrives or the time is up ([inbox-wait.ts](worker/inbox-wait.ts)). It is for
-a client that can run a call in the background and has no
-[MCP Events](#mcp-events). An account holds at most 16 such reads; one more
-answers at once. It also takes the number as text, since a client whose cached
+a client that has no [MCP Events](#mcp-events). An account holds at most 16 such
+reads; one more answers at once. It also takes the number as text, since a client whose cached
 tool list lacks the argument may send a string.
 
 The read answers:
@@ -6799,8 +6815,8 @@ The person's fields (each row's `unread` and `participating`, the `unread`
 counts, and the answer's own `principal`) and the storage fields (`source`,
 `page_truncated`) are left out. Each writer in `actors` and `last.author`
 keeps its `principal`, as a one-Page read gives it. With the inbox off the
-queue form is 404 `comment_inbox_unavailable`;
-the one-Page form is unaffected. A call to the retired
+queue form and a watch on one Page are 404 `comment_inbox_unavailable`;
+listing a Page's threads by `page_id` alone is unaffected. A call to the retired
 `list_comment_activity`, over MCP or `/api/tools`, is 400 `tool_renamed`
 naming `list_page_comments`.
 
@@ -6898,7 +6914,7 @@ creates them on the first delivery it receives with the setting on.
 Two `/api/tools` operations read an account's inbox and write its read
 marks ([comment-inbox-read.ts](worker/comment-inbox-read.ts)). No MCP tool
 describes either, so they add nothing to an agent's tool list; MCP reads the
-`agents` view only through `list_page_comments` without a Page
+`agents` view only through `list_page_comments`
 ([the agent's comment queue](#the-agents-comment-queue)). Both answer
 404 `comment_inbox_unavailable` with the inbox off. They run in the
 account's own Catalog, in its `inbox` lane, outside the serial queue.
@@ -6906,8 +6922,8 @@ account's own Catalog, in its `inbox` lane, outside the serial queue.
 `list_comment_inbox` takes `view` (`unread`, the default; `waiting`, the
 unread threads the account takes part in; `open`; `resolved`; `agents`, the
 open threads a person spoke last in), `limit` (1 to 100, default 50),
-`wait_seconds` ([The agent's comment queue](#the-agents-comment-queue)), and
-the cursors `before` and `after`. It answers:
+`page_id` for one Page's threads and `wait_seconds`
+([The agent's comment queue](#the-agents-comment-queue)), and the cursors `before` and `after`. It answers:
 
 - `threads`: one row per thread, newest arrival first, with `page_id`,
   `title`, `source`, `page_truncated`, `thread_id`, `status`, `quote`,

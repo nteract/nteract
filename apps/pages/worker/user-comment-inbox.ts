@@ -797,7 +797,8 @@ const VIEW_FILTER: Readonly<Record<InboxView, string>> = Object.freeze({
  * does not. `principal` is this account, for the unread test. `view` is one of
  * INBOX_VIEWS. `after` keeps rows that arrived after that cursor, for a
  * reader that kept the last `cursor` it was given; `before` keeps rows that
- * arrived before an `activity_seq`, for the next page. A row whose newest
+ * arrived before an `activity_seq`, for the next page. `page_id` keeps one
+ * Page's rows; the cursors stay the inbox's own. A row whose newest
  * message changes takes a new number, so a row that moves up between two
  * `before` pages is in neither. A complete read is the `before` pages, then
  * a catch-up: a listing with `after` set to the first page's `cursor`, and
@@ -813,12 +814,14 @@ export function listInbox(
     after = 0,
     before = null,
     limit = INBOX_DEFAULT_LIMIT,
+    page_id: pageId = null,
   }: {
     principal: string;
     view?: InboxView;
     after?: number;
     before?: number | null;
     limit?: number;
+    page_id?: string | null;
   },
 ) {
   if (!isText(principal, PRINCIPAL_MAX) || !principal) throw invalid("principal is required");
@@ -833,11 +836,13 @@ export function listInbox(
       `SELECT t.*, p.title, p.source, p.truncated AS page_truncated, (${UNREAD}) AS unread
       FROM comment_inbox_threads t JOIN comment_inbox_pages p ON p.page_id = t.page_id
       WHERE (${VIEW_FILTER[view]}) AND t.activity_seq > ? AND t.activity_seq < ?
+        ${pageId === null ? "" : "AND t.page_id = ?"}
       ORDER BY t.activity_seq DESC LIMIT ?`,
       principal,
       ...(view === "unread" || view === "waiting" ? [principal] : []),
       after,
       before ?? Number.MAX_SAFE_INTEGER,
+      ...(pageId === null ? [] : [pageId]),
       limit + 1,
     )
     .toArray();

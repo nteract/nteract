@@ -1919,6 +1919,16 @@ test("list_page_comments without a Page reads the agents queue, with links and n
     { operation: "list_page_comments", args: { page_id: pageId, state: "all" } },
   ]);
 
+  // Waiting on a Page reads the queue for that Page alone.
+  for (const watch of [{ wait_seconds: 50 }, { after: 3, wait_seconds: 50, limit: 5 }]) {
+    seen.length = 0;
+    const watched = await call({ page_id: pageId, ...watch });
+    assert.equal(watched.structuredContent.cursor, 7);
+    assert.deepEqual(seen, [
+      { operation: "list_comment_inbox", args: { page_id: pageId, ...watch, view: "agents" } },
+    ]);
+  }
+
   // Arguments of the other form are refused before anything runs.
   for (const [args, pattern] of [
     [
@@ -1928,9 +1938,11 @@ test("list_page_comments without a Page reads the agents queue, with links and n
     [{ node_id: "n1" }, /not `node_id`/],
     [{ thread_ids: ["thread-1"] }, /not `thread_ids`/],
     [{ view: "unread" }, /not `view`/],
-    [{ page_id: pageId, after: 3 }, /only without page_id or project_id/],
-    [{ page_id: pageId, wait_seconds: 5 }, /only without page_id or project_id/],
-    [{ project_id: "prj_1", limit: 5 }, /only without page_id or project_id/],
+    [{ page_id: pageId, limit: 5 }, /only beside after or wait_seconds/],
+    [{ page_id: pageId, before: 5 }, /only beside after or wait_seconds/],
+    [{ page_id: pageId, wait_seconds: 5, state: "all" }, /watches one Page.*not `state`/],
+    [{ project_id: "prj_1", limit: 5 }, /with project_id/],
+    [{ project_id: "prj_1", page_id: pageId, after: 5 }, /with project_id/],
   ]) {
     const refused = (
       await (

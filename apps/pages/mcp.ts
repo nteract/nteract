@@ -502,7 +502,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "list_page_comments",
-    "List comment threads (default open) without Page content. Pass page_id or project_id, never both; omit both for your queue (open threads where a person spoke last).",
+    "List comment threads (default open) without Page content. Pass page_id or project_id, never both; omit both for your queue (open, person spoke last).",
     {
       page_id: page,
       state: choice("open", "resolved", "all"),
@@ -514,7 +514,7 @@ export const tools: McpToolDescriptor[] = [
       after: { ...integer, description: "Queue: prior cursor." },
       before: { ...integer, description: "Queue: prior next_before." },
       limit: { ...integer, description: "Queue: 1-100." },
-      wait_seconds: { ...integer, description: "Queue: await a thread, max 50." },
+      wait_seconds: { ...integer, description: "Queue or page_id: await a thread, max 50." },
     },
     ["page_id"],
     READ,
@@ -887,11 +887,19 @@ export const MCP_RENAMED_TOOLS: Readonly<Record<string, string>> = Object.freeze
  * list_page_comments without page_id or project_id reads the caller's queue:
  * the comment inbox's `agents` view (worker/user-comment-inbox.ts), open
  * threads across Pages where a person wrote the newest message. That view
- * keeps no read marks, so the read changes nothing. The queue form takes
- * only QUEUE_ARGUMENTS, and the one-Page form takes none of them.
+ * keeps no read marks, so the read changes nothing.
+ *
+ * With page_id and one of WATCH_ARGUMENTS it reads the queue's threads on that
+ * Page alone, so an agent can watch the Page it works on and hear of no other.
+ * page_id with only `limit` or `before` is refused: it reads as a request for
+ * all of a Page's threads, which the queue is not.
+ *
+ * The queue takes only QUEUE_ARGUMENTS, and the one-Page listing takes none of
+ * them.
  */
 export const QUEUE_OPERATION = "list_comment_inbox";
 export const QUEUE_ARGUMENTS = Object.freeze(["after", "before", "limit", "wait_seconds"]);
+const WATCH_ARGUMENTS: readonly string[] = Object.freeze(["after", "wait_seconds"]);
 
 /**
  * A list_page_comments call as the host operation it runs as.
@@ -900,25 +908,25 @@ function listPageComments(args: Record<string, unknown>): {
   operation: string;
   args: Record<string, unknown>;
 } {
-  const named = Object.keys(args);
-  if (args["page_id"] !== undefined || args["project_id"] !== undefined) {
-    const queued = named.filter((key) => QUEUE_ARGUMENTS.includes(key));
+  const refuse = (message: string): never => {
+    throw Object.assign(new Error(message), { code: "invalid_arguments" });
+  };
+  const named = Object.keys(args).filter((key) => args[key] !== undefined);
+  const page = named.includes("page_id");
+  const queued = named.filter((key) => QUEUE_ARGUMENTS.includes(key));
+  if (named.includes("project_id") || (page && !queued.length)) {
     if (queued.length)
-      throw Object.assign(
-        new Error(
-          `list_page_comments takes ${QUEUE_ARGUMENTS.join(", ")} only without page_id or project_id, to read your queue`,
-        ),
-        { code: "invalid_arguments" },
-      );
+      refuse(`list_page_comments doesn't take ${QUEUE_ARGUMENTS.join(", ")} with project_id`);
     return { operation: "list_page_comments", args };
   }
-  const other = named.find((key) => !QUEUE_ARGUMENTS.includes(key));
+  if (page && !queued.some((key) => WATCH_ARGUMENTS.includes(key)))
+    refuse(
+      "list_page_comments takes limit and before with page_id only beside after or wait_seconds, to watch that Page",
+    );
+  const other = named.find((key) => key !== "page_id" && !QUEUE_ARGUMENTS.includes(key));
   if (other !== undefined)
-    throw Object.assign(
-      new Error(
-        `list_page_comments without page_id or project_id reads your queue and takes only ${QUEUE_ARGUMENTS.join(", ")}, not \`${other.slice(0, 64)}\``,
-      ),
-      { code: "invalid_arguments" },
+    refuse(
+      `list_page_comments ${page ? "with after or wait_seconds watches one Page" : "without page_id or project_id reads your queue"} and takes only ${QUEUE_ARGUMENTS.join(", ")}, not \`${other.slice(0, 64)}\``,
     );
   return { operation: QUEUE_OPERATION, args: { ...args, view: "agents" } };
 }

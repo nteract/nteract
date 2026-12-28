@@ -1516,24 +1516,32 @@ function commentsGuide({ origin }: GuideContext) {
 - list_page_comments: page_id (or project_id), optional state (open by default), node_id, thread_ids,
   include_messages and max_bytes. Returns revision and comment_revision without document content.
 - list_page_comments with neither page_id nor project_id reads your queue: open threads
-  across Pages where a person spoke last, newest first. Read it when a session starts. Each
-  row is a thread waiting on an agent; skip one whose actors show another agent answers in
-  it. Pass the result's cursor as after to get only what arrived since; page with limit and
-  next_before. partial: true means a Page's host didn't answer and its threads are left out:
+  across Pages where a person spoke last, newest first. It covers the whole account, so
+  read it when the person you work for asks what is waiting, not while you work on one
+  Page. Each row is a thread waiting on an agent; skip one whose actors show another agent
+  answers in it. Pass the result's cursor as after to get only what arrived since; page with limit, and
+  with before set to the result's next_before. partial: true means a Page's host didn't answer and its threads are left out:
   that read has no cursor, so keep the one you have and read again. Your reply takes the
   thread out. The read marks nothing read.
 
 ## Hearing of new comments and edits
 
-To wait for the next comment, read the queue with after set to your cursor and
-wait_seconds up to 50. It answers as soon as a thread arrives, or with none
-when the time is up; call it again to keep waiting.
+You hear of comments on the Pages you ask about, and of no others. Watch a Page only
+when the person you work for asked you to.
 
-A client with MCP Events can subscribe instead of reading the queue again:
-comment.created for messages people write, page.updated for a Page you own.
-Both take page_id, or cover every Page without it. An event only says where to
-look: read the thread or read_page_changes before you act. Don't answer
-page.updated by editing the same Page, since your edit fires it again.
+With MCP Events, subscribe with page_id: comment.created for messages people
+write, page.updated for a Page you own. Unsubscribe when you are done. Without
+page_id a subscription covers every Page. An event only says where to look: read
+the thread or read_page_changes before you act. Don't answer page.updated by
+editing the same Page, since your edit fires it again.
+
+Without MCP Events, call list_page_comments with page_id and wait_seconds up to
+50. It returns that Page's open threads where a person spoke last. With none, it
+waits, and answers as soon as one arrives or with none when the time is up. Pass
+the result's cursor as after in the next call to wait for the next one. It takes
+limit and before like the queue, and no state, node_id or thread_ids. It
+covers what comment.created does: a Page you own, or a thread you have written in.
+To wait on every Page, leave page_id out.
 
 ## Adding, replying and resolving
 

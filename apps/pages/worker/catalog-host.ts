@@ -1491,6 +1491,17 @@ export class Catalog {
         return json(markInbox({ storage, principal, args: mark }));
       }
       const { wait_seconds: wait, ...listing } = args;
+      // A named Page is one the caller can open, so nobody waits on a Page
+      // that will never have a thread for them. A host that did not answer
+      // refuses nothing: its rows still need their own confirmation.
+      if (listing.page_id !== undefined) {
+        const pageId = requirePageIdArgument(listing.page_id);
+        if (
+          !(await this.ownEntry(pageId)) &&
+          (await this.confirmInboxPage(request, pageId)) === "denied"
+        )
+          throw new HttpError(404, "Page not found", "page_not_found");
+      }
       const read = () =>
         readInbox({
           storage,
@@ -1510,6 +1521,13 @@ export class Catalog {
       if (refused) return refused;
       throw error;
     }
+  }
+
+  /** This account's own entry for a document that takes comments: a Page, or
+   * a Project's content. */
+  async ownEntry(pageId: string) {
+    const entry = await this.storage.get<CatalogEntry>(`page/${pageId}`);
+    return entry && !entry.pending && !entry.reservation ? entry : undefined;
   }
 
   /** Whether the caller can open one Page, for the comment inbox
@@ -1770,10 +1788,9 @@ export class Catalog {
       grantId: identity.grantId ?? null,
       beta: args.dialect === "beta",
       owns: async (pageId: string, name: EventName) => {
-        const entry = await this.storage.get<CatalogEntry>(`page/${pageId}`);
-        if (!entry || entry.pending || entry.reservation) return false;
+        const entry = await this.ownEntry(pageId);
         // A Project's content document takes comments but is not a Page.
-        return name === COMMENT_CREATED || typeof entry.project_content !== "string";
+        return !!entry && (name === COMMENT_CREATED || typeof entry.project_content !== "string");
       },
       confirm: (pageId: string) => this.confirmInboxPage(request, pageId),
     };

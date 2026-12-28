@@ -614,6 +614,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     const queue = await call(ownerClient, "list_page_comments");
     const asked = Date.now();
     const held = call(ownerClient, "list_page_comments", {
+      page_id: pageId,
       after: queue.cursor,
       wait_seconds: 15,
     });
@@ -621,7 +622,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     await personComments("First question");
     assert.equal((await held).threads[0].last.preview, "First question");
     assert.ok(Date.now() - asked < 10_000, "the held read answered when the comment arrived");
-    complete("A held comment queue read answers when a person comments");
+    complete("A client that waits on one Page hears when a person comments there");
     const delivered = await webhookFor("First question");
     const polled = await events(ownerToken(), "events/poll", { name: "comment.created", cursor });
     assert.deepEqual(
