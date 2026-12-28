@@ -4,7 +4,6 @@ import {
   DEFAULT_DISPLAY,
   DISPLAY_KEY,
   DISPLAY_MODES,
-  displayModeFor,
   readDisplayMode,
   storedDisplayMode,
   writeDisplayMode,
@@ -43,17 +42,12 @@ test("a stored mode reads back; anything else is the grid", () => {
   assert.equal(readDisplayMode(blockedBrowser()), "grid");
 });
 
-test("without a stored choice a drive screen is a list and any other the grid", () => {
+test("a browser that holds no valid choice has none stored", () => {
   assert.equal(storedDisplayMode(memoryBrowser()), null);
   assert.equal(storedDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "table" })), null);
   assert.equal(storedDisplayMode(blockedBrowser()), null);
   assert.equal(storedDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "grid" })), "grid");
-  assert.equal(displayModeFor(null, true), "list");
-  assert.equal(displayModeFor(null, false), "grid");
-  for (const drive of [true, false]) {
-    assert.equal(displayModeFor("grid", drive), "grid", "a choice wins");
-    assert.equal(displayModeFor("list", drive), "list", "a choice wins");
-  }
+  assert.equal(storedDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "list" })), "list");
 });
 
 test("writing stores a valid mode and refuses others", () => {

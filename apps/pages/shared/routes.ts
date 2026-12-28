@@ -429,17 +429,6 @@ export function isPlainHomeLibrary(kind: string | null | undefined, view: Librar
   return kind === "home" && !view.query && view.access === null && view.projectId === null;
 }
 
-/**
- * Whether the library view is a level of the drive: Home, or one Project's
- * listing. These are lists until the browser chooses a display
- * (viewer/display-mode.ts). A search typed there keeps the level's display,
- * so `query` does not decide it.
- */
-export function isDriveLibrary(kind: string | null | undefined, view: LibraryView): boolean {
-  if (view.access === "shared" || view.projectId === NO_PROJECT) return false;
-  return view.projectId ? true : kind === "home" && view.access === null;
-}
-
 // The comment inbox (viewer/Inbox.tsx): the account's comment threads across
 // Pages. Its view is list_comment_inbox's `view`, kept in the address as
 // `view`; the default, waiting (the threads the library's Inbox badge

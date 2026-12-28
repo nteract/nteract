@@ -478,7 +478,7 @@ try {
   await crumbs.getByRole("link", { name: title }).click();
   await expect(owner).toHaveURL(`${origin}/?project=${project.project_id}`);
   await expect(owner.getByRole("heading", { level: 1 })).toContainText(title);
-  await owner.locator("a.library-project-about").click();
+  await owner.locator("a.library-project-edit").click();
   await expect(owner.getByLabel("Page title")).toHaveValue(title);
   await expect(owner.locator("wg-content").first()).toContainText("Where the launch lives.");
   await owner.getByRole("button", { name: /^Go to, / }).click();
@@ -987,7 +987,7 @@ try {
   await projectRow.getByRole("link").tap();
   await expect(phone).toHaveURL(`${origin}/?project=${project.project_id}`);
   await fitsScreen("the Project's listing");
-  await phone.locator("a.library-project-about").tap();
+  await phone.locator("a.library-project-edit").tap();
   await expect(phone).toHaveURL(projectUrl(origin, project));
   const mobileProjectNav = phone.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(mobileProjectNav).toBeVisible();
@@ -1355,9 +1355,9 @@ try {
   await expect(alice).toHaveURL(at(`?project=${aliceProject.project_id}`));
   await expect(listHeading(aliceProject.title)).toBeVisible({ timeout: 60000 });
   await expect(projectBanner.locator("h1 svg.library-project-banner-icon")).toBeVisible();
-  await expect(projectBanner.locator("a.library-project-about")).toHaveAttribute(
-    "href",
-    `/project/${aliceProject.project_id}`,
+  await expect(projectBanner.locator("button.library-project-about")).toHaveAttribute(
+    "aria-expanded",
+    "false",
   );
   await expect(aliceNewPage).toHaveCount(1);
   await expect(rowLink("Alpha survey")).toBeVisible();
@@ -1801,7 +1801,7 @@ try {
     await expect(teamList.getByRole("button", { name: "New Page" })).toHaveCount(0);
     // A viewer's Project listing makes no Page: no New Page in its head.
     await tab.goto(`${origin}/?project=${team.project_id}`);
-    await expect(tab.locator(".library-project-banner a.library-project-about")).toBeVisible();
+    await expect(tab.locator(".library-project-banner button.library-project-about")).toBeVisible();
     await expect(tab.locator(".library-project-banner h1")).toBeVisible();
     await expect(tab.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
     await memberContext.close();
@@ -1851,7 +1851,7 @@ try {
   // The cover leads to the Project's listing, whose intro links its content.
   await freshCover.tap();
   await expect(fresh).toHaveURL(/\/\?project=prj_/);
-  await fresh.locator("a.library-project-about").tap();
+  await fresh.locator("a.library-project-edit").tap();
   const inProject = fresh.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(fresh.locator("wg-content").first()).toContainText("Where the launch lives.");
   await inProject.getByRole("button", { name: /\d+ Pages?/ }).tap();

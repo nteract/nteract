@@ -326,7 +326,11 @@ try {
     (element) => element.clientHeight / parseFloat(getComputedStyle(element).lineHeight),
   );
   assert.ok(lines <= 3.2, `the description shows ${lines} lines`);
-  await expect(banner.locator("a.library-project-about")).toHaveAttribute(
+  await expect(banner.locator("button.library-project-about")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await expect(banner.locator("a.library-project-edit")).toHaveAttribute(
     "href",
     `/project/${tinkerProject.project_id}`,
   );
@@ -502,8 +506,10 @@ try {
 
   await page.goto(`${origin}/?project=${encodeURIComponent(tinkerProject.project_id)}`);
   await expect(banner).toBeVisible({ timeout: 30_000 });
-  const aboutBox = await banner.locator("a.library-project-about").boundingBox();
-  assert.ok(aboutBox && aboutBox.height >= 44, "the link to the Project is a 44px touch target");
+  for (const control of ["button.library-project-about", "a.library-project-edit"]) {
+    const box = await banner.locator(control).boundingBox();
+    assert.ok(box && box.height >= 44, `${control} is a 44px touch target`);
+  }
   assert.ok(
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     "no sideways overflow on a Project's listing at 390px",

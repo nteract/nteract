@@ -42,7 +42,6 @@ import {
   libraryBase,
   libraryPath,
   libraryRequest,
-  isDriveLibrary,
   normalizeLibraryView,
   sameLibraryRequest,
   NO_PROJECT,
@@ -959,31 +958,4 @@ test("a push records the position from the named scroll source, not the window",
   t.after(() => readScrollFrom(() => globalThis.scrollY));
   writeRoute("/p/b", { history, location });
   assert.deepEqual(states[0], { [SCROLL_STATE_KEY]: { path: "/p/a", y: 2000 } });
-});
-
-test("the drive's levels are Home and a Project's listing", () => {
-  const view = (input) => normalizeLibraryView(input);
-  assert.equal(isDriveLibrary("home", view({})), true);
-  assert.equal(isDriveLibrary("home", view({ sort: "title" })), true);
-  assert.equal(
-    isDriveLibrary("home", view({ projectId: "prj_1b160b47-6df1-4983-81eb-489ca5a26812" })),
-    true,
-  );
-  assert.equal(
-    isDriveLibrary("pages", view({ projectId: "prj_1b160b47-6df1-4983-81eb-489ca5a26812" })),
-    true,
-  );
-  assert.equal(isDriveLibrary("pages", view({})), false, "/pages is the flat list");
-  assert.equal(isDriveLibrary("home", view({ access: "shared" })), false);
-  assert.equal(isDriveLibrary("home", view({ projectId: "none" })), false, "Loose Pages");
-  assert.equal(isDriveLibrary("home", view({ access: "owned" })), false);
-  // A search typed on a level keeps that level's display.
-  assert.equal(isDriveLibrary("home", view({ query: "tide" })), true);
-  assert.equal(
-    isDriveLibrary(
-      "pages",
-      view({ projectId: "prj_1b160b47-6df1-4983-81eb-489ca5a26812", query: "tide" }),
-    ),
-    true,
-  );
 });

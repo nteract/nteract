@@ -2624,9 +2624,8 @@ html:has(:is(.index-view, .trash-view)) {
 html:has(main.workspace.document) {
   overflow-y: scroll;
 }
-/* Group accents (library-groups.ts groupAccent): six for Projects, and one
-   each for Shared with you and On this device. Each reads as text at 4.5:1 or
-   more on the page and on its heading's tint, in both themes
+/* Group accents (library-groups.ts groupAccent): six, shared by Projects and
+   people. Each reads as text at 4.5:1 or more on the page, in both themes
    (library-groups.test.mjs checks). */
 :root {
   --chart-1: #4c56c9;
@@ -2635,8 +2634,6 @@ html:has(main.workspace.document) {
   --chart-4: #a8521a;
   --chart-5: #327a36;
   --chart-6: #be2f55;
-  --group-shared: #1d68a8;
-  --group-device: #915608;
 }
 :root.dark {
   --chart-1: #a3abff;
@@ -2645,8 +2642,6 @@ html:has(main.workspace.document) {
   --chart-4: #f2a46e;
   --chart-5: #93d597;
   --chart-6: #ff94b1;
-  --group-shared: #82c3f3;
-  --group-device: #f0be67;
 }
 :is(.library-project-banner, .library-matching-project, .index-card-place)[data-accent="1"] {
   --project-accent: var(--chart-1);

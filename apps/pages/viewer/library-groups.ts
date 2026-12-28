@@ -26,7 +26,7 @@ export type LibraryGroupHead = {
   projectId?: string;
   href?: string;
 };
-export type LibraryGroupAccent = { accent: string; recency: number | null };
+export type LibraryGroupAccent = { accent: string };
 
 export type LibraryRowSection<T> = {
   key: string;
@@ -140,34 +140,22 @@ export function projectGroup(row: LibraryRowLike): LibraryGroupHead {
 export const PROJECT_ACCENTS = 6;
 
 /**
- * How fresh a date group is, 0 (Today) to 5 (a year, or no date).
- */
-function recency(key: string): number {
-  const fixed: Record<string, number> = { today: 0, yesterday: 1, week: 2, month: 3 };
-  if (key in fixed) return fixed[key];
-  return key.startsWith("m:") ? 4 : 5;
-}
-
-/**
- * The accent a section's heading wears, as `{ accent, recency }` for its
- * data attributes. A Project hashes its group key (which holds the Project
- * ID, never the title) to one of PROJECT_ACCENTS, so it keeps its color across
- * renames, sessions and browsers. Shared with you, On this device and Your
- * items have fixed accents of their own. Date groups share one neutral accent
- * that fades with age (`recency`), so color never suggests that two dates are
- * different kinds of thing. The label always names the group; the accent only
- * helps the eye find it again.
+ * The accent a section's heading wears, as `{ accent }` for its data
+ * attribute. A Project hashes its group key (which holds the Project ID,
+ * never the title) to one of PROJECT_ACCENTS, so it keeps its color across
+ * renames, sessions and browsers. Every other group names its kind: Shared
+ * with you, On this device, Your items, an owner or a date. Only a Project's
+ * accent is a color, and it colors the Project's icon; the label always
+ * names the group.
  */
 export function groupAccent(section: { key?: string } | null | undefined): LibraryGroupAccent {
   const key = section?.key ?? "";
-  if (key === DEVICE_GROUP.key) return { accent: "device", recency: null };
-  if (key === SHARED_GROUP.key) return { accent: "shared", recency: null };
-  if (key === ITEMS_GROUP.key) return { accent: "items", recency: null };
-  if (key === OTHER_OWNERS_GROUP.key || key.startsWith("owner:"))
-    return { accent: "owner", recency: null };
-  if (key.startsWith("project:"))
-    return { accent: String((fnv1a(key) % PROJECT_ACCENTS) + 1), recency: null };
-  return { accent: "date", recency: recency(key) };
+  if (key === DEVICE_GROUP.key) return { accent: "device" };
+  if (key === SHARED_GROUP.key) return { accent: "shared" };
+  if (key === ITEMS_GROUP.key) return { accent: "items" };
+  if (key === OTHER_OWNERS_GROUP.key || key.startsWith("owner:")) return { accent: "owner" };
+  if (key.startsWith("project:")) return { accent: String((fnv1a(key) % PROJECT_ACCENTS) + 1) };
+  return { accent: "date" };
 }
 
 /**

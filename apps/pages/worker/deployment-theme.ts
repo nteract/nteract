@@ -49,8 +49,6 @@ export const ALLOWED_THEME_TOKENS: ReadonlySet<string> = new Set([
   "--chart-4",
   "--chart-5",
   "--chart-6",
-  "--group-shared",
-  "--group-device",
   "--comment-anchor",
   "--comment-anchor-line",
 ]);

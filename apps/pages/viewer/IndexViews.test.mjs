@@ -1009,7 +1009,7 @@ test("a search is headed Search results, with the list it searched", async () =>
   }
 });
 
-test("an address with a Project lists the Pages in that Project under its name, with the way to its own content", async () => {
+test("an address with a Project lists the Pages in that Project under its name, with its intro's controls", async () => {
   const calls = [];
   const views = [];
   const props = libraryProps({
@@ -1031,9 +1031,15 @@ test("an address with a Project lists the Pages in that Project under its name, 
   assert.deepEqual(head(host), { title: "Launch", note: "2 Pages", create: false, home: "/" });
   assert.ok(host.querySelector(".library-project-banner h1 svg.library-project-banner-icon"));
   assert.deepEqual(text(host, ".library-project-banner-desc"), ["Where the launch lives."]);
-  const about = host.querySelector(".library-project-banner a.library-project-about");
-  assert.equal(about.getAttribute("href"), `/project/${projectId}`, "the Project's own content");
+  const about = host.querySelector(".library-project-banner button.library-project-about");
   assert.equal(about.textContent, "Read more about Launch");
+  assert.equal(about.getAttribute("aria-expanded"), "false");
+  assert.equal(host.querySelector(".library-project-doc").id, about.getAttribute("aria-controls"));
+  assert.equal(host.querySelector(".library-project-doc").hidden, true);
+  // list_projects gave no role here, so the way to the document is "Open".
+  const edit = host.querySelector(".library-project-banner a.library-project-edit");
+  assert.equal(edit.getAttribute("href"), `/project/${projectId}`, "the Project's own content");
+  assert.equal(edit.textContent, "Open Launch");
   assert.ok(button(host, "Grid view"), "the listing keeps its display toggle");
   assert.equal(sortButtons(host).length, 2, "and its sort");
 
@@ -1044,9 +1050,10 @@ test("an address with a Project lists the Pages in that Project under its name, 
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50, project_id: prjNotes });
   assert.deepEqual(views, [], "views the address gave report nothing back");
-  // No description: the link alone, and nothing that clears a filter.
+  // No description: the button alone, and nothing that clears a filter.
   assert.equal(host.querySelector(".library-project-banner-desc"), null);
   assert.equal(host.querySelector(".library-project-about").textContent, "About this Project");
+  assert.equal(host.querySelector(".library-project-edit"), null);
   assert.equal(button(host, "Clear Project filter"), undefined, "Home is the way out");
   await app.unmount();
 
@@ -1069,6 +1076,162 @@ test("an address with a Project lists the Pages in that Project under its name, 
     assert.deepEqual(text(unknown.host, ".index-row-link"), ["Archive"]);
     assert.equal(unknown.host.querySelector(".library-filter-notice"), null);
     await unknown.unmount();
+  }
+});
+
+test("Read more folds a Project's own content open in place, and Show less folds it back", async () => {
+  const asked = [];
+  const answers = [];
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    asked.push(String(url));
+    return new Promise((resolve, reject) => {
+      answers.push(resolve);
+      init?.signal?.addEventListener("abort", () => reject(init.signal.reason));
+    });
+  };
+  const preview = (content, extra = {}, principal = "user:alice") =>
+    Response.json({
+      identity: { principal },
+      access: { canRead: true },
+      page_id: id(1),
+      preview: { title: "Launch", blocks: [{ id: "b1", content }], truncated: false, ...extra },
+    });
+  const props = libraryProps({
+    tool: catalogTool(),
+    view: { projectId },
+    projects: [
+      {
+        project_id: projectId,
+        title: "Launch",
+        description: "Where the launch lives.",
+        role: "editor",
+      },
+      PROJECTS[1],
+    ],
+    clock: fixedClock(),
+  });
+  const app = await mount(createElement(Library, props));
+  const { host } = app;
+  const about = () => host.querySelector(".library-project-banner .library-project-about");
+  const region = () => host.querySelector(".library-project-doc");
+  const rows = () => text(host, ".index-row-link");
+  try {
+    const listed = rows();
+    assert.equal(host.querySelector(".library-project-edit").textContent, "Edit Launch");
+    assert.equal(
+      host.querySelector(".library-project-edit").getAttribute("href"),
+      `/project/${projectId}`,
+    );
+    await click(about());
+    assert.deepEqual(asked, [`/api/connect?project=${projectId}&sync=automerge&preview=1`]);
+    assert.equal(about().textContent, "Show less");
+    assert.equal(about().getAttribute("aria-expanded"), "true");
+    assert.equal(region().id, about().getAttribute("aria-controls"));
+    assert.equal(region().hidden, false);
+    assert.ok(region().querySelector('[role="status"] [data-slot="skeleton"]'), "a shimmer");
+    assert.deepEqual(rows(), listed, "the listing stays");
+    await act(async () =>
+      answers[0](
+        preview([
+          ["h2", {}, "Plan"],
+          ["p", {}, "Ship in May."],
+        ]),
+      ),
+    );
+    await settle();
+    assert.equal(region().querySelector(".preview-content h2").textContent, "Plan");
+    assert.equal(region().querySelector(".preview-content p").textContent, "Ship in May.");
+    assert.equal(region().querySelector("[contenteditable]"), null, "read-only");
+    assert.deepEqual(text(host, ".library-project-banner-desc"), ["Where the launch lives."]);
+
+    await click(about());
+    assert.equal(about().textContent, "Read more about Launch");
+    assert.equal(region().hidden, true);
+    assert.equal(region().textContent, "");
+    assert.deepEqual(rows(), listed);
+    // Opened again, the intro it read shows at once, with no second read.
+    await click(about());
+    assert.equal(asked.length, 1);
+    assert.equal(region().querySelector(".preview-content h2").textContent, "Plan");
+    await click(about());
+
+    // Another Project's listing starts folded, and keeps nothing of the first.
+    const notes = { ...props, view: { projectId: prjNotes } };
+    await app.rerender(createElement(Library, notes));
+    await settle();
+    assert.equal(about().textContent, "About this Project");
+    assert.equal(about().getAttribute("aria-expanded"), "false");
+    assert.equal(region().hidden, true);
+    assert.equal(host.querySelector(".library-project-edit"), null);
+    await click(about());
+    assert.equal(asked.at(-1), `/api/connect?project=${prjNotes}&sync=automerge&preview=1`);
+    assert.equal(host.querySelector(".library-project-edit").textContent, "Open Notes");
+
+    // A read folded away never shows, nor does it when another is asked.
+    await click(about());
+    await act(async () => answers[1](preview([["p", {}, "Late."]])));
+    await settle();
+    assert.equal(region().hidden, true);
+    await click(about());
+    assert.equal(asked.length, 3);
+    assert.ok(region().querySelector('[data-slot="skeleton"]'));
+
+    // A failure a retry can help says so, with another try. The try moves
+    // the keyboard to the fold button, which stays.
+    await act(async () => answers[2](Response.json({ error: "no" }, { status: 503 })));
+    await settle();
+    assert.match(region().textContent, /The intro didn’t load\./);
+    assert.ok(host.querySelector(".library-project-edit"));
+    button(region(), "Try again").focus();
+    await click(button(region(), "Try again"));
+    assert.equal(asked.length, 4);
+    assert.equal(document.activeElement, about(), "focus is on the fold button");
+    await act(async () => answers[3](preview([["p", {}]])));
+    await settle();
+    assert.equal(region().textContent, "This Project has no intro yet.");
+
+    // Back on the first Project its intro is read again.
+    await app.rerender(createElement(Library, props));
+    await settle();
+    assert.equal(region().hidden, true);
+    await click(about());
+    assert.equal(asked.length, 5);
+    // A refusal no retry can change says so, with no way to ask again.
+    await act(async () =>
+      answers[4](Response.json({ error: "Document access denied" }, { status: 403 })),
+    );
+    await settle();
+    assert.equal(region().textContent, "This Project’s intro isn’t available.");
+    assert.equal(button(region(), "Try again"), undefined);
+    assert.equal(host.querySelector(".library-project-edit").textContent, "Edit Launch");
+
+    // An answer for another account is the same refusal.
+    await click(about());
+    await click(about());
+    assert.equal(asked.length, 6, "a failure is not kept");
+    await act(async () => answers[5](preview([["p", {}, "Theirs."]], {}, "user:bob")));
+    await settle();
+    assert.equal(region().textContent, "This Project’s intro isn’t available.");
+
+    // A preview cut short before its first block is not an empty intro.
+    await click(about());
+    await click(about());
+    await act(async () =>
+      answers[6](
+        Response.json({
+          identity: { principal: "user:alice" },
+          access: { canRead: true },
+          page_id: id(1),
+          preview: { title: "Launch", blocks: [], truncated: true },
+        }),
+      ),
+    );
+    await settle();
+    assert.equal(region().textContent, "The rest is in the Project’s own document.");
+  } finally {
+    globalThis.fetch = fetchBefore;
+    await app.unmount();
   }
 });
 
@@ -1449,21 +1612,20 @@ test("each group heading wears its accent: Projects by ID, fixed groups, and dat
     [...app.host.querySelectorAll(".library-group-heading")].map((heading) => [
       heading.querySelector(".library-group-label").textContent,
       heading.dataset.accent,
-      heading.dataset.recency ?? null,
     ]);
   assert.deepEqual(accents(), [
-    ["Launch", "5", null],
-    ["Shared with you", "shared", null],
-    ["Loose Pages", "items", null],
-    ["Notes", "4", null],
+    ["Launch", "5"],
+    ["Shared with you", "shared"],
+    ["Loose Pages", "items"],
+    ["Notes", "4"],
   ]);
   await click(groupButton(app.host, "By date"));
   await settle();
   assert.deepEqual(accents(), [
-    ["Today", "date", "0"],
-    ["Yesterday", "date", "1"],
-    ["Previous 7 days", "date", "2"],
-    ["September 2026", "date", "4"],
+    ["Today", "date"],
+    ["Yesterday", "date"],
+    ["Previous 7 days", "date"],
+    ["September 2026", "date"],
   ]);
   await app.unmount();
 });
@@ -4288,8 +4450,8 @@ test("Home is one list of Projects and loose Pages by last activity, as a grid o
     const lists = calls.filter((args) => args.limit);
     assert.equal(lists.length, 2, "StrictMode's two loads: one list_pages for the whole screen");
     assert.ok(
-      lists.every((args) => args.include_cards === undefined),
-      "the list asks for no previews",
+      lists.every((args) => args.include_cards === true),
+      "the grid's previews ride on the listing",
     );
     assert.deepEqual(head(host), {
       title: "Home",
@@ -4303,8 +4465,22 @@ test("Home is one list of Projects and loose Pages by last activity, as a grid o
     // Project are no entry of Home.
     assert.deepEqual(homeTitles(host, ".home h2"), ["Today", "Previous 7 days", "September 2026"]);
     assert.deepEqual(homeNames(host), ["Launch", "Loose notes", "Notes"]);
-    assert.equal(host.querySelector(".home .index-grid"), null, "rows until the browser chooses");
+    assert.equal(host.querySelectorAll(".home ul.index-grid").length, 3, "the grid is the default");
     assert.equal(window.localStorage.getItem(DISPLAY_KEY), null);
+    assert.deepEqual(
+      [...host.querySelectorAll(".home .home-cover")].map((cover) => cover.children.length),
+      [2, 1],
+      "a Project is its cover",
+    );
+    assert.deepEqual(homeTitles(host, ".home .home-meta"), ["2 Pages · 2 updated today", "1 Page"]);
+    assert.equal(sortButtons(host).length, 2, "the sort switch");
+    assert.equal(host.querySelector('[role="group"][aria-label="Group by"]'), null);
+    for (const gone of [".home-recent", ".home-loose", ".home-rows", ".home-projects"])
+      assert.equal(host.querySelector(gone), null, gone);
+
+    await click(button(host, "List view"));
+    assert.equal(window.localStorage.getItem(DISPLAY_KEY), "list", "the choice is remembered");
+    assert.equal(host.querySelector(".home .index-grid"), null);
     assert.deepEqual(homeRows(host), [
       ["Launch", `/?project=${projectId}`, "2 Pages · 2 updated today"],
       ["Loose notes", `/p/${id(3)}/Loose-notes`, null],
@@ -4312,20 +4488,6 @@ test("Home is one list of Projects and loose Pages by last activity, as a grid o
     ]);
     assert.equal(host.querySelectorAll(".home .home-project-icon").length, 2, "a folder each");
     assert.deepEqual(homeTitles(host, ".home .index-columns span"), ["Name", "Last activity"]);
-    assert.equal(sortButtons(host).length, 2, "the sort switch");
-    assert.equal(host.querySelector('[role="group"][aria-label="Group by"]'), null);
-    for (const gone of [".home-recent", ".home-loose", ".home-rows", ".home-projects"])
-      assert.equal(host.querySelector(gone), null, gone);
-
-    await click(button(host, "Grid view"));
-    assert.equal(window.localStorage.getItem(DISPLAY_KEY), "grid", "the choice is remembered");
-    assert.equal(host.querySelectorAll(".home ul.index-grid").length, 3);
-    assert.deepEqual(
-      [...host.querySelectorAll(".home .home-cover")].map((cover) => cover.children.length),
-      [2, 1],
-      "a Project is its cover",
-    );
-    assert.deepEqual(homeTitles(host, ".home .home-meta"), ["2 Pages · 2 updated today", "1 Page"]);
   } finally {
     window.localStorage.removeItem(DISPLAY_KEY);
     await app.unmount();
@@ -4397,10 +4559,7 @@ test("Home with Projects and no Pages shows the Projects; with neither, the empt
     name === "search_pages" ? noBodySearch() : { pages: [], next_cursor: null };
   const withProjects = await mount(createElement(Library, homeProps({ tool: none })));
   assert.deepEqual(homeNames(withProjects.host), ["Launch", "Notes"]);
-  assert.deepEqual(homeTitles(withProjects.host, ".home .index-row-detail"), [
-    "0 Pages",
-    "0 Pages",
-  ]);
+  assert.deepEqual(homeTitles(withProjects.host, ".home .home-meta"), ["0 Pages", "0 Pages"]);
   assert.equal(head(withProjects.host).note, "2 Projects");
   await withProjects.unmount();
   const empty = await mount(createElement(Library, homeProps({ tool: none, projects: [] })));
@@ -4432,7 +4591,7 @@ test("Home counts Pages from the server, and claims none it was not given", asyn
   const unknown = await mount(createElement(Library, homeProps({ tool: more })));
   // More rows could load: a Project's count is unknown, the loose count a floor.
   // Rows older than today have loaded, so today's count is whole.
-  assert.deepEqual(homeTitles(unknown.host, ".home .index-row-detail"), ["2 updated today"]);
+  assert.deepEqual(homeTitles(unknown.host, ".home .home-meta"), ["2 updated today"]);
   assert.equal(head(unknown.host).note, "2 Projects · 1+ Loose Pages");
   assert.ok(button(unknown.host, "Load more Pages"), "Home loads the rest of the listing");
   await unknown.unmount();
@@ -4442,7 +4601,7 @@ test("Home counts Pages from the server, and claims none it was not given", asyn
   const app = await mount(
     createElement(Library, homeProps({ tool: more, projects, principal: "user:counted" })),
   );
-  assert.deepEqual(homeTitles(app.host, ".home .index-row-detail"), [
+  assert.deepEqual(homeTitles(app.host, ".home .home-meta"), [
     "120 Pages · 2 updated today",
     "1 Page",
   ]);

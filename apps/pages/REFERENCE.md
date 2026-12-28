@@ -5377,9 +5377,9 @@ one list, newest activity first, under the library's date groups
   the account that is in no Project is not on Home; it is on Shared with you.
 
 Home has the library's Sort switch (Last activity, Title) and the display
-toggle, and no grouping switch. Home and a Project's listing are lists until
-the browser chooses a display; every other screen is a grid until then
-([display-mode.ts](viewer/display-mode.ts) `displayModeFor`). Under Title the
+toggle, and no grouping switch. Every screen is a grid until the browser
+chooses a display, and one choice covers every screen
+([display-mode.ts](viewer/display-mode.ts) `readDisplayMode`). Under Title the
 list is one section. In the grid a Project is its cover: two of its Page
 previews on a tint of its accent. Home's note counts the Loose Pages from
 `list_pages`' `loose_count`.
@@ -5397,8 +5397,27 @@ instead.
 A Project's listing, `/?project=<id>`, is the folder a person steps into. Its
 head (`ProjectBanner` in [LibraryList.tsx](viewer/LibraryList.tsx)) is a Home
 link, the Project's name beside its folder icon, its Page count, and its
-description cut to three lines with "Read more", or "About this Project"
-when it has none. Both lead to the Project's own content at `/project/<id>`.
+description cut to three lines with a "Read more" button, or "About this
+Project" when it has none. The button folds the Project's own content open in
+place, read-only, under the description, and "Show less" folds it back
+([project-intro-machine.ts](viewer/project-intro-machine.ts)). The content is
+the preview from `/api/connect?project=<id>&preview=1`
+([project-intro.ts](viewer/project-intro.ts)), for the library's account. That
+request is an admission, not a passive read: it can claim a pending
+invitation, and records an "opened" when access comes from an organization,
+a domain or a signed-in link. A loaded intro is kept through a fold and
+dropped when the banner shows another Project. It shows a shimmer while it
+loads. A failed read says "The intro didn’t load." with Try again; a 401, 403
+or 404, an answer for another account or one with no preview says "This
+Project’s intro isn’t available." with no retry. Empty content says "This
+Project has no intro yet."; a preview cut short says "The rest is in the
+Project’s own document." A figure that came with no picture says "Open the
+Project to see this figure." Content that opens with the description as a
+plain paragraph starts after it.
+Beside the button a link leads to the content as a document at
+`/project/<id>`: "Edit" for the Project's owner or an editor
+(`list_projects`' `role`), "Open" for anyone else. A Project with no
+description shows that link once the intro is open.
 The listing has Sort and the display and no grouping switch. Its Pages draw
 as Home's do (`LibraryHome`): plain date headings under Last activity, no
 Project column, and cards that do not name the Project. The header's search covers the
@@ -5531,10 +5550,13 @@ Library navigation, grouping, drafts, and view modes:
   display, By person keeps a folding heading per owner ("shared N Pages", "N
   matches" under a search).
   Its list's third column is Access; a phone's list has no third column, so the
-  access sits beside the time. An owner's list group folds for the visit only. `groupAccent`
-  assigns headings a bar, tint, and label color (one of six hashed by Project
-  ID, distinct accents for Shared with you and On this device, and a neutral
-  age-fading accent for date groups; all ≥ 4.5:1 contrast in both themes).
+  access sits beside the time. An owner's list group folds for the visit only. A list
+  heading is a plain row over a hairline, with no bar and no tint: an owner's
+  picture or their initials on their own color (`personAccent`, the color
+  their table has in the grid), a Project's icon in its accent (`groupAccent`,
+  one of six hashed by Project ID, all ≥ 4.5:1 contrast in both themes), and a
+  date group's label alone. The row's end says "Show" when folded, and "Hide"
+  under the pointer, on keyboard focus, and always on a touch screen.
 - **Layout stability & screen readers:** the head and menus stay fixed
   across loading, empty, and error states (shared box with fixed floor, reserved
   scrollbar gutter, progress bar along the control row dimming replaced rows).

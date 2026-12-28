@@ -87,7 +87,6 @@ import {
   TRASH_PATH,
   clampPagesQuery,
   groupApplies,
-  isDriveLibrary,
   isPlainHomeLibrary,
   libraryRequest,
   libraryPath,
@@ -109,7 +108,8 @@ import { groupRows, ownerSections, peopleCount, sharedNote } from "./library-gro
 import { readFolds, toggleFold, writeFolds } from "./library-folds.ts";
 import { listingCache, thumbnailView } from "./listing-cache.ts";
 import { trashCount } from "./quota.ts";
-import { displayModeFor, storedDisplayMode, writeDisplayMode } from "./display-mode.ts";
+import { readDisplayMode, writeDisplayMode } from "./display-mode.ts";
+import { readProjectIntro } from "./project-intro.ts";
 import { Clock } from "./clock.ts";
 import { FIRST_SCREEN_CARDS } from "../shared/card-stream.ts";
 import { PageCards } from "./page-cards.ts";
@@ -351,15 +351,14 @@ export function Library({
   };
   // One cache scope per mount: the account this library lists for.
   const scope = useMemo(() => cache?.scope(principal) ?? null, []);
-  // The display this browser chose, if it has. Without a choice the screen
-  // decides (display-mode.ts displayModeFor).
-  const [chosenDisplay, setDisplay] = useState(() => storedDisplayMode(browser()));
+  // The display this browser chose, or the default when it holds no choice
+  // (display-mode.ts readDisplayMode).
+  const [display, setDisplay] = useState(() => readDisplayMode(browser()));
   // The Loose Pages view is one grid in the sort's order: no grouping and no
   // list. It follows the view the address asks for, so its chrome and its
   // first request's cards don't wait for the listing to apply that view.
   const asked = normalizeLibraryView(shown);
   const loose = asked.projectId === NO_PROJECT;
-  const display = displayModeFor(chosenDisplay, isDriveLibrary(home ? "home" : "pages", asked));
   const shownDisplay = loose ? "grid" : display;
   const displayNow = useRef(shownDisplay);
   displayNow.current = shownDisplay;
@@ -1069,6 +1068,7 @@ export function Library({
           return activeProject ? (
             <list.ProjectBanner
               project={activeProject}
+              readIntro={(id, signal) => readProjectIntro(id, signal, principal)}
               note={
                 searched
                   ? "Search results"

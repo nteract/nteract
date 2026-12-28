@@ -5,8 +5,9 @@
 //      A Project is its cover in the grid and a row with its folder, its
 //      Page count and how many changed today in the list.
 //   2. A Project's entry opens its listing: the way back to Home, the
-//      Project's name and count, its description with the link to its own
-//      content, and a header search that stays inside the Project.
+//      Project's name and count, its description, its own content folded
+//      open in place, the link to that content as a document, and a header
+//      search that stays inside the Project.
 //   3. /pages still lists every Page with its controls, and Home returns.
 //   4. A search at Home shows the list, and clearing it restores Home.
 //   5. An account with nothing sees the empty state, not an empty list.
@@ -116,18 +117,6 @@ const SPARSE_PROJECTS = [
 // More Pages in one Project than Home's listing loads.
 const LONG_PROJECT = "Parish Records";
 const LONG_PAGES = 51;
-/**
- * These checks read Home's grid, so a browser that holds no display choice
- * is given the grid. A choice made in the page stays.
- */
-function keepGridView() {
-  try {
-    if (!localStorage.getItem("nteract.pages.view"))
-      localStorage.setItem("nteract.pages.view", "grid");
-  } catch {
-    // Storage can be blocked on an opaque origin before the first navigation.
-  }
-}
 /** The header's New menu and its choices (Page, Project). */
 const NEW_MENU = "header details.header-new > summary";
 const NEW_ITEMS = "header details.header-new .menu-popover button";
@@ -296,7 +285,6 @@ try {
     signIn(browser, origin, email, {
       viewport: { width, height: width < 600 ? 844 : 900 },
       contextOptions: { colorScheme },
-      initScripts: [keepGridView],
       onPage: (p) => openPages.push(p),
       onError: (error) => report.errors.push(`${email}: ${error.message}`),
     });
@@ -459,19 +447,6 @@ try {
   const home = page.locator("main.library-home");
   const projectCount = PROJECTS.length + 1;
   const entries = home.locator(".home .home-project, .home .index-card");
-  // A browser that holds no display choice gets Home as a list.
-  const fresh = await signIn(browser, origin, "dev@localhost", {
-    onPage: (p) => openPages.push(p),
-    onError: (error) => report.errors.push(`fresh: ${error.message}`),
-  });
-  await expect(fresh.locator("main.library-home .home li.index-row")).toHaveCount(
-    projectCount + LOOSE.length,
-  );
-  await expect(fresh.getByRole("button", { name: "List view", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await fresh.context().close();
   await expect(home.getByRole("heading", { level: 1 })).toHaveText(
     `Home ${projectCount} Projects · ${LOOSE.length} Loose Pages`,
   );
@@ -543,10 +518,23 @@ try {
   await expect(listing.locator(".library-project-banner-desc")).toHaveText(
     "Tide Tables working notes.",
   );
-  await expect(listing.getByRole("link", { name: "Read more about Tide Tables" })).toHaveAttribute(
+  await expect(listing.getByRole("link", { name: "Edit Tide Tables" })).toHaveAttribute(
     "href",
     /^\/project\/prj_/,
   );
+  // Read more folds the Project's own content open in place, and back.
+  const listingUrl = page.url();
+  await listing.getByRole("button", { name: "Read more about Tide Tables" }).click();
+  const fold = listing.getByRole("button", { name: "Show less", exact: true });
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(listing.locator(".library-project-doc")).toBeVisible();
+  await expect(listing.locator(".library-project-doc [data-slot='skeleton']")).toHaveCount(0);
+  await expect(listing.locator(".library-project-doc")).not.toContainText(
+    /didn’t load|isn’t available/,
+  );
+  await expect(page).toHaveURL(listingUrl);
+  await fold.click();
+  await expect(listing.locator(".library-project-doc")).toBeHidden();
   await expect(listing.locator(".index-row-link")).toHaveCount(3);
   await expect(listing.getByRole("group", { name: "Sort" })).toBeVisible();
   await expect(listing.getByRole("button", { name: "Grid view", exact: true })).toBeVisible();

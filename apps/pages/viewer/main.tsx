@@ -54,7 +54,6 @@ import {
   isIndexRoute,
   isLibraryRoute,
   NO_PROJECT,
-  isDriveLibrary,
   isPlainHomeLibrary,
   libraryBase,
   libraryPath,
@@ -99,7 +98,7 @@ import {
 } from "./trash-core.ts";
 import { listAllPages } from "./page-list.ts";
 import { listingCache, thumbnailView } from "./listing-cache.ts";
-import { displayModeFor, storedDisplayMode } from "./display-mode.ts";
+import { readDisplayMode } from "./display-mode.ts";
 import { newPagePlace } from "./library-home.ts";
 import { PageRefs } from "./page-refs.ts";
 import { provideChitRefs } from "./chit-refs.ts";
@@ -1402,8 +1401,7 @@ function App() {
             result.identity &&
             isLibraryRoute(route) &&
             thumbnailView(route.library) &&
-            displayModeFor(storedDisplayMode(window), isDriveLibrary(route.kind, route.library)) ===
-              "grid"
+            readDisplayMode(window) === "grid"
           )
             void listingCache.prepareThumbnails(result.identity.principal);
           setLocalListing(null);
