@@ -29,7 +29,7 @@ import {
   normalizePagesQuery,
   pageLinkPath,
   pageTitleSlug,
-  projectPath,
+  projectListingPath,
   unlistedCopyShows,
 } from "../shared/routes.ts";
 
@@ -666,7 +666,7 @@ export function pageRow(
       ? {
           id: projectId,
           title: projectTitles.get(projectId) || "Project",
-          href: projectPath(projectId),
+          href: projectListingPath(projectId),
         }
       : null,
     shared: page.shared === true,

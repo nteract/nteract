@@ -38,7 +38,8 @@ try {
   page.on("download", (download) => downloads.push(download));
   await page.goto(origin);
   await page.getByRole("link", { name: "Sign in", exact: true }).click();
-  await page.getByRole("button", { name: "New Page", exact: true }).click();
+  await page.locator("header details.header-new > summary").click();
+  await page.locator("header details.header-new .menu-popover button").first().click();
   await page.getByRole("textbox", { name: "Page title" }).fill("Recovery smoke");
   const editor = page.getByRole("textbox", { name: "Document text", exact: true });
   await editor.fill("Capture native history");

@@ -41,6 +41,8 @@ const ok = async (name, operation, args) => {
 // A heading's action keeps its label on one line and a 44px touch target,
 // however long the title beside it. `role` is "link" for an action that is
 // an address, such as Home's way to Trash.
+/** The header's New menu on a dashboard screen. */
+const NEW_MENU = "header details.header-new > summary";
 async function oneLineButton(tab, name, label, role = "button") {
   const button = tab.getByRole(role, { name, exact: true });
   await expect(button).toBeVisible();
@@ -297,7 +299,10 @@ try {
   await expect(owner).toHaveURL(projectUrl(origin, project));
   const projectNav = owner.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(owner.locator(".project-eyebrow")).toHaveText("Project");
-  await expect(owner.locator(".project-eyebrow a")).toHaveCount(0);
+  await expect(owner.locator(".project-eyebrow a")).toHaveAttribute(
+    "href",
+    `/?project=${project.project_id}`,
+  );
   // At this width the rail holds the Project's Pages, so the Pages line under
   // the title is not drawn. Hiding the rail brings the line back; the choice
   // is kept for this browser, so the steps below read the line.
@@ -468,7 +473,12 @@ try {
   await owner.emulateMedia({ colorScheme: "light" });
   await owner.keyboard.press("Escape");
   await expect(pageSharing).toHaveCount(0);
+  // The Project crumb leads to the Project's listing; its intro links the
+  // Project's own content.
   await crumbs.getByRole("link", { name: title }).click();
+  await expect(owner).toHaveURL(`${origin}/?project=${project.project_id}`);
+  await expect(owner.getByRole("heading", { level: 1 })).toContainText(title);
+  await owner.locator("a.library-project-about").click();
   await expect(owner.getByLabel("Page title")).toHaveValue(title);
   await expect(owner.locator("wg-content").first()).toContainText("Where the launch lives.");
   await owner.getByRole("button", { name: /^Go to, / }).click();
@@ -485,7 +495,7 @@ try {
   );
   await owner.keyboard.press("Escape");
   await expect(switcher).toBeHidden();
-  complete("Breadcrumbs led back to the Project, and Go to lists its Pages");
+  complete("Breadcrumbs led to the Project's listing and its content, and Go to lists its Pages");
 
   await owner
     .getByRole("navigation", { name: `Pages in ${title}` })
@@ -593,7 +603,7 @@ try {
   await expect(topPageCrumbs.getByRole("link")).toHaveCount(1);
   await expect(topPageCrumbs.getByRole("link", { name: title })).toHaveAttribute(
     "href",
-    `/project/${project.project_id}`,
+    `/?project=${project.project_id}`,
   );
   const titleInset = (tab) => tab.getByLabel("Page title").evaluate((el) => el.offsetTop);
   const projectPageInset = await titleInset(owner);
@@ -752,13 +762,13 @@ try {
       });
     const listHeading = (name) =>
       owner.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) });
-    // Home reaches each list by a link; Shared with you is at /?show=shared.
+    // The dashboard's links reach each list; Shared with you is at /?show=shared.
     await owner.locator("main a.index-back-link").click();
     await expect(owner).toHaveURL(`${origin}/`);
     const lists = owner.getByRole("navigation", { name: "Lists" });
-    await expect(lists.getByRole("link", { name: "All Pages", exact: true })).toHaveAttribute(
+    await expect(lists.getByRole("link", { name: "Home", exact: true })).toHaveAttribute(
       "href",
-      "/pages",
+      "/",
     );
     await expect(lists.getByRole("link", { name: "Trash", exact: true })).toHaveAttribute(
       "href",
@@ -770,7 +780,7 @@ try {
     await expect(owner.locator(".library-empty")).toHaveText("Nothing is shared with you yet.", {
       timeout: 30000,
     });
-    // Shared with you makes no Page and has no Group by switch.
+    // Shared with you has no New Page of its own and no Group by switch.
     await expect(owner.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
     await expect(owner.getByRole("group", { name: "Group by" })).toHaveCount(0);
     await install();
@@ -988,7 +998,7 @@ try {
     "/projects lists the Project with its description, opens it with New Page on one line, and Back returns",
   );
 
-  // The Project at the 640px breakpoint: a quiet Project eyebrow instead of a crumb
+  // The Project at the 640px breakpoint: the Project eyebrow instead of a crumb
   // repeating the title, the Project's Pages under the title, and an inline
   // New Page action in the popover that adds one at the top level and opens it.
   await phone.setViewportSize({ width: 640, height: 900 });
@@ -1196,7 +1206,7 @@ try {
   const listHeading = (name) =>
     alice.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) });
   const homeLink = alice.locator("main a.index-back-link");
-  const aliceNewPage = alice.getByRole("button", { name: "New Page", exact: true });
+  const aliceNewPage = alice.locator(NEW_MENU);
   // Sort is two segments; the chosen one is pressed.
   const sortSegment = (view, choice) =>
     view.getByRole("group", { name: "Sort" }).getByRole("button", { name: choice, exact: true });
@@ -1317,7 +1327,7 @@ try {
   );
   await expect(alice.locator(".library-project-banner")).toHaveCount(0);
   await expect(alice.getByRole("group", { name: "Group by" })).toHaveCount(0);
-  await expect(aliceNewPage).toHaveCount(0);
+  await expect(aliceNewPage).toBeVisible();
   await alice.goBack();
   await expect(alice).toHaveURL(`${origin}/`);
   await alice.goForward();
@@ -1331,35 +1341,33 @@ try {
   await expect(rowLink("Roadmap")).toHaveCount(0);
   complete("The library lists everything, the account's own Pages and Pages shared with it");
 
-  // Nothing links to a Project filter; its address still lists the Project's
-  // Pages under a banner that names it.
+  // A Project's listing: its Pages under a plain head that names it. An
+  // older address with show=owned settles on the listing's own.
   const projectBanner = alice.locator(".library-project-banner");
   await alice.goto(at(`?show=owned&project=${aliceProject.project_id}`));
-  await expect(alice).toHaveURL(at(`?show=owned&project=${aliceProject.project_id}`));
-  await expect(listHeading("Project Pages")).toBeVisible({ timeout: 60000 });
-  await expect(projectBanner.locator(".library-project-banner-title")).toHaveText(
-    aliceProject.title,
+  await expect(alice).toHaveURL(at(`?project=${aliceProject.project_id}`));
+  await expect(listHeading(aliceProject.title)).toBeVisible({ timeout: 60000 });
+  await expect(projectBanner.locator("h1 svg.library-project-banner-icon")).toBeVisible();
+  await expect(projectBanner.locator("a.library-project-about")).toHaveAttribute(
+    "href",
+    `/project/${aliceProject.project_id}`,
   );
-  await expect(aliceNewPage).toHaveCount(0);
+  await expect(aliceNewPage).toHaveCount(1);
   await expect(rowLink("Alpha survey")).toBeVisible();
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
-  await projectBanner.getByRole("button", { name: "Clear Project filter" }).click();
-  await expect(alice).toHaveURL(at(""));
+  await alice.goto(at(""));
   await expect(listHeading("All Pages")).toBeVisible();
   await expect(projectBanner).toHaveCount(0);
   await expect(rowLink("Zeta loose note")).toBeVisible();
   await alice.goBack();
-  await expect(alice).toHaveURL(at(`?show=owned&project=${aliceProject.project_id}`));
-  await expect(listHeading("Project Pages")).toBeVisible();
-  await expect(projectBanner.locator(".library-project-banner-title")).toHaveText(
-    aliceProject.title,
-  );
+  await expect(alice).toHaveURL(at(`?project=${aliceProject.project_id}`));
+  await expect(listHeading(aliceProject.title)).toBeVisible();
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
   await alice.goto(at(""));
   await expect(alice).toHaveURL(at(""));
   await expect(listHeading("All Pages")).toBeVisible({ timeout: 60000 });
   await expect(rowLink("Roadmap")).toBeVisible({ timeout: 30000 });
-  complete("A Project filter's address lists Your items in it, and Back restores it");
+  complete("A Project's listing shows its Pages under its name, and Back restores it");
 
   await sortBy("Title");
   await expect(alice).toHaveURL(at("?sort=title"));
@@ -1410,12 +1418,12 @@ try {
   await expect(aliceGroup).toHaveAttribute("aria-expanded", "false");
   await expect(rowLink("Alpha survey")).toBeHidden();
   await expect(aliceCount).toHaveText(countOpen);
-  // A folded group's rows leave the tab order: Tab from its Open Project link
+  // A folded group's rows leave the tab order: Tab from its Show Project link
   // reaches the next heading.
   await alice
     .locator(".library-group-heading")
     .filter({ has: aliceGroup })
-    .getByRole("link", { name: `Open Project ${aliceProject.title}` })
+    .getByRole("link", { name: `Show Project ${aliceProject.title}` })
     .focus();
   await alice.keyboard.press("Tab");
   await expect(groupToggle("Shared with you")).toBeFocused();
@@ -1607,9 +1615,9 @@ try {
     timeout: 30000,
   });
   await narrow.setViewportSize({ width: 320, height: 844 });
-  const createButton = narrow.getByRole("button", { name: "New Page", exact: true });
+  const createButton = narrow.locator(NEW_MENU);
   const createBox = await createButton.boundingBox();
-  assert.ok(createBox && createBox.x >= 0 && createBox.x + createBox.width <= 320, "New Page fits");
+  assert.ok(createBox && createBox.x >= 0 && createBox.x + createBox.width <= 320, "New fits");
   assert.ok(await narrow.evaluate(() => document.documentElement.scrollWidth <= 320));
   const narrowHome = narrow.locator("main a.index-back-link");
   const narrowHomeBox = await narrowHome.boundingBox();
@@ -1642,7 +1650,7 @@ try {
     narrowHome,
     sortSegment(narrow, "Last activity"),
     sortSegment(narrow, "Title"),
-    narrow.getByRole("button", { name: "New Page", exact: true }),
+    narrow.locator(NEW_MENU),
     narrow.getByRole("button", { name: "Grid view", exact: true }),
     narrow.getByRole("button", { name: "List view", exact: true }),
   ]) {
@@ -1671,7 +1679,7 @@ try {
   await narrow.locator("main").getByRole("link", { name: "Home", exact: true }).tap();
   await expect(narrow).toHaveURL(`${origin}/`);
   await expect(
-    narrow.locator(".home-recent").getByRole("link", { name: /Zeta loose note/ }),
+    narrow.locator("main.library-home .home").getByRole("link", { name: /Zeta loose note/ }),
   ).toBeVisible();
   complete("Opening Inbox clears library search and the Home link returns to Home");
   await alicePhone.close();
@@ -1784,13 +1792,11 @@ try {
     const { memberContext, tab, teamList } = await memberTab("bob@localhost");
     await teamList.getByRole("button", { name: /\d+ Pages?/ }).click();
     await expect(teamList.getByRole("button", { name: "New Page" })).toHaveCount(0);
-    // A viewer's Project filter makes no Page: no New Page in its head, and
-    // no Add Page in the banner.
-    await tab.goto(`${origin}/?show=owned&project=${team.project_id}`);
-    await expect(tab.getByRole("link", { name: "Open Project", exact: true })).toBeVisible();
-    await expect(tab.getByRole("heading", { level: 1, name: /^Project Pages/ })).toBeVisible();
+    // A viewer's Project listing makes no Page: no New Page in its head.
+    await tab.goto(`${origin}/?project=${team.project_id}`);
+    await expect(tab.locator(".library-project-banner a.library-project-about")).toBeVisible();
+    await expect(tab.locator(".library-project-banner h1")).toBeVisible();
     await expect(tab.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
-    await expect(tab.getByRole("button", { name: "Add Page", exact: true })).toHaveCount(0);
     await memberContext.close();
   }
   {
@@ -1835,7 +1841,10 @@ try {
   await expect.poll(() => freshChunks.includes(editorChunk), { timeout: 30000 }).toBe(true);
   // From that fresh /projects load, which warms the editor, into the Project
   // and one of its Pages: an agent's caret shows.
+  // The cover leads to the Project's listing, whose intro links its content.
   await freshCover.tap();
+  await expect(fresh).toHaveURL(/\/\?project=prj_/);
+  await fresh.locator("a.library-project-about").tap();
   const inProject = fresh.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(fresh.locator("wg-content").first()).toContainText("Where the launch lives.");
   await inProject.getByRole("button", { name: /\d+ Pages?/ }).tap();
@@ -1853,7 +1862,8 @@ try {
   await expect(fresh.locator(".index-nav")).toHaveCount(0);
   await expect(fresh.locator(".pages-trigger")).toHaveCount(0);
   await expect(fresh.getByRole("searchbox", { name: "Search Pages" })).toBeVisible();
-  await oneLineButton(fresh, "New Page", "Pages library");
+  const freshNew = await fresh.locator(NEW_MENU).boundingBox();
+  assert.ok(freshNew && freshNew.height >= 44, "Pages library: New is a 44px touch target");
   await oneLineButton(
     fresh.getByRole("navigation", { name: "Lists" }),
     "Trash",

@@ -15,17 +15,18 @@ import {
   CalendarDays,
   ChevronRight,
   FileText,
+  Folder,
   HardDrive,
-  LayoutGrid,
-  List,
-  Plus,
   UserRound,
   Users,
-  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { LIBRARY_DEFAULTS, LIBRARY_SORTS, projectPath } from "../shared/routes.ts";
+import {
+  LIBRARY_DEFAULTS,
+  LIBRARY_SORTS,
+  projectListingPath,
+  projectPath,
+} from "../shared/routes.ts";
 import {
   DEVICE_GROUP,
   SOMEONE,
@@ -40,11 +41,19 @@ import { ProfilePicture } from "./ProfilePicture.tsx";
 import { ROLE_LABELS } from "./sharing-roles.ts";
 import { PageCardPreview } from "./PageCardPreview.tsx";
 import { ChoiceMenu } from "./ChoiceMenu.tsx";
-import { ActivityTime, follow } from "./IndexViews.tsx";
+import {
+  ActivityTime,
+  DisplayToggle,
+  GridCard,
+  ListHeader,
+  PageRow,
+  SortSegments,
+  follow,
+} from "./IndexViews.tsx";
 import { usePageCard } from "./use-page-card.ts";
 import "./library-list.css";
 
-export { ListHeader } from "./IndexViews.tsx";
+export { ListHeader };
 export { TrashView } from "./TrashView.tsx";
 
 type DisplayMode = import("./display-mode.ts").DisplayMode;
@@ -138,82 +147,60 @@ export function LibraryOptions({
 }
 
 /**
- * The Project the list is filtered to: its name and description, with Add
- * Page (when `onAddPage` is given: the host allows only its owner and
- * editors), Open Project, and the way to clear the filter.
+ * A Project's listing head: the way back to Home, the Project's name behind
+ * its folder in the Project's accent, `note` beside it, and `children`, the
+ * listing's actions (ListHeader). Under it, the Project's intro: its
+ * description, cut to a few lines, and the link to the Project's own
+ * content, where the whole of it reads and is edited. list_projects carries
+ * no excerpt of that content and doesn't say whether it is empty, so a
+ * Project with no description gets the link alone.
  */
 export function ProjectBanner({
   project,
-  creating,
-  onAddPage,
-  onOpenProject,
-  onClear,
+  note = null,
+  onHome,
+  headingRef,
+  children,
 }: {
   project: LibraryProject;
-  creating: boolean;
-  onAddPage?: (projectId: string) => void;
-  onOpenProject?: (projectId: string) => void;
-  onClear: () => void;
+  note?: string | null;
+  onHome?: () => void;
+  headingRef?: import("react").Ref<HTMLHeadingElement>;
+  children?: import("react").ReactNode;
 }) {
+  const title = project.title || "Untitled";
+  const description = (project.description ?? "").trim();
   return (
     <div
       className="library-project-banner"
       data-accent={groupAccent({ key: `project:${project.project_id}` }).accent}
     >
-      <div className="library-project-banner-info">
-        <div className="library-project-banner-head">
-          <span className="project-chit-dot" aria-hidden="true" />
-          <strong className="library-project-banner-title">{project.title || "Untitled"}</strong>
-        </div>
-        {project.description && (
-          <span className="library-project-banner-desc">{project.description}</span>
-        )}
-      </div>
-      <div className="library-project-banner-actions">
-        {onAddPage && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="library-project-add bg-card whitespace-nowrap max-sm:h-10"
-            disabled={creating}
-            onClick={() => onAddPage(project.project_id)}
-          >
-            <Plus size={15} aria-hidden="true" /> Add Page
-          </Button>
-        )}
-        {onOpenProject && (
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="library-project-open bg-card whitespace-nowrap no-underline max-sm:h-10"
-          >
-            <a
-              href={projectPath(project.project_id)}
-              onClick={follow(() => onOpenProject(project.project_id))}
-            >
-              Open Project <ArrowUpRight size={15} aria-hidden="true" />
-            </a>
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="library-project-clear h-8 w-8 text-muted-foreground hover:text-foreground max-sm:h-10 max-sm:w-10"
-          aria-label="Clear Project filter"
-          title="Clear Project filter"
-          onClick={onClear}
-        >
-          <X size={15} aria-hidden="true" />
-        </Button>
+      <ListHeader
+        title={
+          <>
+            <Folder className="library-project-banner-icon" aria-hidden="true" />
+            {title}
+          </>
+        }
+        note={note}
+        onHome={onHome}
+        headingRef={headingRef}
+      >
+        {children}
+      </ListHeader>
+      <div className="library-project-intro">
+        {description && <p className="library-project-banner-desc">{description}</p>}
+        <a className="library-project-about" href={projectPath(project.project_id)}>
+          {description ? "Read more" : "About this Project"}
+          {description && <span className="sr-only"> about {title}</span>}
+        </a>
       </div>
     </div>
   );
 }
 
-/** The Projects whose titles a search matches, above the Pages it lists. */
+/** The Projects whose titles a search matches, above the Pages it lists.
+ * Each leads to its Project's listing. */
 export function MatchingProjects({
   projects,
   onOpenProject,
@@ -238,7 +225,7 @@ export function MatchingProjects({
                 {onOpenProject ? (
                   <a
                     className="library-matching-project-link"
-                    href={projectPath(project.project_id)}
+                    href={projectListingPath(project.project_id)}
                     onClick={follow(() => onOpenProject(project.project_id))}
                   >
                     {title}
@@ -307,10 +294,9 @@ function PersonSwitch({
 }
 
 /**
- * The list's order. Two orders are two segments with a thumb under the
- * chosen one, which slides when the choice changes. The thumb's two places
- * are all the styles know, so any other number of `sorts` (LIBRARY_SORTS)
- * gets the menu.
+ * The list's order: two orders are two segments (IndexViews.tsx
+ * SortSegments), and any other number of `sorts` (LIBRARY_SORTS) gets the
+ * menu.
  */
 export function SortSwitch({
   value,
@@ -331,64 +317,8 @@ export function SortSwitch({
         onChoose={onChoose}
       />
     );
-  return (
-    <div
-      className="library-group-switch library-sort-switch"
-      role="group"
-      aria-label="Sort"
-      data-chosen={sorts.findIndex((entry) => entry.value === value)}
-    >
-      {sorts.map((entry) => (
-        <button
-          key={entry.value}
-          type="button"
-          className="library-group-switch-button"
-          aria-pressed={entry.value === value}
-          onClick={() => entry.value !== value && onChoose(entry.value)}
-        >
-          {entry.label}
-        </button>
-      ))}
-    </div>
-  );
+  return <SortSegments value={value} onChoose={onChoose} sorts={sorts} />;
 }
-
-/**
- * Grid or list, remembered for this browser.
- */
-function DisplayToggle({
-  mode,
-  onChange,
-}: {
-  mode: DisplayMode;
-  onChange: (mode: DisplayMode) => void;
-}) {
-  return (
-    <div className="index-display" role="group" aria-label="Display">
-      {DISPLAY_CHOICES.map(({ value, label, Icon }) => (
-        <button
-          key={value}
-          type="button"
-          className="icon-button index-display-button"
-          aria-label={label}
-          aria-pressed={mode === value}
-          onClick={() => onChange(value)}
-        >
-          <Icon aria-hidden="true" />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-const DISPLAY_CHOICES: readonly {
-  value: DisplayMode;
-  label: string;
-  Icon: import("lucide-react").LucideIcon;
-}[] = Object.freeze([
-  { value: "grid", label: "Grid view", Icon: LayoutGrid },
-  { value: "list", label: "List view", Icon: List },
-]);
 
 /**
  * The icon beside a group's label, by its accent (groupAccent).
@@ -404,7 +334,7 @@ const GROUP_ICONS: Readonly<Record<string, import("lucide-react").LucideIcon>> =
 /**
  * A group's heading: a disclosure button that folds the group's rows, with
  * its label and how many of its rows have loaded, which stay when folded. A
- * Project group links to its Project beside the button. The accent (a bar,
+ * Project group links to its Project's listing beside the button. The accent (a bar,
  * a tint and the label's color) helps the eye; the label names the group.
  * An owner's group leads with their picture, or their initials ("?" for an
  * owner the host did not name), and says how many of their Pages have loaded
@@ -474,8 +404,8 @@ function GroupHeading({
         <a
           className="icon-button library-group-open"
           href={section.href}
-          aria-label={`Open Project ${section.label}`}
-          title="Open Project"
+          aria-label={`Show Project ${section.label}`}
+          title="Show Project"
           onClick={follow(() => {
             if (section.projectId) onOpenProject(section.projectId);
           })}
@@ -642,36 +572,27 @@ function PageList({
               row.held ? (
                 <HeldRow key={row.id} source={source} />
               ) : (
-                <li className="index-row index-page-row" key={row.id}>
-                  <div className="index-cell-name">
-                    <FileText className="index-row-icon" size={19} aria-hidden="true" />
-                    <a
-                      className="index-row-link"
-                      href={row.href}
-                      data-warm-page={row.shared || row.local ? undefined : row.id}
-                      onPointerDown={onWarm}
-                      onClick={follow(() => onOpen(row.id, { slug: row.slug }))}
-                    >
-                      {row.title}
-                    </a>
-                  </div>
-                  {source && (
-                    <div className="index-cell-source">
+                <PageRow
+                  key={row.id}
+                  row={row}
+                  now={now}
+                  onOpen={onOpen}
+                  onWarm={onWarm}
+                  source={
+                    source ? (
                       <Source
                         row={row}
                         grouping={grouping}
                         access={access}
                         onOpenProject={onOpenProject}
                       />
-                    </div>
-                  )}
-                  <div className="index-cell-updated">
-                    {access && row.role && (
-                      <span className="index-row-access">{ROLE_LABELS[row.role]}</span>
-                    )}
-                    <ActivityTime value={row.activityAt} now={now} />
-                  </div>
-                </li>
+                    ) : undefined
+                  }
+                  access={
+                    access &&
+                    row.role && <span className="index-row-access">{ROLE_LABELS[row.role]}</span>
+                  }
+                />
               ),
             )}
           </ul>
@@ -774,95 +695,6 @@ function PageGrid({
         )}
       </Sections>
     </div>
-  );
-}
-
-/**
- * One grid card, with its Page's card preview (use-page-card.ts).
- */
-function GridCard({
-  row,
-  cards,
-  shrink,
-  backfill,
-  onOpen,
-  onWarm,
-  priority,
-  defer,
-  now,
-  access,
-}: {
-  /** The time to read the Page's age against; null shows no age. */
-  now: number | null;
-  /** The card says what the account may do with a shared Page. */
-  access: boolean;
-  row: LibraryRow;
-  cards: PageCards;
-  shrink?: CardShrinkOffers | null;
-  backfill?: CardBackfillOffers | null;
-  onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
-  onWarm?: () => void;
-  priority: boolean;
-  defer: boolean;
-}) {
-  const titleId = useId();
-  const metaId = useId();
-  const { element, card, onImageLoaded } = usePageCard<HTMLLIElement>({
-    row,
-    cards,
-    shrink,
-    backfill,
-    defer,
-  });
-  // A held shared slot: the card's shape, no title, link or preview.
-  if (row.held)
-    return (
-      <li className="index-card index-card-held" ref={element} aria-hidden="true">
-        <div className="index-card-link">
-          <PageCardPreview card={null} />
-          <span className="index-card-body">
-            <span className="index-card-title">{"\u00a0"}</span>
-            <span className="index-card-meta">{"\u00a0"}</span>
-          </span>
-        </div>
-      </li>
-    );
-  const role = access ? row.role : null;
-  const placeAccent = row.project ? groupAccent({ key: `project:${row.project.id}` }).accent : null;
-  return (
-    <li className="index-card" ref={element}>
-      <a
-        className="index-card-link"
-        href={row.href}
-        aria-labelledby={titleId}
-        aria-describedby={metaId}
-        data-warm-page={row.shared || row.local ? undefined : row.id}
-        onPointerDown={onWarm}
-        onClick={follow(() => onOpen(row.id, { slug: row.slug }))}
-      >
-        <PageCardPreview card={card} priority={priority} onImageLoaded={onImageLoaded} />
-        <span className="index-card-body">
-          <span id={titleId} className="index-card-title" title={row.title}>
-            {row.title}
-          </span>
-          <span id={metaId} className="index-card-meta">
-            {role ? (
-              <span className="index-card-access">{ROLE_LABELS[role]}</span>
-            ) : row.project ? (
-              <span className="index-card-place" data-accent={placeAccent ?? undefined}>
-                <span className="project-chit-dot" aria-hidden="true" />
-                <span className="index-card-place-name">{row.project.title}</span>
-              </span>
-            ) : (
-              <span className="index-card-place-name">
-                {row.shared ? "Shared" : row.local ? "On this device" : "Loose Pages"}
-              </span>
-            )}
-            {now !== null && <ActivityTime value={row.activityAt} now={now} />}
-          </span>
-        </span>
-      </a>
-    </li>
   );
 }
 

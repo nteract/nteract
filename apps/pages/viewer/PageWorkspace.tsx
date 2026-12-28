@@ -260,9 +260,9 @@ export function PageWorkspace({
           )}
           <div className="document-location">
             {placement?.kind === "project" && placement.project_id ? (
-              <ProjectChip />
+              <ProjectChip projectId={placement.project_id} />
             ) : (
-              <Breadcrumbs crumbs={crumbs} onOpenProject={onOpenProject} onOpenPage={onOpenPage} />
+              <Breadcrumbs crumbs={crumbs} onOpenPage={onOpenPage} />
             )}
           </div>
           <editor.PageTitleInput

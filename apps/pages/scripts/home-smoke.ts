@@ -1,27 +1,27 @@
-// Home (`/`) E2E. Seeds more Projects than Home shows, Pages in and out of
-// them, and one Project another person shares, then checks in a real browser:
-//   1. Home holds Jump back in, Projects, Loose Pages and Also changed, and
-//      none of the list's Sort, Grid/List or grouping controls.
-//   2. Projects shows 8 covers, last active first, with the count of the rest
-//      in its caption and a link to /projects.
-//   3. "See everything that changed" opens the full list at /pages with its
-//      controls, and the Home tab returns.
+// Home (`/`) E2E. Seeds Projects, Pages in and out of them, and one Project
+// another person shares, then checks in a real browser:
+//   1. Home is one list of every Project and every loose Page, last active
+//      first under date headings, with Sort and Grid/List and no grouping.
+//      A Project is its cover in the grid and a row with its folder, its
+//      Page count and how many changed today in the list.
+//   2. A Project's entry opens its listing: the way back to Home, the
+//      Project's name and count, its description with the link to its own
+//      content, and a header search that stays inside the Project.
+//   3. /pages still lists every Page with its controls, and Home returns.
 //   4. A search at Home shows the list, and clearing it restores Home.
-//   5. An account with nothing sees the empty state, not empty sections.
-//   6. Nothing overflows sideways at 390px.
-//   7. An account with Pages and no Projects gets Loose Pages as its main
-//      list, with its count and the way to all of them.
-//   8. An account with a few Projects and many Loose Pages gets the card:
-//      the newest four, the true count, and the full list behind it. On a
-//      phone the card sits below Projects. The list is the Loose Pages
-//      view: its own head, Sort and a grid of Page cards, with none, one
-//      and many Pages.
-//   9. /projects shows every Project as Home's cover, in Home's order, for
-//      an account with none, one and many.
+//   5. An account with nothing sees the empty state, not an empty list.
+//   6. Nothing overflows sideways at 390px, and rows and controls there are
+//      44px touch targets.
+//   7. An account with Pages and no Projects gets its loose Pages as the
+//      list, counted beside Home's name.
+//   8. The Loose Pages view (`project=none`) keeps its own head, Sort and a
+//      grid of Page cards, with none, one and many Pages.
+//   9. /projects shows every Project as a cover, last active first, for an
+//      account with none, one and many. A cover leads to the listing.
 //  10. An account whose newest 50 Pages are all in one Project, near its Page
-//      limit: true counts, a card with no loose Page to show and its link at
-//      the end. Usage is in the account menu with a dot on the avatar, and
-//      a banner shows only at the limit.
+//      limit: true counts, the loose Pages counted though none has loaded,
+//      and Load more. Usage is in the account menu with a dot on the avatar,
+//      and a banner shows only at the limit.
 // It captures each state in light and dark at 1280px and 390px.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -116,10 +116,13 @@ const SPARSE_PROJECTS = [
 // More Pages in one Project than Home's listing loads.
 const LONG_PROJECT = "Parish Records";
 const LONG_PAGES = 51;
+/** The header's New menu and its choices (Page, Project). */
+const NEW_MENU = "header details.header-new > summary";
+const NEW_ITEMS = "header details.header-new .menu-popover button";
 const LOOSE_LIST = "/pages?show=owned&project=none";
 
-// Pages that open with a picture: one in Jump back in, the only Page of a
-// Project, and the newest Page of a Project with two.
+// Pages that open with a picture: a loose Page, the only Page of a Project,
+// and the newest Page of a Project with two.
 const PICTURE_FIRST = ["Lamp oil", "Row counts", "Firing schedule"];
 // Pages whose card image the owner's tab draws: those, and two that open
 // with text and the only Page of a Project that opens with text. Every other Page keeps its JSON card or has none.
@@ -275,7 +278,7 @@ try {
     expected_revision: access.revision,
     nonce: nonce(),
   });
-  complete("Seeded 11 Projects, their Pages and 6 loose Pages");
+  complete(`Seeded ${PROJECTS.length + 1} Projects, their Pages and ${LOOSE.length} loose Pages`);
 
   const open = (email: string, colorScheme: "light" | "dark", width: number) =>
     signIn(browser, origin, email, {
@@ -306,41 +309,21 @@ try {
   };
 
   /**
-   * Home's previews of Pages that open with a picture, in `view`:
-   * - Jump back in: at most 8px of the capture's own margin is left beside
-   *   and above the picture.
-   * - A cover sheet: the picture starts at the sheet's top edge.
+   * Home's previews in `view`, in the grid:
+   * - A loose Page's card draws its capture for the color scheme.
+   * - A cover sheet whose Page opens with a picture starts at the picture.
    * - A Project with one Page: its sheet is level, centred and wider, and
    *   shows its capture's whole width.
    * A Page that opens with text keeps the capture as it is.
    */
   const pictureChecks = async (view: Page, scheme: "light" | "dark") => {
     const main = view.locator("main.library-home");
-    const shown = (scope: string) =>
-      main.locator(`${scope} img.page-card-image[data-theme="${scheme}"]`);
-    const face = main.locator(".home-card", { hasText: "Lamp oil" });
-    await expect(shown(".home-card").first()).toBeVisible({ timeout: 30_000 });
-    const picture = face.locator(`[data-leads="image"] img[data-theme="${scheme}"]`);
-    await expect(picture).toBeVisible({ timeout: 30_000 });
-    await expect
-      .poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth))
-      .toBe(640);
-    const [box, image] = await Promise.all([
-      face.locator(".home-card-preview").boundingBox(),
-      picture.boundingBox(),
-    ]);
-    assert.ok(box && image);
-    // Where the capture's content starts, in the preview's own pixels.
-    const scale = Math.max(image.width / 640, image.height / 480);
-    const drawn = 640 * scale;
-    const inset = image.x + (image.width - drawn) / 2 + 30 * scale - box.x;
-    const top = image.y + 22 * scale - box.y;
-    // A phone's preview is taller than the capture, so it crops the sides.
-    assert.ok(inset <= 8, `picture inset ${inset}px of ${box.width}px (${scheme})`);
-    assert.ok(top >= -2 && top <= 8, `picture top ${top}px (${scheme})`);
-    const text = main.locator(".home-card", { hasText: "Fence posts" });
-    await expect(text.locator(`img[data-theme="${scheme}"]`)).toBeVisible();
-    await expect(text.locator('[data-leads="image"]')).toHaveCount(0);
+    for (const title of ["Lamp oil", "Fence posts"])
+      await expect(
+        main
+          .locator(".index-card", { hasText: title })
+          .locator(`img.page-card-image[data-theme="${scheme}"]`),
+      ).toBeVisible({ timeout: 30_000 });
 
     const single = main.locator(".home-project", { hasText: "Orchard Survey" });
     await expect(single.locator(".home-cover-page")).toHaveCount(1);
@@ -408,7 +391,8 @@ try {
 
   /**
    * The Loose Pages view in `view`: its own head (Home, the name with the
-   * count, New Page), Sort, and `count` Page cards in a grid. No
+   * count), Sort, and `count` Page cards in a grid. The header's New menu
+   * makes the Page, so the head has no button for it. No
    * grouping, display toggle, Project banner or rows.
    */
   const looseScreen = async (view: Page, name: string, count: number) => {
@@ -420,7 +404,8 @@ try {
     if (count > 0)
       await expect(heading).toContainText(`${count} ${count === 1 ? "Page" : "Pages"}`);
     else await expect(main).toContainText("No Loose Pages");
-    await expect(main.getByRole("button", { name: "New Page", exact: true })).toHaveCount(1);
+    await expect(main.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
+    await expect(view.locator(NEW_MENU)).toBeVisible();
     await expect(main.locator(".index-card-link")).toHaveCount(count);
     await expect(main.locator(".index-card-link .index-time")).toHaveCount(count);
     await expect(main.getByRole("group", { name: "Sort" }).getByRole("button")).toHaveCount(2);
@@ -459,44 +444,108 @@ try {
   await page.goto(`${origin}/`);
   complete("The owner's tab drew card images for three picture-first and three text-first Pages");
   const home = page.locator("main.library-home");
-  await expect(home.getByRole("heading", { name: "Jump back in" })).toBeVisible();
-  await expect(home.locator(".home-recent > li")).toHaveCount(5);
-  await expect(home.locator(".home-projects > li")).toHaveCount(8);
-  await expect(home.locator(".home-caption")).toContainText("8 of 11, last active first");
-  await expect(home.getByRole("link", { name: "All 11 Projects" })).toHaveAttribute(
-    "href",
-    "/projects",
+  const projectCount = PROJECTS.length + 1;
+  const entries = home.locator(".home .home-project, .home .index-card");
+  await expect(home.getByRole("heading", { level: 1 })).toHaveText(
+    `Home ${projectCount} Projects · ${LOOSE.length} Loose Pages`,
   );
+  // Every Project and every loose Page, and no Page that is in a Project.
+  await expect(home.locator(".home .home-project")).toHaveCount(projectCount);
+  await expect(home.locator(".home .index-card")).toHaveCount(LOOSE.length);
+  await expect(home.locator(".home")).not.toContainText("Spring tide notes");
+  await expect(home.locator(".home")).not.toContainText("Alto line");
+  await expect(home.getByRole("heading", { level: 2, name: "Today" })).toBeVisible();
   // The Project that changed last leads.
-  await expect(home.locator(".home-projects > li").first()).toContainText("Choir Parts");
-  await expect(home.locator(".home-projects > li").first()).toContainText("Shared with you");
-  await expect(home.locator(".home-loose")).toContainText("6 Pages, not in a Project");
-  await expect(home.locator(".home-loose-pages > li")).toHaveCount(4);
-  await expect(home.getByRole("heading", { name: "Also changed" })).toBeVisible();
-  for (const name of ["Grid", "List", "By date", "By Project", "Last activity", "Title"])
+  await expect(entries.first()).toContainText("Choir Parts");
+  await expect(entries.first()).toContainText("Shared with you");
+  await expect(
+    home.locator(".home-project", { hasText: "Tide Tables" }).locator(".home-meta"),
+  ).toHaveText("3 Pages · 3 updated today");
+  await expect(home.getByRole("group", { name: "Sort" }).getByRole("button")).toHaveCount(2);
+  await expect(home.getByRole("button", { name: "Grid view", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  for (const name of ["By date", "By Project"])
     await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
-  await expect(page.getByRole("group", { name: "Sort" })).toHaveCount(0);
-  // Home reaches each list by a link in the header at desktop width; no tab row.
+  // The header has the dashboard's three links at desktop width, Home marked
+  // as the current one, and one New menu; no tab row.
   const lists = page.locator("header").getByRole("navigation", { name: "Lists" });
   for (const [name, href] of [
-    ["All Pages", "/pages"],
+    ["Home", "/"],
     ["Shared with you", "/?show=shared"],
     ["Trash", "/trash"],
   ])
     await expect(lists.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
-  await expect(
-    page.locator("header").getByRole("button", { name: "New Page", exact: true }),
-  ).toBeVisible();
+  await expect(lists.locator('a[aria-current="page"]')).toHaveText("Home");
+  await page.locator(NEW_MENU).click();
+  await expect(page.locator(`${NEW_ITEMS}`)).toHaveText(["Page", "Project"]);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(`${NEW_ITEMS}`).first()).toBeHidden();
+  for (const name of ["New Page", "New Project"])
+    await expect(home.getByRole("button", { name, exact: true })).toHaveCount(0);
   await expect(page.locator(".library-tab")).toHaveCount(0);
   // Let the card previews land before the capture.
-  await expect(home.locator(".home-recent .page-card-preview")).toHaveCount(5, { timeout: 30_000 });
+  await expect(home.locator(".home .page-card-preview").first()).toBeVisible({ timeout: 30_000 });
   await page.waitForLoadState("networkidle");
   await pictureChecks(page, "light");
   await capture(page, "home-1280-light");
-  complete("Home holds its four sections and none of the list controls");
 
-  await home.getByRole("link", { name: "See everything that changed" }).click();
-  await expect(page).toHaveURL(`${origin}/pages`);
+  // The same entries as rows.
+  await home.getByRole("button", { name: "List view", exact: true }).click();
+  const rows = home.locator(".home li.index-row");
+  await expect(rows).toHaveCount(projectCount + LOOSE.length);
+  await expect(home.locator(".home .index-grid")).toHaveCount(0);
+  const tide = rows.filter({ hasText: "Tide Tables" });
+  await expect(tide.locator("svg.home-project-icon")).toBeVisible();
+  await expect(tide.locator(".index-row-detail")).toHaveText("3 Pages · 3 updated today");
+  await expect(tide.getByRole("link")).toHaveAttribute("href", /^\/\?project=prj_/);
+  await capture(page, "home-list-1280-light");
+  // Title sorts the one list, Projects among the Pages, with no headings.
+  await home.getByRole("button", { name: "Title", exact: true }).click();
+  await expect(home.locator(".home h2")).toHaveCount(0);
+  await expect(rows.first()).toContainText("Allotment Rota");
+  await home.getByRole("button", { name: "Last activity", exact: true }).click();
+  await expect(page).toHaveURL(`${origin}/`);
+  complete("Home is one list of Projects and loose Pages, as a grid and as rows");
+
+  // A Project is a folder: its entry opens its listing.
+  await tide.getByRole("link").click();
+  await expect(page).toHaveURL(/\/\?project=prj_/);
+  const listing = page.locator("main.library-view");
+  await expect(listing.getByRole("heading", { level: 1 })).toHaveText("Tide Tables 3 Pages");
+  await expect(listing.locator(".library-project-banner-desc")).toHaveText(
+    "Tide Tables working notes.",
+  );
+  await expect(listing.getByRole("link", { name: "Read more about Tide Tables" })).toHaveAttribute(
+    "href",
+    /^\/project\/prj_/,
+  );
+  await expect(listing.locator(".index-row-link")).toHaveCount(3);
+  await expect(listing.getByRole("group", { name: "Sort" })).toBeVisible();
+  await expect(listing.getByRole("button", { name: "Grid view", exact: true })).toBeVisible();
+  // In a Project's listing the New menu's Page says where it lands.
+  await expect(lists.locator('a[aria-current="page"]')).toHaveCount(0);
+  await page.locator(NEW_MENU).click();
+  await expect(page.locator(NEW_ITEMS).first()).toHaveText("Page in Tide Tables");
+  await page.keyboard.press("Escape");
+  const search = page.locator('header input[type="search"]');
+  await expect(search).toHaveAttribute("placeholder", "Search in Tide Tables");
+  await search.fill("gauge");
+  await expect(listing).toContainText("Gauge repair log");
+  await expect(listing).not.toContainText("Harbour readings");
+  await expect(page).toHaveURL(/[?&]project=prj_/);
+  await search.fill("");
+  await expect(listing.locator(".index-row-link")).toHaveCount(3);
+  await page.waitForLoadState("networkidle");
+  await capture(page, "project-listing-1280-light");
+  await listing.getByRole("link", { name: "Home", exact: true }).click();
+  await expect(page).toHaveURL(`${origin}/`);
+  await expect(home.getByRole("heading", { level: 1 })).toContainText("Home");
+  await home.getByRole("button", { name: "Grid view", exact: true }).click();
+  complete("A Project's entry opens its listing, whose search stays inside it");
+
+  await page.goto(`${origin}/pages`);
   const allPages = page.locator("main.page-library");
   await expect(allPages.getByRole("heading", { level: 1 })).toContainText("All Pages");
   await expect(allPages.getByRole("link", { name: "Home", exact: true })).toHaveAttribute(
@@ -510,8 +559,8 @@ try {
   await capture(page, "all-pages-1280-light");
   await allPages.getByRole("link", { name: "Home", exact: true }).click();
   await expect(page).toHaveURL(`${origin}/`);
-  await expect(home.getByRole("heading", { name: "Jump back in" })).toBeVisible();
-  complete("See everything that changed opens the full list, and Home returns");
+  await expect(home.getByRole("heading", { level: 1 })).toContainText("Home");
+  complete("/pages lists every Page, and Home returns");
 
   await page.keyboard.press("/");
   await page.keyboard.type("tide");
@@ -521,19 +570,18 @@ try {
   await capture(page, "home-search-1280-light");
   await page.keyboard.press("Escape");
   await page.goto(`${origin}/`);
-  await expect(home.getByRole("heading", { name: "Jump back in" })).toBeVisible();
+  await expect(home.getByRole("heading", { level: 1 })).toContainText("Home");
   complete("A search at Home shows the list");
 
-  await home.getByRole("link", { name: "All 11 Projects" }).click();
-  await expect(page).toHaveURL(`${origin}/projects`);
-  // Every Project, in Home's order, each with a count from its own request.
-  await projectsScreen(page, "projects-1280-light", 11, "Choir Parts");
+  await page.goto(`${origin}/projects`);
+  // Every Project, last active first, each with a count from its own request.
+  await projectsScreen(page, "projects-1280-light", projectCount, "Choir Parts");
   const covers = page.locator("main.projects-view .home-projects > li");
   await expect(covers.locator(".home-project-description").first()).toBeVisible();
   await expect(covers.locator(".home-meta").first()).toContainText(/\d+ Pages?/);
   await covers.first().getByRole("link").click();
-  await expect(page).toHaveURL(/\/project\/prj_/);
-  complete("All Projects opens /projects, which shows every Project as a cover");
+  await expect(page).toHaveURL(/\/\?project=prj_/);
+  complete("/projects shows every Project as a cover, which leads to its listing");
 
   for (const [scheme, width] of [
     ["dark", 1280],
@@ -544,24 +592,44 @@ try {
   ] as const) {
     const view = await open("dev@localhost", scheme, width);
     const main = view.locator("main.library-home");
-    await expect(main.locator(".home-projects > li")).toHaveCount(8);
-    await expect(main.locator(".home-recent .page-card-preview")).toHaveCount(5, {
+    await expect(main.locator(".home .home-project")).toHaveCount(projectCount);
+    await expect(main.locator(".home .index-card")).toHaveCount(LOOSE.length);
+    await expect(main.locator(".home .page-card-preview").first()).toBeVisible({
       timeout: 30_000,
     });
     await view.waitForLoadState("networkidle");
     assert.ok(await noSidewaysScroll(view), `no sideways overflow at ${width}px ${scheme}`);
     if (width <= 1024) {
       await expect(view.locator("header nav.home-lists")).toHaveCount(0);
-      await expect(main.locator(".home-recent-head nav.home-lists")).toBeVisible();
+      await expect(view.locator("nav.home-lists.dashboard-lists")).toBeVisible();
     } else {
       await expect(view.locator("header nav.home-lists")).toBeVisible();
     }
     await pictureChecks(view, scheme);
     if (width === 390) {
-      for (const name of ["New Page", "New Project"]) {
+      for (const name of ["Last activity", "Title", "List view"]) {
         const box = await view.getByRole("button", { name, exact: true }).boundingBox();
         assert.ok(box && box.height >= 44, `${name} is a 44px touch target on a phone`);
       }
+      const targets = [view.locator(NEW_MENU), ...(await view.locator("nav.home-lists a").all())];
+      await view.locator(NEW_MENU).click();
+      targets.push(...(await view.locator(NEW_ITEMS).all()));
+      for (const target of targets) {
+        const box = await target.boundingBox();
+        assert.ok(box && box.height >= 44, "the header's links and New are 44px touch targets");
+      }
+      await view.keyboard.press("Escape");
+      // One column of rows, each tall enough to touch.
+      await main.getByRole("button", { name: "List view", exact: true }).click();
+      const phoneRows = main.locator(".home li.index-row");
+      await expect(phoneRows).toHaveCount(projectCount + LOOSE.length);
+      for (const index of [0, projectCount]) {
+        const box = await phoneRows.nth(index).boundingBox();
+        assert.ok(box && box.height >= 44, `row ${index} is a 44px touch target on a phone`);
+      }
+      assert.ok(await noSidewaysScroll(view), `no sideways overflow in Home's rows (${scheme})`);
+      await capture(view, `home-list-${width}-${scheme}`);
+      await main.getByRole("button", { name: "Grid view", exact: true }).click();
       // Verify ultra-narrow phones (320px) also fit the header without horizontal overflow.
       await view.setViewportSize({ width: 320, height: 800 });
       assert.ok(await noSidewaysScroll(view), `no sideways overflow at 320px ${scheme}`);
@@ -577,7 +645,8 @@ try {
       assert.ok(await noSidewaysScroll(view), `no sideways overflow on /pages at ${width}px`);
       await capture(view, `all-pages-${width}-${scheme}`);
     }
-    if (width !== 768) await projectsScreen(view, `projects-${width}-${scheme}`, 11, "Choir Parts");
+    if (width !== 768)
+      await projectsScreen(view, `projects-${width}-${scheme}`, projectCount, "Choir Parts");
     await view.context().close();
   }
   complete("Home and /projects stack at 390px and read in dark");
@@ -589,9 +658,9 @@ try {
     ["dark", 390],
   ] as const) {
     const view = await open("bob@localhost", scheme, width);
-    await expect(view.locator(".home-recent")).toHaveCount(0);
-    await expect(view.locator(".home-loose")).toHaveCount(0);
-    await expect(view.getByRole("button", { name: "New Page", exact: true })).toBeVisible();
+    await expect(view.locator("main.library-home")).toBeVisible();
+    await expect(view.locator(".home")).toHaveCount(0);
+    await expect(view.locator(NEW_MENU)).toBeVisible();
     await view.waitForLoadState("networkidle");
     assert.ok(await noSidewaysScroll(view), `no sideways overflow when empty at ${width}px`);
     await capture(view, `home-empty-${width}-${scheme}`);
@@ -622,39 +691,21 @@ try {
   for (const [scheme, width] of SCREENS) {
     const view = await open("bob@localhost", scheme, width);
     const main = view.locator("main.library-home");
-    await expect(main.locator(".home-recent > li")).toHaveCount(5);
-    await expect(main.locator(".home-heading")).toHaveText([
-      "Jump back in",
-      "Projects",
-      "Loose Pages",
-    ]);
-    await expect(main.locator(".home-projects")).toHaveCount(0);
-    await expect(main.locator(".home-loose")).toHaveCount(0);
-    await expect(main.getByRole("button", { name: "New Project", exact: true })).toBeVisible();
-    const list = main.locator("section", {
-      has: view.getByRole("heading", { name: "Loose Pages", exact: true }),
-    });
-    await expect(list.locator(".home-caption")).toHaveText(
-      `${SPARSE_FIRST} Pages, not in a Project`,
+    await expect(main.getByRole("heading", { level: 1 })).toHaveText(
+      `Home ${SPARSE_FIRST} Loose Pages`,
     );
-    await expect(list.locator(".home-row")).toHaveCount(12);
-    await expect(main.locator(".home-recent .page-card-preview")).toHaveCount(5, {
+    await expect(main.locator(".home .home-project")).toHaveCount(0);
+    await expect(main.locator(".home .index-card")).toHaveCount(SPARSE_FIRST);
+    await expect(view.locator(NEW_MENU)).toBeVisible();
+    await expect(main.locator(".home .page-card-preview").first()).toBeVisible({
       timeout: 30_000,
     });
     await view.waitForLoadState("networkidle");
     assert.ok(await noSidewaysScroll(view), `no sideways overflow with no Projects at ${width}px`);
     await capture(view, `home-no-projects-${width}-${scheme}`);
-    if (scheme === "light") {
-      await list.getByRole("link", { name: `All ${SPARSE_FIRST} Loose Pages` }).click();
-      await expect(view).toHaveURL(`${origin}${LOOSE_LIST}`);
-      await expect(view.locator(".index-card-link")).toHaveCount(SPARSE_FIRST);
-      // The way back is Home.
-      await view.getByRole("link", { name: "Home", exact: true }).click();
-      await expect(view).toHaveURL(`${origin}/`);
-    }
     await view.context().close();
   }
-  complete("Pages and no Projects: Loose Pages is the main list");
+  complete("Pages and no Projects: the loose Pages are Home's list");
 
   // A few Projects and many Loose Pages. The Projects' Pages are the newest.
   for (const [index, title] of SPARSE.slice(SPARSE_FIRST, SPARSE_FIRST + SPARSE_MORE).entries())
@@ -669,7 +720,7 @@ try {
     if (title !== SPARSE_PROJECTS[0][0]) continue;
     for (const [scheme, width] of SCREENS) {
       const view = await open("bob@localhost", scheme, width);
-      await expect(view.locator("main.library-home .home-projects > li")).toHaveCount(1);
+      await expect(view.locator("main.library-home .home .home-project")).toHaveCount(1);
       await projectsScreen(view, `projects-one-${width}-${scheme}`, 1, title);
       await view.context().close();
     }
@@ -678,29 +729,22 @@ try {
   for (const [scheme, width] of SCREENS) {
     const view = await open("bob@localhost", scheme, width);
     const main = view.locator("main.library-home");
-    await expect(main.locator(".home-projects > li")).toHaveCount(SPARSE_PROJECTS.length);
-    const card = main.locator(".home-loose");
-    await expect(card).toContainText(`${looseTotal} Pages, not in a Project`);
-    await expect(card.locator(".home-loose-pages > li")).toHaveCount(4);
-    await expect(main.getByRole("heading", { name: "Also changed" })).toBeVisible();
-    const [projects, loose] = await Promise.all([
-      main.locator(".home-projects").boundingBox(),
-      card.boundingBox(),
-    ]);
-    assert.ok(
-      projects && loose && loose.y >= projects.y + projects.height,
-      `the Loose Pages card sits below Projects at ${width}px`,
+    await expect(main.getByRole("heading", { level: 1 })).toHaveText(
+      `Home ${SPARSE_PROJECTS.length} Projects · ${looseTotal} Loose Pages`,
     );
-    await expect(main.locator(".home-recent .page-card-preview")).toHaveCount(5, {
+    await expect(main.locator(".home .home-project")).toHaveCount(SPARSE_PROJECTS.length);
+    await expect(main.locator(".home .index-card")).toHaveCount(looseTotal);
+    // The Projects' Pages are the newest, so the Projects lead.
+    await expect(main.locator(".home .home-project, .home .index-card").first()).toContainText(
+      SPARSE_PROJECTS.at(-1)![0],
+    );
+    await expect(main.locator(".home")).not.toContainText("Table plan");
+    await expect(main.locator(".home .page-card-preview").first()).toBeVisible({
       timeout: 30_000,
     });
     await view.waitForLoadState("networkidle");
     assert.ok(await noSidewaysScroll(view), `no sideways overflow with many loose at ${width}px`);
     await capture(view, `home-many-loose-${width}-${scheme}`);
-    if (scheme === "light" && width === 390) {
-      await card.getByRole("link", { name: "See all Loose Pages" }).click();
-      await expect(view).toHaveURL(`${origin}${LOOSE_LIST}`);
-    }
     await looseScreen(view, `loose-${width}-${scheme}`, looseTotal);
     await expect(view.locator("main")).not.toContainText("Table plan");
     await expect(view.locator("main.library-view .page-card-preview").first()).toBeVisible({
@@ -708,7 +752,9 @@ try {
     });
     await view.context().close();
   }
-  complete("A few Projects and many Loose Pages: the card counts them all and opens their list");
+  complete(
+    "A few Projects and many loose Pages: Home lists them all, and the Loose Pages view too",
+  );
 
   const long = await mcp(
     "manage_project",
@@ -736,21 +782,18 @@ try {
     await expect(account).toHaveAccessibleName("Account, using 818 of 900 Pages");
     await expect(account.locator(".account-usage-dot")).toBeVisible();
     await expect(view.locator(".quota-banner")).toHaveCount(0);
-    await expect(main.locator(".home-projects .home-meta")).toHaveText([
-      `${LONG_PAGES} Pages`,
+    // Home's listing loaded 50 Pages, all of one Project. Each Project's
+    // count is its record's, and the loose Pages are counted unseen.
+    await expect(main.locator(".home .home-meta")).toHaveText([
+      new RegExp(`^${LONG_PAGES} Pages · \\d+ updated today$`),
       "2 Pages",
       "2 Pages",
     ]);
-    const card = main.locator(".home-loose");
-    await expect(card).toContainText(`${looseTotal} Pages, not in a Project`);
-    await expect(card.locator(".home-loose-pages")).toHaveCount(0);
-    if (width === 1280) {
-      const [box, link] = await Promise.all([
-        card.boundingBox(),
-        card.getByRole("link", { name: "See all Loose Pages" }).boundingBox(),
-      ]);
-      assert.ok(box && link && box.x + box.width - (link.x + link.width) < 20, "See all ends it");
-    }
+    await expect(main.getByRole("heading", { level: 1 })).toContainText(
+      `${looseTotal} Loose Pages`,
+    );
+    await expect(main.locator(".home .index-card")).toHaveCount(0);
+    await expect(main.getByRole("button", { name: "Load more Pages" })).toBeVisible();
     await view.waitForLoadState("networkidle");
     assert.ok(await noSidewaysScroll(view), `no sideways overflow near the limit at ${width}px`);
     await capture(view, `home-near-limit-${width}-${scheme}`);
@@ -771,7 +814,7 @@ try {
     await view.context().close();
   }
   complete(
-    "Newest Pages all in one Project, near the limit: true counts, usage in the menu, a banner at the limit",
+    "Newest Pages all in one Project, near the limit: true counts, Load more, usage in the menu, a banner at the limit",
   );
 
   assert.deepEqual(report.errors, [], `unexpected pageerrors: ${report.errors.join("; ")}`);

@@ -420,7 +420,9 @@ try {
     await route.fallback();
   });
   await owner.goto(origin);
-  const newPage = owner.getByRole("button", { name: "New Page", exact: true });
+  // The header's New menu; its first choice is a Page.
+  const newPage = owner.locator("header details.header-new .menu-popover button").first();
+  await owner.locator("header details.header-new > summary").click();
   await newPage.click();
   await expect(newPage).toBeDisabled();
   await owner.getByRole("link", { name: PRODUCT_NAME, exact: true }).click();

@@ -1,15 +1,14 @@
-// Home's sections over the library's loaded rows and the account's Projects.
+// Home's one list over the library's loaded rows and the account's Projects.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  HOME_ALSO,
-  HOME_PROJECTS,
-  HOME_RECENT,
-  homePreviewRows,
-  homeSections,
+  homeCardRows,
+  homeEntries,
+  homeNote,
   isLoose,
   pageCountLabel,
-  projectsCaption,
+  projectCovers,
+  projectLine,
 } from "./library-home.ts";
 import { groupAccent } from "./library-groups.ts";
 import { pageRow, projectTitles } from "./listing.ts";
@@ -40,30 +39,127 @@ const rows = (...items) =>
   );
 const ids = (list) => list.map((row) => row.id);
 
-test("Jump back in takes the first rows, Also changed the next, and held rows take no place", () => {
+const NOW = "2026-12-22T12:00:00.000Z";
+const options = { now: NOW, timeZone: "UTC", locale: "en-US" };
+/** Each section as its label and its entries, a Project as `prj:<title>`. */
+const outline = (home) =>
+  home.sections.map((section) => [
+    section.label,
+    section.rows.map((entry) =>
+      entry.kind === "project" ? `prj:${entry.project.title}` : entry.row.title,
+    ),
+  ]);
+
+test("Home mixes Projects and loose Pages, newest activity first, under date headings", () => {
   const listed = rows(
     [1, 1],
-    [2, null, { shared: true, held: true }],
-    [3],
-    [4, 2],
-    [5, 1],
-    [6],
-    [7, null, { shared: true }],
-    ...Array.from({ length: 9 }, (_, index) => [8 + index, 1]),
+    [2],
+    [3, null, { shared: true }],
+    [4, null, { shared: true, held: true }],
+    [5, 2],
+    [200],
+    [2000, 1],
   );
-  const home = homeSections(listed, projects);
-  assert.deepEqual(ids(home.recent), [1, 3, 4, 5, 6].map(id));
-  assert.equal(home.recent.length, HOME_RECENT);
-  assert.deepEqual(ids(home.also), [7, 8, 9, 10, 11, 12, 13].map(id));
-  assert.equal(home.also.length, HOME_ALSO);
+  const home = homeEntries(listed, projects, options);
+  assert.deepEqual(outline(home), [
+    // Tide tables' newest Page was active 10 minutes ago, Fixture 2 at 20,
+    // the untitled Project's record at 30, Kiln log's newest Page at 50.
+    ["Today", ["prj:Tide tables", "Fixture 2", "prj:Untitled", "prj:Kiln log"]],
+    ["Yesterday", ["Fixture 200"]],
+  ]);
+  assert.equal(home.projects, 3);
+  // A Page in a Project, a shared Page and a held row are no entry.
+  assert.deepEqual(
+    home.sections.flatMap((section) => section.rows).filter((entry) => entry.kind === "page")
+      .length,
+    2,
+  );
+  for (const section of home.sections)
+    for (const entry of section.rows)
+      assert.equal(entry.id, entry.kind === "project" ? entry.project.id : entry.row.id);
+});
+
+test("a tie keeps Projects ahead of Pages, and each kind's own order", () => {
+  const tied = [
+    { project_id: prj(1), title: "Tide tables", role: "owner", updated_at: at(20) },
+    { project_id: prj(3), title: "Glaze tests", role: "owner", updated_at: at(20) },
+  ];
+  const home = homeEntries(rows([2]), tied, options);
+  assert.deepEqual(outline(home), [["Today", ["prj:Tide tables", "prj:Glaze tests", "Fixture 2"]]]);
+});
+
+test("the title sort is one section, A to Z, Projects among the Pages", () => {
+  const home = homeEntries(rows([10], [2], [5, 2]), projects, { ...options, sort: "title" });
+  assert.deepEqual(outline(home), [
+    [null, ["Fixture 2", "Fixture 10", "prj:Kiln log", "prj:Tide tables", "prj:Untitled"]],
+  ]);
+});
+
+test("a copy only this browser holds leads the dated order under its own heading", () => {
+  const listed = rows([1], [300, null, { local: true }]);
+  // pageRow marks a local copy from the catalog, not from the record.
+  listed[1] = { ...listed[1], local: true };
+  const home = homeEntries(listed, [], options);
+  assert.deepEqual(
+    home.sections.map((section) => [section.key, section.rows.map((entry) => entry.row.title)]),
+    [
+      ["device", ["Fixture 300"]],
+      ["today", ["Fixture 1"]],
+    ],
+  );
+});
+
+test("a Project's line counts its Pages and those active today", () => {
+  const counted = projects.map((project) =>
+    project.role === "owner" ? { ...project, page_count: 64 } : project,
+  );
+  const lines = (list, extra) =>
+    Object.fromEntries(
+      homeEntries(rows([1, 1], [2, 1], [200, 1], [3, 2]), list, { ...options, ...extra })
+        .sections.flatMap((section) => section.rows)
+        .filter((entry) => entry.kind === "project")
+        .map((entry) => [entry.project.title, projectLine(entry)]),
+    );
+  assert.deepEqual(lines(counted), {
+    "Tide tables": "64 Pages · 2 updated today",
+    // Another person's Project: the listing does not count it.
+    "Kiln log": "1 updated today",
+    Untitled: "64 Pages",
+  });
+  // A server that gives no counts: nothing is claimed until the listing ends.
+  assert.deepEqual(lines(projects), {
+    "Tide tables": "2 updated today",
+    "Kiln log": "1 updated today",
+    Untitled: null,
+  });
+  assert.deepEqual(lines(projects, { complete: true }), {
+    "Tide tables": "3 Pages · 2 updated today",
+    "Kiln log": "1 updated today",
+    Untitled: "0 Pages",
+  });
+});
+
+test("the line beside Home's name counts Projects and loose Pages", () => {
+  const note = (list, projectList, extra) =>
+    homeNote(homeEntries(list, projectList, { ...options, ...extra }));
+  assert.equal(
+    note(rows([1], [2], [3, 1]), projects, { looseTotal: 12 }),
+    "3 Projects · 12 Loose Pages",
+  );
+  assert.equal(note(rows([1]), [projects[0]], { looseTotal: 1 }), "1 Project · 1 Loose Page");
+  // No answer carried a count and more rows could load: a floor.
+  assert.equal(note(rows([1], [2]), []), "2+ Loose Pages");
+  assert.equal(note(rows([1], [2]), [], { complete: true }), "2 Loose Pages");
+  // A Page made on this device is loose before the listing counts it.
+  assert.equal(note(rows([1], [2]), [], { looseTotal: 1 }), "2 Loose Pages");
+  assert.equal(note(rows([3, 1]), projects, { looseTotal: 0 }), "3 Projects");
+  assert.equal(note([], null), null);
 });
 
 test("a Project's count, activity and cover come from its loaded rows", () => {
-  const home = homeSections(rows([1, 2], [2, 1], [3, 2], [4, 2], [5]), projects, {
-    complete: true,
-  });
+  const covers = projectCovers(rows([1, 2], [2, 1], [3, 2], [4, 2], [5]), projects, true);
   assert.deepEqual(
-    home.projects.map(({ id: project, title, count, exact, shared, activityAt, previews }) => ({
+    covers.map(({ id: project, title, count, exact, shared, activityAt, previews }) => ({
       project,
       title,
       count,
@@ -105,18 +201,19 @@ test("a Project's count, activity and cover come from its loaded rows", () => {
       },
     ],
   );
-  assert.equal(home.projectTotal, 3);
-  for (const project of home.projects)
+  for (const project of covers) {
     assert.equal(project.accent, groupAccent({ key: `project:${project.id}` }).accent);
+    assert.equal(project.href, `/?project=${project.id}`, "a cover leads to the listing");
+  }
 });
 
 test("an unfinished listing takes a Project's count from its record, and guesses none", () => {
   const counted = projects.map((project) =>
     project.role === "owner" ? { ...project, page_count: 7 } : project,
   );
-  const labels = (list, options) =>
+  const labels = (list, complete = false) =>
     Object.fromEntries(
-      homeSections(rows([1, 2], [2, 1]), list, options).projects.map((project) => [
+      projectCovers(rows([1, 2], [2, 1]), list, complete).map((project) => [
         project.id,
         pageCountLabel(project),
       ]),
@@ -128,39 +225,17 @@ test("an unfinished listing takes a Project's count from its record, and guesses
   // is malformed: neither shows. A finished listing decides.
   for (const page_count of [0, -5])
     assert.deepEqual(labels([{ ...projects[0], page_count }]), { [prj(1)]: null });
-  assert.deepEqual(labels([counted[0]], { complete: true }), { [prj(1)]: "1 Page" });
+  assert.deepEqual(labels([counted[0]], true), { [prj(1)]: "1 Page" });
 });
 
 test("a Project record changed after its newest Page takes the record's time", () => {
-  const [cover] = homeSections(rows([6, 3]), [projects[2]]).projects;
+  const [cover] = projectCovers(rows([6, 3]), [projects[2]]);
   assert.equal(cover.activityAt, at(30));
 });
 
-test("Home shows at most eight Projects and counts them all", () => {
-  const many = Array.from({ length: 11 }, (_, index) => ({
-    project_id: prj((index + 5).toString(16)),
-    title: `Shelf ${index}`,
-    role: "owner",
-    updated_at: at(index),
-  }));
-  const home = homeSections([], many);
-  assert.equal(home.projects.length, HOME_PROJECTS);
-  assert.equal(home.projectTotal, 11);
-  assert.deepEqual(
-    home.projects.map((project) => project.title),
-    many.slice(0, 8).map((project) => project.title),
-  );
-  assert.equal(projectsCaption(8, 11), "8 of 11, last active first");
-  assert.equal(projectsCaption(3, 3), "Last active first");
-});
-
 test("Loose Pages are the account's own Pages in no Project", () => {
-  const listed = rows([1], [2, 1], [3, null, { shared: true }], [4], [5], [6], [7]);
-  assert.deepEqual(listed.map(isLoose), [true, false, false, true, true, true, true]);
-  const home = homeSections(listed, projects);
-  assert.deepEqual(ids(home.loose.rows), [1, 4, 5, 6].map(id));
-  assert.deepEqual([home.loose.count, home.loose.exact], [5, false]);
-  assert.equal(homeSections(rows([2, 1]), projects).loose, null);
+  const listed = rows([1], [2, 1], [3, null, { shared: true }], [4]);
+  assert.deepEqual(listed.map(isLoose), [true, false, false, true]);
 });
 
 test("a count is a floor until the listing ends, and says nothing when nothing loaded", () => {
@@ -172,69 +247,16 @@ test("a count is a floor until the listing ends, and says nothing when nothing l
   assert.equal(pageCountLabel({ count: 0, exact: false }), null);
 });
 
-test("each previewed row is asked for once, in reading order", () => {
-  const home = homeSections(rows([1], [2, 1], [3, 1], [4]), projects);
-  assert.deepEqual(ids(homePreviewRows(home)), [1, 2, 3, 4].map(id));
+test("the grid's card rows: a cover's previews and each loose Page, once, in reading order", () => {
+  const home = homeEntries(rows([1], [2, 1], [3, 1], [4, 1], [5]), projects, options);
+  // Tide tables leads (its newest Page, 20 minutes ago, follows Fixture 1).
+  assert.deepEqual(ids(homeCardRows(home.sections)), [1, 2, 3, 5].map(id));
 });
 
-test("no rows and no Projects leave every section empty", () => {
-  assert.deepEqual(homeSections([], null), {
-    recent: [],
-    projects: [],
-    projectTotal: 0,
-    projectsKnown: true,
-    loose: null,
-    also: [],
+test("no rows and no Projects leave Home empty", () => {
+  assert.deepEqual(homeEntries([], null, options), {
+    sections: [],
+    projects: 0,
+    loose: { count: 0, exact: false },
   });
-});
-
-test("an account with no Projects gets Loose Pages as its list, and Also changed keeps the rest", () => {
-  const list = rows(
-    ...Array.from({ length: 16 }, (_, n) => [n + 1]),
-    [17, null, { shared: true }],
-    [18, null, { shared: true }],
-  );
-  const home = homeSections(list, [], { complete: false, looseTotal: 40 });
-  assert.equal(home.loose.main, true);
-  assert.deepEqual(
-    home.loose.rows.map((row) => row.id),
-    list.slice(0, 12).map((row) => row.id),
-    "the list starts at the newest Page, whatever Jump back in shows",
-  );
-  assert.deepEqual([home.loose.count, home.loose.exact, home.loose.more], [40, true, true]);
-  assert.deepEqual(
-    home.also.map((row) => row.id),
-    [id(17), id(18)],
-    "a Page in the list is not listed again",
-  );
-  assert.deepEqual(homePreviewRows(home), home.recent, "the list draws no previews");
-
-  const few = homeSections(rows([1], [2]), [], { complete: true, looseTotal: 2 });
-  assert.deepEqual([few.loose.rows.length, few.loose.more], [2, false]);
-  assert.deepEqual(few.also, []);
-});
-
-test("with Projects, Loose Pages is a card of the newest four with the listing's own count", () => {
-  const list = rows([1, 1], [2], [3], [4], [5], [6], [7]);
-  const home = homeSections(list, projects, { complete: false, looseTotal: 212 });
-  assert.equal(home.loose.main, false);
-  assert.deepEqual(
-    home.loose.rows.map((row) => row.id),
-    [id(2), id(3), id(4), id(5)],
-  );
-  assert.equal(pageCountLabel(home.loose), "212 Pages");
-  assert.equal(home.loose.more, true);
-  // Every loaded row is in a Project: the count alone says Loose Pages exist.
-  const none = homeSections(rows([1, 1]), projects, { looseTotal: 3 });
-  assert.deepEqual([none.loose.rows, none.loose.count, none.loose.more], [[], 3, true]);
-  // A Page made on this device is loose before the listing counts it.
-  const ahead = homeSections(rows([1], [2]), projects, { looseTotal: 1 });
-  assert.equal(ahead.loose.count, 2);
-});
-
-test("until list_projects answers, Home shows neither Projects nor Loose Pages", () => {
-  const home = homeSections(rows([1], [2]), [], { looseTotal: 2, projectsKnown: false });
-  assert.equal(home.projectsKnown, false);
-  assert.equal(home.loose, null);
-  assert.equal(home.recent.length, 2);
 });

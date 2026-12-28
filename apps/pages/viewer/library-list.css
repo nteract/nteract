@@ -1,105 +1,21 @@
-/* The library's list (LibraryList.tsx): group headings and folds, the
-   grouping switch, the display toggle, the Project filter's banner and the
-   Projects a search matches. Injected by that chunk
-   (scripts/browser-lazy-styles.mjs), after app.css. */
-.index-display {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-inline-start: auto;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--card);
+/* The library's list (LibraryList.tsx): group headings and folds, a
+   Project's listing head and the Projects a search matches. Injected by
+   that chunk (scripts/browser-lazy-styles.mjs), after app.css. The sort
+   switch, the display toggle and the head's action row are in style.css:
+   Home draws them without this chunk. */
+/* A Project's listing head (ProjectBanner): a plain page header. ListHeader,
+   with the Project's folder in its accent before the name, then the intro
+   as text: no box, tint or border. */
+.library-project-banner-icon {
+  width: 0.9em;
+  height: 0.9em;
+  margin-inline-end: 0.35em;
+  vertical-align: -0.08em;
+  color: var(--project-accent, var(--muted-foreground));
 }
-.index-display .index-display-button {
-  width: 32px;
-  height: 30px;
-  border: 0;
-  border-radius: 0.35rem;
-  color: var(--muted-foreground);
-}
-.index-display .index-display-button:hover:not(:disabled):not([aria-pressed="true"]) {
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
-  color: var(--foreground);
-}
-.index-display .index-display-button[aria-pressed="true"],
-.index-display .index-display-button[aria-pressed="true"]:hover {
-  background: var(--accent);
-  color: var(--foreground);
-}
-.index-display .index-display-button:focus-visible {
-  outline-offset: 0;
-}
-@media (max-width: 640px) {
-  .index-display .index-display-button {
-    width: 44px;
-    height: 44px;
-  }
-}
-.library-project-banner {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem 1.25rem;
-  margin: 0 0 0.9rem;
-  padding: 0.7rem 0.9rem;
-  border: 1px solid color-mix(in srgb, var(--project-accent) 38%, var(--border));
-  border-radius: 0.65rem;
-  background: color-mix(in srgb, var(--project-accent) 7%, var(--background));
-  font-size: 0.875rem;
-}
-/* A list screen's head: ListHeader base rules live in style.css so /projects
-   and /inbox share them; below 960px New Page stays anchored top-right while
-   the list controls wrap cleanly onto the next row. */
-.library-list-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin-inline-start: auto;
-}
-.library-list-actions .library-options {
-  margin-inline-start: 0;
-  padding-bottom: 0;
-}
-.library-list-create {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-@media (max-width: 960px) {
-  .library-list-actions {
-    display: contents;
-  }
-  .library-list-create {
-    order: 2;
-    margin-inline-start: auto;
-  }
-  .library-list-heading .library-options {
-    order: 3;
-    width: 100%;
-  }
-}
-@media (max-width: 640px) {
-  .library-list-create {
-    min-height: 44px;
-  }
-}
-/* Grid cards carry the Page's age at the right end of their footer meta row. */
-.index-card-meta .index-time {
-  flex: none;
-  margin-inline-start: auto;
-  color: var(--muted-foreground);
-  font-size: 0.78rem;
-  font-weight: 400;
-}
-.index-card-access {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted-foreground);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.library-project-intro {
+  margin: 0 0 1rem;
+  font-size: 0.9rem;
 }
 /* A list's controls now sit in ListHeader; this bar holds only the loading progress strip. */
 .library-controls-plain {
@@ -107,34 +23,32 @@
   margin-bottom: 0;
   border-bottom: 0;
 }
-.library-project-banner-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  flex: 1 1 0;
-  min-width: 0;
-}
-.library-project-banner-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-}
-.library-project-banner-title {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
 .library-project-banner-desc {
-  color: var(--muted-foreground);
-  font-size: 0.84rem;
-  line-height: 1.45;
+  display: -webkit-box;
+  max-width: 70ch;
+  margin: 0 0 0.35rem;
+  overflow: hidden;
+  line-height: 1.5;
   overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
-.library-project-banner-actions {
-  flex: none;
-  display: flex;
+.library-project-about {
+  display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.library-project-about:hover {
+  color: var(--foreground);
+}
+@media (max-width: 640px) {
+  .library-project-about {
+    min-height: 44px;
+  }
 }
 .library-matching-projects {
   margin: 0 0 1.25rem;
@@ -179,70 +93,6 @@ a.library-matching-project-link:hover {
   font-size: 0.85rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
-}
-.library-group-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--card);
-}
-.library-group-switch-button {
-  min-height: 30px;
-  padding: 0 0.65rem;
-  border: 0;
-  border-radius: 0.35rem;
-  color: var(--muted-foreground);
-  font-size: 0.85rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.library-group-switch-button:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
-  color: var(--foreground);
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
-}
-.library-group-switch-button[aria-pressed="true"],
-.library-group-switch-button[aria-pressed="true"]:hover:not([aria-disabled="true"]) {
-  background: var(--accent);
-  color: var(--foreground);
-}
-/* Sort: two equal segments over one thumb. The thumb sits under the chosen
-   segment and slides to the other; the segments themselves stay clear. */
-.library-sort-switch {
-  position: relative;
-  display: inline-grid;
-  grid-template-columns: 1fr 1fr;
-}
-.library-sort-switch::before {
-  content: "";
-  position: absolute;
-  inset-block: 2px;
-  inset-inline-start: 2px;
-  width: calc((100% - 6px) / 2);
-  border-radius: 0.35rem;
-  background: var(--accent);
-  transition: transform 160ms ease;
-}
-.library-sort-switch[data-chosen="1"]::before {
-  transform: translateX(calc(100% + 2px));
-}
-.library-sort-switch .library-group-switch-button {
-  position: relative;
-}
-.library-sort-switch .library-group-switch-button[aria-pressed="true"],
-.library-sort-switch .library-group-switch-button[aria-pressed="true"]:hover {
-  background: transparent;
-}
-@media (prefers-reduced-motion: reduce) {
-  .library-sort-switch::before {
-    transition: none;
-  }
-}
-.library-group-switch-button[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 /* Group sections: a heading row per group, then its rows. On desktop the
    heading sticks under the app header while its rows scroll past. The
@@ -458,43 +308,6 @@ a.library-matching-project-link:hover {
   }
 }
 @media (max-width: 640px) {
-  .library-group-switch {
-    flex: 1 1 100%;
-  }
-  .library-group-switch-button {
-    flex: 1 1 0;
-    min-height: 40px;
-  }
-  /* Sort shares its row with Grid/List and takes what is left. */
-  .library-group-switch.library-sort-switch {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .library-sort-switch .library-group-switch-button {
-    min-height: 44px;
-  }
-  .library-project-banner {
-    flex-wrap: wrap;
-    gap: 0.65rem;
-  }
-  .library-project-banner-info {
-    flex: 1 1 100%;
-  }
-  .library-project-banner-actions {
-    flex-wrap: wrap;
-  }
-  .library-project-banner-actions .library-project-add,
-  .library-project-banner-actions .library-project-open {
-    min-height: 40px;
-  }
-  .library-project-clear {
-    width: 40px;
-    height: 40px;
-  }
-  .index-display .index-display-button {
-    width: 44px;
-    height: 44px;
-  }
   .library-group-heading,
   .library-group-toggle {
     min-height: 44px;

@@ -24,8 +24,8 @@ const complete = createStepLogger("Home boot E2E", report);
 const browser = await launchSmokeBrowser();
 const WIDE = { width: 1440, height: 900 };
 const NARROW = { width: 390, height: 844 };
-// A Page link on Home (/): a card of Jump back in.
-const ROWS = ".home-card-link";
+// A Page link on Home (/): a loose Page's row or card.
+const ROWS = '.home a[href^="/p/"]';
 
 const signIn = (email) =>
   signInLocal(browser, origin, email, { viewport: WIDE, initScripts: [keepListView] });

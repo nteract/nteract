@@ -5358,35 +5358,51 @@ Project, 50 rows, at most 4 requests at once. The answer fills the cover's
 previews, its age and its count. Past 50 Pages the count is the record's
 `page_count`, or "50+ Pages" for a Project another person owns. An answer never moves a cover. The Pages library, at `/pages`,
 shows the Pages `list_pages` returns, including Pages in Projects; an owned
-Page's row links its Project, and a shared row never does. Home, at `/`, is a
-summary of the same listing's first page and the account's Projects
-([library-home.ts](viewer/library-home.ts) `homeSections`):
+Page's row links its Project's listing, and a shared row never does. Home, at
+`/`, is the top level: the account's Projects and its Pages in no Project in
+one list, newest activity first, under the library's date groups
+([library-home.ts](viewer/library-home.ts) `homeEntries`):
 
-- **Jump back in:** the 5 most recently active Pages, each with its card
-  preview, its Project (or Loose Pages) and its age.
-- **Projects:** up to 8, last active first, with a link to `/projects`. A cover
-  shows two of the Project's Page previews on a tint of its accent
-  (`groupAccent`). A Project's age comes from the loaded rows. Its Page count
-  is `list_projects`' `page_count`, exact however many rows have loaded. A
-  Project another person owns shows no count, and `list_projects` carries no
-  member count, so for one Home says only "Shared with you".
-- **Loose Pages:** the account's Pages in no Project. The count is
-  `list_pages`' `loose_count`, so it is exact however many rows have loaded.
-  With Projects it is one card of the newest 4, below Projects at every
-  width, that links to `/pages?show=owned&project=none`. With no Projects it
-  is Home's main list: up to 12 rows of title and age, under a Projects
-  heading that holds only New Project.
-- **Also changed:** the next 7 rows, and a link to `/pages`. When Loose Pages
-  is the main list, it keeps only the rows that are not in that list.
+- **A Project** shows a folder icon in its accent (`groupAccent`), its name,
+  and "N Pages", with "· M updated today" when any were. Its time is its
+  newest loaded Page's activity, else the record's `updated_at`. The count is
+  `list_projects`' `page_count`, exact however many rows have loaded. A
+  Project another person owns carries no count, and `list_projects` carries
+  no member count, so for one Home says only "Shared with you". It links to
+  the Project's listing, `/?project=<id>`
+  ([routes.ts](shared/routes.ts) `projectListingPath`).
+- **A Page in no Project** is the library's row or card. A Page shared with
+  the account that is in no Project is not on Home; it is on Shared with you.
 
-A section with nothing to show is left out. Until `list_projects` answers,
-Home shows neither Projects nor Loose Pages, since their shape depends on
-whether the account has a Project.
+Home has the library's Sort switch (Last activity, Title) and the grid or
+list display the browser remembers, and no grouping switch. Under Title the
+list is one section. In the grid a Project is its cover: two of its Page
+previews on a tint of its accent. Home's note counts the Loose Pages from
+`list_pages`' `loose_count`. Until `list_projects` answers, Home shows the
+loading skeleton, since its entries depend on the account's Projects.
 
-Home has no Sort, display or grouping controls. Where a tab row would sit it
-links to the lists: All Pages (`/pages`), Shared with you (`/?show=shared`)
-and Trash (`/trash`). A search, or any `show`, `sort`, `project` or `group` in
-the address at `/`, shows the list there instead.
+A search, or a `show` or `project` in the address at `/`, shows the list there
+instead.
+
+A Project's listing, `/?project=<id>`, is the folder a person steps into. Its
+head (`ProjectBanner` in [LibraryList.tsx](viewer/LibraryList.tsx)) is a Home
+link, the Project's name beside its folder icon, its Page count, and its
+description cut to three lines with "Read more", or "About this Project"
+when it has none. Both lead to the Project's own content at `/project/<id>`.
+The listing keeps Sort and the display. The header's search covers the
+Project when the account owns it ("Search in <name>"); for a Project another
+person owns it searches everything. Breadcrumbs, the Project link over a
+Page, the rail's Project link, a matching Project in a search and a
+`/projects` cover all lead to the listing.
+
+Every dashboard screen (Home, a listing, `/pages`, Shared with you, Trash,
+Inbox and `/projects`) has the same header: links to Home, Shared with you
+(`/?show=shared`) and Trash (`/trash`), the current one marked with
+`aria-current="page"`; the search; Inbox; and one New menu with Page and
+Project (`HomeListNav` in [Library.tsx](viewer/Library.tsx), placed by
+[main.tsx](viewer/main.tsx)). At 1024px and below the links take a line of
+their own above the screen. In a listing of a Project the account owns or
+edits, Page makes the Page in that Project and the menu says so.
 
 What Home and `/pages` show when the plain view lists no Pages:
 
@@ -5398,32 +5414,32 @@ What Home and `/pages` show when the plain view lists no Pages:
 | No Projects, and `/api/starters` is in flight | Get started, with a skeleton in place of the examples |
 | No Projects, and `/api/starters` failed | Get started, with Try again in place of the examples |
 | No Projects, and the deployment offers no starters | "No Pages yet. Start one with New Page." |
-| Projects | Home shows its Project covers; `/pages` shows the same line |
+| Projects | Home lists its Projects; `/pages` shows the same line |
 | The account can't write | "No Pages yet. Pages shared with you appear under Shared with you." |
 
 No browser sign-in reaches the last row today: every cookie session can write.
 
 Every index screen shares one head (`ListHeader` in
 [IndexViews.tsx](viewer/IndexViews.tsx)): a Home link, the screen's name with
-a note beside it, and at most one primary button.
+a note beside it, and at most one primary button. Making a Page is the
+header's New menu, so no head has a New Page button.
 
 | Screen | Address | Name | Note | Button |
 | --- | --- | --- | --- | --- |
-| All Pages | `/pages` | All Pages | count | New Page |
+| All Pages | `/pages` | All Pages | count | none |
 | Shared with you | `/?show=shared` | Shared with you | count and people ("9 Pages · 3 people") | none; By person / By date and the display sit there |
-| Loose Pages | `/pages?show=owned&project=none` | Loose Pages | `loose_count` | New Page |
-| Search | `q` on any of them | Search results | the list searched, when it is not All Pages | New Page, on All Pages and Loose Pages |
+| Loose Pages | `/pages?show=owned&project=none` | Loose Pages | `loose_count` | none |
+| A Project | `/?project=<id>` | the Project's name | count | none |
+| Search | `q` on any of them | Search results | the list searched, when it is not All Pages | none |
 | Trash | `/trash` | Trash | count | Empty Trash |
 | Projects | `/projects` | Projects | count | New Project |
 | Inbox | `/inbox` | Inbox | none | Mark all read |
 
 `list_pages` totals Loose Pages alone, so the other counts show once the last
-answer carried no cursor. No list screen has tabs or a Project bar; Home is
-the way between them. `project=<id>` still lists one Project's Pages, headed
-Project Pages with a banner that names the Project, for links made before a
-Project opened at `/project/<id>`. Nothing in the viewer links to it. Its Clear
-Project filter button returns to All Pages. `show=owned` alone lists the
-account's own Pages, headed Your Pages; nothing links to it either.
+answer carried no cursor. No list screen has tabs or a Project bar; the
+header's links are the way between them. `show=owned` alone lists the
+account's own Pages, headed Your Pages; nothing links to it. Nothing links to
+`/pages` or the Loose Pages view either; both open from their addresses.
 
 Shared with you names each Page's sharer from the `owner` its row carries, and
 the account's access from its `role`.
@@ -5449,7 +5465,7 @@ and a shared link reproduce it
 | `q` | text | `list_pages` `query`, trimmed and cut to its 200-unit limit |
 | `show` | `owned`, `shared` | `access`. `shared` is Shared with you; `owned` is reached by address or with `project` |
 | `sort` | `title` | `sort: "title"`; omitted is Last activity |
-| `project` | a Project ID, or `none` | `project_id`; implies `show=owned`, dropped with `show=shared` (which `list_pages` refuses). `none` is the Loose Pages view: the Pages in no Project as a grid of Page cards under its own head (Home, the name and count, New Page), with Sort and no grouping or display toggle; text search there covers every owned Page |
+| `project` | a Project ID, or `none` | `project_id`; dropped with `show=shared` (which `list_pages` refuses). A Project ID is that Project's listing, for any member. `none` implies `show=owned` and is the Loose Pages view: the Pages in no Project as a grid of Page cards under its own head (Home, the name and count), with Sort and no grouping or display toggle; text search there covers every owned Page |
 | `group` | `none`, `project`, `date` | group sections over the loaded rows; omitted is `date` under Last activity (`none` under Title), `date` needs Last activity, and returning from Title to Last activity restores `date`. On Shared with you, `none` under Last activity is By date and anything else is By person, `none` under `sort=title` included |
 
 Library navigation, grouping, drafts, and view modes:
