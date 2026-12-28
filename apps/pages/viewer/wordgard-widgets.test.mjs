@@ -219,6 +219,11 @@ test("external diagram zoom controls track fit, zoom state, focus, and viewBox c
     actions.append(controls.element, copy);
     doc.body.append(actions, canvas);
     assert.equal(controls.element.hidden, true);
+    // Reset leads the right-anchored row, so showing it moves neither neighbour.
+    assert.deepEqual(
+      [...controls.element.children],
+      [controls.reset, controls.zoomOut, controls.zoomIn],
+    );
 
     const calls = [];
     const zoom = {

@@ -329,7 +329,8 @@ async function widgetPage(owner) {
       "```js\nconst answer = 42;\n```",
       "Inline math $x^2 + y^2$, and display math:",
       "$$\nE = mc^2\n$$",
-      "```mermaid\nflowchart LR\n  Agent --> Page --> Render\n```",
+      // Wider than the text column, so the diagram is shrunk to fit.
+      `\`\`\`mermaid\nflowchart LR\n  Agent --> Page --> ${Array.from({ length: 14 }, (_, i) => `Step${i}`).join(" --> ")} --> Render\n\`\`\``,
       "[^n]: The footnote a render lists below the Page.",
     ].join("\n\n"),
     nonce: crypto.randomUUID(),
@@ -741,11 +742,33 @@ async function renderPageSteps(owner) {
   await expect(page.locator(".katex").first()).toBeVisible();
   assert.equal(await page.locator(chrome()).count(), 0, "no editor or app chrome");
   assert.equal(await page.locator("a[href]").count(), 0, "links draw as text");
-  assert.equal(
-    await page.locator(".wordgard-diagram-actions:visible").count(),
-    0,
-    "no Maximize or Copy on any widget",
+  const actions = page.locator(".wordgard-diagram-actions button:visible");
+  const labels = () =>
+    actions.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+  assert.deepEqual(
+    await labels(),
+    ["Zoom out", "Zoom in"],
+    "a shrunk diagram's zoom buttons are the only widget actions",
   );
+  // Repeated clicks at one spot keep zooming in: Reset must not take its place.
+  const zoomIn = page.getByRole("button", { name: "Zoom in", exact: true });
+  await zoomIn.scrollIntoViewIfNeeded();
+  const spot = await zoomIn.boundingBox();
+  const frameWidth = () =>
+    page
+      .locator(".wordgard-diagram-canvas > svg")
+      .evaluate((svg) => Number(svg.getAttribute("viewBox").split(" ")[2]));
+  const fitted = await frameWidth();
+  await zoomIn.click();
+  assert.deepEqual(await labels(), ["Reset zoom", "Zoom out", "Zoom in"]);
+  const once = await frameWidth();
+  assert.ok(once < fitted, `${once} < ${fitted}`);
+  assert.deepEqual(await zoomIn.boundingBox(), spot, "Zoom in stays under the pointer");
+  await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
+  const twice = await frameWidth();
+  assert.ok(twice < once, `${twice} < ${once}`);
+  await page.getByRole("button", { name: "Reset zoom", exact: true }).click();
+  assert.equal(await frameWidth(), fitted);
   complete("The render link settled with every widget drawn, its title, text and footnote");
 
   checkRequests(watched, "first open");

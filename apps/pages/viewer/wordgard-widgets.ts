@@ -259,16 +259,18 @@ export function createDiagramZoomControls(
   element.setAttribute("aria-label", "Zoom");
   element.hidden = true;
 
+  // The action row is right-anchored, so Reset leads: showing it widens the row
+  // to the left and Zoom in stays under a pointer that clicks it repeatedly.
+  const reset = element.appendChild(
+    diagramButton("Reset zoom", "resetZoom", "wordgard-diagram-zoom-reset", doc),
+  );
+  reset.hidden = true;
   const zoomOut = element.appendChild(
     diagramButton("Zoom out", "zoomOut", "wordgard-diagram-zoom-out", doc),
   );
   const zoomIn = element.appendChild(
     diagramButton("Zoom in", "zoomIn", "wordgard-diagram-zoom-in", doc),
   );
-  const reset = element.appendChild(
-    diagramButton("Reset zoom", "resetZoom", "wordgard-diagram-zoom-reset", doc),
-  );
-  reset.hidden = true;
 
   let currentSvg: SVGSVGElement | null = null;
   let currentZoom: DiagramZoom | null = null;
