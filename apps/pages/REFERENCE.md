@@ -5364,7 +5364,9 @@ one list, newest activity first, under the library's date groups
 ([library-home.ts](viewer/library-home.ts) `homeEntries`):
 
 - **A Project** shows a folder icon in its accent (`groupAccent`), its name,
-  and "N Pages", with "· M updated today" when any were. Its time is its
+  and "N Pages", with "· M updated today" when any were and the loaded rows
+  hold every Page active today: under Last activity once a row older than
+  today has loaded, and under any sort once every row has. Its time is its
   newest loaded Page's activity, else the record's `updated_at`. The count is
   `list_projects`' `page_count`, exact however many rows have loaded. A
   Project another person owns carries no count, and `list_projects` carries
@@ -5374,12 +5376,20 @@ one list, newest activity first, under the library's date groups
 - **A Page in no Project** is the library's row or card. A Page shared with
   the account that is in no Project is not on Home; it is on Shared with you.
 
-Home has the library's Sort switch (Last activity, Title) and the grid or
-list display the browser remembers, and no grouping switch. Under Title the
+Home has the library's Sort switch (Last activity, Title) and the display
+toggle, and no grouping switch. Home and a Project's listing are lists until
+the browser chooses a display; every other screen is a grid until then
+([display-mode.ts](viewer/display-mode.ts) `displayModeFor`). Under Title the
 list is one section. In the grid a Project is its cover: two of its Page
 previews on a tint of its accent. Home's note counts the Loose Pages from
-`list_pages`' `loose_count`. Until `list_projects` answers, Home shows the
-loading skeleton, since its entries depend on the account's Projects.
+`list_pages`' `loose_count`.
+
+Home draws the loose Pages as soon as rows are known, from this device or the
+host, and the Projects join the list when `list_projects` answers. If that
+request fails, Home says "Your Projects didn’t load." with Try again above
+the loose Pages. "No Projects or Pages of your own yet." shows only when
+every row has loaded and `list_projects` answered; until then Load more
+shows.
 
 A search, or a `show` or `project` in the address at `/`, shows the list there
 instead.
@@ -5389,11 +5399,14 @@ head (`ProjectBanner` in [LibraryList.tsx](viewer/LibraryList.tsx)) is a Home
 link, the Project's name beside its folder icon, its Page count, and its
 description cut to three lines with "Read more", or "About this Project"
 when it has none. Both lead to the Project's own content at `/project/<id>`.
-The listing keeps Sort and the display. The header's search covers the
+The listing has Sort and the display and no grouping switch. Its Pages draw
+as Home's do (`LibraryHome`): plain date headings under Last activity, no
+Project column, and cards that do not name the Project. The header's search covers the
 Project when the account owns it ("Search in <name>"); for a Project another
 person owns it searches everything. Breadcrumbs, the Project link over a
-Page, the rail's Project link, a matching Project in a search and a
-`/projects` cover all lead to the listing.
+Page, the rail's Project links, a Project in Go to, a matching Project in a
+search and a `/projects` cover all lead to the listing. Go to's "Open
+Project" row over a Project's Pages opens the Project's own content.
 
 Every dashboard screen (Home, a listing, `/pages`, Shared with you, Trash,
 Inbox and `/projects`) has the same header: links to Home, Shared with you
@@ -5401,8 +5414,11 @@ Inbox and `/projects`) has the same header: links to Home, Shared with you
 `aria-current="page"`; the search; Inbox; and one New menu with Page and
 Project (`HomeListNav` in [Library.tsx](viewer/Library.tsx), placed by
 [main.tsx](viewer/main.tsx)). At 1024px and below the links take a line of
-their own above the screen. In a listing of a Project the account owns or
-edits, Page makes the Page in that Project and the menu says so.
+their own above the screen. In a Project's listing the menu's first choice
+says where the Page lands (`newPagePlace` in
+[library-home.ts](viewer/library-home.ts)): "Page in <name>" for a Project
+the account owns or edits, "Loose Page" for one it may not add to, and a
+disabled "Page" while the Project is not among `list_projects`' answer.
 
 What Home and `/pages` show when the plain view lists no Pages:
 
@@ -5413,7 +5429,7 @@ What Home and `/pages` show when the plain view lists no Pages:
 | No Projects | Get started, with "N in Trash" when `quota.trash_count` is above zero |
 | No Projects, and `/api/starters` is in flight | Get started, with a skeleton in place of the examples |
 | No Projects, and `/api/starters` failed | Get started, with Try again in place of the examples |
-| No Projects, and the deployment offers no starters | "No Pages yet. Start one with New Page." |
+| No Projects, and the deployment offers no starters | "No Pages yet. Start one from New." |
 | Projects | Home lists its Projects; `/pages` shows the same line |
 | The account can't write | "No Pages yet. Pages shared with you appear under Shared with you." |
 
@@ -5438,8 +5454,10 @@ header's New menu, so no head has a New Page button.
 `list_pages` totals Loose Pages alone, so the other counts show once the last
 answer carried no cursor. No list screen has tabs or a Project bar; the
 header's links are the way between them. `show=owned` alone lists the
-account's own Pages, headed Your Pages; nothing links to it. Nothing links to
-`/pages` or the Loose Pages view either; both open from their addresses.
+account's own Pages, headed Your Pages; nothing links to it, nor to the Loose
+Pages view. Go to's footer links to `/pages` (All Pages) and `/projects` (All
+Projects), and the account menu's usage row and the Page limit's Review Pages
+button lead to `/pages`.
 
 Shared with you names each Page's sharer from the `owner` its row carries, and
 the account's access from its `role`.

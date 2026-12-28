@@ -311,7 +311,12 @@ export function GridCard({
   defer,
   now,
   access,
+  place = true,
 }: {
+  /** The card names where the Page is: its Project, or Loose Pages. False
+   * on a screen whose every card would name the same place (Home, a
+   * Project's listing); a copy on this device still says so. */
+  place?: boolean;
   /** The time to read the Page's age against; null shows no age. */
   now: number | null;
   /** The card says what the account may do with a shared Page. */
@@ -368,6 +373,8 @@ export function GridCard({
           <span id={metaId} className="index-card-meta">
             {role ? (
               <span className="index-card-access">{ROLE_LABELS[role]}</span>
+            ) : !place ? (
+              row.local && <span className="index-card-place-name">On this device</span>
             ) : row.project ? (
               <span className="index-card-place" data-accent={placeAccent ?? undefined}>
                 <Folder className="index-card-place-icon" size={13} aria-hidden="true" />

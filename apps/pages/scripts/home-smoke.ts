@@ -116,6 +116,18 @@ const SPARSE_PROJECTS = [
 // More Pages in one Project than Home's listing loads.
 const LONG_PROJECT = "Parish Records";
 const LONG_PAGES = 51;
+/**
+ * These checks read Home's grid, so a browser that holds no display choice
+ * is given the grid. A choice made in the page stays.
+ */
+function keepGridView() {
+  try {
+    if (!localStorage.getItem("nteract.pages.view"))
+      localStorage.setItem("nteract.pages.view", "grid");
+  } catch {
+    // Storage can be blocked on an opaque origin before the first navigation.
+  }
+}
 /** The header's New menu and its choices (Page, Project). */
 const NEW_MENU = "header details.header-new > summary";
 const NEW_ITEMS = "header details.header-new .menu-popover button";
@@ -284,6 +296,7 @@ try {
     signIn(browser, origin, email, {
       viewport: { width, height: width < 600 ? 844 : 900 },
       contextOptions: { colorScheme },
+      initScripts: [keepGridView],
       onPage: (p) => openPages.push(p),
       onError: (error) => report.errors.push(`${email}: ${error.message}`),
     });
@@ -446,6 +459,19 @@ try {
   const home = page.locator("main.library-home");
   const projectCount = PROJECTS.length + 1;
   const entries = home.locator(".home .home-project, .home .index-card");
+  // A browser that holds no display choice gets Home as a list.
+  const fresh = await signIn(browser, origin, "dev@localhost", {
+    onPage: (p) => openPages.push(p),
+    onError: (error) => report.errors.push(`fresh: ${error.message}`),
+  });
+  await expect(fresh.locator("main.library-home .home li.index-row")).toHaveCount(
+    projectCount + LOOSE.length,
+  );
+  await expect(fresh.getByRole("button", { name: "List view", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await fresh.context().close();
   await expect(home.getByRole("heading", { level: 1 })).toHaveText(
     `Home ${projectCount} Projects · ${LOOSE.length} Loose Pages`,
   );
@@ -782,10 +808,12 @@ try {
     await expect(account).toHaveAccessibleName("Account, using 818 of 900 Pages");
     await expect(account.locator(".account-usage-dot")).toBeVisible();
     await expect(view.locator(".quota-banner")).toHaveCount(0);
-    // Home's listing loaded 50 Pages, all of one Project. Each Project's
-    // count is its record's, and the loose Pages are counted unseen.
+    // Home's listing loaded 50 Pages, all of one Project and all from
+    // today. Each Project's count is its record's, the loose Pages are
+    // counted unseen, and no Project claims how many changed today: the
+    // 51st Page may have too.
     await expect(main.locator(".home .home-meta")).toHaveText([
-      new RegExp(`^${LONG_PAGES} Pages · \\d+ updated today$`),
+      `${LONG_PAGES} Pages`,
       "2 Pages",
       "2 Pages",
     ]);

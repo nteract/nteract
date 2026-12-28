@@ -202,10 +202,10 @@ test("document placement uses host-disclosed kind and leaves direct-only access 
   );
 });
 
-test("the Project eyebrow identifies the Project without rendering a clickable link", () => {
-  const html = renderToStaticMarkup(createElement(ProjectChip));
+test("the Project eyebrow names the Project and leads to its listing", () => {
+  const html = renderToStaticMarkup(createElement(ProjectChip, { projectId }));
   assert.match(html, /Project/);
-  assert.doesNotMatch(html, /<a\b/);
+  assert.match(html, new RegExp(`<a href="/\\?project=${projectId}"`));
 });
 
 test("the picker has one New Page, with or without a Project to add to", () => {

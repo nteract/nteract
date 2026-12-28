@@ -6,11 +6,13 @@ import {
   homeEntries,
   homeNote,
   isLoose,
+  newPagePlace,
   pageCountLabel,
+  pageSections,
   projectCovers,
   projectLine,
 } from "./library-home.ts";
-import { groupAccent } from "./library-groups.ts";
+import { groupAccent, groupRows } from "./library-groups.ts";
 import { pageRow, projectTitles } from "./listing.ts";
 
 const id = (n) => `1a160b47-6df1-4983-81eb-${String(n).padStart(12, "0")}`;
@@ -137,6 +139,73 @@ test("a Project's line counts its Pages and those active today", () => {
     "Kiln log": "1 updated today",
     Untitled: "0 Pages",
   });
+});
+
+test("a Project says how many Pages were active today only when the loaded rows hold them all", () => {
+  const today = (listed, extra) =>
+    Object.fromEntries(
+      homeEntries(listed, projects, { ...options, ...extra })
+        .sections.flatMap((section) => section.rows)
+        .filter((entry) => entry.kind === "project")
+        .map((entry) => [entry.project.title, entry.today]),
+    );
+  const none = { "Tide tables": 0, "Kiln log": 0, Untitled: 0 };
+  // Every loaded row is from today and more could load: the 51st may be too.
+  const fresh = rows([1, 1], [2, 1], [3, 2]);
+  assert.deepEqual(today(fresh), none);
+  assert.deepEqual(today(fresh, { complete: true }), { ...none, "Tide tables": 2, "Kiln log": 1 });
+  // A listed row older than today: Last activity has passed today's Pages.
+  const past = rows([1, 1], [2, 1], [3, 2], [200]);
+  assert.deepEqual(today(past), { ...none, "Tide tables": 2, "Kiln log": 1 });
+  // A copy on this device is not in the listing's order, so it proves nothing.
+  const device = [...fresh, { ...rows([200])[0], local: "pending" }];
+  assert.deepEqual(today(device), none);
+  // By title the loaded rows are the first of the alphabet, not the newest.
+  assert.deepEqual(today(past, { sort: "title" }), none);
+  assert.deepEqual(today(past, { sort: "title", complete: true }), {
+    ...none,
+    "Tide tables": 2,
+    "Kiln log": 1,
+  });
+  const line = homeEntries(past, projects, { ...options, sort: "title" })
+    .sections.flatMap((section) => section.rows)
+    .find((entry) => entry.kind === "project" && entry.project.title === "Tide tables");
+  assert.equal(projectLine(line), null, "nothing is said rather than a wrong number");
+});
+
+test("New makes a Page where the listing is, and offers none while the place is unknown", () => {
+  const listed = [
+    { project_id: prj(1), title: "Tide tables", role: "owner" },
+    { project_id: prj(2), title: "Kiln log", role: "editor" },
+    { project_id: prj(3), title: "Choir parts", role: "commenter" },
+    { project_id: prj(4), title: "Parish records", role: "viewer" },
+  ];
+  assert.deepEqual(newPagePlace(null, listed), { kind: "loose" });
+  assert.deepEqual(newPagePlace(undefined, null), { kind: "loose" });
+  for (const index of [0, 1])
+    assert.deepEqual(newPagePlace(listed[index].project_id, listed), {
+      kind: "project",
+      project: listed[index],
+    });
+  for (const index of [2, 3])
+    assert.deepEqual(newPagePlace(listed[index].project_id, listed), { kind: "outside" });
+  // list_projects is out, failed, or its first page left the Project out.
+  for (const known of [null, undefined, [], listed.slice(0, 2)])
+    assert.deepEqual(newPagePlace(prj(4), known), { kind: "unknown" });
+});
+
+test("a Project's listing is its sections as Page entries, without held rows", () => {
+  const listed = rows([1, 1], [200, 1], [3, 1, { shared: true, held: true }]);
+  const sections = pageSections(groupRows(listed, "date", options));
+  assert.deepEqual(
+    sections.map((section) => [section.label, section.rows.map((entry) => entry.row.title)]),
+    [
+      ["Today", ["Fixture 1"]],
+      ["Yesterday", ["Fixture 200"]],
+    ],
+  );
+  assert.ok(sections.every((section) => section.rows.every((entry) => entry.kind === "page")));
+  assert.deepEqual(pageSections([]), []);
 });
 
 test("the line beside Home's name counts Projects and loose Pages", () => {

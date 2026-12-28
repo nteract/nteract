@@ -774,6 +774,65 @@ test("every dashboard screen has one header: search, Inbox, the three links with
   }
 });
 
+test("New says where its Page lands in a Project's listing, and offers none while that is unknown", async () => {
+  const project = "prj_3b160b47-6df1-4983-81eb-489ca5a26812";
+  const page = () => document.querySelector("header details.header-new .menu-popover button");
+  const listing = (list_projects) => ({
+    list_pages: { pages: [], next_cursor: null, principal: "one" },
+    list_projects,
+  });
+  const listed = (role) => ({
+    projects: [{ project_id: project, title: "Tide Tables", role }],
+    next_cursor: null,
+    principal: "one",
+  });
+  for (const [role, label] of [
+    ["owner", "Page in Tide Tables"],
+    ["editor", "Page in Tide Tables"],
+    ["commenter", "Loose Page"],
+    ["viewer", "Loose Page"],
+  ]) {
+    history.replaceState(null, "", `/?project=${project}`);
+    await boot(signedIn, listing(listed(role)));
+    await settle();
+    assert.equal(page().textContent.trim(), label, role);
+    assert.equal(page().disabled, false, role);
+    assert.equal(
+      document.querySelector('header nav.home-lists a[aria-current="page"]'),
+      null,
+      "a Project's listing is none of the header's links",
+    );
+  }
+  // list_projects is still out: the role is unknown, so no Page is offered.
+  const held = deferredAnswer();
+  history.replaceState(null, "", `/?project=${project}`);
+  await boot(
+    signedIn,
+    listing(() => held.promise),
+  );
+  await settle();
+  assert.equal(page().textContent.trim(), "Page");
+  assert.equal(page().disabled, true, "while Projects load");
+  held.resolve(Response.json(listed("owner")));
+  await settle();
+  assert.equal(page().textContent.trim(), "Page in Tide Tables");
+  assert.equal(page().disabled, false);
+  // It failed: still unknown.
+  history.replaceState(null, "", `/?project=${project}`);
+  await boot(
+    signedIn,
+    listing(() => Response.json({ error: "Unavailable" }, { status: 503 })),
+  );
+  await settle();
+  assert.equal(page().disabled, true, "after list_projects failed");
+  // Off a Project's listing the Page is in no Project.
+  history.replaceState(null, "", "/");
+  await boot(signedIn, listing(listed("viewer")));
+  await settle();
+  assert.equal(page().textContent.trim(), "Page");
+  assert.equal(page().disabled, false);
+});
+
 test("a compact dashboard puts its links on a line above the screen, and header Connect agent tracks session grants", async () => {
   const listing = {
     ...catalog,

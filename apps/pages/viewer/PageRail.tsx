@@ -22,7 +22,6 @@ import {
   pageLinkPath,
   pageTitleSlug,
   projectListingPath,
-  projectPath,
 } from "../shared/routes.ts";
 import { groupAccent } from "./library-groups.ts";
 import {
@@ -49,7 +48,6 @@ export type PageRailProps = {
   /** The Page's outline, drawn as the rail's outline level. */
   outline: import("react").ReactNode;
   onOpenPage: (pageId: string, options?: { slug?: string | null }) => unknown;
-  onOpenProject: (projectId: string) => void;
   onHome: () => void;
   onTrash?: () => void;
   onNewProject?: () => void;
@@ -280,20 +278,26 @@ function TreeLevel({
   );
 }
 
-/** The account's Projects, the open one marked, with the way home on top. */
+/**
+ * The account's Projects, the open one marked, with the way home on top.
+ * Each is a link to its listing, which the shell follows in place. Over the
+ * open Project's own content, its marked row returns to that Project's
+ * Pages instead (rail-machine.ts `current`).
+ */
 function ProjectsLevel({
   dispatch,
   project,
   state,
   projects,
-  onOpenProject,
   onHome,
   onTrash,
   onNewProject,
 }: Pick<
   PageRailProps,
-  "state" | "dispatch" | "projects" | "onOpenProject" | "onHome" | "onTrash" | "onNewProject"
-> & { project: RailProject }) {
+  "state" | "dispatch" | "projects" | "onHome" | "onTrash" | "onNewProject"
+> & {
+  project: RailProject;
+}) {
   const [query, setQuery] = useState("");
   // The open Project shows even before list_projects names it.
   const listed = projects.some((item) => item.project_id === project.project_id)
@@ -338,16 +342,18 @@ function ProjectsLevel({
                     : "page-rail-item page-rail-project-row"
                 }
                 data-accent={accentOf(item.project_id)}
-                href={projectPath(item.project_id)}
+                href={projectListingPath(item.project_id)}
                 title={titled(item.title)}
                 aria-current={current ? "true" : undefined}
-                onClick={(event) => {
-                  if (!isPlainNavigation(event)) return;
-                  event.preventDefault();
-                  // The open Project's own content is on screen already.
-                  if (current && state.context === "project") dispatch({ type: "current" });
-                  else onOpenProject(item.project_id);
-                }}
+                onClick={
+                  current && state.context === "project"
+                    ? (event) => {
+                        if (!isPlainNavigation(event)) return;
+                        event.preventDefault();
+                        dispatch({ type: "current" });
+                      }
+                    : undefined
+                }
               >
                 <Boxes size={16} aria-hidden="true" />
                 <span className="page-rail-name">{titled(item.title)}</span>

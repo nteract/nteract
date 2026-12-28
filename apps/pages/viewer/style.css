@@ -2000,9 +2000,14 @@ details.account-actions > div a:hover {
   line-height: 1rem;
   color: var(--muted-foreground);
 }
-/* The Project eyebrow above a Project's title: a quiet link to its listing. */
+/* The Project eyebrow above a Project's title: a quiet link to its listing.
+   The eyebrow is the flex box, so the link adds no line height of its own
+   and the title under it stays where the preview drew it. */
+.project-eyebrow {
+  display: flex;
+}
 .project-eyebrow a {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 0.35rem;
   font-weight: 500;
@@ -2755,8 +2760,22 @@ html:has(main.workspace.document) {
 .header-new > summary {
   padding-inline: 0.75rem;
 }
+/* The menu stays inside a phone's viewport: the avatar sits between it and
+   the edge, and a long Project name ends in an ellipsis. */
+.header-new > .menu-popover {
+  max-width: min(18rem, calc(100vw - 6rem));
+}
 .header-new > .menu-popover > button {
+  min-width: 0;
   min-height: 44px;
+}
+.header-new > .menu-popover > button > svg {
+  flex: none;
+}
+.header-new-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .header-new-where {

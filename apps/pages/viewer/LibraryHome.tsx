@@ -1,9 +1,9 @@
 // Home (/): the top level of a drive, over the rows the library has loaded
 // (Library.tsx) and its Projects. One list of Projects and loose Pages,
 // mixed, in the sort's order, under date headings for a dated sort. A
-// Project leads to its listing; a Page opens. The entries come from
-// library-home.ts; this file only draws them, as rows or as a grid by the
-// display mode.
+// Project leads to its listing; a Page opens. A Project's listing draws its
+// Pages the same way. The entries come from library-home.ts; this file only
+// draws them, as rows or as a grid by the display mode.
 //
 // A Page is the library's own row and card (IndexViews.tsx PageRow,
 // GridCard). A Project is a row beside them in the list, and its cover in the
@@ -39,6 +39,8 @@ export type LibraryHomeProps = CardSources & {
   now: number;
   /** How many of the grid's first Page cards load their images eagerly. */
   eager: number;
+  /** What the entries are, for a list with no heading of its own. */
+  label?: string;
   onOpen: OpenPage;
   /** Shows a Project's listing in place. Without it the link navigates. */
   onShowProject?: (projectId: string) => void;
@@ -50,6 +52,7 @@ export function LibraryHome({
   display,
   now,
   eager,
+  label = "Projects and Pages",
   busy,
   cards,
   shrink,
@@ -110,6 +113,7 @@ export function LibraryHome({
               row={entry.row}
               now={now}
               access={false}
+              place={false}
               priority={first.has(entry.id)}
               defer={false}
               onOpen={onOpen}
@@ -132,7 +136,7 @@ export function LibraryHome({
             <ul
               className={grid ? "index-grid" : "index-list index-page-list"}
               aria-labelledby={section.label ? labelId : undefined}
-              aria-label={section.label ? undefined : "Projects and Pages"}
+              aria-label={section.label ? undefined : label}
             >
               {entries}
             </ul>

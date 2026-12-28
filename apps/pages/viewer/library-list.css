@@ -17,7 +17,7 @@
   margin: 0 0 1rem;
   font-size: 0.9rem;
 }
-/* A list's controls now sit in ListHeader; this bar holds only the loading progress strip. */
+/* A list's controls sit in ListHeader; this bar holds only the loading progress strip. */
 .library-controls-plain {
   justify-content: flex-end;
   margin-bottom: 0;

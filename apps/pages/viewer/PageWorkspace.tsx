@@ -64,7 +64,6 @@ export type PageWorkspaceProps = {
   onTrash: () => void;
   onNewProject: () => void;
   creating: boolean;
-  onOpenProject: (id: string) => void;
   onOpenPage: (id: string, options?: { slug?: string | null; thread?: string | null }) => unknown;
   onCreateIn: (placement: PagePlacement) => void;
   tool: typeof tool;
@@ -113,7 +112,6 @@ export function PageWorkspace({
   onTrash,
   onNewProject,
   creating,
-  onOpenProject,
   onOpenPage,
   onCreateIn,
   tool: callTool,
@@ -234,7 +232,6 @@ export function PageWorkspace({
           projects={projects}
           outline={outline}
           onOpenPage={onOpenPage}
-          onOpenProject={onOpenProject}
           onHome={onHome}
           onTrash={onTrash}
           onNewProject={onNewProject}

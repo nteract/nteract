@@ -87,6 +87,7 @@ import {
   TRASH_PATH,
   clampPagesQuery,
   groupApplies,
+  isDriveLibrary,
   isPlainHomeLibrary,
   libraryRequest,
   libraryPath,
@@ -108,12 +109,12 @@ import { groupRows, ownerSections, peopleCount, sharedNote } from "./library-gro
 import { readFolds, toggleFold, writeFolds } from "./library-folds.ts";
 import { listingCache, thumbnailView } from "./listing-cache.ts";
 import { trashCount } from "./quota.ts";
-import { readDisplayMode, writeDisplayMode } from "./display-mode.ts";
+import { displayModeFor, storedDisplayMode, writeDisplayMode } from "./display-mode.ts";
 import { Clock } from "./clock.ts";
 import { FIRST_SCREEN_CARDS } from "../shared/card-stream.ts";
 import { PageCards } from "./page-cards.ts";
 import { LibraryHome } from "./LibraryHome.tsx";
-import { LOOSE_PAGES, homeEntries, homeNote } from "./library-home.ts";
+import { LOOSE_PAGES, homeEntries, homeNote, pageSections } from "./library-home.ts";
 import { CardShrinkOffers } from "./card-shrink-offers.ts";
 import { CardBackfillOffers } from "./card-backfill-offers.ts";
 import { BODY_SEARCH_MEMORY, BodySearchLoader } from "./body-search-loader.ts";
@@ -269,8 +270,8 @@ export function emptyMessage(params: LibraryRequest, canWrite = true): string {
   // a read-only API key or an OAuth grant without `pages:write`, if one ever
   // reaches the library.
   if (!canWrite) return "No Pages yet. Pages shared with you appear under Shared with you.";
-  if (params.access === "owned") return "You have no Pages yet. Start one with New Page.";
-  return "No Pages yet. Start one with New Page.";
+  if (params.access === "owned") return "You have no Pages yet. Start one from New.";
+  return "No Pages yet. Start one from New.";
 }
 
 /**
@@ -350,11 +351,15 @@ export function Library({
   };
   // One cache scope per mount: the account this library lists for.
   const scope = useMemo(() => cache?.scope(principal) ?? null, []);
-  const [display, setDisplay] = useState(() => readDisplayMode(browser()));
+  // The display this browser chose, if it has. Without a choice the screen
+  // decides (display-mode.ts displayModeFor).
+  const [chosenDisplay, setDisplay] = useState(() => storedDisplayMode(browser()));
   // The Loose Pages view is one grid in the sort's order: no grouping and no
   // list. It follows the view the address asks for, so its chrome and its
   // first request's cards don't wait for the listing to apply that view.
-  const loose = normalizeLibraryView(shown).projectId === NO_PROJECT;
+  const asked = normalizeLibraryView(shown);
+  const loose = asked.projectId === NO_PROJECT;
+  const display = displayModeFor(chosenDisplay, isDriveLibrary(home ? "home" : "pages", asked));
   const shownDisplay = loose ? "grid" : display;
   const displayNow = useRef(shownDisplay);
   displayNow.current = shownDisplay;
@@ -703,10 +708,23 @@ export function Library({
   // as the grouping: `group=none` is the list by date, and anything else is by
   // person. A sort with no dates (an older link's `sort=title`) is by person.
   const byPerson = shared && personView(group, params.sort);
-  const shownGroup = !loose && !shared && groupApplies(group, params.sort) ? group : null;
+  // A Project's listing is every row's Project, so it groups by date alone,
+  // under Home's headings, and a search of it is one list.
+  const inProject = !!params.projectId && params.projectId !== NO_PROJECT;
+  const shownGroup: LibraryGroup = inProject
+    ? !params.query && groupApplies("date", params.sort)
+      ? "date"
+      : null
+    : !loose && !shared && groupApplies(group, params.sort)
+      ? group
+      : null;
   const sections = useMemo(
     () => (byPerson ? ownerSections(visibleRows) : groupRows(visibleRows, shownGroup, { now })),
     [byPerson, visibleRows, shownGroup, now],
+  );
+  const projectSections = useMemo(
+    () => pageSections(inProject ? sections : EMPTY),
+    [inProject, sections],
   );
   const people = useMemo(
     () => (shared ? peopleCount(ownerSections(listRows)) : 0),
@@ -835,9 +853,11 @@ export function Library({
   // What an empty library says depends on whether the account has Projects:
   // the skeleton holds until list_projects answers, and a request that failed
   // offers another.
-  const awaitingProjects =
-    nothingYet && (projectsStatus === "idle" || projectsStatus === "loading");
-  const projectsFailed = nothingYet && projectsStatus === "failed";
+  const projectsPending = projectsStatus === "idle" || projectsStatus === "loading";
+  const awaitingProjects = nothingYet && projectsPending;
+  // Home lists the Projects, so it says so whenever they failed to load,
+  // above whatever Pages it has. Any other list says so only when empty.
+  const projectsFailed = (nothingYet || overview) && projectsStatus === "failed";
   const emptyState = empty && !awaitingProjects && !projectsFailed && (
     <ListingEmptyState
       state={view.canLoadMore || view.refreshing ? null : illustration}
@@ -854,20 +874,21 @@ export function Library({
   // skeleton shows until the answer replaces them. Rows this browser kept for
   // Home itself arrive under revalidating, and do show.
   const homeRowsStale = overview && view.searching;
-  // Home mixes Projects among the Pages, so it waits for list_projects: a
-  // Project that arrived later would push the Pages down. A request that
-  // failed lists the Pages alone.
-  const projectsSettled = projectsStatus === "ready" || projectsStatus === "failed";
+  // Home draws what is known: the loose Pages among the rows at once, and
+  // the Projects when list_projects answers, which joins them to the list.
   const homeReady =
     overview &&
     !homeRowsStale &&
-    projectsSettled &&
     (rows.length > 0 || (!view.loading && !view.failed && !!projects?.length));
   const showHome = homeReady && !!homeView?.sections.length;
   // Rows loaded and none of them Home's: every Page so far is someone
-  // else's, or in a Project list_projects didn't name.
-  const homeBare = homeReady && !showHome;
-  const awaitingHome = overview && !homeRowsStale && !projectsSettled && rows.length > 0;
+  // else's, or in a Project that isn't known. While list_projects is out the
+  // skeleton holds, since the rows' Projects may be about to show.
+  const awaitingHome = homeReady && !showHome && projectsPending;
+  // Home has nothing of the account's own. That is known only once every row
+  // has loaded and list_projects answered; until then the footer offers more
+  // rows and a failure offers another try.
+  const homeBare = homeReady && !showHome && complete && projectsStatus === "ready";
   // An account with nothing in the default unfiltered view sees Get started,
   // with no list options (group, sort, display) above it. It draws at once, so
   // both listings must have answered: a reload of an account that has Pages or
@@ -976,7 +997,7 @@ export function Library({
               <Plus size={18} aria-hidden="true" /> New Page
             </Button>
           );
-          return showHome || homeBare ? (
+          return homeReady && !awaitingHome ? (
             <ListHeader
               title="Home"
               note={homeView && homeNote(homeView)}
@@ -1012,7 +1033,17 @@ export function Library({
         (() => {
           const actions = (!getStarted || (heading.create && !headerCreate)) && (
             <div className="library-list-actions">
-              {!getStarted && (
+              {!getStarted && inProject ? (
+                // Home's controls: a Project's listing has no grouping to choose.
+                <div className="library-options">
+                  <SortSegments
+                    value={chosen.sort}
+                    onChoose={(sort) => choose({ sort })}
+                    sorts={LIBRARY_SORTS}
+                  />
+                  <DisplayToggle mode={display} onChange={chooseDisplay} />
+                </div>
+              ) : !getStarted ? (
                 <list.LibraryOptions
                   chosen={chosen}
                   dateGroupAvailable={dateGroupAvailable}
@@ -1022,7 +1053,7 @@ export function Library({
                   sortOnly={loose}
                   byPerson={shared ? personView(chosen.group, chosen.sort) : null}
                 />
-              )}
+              ) : null}
               {heading.create && !headerCreate && (
                 <Button
                   type="button"
@@ -1243,7 +1274,23 @@ export function Library({
                 In titles
               </h2>
             )}
-            {list ? (
+            {inProject ? (
+              // Home's rows and headings: no Project column, since every
+              // row is in the Project listed.
+              <LibraryHome
+                sections={projectSections}
+                display={shownDisplay}
+                label="Pages"
+                now={now}
+                eager={FIRST_SCREEN_CARDS}
+                busy={view.searching || view.refreshing}
+                cards={cards}
+                shrink={shrink}
+                backfill={backfill}
+                onOpen={onOpen}
+                onWarm={onWarm}
+              />
+            ) : list ? (
               <list.LibraryRows
                 display={shownDisplay}
                 access={shared}

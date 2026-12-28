@@ -53,6 +53,8 @@ import {
   inboxPath,
   isIndexRoute,
   isLibraryRoute,
+  NO_PROJECT,
+  isDriveLibrary,
   isPlainHomeLibrary,
   libraryBase,
   libraryPath,
@@ -97,7 +99,8 @@ import {
 } from "./trash-core.ts";
 import { listAllPages } from "./page-list.ts";
 import { listingCache, thumbnailView } from "./listing-cache.ts";
-import { readDisplayMode } from "./display-mode.ts";
+import { displayModeFor, storedDisplayMode } from "./display-mode.ts";
+import { newPagePlace } from "./library-home.ts";
 import { PageRefs } from "./page-refs.ts";
 import { provideChitRefs } from "./chit-refs.ts";
 import { CurrentPage, CurrentProject } from "./current-page.ts";
@@ -1399,7 +1402,8 @@ function App() {
             result.identity &&
             isLibraryRoute(route) &&
             thumbnailView(route.library) &&
-            readDisplayMode(window) === "grid"
+            displayModeFor(storedDisplayMode(window), isDriveLibrary(route.kind, route.library)) ===
+              "grid"
           )
             void listingCache.prepareThumbnails(result.identity.principal);
           setLocalListing(null);
@@ -1580,16 +1584,13 @@ function App() {
     isLibraryScreen &&
     !dashboardQuery.trim() &&
     isPlainHomeLibrary(index?.kind ?? currentLibraryRoute.kind, currentLibraryView);
-  // Where the header's New menu makes a Page: in the Project a listing
-  // shows, for an account that may add to it; otherwise in no Project.
-  const newPageProject =
-    isLibraryScreen && currentLibraryView.projectId
-      ? (projects.find(
-          (project) =>
-            project.project_id === currentLibraryView.projectId &&
-            (project.role === "owner" || project.role === "editor"),
-        ) ?? null)
-      : null;
+  // Where the header's New menu makes a Page (library-home.ts newPagePlace).
+  const newPage = newPagePlace(
+    isLibraryScreen && currentLibraryView.projectId !== NO_PROJECT
+      ? currentLibraryView.projectId
+      : null,
+    projects,
+  );
   // The dashboard's links, the same on every dashboard screen. A wide
   // viewport has them in the header; below that they take a line of their
   // own above the screen.
@@ -2542,20 +2543,21 @@ function App() {
               <div className="menu-popover">
                 <button
                   type="button"
-                  disabled={creating}
+                  disabled={creating || newPage.kind === "unknown"}
                   onClick={() => {
                     if (newDisclosure.current) newDisclosure.current.open = false;
-                    if (newPageProject) void createIn({ project_id: newPageProject.project_id });
+                    if (newPage.kind === "project")
+                      void createIn({ project_id: newPage.project.project_id });
                     else void create();
                   }}
                 >
                   <FilePlus size={16} aria-hidden="true" />
-                  <span>
-                    Page
-                    {newPageProject && (
+                  <span className="header-new-label">
+                    {newPage.kind === "outside" ? "Loose Page" : "Page"}
+                    {newPage.kind === "project" && (
                       <span className="header-new-where">
                         {" "}
-                        in {newPageProject.title || "this Project"}
+                        in {newPage.project.title || "this Project"}
                       </span>
                     )}
                   </span>
@@ -2846,7 +2848,6 @@ function App() {
               onTrash={showTrash}
               onNewProject={() => setContainerDialog({ kind: "create" })}
               creating={creating}
-              onOpenProject={(id) => openProject(id)}
               onOpenPage={open}
               onCreateIn={createIn}
               tool={tool}

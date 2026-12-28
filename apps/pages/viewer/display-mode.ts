@@ -1,5 +1,7 @@
-// How /pages lays out its Pages: a columned list or a grid of cards. Like the
-// theme (theme.ts), the choice belongs to this browser, never the account.
+// How the library lays out its Pages: a columned list or a grid of cards.
+// Like the theme (theme.ts), the choice belongs to this browser, never the
+// account. One choice covers every screen. Until the browser holds one, Home
+// and a Project's listing are lists and every other screen is a grid.
 export type DisplayMode = "list" | "grid";
 export type DisplayStorageHost =
   | { localStorage?: Pick<Storage, "getItem" | "setItem"> | null }
@@ -17,14 +19,26 @@ export const DEFAULT_DISPLAY: DisplayMode = "grid";
  * a value this build doesn't know.
  */
 export function readDisplayMode(browser: DisplayStorageHost): DisplayMode {
+  return storedDisplayMode(browser) ?? DEFAULT_DISPLAY;
+}
+
+/** The mode this browser chose; null when it holds no valid choice. */
+export function storedDisplayMode(browser: DisplayStorageHost): DisplayMode | null {
   let stored = null;
   try {
     stored = browser?.localStorage?.getItem(DISPLAY_KEY) ?? null;
   } catch {
     stored = null;
   }
-  return DISPLAY_MODES.find((entry) => entry === stored) ?? DEFAULT_DISPLAY;
+  return DISPLAY_MODES.find((entry) => entry === stored) ?? null;
 }
+
+/**
+ * The mode a screen shows: the browser's choice, else a list for a drive
+ * screen (routes.ts isDriveLibrary) and the default for any other.
+ */
+export const displayModeFor = (stored: DisplayMode | null, drive: boolean): DisplayMode =>
+  stored ?? (drive ? "list" : DEFAULT_DISPLAY);
 
 /**
  * Remember `mode` for this browser. Returns the mode to show: `mode` when

@@ -194,9 +194,11 @@
   font-size: 0.78rem;
   font-weight: 400;
 }
+/* A narrow cover wraps its line instead of running past the edge. */
 .home-project-text .home-meta {
+  flex-wrap: wrap;
   margin-top: 0.15rem;
-  white-space: nowrap;
+  white-space: normal;
 }
 /* One line of the Project's description, on /projects. */
 .home-project-description {
@@ -284,4 +286,12 @@
     border-inline-start: 1px solid var(--border);
     padding: 0.55rem 0.75rem;
   }
+}
+
+/* A row's icon centers on the row, one line or two. */
+.home .index-cell-name {
+  align-items: center;
+}
+.home .index-row-icon {
+  margin-top: 0;
 }

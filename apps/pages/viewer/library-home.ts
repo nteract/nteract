@@ -16,7 +16,8 @@
 // - Its last activity is its newest loaded row's (rows arrive most recently
 //   active first), or the Project record's own `updated_at` when that is
 //   later or no row of it has loaded.
-// - How many of its loaded Pages were active today.
+// - How many of its Pages were active today, only when the loaded rows can
+//   tell (homeEntries).
 //
 // Loose Pages are the account's own Pages in no Project. list_pages counts
 // them (`loose_count`), so their count is exact once an answer carried it.
@@ -71,7 +72,7 @@ export type HomeEntry<T> =
       id: string;
       activityAt: string | null;
       project: HomeProject<T>;
-      /** Its loaded Pages that were active today. */
+      /** Its Pages that were active today; 0 when the loaded rows can't tell. */
       today: number;
     }
   | {
@@ -179,6 +180,12 @@ const titleOrder = new Intl.Collator(undefined, { sensitivity: "base", numeric: 
  * so the counts are exact. `looseTotal` is list_pages' `loose_count` when an
  * answer carried it. Held rows (a shared row's place from the device cache)
  * name nothing and take no place here.
+ *
+ * A Project's `today` counts its Pages active today, and is 0 unless that
+ * count is whole. Under Last activity the listing arrives newest first, so
+ * every Page active today has loaded once the listing is `complete` or a
+ * listed row older than today has. Under any other sort the loaded rows are
+ * no sample of today, and `today` is 0 until the listing is `complete`.
  */
 export function homeEntries<T extends HomeRow>(
   rows: readonly T[],
@@ -199,12 +206,16 @@ export function homeEntries<T extends HomeRow>(
 ): HomeListing<T> {
   const shown = rows.filter((row) => !row.held);
   const covers = projectCovers(shown, projects, complete);
+  const dated = LIBRARY_SORTS.some((entry) => entry.value === sort && entry.dated);
+  const isToday = (row: T) => dateGroup(row.activityAt, now, { locale, timeZone }).key === "today";
+  // A copy only this browser holds is not in the listing's order.
+  const todayWhole = complete || (dated && shown.some((row) => !row.local && !isToday(row)));
   const today = new Map<string, number>();
-  for (const row of shown) {
-    if (!row.project) continue;
-    if (dateGroup(row.activityAt, now, { locale, timeZone }).key !== "today") continue;
-    today.set(row.project.id, (today.get(row.project.id) ?? 0) + 1);
-  }
+  if (todayWhole)
+    for (const row of shown) {
+      if (!row.project || !isToday(row)) continue;
+      today.set(row.project.id, (today.get(row.project.id) ?? 0) + 1);
+    }
   const loose = shown.filter(isLoose);
   const entries: HomeEntry<T>[] = [
     ...covers.map(
@@ -226,7 +237,6 @@ export function homeEntries<T extends HomeRow>(
       }),
     ),
   ];
-  const dated = LIBRARY_SORTS.some((entry) => entry.value === sort && entry.dated);
   const name = (entry: HomeEntry<T>) =>
     entry.kind === "project" ? entry.project.title : (entry.row.title ?? "");
   const local = (entry: HomeEntry<T>) => entry.kind === "page" && entry.local;
@@ -252,6 +262,56 @@ export function homeEntries<T extends HomeRow>(
 }
 
 /**
+ * Where the header's New menu makes a Page on a library screen that lists
+ * `projectId` (null on any other screen), given the account's `projects`:
+ * - "loose": no Project is listed. The Page is in no Project.
+ * - "project": the account owns or edits the Project listed. The Page is
+ *   made in it.
+ * - "outside": the account may not add to the Project listed. The Page is
+ *   in no Project, and the menu says so.
+ * - "unknown": the Project listed is not among `projects`, because
+ *   list_projects has not answered, failed, or its first page left the
+ *   Project out. The menu offers no Page rather than guess the place.
+ */
+export function newPagePlace<P extends HomeProjectInput>(
+  projectId: string | null | undefined,
+  projects: readonly P[] | null | undefined,
+): { kind: "loose" | "outside" | "unknown" } | { kind: "project"; project: P } {
+  if (!projectId) return { kind: "loose" };
+  const project = (projects ?? []).find((entry) => entry.project_id === projectId);
+  if (!project) return { kind: "unknown" };
+  return project.role === "owner" || project.role === "editor"
+    ? { kind: "project", project }
+    : { kind: "outside" };
+}
+
+/**
+ * A Project's listing in Home's shape: each of the library's `sections`
+ * (groupRows) with its rows as Page entries, in the order given. Held rows
+ * name nothing and take no place, as on Home.
+ */
+export function pageSections<T extends HomeRow>(
+  sections: readonly import("./library-groups.ts").LibraryRowSection<T>[],
+): HomeSection<T>[] {
+  return sections
+    .map((section) => ({
+      ...section,
+      rows: section.rows
+        .filter((row) => !row.held)
+        .map(
+          (row): HomeEntry<T> => ({
+            kind: "page",
+            id: row.id,
+            activityAt: row.activityAt ?? null,
+            local: !!row.local,
+            row,
+          }),
+        ),
+    }))
+    .filter((section) => section.rows.length > 0);
+}
+
+/**
  * The line beside Home's name: "3 Projects · 12 Loose Pages". A part with
  * nothing to count is left out; null when both are.
  */
@@ -268,7 +328,8 @@ export function homeNote({ projects, loose }: Pick<HomeListing<unknown>, "projec
 /**
  * What a Project's line says under its name: "64 Pages · 8 updated today".
  * The count is left out while it is unknown, and the second part when no
- * loaded Page of the Project was active today. Null when both are.
+ * Page of the Project was active today or the loaded rows can't tell
+ * (homeEntries). Null when both are.
  */
 export function projectLine(entry: Extract<HomeEntry<unknown>, { kind: "project" }>) {
   const parts = [

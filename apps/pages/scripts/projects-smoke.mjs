@@ -706,13 +706,14 @@ try {
   await desktopRow("Q4 plan")
     .getByRole("link", { name: `Project ${title}` })
     .click();
-  await expect(owner).toHaveURL(projectUrl(origin, project));
-  await expect(owner.getByLabel("Page title")).toHaveValue(title);
+  // A row's Project label shows that Project's listing in place.
+  await expect(owner).toHaveURL(`${origin}/pages?project=${project.project_id}`);
+  await expect(owner.locator(".library-project-banner h1")).toContainText(title);
   await owner.goBack();
   await expect(owner).toHaveURL(`${origin}/pages`);
   await expect(desktopRow("Q4 plan")).toBeVisible();
   complete(
-    "/pages at 1280px shows Source and Last activity columns, a remembered grid of card links, and Project labels that open their Project",
+    "/pages at 1280px shows Source and Last activity columns, a remembered grid of card links, and Project labels that show their Project's listing",
   );
 
   // The Home link, the heading row and the menus hold still when a list comes
@@ -982,7 +983,11 @@ try {
   await fitsScreen("/projects");
   await minimumRowHeight(projectList);
   await phone.screenshot({ path: `${output}/projects-mobile.png` });
+  // A cover leads to the Project's listing, whose intro links its content.
   await projectRow.getByRole("link").tap();
+  await expect(phone).toHaveURL(`${origin}/?project=${project.project_id}`);
+  await fitsScreen("the Project's listing");
+  await phone.locator("a.library-project-about").tap();
   await expect(phone).toHaveURL(projectUrl(origin, project));
   const mobileProjectNav = phone.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(mobileProjectNav).toBeVisible();
@@ -991,6 +996,8 @@ try {
   await mobileProjectNav.getByRole("button", { name: /\d+ Pages?/ }).tap();
   await oneLineButton(phone, "New Page", "the Project");
   await phone.screenshot({ path: `${output}/project-mobile.png` });
+  await phone.goBack();
+  await expect(phone).toHaveURL(`${origin}/?project=${project.project_id}`);
   await phone.goBack();
   await expect(phone).toHaveURL(`${origin}/projects`);
   await expect(projectRow).toBeVisible();
@@ -1388,7 +1395,7 @@ try {
   const heading = (name) => alice.getByRole("heading", { level: 2, name: new RegExp(`^${name}`) });
   await expect(heading(aliceProject.title).getByRole("link")).toHaveAttribute(
     "href",
-    `/project/${aliceProject.project_id}`,
+    `/?project=${aliceProject.project_id}`,
   );
   await expect(heading("Shared with you")).toBeVisible();
   await expect(heading("Loose Pages")).toBeVisible();
@@ -1856,6 +1863,8 @@ try {
   await agentEdits(fresh, roadmap.page_id, "What ships when.", "What ships when, and why.");
   await fresh.goBack();
   await expect(fresh).toHaveURL(projectUrl(origin, project));
+  await fresh.goBack();
+  await expect(fresh).toHaveURL(`${origin}/?project=${project.project_id}`);
   await fresh.goBack();
   await expect(fresh).toHaveURL(`${origin}/projects`);
   await fresh.goto(`${origin}/`);
