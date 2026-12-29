@@ -217,6 +217,7 @@ import {
   loadedPageValue,
 } from "./page-host-types.ts";
 import { attachTiming, createTiming, serverTimingEnabled, timingFor } from "./server-timing.ts";
+import * as pageTables from "./page-tables.ts";
 import * as pageHibernation from "./page-hibernation.ts";
 import * as pageRender from "./page-render.ts";
 import * as pageRouter from "./page-router.ts";
@@ -886,6 +887,20 @@ export class Page {
 
   alarmPass() {
     return pageHibernation.alarmPass(this);
+  }
+
+  /** The live tables on this Page, once it is permanently deleted
+   * (page-tables.ts). */
+  oweTables() {
+    return pageTables.oweTables(this);
+  }
+
+  releaseTables(budgetMs?: number) {
+    return pageTables.releaseTables(this, budgetMs);
+  }
+
+  tablesDueAt() {
+    return pageTables.tablesDueAt(this);
   }
 
   resolveProjectAccessFor(

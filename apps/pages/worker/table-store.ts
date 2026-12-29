@@ -7,14 +7,15 @@
  * and no other request can come between them.
  *
  * - `meta`: title, seq (edits made), row_count, bytes (of cells), log_bytes,
- *   and `home`, the Page document whose access rules the table follows.
+ *   and `life`, the state in table-lifecycle.ts, which names the owner.
  * - `columns`, `rows`: a row's cells are one JSON object by column id. An empty
  *   cell has no key. Both are ordered by fractional position.
  * - `log`: one entry per edit, its TableChange cut into `log_parts` since one
  *   SQLite value holds at most 2 MB. The oldest entries go once the log passes
  *   LOG_LIMITS, so history never makes a table read-only.
  * - `receipts`: the answer to each nonce'd write, for a retry.
- * - `places`: the Pages the table has been put on.
+ * - `places`: the Pages the table is on. One with `held` 0 is being put there
+ *   and gives nobody access.
  */
 import {
   TABLE_LIMITS,
@@ -39,6 +40,7 @@ import {
   type TableChange,
 } from "../shared/table-changes.ts";
 import { migrateObjectSchema } from "./object-sql-schema.ts";
+import { tableLifecycle, type TableLife, type TableLifeEvent } from "./table-lifecycle.ts";
 
 type SqlValue = string | number | null;
 export type SqlCursor = Iterable<Record<string, SqlValue>> & {
@@ -57,7 +59,7 @@ export type TableActor = {
   /** The agent or client that acted for them. */
   agent: string | null;
 };
-export type TableHome = { page_id: string; project_id: string | null };
+export type TablePlaceRow = { page_id: string; at: number };
 export type CommitCounts = PreparedTableMutation["counts"];
 export type Committed = {
   seq: number;
@@ -77,6 +79,8 @@ export type LogEntry = {
 
 export const LOG_LIMITS = Object.freeze({ entries: 5_000, bytes: 32 * 1024 * 1024 });
 const RECEIPT_LIMIT = 1_000;
+/** How long an unfinished place keeps its room among TABLE_LIMITS.places. */
+const HOLD_MS = 5 * 60_000;
 /** UTF-16 units in one stored part of a log entry: at most 3 bytes each. */
 const PART = 500_000;
 const NO_COUNTS: CommitCounts = Object.freeze({
@@ -98,7 +102,7 @@ const MIGRATIONS = [
       "CREATE TABLE log (seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, counts TEXT NOT NULL, undoes INTEGER, bytes INTEGER NOT NULL)",
       "CREATE TABLE log_parts (seq INTEGER NOT NULL, part INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (seq, part)) WITHOUT ROWID",
       "CREATE TABLE receipts (key TEXT PRIMARY KEY, digest TEXT NOT NULL, answer TEXT NOT NULL, seq INTEGER NOT NULL)",
-      "CREATE TABLE places (page_id TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID",
+      "CREATE TABLE places (page_id TEXT PRIMARY KEY, at INTEGER NOT NULL, held INTEGER NOT NULL) WITHOUT ROWID",
     ],
   },
 ];
@@ -115,12 +119,37 @@ export class TableStore {
     this.#sql = storage.sql;
   }
 
-  /** Whether the object holds a table. Creates nothing. */
-  exists(): boolean {
+  /** Where the table is in its life. Creates nothing. */
+  life(): TableLife {
     const [table] = this.#sql
       .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'")
       .toArray();
-    return !!table && this.#meta("home") !== undefined;
+    const held = table && this.#meta("life");
+    return held ? (JSON.parse(String(held)) as TableLife) : { name: "absent" };
+  }
+  /** Whether the object holds a table people can reach. */
+  exists(): boolean {
+    return this.life().name === "live";
+  }
+
+  /** Take one step of the table's life. `write` runs in the same transaction as
+   * the new state, and only when the step isn't refused. */
+  step(event: TableLifeEvent, write?: () => void) {
+    return this.#storage.transactionSync(() => {
+      const result = tableLifecycle.step(this.life(), event);
+      if (result.rejected) return result;
+      this.#set("life", JSON.stringify(result.state));
+      for (const effect of result.effects) if (effect.type === "wipe") this.#wipe();
+      write?.();
+      return result;
+    });
+  }
+
+  /** Delete everything the table holds. Its `life` stays. */
+  #wipe() {
+    for (const name of ["rows", "columns", "log", "log_parts", "receipts", "places"])
+      this.#sql.exec(`DELETE FROM ${name}`);
+    this.#sql.exec("DELETE FROM meta WHERE key <> 'life'");
   }
 
   #meta(key: string): SqlValue | undefined {
@@ -142,10 +171,6 @@ export class TableStore {
   get rowCount() {
     return this.#number("row_count");
   }
-  get home(): TableHome {
-    return JSON.parse(String(this.#meta("home"))) as TableHome;
-  }
-
   columns(): TableColumn[] {
     return this.#sql
       .exec("SELECT id, name, type, position FROM columns ORDER BY position, id")
@@ -164,22 +189,35 @@ export class TableStore {
       yield { id: String(row.id), position: String(row.position), cells: parseCells(row.cells) };
   }
 
-  /** Create the table with its first edit. */
-  create(
-    home: TableHome,
-    placed: string,
-    edit: unknown,
-    by: { actor: TableActor; at: number; receipt: { key: string; digest: string } },
-  ): Committed {
+  /** Make the empty tables. Safe to repeat. */
+  prepare() {
     migrateObjectSchema(this.#storage as never, {
       table: "table_schema",
       migrations: MIGRATIONS,
     });
-    return this.#storage.transactionSync(() => {
-      this.#set("home", JSON.stringify(home));
-      if (placed !== home.page_id) this.place(placed, by.at);
-      return this.commit(edit, by);
-    });
+  }
+
+  /** Throw what the first edit would be refused for, and write nothing. */
+  rehearse(edit: unknown, by: { actor: TableActor; at: number }) {
+    const undone = new Error("rehearsed");
+    try {
+      this.#storage.transactionSync(() => {
+        this.commit(edit, by);
+        throw undone;
+      });
+    } catch (error) {
+      if (error !== undone) throw error;
+    }
+  }
+
+  /** Write the table on `pageId` with its first edit. */
+  open(
+    pageId: string,
+    edit: unknown,
+    by: { actor: TableActor; at: number; receipt: { key: string; digest: string } },
+  ): Committed {
+    this.#sql.exec("INSERT INTO places (page_id, at, held) VALUES (?, ?, 1)", pageId, by.at);
+    return this.commit(edit, by);
   }
 
   /** Check `edit` against the table and write it. `ifSeq` refuses it unless the
@@ -378,9 +416,14 @@ export class TableStore {
       : undefined;
   }
 
-  /** The changes after `seq`, oldest first, or undefined when the log no longer
-   * reaches back that far or would send more than the table itself. */
-  since(seq: number): { seq: number; change: ForwardChange }[] | undefined {
+  /** What a tab that holds the table as of `seq` lacks, or undefined when the
+   * log no longer reaches back that far or the whole table is smaller.
+   *
+   * The log says only which cells, rows and columns were touched. Their values
+   * are read from the table as it is, so a value that was since overwritten or
+   * deleted is never sent: the reader may not have had access while it was there.
+   * What was added and deleted again after `seq` isn't named at all. */
+  since(seq: number): ForwardChange | undefined {
     const now = this.seq;
     if (!Number.isSafeInteger(seq) || seq < 1 || seq > now) return undefined;
     const { count, bytes } = this.#sql
@@ -388,10 +431,52 @@ export class TableStore {
       .one();
     if (Number(count) !== now - seq || Number(bytes) > this.#number("bytes") + 65_536)
       return undefined;
-    return Array.from({ length: now - seq }, (_, index) => ({
-      seq: seq + index + 1,
-      change: forwardOf(this.#change(seq + index + 1)!),
-    }));
+    let titled = false;
+    // Whether each was there at `seq`: its first change since says so.
+    const columnsTouched = new Map<string, boolean>();
+    const rowsTouched = new Map<string, { had: boolean; moved: boolean; cells: Set<string> }>();
+    for (let at = seq + 1; at <= now; at++) {
+      const { title, columns, rows } = this.#change(at)!;
+      titled ||= !!title;
+      for (const [id, [before]] of Object.entries(columns ?? {}))
+        if (!columnsTouched.has(id)) columnsTouched.set(id, before !== null);
+      for (const [id, { position, cells }] of Object.entries(rows ?? {})) {
+        let row = rowsTouched.get(id);
+        if (!row)
+          rowsTouched.set(
+            id,
+            (row = { had: !position || position[0] !== null, moved: false, cells: new Set() }),
+          );
+        row.moved ||= !!position;
+        for (const columnId of Object.keys(cells ?? {})) row.cells.add(columnId);
+      }
+    }
+    const held = new Map(this.columns().map(({ id, ...fields }) => [id, fields]));
+    const reader = this.reader();
+    const change: ForwardChange = {};
+    if (titled) change.title = this.title;
+    const columns = [...columnsTouched].filter(([id, had]) => had || held.has(id));
+    if (columns.length)
+      change.columns = Object.fromEntries(columns.map(([id]) => [id, held.get(id) ?? null]));
+    const rows: NonNullable<ForwardChange["rows"]> = {};
+    for (const [id, { had, moved, cells }] of rowsTouched) {
+      if (!reader.hasRow(id)) {
+        if (had) rows[id] = null;
+        continue;
+      }
+      const written = [...cells].filter((columnId) => held.has(columnId));
+      if (!moved && !written.length) continue;
+      rows[id] = {
+        ...(moved && { p: reader.rowPosition(id) }),
+        ...(written.length && {
+          c: Object.fromEntries(
+            written.map((columnId) => [columnId, reader.cell(id, columnId) ?? null]),
+          ),
+        }),
+      };
+    }
+    if (Object.keys(rows).length) change.rows = rows;
+    return change;
   }
 
   /** The newest edits, newest first. */
@@ -473,26 +558,71 @@ export class TableStore {
       }));
   }
 
-  places(): string[] {
+  /** The Pages the table is on, oldest first. */
+  places(): TablePlaceRow[] {
     return this.#sql
-      .exec("SELECT page_id FROM places ORDER BY at, page_id")
+      .exec("SELECT page_id, at FROM places WHERE held = 1 ORDER BY at, page_id")
       .toArray()
-      .map(({ page_id }) => String(page_id));
+      .map(({ page_id, at }) => ({ page_id: String(page_id), at: Number(at) }));
   }
-  /** Put the table on a Page. `check` only finds out whether it could be. */
-  place(pageId: string, at: number, check = false) {
-    const held = this.places();
-    if (held.includes(pageId) || this.home.page_id === pageId) return;
-    if (held.length >= TABLE_LIMITS.places)
+  isOn(pageId: unknown): boolean {
+    return this.places().some(({ page_id }) => page_id === pageId);
+  }
+
+  /** Start putting the table on a Page. `check` only finds out whether there is
+   * room. It isn't on the Page until `placed`. */
+  hold(pageId: string, at: number, check = false) {
+    this.#sql.exec("DELETE FROM places WHERE held = 0 AND at < ?", at - HOLD_MS);
+    const { count } = this.#sql
+      .exec("SELECT count(*) AS count FROM places WHERE page_id <> ?", pageId)
+      .one();
+    if (Number(count) >= TABLE_LIMITS.places)
       throw new TableRefusal(
         400,
         "invalid_table",
         `A table can be on at most ${TABLE_LIMITS.places} Pages.`,
       );
-    if (!check) this.#sql.exec("INSERT INTO places (page_id, at) VALUES (?, ?)", pageId, at);
+    if (!check)
+      this.#sql.exec(
+        "INSERT INTO places (page_id, at, held) VALUES (?, ?, 0) ON CONFLICT (page_id) DO NOTHING",
+        pageId,
+        at,
+      );
   }
+  /** The Page recorded the table. False when the hold is gone, as when the Page
+   * was deleted meanwhile. */
+  placed(pageId: string): boolean {
+    this.#sql.exec("UPDATE places SET held = 1 WHERE page_id = ?", pageId);
+    return this.isOn(pageId);
+  }
+  /** The Page refused it. */
+  unhold(pageId: string) {
+    this.#sql.exec("DELETE FROM places WHERE page_id = ? AND held = 0", pageId);
+  }
+  /** Take the table off a Page. Its last Page is only left by deleting that
+   * Page, so nothing takes a table where nobody can open or delete it. */
   unplace(pageId: string) {
+    if (!this.isOn(pageId)) return;
+    if (this.places().length === 1)
+      throw new TableRefusal(
+        409,
+        "table_last_place",
+        "This is the only Page the table is on. Put it on another Page first, or permanently delete this Page to delete the table with it.",
+      );
     this.#sql.exec("DELETE FROM places WHERE page_id = ?", pageId);
+  }
+
+  /** A Page was permanently deleted. When it was the last one, the table goes
+   * with it, in the same transaction. */
+  pageGone(pageId: string) {
+    return this.#storage.transactionSync(() => {
+      const life = this.life();
+      if (life.name === "creating")
+        return life.page_id === pageId ? this.step({ type: "lastPageGone" }) : undefined;
+      if (life.name !== "live") return undefined;
+      this.#sql.exec("DELETE FROM places WHERE page_id = ?", pageId);
+      return this.places().length ? undefined : this.step({ type: "lastPageGone" });
+    });
   }
 
   /** The table as the validator and an undo read it: each lookup is one row

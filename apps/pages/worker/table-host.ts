@@ -3,12 +3,21 @@
  * writes are apart from every Page that shows it. table-store.ts holds the
  * data; this file decides who may reach it and tells open tabs what changed.
  *
- * Access. A table has no access list. It has a home, the Page document it was
- * made in (a Project's own content document when the maker can edit that), and
- * the Pages it has been placed on. A caller has the most access any of those
- * gives them, asked of that Page's host with the caller's own credentials on
- * each request. Placing a table on a Page therefore shares it with that Page's
- * people, and takes an edit right to both.
+ * Access. A table has no access list. It is on one to twenty Pages, and a caller
+ * has the most access any of those gives them, asked of that Page's host with the
+ * caller's own credentials on each request.
+ *
+ * Owner. A table's owner is the owner of the Page it was made on, recorded once
+ * and never changed: whoever makes a table on someone's Page makes it theirs, as
+ * with a Page added to a Project. Putting a table on another Page gives that
+ * Page's people the table, so only the owner may, with a credential that may
+ * share. The owner can also see every Page it is on, take it off any, and read
+ * it when they can open none of them. Writing still takes a Page they can edit.
+ *
+ * Life. table-lifecycle.ts says which step comes next. Each Page a table is on
+ * tells it when the Page is permanently deleted (`page-gone`), and the last one
+ * takes the table with it. That request is answered from storage alone: the Page
+ * is waiting, and its owner's Catalog may be waiting on the Page.
  *
  * Writes. Access is settled first, since it waits on other objects. The write
  * itself is synchronous, so nothing comes between its check and its commit.
@@ -30,36 +39,49 @@ import {
 import { TABLE_LEASE_MS, type TableFrame } from "../shared/table-frames.ts";
 import { isMap } from "../model/view-record.ts";
 import { validNonce } from "../model/nonce.ts";
-import { HttpError, errorResponse, json, logFailure, readJson } from "./auth.ts";
+import {
+  HttpError,
+  authenticate,
+  errorResponse,
+  json,
+  logFailure,
+  maySharePages,
+  readJson,
+  requireWrite,
+} from "./auth.ts";
 import { forwarded } from "./gateway-forward.ts";
 import type { HostEnv } from "./host-env.ts";
 import { fingerprint } from "./mutations.ts";
-import { resolveProjectContent } from "./project-content.ts";
 import { validPageId } from "./registration.ts";
 import { holdUntilSettled } from "./request-hold.ts";
+import { serialQueue } from "./serial-queue.ts";
 import { socketPair, socketUpgrade } from "./socket-upgrade.ts";
 import { StateRateLimiter } from "./state-rate-limiter.ts";
 import { withPagesSecrets } from "./sts-secrets.ts";
-import {
-  TableStore,
-  type Committed,
-  type TableActor,
-  type TableHome,
-  type TableStorage,
-} from "./table-store.ts";
+import { PAGE_GONE_PATH, tableActor, type PageTableAccess } from "./table-access.ts";
+import type { TableLifeEvent } from "./table-lifecycle.ts";
+import { TABLE_SLOT_PATH } from "./table-slots.ts";
+import { TableStore, type Committed, type TableActor, type TableStorage } from "./table-store.ts";
 
-/** What a Page's host says of a caller (page-router.ts /internal/table-access). */
-export type PageTableAccess = {
-  page_id: string;
-  title: string;
-  can_write: boolean;
-  /** The Page's Project, and whether this is the Project's own content. */
-  project_id: string | null;
-  project_content: boolean;
-  actor: TableActor;
-};
 type Access = { actor: TableActor; canWrite: boolean; pages: Map<string, PageTableAccess> };
 type Attachment = { until: number };
+
+/** How long the owner's Catalog may take to answer for a slot, and when the
+ * alarm gives up on a create. The gap leaves no late answer to race it. */
+const RESERVE_MS = 30_000;
+const CREATE_MS = 120_000;
+/** The wait before a slot that wasn't given back is asked for again. */
+const RELEASE_MS = 60_000;
+/** Edits to one table: each person's, and everyone's together. A person's agent
+ * may send 120 at once and five a second after that. */
+const TABLE_RATES = Object.freeze({
+  viewRate: 20,
+  viewBurst: 240,
+  principalRate: 5,
+  principalBurst: 120,
+  pageRate: 20,
+  pageBurst: 240,
+});
 
 /** Rows in one frame of a first load, and the bytes that end one early. */
 const FRAME_ROWS = 500;
@@ -75,6 +97,10 @@ const missing = () =>
     "No live table with that table_id, or you don't have access to it.",
     "table_not_found",
   );
+const unavailable = (message = "This table is temporarily unavailable") =>
+  Object.assign(new HttpError(503, message, "table_unavailable"), { retryable: true });
+const needsPageEdit = () =>
+  new HttpError(403, "You need edit access to a Page to put a table on it", "table_read_only");
 /** A table refusal with its status, code and details for the caller. */
 export function tableRefusal(error: unknown): unknown {
   if (!(error instanceof TableRefusal)) return error;
@@ -88,12 +114,15 @@ export class LiveTable {
   readonly ctx: DurableObjectState;
   env: HostEnv;
   readonly store: TableStore;
-  readonly #rate = new StateRateLimiter();
+  readonly #rate = new StateRateLimiter(TABLE_RATES);
+  /** Creates and the alarm, one at a time. `page-gone` never waits here. */
+  readonly #queue: ReturnType<typeof serialQueue>;
 
   constructor(ctx: DurableObjectState, env: HostEnv) {
     this.ctx = ctx;
     this.env = env;
     this.store = new TableStore(ctx.storage as unknown as TableStorage);
+    this.#queue = serialQueue(ctx, "table-queue");
   }
 
   get tableId(): string {
@@ -115,7 +144,7 @@ export class LiveTable {
     if (!isMap(body)) throw new HttpError(400, "Table arguments must be an object");
     switch (url.pathname) {
       case "/internal/table/create":
-        return json(await this.#create(request, body));
+        return json(await this.#queue(() => this.#create(request, body)));
       case "/internal/table/edit":
         return json(await this.#edit(request, body));
       case "/internal/table/read":
@@ -124,14 +153,28 @@ export class LiveTable {
         return json(await this.#place(request, body));
       case "/internal/table/places":
         return json(await this.#places(request, body));
+      case PAGE_GONE_PATH:
+        if (request.headers.has("authorization") || request.headers.has("cookie"))
+          throw new HttpError(403, "Host only");
+        return json(await this.#pageGone(body.page_id));
     }
     throw new HttpError(404, "Not found");
   }
 
-  /** What `pageId`'s host gives the caller, or null for a refusal. */
-  async #ask(request: Request, pageId: string): Promise<PageTableAccess | null> {
+  /** The caller, for the few answers no Page can give. Checked as the Page
+   * hosts check it, on the same route. */
+  identify(request: Request) {
+    return authenticate(forwarded(request, "/internal/table-access", {}), this.env);
+  }
+
+  /** What `pageId`'s host gives the caller, or null for a refusal. With `hold`
+   * the Page records the table when the caller may edit the Page. */
+  async #ask(request: Request, pageId: string, hold = false): Promise<PageTableAccess | null> {
     const response = await this.env.PAGES.getByName(pageId).fetch(
-      forwarded(request, "/internal/table-access", { page_id: pageId }),
+      forwarded(request, "/internal/table-access", {
+        page_id: pageId,
+        ...(hold && { hold: this.tableId }),
+      }),
     );
     if (response.ok) return (await response.json()) as PageTableAccess;
     const body: unknown = await response.json().catch(() => undefined);
@@ -142,28 +185,26 @@ export class LiveTable {
         isMap(body) && typeof body.error === "string" ? body.error : "Sign in to continue",
         isMap(body) && typeof body.code === "string" ? body.code : undefined,
       );
-    if (response.status >= 500 || response.status === 429)
-      throw Object.assign(
-        new HttpError(503, "This table is temporarily unavailable", "table_unavailable"),
-        { retryable: true },
-      );
+    if (response.status >= 500 || response.status === 429) throw unavailable();
     return null;
   }
 
   /** The caller's access: `hint`, the Page they came from, is asked first when
-   * the table is on it, then the home, then the other places, until one lets
-   * them write. A Page that can't answer matters only if no other one does. */
+   * the table is on it, then the other places, until one lets them write. A Page
+   * that can't answer matters only if no other one does. The owner reads the
+   * table whatever the Pages say. */
   async #access(
     request: Request,
     { hint, write = false }: { hint?: unknown; write?: boolean } = {},
   ): Promise<Access> {
     if (!this.store.exists()) throw missing();
-    const listed = [this.store.home.page_id, ...this.store.places()];
+    const listed = this.store.places().map(({ page_id }) => page_id);
     const order = new Set(
       typeof hint === "string" && listed.includes(hint) ? [hint, ...listed] : listed,
     );
     const pages = new Map<string, PageTableAccess>();
     let failure: unknown;
+    let access: Access | undefined;
     for (const pageId of order) {
       let answer: PageTableAccess | null;
       try {
@@ -175,14 +216,49 @@ export class LiveTable {
       }
       if (!answer) continue;
       pages.set(pageId, answer);
-      if (answer.can_write) return { actor: answer.actor, canWrite: true, pages };
+      if (!access || answer.can_write)
+        access = { actor: answer.actor, canWrite: answer.can_write, pages };
+      if (answer.can_write) break;
     }
-    const [first] = pages.values();
-    if (failure && (write || !first)) throw failure;
-    if (!first) throw missing();
-    if (write)
+    if (!access) {
+      const identity = await this.identify(request);
+      if (identity.principal === this.#owner)
+        access = { actor: tableActor(identity), canWrite: false, pages };
+    }
+    // The table may have been deleted while the Pages answered. From here to a
+    // read or a write nothing waits.
+    if (!this.store.exists()) throw missing();
+    if (failure && (!access || (write && !access.canWrite))) throw failure;
+    if (!access) throw missing();
+    if (write && !access.canWrite)
       throw new HttpError(403, "You can read this table but not change it", "table_read_only");
-    return { actor: first.actor, canWrite: false, pages };
+    return access;
+  }
+
+  get #owner(): string | undefined {
+    const life = this.store.life();
+    return "owner" in life ? life.owner : undefined;
+  }
+
+  /** Refuse anyone but the owner, and a credential of theirs that may not
+   * change who has access (auth.ts maySharePages). The tool this is asked
+   * through needs only write scope, so the refusal isn't the scope challenge
+   * requireSharing gives: reconnecting for that tool's scopes wouldn't help. */
+  async #requireOwner(request: Request) {
+    const identity = await this.identify(request);
+    if (identity.principal !== this.#owner)
+      throw new HttpError(
+        403,
+        "Only this table's owner can change which Pages it is on. Ask them, or make a new table on your Page.",
+        "table_share_forbidden",
+      );
+    requireWrite(identity);
+    if (!maySharePages(identity))
+      throw new HttpError(
+        403,
+        "Putting a table on another Page shares it, and this credential can't manage sharing. Ask the person to open that Page and choose Share with this Page on the table, or to connect this client with OAuth and allow sharing.",
+        "sharing_not_allowed",
+      );
   }
 
   #receipt = async (request: Request, args: Record<string, unknown>, actor: TableActor) => {
@@ -198,64 +274,173 @@ export class LiveTable {
     };
   };
 
-  /** The first write. `page_id` names the Page it is made on, and the home is
-   * that Page's Project when the maker can edit the Project's own content. */
+  /** The first write. `page_id` names the Page it is made on, whose owner the
+   * table belongs to and takes its slot from. */
   async #create(request: Request, args: Record<string, unknown>) {
     if (!validTableId(this.tableId)) throw missing();
-    if (!validPageId(args.page_id)) throw new HttpError(400, "Invalid page_id", "invalid_table");
-    const page = await this.#ask(request, args.page_id);
-    if (!page)
-      throw new HttpError(
-        403,
-        "You need edit access to a Page to put a table on it",
-        "table_read_only",
-      );
+    const pageId = args.page_id;
+    if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id", "invalid_table");
+    const page = await this.#ask(request, pageId);
+    if (!page) throw needsPageEdit();
     if (!page.can_write)
       throw new HttpError(403, "You can read this Page but not change it", "table_read_only");
-    let home: TableHome = { page_id: page.page_id, project_id: page.project_id };
-    if (page.project_id && !page.project_content) {
-      const target = await resolveProjectContent(
-        this.env,
-        { project_id: page.project_id },
-        new AbortController().signal,
-      ).catch(() => undefined);
-      const content = validPageId(target?.page_id)
-        ? await this.#ask(request, target.page_id)
-        : null;
-      home = content?.can_write
-        ? { page_id: content.page_id, project_id: page.project_id }
-        : { page_id: page.page_id, project_id: null };
-    }
-    const receipt = await this.#receipt(request, args, page.actor);
+    const { page_limit: limit, ...sent } = args;
+    const receipt = await this.#receipt(request, sent, page.actor);
     if (!receipt) throw new HttpError(400, "nonce is required", "invalid_nonce");
-    const edit = { table_id: this.tableId, ...only(args, TABLE_MUTATION_FIELDS) };
-    if (this.store.exists()) {
+    const life = this.store.life();
+    if (life.name === "live") {
       const answered = this.store.receipt(receipt);
       if (answered) return this.#answer(answered);
       throw new HttpError(409, "That table exists already", "nonce_conflict");
     }
+    if (life.name === "deleted")
+      throw new HttpError(
+        409,
+        "This table was permanently deleted with its last Page. Send a new nonce to make another.",
+        "table_deleted",
+      );
     if (args.title === undefined || args.columns === undefined)
       throw new HttpError(
         400,
         "A new table needs a title and columns. To change a table, name its table_id.",
         "invalid_table",
       );
-    return this.#answer(
-      this.store.create(home, page.page_id, edit, { actor: page.actor, at: Date.now(), receipt }),
+    const edit = { table_id: this.tableId, ...only(args, TABLE_MUTATION_FIELDS) };
+    const by = { actor: page.actor, at: Date.now(), receipt };
+    this.store.prepare();
+    // A refused edit is refused before anything is reserved for it.
+    this.store.rehearse(edit, by);
+
+    const own = page.actor.principal === page.owner;
+    let committed: Committed | undefined;
+    let step = this.store.step({
+      type: "create",
+      claim: crypto.randomUUID(),
+      owner: page.owner,
+      page_id: pageId,
+    });
+    if (step.rejected === "releasing") throw unavailable("This table is being cleared. Try again.");
+    if (step.rejected)
+      throw new HttpError(409, "This nonce was used for a different request", "nonce_conflict");
+    await this.ctx.storage.setAlarm(Date.now() + CREATE_MS);
+    // An answer a deletion got ahead of is refused by the state it left.
+    const next = (event: TableLifeEvent, write?: () => void) => {
+      step = this.store.step(event, write);
+      if (step.rejected) throw needsPageEdit();
+    };
+    while (!committed) {
+      const [effect] = step.effects;
+      if (effect?.type === "reserve") {
+        const refused = await this.#reserve({ limit: own ? limit : undefined, own });
+        if (refused) {
+          next({ type: "refused" });
+          await this.ctx.storage.deleteAlarm();
+          throw refused;
+        }
+        next({ type: "reserved" });
+      } else if (effect?.type === "hold") {
+        const held = await this.#ask(request, pageId, true);
+        if (!held?.can_write) {
+          next({ type: "unheld" });
+          await this.#release();
+          throw needsPageEdit();
+        }
+        next({ type: "held" }, () => {
+          committed = this.store.open(pageId, edit, by);
+        });
+      } else throw new Error("A table's create stopped halfway");
+    }
+    await this.ctx.storage.deleteAlarm();
+    return this.#answer(committed);
+  }
+
+  /** Ask the owner's Catalog for a slot. Returns its refusal, and throws when it
+   * didn't say, since it may hold one. */
+  async #reserve({ limit, own }: { limit: unknown; own: boolean }): Promise<Error | undefined> {
+    const { response, body } = await this.#slot({
+      action: "reserve",
+      before: Date.now() + RESERVE_MS,
+      own,
+      ...(typeof limit === "number" && { limit }),
+    });
+    if (response.ok) return undefined;
+    if (response.status !== 409 || typeof body.code !== "string") throw unavailable();
+    return Object.assign(new HttpError(409, String(body.error), body.code), {
+      details: { limit: body.limit, count: body.count },
+    });
+  }
+
+  async #slot(fields: Record<string, unknown>) {
+    const life = this.store.life();
+    if (!("claim" in life)) throw new Error("This table holds no slot");
+    const response = await this.env.CATALOGS.getByName(life.owner).fetch(
+      new Request(`https://pages.internal${TABLE_SLOT_PATH}`, {
+        method: "POST",
+        body: JSON.stringify({ table_id: this.tableId, claim: life.claim, ...fields }),
+      }),
     );
+    const body: unknown = await response.json().catch(() => undefined);
+    return { response, claim: life.claim, body: isMap(body) ? body : {} };
+  }
+
+  /** Give the slot back. The alarm is set first, so it happens however this
+   * ends. Nobody waits for the Catalog: it may be waiting for whoever asked. */
+  async #release() {
+    await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
+    holdUntilSettled(
+      this.ctx,
+      this.#settleRelease().catch((error) => logFailure(error, "table-release")),
+    );
+  }
+  async #settleRelease() {
+    if (this.store.life().name !== "releasing") return;
+    const { response, claim } = await this.#slot({ action: "release" });
+    if (!response.ok) throw new Error(`The Catalog kept a table's slot: ${response.status}`);
+    if (!this.store.step({ type: "released", claim }).rejected)
+      await this.ctx.storage.deleteAlarm();
+  }
+
+  /** The object's alarm: finish what a create or a deletion left. */
+  async alarm() {
+    this.env = await withPagesSecrets(this.env);
+    await this.#queue(async () => {
+      const { name } = this.store.life();
+      if (name === "creating" && !this.store.step({ type: "expired" }).rejected)
+        await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
+      try {
+        await this.#settleRelease();
+      } catch (error) {
+        logFailure(error, "table-release");
+        await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
+      }
+    });
+  }
+
+  /** A Page this table may be on was permanently deleted. */
+  async #pageGone(pageId: unknown) {
+    if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id", "invalid_table");
+    const ended = this.store.pageGone(pageId);
+    this.#readmit();
+    if (ended) await this.#release();
+    return { ok: true };
   }
 
   async #edit(request: Request, args: Record<string, unknown>) {
     const { actor } = await this.#access(request, { hint: args.page_id, write: true });
     const receipt = await this.#receipt(request, args, actor);
-    if (receipt) {
-      const answered = this.store.receipt(receipt);
-      if (answered) return this.#answer(answered);
-    } else {
-      const tripped = this.#rate.charge(actor.principal, this.tableId);
-      if (tripped)
-        throw new HttpError(429, "Too many table edits. Wait a moment.", "table_rate_limited");
-    }
+    // Working out the receipt waited, so the table is looked at again.
+    if (!this.store.exists()) throw missing();
+    const answered = receipt && this.store.receipt(receipt);
+    if (answered) return this.#answer(answered);
+    if (this.#rate.charge(actor.principal, this.tableId))
+      throw Object.assign(
+        new HttpError(
+          429,
+          "Too many edits to this table at once. Wait retry_after_ms, then send it again. One edit can hold up to 2,000 rows.",
+          "table_rate_limited",
+        ),
+        { retryAfterMs: this.#rate.retryAfterMs(actor.principal, this.tableId) },
+      );
     const by = { actor, at: Date.now() };
     if (args.undo !== undefined) {
       if (!Number.isSafeInteger(args.undo) || Object.keys(only(args, TABLE_MUTATION_FIELDS)).length)
@@ -306,49 +491,57 @@ export class LiveTable {
     return { ...about, ...store.query(only(args, TABLE_QUERY_FIELDS) as TableQuery) };
   }
 
-  /** Put the table on a Page, or take it off one. Either needs edit access to
-   * the table, and putting it on needs that to the Page too. `check` answers as
-   * putting it on would, and changes nothing. */
+  /** Put the table on a Page, or take it off one. Only the owner may, and
+   * putting it on takes edit access to the Page too. `check` answers as putting
+   * it on would, and changes nothing. */
   async #place(request: Request, args: Record<string, unknown>) {
-    if (!validPageId(args.on)) throw new HttpError(400, "Invalid page_id", "invalid_table");
-    await this.#access(request, { hint: args.page_id, write: true });
-    if (args.remove === true) this.store.unplace(args.on);
-    else {
-      const page = await this.#ask(request, args.on);
-      if (!page?.can_write)
-        throw new HttpError(
-          403,
-          "You need edit access to a Page to put a table on it",
-          "table_read_only",
-        );
-      this.store.place(args.on, Date.now(), args.check === true);
+    const { on } = args;
+    if (!validPageId(on)) throw new HttpError(400, "Invalid page_id", "invalid_table");
+    await this.#access(request, { hint: args.page_id });
+    const done = { ok: true, table_id: this.tableId };
+    // Where the table already is, a second node shares nothing new.
+    if (args.remove !== true && this.store.isOn(on)) return done;
+    await this.#requireOwner(request);
+    if (!this.store.exists()) throw missing();
+    if (args.remove === true) {
+      this.store.unplace(on);
+      this.#readmit();
+      return done;
     }
-    return { ok: true, table_id: this.tableId };
+    const check = args.check === true;
+    this.store.hold(on, Date.now(), check);
+    const page = await this.#ask(request, on, !check);
+    if (!page?.can_write) {
+      if (!check) this.store.unhold(on);
+      throw needsPageEdit();
+    }
+    // Deleted, or the Page was, while it answered.
+    if (!check && !this.store.placed(on)) throw missing();
+    return done;
   }
 
-  /** The Pages it is on that the caller can open. Others are only counted. */
+  /** The Pages it is on. The owner gets each one, without the title of a Page
+   * they can't open. Anyone else gets those they can open, and a count. */
   async #places(request: Request, args: Record<string, unknown>) {
-    const { canWrite, pages } = await this.#access(request, { hint: args.page_id });
-    const { home } = this.store;
-    const listed = [home.page_id, ...this.store.places()];
+    const { actor, canWrite, pages } = await this.#access(request, { hint: args.page_id });
+    const owns = actor.principal === this.#owner;
     const answers = await Promise.all(
-      listed.map(async (id) => pages.get(id) ?? (await this.#ask(request, id).catch(() => null))),
+      this.store.places().map(async ({ page_id, at }) => {
+        const page = pages.get(page_id) ?? (await this.#ask(request, page_id).catch(() => null));
+        return {
+          page_id,
+          placed_at: at,
+          title: page?.title ?? null,
+          project_id: page?.project_content ? page.project_id : null,
+        };
+      }),
     );
+    const places = owns ? answers : answers.filter(({ title }) => title !== null);
     return {
       can_write: canWrite,
-      places: answers.flatMap((page) =>
-        page
-          ? [
-              {
-                page_id: page.page_id,
-                title: page.title,
-                home: page.page_id === home.page_id,
-                project_id: page.project_content ? page.project_id : null,
-              },
-            ]
-          : [],
-      ),
-      hidden: answers.filter((page) => !page).length,
+      can_share: owns,
+      places,
+      hidden: answers.length - places.length,
     };
   }
 
@@ -383,10 +576,11 @@ export class LiveTable {
       t: "hello",
       seq: store.seq,
       can_write: access.canWrite,
-      placed: !hint || store.home.page_id === hint || store.places().includes(hint),
+      can_share: access.actor.principal === this.#owner,
+      placed: !hint || store.isOn(hint),
       resumed: !!since,
     });
-    if (since) for (const { seq, change } of since) send(socket, { t: "change", seq, change });
+    if (since) send(socket, { t: "missed", seq: store.seq, change: since });
     else {
       send(socket, { t: "table", title: store.title, columns: store.columns() });
       let rows: Extract<TableFrame, { t: "rows" }>["rows"] = [];
@@ -420,6 +614,17 @@ export class LiveTable {
         logFailure(error, "table-broadcast");
       }
     }
+  }
+
+  /** Who may see the table changed. Every tab opens its next socket now, and is
+   * admitted again or refused, instead of when its lease ends. */
+  #readmit() {
+    for (const socket of this.ctx.getWebSockets())
+      try {
+        socket.close(4408, "lease");
+      } catch (error) {
+        logFailure(error, "table-readmit");
+      }
   }
 
   /** A tab sends nothing: its edits are requests of their own. */

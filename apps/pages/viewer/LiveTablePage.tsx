@@ -16,6 +16,7 @@ import {
   undoTableEdit,
   type TableHistoryEntry,
   type TablePlace,
+  type TablePlaces,
 } from "./table-client.ts";
 import { TableReplicas, type HeldTable, type TableProjection } from "./table-replicas.ts";
 
@@ -114,10 +115,11 @@ export function LiveTablePage({
   );
 }
 
-/** The Pages this table is on. Each one's people can open the table. */
+/** The Pages this table is on. Each one's people can open the table. Its owner
+ * sees them all, and can take it off any but the last. */
 function Places({ tableId, held }: { tableId: string; held: HeldTable }) {
-  const { canWrite } = useStore(held.access$);
-  const [places, setPlaces] = useState<{ places: TablePlace[]; hidden: number } | null>(null);
+  const { canShare } = useStore(held.access$);
+  const [places, setPlaces] = useState<TablePlaces | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const load = useCallback(
     () =>
@@ -126,7 +128,7 @@ function Places({ tableId, held }: { tableId: string; held: HeldTable }) {
       }),
     [tableId],
   );
-  useEffect(() => void load(), [load]);
+  useEffect(() => void load(), [load, canShare]);
   const remove = async (place: TablePlace) => {
     setProblem(null);
     try {
@@ -142,19 +144,25 @@ function Places({ tableId, held }: { tableId: string; held: HeldTable }) {
       <span>Shared with</span>
       <ul>
         {places.places.map((place) => {
-          const title = place.title || "Untitled";
+          const title = place.title === null ? `a Page you can't open` : place.title || "Untitled";
           return (
             <li key={place.page_id}>
-              <a
-                href={
-                  place.project_id
-                    ? projectLinkPath({ project_id: place.project_id, title })
-                    : pageLinkPath({ page_id: place.page_id, title })
-                }
-              >
-                {title}
-              </a>
-              {canWrite && !place.home && (
+              {place.title === null ? (
+                <span title={place.page_id}>
+                  A Page you can&apos;t open, added {new Date(place.placed_at).toLocaleDateString()}
+                </span>
+              ) : (
+                <a
+                  href={
+                    place.project_id
+                      ? projectLinkPath({ project_id: place.project_id, title })
+                      : pageLinkPath({ page_id: place.page_id, title })
+                  }
+                >
+                  {title}
+                </a>
+              )}
+              {places.can_share && places.places.length > 1 && (
                 <button
                   type="button"
                   aria-label={`Stop sharing with ${title}`}

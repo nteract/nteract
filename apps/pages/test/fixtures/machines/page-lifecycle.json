@@ -1588,12 +1588,18 @@
             "type": "restrictIndex"
           },
           {
+            "type": "oweTables"
+          },
+          {
             "type": "putRecord",
             "receipt": true,
             "record": true
           },
           {
             "type": "sync"
+          },
+          {
+            "type": "releaseTables"
           },
           {
             "type": "closePolicy"
@@ -1771,12 +1777,18 @@
             "type": "dropDocument"
           },
           {
+            "type": "oweTables"
+          },
+          {
             "type": "putRecord",
             "receipt": false,
             "record": true
           },
           {
             "type": "sync"
+          },
+          {
+            "type": "releaseTables"
           },
           {
             "type": "retireIndex"
@@ -2115,12 +2127,18 @@
             "type": "restrictIndex"
           },
           {
+            "type": "oweTables"
+          },
+          {
             "type": "putRecord",
             "receipt": true,
             "record": true
           },
           {
             "type": "sync"
+          },
+          {
+            "type": "releaseTables"
           },
           {
             "type": "closePolicy"
@@ -2276,12 +2294,18 @@
             "type": "restrictIndex"
           },
           {
+            "type": "oweTables"
+          },
+          {
             "type": "putRecord",
             "receipt": false,
             "record": true
           },
           {
             "type": "sync"
+          },
+          {
+            "type": "releaseTables"
           },
           {
             "type": "closePolicy"
@@ -2347,12 +2371,18 @@
             "type": "restrictIndex"
           },
           {
+            "type": "oweTables"
+          },
+          {
             "type": "putRecord",
             "receipt": false,
             "record": true
           },
           {
             "type": "sync"
+          },
+          {
+            "type": "releaseTables"
           },
           {
             "type": "closePolicy"
@@ -2402,12 +2432,18 @@
         },
         "effects": [
           {
+            "type": "oweTables"
+          },
+          {
             "type": "putRecord",
             "receipt": false,
             "record": true
           },
           {
             "type": "sync"
+          },
+          {
+            "type": "releaseTables"
           },
           {
             "type": "retireIndex"

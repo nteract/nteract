@@ -14,10 +14,12 @@ export type TableHistoryEntry = {
 };
 export type TablePlace = {
   page_id: string;
-  title: string;
-  home: boolean;
+  placed_at: number;
+  /** Null for a Page this person can't open. Only the table's owner is told of one. */
+  title: string | null;
   project_id: string | null;
 };
+export type TablePlaces = { can_share: boolean; places: TablePlace[]; hidden: number };
 
 const post = (path: string, body: unknown, keepalive = false) => {
   const text = JSON.stringify(body);
@@ -69,7 +71,7 @@ export const placeTable = (tableId: string, pageId: string, remove = false) =>
   post(`/${tableId}/place`, { on: pageId, ...(remove && { remove }) });
 
 export const tablePlaces = (tableId: string) =>
-  post(`/${tableId}/places`, {}) as Promise<{ places: TablePlace[]; hidden: number }>;
+  post(`/${tableId}/places`, {}) as Promise<TablePlaces>;
 
 export const tableHistory = (tableId: string) =>
   post(`/${tableId}/read`, { history: 50 }) as Promise<{ history: TableHistoryEntry[] }>;

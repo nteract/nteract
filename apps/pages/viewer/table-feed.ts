@@ -18,6 +18,8 @@ export type TableProjection =
   | { status: "unavailable"; sentence: string };
 export type TableAccess = {
   canWrite: boolean;
+  /** Whether this person owns the table, so may put it on another Page. */
+  canShare: boolean;
   /** Whether the table is shared with the Page this tab shows it on. */
   placed: boolean;
 };
@@ -28,7 +30,11 @@ export type FeedSocket = {
   close(): void;
 };
 
-const NO_ACCESS: TableAccess = Object.freeze({ canWrite: false, placed: true });
+const NO_ACCESS: TableAccess = Object.freeze({
+  canWrite: false,
+  canShare: false,
+  placed: true,
+});
 const REFUSED = "This table isn't here, or you don't have access to it.";
 
 const openSocket = (path: string): FeedSocket => {
@@ -131,9 +137,11 @@ export class TableFeed {
     switch (frame.t) {
       case "hello":
         this.access$.update((now) =>
-          now.canWrite === frame.can_write && now.placed === frame.placed
+          now.canWrite === frame.can_write &&
+          now.canShare === frame.can_share &&
+          now.placed === frame.placed
             ? now
-            : { canWrite: frame.can_write, placed: frame.placed },
+            : { canWrite: frame.can_write, canShare: frame.can_share, placed: frame.placed },
         );
         this.#loading = frame.resumed ? undefined : { title: "", columns: [], rows: [] };
         return;
@@ -149,6 +157,11 @@ export class TableFeed {
         this.#loading = undefined;
         this.#publish();
         this.#step({ type: "ready" });
+        return;
+      case "missed":
+        // One change for every edit since the one this tab named.
+        if (this.#held && frame.seq > this.#held.seq)
+          this.#held = applyChange(this.#held, frame.seq, frame.change);
         return;
       case "change":
         if (!this.#held || frame.seq <= this.#held.seq) return;

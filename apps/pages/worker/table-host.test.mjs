@@ -1,9 +1,10 @@
-// Who may reach a live table (table-host.ts), over scripted Page hosts, and what
-// its sockets are sent. The gateway's side is table-tools.ts.
+// Who may reach a live table (table-host.ts), over scripted Page hosts that all
+// belong to "ada", and what its sockets are sent. table-safety.test.mjs runs the
+// real hosts. The gateway's side is table-tools.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sqliteObject } from "../test/sqlite-object.mjs";
 import { TABLE_LEASE_MS } from "../shared/table-frames.ts";
+import { sockets, tableStorage } from "./table-fixture.mjs";
 import { LiveTable } from "./table-host.ts";
 import { newTableId, placeInsertedTables, tableRoute, tableTool } from "./table-tools.ts";
 
@@ -32,6 +33,7 @@ function world(t, pages) {
             page_id: id,
             title: `Page ${id[0]}`,
             can_write: may === "write",
+            owner: "ada",
             project_id: null,
             project_content: false,
             actor: { principal: who, name: who, agent: null },
@@ -39,6 +41,7 @@ function world(t, pages) {
         },
       }),
     },
+    CATALOGS: { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) },
     TABLES: {
       getByName: (id) => {
         let host = tables.get(id);
@@ -47,13 +50,18 @@ function world(t, pages) {
           host = new LiveTable(
             {
               id: { name: id },
-              storage: sqliteObject(t),
+              storage: tableStorage(t),
               acceptWebSocket: (socket) => sockets.push(socket),
               getWebSockets: () => sockets.filter(({ closed }) => !closed),
             },
             env,
           );
           host.env = env;
+          host.identify = async (request) => {
+            const principal = request.headers.get("authorization");
+            if (!principal) throw Object.assign(Error("Sign in"), { status: 401 });
+            return { principal, canWrite: true, credentialKind: "oidc" };
+          };
           tables.set(id, host);
         }
         return host;
@@ -69,7 +77,15 @@ function world(t, pages) {
   const tool = async (who, operation, args) => {
     const input = operation === "edit_table" ? { nonce: `n${++nonce}`, ...args } : args;
     try {
-      const answer = await tableTool(post(who), env, operation, input, who, signal);
+      const answer = await tableTool(
+        post(who),
+        env,
+        operation,
+        input,
+        who,
+        signal,
+        async () => 250,
+      );
       return { status: answer.status, ...(await answer.json()) };
     } catch (error) {
       return { status: error.status, code: error.code };
@@ -131,14 +147,14 @@ test("making a table takes edit access to the Page", async (t) => {
   assert.ok([...w.tables.values()].every(({ store }) => !store.exists()));
 });
 
-test("placing shares the table, and takes edit access to both", async (t) => {
+test("placing shares the table, and takes its owner and edit access to the Page", async (t) => {
   const w = world(t, {
     [A]: { ada: "write", rob: "read" },
     [B]: { ada: "write", eve: "read", rob: "write" },
     [C]: { ada: "read" },
   });
   const table_id = await w.make("ada", A);
-  // Rob can only read the table, so can't hand it to the people of B.
+  // Rob isn't the owner, so can't hand it to the people of B.
   assert.equal((await w.insert("rob", B, table_id)).status, 403);
   assert.equal((await w.insert("ada", C, table_id)).status, 403);
   assert.equal((await w.tool("eve", "read_table", { table_id })).code, "table_not_found");
@@ -222,34 +238,6 @@ test("a Page lists its tables, and history names who and can be undone", async (
     assert.equal((await w.tool("ada", "edit_table", { table_id, ...bad })).code, "invalid_table");
 });
 
-/** The runtime's socket pair: what the server sends is kept. */
-function sockets(t) {
-  const { WebSocketPair, Response: Native } = globalThis;
-  const opened = [];
-  globalThis.WebSocketPair = class {
-    constructor() {
-      const socket = {
-        sent: [],
-        accept() {},
-        send: (text) => socket.sent.push(JSON.parse(text)),
-        close: (code) => (socket.closed = code),
-        serializeAttachment: (value) => (socket.attachment = value),
-        deserializeAttachment: () => socket.attachment,
-      };
-      opened.push(socket);
-      this[0] = {};
-      this[1] = socket;
-    }
-  };
-  globalThis.Response = class extends Native {
-    constructor(body, init) {
-      super(body, init?.status === 101 ? { status: 200 } : init);
-    }
-  };
-  t.after(() => Object.assign(globalThis, { WebSocketPair, Response: Native }));
-  return opened;
-}
-
 test("a tab gets the table and each change, and nothing once its lease is over", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
   const w = world(t, { [A]: { ada: "write", rob: "read" }, [B]: { ada: "write" } });
@@ -260,18 +248,25 @@ test("a tab gets the table and each change, and nothing once its lease is over",
     const request = new Request(`https://pages.test${path}${query}`, {
       headers: { upgrade: "websocket", ...(who && { authorization: who }) },
     });
-    await tableRoute(request, w.env, path);
+    await tableRoute(request, w.env, path, async () => 250);
     return opened.at(-1);
   };
   const kinds = ({ sent }) => sent.map((frame) => frame.t);
   const rob = await open("rob", `?page=${A}`);
   assert.deepEqual(kinds(rob), ["hello", "table", "rows", "ready"]);
-  assert.deepEqual([rob.sent[0].can_write, rob.sent[0].placed], [false, true]);
+  assert.deepEqual(
+    [rob.sent[0].can_write, rob.sent[0].can_share, rob.sent[0].placed],
+    [false, false, true],
+  );
   const unplaced = await open("ada", `?page=${B}`);
-  assert.equal(unplaced.sent[0].placed, false, "a pasted node says it isn't shared there");
+  assert.deepEqual(
+    [unplaced.sent[0].placed, unplaced.sent[0].can_share],
+    [false, true],
+    "a pasted node says it isn't shared there",
+  );
   await w.tool("ada", "edit_table", { table_id, title: "Two" });
   assert.deepEqual(rob.sent.at(-1), { t: "change", seq: 2, change: { title: "Two" } });
-  assert.deepEqual(kinds(await open("rob", "?since=1")), ["hello", "change", "ready"]);
+  assert.deepEqual(kinds(await open("rob", "?since=1")), ["hello", "missed", "ready"]);
   assert.deepEqual(kinds(await open("rob", "?since=99")), ["hello", "table", "rows", "ready"]);
 
   t.mock.timers.tick(TABLE_LEASE_MS);

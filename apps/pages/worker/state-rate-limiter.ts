@@ -56,6 +56,23 @@ export class StateRateLimiter {
     return b;
   }
 
+  /** Milliseconds until a write by `principal` to `target` would be allowed. */
+  retryAfterMs(principal: string, target: string, now = Date.now()): number {
+    const { viewBurst, viewRate, principalBurst, principalRate, pageRate } = this.#limits;
+    const wait = ({ tokens, lastMs }: Bucket, rate: number) =>
+      ((1 - tokens) / rate) * 1000 - (now - lastMs);
+    return Math.max(
+      1,
+      Math.ceil(
+        Math.max(
+          wait(this.#get(this.#views, target, viewBurst, now), viewRate),
+          wait(this.#get(this.#principals, principal, principalBurst, now), principalRate),
+          wait(this.#page, pageRate),
+        ),
+      ),
+    );
+  }
+
   /**
    * Charge one write attempt against view/channel, principal, and Page budgets.
    * Returns `null` when allowed, or the tripped scope (`"view" | "principal" | "page"`).

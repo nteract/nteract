@@ -254,6 +254,50 @@ test("with search on, the default, every purge mutation can reject and restart t
   assert.equal(new Map(reference.final.page).has("host/search-push"), false);
 });
 
+test("a purge of a Page with live tables adds the alarm and one delete a table, and any cut still tells them", async (t) => {
+  const s = await suite(t);
+  const tables = ["a", "b"].map((digit) => `tbl_${digit.repeat(32)}`);
+  let told = [];
+  const setup = async (h) => {
+    told = [];
+    for (const id of tables) h.f.storage.values.set(`host/table/${id}`, { at: 0 });
+    await h.f.storage.sync();
+    h.f.storage.setAlarm = (at) =>
+      h.cuts.mutate("alarm", "", async () => void h.f.storage.values.set("test/alarm", at));
+    h.f.env.TABLES = {
+      getByName: (id) => ({
+        fetch: async (request) => {
+          told.push([id, new URL(request.url).pathname, (await request.json()).page_id]);
+          return Response.json({ ok: true });
+        },
+      }),
+    };
+  };
+  const purge = s.table.rows.find(
+    (row) => row.state.name === "trashed" && row.case === "preview-valid",
+  );
+  const bare = await scenario(s, purge);
+  const held = await scenario(s, purge, { setup });
+  assert.deepEqual(
+    told.slice(0, 2),
+    tables.map((id) => [id, "/internal/table/page-gone", pageId]),
+  );
+  // Exactly these writes are new. The alarm comes before the deleted record, and
+  // a table's key goes only after the record is stored.
+  const added = ["alarm", ...tables.map((id) => `delete host/table/${id}`)];
+  assert.deepEqual(
+    held.mutations.filter((name) => !added.includes(name)),
+    bare.mutations,
+  );
+  const record = held.mutations.findIndex((name) => name.includes("host/document"));
+  assert.deepEqual(
+    [held.mutations.indexOf(added[0]) < record, held.mutations.indexOf(added[1]) > record],
+    [true, true],
+  );
+  const { found } = await cutEveryMutation(s, [purge], { setup });
+  assert.deepEqual(found, CUT_INCONSISTENCIES);
+});
+
 test("a tombstone whose write or sync rejected repeats its barrier on retry, so a restart boots the deletion", async (t) => {
   const s = await suite(t);
   const row = s.table.rows.find((r) => r.state.name === "trashed" && r.event.type === "tombstone");

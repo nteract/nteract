@@ -32,6 +32,8 @@ import { MEMBER_FORMATS, pageDocuments, recordDocumentFormats } from "../model/d
 import { readTargets, writeTargets } from "../model/agent-presence.ts";
 import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
 import { agentFromProvenance } from "./client-provenance.ts";
+import { PAGE_TABLE_PREFIX, tableActor, type PageTableAccess } from "./table-access.ts";
+import { validTableId } from "../shared/tables.ts";
 import { flushUsage } from "./usage-store.ts";
 import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import {
@@ -985,34 +987,34 @@ export async function run(
     if (url.pathname === "/internal/table-access") {
       // A live table on this Page asks what the caller may do here
       // (table-host.ts). Its rows aren't this host's.
+      const { hold } = await pageArguments(request);
       const access = loadedPageValue(host.policy, "access policy").account(identity);
       const project = host.projectAccessForCaller(identity);
-      const label = (identity as { displayName?: unknown }).displayName;
-      const assertion = agentFromProvenance(
-        "clientProvenance" in identity ? identity.clientProvenance : undefined,
-      );
+      const { pageId, owner } = loadedPageValue(host.metadata, "metadata");
+      const canWrite =
+        access.canWrite &&
+        identity.canWrite === true &&
+        !host.recoveryBlocked &&
+        !host.pendingLifecycle &&
+        pageState(host.metadata) === "active";
+      if (hold !== undefined && canWrite) {
+        if (!validTableId(hold)) throw new HttpError(400, "Invalid table_id", "invalid_table");
+        // Issued in the same step as the check, so it is stored before any
+        // deletion of this Page, which reads the list after its own record.
+        await host.ctx.storage.put(`${PAGE_TABLE_PREFIX}${hold}`, { at: Date.now() });
+        await host.ctx.storage.sync();
+      }
       return json({
-        page_id: loadedPageValue(host.metadata, "metadata").pageId,
+        page_id: pageId,
         title: String(
           pageDocument(loadedPageValue(host.handle, "document handle").doc()).title ?? "",
         ).slice(0, 200),
-        can_write:
-          access.canWrite &&
-          identity.canWrite === true &&
-          !host.recoveryBlocked &&
-          pageState(host.metadata) === "active",
+        can_write: canWrite,
+        owner,
         project_id: project?.id ?? null,
         project_content: project?.content === true,
-        actor: {
-          principal: identity.principal,
-          name: typeof label === "string" && label ? label : null,
-          // "Browser" is a person in the web app (auth.ts driverLabel).
-          agent:
-            identity.driver && identity.driver !== "Browser"
-              ? (assertion?.name ?? identity.driver)
-              : null,
-        },
-      } satisfies import("./table-host.ts").PageTableAccess);
+        actor: tableActor(identity),
+      } satisfies PageTableAccess);
     }
     if (url.pathname === "/internal/card-image/authorize") {
       // A writer's grid card image (card-images.ts): this host's policy

@@ -375,6 +375,10 @@ async function quotaFields(
   };
 }
 
+/** How many live tables the caller may own: as many as Pages. */
+const tableLimit = async (env: GatewayEnv, identity: Identity) =>
+  (await resolvePageQuota(env, identity)).limit;
+
 /** Create `principal`'s Catalog in the background, near this Worker and so near
  * them (catalog-recipients.ts). */
 function openInBackground(
@@ -594,7 +598,9 @@ async function invoke(
       async (signal) =>
         bufferedResponse(
           await withRepeatSafety(
-            await tableTool(request, env, operation, args, identity.principal, signal),
+            await tableTool(request, env, operation, args, identity.principal, signal, async () =>
+              tableLimit(env, identity),
+            ),
             safeToRepeat(operation, args),
             signal,
           ),
@@ -2241,7 +2247,9 @@ const gateway = {
           forwarded(request, "/internal/view-state", await readJson(request)),
         );
       }
-      const table = await tableRoute(request, env, url.pathname);
+      const table = await tableRoute(request, env, url.pathname, (identity) =>
+        tableLimit(env, identity),
+      );
       if (table) return table;
       const cardImageRoute = url.pathname.match(
         /^\/api\/pages\/([^/]+)\/card-image(?:\/([^/]+))?$/,

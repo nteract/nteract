@@ -38,7 +38,15 @@ function harness() {
     for (const frame of frames) sockets.at(-1).onmessage({ data: JSON.stringify(frame) });
   };
   h.hello = (extra) =>
-    h.send({ t: "hello", seq: 1, can_write: true, placed: true, resumed: false, ...extra });
+    h.send({
+      t: "hello",
+      seq: 1,
+      can_write: true,
+      can_share: true,
+      placed: true,
+      resumed: false,
+      ...extra,
+    });
   h.load = (seq = 1) => {
     h.hello();
     h.send(
@@ -84,8 +92,7 @@ test("a missed change asks for the rest instead of showing a gap", () => {
   assert.equal(h.sockets.length, 2);
   assert.match(h.sockets[1].path, /since=1$/);
   h.hello({ resumed: true });
-  h.change(2, "A2");
-  h.change(3, "A3");
+  h.send({ t: "missed", seq: 3, change: { rows: { a: { c: { name: "A3" } } } } });
   assert.deepEqual(h.names(), ["A", "B"], "shown together, once it has caught up");
   h.send({ t: "ready", seq: 3 });
   assert.deepEqual(h.names(), ["A3", "B"]);

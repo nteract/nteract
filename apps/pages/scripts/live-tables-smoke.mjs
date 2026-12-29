@@ -332,6 +332,10 @@ try {
   await expect(addRow).toBeVisible({ timeout: 20000 });
   await type(alice, "row_2", "status", "queued");
   await expect(cell(owner, "row_2", "status")).toHaveText("queued");
+  // An editor can't take the table to a Page of their own.
+  const own = await tool(alice, "create_page", { title: "Alice's", nonce: crypto.randomUUID() });
+  const taken = await api(alice, `/api/tables/${tableId}/place`, { on: own.body.page_id });
+  assert.deepEqual([taken.status, taken.body.code], [403, "table_share_forbidden"]);
   await access({ action: "set_role", principal, role: "viewer" });
   await expect(addRow).toHaveCount(0, { timeout: 20000 });
   await alice.close();
@@ -547,6 +551,34 @@ try {
   await expect(table(other)).toBeVisible({ timeout: 30000 });
   await expect(cell(other, "row_1", "status")).toHaveText("done");
   complete("a reload draws the same table");
+
+  // Trash keeps a table. Deleting its only Page for good deletes it.
+  const shortPage = await tool(owner, "create_page", {
+    title: "Short lived",
+    nonce: crypto.randomUUID(),
+  });
+  const doomedId = shortPage.body.page_id;
+  const makeNonce = crypto.randomUUID();
+  const short = { title: "Short lived", columns: [{ column_id: "name" }], nonce: makeNonce };
+  const madeShort = await tool(owner, "edit_table", { page_id: doomedId, ...short });
+  assert.equal(madeShort.status, 200, JSON.stringify(madeShort.body));
+  const shortId = madeShort.body.table_id;
+  const must = async (operation, args) => {
+    const result = await tool(owner, operation, args);
+    assert.equal(result.status, 200, `${operation}: ${JSON.stringify(result.body)}`);
+    return result.body;
+  };
+  await must("delete_page", { page_id: doomedId, nonce: crypto.randomUUID() });
+  await must("restore_page", { page_id: doomedId, nonce: crypto.randomUUID() });
+  assert.equal((await must("read_table", { table_id: shortId })).title, "Short lived");
+  await must("delete_page", { page_id: doomedId, nonce: crypto.randomUUID() });
+  await purgeTrashedFixture(must, doomedId, async () => ({ nonce: crypto.randomUUID() }));
+  const gone = await tool(owner, "read_table", { table_id: shortId });
+  assert.deepEqual([gone.status, gone.body.code], [404, "table_not_found"]);
+  await expect
+    .poll(async () => (await tool(owner, "edit_table", { page_id: pageId, ...short })).body.code)
+    .toBe("table_deleted");
+  complete("purging a table's only Page deletes the table for good");
 
   assert.deepEqual(report.errors, []);
 } catch (error) {
