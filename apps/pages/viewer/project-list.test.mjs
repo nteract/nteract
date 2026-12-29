@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runTable } from "../shared/machine-test.ts";
-import { ProjectList, REJECT, projectListMachine } from "./project-list.ts";
+import { ProjectList, REJECT, projectListMachine, unlistedProjectStep } from "./project-list.ts";
 
 const idle = { name: "idle" };
 const loading = (principal = "alice", key = "k1") => ({ name: "loading", principal, key });
@@ -480,4 +480,23 @@ test("a cursor cannot mix accounts, loop or continue a superseded walk", async (
     assert.equal(shown().status, reason === "reset" ? "idle" : "failed");
     assert.deepEqual(shown().projects, []);
   }
+});
+
+test("a listed Project the Projects lack asks for them again once", () => {
+  const unlisted = { projectId: "prj_1", listed: false };
+  const listed = { projectId: "prj_1", listed: true };
+  assert.deepEqual(unlistedProjectStep(null, unlisted), { asked: "prj_1", refresh: true });
+  assert.deepEqual(unlistedProjectStep("prj_1", unlisted), { asked: "prj_1", refresh: false });
+  assert.deepEqual(unlistedProjectStep(null, listed), { asked: null, refresh: false });
+  // A Project that leaves the list after it was asked about asks nothing more.
+  assert.deepEqual(unlistedProjectStep("prj_1", listed), { asked: "prj_1", refresh: false });
+  // Another Project is its own question; outside a Project the visit starts over.
+  assert.deepEqual(unlistedProjectStep("prj_1", { projectId: "prj_2", listed: false }), {
+    asked: "prj_2",
+    refresh: true,
+  });
+  assert.deepEqual(unlistedProjectStep("prj_1", { projectId: null, listed: false }), {
+    asked: null,
+    refresh: false,
+  });
 });

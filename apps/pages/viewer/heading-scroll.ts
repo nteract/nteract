@@ -12,6 +12,7 @@ import { EMPTY, filter, fromEvent, merge, switchMap } from "rxjs";
 import {
   EXPANDED_STATE_KEY,
   anchorFragment,
+  isProjectDocumentRoute,
   readPageRoute,
   savedScroll,
   writeRoute,
@@ -70,12 +71,12 @@ export function readerIntent(target: EventTarget): import("rxjs").Observable<Eve
 }
 
 /**
- * The Page or Project id an address names, or null.
+ * The Page or Project whose document an address opens, or null.
  */
 export function routeIdOf(href: string | URL): string | null {
   const route = readPageRoute(href);
   if (route.kind === "page") return route.pageId;
-  if (route.kind === "project") return route.projectId;
+  if (isProjectDocumentRoute(route)) return route.projectId;
   return null;
 }
 

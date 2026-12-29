@@ -16,7 +16,7 @@
 // (the trigger browser-session.ts uses to notice a sign-in in another tab),
 // on a back/forward cache restore, or when it is older than its bound
 // (EARLY_SESSION_MAX_AGE_MS, EARLY_CONNECT_MAX_AGE_MS).
-import { readPageRoute } from "../shared/routes.ts";
+import { isProjectDocumentRoute, readPageRoute } from "../shared/routes.ts";
 
 export type EarlyPreviewAnswer =
   | { ok: true; principal: string; preview: Record<string, unknown> }
@@ -64,7 +64,7 @@ export const EARLY_CONNECT_MAX_AGE_MS = 20_000;
 // The viewer's own routes. theme.js also loads on /connect and the OAuth
 // pages, which never check the session; an unknown path just loses the head
 // start.
-const VIEWER_ROUTES = new Set(["home", "page", "project", "projects", "pages", "trash", "inbox"]);
+const VIEWER_ROUTES = new Set(["home", "page", "project", "trash", "inbox"]);
 
 /**
  * The discovery request PageSession.openConnection makes for a Page.
@@ -175,7 +175,7 @@ export function startEarlySession(win: EarlyWindowLike, now: () => number = mono
 
 /**
  * Start the Page or Project's connection discovery from the head script, on a
- * Page or Project route only. It runs beside the session check, so a document
+ * Page route or a Project's document address only. It runs beside the session check, so a document
  * this device has never opened doesn't wait for the session answer before it
  * asks. It also asks for the read-only preview (model/page-preview.ts), which
  * the shell may show while the editor loads (boot-preview.ts); openConnection
@@ -186,7 +186,7 @@ export function startEarlyConnect(win: EarlyWindowLike, now: () => number = mono
   const target =
     route.kind === "page"
       ? { key: route.pageId, url: `${connectUrl(route.pageId)}&preview=1` }
-      : route.kind === "project"
+      : isProjectDocumentRoute(route)
         ? { key: route.projectId, url: `${projectConnectUrl(route.projectId)}&preview=1` }
         : null;
   if (!target) return;

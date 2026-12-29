@@ -33,11 +33,15 @@ const DOCUMENTS = [
   `/p/${pageId}`,
   `/p/${pageId}/roadmap`,
   `/?page=${pageId}`,
-  `/project/${projectId}`,
+  `/project/${projectId}?doc=1`,
+  `/project/${projectId}?thread=t1`,
+  `/project/${projectId}#goals`,
 ];
 const LISTS = [
   "/",
   "/?show=shared&group=project",
+  `/project/${projectId}`,
+  `/project/${projectId}/roadmap?sort=title`,
   "/pages",
   "/pages?show=shared",
   "/projects",

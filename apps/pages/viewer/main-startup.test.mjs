@@ -572,22 +572,39 @@ test("the lists import the editor once a session names an account, and never sig
   }
 });
 
-test("/pages and /projects render from the shell and warm the editor", async () => {
-  for (const [path, heading, tab, listing] of [
-    ["/pages", "All Pages", "Pages", "list_pages"],
-    ["/projects/", "Projects", "Projects · Pages", "list_projects"],
+test("/pages, /projects and /?project=<id> open the library that covers them, at its address", async () => {
+  const project = "prj_3b160b47-6df1-4983-81eb-489ca5a26812";
+  const listing = {
+    ...catalog,
+    list_projects: {
+      projects: [{ project_id: project, title: "Tide Tables", role: "owner" }],
+      next_cursor: null,
+      principal: "one",
+    },
+  };
+  for (const [path, address, heading] of [
+    ["/pages", "/", "Home"],
+    ["/projects/", "/", "Home"],
+    ["/pages?q=road&sort=title", "/?q=road&sort=title", "Search results"],
+    ["/pages?show=shared", "/?show=shared", "Shared with you"],
+    [`/?project=${project}`, `/project/${project}`, "Tide Tables"],
+    [`/pages?sort=title&project=${project}`, `/project/${project}?sort=title`, "Tide Tables"],
   ]) {
     history.replaceState(null, "", path);
+    const entries = history.length;
     const before = globalThis.__editorImports ?? 0;
-    const app = await boot(signedIn, catalog);
+    const app = await boot(signedIn, listing);
     await settle();
-    assert.equal(document.querySelector("main h1")?.textContent, heading, path);
-    assert.equal(document.title, tab, `${path} tab title`);
-    assert.ok(app.requests.includes(listing), path);
+    assert.equal(location.pathname + location.search, address, path);
+    assert.equal(history.length, entries, `${path} is replaced, not pushed`);
+    assert.match(document.querySelector("main h1")?.textContent ?? "", new RegExp(`^${heading}`));
+    assert.equal(document.title, "Pages", `${path} tab title`);
+    assert.ok(app.requests.includes("list_pages"), path);
+    assert.ok(app.requests.includes("list_projects"), path);
     assert.equal(globalThis.__editorImports, before + 1, `${path} warms the editor`);
     assert.deepEqual(app.banners(), []);
   }
-  assert.equal(location.pathname, "/projects", "the trailing slash is dropped");
+  history.replaceState(null, "", "/");
 });
 
 test("/inbox renders from the shell, keeps its filter in the address, and the library links to it", async () => {
@@ -746,13 +763,13 @@ test("every dashboard screen has one header: search, Inbox, the three links with
   for (const label of ["Display", "Sort"])
     assert.ok(markup(`main [role="group"][aria-label="${label}"]`), `Home has ${label}`);
   assert.equal(markup('[role="group"][aria-label="Group by"]'), null, "Home has no Group by");
-  // The full list groups too.
-  history.pushState(null, "", "/pages");
+  // A list groups too.
+  history.pushState(null, "", "/?show=owned");
   await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
   await until(() => document.querySelector('[role="group"][aria-label="Group by"]'));
-  assert.match(document.querySelector("main h1")?.textContent, /^All Pages/);
+  assert.match(document.querySelector("main h1")?.textContent, /^Your Pages/);
   assert.equal(markup("main.library-home"), null);
-  assert.deepEqual(links(), expected(null), "/pages is none of the three");
+  assert.deepEqual(links(), expected(null), "Your Pages is none of the three");
   newMenu();
   assert.equal(document.querySelector("main a.index-back-link")?.getAttribute("href"), "/");
   assert.equal(
@@ -762,7 +779,7 @@ test("every dashboard screen has one header: search, Inbox, the three links with
   for (const [address, current] of [
     ["/?show=shared", "Shared with you"],
     ["/trash", "Trash"],
-    ["/projects", null],
+    ["/projects", "Home"],
     ["/inbox", null],
     ["/", "Home"],
   ]) {
@@ -933,7 +950,7 @@ test("?grid=1 opens the library on the grid; a no-query reload keeps the stored 
   window.localStorage.removeItem("nteract.pages.view");
   window.localStorage.removeItem("pages.grid");
   try {
-    history.replaceState(null, "", "/pages?grid=1");
+    history.replaceState(null, "", "/?show=owned&grid=1");
     await boot(signedIn, listing);
     await settle();
     assert.ok(document.querySelector('ul.index-grid[aria-label="No date"]'), "the grid shows");
@@ -942,7 +959,7 @@ test("?grid=1 opens the library on the grid; a no-query reload keeps the stored 
       toggle.querySelector('[aria-label="Grid view"]').getAttribute("aria-pressed"),
       "true",
     );
-    assert.equal(location.pathname + location.search, "/pages", "the library's own address");
+    assert.equal(location.pathname + location.search, "/?show=owned", "the library's own address");
     assert.equal(window.localStorage.getItem("nteract.pages.view"), "grid");
     // The preference survives without the query or a stored flag.
     await boot(signedIn, listing);
@@ -965,7 +982,7 @@ test("?grid=1 opens the library on the grid; a no-query reload keeps the stored 
   }
 });
 
-test("a library choice pushes the address at / and /pages, and Back restores the view", async () => {
+test("a library choice pushes the address, and Back restores the view", async () => {
   const listed = {
     ...catalog,
     list_pages: {
@@ -1002,9 +1019,9 @@ test("a library choice pushes the address at / and /pages, and Back restores the
   assert.ok(document.querySelector("main.library-home"));
   assert.deepEqual(home.banners(), []);
 
-  // Shared with you is a destination. Following it from /pages drops a
+  // Shared with you is a destination. Following it from a search drops a
   // previous search and sort, just like opening its link in a new tab.
-  history.replaceState(null, "", "/pages?q=road&sort=title");
+  history.replaceState(null, "", "/?q=road&sort=title");
   await boot(signedIn, listed);
   await settle();
   await click(document.querySelector('nav.home-lists a[href="/?show=shared"]'));
@@ -1012,8 +1029,8 @@ test("a library choice pushes the address at / and /pages, and Back restores the
   assert.equal(location.pathname + location.search, "/?show=shared");
   assert.equal(heading(), "Shared with you");
 
-  // A sort is a choice at /pages.
-  history.replaceState(null, "", "/pages");
+  // A sort is a choice on a list.
+  history.replaceState(null, "", "/?show=owned");
   const pages = await boot(signedIn, listed);
   await settle();
   const sortPressed = () =>
@@ -1025,22 +1042,22 @@ test("a library choice pushes the address at / and /pages, and Back restores the
   );
   await settle();
   assert.equal(sortPressed(), "Title");
-  assert.equal(location.pathname + location.search, "/pages?sort=title");
+  assert.equal(location.pathname + location.search, "/?show=owned&sort=title");
   history.back();
   await settle();
-  assert.equal(location.pathname + location.search, "/pages", "/pages: Back");
+  assert.equal(location.pathname + location.search, "/?show=owned", "a list: Back");
   assert.equal(sortPressed(), "Last activity", "Back restores the order");
   history.forward();
   await settle();
-  assert.equal(location.pathname + location.search, "/pages?sort=title", "/pages: Forward");
+  assert.equal(location.pathname + location.search, "/?show=owned&sort=title", "a list: Forward");
   assert.equal(sortPressed(), "Title");
   assert.deepEqual(pages.banners(), []);
   history.replaceState(null, "", "/");
 });
 
-test("a Page opened from a /pages search keeps its address when the editor fails to load", async () => {
+test("a Page opened from a search keeps its address when the editor fails to load", async () => {
   const pageId = "1a160b47-6df1-4983-81eb-489ca5a26812";
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/");
   globalThis.__editorFails = true;
   try {
     await boot(signedIn, {
@@ -1062,7 +1079,7 @@ test("a Page opened from a /pages search keeps its address when the editor fails
         .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })),
     );
     await settle();
-    assert.equal(location.pathname + location.search, "/pages?q=road");
+    assert.equal(location.pathname + location.search, "/?q=road");
     const row = pageLinks().find((link) => linkTitle(link) === "Roadmap");
     await act(() => {
       row.dispatchEvent(
@@ -1079,7 +1096,7 @@ test("a Page opened from a /pages search keeps its address when the editor fails
     // Back returns to that search, and from there the address follows it again.
     history.back();
     await settle();
-    assert.equal(location.pathname + location.search, "/pages?q=road");
+    assert.equal(location.pathname + location.search, "/?q=road");
     assert.equal(document.querySelector('input[type="search"]').value, "road");
   } finally {
     globalThis.__editorFails = false;
@@ -1123,6 +1140,11 @@ const rows = () => [...new Set(pageLinks().map(linkTitle))];
  * serialize the whole DOM, which hangs the file instead of naming the test. */
 /** New Page: the first choice of the header's New menu. */
 const newPage = () => document.querySelector("header details.header-new .menu-popover button");
+/** New Project: the second choice of the header's New menu. */
+const newProject = () =>
+  [...document.querySelectorAll("header details.header-new .menu-popover button")].find(
+    (item) => item.textContent.trim() === "Project",
+  );
 const markup = (selector) => document.querySelector(selector)?.outerHTML.slice(0, 200) ?? null;
 const click = (element) =>
   act(() => {
@@ -1131,23 +1153,14 @@ const click = (element) =>
     );
   });
 
-test("a cold library visit lists once and asks list_projects once, at / and /pages", async () => {
-  for (const base of ["/", "/pages"]) {
+test("a cold library visit lists once and asks list_projects once, at / and a list", async () => {
+  for (const base of ["/", "/?show=owned"]) {
     history.replaceState(null, "", base);
     const app = await boot(signedIn, gatedCatalog({}));
     await settle();
     assert.deepEqual(rows(), ["Roadmap"], base);
     assert.deepEqual(listings(app.requests), { list_pages: 1, list_projects: 1 }, base);
   }
-  history.replaceState(null, "", "/projects");
-  const projects = await boot(signedIn, catalog);
-  await settle();
-  assert.deepEqual(
-    listings(projects.requests),
-    // One list_pages orders the covers; no Project here has a cover to fill.
-    { list_pages: 1, list_projects: 1 },
-    "/projects and the shell share one list_projects",
-  );
   history.replaceState(null, "", "/");
 });
 
@@ -1160,7 +1173,7 @@ test("/ keeps its view in the canonical address", async () => {
 });
 
 test("Back and Forward over a grouping ask for nothing", async () => {
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const app = await boot(signedIn, gatedCatalog({}));
   await settle();
   const from = app.requests.length;
@@ -1170,12 +1183,12 @@ test("Back and Forward over a grouping ask for nothing", async () => {
     );
   await click(groupButton("By Project"));
   await settle();
-  assert.equal(location.pathname + location.search, "/pages?group=project");
+  assert.equal(location.pathname + location.search, "/?show=owned&group=project");
   const control = groupButton("By Project");
   control.focus();
   history.back();
   await settle();
-  assert.equal(location.pathname + location.search, "/pages");
+  assert.equal(location.pathname + location.search, "/?show=owned");
   assert.equal(
     document.querySelector(".library-group-heading")?.dataset.accent,
     "date",
@@ -1183,7 +1196,7 @@ test("Back and Forward over a grouping ask for nothing", async () => {
   );
   history.forward();
   await settle();
-  assert.equal(location.pathname + location.search, "/pages?group=project");
+  assert.equal(location.pathname + location.search, "/?show=owned&group=project");
   assert.equal(
     document.querySelector(".library-group-heading")?.dataset.accent,
     "items",
@@ -1191,11 +1204,11 @@ test("Back and Forward over a grouping ask for nothing", async () => {
   );
   await click(groupButton("By Project"));
   await settle();
-  assert.equal(location.pathname + location.search, "/pages?group=none");
+  assert.equal(location.pathname + location.search, "/?show=owned&group=none");
   assert.equal(markup(".library-group"), null);
   history.back();
   await settle();
-  assert.equal(location.pathname + location.search, "/pages?group=project");
+  assert.equal(location.pathname + location.search, "/?show=owned&group=project");
   assert.ok(document.querySelector(".library-group"));
   assert.deepEqual(listings(app.requests, from), { list_pages: 0, list_projects: 0 });
   assert.equal(document.activeElement, control, "focus stays on the control");
@@ -1206,7 +1219,7 @@ test("Back from a Page paints the library from memory and lists it once", async 
   t.after(() => delete globalThis.__openPage);
   // The Page open never finishes, so the library leaves the screen.
   globalThis.__openPage = () => new Promise(() => {});
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const gate = {};
   const app = await boot(signedIn, gatedCatalog(gate));
   await settle();
@@ -1222,7 +1235,7 @@ test("Back from a Page paints the library from memory and lists it once", async 
   gate.promise = new Promise((resolve) => (release = resolve));
   history.back();
   await settle();
-  assert.equal(location.pathname + location.search, "/pages");
+  assert.equal(location.pathname + location.search, "/?show=owned");
   assert.deepEqual(rows(), ["Roadmap"], "the rows paint before list_pages answers");
   assert.equal(markup(".index-status[role=status]"), null, "no Loading…");
   release();
@@ -1244,7 +1257,7 @@ test("the stopped screen for a Page in an unopened format leaves with its route"
         code: "document_format_unsupported",
       }),
     );
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   await boot(signedIn, gatedCatalog({}), {
     paths: {
       "/api/access": () =>
@@ -1262,7 +1275,7 @@ test("the stopped screen for a Page in an unopened format leaves with its route"
   // Back to the library: the stopped screen goes with its Page.
   history.back();
   await settle();
-  assert.equal(location.pathname, "/pages");
+  assert.equal(location.pathname + location.search, "/?show=owned");
   assert.equal(stopped(), null);
   assert.deepEqual(rows(), ["Roadmap"]);
   // Forward to the Page again shows it again.
@@ -1363,7 +1376,7 @@ test("the shell shows the boot preview to the account the host answered for", as
 
 test("a Project boot preview reads figures from its authorized content Page without changing the route", async (t) => {
   t.after(() => delete globalThis.__openPage);
-  const route = `/project/${PROJECT}`;
+  const route = `/project/${PROJECT}?doc=1`;
   history.replaceState(null, "", route);
   globalThis.__openPage = () => new Promise(() => {});
   const answer = deferredAnswer();
@@ -1405,7 +1418,7 @@ test("a Project boot preview reads figures from its authorized content Page with
     document.querySelector(".page-preview .preview-view img")?.getAttribute("src"),
     `/api/pages/${PREVIEW_PAGE}/assets/${asset_id}`,
   );
-  assert.equal(location.pathname, route);
+  assert.equal(location.pathname + location.search, route);
   who.current = "bob";
   await sessionCheck();
   assert.equal(document.querySelector(".page-preview img"), null);
@@ -1785,21 +1798,21 @@ test("a Project link with ?thread= opens that thread on direct load, Back, and l
   await boot(signedIn, projectAnswers);
   assert.equal(await until(() => panel()), "t1", "direct load opens Project thread");
   assert.equal(location.pathname, `/project/${PROJECT}/Project-threads`);
-  assert.equal(location.search, "?thread=t1");
+  assert.equal(location.search, "?doc=1&thread=t1");
   history.pushState(null, "", "/");
   await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
   await settle();
   history.back();
-  await until(() => location.search === "?thread=t1" || null);
+  await until(() => location.search === "?doc=1&thread=t1" || null);
   await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
   assert.equal(await until(() => panel()), "t1", "Back opens Project thread again");
-  assert.equal(location.search, "?thread=t1");
-  // Legacy /p/<docId>?thread=t1 canonicalizes to /project/<prjId>/<slug>?thread=t1.
+  assert.equal(location.search, "?doc=1&thread=t1");
+  // Legacy /p/<docId>?thread=t1 canonicalizes to /project/<prjId>/<slug>?doc=1&thread=t1.
   history.replaceState(null, "", `/p/${ROADMAP}?thread=t1`);
   await boot(signedIn, projectAnswers);
   assert.equal(await until(() => panel()), "t1", "legacy link opens Project thread");
   assert.equal(location.pathname, `/project/${PROJECT}/Project-threads`);
-  assert.equal(location.search, "?thread=t1");
+  assert.equal(location.search, "?doc=1&thread=t1");
 });
 test("a linked thread reveals its passage on a load, and not on a Back that restores a position", async (t) => {
   t.after(() => {
@@ -2115,7 +2128,7 @@ test("Project and content Page links open the existing document editor and tree"
     return fakeSession(id, "one", "Existing project content");
   };
   for (const prefix of ["project", "p"]) {
-    history.replaceState(null, "", `/${prefix}/${prefix === "p" ? ROADMAP : PROJECT}`);
+    history.replaceState(null, "", prefix === "p" ? `/p/${ROADMAP}` : `/project/${PROJECT}?doc=1`);
     const app = await boot(signedIn, {
       ...catalog,
       get_project: { project_id: PROJECT, document_id: ROADMAP, title: "Launch", role: "owner" },
@@ -2139,7 +2152,7 @@ test("Project and content Page links open the existing document editor and tree"
     assert.equal(toolCalls(app, "get_project"), 1, "resolved Project details are reused");
     assert.equal(
       document.querySelector(".project-eyebrow a")?.getAttribute("href"),
-      `/?project=${PROJECT}`,
+      `/project/${PROJECT}`,
       "the Project eyebrow leads to the Project's listing",
     );
     const count = opened.length;
@@ -2152,6 +2165,7 @@ test("Project and content Page links open the existing document editor and tree"
     );
     assert.equal(opened.length, count, "canonicalization never reopens the content document");
     await click(pageAction("Copy link"));
+    assert.equal(location.search, "?doc=1", "the open document's address says so");
     assert.equal(copied.at(-1), `http://localhost/project/${PROJECT}/Existing-project-content`);
     assert.equal(!!pageAction("Move to Trash"), false);
   }
@@ -2209,20 +2223,17 @@ test("the document menu's Copy link carries the title's slug, else the address's
 
 test("signed-out Project links name the Project and failed opens offer a way back", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", `/project/${PROJECT}`);
+  history.replaceState(null, "", `/project/${PROJECT}?doc=1`);
   await boot(() => Response.json({ error: "Sign in required" }, { status: 401 }));
   assert.equal(document.querySelector("h1").textContent, "Sign in to open this Project.");
   await boot(signedIn, {
     ...catalog,
     get_project: () => Response.json({ error: "Unavailable" }, { status: 404 }),
   });
-  await until(() =>
-    [...document.querySelectorAll("a")].find((link) => link.textContent === "Back to Projects"),
+  const back = await until(() =>
+    [...document.querySelectorAll("main a")].find((link) => link.textContent === "Home"),
   );
-  const back = [...document.querySelectorAll("a")].find(
-    (link) => link.textContent === "Back to Projects",
-  );
-  assert.equal(back?.getAttribute("href"), "/projects");
+  assert.equal(back?.getAttribute("href"), "/");
 });
 
 test("a refused Project shows this session's organizations and links back through sign-in", async (t) => {
@@ -2247,7 +2258,7 @@ test("a refused Project shows this session's organizations and links back throug
   const login = new URL(screen.querySelector('a[href^="/api/auth/login"]').href);
   assert.equal(
     safeReturnTo(login.searchParams.get("return_to"), location.origin),
-    address.replaceAll("\\", "%5C"),
+    address.replace("?", "?doc=1&").replaceAll("\\", "%5C"),
   );
 });
 
@@ -2259,7 +2270,7 @@ test("leaving a resolving Project cannot install its late document", async (t) =
     opened.push(id);
     return fakeSession(id, "one", "Direct Page");
   };
-  history.replaceState(null, "", `/project/${PROJECT}`);
+  history.replaceState(null, "", `/project/${PROJECT}?doc=1`);
   await boot(signedIn, { ...catalog, get_project: () => gate.promise, read_page: {} });
   history.pushState(null, "", `/p/${PLAN}`);
   await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
@@ -2299,7 +2310,7 @@ test("Project navigation detaches the previous Page while its checkpoint drains,
       fail ? lookup.promise : { project_id: PROJECT, document_id: ROADMAP, role: "owner" },
   });
   assert.ok(await until(() => pageAction("Copy link")));
-  history.pushState(null, "", `/project/${PROJECT}`);
+  history.pushState(null, "", `/project/${PROJECT}?doc=1`);
   await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
   await settle();
   assert.equal(leaves, 1, "the host drains the previous Page without awaiting it");
@@ -2492,7 +2503,7 @@ test("a Project's Pages line gives way to the rail and returns when the rail hid
     );
   globalThis.__editor = { ...editorSurface, PageRail };
   globalThis.__openPage = async (id) => fakeSession(id, "one", "Content");
-  history.replaceState(null, "", `/project/${PROJECT}`);
+  history.replaceState(null, "", `/project/${PROJECT}?doc=1`);
   await boot(signedIn, {
     ...catalog,
     get_project: { project_id: PROJECT, document_id: ROADMAP, title: "Launch", role: "owner" },
@@ -2531,7 +2542,7 @@ test("late Project tree rows never paint over the next document", async (t) => {
   globalThis.__editor = editorSurface;
   globalThis.__openPage = async (id) => fakeSession(id, "one", "Content");
   const listed = deferredAnswer();
-  history.replaceState(null, "", `/project/${PROJECT}`);
+  history.replaceState(null, "", `/project/${PROJECT}?doc=1`);
   await boot(signedIn, {
     ...catalog,
     get_project: { project_id: PROJECT, document_id: ROADMAP, role: "owner" },
@@ -2563,7 +2574,7 @@ test("a Project member sees shared tree rows but no structure controls", async (
     ...fakeSession(id, "one", "Shared Project"),
     canDelete: false,
   });
-  history.replaceState(null, "", `/project/${PROJECT}`);
+  history.replaceState(null, "", `/project/${PROJECT}?doc=1`);
   await boot(signedIn, {
     ...catalog,
     get_project: { project_id: PROJECT, role: "viewer", document_id: ROADMAP },
@@ -2583,7 +2594,7 @@ test("a Project member sees shared tree rows but no structure controls", async (
 test("a Project tree keeps its rows when a return goes unanswered and drops them for another account", async (t) => {
   cleanUp(t);
   globalThis.__openPage = async (id) => fakeSession(id, "one", "Launch");
-  history.replaceState(null, "", `/project/${PROJECT}`);
+  history.replaceState(null, "", `/project/${PROJECT}?doc=1`);
   const server = { answer: "rows" };
   const app = await boot(signedIn, {
     ...catalog,
@@ -2623,7 +2634,7 @@ test("a Project tree keeps its rows when a return goes unanswered and drops them
 test("an account change forgets the rows remembered for the last one", async (t) => {
   cleanUp(t);
   const who = { current: "alice" };
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const gate = {};
   await boot(accountSession(who), gatedCatalog(gate, { who }));
   await settle();
@@ -2643,7 +2654,7 @@ test("an account change forgets the rows remembered for the last one", async (t)
 
 test("sign-out forgets the rows remembered for the account", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const gate = {};
   await boot(signedIn, gatedCatalog(gate), {
     paths: { "/api/auth/logout": () => Response.json({ ok: true }) },
@@ -2682,7 +2693,7 @@ const accountMenuItems = () =>
 
 test("the account menu shows memberships and keeps a personal email in the name's hover title", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   let accountMenu = {
     organizations: ["Anaconda", "Example Labs"],
     links: [
@@ -2737,7 +2748,7 @@ test("the account menu shows memberships and keeps a personal email in the name'
 
 test("a host that doesn't advertise account controls offers no Connected agents", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const app = await boot(signedIn, catalog);
   await settle();
   assert.equal(
@@ -2750,7 +2761,7 @@ test("a host that doesn't advertise account controls offers no Connected agents"
 
 test("a 404 from the account routes hides Connected agents without an error", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   // What an ingress without the account routes answers: a proxy's HTML 404.
   const app = await boot(withAccountControls, catalog, {
     paths: {
@@ -2787,7 +2798,7 @@ test("a 404 from the account routes hides Connected agents without an error", as
 
 test("the account menu lists connected agents, disconnects one and signs out everywhere", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const handle = (n) => String(n).repeat(43);
   const agents = [
     {
@@ -2867,7 +2878,7 @@ test("the account menu lists connected agents, disconnects one and signs out eve
 
 test("a tool call refused as signed out forgets the rows, checks the session and asks for the Projects again", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const gate = {};
   const app = await boot(signedIn, gatedCatalog(gate));
   await settle();
@@ -2932,7 +2943,7 @@ test("Project content documents offer neither Move nor Trash", async (t) => {
   globalThis.__editor = editorSurface;
   globalThis.confirm = () => true;
   t.after(() => delete globalThis.confirm);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const gate = {};
   const placed = deferredAnswer();
   const tools = {
@@ -2959,7 +2970,7 @@ test("an owned Project offers Delete Project… in its document menu, previews, 
   cleanUp(t);
   globalThis.__editor = editorSurface;
   const calls = [];
-  history.replaceState(null, "", `/project/${PROJECT}`);
+  history.replaceState(null, "", `/project/${PROJECT}?doc=1`);
   globalThis.__openPage = async (id) => fakeSession(id, "one", "Launch");
   await boot(signedIn, {
     ...catalog,
@@ -3012,7 +3023,7 @@ test("an owned Project offers Delete Project… in its document menu, previews, 
 test("Delete Project… is hidden for Project members and ordinary Pages inside an owned Project", async (t) => {
   cleanUp(t);
   globalThis.__editor = editorSurface;
-  history.replaceState(null, "", `/project/${PROJECT}`);
+  history.replaceState(null, "", `/project/${PROJECT}?doc=1`);
   globalThis.__openPage = async (id) => fakeSession(id, "one", "Shared");
   await boot(signedIn, {
     ...catalog,
@@ -3077,7 +3088,7 @@ test("clicking Trash on a local draft preserves it when the host refuses deletio
   let leaves = 0;
   draft.leave = async () => leaves++;
   globalThis.__createPage = async () => draft;
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const app = await boot(signedIn, {
     ...catalog,
     read_page: () => Response.json({ code: "page_not_found" }, { status: 404 }),
@@ -3101,7 +3112,7 @@ for (const registration of ["pending", "rejected"]) {
     cleanUp(t);
     t.after(() => delete globalThis.__createPage);
     globalThis.__editor = editorSurface;
-    history.replaceState(null, "", "/pages");
+    history.replaceState(null, "", "/?show=owned");
     const draft = fakeSession(PLAN, "one", "Untitled", { draft: true });
     globalThis.__createPage = async () => draft;
     const placed = deferredAnswer();
@@ -3150,7 +3161,7 @@ for (const registration of ["pending", "rejected"]) {
 test("a rename shows when Back returns to the library", async (t) => {
   cleanUp(t);
   globalThis.__editor = editorSurface;
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const gate = {};
   await boot(signedIn, gatedCatalog(gate, { pages: ROADMAP_AND_PLAN }));
   await settle();
@@ -3163,7 +3174,7 @@ test("a rename shows when Back returns to the library", async (t) => {
   Object.assign(gate, closed());
   history.back();
   await settle();
-  assert.equal(location.pathname, "/pages");
+  assert.equal(location.pathname + location.search, "/?show=owned");
   assert.deepEqual(rows(), ["Roadmap v2", "Plan"], "the new title paints from memory");
   gate.release();
   await settle();
@@ -3239,7 +3250,7 @@ test("a Page created in this tab finds its place once it registers", async (t) =
   cleanUp(t);
   globalThis.__editor = editorSurface;
   t.after(() => delete globalThis.__createPage);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const draft = fakeSession(PLAN, "one", "Untitled", { draft: true });
   globalThis.__createPage = () => Promise.resolve(draft);
   const app = await boot(signedIn, {
@@ -3285,7 +3296,7 @@ test("a Page created in this tab is in the library when Back returns there", asy
   cleanUp(t);
   globalThis.__editor = editorSurface;
   t.after(() => delete globalThis.__createPage);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const gate = {};
   await boot(signedIn, gatedCatalog(gate));
   await settle();
@@ -3297,7 +3308,7 @@ test("a Page created in this tab is in the library when Back returns there", asy
   Object.assign(gate, closed());
   history.back();
   await settle();
-  assert.equal(location.pathname, "/pages");
+  assert.equal(location.pathname + location.search, "/?show=owned");
   assert.deepEqual(rows(), [], "the remembered rows lack the new Page, so none paint");
   gate.release();
   await settle();
@@ -3310,7 +3321,7 @@ test("a library answer for another account sets no quota and checks the session"
   const notice = () => document.querySelector(".status-stack .quota-banner")?.textContent ?? null;
   const usage = () => document.querySelector(".account-usage")?.textContent ?? null;
   for (const answeredBy of ["one", "bob"]) {
-    history.replaceState(null, "", "/pages");
+    history.replaceState(null, "", "/?show=owned");
     const app = await boot(signedIn, {
       ...catalog,
       list_pages: {
@@ -3362,11 +3373,11 @@ test("usage lives in the account menu, and warns on the avatar near the limit", 
     assert.equal(!!row.querySelector(".account-usage-hint"), warned);
     await click(row);
     await settle();
-    assert.equal(location.pathname, "/pages", "the row opens every Page");
+    assert.equal(location.pathname + location.search, "/?show=owned", "the row opens every Page");
   }
 });
 
-test("the limit banner is Home's and /pages', with no usage row when creating is off", async (t) => {
+test("the limit banner is the library's, with no usage row when creating is off", async (t) => {
   cleanUp(t);
   const banner = () => document.querySelector(".quota-banner")?.textContent ?? null;
   history.replaceState(null, "", "/");
@@ -3387,11 +3398,11 @@ test("the limit banner is Home's and /pages', with no usage row when creating is
   assert.match(banner() ?? "", /Creating Pages is turned off/);
   assert.equal(document.querySelector(".account-usage"), null);
   assert.equal(document.querySelector(".account-usage-dot"), null);
-  history.pushState(null, "", "/projects");
+  history.pushState(null, "", "/inbox");
   await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
   await settle();
-  assert.equal(location.pathname, "/projects");
-  assert.equal(banner(), null, "no New Page on /projects");
+  assert.equal(location.pathname, "/inbox");
+  assert.equal(banner(), null, "the Inbox lists no Pages to review");
 });
 
 test("closing the switcher picker aborts its walk, whose late 401 starts no recovery", async (t) => {
@@ -3431,7 +3442,7 @@ test("closing the switcher picker aborts its walk, whose late 401 starts no reco
 
 test("a list_projects answer for another account checks the session, and stops at the cap", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   // The session check keeps saying this account, while every list_projects
   // answers for Bob: each answer starts or rearms one bounded recovery.
   const app = await boot(signedIn, {
@@ -3539,7 +3550,7 @@ test("the switcher picker never repaints a walk past the age limit or after a 40
 test("leaving a Page the host deleted or stopped sharing forgets it", async (t) => {
   cleanUp(t);
   globalThis.__editor = editorSurface;
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const gate = {};
   await boot(signedIn, gatedCatalog(gate, { pages: ROADMAP_AND_PLAN }));
   await settle();
@@ -3554,7 +3565,7 @@ test("leaving a Page the host deleted or stopped sharing forgets it", async (t) 
   Object.assign(gate, closed());
   history.back();
   await settle();
-  assert.equal(location.pathname, "/pages");
+  assert.equal(location.pathname + location.search, "/?show=owned");
   assert.deepEqual(rows(), ["Roadmap"], "the hidden Page doesn't paint from memory");
   gate.release();
   await settle();
@@ -3733,7 +3744,7 @@ test("a switcher walk answered for another account says so when the session chec
 test("a 401 during recovery still ends with the account's Projects shown", async (t) => {
   cleanUp(t);
   // A search lists the Projects its text matches, whatever list_pages says.
-  history.replaceState(null, "", "/pages?q=Launch");
+  history.replaceState(null, "", "/?q=Launch");
   const server = { refusePages: false, projectRefusals: 0 };
   const refused = () =>
     Response.json({ error: "Sign in required", code: "unauthenticated" }, { status: 401 });
@@ -3894,7 +3905,7 @@ test("Move to… opens nothing if the account changed while read_page was asked"
   cleanUp(t);
   globalThis.__editor = editorSurface;
   const who = { current: "one" };
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/?show=owned");
   const placed = deferredAnswer();
   let asks = 0;
   await boot(accountSession(who), {
@@ -3939,7 +3950,7 @@ test("creating a Project reuses the create_project receipt without an extra get_
     opened.push(id);
     return fakeSession(id, "one", "Brand new Project");
   };
-  history.replaceState(null, "", "/projects");
+  history.replaceState(null, "", "/");
   const app = await boot(signedIn, {
     ...catalog,
     create_project: ({ title }) => ({
@@ -3963,10 +3974,8 @@ test("creating a Project reuses the create_project receipt without an extra get_
     },
   });
   await settle();
-  const createBtn = [...document.querySelectorAll(".library-heading button")].find(
-    (b) => b.textContent?.trim() === "New Project",
-  );
-  assert.ok(createBtn, "New Project button renders on /projects");
+  const createBtn = newProject();
+  assert.ok(createBtn, "the header's New menu offers a Project");
   await click(createBtn);
   const titleInput = await until(() => document.querySelector(".container-dialog input"));
   await act(async () => {
@@ -3982,7 +3991,7 @@ test("creating a Project reuses the create_project receipt without an extra get_
   assert.deepEqual(opened, [ROADMAP]);
   assert.equal(toolCalls(app, "create_project"), 1);
   assert.equal(toolCalls(app, "get_project"), 0, "skips redundant get_project round trip");
-  assert.equal(shownPagePath(), `/project/${PROJECT}`);
+  assert.equal(shownPagePath(), `/project/${PROJECT}?doc=1`);
   assert.ok(
     await until(() => pageAction("Delete Project…")),
     "receipt-derived owner role enables Delete Project… without calling get_project",
@@ -3997,7 +4006,7 @@ test("creating a Project falls back to get_project when the receipt omits docume
     opened.push(id);
     return fakeSession(id, "one", "Fallback Project");
   };
-  history.replaceState(null, "", "/projects");
+  history.replaceState(null, "", "/");
   const app = await boot(signedIn, {
     ...catalog,
     create_project: ({ title }) => ({
@@ -4019,10 +4028,7 @@ test("creating a Project falls back to get_project when the receipt omits docume
     }),
   });
   await settle();
-  const createBtn = [...document.querySelectorAll(".library-heading button")].find(
-    (b) => b.textContent?.trim() === "New Project",
-  );
-  await click(createBtn);
+  await click(newProject());
   const titleInput = await until(() => document.querySelector(".container-dialog input"));
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
@@ -4041,7 +4047,7 @@ test("creating a Project falls back to get_project when the receipt omits docume
     1,
     "falls back to get_project when document_id is absent",
   );
-  assert.equal(shownPagePath(), `/project/${PROJECT}`);
+  assert.equal(shownPagePath(), `/project/${PROJECT}?doc=1`);
 });
 
 test("renaming a Project updates its Home cover immediately on return", async (t) => {
@@ -4086,7 +4092,7 @@ test("renaming a Project updates its Home cover immediately on return", async (t
   assert.equal(projectName(), "Launch", "initial Project title shows on the dashboard");
   // Open the Project, rename its content document, and return while the
   // refreshed list_projects response is still in flight.
-  history.pushState(null, "", `/project/${PROJECT}`);
+  history.pushState(null, "", `/project/${PROJECT}?doc=1`);
   window.dispatchEvent(new window.PopStateEvent("popstate"));
   await until(() => document.querySelector("input.document-title")?.value === "Launch");
   holdList = true;
@@ -4150,25 +4156,24 @@ test("Back from a regular Page requests list_projects immediately without waitin
   await settle();
 });
 
-test("Library tab return and stale project_not_found filter refresh list_projects without looping 404s", async (t) => {
+test("a Project's listing that the host refuses gives way to the Project's document screen", async (t) => {
   cleanUp(t);
   const deletedProject = "prj_3d2f8c10-4b7a-4e92-8f61-9a0b1c2d3e4f";
-  // An older link to one Project's list: nothing in the app links here now.
-  history.replaceState(null, "", `/?project=${deletedProject}`);
+  history.replaceState(null, "", `/project/${deletedProject}/Archive?sort=title`);
   const launchDoc = "2b160b47-6df1-4983-81eb-489ca5a26812";
   let deleted = false;
   let missingProjectPageCalls = 0;
+  const refused = () =>
+    Response.json({ error: "Project not found", code: "project_not_found" }, { status: 404 });
   const app = await boot(signedIn, {
     list_pages: (args) => {
       if (deleted && args?.project_id === deletedProject) {
         missingProjectPageCalls += 1;
-        return Response.json(
-          { error: "Project not found", code: "project_not_found" },
-          { status: 404 },
-        );
+        return refused();
       }
       return { pages: [], next_cursor: null, principal: "one" };
     },
+    get_project: refused,
     list_projects: () => ({
       projects: deleted
         ? [{ project_id: PROJECT, document_id: launchDoc, title: "Launch", role: "owner" }]
@@ -4183,35 +4188,62 @@ test("Library tab return and stale project_not_found filter refresh list_project
   await settle();
   const banner = () => document.querySelector(".library-project-banner h1")?.textContent;
   assert.equal(banner(), "Archive", "the Project's banner shows before deletion");
+  assert.equal(
+    location.pathname + location.search,
+    `/project/${deletedProject}/Archive?sort=title`,
+  );
+  assert.equal(toolCalls(app, "get_project"), 0, "a listing opens no document");
 
   // Delete the Project externally, then come back to the tab.
   deleted = true;
+  const entries = history.length;
   await act(() => window.dispatchEvent(new window.Event("blur")));
   await act(() => window.dispatchEvent(new window.Event("focus")));
-  await settle();
+  assert.ok(await until(() => document.querySelector(".no-access")), "the No access screen");
   assert.equal(missingProjectPageCalls, 1);
-  assert.equal(banner(), undefined, "the stale Project title drops after project_not_found");
-  assert.match(
-    document.querySelector(".library-filter-notice")?.textContent ?? "",
-    /This Project isn't one you can open\./,
-  );
+  assert.equal(banner(), undefined, "the listing left the screen");
+  assert.equal(shownPagePath(), `/project/${deletedProject}?doc=1`);
+  assert.equal(history.length, entries, "the refused listing's entry is replaced");
+  assert.equal(toolCalls(app, "get_project"), 1);
 
-  // Focusing away and returning does not loop 404 list_pages calls, while still refreshing Projects.
-  const projectsBeforeReturn = toolCalls(app, "list_projects");
+  // Returning to the tab asks for the refused listing no more.
   await act(() => window.dispatchEvent(new window.Event("blur")));
   await act(() => window.dispatchEvent(new window.Event("focus")));
   await settle();
   assert.equal(missingProjectPageCalls, 1, "tab return does not repeat 404 list_pages");
-  assert.equal(toolCalls(app, "list_projects"), projectsBeforeReturn + 1);
 
-  // Access can also be granted again after a Project was hidden from this account.
+  // The Project is the account's again: the next return shows its listing.
   deleted = false;
   await act(() => window.dispatchEvent(new window.Event("blur")));
   await act(() => window.dispatchEvent(new window.Event("focus")));
+  assert.ok(await until(() => banner() === "Archive"), "the listing is back");
+  assert.equal(document.querySelector(".no-access"), null);
+  assert.equal(location.pathname + location.search, `/project/${deletedProject}/Archive`);
+  assert.equal(history.length, entries);
+  assert.equal(toolCalls(app, "get_project"), 1, "the listing opens no document");
+});
+
+test("a Project the first list_projects answer lacks is asked for again once its listing answers", async (t) => {
+  cleanUp(t);
+  history.replaceState(null, "", `/project/${PROJECT}`);
+  let asked = 0;
+  const app = await boot(signedIn, {
+    list_pages: () => ({ pages: [], next_cursor: null, principal: "one" }),
+    // list_projects learns this Project from the hint its listing writes.
+    list_projects: () => ({
+      projects:
+        ++asked === 1
+          ? []
+          : [{ project_id: PROJECT, document_id: ROADMAP, title: "Launch", role: "owner" }],
+      next_cursor: null,
+      principal: "one",
+    }),
+  });
+  const banner = () => document.querySelector(".library-project-banner h1")?.textContent;
+  assert.ok(await until(() => banner() === "Launch"), "the banner names the Project");
   await settle();
-  assert.equal(banner(), "Archive");
-  assert.ok(!document.querySelector(".library-filter-notice"));
-  assert.match(document.body.textContent, /No Pages in this Project/);
+  assert.equal(toolCalls(app, "list_projects"), 2, "one more request, and no loop");
+  assert.equal(location.pathname + location.search, `/project/${PROJECT}`);
 });
 
 const previewCatalog = {
@@ -4503,7 +4535,7 @@ const waitingOnProjects = () => !!document.querySelector(".library-body .nb-skel
 
 test("the same account signing back in asks for its Projects again", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/");
   let signedOut = false;
   const app = await boot(
     () => (signedOut ? Response.json({ error: "Sign in required" }, { status: 401 }) : signedIn()),
@@ -4525,7 +4557,7 @@ test("the same account signing back in asks for its Projects again", async (t) =
 
 test("a refusal whose session check goes unanswered offers the Projects again", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/");
   let refuse = true;
   let down = false;
   const app = await boot(
@@ -4574,7 +4606,7 @@ const returnToTab = async () => {
 
 test("an account change found by a recovery under the library lists the new account's Projects", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/");
   const who = { current: "one" };
   const app = await bootEmptyAs(who);
   await settle();
@@ -4603,18 +4635,22 @@ test("an account change found by a recovery under an open Page leaves the new ac
   who.current = "bob";
   await goTo();
   for (let i = 0; i < 4; i++) await settle();
-  if (!document.querySelector('.picker-index a[href="/pages"]')) await goTo();
-  await click(document.querySelector('.picker-index a[href="/pages"]'));
+  if (!document.querySelector('.picker-index a[href="/"]')) await goTo();
+  await click(document.querySelector('.picker-index a[href="/"]'));
   await settle();
-  assert.ok(markup(".library-view"), "All Pages shows");
+  assert.ok(markup(".library-view"), "Home shows");
   assert.equal(projectsFailed(), false, "no failure for Projects nobody asked for");
   assert.equal(waitingOnProjects(), false);
-  assert.equal(toolCalls(app, "list_projects"), projects + 1, "the recovery asks for Bob");
+  assert.equal(
+    toolCalls(app, "list_projects"),
+    projects + 2,
+    "the recovery asks for Bob, and Home asks as it shows",
+  );
 });
 
 test("Projects that keep naming someone else after an account change stop at the cap", async (t) => {
   cleanUp(t);
-  history.replaceState(null, "", "/pages");
+  history.replaceState(null, "", "/");
   const who = { current: "one" };
   const app = await bootEmptyAs(who, () => (who.current === "one" ? "one" : "carol"));
   await settle();
@@ -4745,7 +4781,7 @@ test("Back within an open Project, and links to its own views, keep its session"
     opened.push(id);
     return fakeSession(id, "one", "Launch");
   };
-  history.replaceState(null, "", `/project/${PROJECT}`);
+  history.replaceState(null, "", `/project/${PROJECT}?doc=1`);
   const app = await boot(signedIn, {
     ...catalog,
     read_page: { page_id: ROADMAP, kind: "project", project_id: PROJECT, breadcrumbs: [] },
@@ -4766,14 +4802,14 @@ test("Back within an open Project, and links to its own views, keep its session"
   t.after(() => link.remove());
   await click(link);
   await settle();
-  assert.equal(location.search, "?view=sales");
+  assert.equal(location.search, "?doc=1&view=sales");
   assert.equal(location.hash, "#goals");
   // The shell's Back handling and HeadingScroll both run on popstate alone.
-  assert.deepEqual(heard, [`${FOCUS_LINK_EVENT} ?view=sales`]);
+  assert.deepEqual(heard, [`${FOCUS_LINK_EVENT} ?doc=1&view=sales`]);
   assert.equal(app.requests.length, listed, "the shell doesn't follow its own address again");
   await act(async () => history.back());
   await settle();
-  assert.equal(location.search, "");
+  assert.equal(location.search, "?doc=1");
   assert.deepEqual(opened, [ROADMAP]);
 });
 
@@ -4877,13 +4913,13 @@ test("Back to a Project just as another Page installs opens the Project", async 
     const { subscribe } = session;
     session.subscribe = (listener) => {
       session.subscribe = subscribe;
-      history.pushState(null, "", `/project/${PROJECT}`);
+      history.pushState(null, "", `/project/${PROJECT}?doc=1`);
       window.dispatchEvent(new window.PopStateEvent("popstate"));
       return subscribe(listener);
     };
     return session;
   };
-  history.replaceState(null, "", `/project/${PROJECT}`);
+  history.replaceState(null, "", `/project/${PROJECT}?doc=1`);
   await boot(signedIn, {
     ...catalog,
     read_page: ({ page_id }) =>

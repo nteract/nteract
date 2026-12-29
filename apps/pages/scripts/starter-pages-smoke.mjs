@@ -20,7 +20,7 @@ try {
     await held;
     await route.continue();
   });
-  await other.goto(origin + "/pages");
+  await other.goto(origin + "/");
   const waiting = other.getByRole("region", { name: "Get started" });
   await expect(waiting.getByRole("link", { name: "Connect your agent" })).toBeVisible();
   await expect(waiting.getByRole("button", { name: "Blank Page" })).toBeEnabled();
@@ -50,7 +50,7 @@ try {
   await other.unroute("**/api/starters");
   await other.emulateMedia({ colorScheme: "light" });
   await other.setViewportSize({ width: 1280, height: 800 });
-  await owner.goto(origin + "/pages");
+  await owner.goto(origin + "/");
   const screen = owner.getByRole("region", { name: "Get started" });
   const tabs = screen.getByRole("tab");
   const preview = screen.locator(".get-started-preview");
@@ -156,7 +156,7 @@ try {
   // Each starter opens as a whole Page. A double click makes one.
   const made = {};
   for (const id of starterIds) {
-    await owner.goto(origin + "/pages");
+    await owner.goto(origin + "/");
     const before = (await tool(owner, "list_pages", {})).body.pages.length;
     // The screen shows only while the account has no Pages of its own, so
     // every copy after the first is made through the same create_page call.
@@ -204,7 +204,7 @@ try {
   assert.equal(copy.status, 200, JSON.stringify(copy.body));
   assert.notEqual(copy.body.page_id, made.weekly);
   assert.deepEqual((await tool(other, "create_page", args)).body, copy.body);
-  await owner.goto(origin + "/pages");
+  await owner.goto(origin + "/");
   await expect(owner.getByText(starters.meeting.title, { exact: true }).first()).toBeVisible();
   await expect(screen).toHaveCount(0);
 
@@ -222,7 +222,7 @@ try {
         await new Promise((resolve) => setTimeout(resolve, 1500));
       await route.continue();
     });
-    for (const address of ["/", "/pages"]) {
+    for (const address of ["/", "/?show=owned"]) {
       const answered = owner.waitForResponse(
         (response) =>
           response.url().endsWith("/api/tools") &&
@@ -272,7 +272,7 @@ try {
   assert.match(read.body.blocks[0].markdown, /My deployment focus/);
   // The preview shows the deployment's text, without the default prompt.
   const fresh = await signIn(browser, origin, "alice@localhost");
-  await fresh.goto(origin + "/pages");
+  await fresh.goto(origin + "/");
   const configured = fresh.getByRole("region", { name: "Get started" });
   await expect(configured.getByRole("tab")).toHaveCount(3);
   await configured.getByRole("tab", { name: starters.meeting.label, exact: true }).click();

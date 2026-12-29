@@ -22,7 +22,7 @@ import {
 } from "rxjs";
 import { Hash } from "lucide-react";
 import { pageHeadingAnchors } from "../model/heading-anchors.ts";
-import { readPageRoute, rememberScroll } from "../shared/routes.ts";
+import { isProjectDocumentRoute, readPageRoute, rememberScroll } from "../shared/routes.ts";
 import {
   SEEK_MS,
   SETTLE_MS,
@@ -132,7 +132,7 @@ export function HeadingAnchors({
     const route = readPageRoute(location.href);
     const current = latest.current;
     if (route.kind === "page") return route.pageId === current.session?.pageId;
-    return route.kind === "project" && route.projectId === current.projectId;
+    return isProjectDocumentRoute(route) && route.projectId === current.projectId;
   };
   /** The route id the address names, when it shows the open Page. */
   const shownRouteId = () => (addressShowsPage() ? routeIdOf(location.href) : null);

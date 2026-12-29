@@ -361,11 +361,20 @@ const PROJECT = `prj_${PAGE}`;
 const LEGACY_PROJECT = `sp_${PAGE}`;
 const connection = { documentId: "doc", serverSenderId: "host" };
 
-test("the head script starts connection discovery on Page and Project routes only", () => {
+test("the head script starts connection discovery on Page and Project document addresses only", () => {
   for (const [pathname, expected] of [
     [`/p/${PAGE}`, { key: PAGE, url: `${connectUrl(PAGE)}&preview=1` }],
     [`/?page=${PAGE}`, { key: PAGE, url: `${connectUrl(PAGE)}&preview=1` }],
-    [`/project/${PROJECT}`, { key: PROJECT, url: `${projectConnectUrl(PROJECT)}&preview=1` }],
+    [`/project/${PROJECT}?doc=1`, { key: PROJECT, url: `${projectConnectUrl(PROJECT)}&preview=1` }],
+    [
+      `/project/${PROJECT}?thread=t1`,
+      { key: PROJECT, url: `${projectConnectUrl(PROJECT)}&preview=1` },
+    ],
+    [`/project/${PROJECT}#goals`, { key: PROJECT, url: `${projectConnectUrl(PROJECT)}&preview=1` }],
+    // A Project's bare address is its listing, which opens no document.
+    [`/project/${PROJECT}`, null],
+    [`/project/${PROJECT}?sort=title`, null],
+    [`/?project=${PROJECT}`, null],
     [`/project/${LEGACY_PROJECT}`, null],
     [`/s/${LEGACY_PROJECT}`, null],
     [`/s/${PROJECT}`, null],
@@ -589,7 +598,7 @@ test("only the tab dropping the early request invalidates it, once", async (t) =
 test("requestConnect adopts a Project route's early discovery via earlyKey", async (t) => {
   const preview = { title: "Launch", blocks: [], truncated: false };
   const body = { ...connection, identity, access: { canRead: true }, preview };
-  const { win } = browser(`/project/${PROJECT}`, () =>
+  const { win } = browser(`/project/${PROJECT}?doc=1`, () =>
     Promise.resolve(sessionResponse(body, { build: "early" })),
   );
   startEarlyConnect(win);
@@ -608,7 +617,7 @@ test("requestConnect adopts a Project route's early discovery via earlyKey", asy
 });
 
 test("requestConnect without matching earlyKey drops a Project early discovery and fetches", async (t) => {
-  const { win, listening } = browser(`/project/${PROJECT}`, () => new Promise(() => {}));
+  const { win, listening } = browser(`/project/${PROJECT}?doc=1`, () => new Promise(() => {}));
   startEarlyConnect(win);
   const { controller } = win[EARLY_CONNECT];
   const fetched = stubFetch(t, () => sessionResponse(connection));

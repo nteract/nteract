@@ -7,7 +7,7 @@
 //
 // A Page is the library's own row and card (IndexViews.tsx PageRow,
 // GridCard). A Project is a row beside them in the list, and its cover in the
-// grid, the one /projects draws (ProjectsIndex.tsx). Previews are the
+// grid. Previews are the
 // library grid's cards (use-page-card.ts): each asks for its Page's card when
 // it nears the viewport. A cover with no card yet, or none to show, is a
 // muted Page icon. The list draws no previews and asks for none.
@@ -230,29 +230,26 @@ function Preview({
 }
 
 /**
- * One Project's cover, in Home's grid and on /projects (ProjectsIndex.tsx):
- * a link to the Project's listing. `onOpen` shows that listing in place;
- * without it the link navigates. `line` is what reads under the name, for a
- * caller that says more than the Page count. `element` receives the list
- * item, for a caller that watches its place on screen.
+ * One Project's cover, in Home's grid: a link to the Project's listing.
+ * `onOpen` shows that listing in place; without it the link navigates.
+ * `line` is what reads under the name, for a caller that says more than the
+ * Page count.
  */
 export function ProjectCover({
   project,
   line,
   now,
   onOpen,
-  element,
   ...sources
 }: CardSources & {
   project: HomeProject;
   line?: string | null;
   now: number;
   onOpen?: (projectId: string) => void;
-  element?: import("react").Ref<HTMLLIElement>;
 }) {
   const count = line === undefined ? pageCountLabel(project) : line;
   return (
-    <li className="home-project" data-accent={project.accent} ref={element}>
+    <li className="home-project" data-accent={project.accent}>
       <a
         className="home-project-link"
         href={project.href}
@@ -271,9 +268,6 @@ export function ProjectCover({
             </span>
             <ActivityTime value={project.activityAt} now={now} />
           </span>
-          {project.description && (
-            <span className="home-project-description">{project.description}</span>
-          )}
           {(count || project.shared) && (
             <span className="home-meta">
               {count}

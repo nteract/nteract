@@ -28,7 +28,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Boxes, ExternalLink, FileText, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isPlainNavigation } from "../shared/routes.ts";
+import { isLibraryRoute, isPlainNavigation, readPageRoute } from "../shared/routes.ts";
 import { linkQuery } from "./app-links.ts";
 import { takesFocus } from "./editor-focus.ts";
 import { openInNewTab } from "./link-destination.ts";
@@ -67,8 +67,9 @@ export type PageLinkTarget = {
   comment: boolean;
 };
 export type PageLinkRoute =
-  | { kind: "project"; projectId: string }
-  | { kind: "page"; pageId: string };
+  /** `listing`: the link is the Project's bare address, which shows its
+   * listing; any other Project link opens the Project's document. */
+  { kind: "project"; projectId: string; listing?: boolean } | { kind: "page"; pageId: string };
 export type PageLinkCardState =
   | { name: "closed" }
   | { name: "pending"; target: PageLinkTarget }
@@ -137,9 +138,17 @@ export function cardFace(
 /**
  * The route a target opens: a Page's or a Project's.
  */
-export const targetRoute = (target: { kind: "page" | "project"; id: string }): PageLinkRoute =>
+export const targetRoute = (target: {
+  kind: "page" | "project";
+  id: string;
+  href: string;
+}): PageLinkRoute =>
   target.kind === "project"
-    ? { kind: "project", projectId: target.id }
+    ? {
+        kind: "project",
+        projectId: target.id,
+        listing: isLibraryRoute(readPageRoute(target.href)),
+      }
     : { kind: "page", pageId: target.id };
 
 /**

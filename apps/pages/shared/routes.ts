@@ -40,12 +40,22 @@ export type LibraryRequest = {
   readonly projectId: string | null;
 };
 export type InboxView = "waiting" | "unread" | "open" | "resolved";
+/**
+ * A Project's address, `/project/<id>[/<slug>]`. It shows the Project's
+ * listing (`document: false`, with the listing's view), or the Project's own
+ * content as a document (`document: true`), by isProjectDocumentAddress.
+ * `path` is the canonical address without the slug.
+ */
+export type ProjectRoute = {
+  kind: "project";
+  projectId: string;
+  path: string;
+  slug: string | null;
+} & ({ document: true } | { document: false; library: LibraryView });
 export type PageRoute =
-  | { kind: "projects"; path: string }
   | { kind: "inbox"; inbox: InboxView; path: string }
   | { kind: "trash"; path: string }
-  | { kind: "pages"; library: LibraryView; path: string }
-  | { kind: "project"; projectId: string; path: string; slug: string | null }
+  | ProjectRoute
   | { kind: "page"; pageId: string; path: string; slug: string | null }
   | { kind: "home"; library: LibraryView; path: string }
   | { kind: "missing" };
@@ -198,12 +208,37 @@ export const NO_PROJECT = "none";
 export const isProjectId = (id: unknown): id is string =>
   typeof id === "string" && projectIdPattern.test(id);
 
+/**
+ * A Project's address, with `slug` after its id when one is given. It shows
+ * the Project's listing; projectDocumentPath opens its content.
+ */
 export function projectPath(id: string, slug: string | null = null): string {
   if (!isProjectId(id)) throw Error("Invalid Project ID");
   if (slug === null) return `/project/${id}`;
   if (!isPageSlug(slug)) throw Error("Invalid Project slug");
   return `/project/${id}/${slug}`;
 }
+
+/** The search parameter that asks a Project's address for its document. */
+export const PROJECT_DOCUMENT_PARAM = "doc";
+
+/**
+ * The address that opens a Project's own content as a document: its address
+ * with `?doc=1`.
+ */
+export const projectDocumentPath = (id: string, slug: string | null = null): string =>
+  `${projectPath(id, slug)}?${PROJECT_DOCUMENT_PARAM}=1`;
+
+/**
+ * Whether a Project's address asks for its document rather than its listing:
+ * it carries `doc`, a comment thread (`thread`), a view or image to open
+ * (FOCUS_PARAMS), or a fragment, which names a heading in the content. A link
+ * to a thread, a view or a heading therefore needs no `doc`.
+ */
+export const isProjectDocumentAddress = (url: URL): boolean =>
+  url.searchParams.has(PROJECT_DOCUMENT_PARAM) ||
+  ["thread", ...FOCUS_PARAMS].some((param) => !!url.searchParams.get(param)) ||
+  url.hash.length > 1;
 
 /**
  * The address a link to `project` (`{ project_id, title }`) carries: its
@@ -231,12 +266,9 @@ export const projectThreadUrl = (
   threadId: string,
 ): string => `${projectUrl(origin, project)}?thread=${encodeURIComponent(threadId)}`;
 
-// The index routes list what the account can open. /projects lists every
-// Project. The Pages library lists Pages at two addresses, / and /pages,
-// which show the same screen; each keeps its view in the address (below) so
-// Back, a reload and a shared link reproduce it.
-export const PROJECTS_PATH = "/projects";
-export const PAGES_PATH = "/pages";
+// The Pages library lists what the account can open, at / and, for one
+// Project's Pages, at the Project's address. It keeps its view in the address
+// (below) so Back, a reload and a shared link reproduce it.
 /** list_pages accepts a query of at most this many UTF-16 code units. */
 export const PAGES_QUERY_MAX = 200;
 /**
@@ -255,7 +287,7 @@ export function clampPagesQuery(value: unknown): string {
   return end === text.length ? text : text.slice(0, end);
 }
 /**
- * The one rule for a /pages search, wherever it comes from (the search box,
+ * The one rule for a library search, wherever it comes from (the search box,
  * the address, a request): trimmed, then clamped by clampPagesQuery.
  */
 export function normalizePagesQuery(value: unknown): string {
@@ -376,25 +408,33 @@ export const sameLibraryView = (
 /**
  * A library view read from an address's search: `q`, `show` (owned or
  * shared), `sort` (title), `group` (none, project or date) and `project`.
+ * `projectId` is the Project a Project's address names: the view is that
+ * Project's listing, whatever `show` and `project` say.
  */
-export const readLibraryView = (search: URLSearchParams): LibraryView =>
+export const readLibraryView = (
+  search: URLSearchParams,
+  projectId: string | null = null,
+): LibraryView =>
   normalizeLibraryView({
     query: search.get("q"),
-    access: search.get("show"),
+    access: projectId ? null : search.get("show"),
     sort: search.get("sort"),
     group: search.has("group") ? search.get("group") : undefined,
-    projectId: search.get("project"),
+    projectId: projectId ?? search.get("project"),
   });
 
 /**
- * `base` (/ or /pages) with `view` in its search. Defaults are left out, so
- * the plain library is its bare path.
+ * The library's address for `view`: a Project's listing is at the Project's
+ * address (projectPath, with `slug` when given), every other view at `/`.
+ * The rest of the view is the search. Defaults are left out, so Home is `/`
+ * and a Project's listing is its bare address.
  */
 export function libraryPath(
-  base: string,
   view: LibraryViewInput | null = LIBRARY_DEFAULTS,
+  slug: string | null = null,
 ): string {
   const current = normalizeLibraryView(view);
+  const base = isProjectId(current.projectId) ? projectPath(current.projectId, slug) : "/";
   // Built on URL alone: the head script (theme.js) reads routes before
   // anything else loads, where URLSearchParams may not be a global.
   const url = new URL(base, "https://pages.invalid");
@@ -404,29 +444,19 @@ export function libraryPath(
   if (current.sort !== LIBRARY_DEFAULTS.sort) search.set("sort", current.sort);
   if (current.group !== defaultLibraryGroup(current.sort))
     search.set("group", current.group ?? "none");
-  if (current.projectId) search.set("project", current.projectId);
+  if (current.projectId === NO_PROJECT) search.set("project", NO_PROJECT);
   return `${base}${url.search}`;
 }
 
-export const pagesPath = (query: string = ""): string => libraryPath(PAGES_PATH, { query });
-
 /**
- * A Project's listing: the library filtered to the Project's Pages, at Home's
- * address. Every link from a Project's name goes through here, so the
- * listing's address has one definition. The Project's own content opens at
- * projectPath.
+ * Whether `view` shows Home: no search, access filter or Project filter.
+ * Home has its own sort and groups by date under a dated sort, so the view's
+ * sort and grouping don't decide it. Shared by the app shell header
+ * (`main.tsx`) and `Library.tsx` so header chrome and Home body always stay
+ * in lockstep.
  */
-export const projectListingPath = (projectId: string): string => libraryPath("/", { projectId });
-
-/**
- * Whether `kind` and `view` show Home at `/`: no search, access filter or
- * Project filter. Home has its own sort and groups by date under a dated
- * sort, so the view's sort and grouping don't decide it. Shared by the app
- * shell header (`main.tsx`) and `Library.tsx` so header chrome and Home body
- * always stay in lockstep.
- */
-export function isPlainHomeLibrary(kind: string | null | undefined, view: LibraryView): boolean {
-  return kind === "home" && !view.query && view.access === null && view.projectId === null;
+export function isPlainHomeLibrary(view: LibraryView): boolean {
+  return !view.query && view.access === null && view.projectId === null;
 }
 
 // The comment inbox (viewer/Inbox.tsx): the account's comment threads across
@@ -459,48 +489,71 @@ export const inboxPath = (view: unknown = INBOX_VIEWS[0]): string => {
 // view to keep, so its address is the bare path.
 export const TRASH_PATH = "/trash";
 /**
- * Index routes render from the shell alone; the editor chunk waits until a
- * Page opens. Home (/) is the library too but starts the editor at boot,
- * since a Page usually opens next.
+ * The inbox and Trash: screens of their own that keep no library view.
  */
 export const isIndexRoute = (
   route: PageRoute | null | undefined,
-): route is Extract<PageRoute, { kind: "projects" | "pages" | "inbox" | "trash" }> =>
-  route?.kind === "projects" ||
-  route?.kind === "pages" ||
-  route?.kind === "inbox" ||
-  route?.kind === "trash";
+): route is Extract<PageRoute, { kind: "inbox" | "trash" }> =>
+  route?.kind === "inbox" || route?.kind === "trash";
+export type LibraryRoute =
+  | Extract<PageRoute, { kind: "home" }>
+  | Extract<ProjectRoute, { document: false }>;
 /**
- * Both addresses of the Pages library.
+ * The addresses of the Pages library: `/` and a Project's listing.
  */
-export const isLibraryRoute = (
+export const isLibraryRoute = (route: PageRoute | null | undefined): route is LibraryRoute =>
+  route?.kind === "home" || (route?.kind === "project" && !route.document);
+/**
+ * A Project's document address: its own content, opened as a document.
+ */
+export const isProjectDocumentRoute = (
   route: PageRoute | null | undefined,
-): route is Extract<PageRoute, { kind: "home" | "pages" }> =>
-  route?.kind === "home" || route?.kind === "pages";
-/**
- * The path a library route keeps its view on.
- */
-export const libraryBase = (route: PageRoute | null | undefined): string =>
-  route?.kind === "pages" ? PAGES_PATH : "/";
+): route is Extract<ProjectRoute, { document: true }> =>
+  route?.kind === "project" && route.document;
 
+/** A Project's listing route, for `library`, a view of that Project. */
+const projectListingRoute = (
+  projectId: string,
+  slug: string | null,
+  library: LibraryView,
+): ProjectRoute => ({
+  kind: "project",
+  projectId,
+  path: libraryPath(library),
+  slug,
+  document: false,
+  library,
+});
+
+/**
+ * What an address shows. Three alias addresses read as the library that
+ * covers them, so links to them open: `/pages` is `/` with the same
+ * search, `/projects` is `/`, and a `project=<id>` in the library's search is
+ * that Project's listing. `path` is then the address that replaces them.
+ */
 export function readPageRoute(input: string | URL): PageRoute {
   const url = new URL(input, "https://pages.invalid");
-  if (/^\/projects\/?$/.test(url.pathname)) return { kind: "projects", path: PROJECTS_PATH };
   if (/^\/inbox\/?$/.test(url.pathname)) {
     const inbox = normalizeInboxView(url.searchParams.get("view"));
     return { kind: "inbox", inbox, path: inboxPath(inbox) };
   }
   if (/^\/trash\/?$/.test(url.pathname)) return { kind: "trash", path: TRASH_PATH };
-  if (/^\/pages\/?$/.test(url.pathname)) {
-    const library = readLibraryView(url.searchParams);
-    return { kind: "pages", library, path: libraryPath(PAGES_PATH, library) };
-  }
+  if (/^\/projects\/?$/.test(url.pathname))
+    return { kind: "home", library: LIBRARY_DEFAULTS, path: "/" };
   const project = /^\/project\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
   if (project) {
     const slug = project[2] ?? null;
     if (!isProjectId(project[1]) || (slug !== null && !isPageSlug(slug)))
       return { kind: "missing" };
-    return { kind: "project", projectId: project[1], path: projectPath(project[1]), slug };
+    if (isProjectDocumentAddress(url))
+      return {
+        kind: "project",
+        projectId: project[1],
+        path: projectDocumentPath(project[1]),
+        slug,
+        document: true,
+      };
+    return projectListingRoute(project[1], slug, readLibraryView(url.searchParams, project[1]));
   }
   // `path` is the Page's canonical address, without the slug; `slug` is the
   // one the address carries (isPageSlug), or null.
@@ -512,9 +565,12 @@ export function readPageRoute(input: string | URL): PageRoute {
     if (!pageIdPattern.test(id) || (slug !== null && !isPageSlug(slug))) return { kind: "missing" };
     return { kind: "page", pageId: id, path: pagePath(id), slug };
   }
-  if (url.pathname !== "/") return { kind: "missing" };
+  // `/pages` is Home's alias. viewer/main.tsx goes there after sign-out, and
+  // worker/sign-in-failure.ts and worker/authsu-signin.ts link to it.
+  if (url.pathname !== "/" && !/^\/pages\/?$/.test(url.pathname)) return { kind: "missing" };
   const library = readLibraryView(url.searchParams);
-  return { kind: "home", library, path: libraryPath("/", library) };
+  if (isProjectId(library.projectId)) return projectListingRoute(library.projectId, null, library);
+  return { kind: "home", library, path: libraryPath(library) };
 }
 
 /**
@@ -579,10 +635,14 @@ export function readFocusParam(href: string = globalThis.location?.href): FocusT
   return null;
 }
 
+/**
+ * The Page or Project whose document `href` opens, or null: a Project's
+ * listing opens none.
+ */
 export function focusDocumentId(href: string): string | null {
   const route = readPageRoute(href);
   if (route.kind === "page") return route.pageId;
-  if (route.kind === "project") return route.projectId;
+  if (isProjectDocumentRoute(route)) return route.projectId;
   return null;
 }
 
@@ -647,7 +707,9 @@ export const anchorFragment = (anchor: string | null | undefined): string =>
   anchor ? `#${encodeURIComponent(anchor)}` : "";
 
 /**
- * Show Page or Project `id` in the address (`/` for none). `anchor` names a
+ * Show Page or Project `id`'s document in the address (`/` for none). A
+ * Project's is projectDocumentPath, so a reload opens the document again and
+ * not the Project's listing. `anchor` names a
  * heading to add as the fragment. Without one, a replace keeps the current
  * fragment: it rewrites the same visit's address into canonical form, and a
  * heading link that opened the Page still names its heading. `thread` names
@@ -680,6 +742,7 @@ export function writePageRoute(id: string | null | undefined, options: WritePage
         : null
     : null;
   const queryParts: string[] = [];
+  if (id && isProjectId(id)) queryParts.push(`${PROJECT_DOCUMENT_PARAM}=1`);
   if (thread) queryParts.push(`thread=${encodeURIComponent(thread)}`);
   if (focus && validFocusId(focus.kind, focus.id))
     queryParts.push(`${focus.kind}=${encodeURIComponent(focus.id)}`);
@@ -733,7 +796,9 @@ function readScrollState(state: unknown): ScrollEntry | null {
 
 /**
  * The part of `path` (pathname and search) a scroll position belongs to: a
- * Page or Project route's canonical path, or `path` itself for any other route.
+ * Page or Project route's canonical path, which tells a Project's document
+ * from its listing and one view of the listing from another, or `path` itself
+ * for any other route.
  */
 const scrollAddress = (path: string): string => {
   const route = readPageRoute(path);

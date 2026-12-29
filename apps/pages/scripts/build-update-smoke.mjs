@@ -403,8 +403,9 @@ try {
   // server Pages) as well as the server catalog.
   const library = owner.locator(".index-row-link");
   const untitled = async () => {
-    // The full list: Home (/) shows only some of the Pages.
-    await owner.goto(`${origin}/pages`);
+    // The account's own Pages as one list: Home (/) shows a Page in a Project
+    // inside its Project.
+    await owner.goto(`${origin}/?show=owned`);
     await expect(library.filter({ hasText: title })).toBeVisible({ timeout: 30000 });
     const rows = await library.filter({ hasText: "Untitled" }).count();
     const server = (await tool(owner, "list_pages")).body.pages.filter(

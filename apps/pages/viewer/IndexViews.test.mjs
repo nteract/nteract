@@ -1,4 +1,4 @@
-// The Pages library (/ and /pages) and /projects mounted in jsdom under
+// The Pages library (Home, its lists and a Project's listing) mounted in jsdom under
 // StrictMode, with list_pages and list_projects answered by a fake tool.
 import assert from "node:assert/strict";
 import { after, afterEach, beforeEach, test } from "node:test";
@@ -9,7 +9,7 @@ import { JSDOM } from "jsdom";
 import { PAGE_CARDS_GATHER_MS } from "./page-cards.ts";
 
 const dom = new JSDOM("<!doctype html><body></body>", {
-  url: "http://localhost/pages",
+  url: "http://localhost/",
   pretendToBeVisual: true,
 });
 const saved = new Map();
@@ -53,7 +53,7 @@ document.addEventListener("click", (event) => event.preventDefault());
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts"; export { ChoiceMenu } from "./ChoiceMenu.tsx"; export { SortSwitch } from "./LibraryList.tsx";',
+      'export * from "./IndexViews.tsx"; export * from "./Library.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts"; export { ChoiceMenu } from "./ChoiceMenu.tsx"; export { SortSwitch } from "./LibraryList.tsx";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -113,7 +113,6 @@ const bundle = await build({
 const {
   InboxLink,
   Library,
-  ProjectsIndex,
   SubPages,
   Inbox,
   INBOX_EMPTY,
@@ -337,7 +336,7 @@ function catalogTool(calls = [], pages = CATALOG) {
   };
 }
 
-test("the library lists every Page with Project labels, opens rows and Projects separately, and loads more", async () => {
+test("a list shows its Pages with Project labels, opens rows and Projects separately, and loads more", async () => {
   const calls = [];
   const tool = async (name, args) => {
     if (name === "search_pages") return noBodySearch();
@@ -372,8 +371,8 @@ test("the library lists every Page with Project labels, opens rows and Projects 
       Library,
       libraryProps({
         tool,
+        view: { access: "owned" },
         projects: [{ project_id: projectId, title: "Launch" }],
-        onNavigate: (kind) => events.push(["navigate", kind]),
         onViewChange: (view, how) => events.push(["view", view, how]),
         onOpen: (pageId, link) => events.push(["open", pageId, link?.slug]),
         onWarm: () => events.push(["warm"]),
@@ -384,7 +383,7 @@ test("the library lists every Page with Project labels, opens rows and Projects 
   const { host } = app;
   assert.deepEqual(
     head(host),
-    { title: "All Pages", note: null, create: true, home: "/" },
+    { title: "Your Pages", note: null, create: true, home: "/" },
     "no count while more Pages wait behind Load more",
   );
   assert.deepEqual(text(host, ".index-columns span"), ["Name", "Source", "Last activity"]);
@@ -400,7 +399,7 @@ test("the library lists every Page with Project labels, opens rows and Projects 
     [`/p/${id(1)}/Roadmap`, `/p/${id(2)}`],
   );
   const label = host.querySelector(".index-row-project");
-  assert.equal(label.getAttribute("href"), `/?project=${projectId}`);
+  assert.equal(label.getAttribute("href"), `/project/${projectId}`);
   assert.equal(label.getAttribute("aria-label"), "Project Launch");
   assert.deepEqual(text(host, ".index-row-shared"), ["Shared"]);
   const updated = host.querySelector(".index-cell-updated time");
@@ -412,7 +411,7 @@ test("the library lists every Page with Project labels, opens rows and Projects 
   assert.equal(spoken[1], "Last active unknown");
   assert.equal(host.querySelectorAll(".index-cell-updated time").length, 1, "no time, no <time>");
   assert.equal(host.querySelector(".index-nav"), null, "no floating Pages/Projects pill nav");
-  assert.deepEqual(calls[0], ["list_pages", { limit: 50 }]);
+  assert.deepEqual(calls[0], ["list_pages", { limit: 50, access: "owned" }]);
   assert.ok(host.querySelector('[role="group"][aria-label="Display"]'), "the display toggle shows");
 
   const row = host.querySelector(".index-row-link");
@@ -463,22 +462,24 @@ test("each view lists its own Pages under its own head, with no tabs or Project 
     onHome: () => homes.push("home"),
     onViewChange: (view, how) => views.push([view, how]),
   });
-  const app = await mount(createElement(Library, props));
+  const app = await mount(createElement(Library, { ...props, view: { access: "owned" } }));
   const { host } = app;
   assert.equal(host.querySelector('[role="group"][aria-label="Show"]'), null, "no tab row");
   assert.equal(host.querySelector(".library-tab"), null);
   assert.equal(host.querySelector(".project-filter-bar"), null, "no Project chit bar");
   assert.equal(host.querySelector("nav.home-lists"), null, "a list links only back to Home");
-  assert.deepEqual(head(host), { title: "All Pages", note: "5 Pages", create: true, home: "/" });
+  assert.deepEqual(head(host), { title: "Your Pages", note: "4 Pages", create: true, home: "/" });
   assert.equal(host.querySelector("a.index-back-link").textContent.trim(), "Home");
   await click(host.querySelector("a.index-back-link"));
   assert.deepEqual(homes, ["home"]);
-  assert.equal(text(host, ".index-row-link").length, 5);
+  assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
+  assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Launch", "Loose notes", "Archive"]);
   assert.ok(groupButton(host, "By Project"));
   // Under a shell whose header has the New menu, the head makes no Page.
-  await app.rerender(createElement(Library, { ...props, headerCreate: true }));
+  const owned = { ...props, view: { access: "owned" } };
+  await app.rerender(createElement(Library, { ...owned, headerCreate: true }));
   assert.equal(head(host).create, false);
-  await app.rerender(createElement(Library, props));
+  await app.rerender(createElement(Library, owned));
   assert.equal(head(host).create, true);
 
   await app.rerender(createElement(Library, { ...props, view: { access: "shared" } }));
@@ -512,16 +513,11 @@ test("each view lists its own Pages under its own head, with no tabs or Project 
   assert.deepEqual(text(host, ".library-group-label"), ["Someone"], "never by Project");
   assert.deepEqual(text(host, ".index-row-link"), ["Their plan"]);
 
-  // No screen lists only the account's own Pages; the address still can.
-  await app.rerender(createElement(Library, { ...props, view: { access: "owned" } }));
-  await settle();
-  assert.deepEqual(calls.at(-1), { limit: 50, access: "owned" });
-  assert.deepEqual(text(host, ".index-row-link"), ["Roadmap", "Launch", "Loose notes", "Archive"]);
-  assert.deepEqual(head(host), { title: "Your Pages", note: "4 Pages", create: true, home: "/" });
-
+  // The plain view is Home, which lists every Page for its own ordering.
   await app.rerender(createElement(Library, { ...props, view: {} }));
   await settle();
   assert.deepEqual(calls.at(-1), { limit: 50 });
+  assert.equal(head(host).title, "Home");
   assert.deepEqual(views, [], "a view the address gave reports nothing back");
   await app.unmount();
 });
@@ -840,13 +836,13 @@ test("Shared with you never draws another list's rows under a person while its o
       return { pages: CATALOG.filter((page) => !page.shared), next_cursor: null };
     };
     const props = libraryProps({ tool, projects: PROJECTS, clock: fixedClock() });
-    const app = await mount(createElement(Library, props));
+    const app = await mount(createElement(Library, { ...props, view: { access: "owned" } }));
     const { host } = app;
     const rowsShown = () =>
       host.querySelectorAll(".library-results .index-card, .library-results .index-page-row")
         .length;
     const mine = rowsShown();
-    assert.ok(mine > 1, "the account's own Pages show on All Pages");
+    assert.ok(mine > 1, "the account's own Pages show on Your Pages");
 
     // Shared with you is asked for, and its answer is slow.
     await app.rerender(createElement(Library, { ...props, view: { access: "shared" } }));
@@ -962,7 +958,7 @@ test("an opened table stays open through By date, the list display and back", as
   window.localStorage.removeItem(DISPLAY_KEY);
 });
 
-test("All Pages still says Shared for a shared row, whatever its role", async () => {
+test("a search of every Page still says Shared for a shared row, whatever its role", async () => {
   const app = await mount(
     createElement(
       Library,
@@ -970,7 +966,7 @@ test("All Pages still says Shared for a shared row, whatever its role", async ()
         tool: catalogTool([], [...CATALOG, SHARED[0]]),
         projects: PROJECTS,
         clock: fixedClock(),
-        view: { group: null },
+        view: { query: "a", group: null },
       }),
     ),
   );
@@ -1038,7 +1034,11 @@ test("an address with a Project lists the Pages in that Project under its name, 
   assert.equal(host.querySelector(".library-project-doc").hidden, true);
   // list_projects gave no role here, so the way to the document is "Open".
   const edit = host.querySelector(".library-project-banner a.library-project-edit");
-  assert.equal(edit.getAttribute("href"), `/project/${projectId}`, "the Project's own content");
+  assert.equal(
+    edit.getAttribute("href"),
+    `/project/${projectId}?doc=1`,
+    "the Project's own content",
+  );
   assert.equal(edit.textContent, "Open Launch");
   assert.ok(button(host, "Grid view"), "the listing keeps its display toggle");
   assert.equal(sortButtons(host).length, 2, "and its sort");
@@ -1073,7 +1073,6 @@ test("an address with a Project lists the Pages in that Project under its name, 
     );
     assert.equal(head(unknown.host).title, "Project Pages");
     assert.deepEqual(text(unknown.host, ".index-row-link"), ["Archive"]);
-    assert.equal(unknown.host.querySelector(".library-filter-notice"), null);
     await unknown.unmount();
   }
 });
@@ -1090,7 +1089,7 @@ test("entering a shared Project hides previous rows and shows roles in either di
     projects: [{ project_id: projectId, title: "Launch", role: "viewer" }],
     clock: fixedClock(),
   });
-  const app = await mount(createElement(Library, props));
+  const app = await mount(createElement(Library, { ...props, view: { access: "owned" } }));
   const { host } = app;
   assert.deepEqual(text(host, ".index-row-link"), ["Loose Page"]);
   await app.rerender(createElement(Library, { ...props, view: { projectId } }));
@@ -1152,7 +1151,7 @@ test("Read more folds a Project's own content open in place, and Show less folds
     assert.equal(host.querySelector(".library-project-edit").textContent, "Edit Launch");
     assert.equal(
       host.querySelector(".library-project-edit").getAttribute("href"),
-      `/project/${projectId}`,
+      `/project/${projectId}?doc=1`,
     );
     await click(about());
     assert.deepEqual(asked, [`/api/projects/${projectId}/intro`]);
@@ -1266,9 +1265,9 @@ test("Read more folds a Project's own content open in place, and Show less folds
   }
 });
 
-test("a Project the account can't list says so and offers to clear the filter", async () => {
+test("a Project the account can't list is handed to the shell, and its listing isn't asked for again", async () => {
   const calls = [];
-  const views = [];
+  const refused = [];
   const banners = [];
   const projectRefreshes = [];
   const missing = "prj_9b160b47-6df1-4983-81eb-489ca5a26812";
@@ -1288,7 +1287,7 @@ test("a Project the account can't list says so and offers to clear the filter", 
         view: { projectId: missing },
         projects: PROJECTS,
         clock: fixedClock(),
-        onViewChange: (view, how) => views.push([view, how]),
+        onProjectRefused: (id) => refused.push(id),
         onError: (message) => banners.push(message),
         onRefreshProjects: (options) => projectRefreshes.push(options ?? {}),
       }),
@@ -1296,10 +1295,10 @@ test("a Project the account can't list says so and offers to clear the filter", 
   );
   const { host } = app;
   assert.equal(host.querySelector(".library-project-banner"), null, "no banner names it");
-  const notice = host.querySelector(".library-filter-notice");
-  assert.match(notice.textContent, /This Project isn't one you can open\./);
-  assert.equal(button(host, "Try again"), undefined, "clearing the filter is the way out");
-  assert.deepEqual(banners, [], "the notice says it, not the banner");
+  assert.deepEqual(refused, [missing], "the shell opens the Project's document in its place");
+  assert.equal(button(host, "Try again"), undefined, "the document's screen is the way out");
+  assert.equal(text(host, ".index-row-link").length, 0);
+  assert.deepEqual(banners, [], "that screen says it, not the banner");
   assert.deepEqual(
     projectRefreshes,
     [],
@@ -1313,19 +1312,12 @@ test("a Project the account can't list says so and offers to clear the filter", 
   await settle();
   assert.equal(calls.length, callsBeforeReturn, "tab return does not re-request a missing Project");
   assert.deepEqual(projectRefreshes, [{}]);
-  await click(button(host, "Clear Project filter"));
-  await settle();
-  assert.deepEqual(calls.at(-1), { limit: 50 }, "Clear returns to every Page");
-  assert.deepEqual(views.at(-1), [
-    { query: "", access: null, sort: "activity", projectId: null, group: "date" },
-    { replace: false },
-  ]);
-  assert.equal(host.querySelector(".library-filter-notice"), null);
-  assert.equal(text(host, ".index-row-link").length, 5, "shared Pages too");
+  assert.deepEqual(refused, [missing], "told once");
   await app.unmount();
 });
 
 test("a listed Project that returns project_not_found asks to refresh Projects", async () => {
+  const refused = [];
   const projectRefreshes = [];
   const calls = [];
   const app = await mount(
@@ -1345,20 +1337,18 @@ test("a listed Project that returns project_not_found asks to refresh Projects",
         projects: PROJECTS,
         clock: fixedClock(),
         onRefreshProjects: (options) => projectRefreshes.push(options ?? {}),
+        onProjectRefused: (id) => refused.push(id),
       }),
     ),
   );
   const { host } = app;
+  assert.deepEqual(refused, [projectId]);
   assert.deepEqual(projectRefreshes.at(-1), { fresh: true });
   projectRefreshes.splice(0, projectRefreshes.length, { fresh: true });
   assert.equal(
     host.querySelector(".library-project-banner"),
     null,
     "a stale Project list cannot override a refusal",
-  );
-  assert.match(
-    host.querySelector(".library-filter-notice")?.textContent ?? "",
-    /This Project isn't one you can open\./,
   );
   const callsBeforeReturn = calls.length;
   await act(() => window.dispatchEvent(new window.Event("blur")));
@@ -1393,6 +1383,7 @@ test("sort by title, and group by Project or date with headings and counts", asy
       Library,
       libraryProps({
         tool: catalogTool(calls),
+        view: { access: "owned" },
         projects: PROJECTS,
         clock: fixedClock(),
         onViewChange: (view, how) => views.push([view, how]),
@@ -1406,13 +1397,12 @@ test("sort by title, and group by Project or date with headings and counts", asy
       heading.querySelector(".library-group-count [aria-hidden=true]").textContent,
     ]);
 
-  // Default `/` groups by date without sending another request.
+  // A list groups by date by default, without sending another request.
   assert.equal(groupButton(host, "By date").getAttribute("aria-pressed"), "true");
   assert.equal(groupButton(host, "By Project").getAttribute("aria-pressed"), "false");
   assert.equal(calls.length, 2, "StrictMode's two loads, no extra request");
   assert.deepEqual(headings(), [
     ["Today", "2"],
-    ["Yesterday", "1"],
     ["Previous 7 days", "1"],
     ["September 2026", "1"],
   ]);
@@ -1430,7 +1420,7 @@ test("sort by title, and group by Project or date with headings and counts", asy
   assert.equal(host.querySelector(".library-group"), null);
   assert.ok(host.querySelector('ul.index-page-list[aria-label="Pages"]'), "one list named Pages");
   assert.deepEqual(views.at(-1), [
-    { query: "", access: null, sort: "activity", projectId: null, group: null },
+    { query: "", access: "owned", sort: "activity", projectId: null, group: null },
     { replace: false },
   ]);
 
@@ -1439,7 +1429,6 @@ test("sort by title, and group by Project or date with headings and counts", asy
   assert.equal(calls.length, 2, "grouping is presentation: no request");
   assert.deepEqual(headings(), [
     ["Today", "2"],
-    ["Yesterday", "1"],
     ["Previous 7 days", "1"],
     ["September 2026", "1"],
   ]);
@@ -1456,32 +1445,19 @@ test("sort by title, and group by Project or date with headings and counts", asy
   assert.equal(host.querySelector(".index-cell-source"), null);
   assert.deepEqual(headings(), [
     ["Launch", "2"],
-    ["Shared with you", "1"],
     ["Loose Pages", "1"],
     ["Notes", "1"],
   ]);
   const launch = host.querySelector(".library-group-heading a");
-  assert.equal(launch.getAttribute("href"), `/?project=${projectId}`);
-  assert.equal(
-    host.querySelector('ul[aria-label="Shared with you"] .index-row-project'),
-    null,
-    "a shared row never reveals a Project",
-  );
+  assert.equal(launch.getAttribute("href"), `/project/${projectId}`);
 
   await pick(host, "Sort", "Title");
-  assert.deepEqual(calls.at(-1), { limit: 50, sort: "title" });
-  assert.deepEqual(text(host, ".index-row-link"), [
-    "Archive",
-    "Launch",
-    "Roadmap",
-    "Loose notes",
-    "Their plan",
-  ]);
+  assert.deepEqual(calls.at(-1), { limit: 50, access: "owned", sort: "title" });
+  assert.deepEqual(text(host, ".index-row-link"), ["Archive", "Launch", "Roadmap", "Loose notes"]);
   assert.deepEqual(headings(), [
     ["Notes", "1"],
     ["Launch", "2"],
     ["Loose Pages", "1"],
-    ["Shared with you", "1"],
   ]);
   const dateBtn = groupButton(host, "By date");
   assert.equal(dateBtn.getAttribute("aria-disabled"), "true", "date groups need Last activity");
@@ -1499,7 +1475,7 @@ test("sort by title, and group by Project or date with headings and counts", asy
   assert.equal(groupButton(host, "By date").getAttribute("aria-pressed"), "false");
   assert.equal(groupButton(host, "By Project").getAttribute("aria-pressed"), "false");
   assert.deepEqual(views.at(-1), [
-    { query: "", access: null, sort: "title", projectId: null, group: null },
+    { query: "", access: "owned", sort: "title", projectId: null, group: null },
     { replace: false },
   ]);
   // Switching Last activity -> Title -> Last activity returns cleanly to default By date.
@@ -1507,12 +1483,11 @@ test("sort by title, and group by Project or date with headings and counts", asy
   assert.equal(groupButton(host, "By date").getAttribute("aria-pressed"), "true");
   assert.deepEqual(headings(), [
     ["Today", "2"],
-    ["Yesterday", "1"],
     ["Previous 7 days", "1"],
     ["September 2026", "1"],
   ]);
   assert.deepEqual(views.at(-1), [
-    { query: "", access: null, sort: "activity", projectId: null, group: "date" },
+    { query: "", access: "owned", sort: "activity", projectId: null, group: "date" },
     { replace: false },
   ]);
   await app.unmount();
@@ -1527,6 +1502,7 @@ test("group headings fold their rows, keep their counts, and remember folds per 
   ];
   // The first page leaves Later for Load more, which joins the folded Launch.
   const tool = async (name, args) => {
+    if (name === "search_pages") return noBodySearch();
     calls.push(args);
     if (args.cursor === "more") return { pages: [pages[5]], next_cursor: null };
     return { pages: CATALOG, next_cursor: "more" };
@@ -1536,7 +1512,8 @@ test("group headings fold their rows, keep their counts, and remember folds per 
     principal: "user:alice",
     projects: PROJECTS,
     clock: fixedClock(),
-    view: { group: "project" },
+    // A search of every Page: the one list that holds shared rows too.
+    view: { query: "a", group: "project" },
   });
   const app = await mount(createElement(Library, props));
   const { host } = app;
@@ -1565,7 +1542,7 @@ test("group headings fold their rows, keep their counts, and remember folds per 
   ]);
   const launch = host.querySelector(".library-group-heading");
   assert.equal(launch.tagName, "H2");
-  assert.equal(launch.querySelector("a").getAttribute("href"), `/?project=${projectId}`);
+  assert.equal(launch.querySelector("a").getAttribute("href"), `/project/${projectId}`);
   assert.equal(launch.querySelector("a").getAttribute("aria-label"), "Show Project Launch");
   assert.equal(launch.querySelector("button a"), null, "the Project link sits beside the button");
   assert.equal(
@@ -1632,10 +1609,11 @@ test("each group heading wears its accent: Projects by ID, fixed groups, and dat
     createElement(
       Library,
       libraryProps({
-        tool: catalogTool(),
+        // A search of every Page, which every title here matches.
+        tool: (name, args) => catalogTool()(name, { ...args, query: undefined }),
         projects: PROJECTS,
         clock: fixedClock(),
-        view: { group: "project" },
+        view: { query: "a", group: "project" },
       }),
     ),
   );
@@ -1870,7 +1848,7 @@ test("/ focuses the search unless a field or editor has the keyboard", async () 
   await app.unmount();
 });
 
-test("drafts on this device lead All Pages and the account's own, and the offline fallback lists local copies", async () => {
+test("drafts on this device lead the account's own Pages, and the offline fallback lists local copies", async () => {
   const drafts = [
     { page_id: id(8), title: "Draft", pending: true, updated_at: ago(60 * 1000) },
     { page_id: id(1), title: "Roadmap", pending: false, updated_at: ago(HOUR) },
@@ -1879,6 +1857,7 @@ test("drafts on this device lead All Pages and the account's own, and the offlin
     tool: catalogTool(),
     projects: PROJECTS,
     drafts,
+    view: { access: "owned" },
     clock: fixedClock(),
   });
   const app = await mount(createElement(Library, props));
@@ -1923,16 +1902,21 @@ test("drafts on this device lead All Pages and the account's own, and the offlin
           throw new TypeError("Failed to fetch");
         },
         drafts,
+        view: { access: "owned" },
         clock: fixedClock(),
         onError: (message) => errors.push(message),
       }),
     ),
   );
-  assert.deepEqual(text(offline.host, ".index-row-link"), ["Draft", "Roadmap"]);
+  assert.deepEqual(
+    text(offline.host, ".index-row-link"),
+    ["Draft"],
+    "the copy known to be its own",
+  );
   assert.equal(offline.host.querySelector(".library-group-label").textContent, "On this device");
   await click(groupButton(offline.host, "By date"));
   await settle();
-  assert.deepEqual(text(offline.host, ".index-row-local"), ["On this device", "On this device"]);
+  assert.deepEqual(text(offline.host, ".index-row-local"), ["On this device"]);
   assert.ok(button(offline.host, "Try again"));
   assert.equal(errors.length > 0, true, "the banner says the server is unreachable");
   await offline.unmount();
@@ -1950,6 +1934,7 @@ test("the grid needs no flag, remembers either display mode, and never nests lin
       next_cursor: null,
     }),
     projects: [{ project_id: projectId, title: "Launch" }],
+    view: { access: "owned" },
     onOpen: (pageId) => events.push(["open", pageId]),
     onCopyLink: (id, path) => events.push(["copy", id, path]),
     onWarm: () => events.push(["warm"]),
@@ -2384,135 +2369,6 @@ test("199 ASCII characters and an emoji, typed or pasted, leave one string every
   }
 });
 
-test("/projects New Project button opens the ProjectCreator dialog", async () => {
-  const { host, unmount } = await mount(
-    createElement(ProjectsIndex, {
-      tool: async () => ({ projects: [], next_cursor: null }),
-      onNavigate: () => {},
-      onOpenProject: () => {},
-    }),
-  );
-  const createBtn = [...host.querySelectorAll(".library-heading button")].find(
-    (b) => b.textContent.trim() === "New Project",
-  );
-  assert.ok(createBtn, "renders New Project button in /projects heading");
-  await click(createBtn);
-  for (let i = 0; i < 20 && !document.querySelector('[role="dialog"].container-dialog'); i++)
-    await settle();
-  const dialog = document.querySelector('[role="dialog"].container-dialog');
-  assert.ok(dialog, "clicking New Project on /projects opens the creation dialog");
-  await unmount();
-  await settle();
-});
-
-test("/projects shows every Project as a cover, last active first, and opens one", async () => {
-  const opened = [];
-  const other = projectId.replace("prj_2", "prj_3");
-  const quiet = projectId.replace("prj_2", "prj_4");
-  const page = (n, project, at) => ({
-    page_id: id(n),
-    title: `Page ${n}`,
-    project_id: project,
-    updated_at: at,
-  });
-  const calls = [];
-  const { host, unmount } = await mount(
-    createElement(ProjectsIndex, {
-      principal: "user:alice",
-      tool: async (name, args) => {
-        calls.push([name, args]);
-        if (name === "list_projects")
-          return {
-            projects: [
-              { project_id: projectId, title: "Launch", description: "Where the launch lives." },
-              { project_id: other, title: "Plain", description: "" },
-              { project_id: quiet, title: "Quiet", updated_at: "2026-01-02T00:00:00Z" },
-            ],
-            next_cursor: null,
-          };
-        if (name === "list_pages" && !args.project_id)
-          return {
-            pages: [
-              page(1, other, "2026-03-02T00:00:00Z"),
-              page(2, projectId, "2026-03-01T00:00:00Z"),
-            ],
-            next_cursor: null,
-          };
-        if (name === "list_pages" && args.project_id === other)
-          return {
-            pages: [page(1, other, "2026-03-02T00:00:00Z"), page(3, other, "2026-02-01T00:00:00Z")],
-            next_cursor: null,
-            principal: "user:alice",
-          };
-        if (name === "list_pages" && args.project_id === projectId)
-          return { pages: [page(2, projectId, "2026-03-01T00:00:00Z")], next_cursor: "more" };
-        // Quiet's answer names another account: it is dropped.
-        if (name === "list_pages")
-          return { pages: [page(4, quiet, "2026-03-03T00:00:00Z")], principal: "user:bob" };
-        return {};
-      },
-      onNavigate: () => {},
-      onOpenProject: (id) => opened.push(id),
-      onError: () => {},
-      onRetry: (retry) => retry(),
-    }),
-  );
-  for (let i = 0; i < 5; i++) await settle();
-  assert.equal(host.querySelector("h1").textContent, "Projects 3 Projects");
-  assert.equal(
-    host.querySelector(".library-list-heading h1 .library-list-note")?.textContent,
-    "3 Projects",
-  );
-  assert.equal(host.querySelector(".index-back-link").textContent.trim(), "Home");
-  // The newest Page among the recent ones orders the covers; Quiet has only
-  // its record's own time.
-  assert.deepEqual(text(host, ".home-project-title"), ["Plain", "Launch", "Quiet"]);
-  assert.deepEqual(text(host, ".home-project-description"), ["Where the launch lives."]);
-  // Each cover's own request counts its Pages: exact, a floor, and none.
-  assert.deepEqual(text(host, ".home-project-text .home-meta"), ["2 Pages", "1+ Pages"]);
-  assert.deepEqual(
-    [...host.querySelectorAll(".home-cover")].map((cover) => cover.children.length),
-    [2, 1, 0],
-  );
-  assert.deepEqual(
-    calls
-      .filter(([name, args]) => name === "list_pages" && args.project_id)
-      .map(([, args]) => args),
-    [other, projectId, quiet].map((project_id) => ({ project_id, limit: 50 })),
-  );
-  // A cover is a plain link to the Project's listing; the shell follows it.
-  const link = host.querySelector(".home-project-link");
-  assert.equal(link.getAttribute("href"), `/?project=${other}`);
-  assert.deepEqual(opened, []);
-  await unmount();
-});
-
-test("a listing that fails reports to the banner, offers Try again, and recovers", async () => {
-  let fail = true;
-  const errors = [],
-    retries = [];
-  const { host, unmount } = await mount(
-    createElement(ProjectsIndex, {
-      tool: async () => {
-        if (fail) throw new TypeError("Failed to fetch");
-        return { projects: [] };
-      },
-      onNavigate: () => {},
-      onOpenProject: () => {},
-      onError: (message) => errors.push(message),
-      onRetry: (retry) => (retries.push(true), retry()),
-    }),
-  );
-  assert.deepEqual(errors.at(-1), "Pages can't reach the server. Try again in a moment.");
-  assert.equal(host.querySelector("[role=status]"), null);
-  fail = false;
-  await click([...host.querySelectorAll("button")].find((b) => b.textContent === "Try again"));
-  await settle();
-  assert.equal(retries.length, 1);
-  assert.match(host.textContent, /No Projects yet/);
-  await unmount();
-});
-
 test("date groups and the Last activity column read the content time, as the sort does", async () => {
   // list_pages orders by content_updated_at || updated_at. A content edit
   // doesn't move updated_at, so this Page's catalog time is September while
@@ -2537,7 +2393,7 @@ test("date groups and the Last activity column read the content time, as the sor
       Library,
       libraryProps({
         tool: async () => ({ pages, next_cursor: null }),
-        view: { group: "date" },
+        view: { access: "owned", group: "date" },
         clock: fixedClock(),
       }),
     ),
@@ -2590,13 +2446,13 @@ test("a new view from Back or Forward applies in place: a grouping alone asks fo
     onViewChange: (view, how) => views.push([view, how]),
   });
   render = (view) => act(() => root.render(createElement(Library, { ...props, view })));
-  await render({});
+  await render({ access: "owned" });
   await settle();
   const listed = calls.length;
   const group = groupButton(host, "By Project");
   group.focus();
-  // Back to ?group=project: the same rows, grouped.
-  await render({ group: "project" });
+  // Back to ?show=owned&group=project: the same rows, grouped.
+  await render({ access: "owned", group: "project" });
   await settle();
   assert.equal(calls.length, listed, "no request for a grouping");
   assert.equal(groupButton(host, "By Project").getAttribute("aria-pressed"), "true");
@@ -3144,7 +3000,7 @@ test("search deduplicates Pages already shown in In the text and labels remainin
   );
   assert.equal(
     host.querySelector(".library-matching-project-link").getAttribute("href"),
-    `/?project=${projectId}`,
+    `/project/${projectId}`,
   );
   assert.equal(host.querySelector(".library-matching-project button"), null);
   await click(host.querySelector(".library-matching-project-link"));
@@ -4492,10 +4348,9 @@ test("a row without its newest message's id still opens its Page and marks nothi
   }
 });
 
-// Home (/): the Library with `home` and the plain view.
+// Home (/): the Library with the plain view.
 const homeProps = (overrides) =>
   libraryProps({
-    home: true,
     projects: PROJECTS,
     clock: fixedClock(),
     onHome: () => {},
@@ -4554,9 +4409,9 @@ test("Home is one list of Projects and loose Pages by last activity, as a grid o
     assert.equal(window.localStorage.getItem(DISPLAY_KEY), "list", "the choice is remembered");
     assert.equal(host.querySelector(".home .index-grid"), null);
     assert.deepEqual(homeRows(host), [
-      ["Launch", `/?project=${projectId}`, "2 Pages · 2 updated today"],
+      ["Launch", `/project/${projectId}`, "2 Pages · 2 updated today"],
       ["Loose notes", `/p/${id(3)}/Loose-notes`, null],
-      ["Notes", `/?project=${prjNotes}`, "1 Page"],
+      ["Notes", `/project/${prjNotes}`, "1 Page"],
     ]);
     assert.equal(host.querySelectorAll(".home .home-project-icon").length, 2, "a folder each");
     assert.deepEqual(homeTitles(host, ".home .index-columns span"), ["Name", "Last activity"]);
@@ -4915,7 +4770,7 @@ test("Home takes the Loose Pages count only from its own account's answer", asyn
   await own.unmount();
 });
 
-test("All Pages omits group, sort and display controls while Get started is shown", async () => {
+test("Home omits group, sort and display controls while Get started is shown", async () => {
   let holdRecheck = false;
   let pendingRecheck = null;
   const tool = async (name) => {
@@ -4977,10 +4832,7 @@ test("a local copy holds back Get started only when the list shows it", async (t
   };
   const revoked = { ...synced, title: "Their plan", pending: true, owned: false };
   const draft = { ...synced, title: "Draft", pending: true, registered: false };
-  for (const [props, screen] of [
-    [homeProps, "Home"],
-    [libraryProps, "All Pages"],
-  ])
+  for (const [props, screen] of [[homeProps, "Home"]])
     for (const [copy, shown] of [
       [synced, false],
       [revoked, false],
@@ -5009,10 +4861,7 @@ test("a local copy holds back Get started only when the list shows it", async (t
 });
 
 const NONE = { pages: [], next_cursor: null, principal: "user:alice" };
-for (const [screen, base] of [
-  ["Home", (props) => homeProps({ projects: [], ...props })],
-  ["All Pages", libraryProps],
-]) {
+for (const [screen, base] of [["Home", (props) => homeProps({ projects: [], ...props })]]) {
   test(`${screen}, empty, holds its skeleton until Projects answer and offers a failed request again`, async (t) => {
     t.mock.method(globalThis, "fetch", async () => Response.json([{ id: "weekly" }]));
     const asked = [];
@@ -5053,10 +4902,7 @@ for (const [screen, base] of [
 
 // Get started draws as soon as its gate opens, so one early render would flash
 // it over a reload. The observer sees every commit, not just the settled ones.
-for (const [screen, base] of [
-  ["Home", homeProps],
-  ["All Pages", libraryProps],
-])
+for (const [screen, base] of [["Home", homeProps]])
   for (const [holds, pages, projects] of [
     ["Projects and no Pages", [], PROJECTS],
     ["Pages and no Projects", CATALOG, []],
@@ -5103,10 +4949,7 @@ for (const [screen, base] of [
 
 // React holds a Suspense boundary's content for 300 ms after its fallback, so
 // the screen's chunk loads during the wait for Projects, behind the skeleton.
-for (const [screen, base] of [
-  ["Home", homeProps],
-  ["All Pages", libraryProps],
-])
+for (const [screen, base] of [["Home", homeProps]])
   test(`${screen} shows Get started in the commit that confirms an empty account`, async (t) => {
     const asked = [];
     t.mock.method(globalThis, "fetch", async (url) => {
@@ -5174,63 +5017,9 @@ test("Get started counts the Pages in Trash from this account's own answer", asy
   }
 });
 
-test("ProjectsIndex omits the count note while paginated, loading more, or stalled", async () => {
-  const firstId = `prj_${crypto.randomUUID()}`;
-  const secondId = `prj_${crypto.randomUUID()}`;
-  const more = deferred();
-  let failSecond = true;
-  const tool = async (name, args) => {
-    if (name === "list_projects") {
-      if (!args?.cursor)
-        return {
-          projects: [{ project_id: firstId, title: "Alpha", updated_at: "2026-03-02T00:00:00Z" }],
-          next_cursor: "page-2",
-        };
-      if (failSecond) {
-        failSecond = false;
-        return more.promise;
-      }
-      return {
-        projects: [{ project_id: secondId, title: "Beta", updated_at: "2026-03-01T00:00:00Z" }],
-        next_cursor: null,
-      };
-    }
-    if (name === "list_pages") return { pages: [], next_cursor: null };
-    if (name === "page_cards") return { cards: {} };
-    return {};
-  };
-  const { host, unmount } = await mount(
-    createElement(ProjectsIndex, {
-      tool,
-      onNavigate: () => {},
-      onOpenProject: () => {},
-      onError: () => {},
-      onRetry: (retry) => retry(),
-    }),
-  );
-  for (let i = 0; i < 4; i++) await settle();
-  assert.equal(host.querySelector("h1 .library-list-note"), null, "no count while cursor remains");
-
-  // Loading more (state = more): still no partial count.
-  await click(button(host, "Load more Projects"));
-  assert.equal(host.querySelector("h1 .library-list-note"), null, "no count during loadingMore");
-
-  // Stalled pagination (state = stalled): still no partial count.
-  more.reject(new Error("offline"));
-  await settle();
-  assert.equal(host.querySelector("h1 .library-list-note"), null, "no count while stalled");
-
-  // Retry finishes with cursor = null: exact count appears.
-  await click(button(host, "Try again"));
-  for (let i = 0; i < 4; i++) await settle();
-  assert.equal(host.querySelector("h1 .library-list-note")?.textContent, "2 Projects");
-  await unmount();
-});
-
-test("Trash, mobile save status, and phone Project cover stylesheets keep their layout contracts", async () => {
+test("Trash and mobile save status stylesheets keep their layout contracts", async () => {
   const { readFileSync } = await import("node:fs");
   const styleCss = readFileSync(new URL("./style.css", import.meta.url), "utf8");
-  const homeCss = readFileSync(new URL("./library-home.css", import.meta.url), "utf8");
   const listCss = readFileSync(new URL("./library-list.css", import.meta.url), "utf8");
   assert.doesNotMatch(
     styleCss,
@@ -5241,10 +5030,6 @@ test("Trash, mobile save status, and phone Project cover stylesheets keep their 
     styleCss,
     /\.document-status\s*\{\s*max-width:\s*50px;/,
     "50px mobile status wrap trap removed",
-  );
-  assert.match(
-    homeCss,
-    /@media\s*\(max-width:\s*640px\)\s*\{[^}]*\.home-projects\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/s,
   );
   assert.match(listCss, /\.trash-row-meta\s*\{[^}]*white-space:\s*nowrap;/s);
 });

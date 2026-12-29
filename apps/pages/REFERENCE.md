@@ -3786,7 +3786,7 @@ account, whatever the listing's filters, and `principal`, the account that
 answered. `list_projects` returns `principal` too. The account menu shows usage
 once a listing has answered ([quota.ts](viewer/quota.ts)), with a dot on the
 avatar from 90% of the limit. At the limit, or when the limit is 0, Home and
-`/pages` also show a banner under the header.
+the library's lists also show a banner under the header.
 
 A Page a Project editor adds counts against the Project owner's limit, never the
 editor's. The owner's Catalog checks the current principal rule when it admits
@@ -3825,9 +3825,10 @@ The viewer splits into `app.js` (shell: header, account, sign-in, Page list)
 and content-hashed chunks under `/chunks/`:
 
 - **Boot & preloading (`viewer/editor-load-machine.ts`, `viewer/wasm-preload.ts`):**
-  document routes (Pages, Project content) start the editor chunk and WASM
-  preload in `<head>` at boot. Home (`/`), `/pages`, `/projects` and `/inbox`
-  render from the shell and start both once the session names an account, with
+  document routes (Pages, Project content at `/project/<id>?doc=1`) start the
+  editor chunk and WASM preload in `<head>` at boot. Home (`/`), its lists, a
+  Project's listing (`/project/<id>`) and `/inbox` render from the shell and
+  start both once the session names an account, with
   the Automerge WASM at `fetchpriority="low"` so library card images keep
   bandwidth. A signed-out visitor to them downloads neither. `/trash` defers
   editor and WASM loading until a Page opens, a new Page is created, or a
@@ -5348,18 +5349,8 @@ snapshot, expired or not, admits them. Anyone else gets the usual 403, so an
 outage shows a stranger nothing new. A host with no snapshot yet refuses
 everyone that way.
 
-The viewer lists them on three screens. `/projects` shows every Project
-`list_projects` returns as the cover Home draws, last active first, with one
-line of its description. Its order is settled before the grid shows, from the
-Project records and one unfiltered `list_pages` request. Each cover then asks
-for its own Pages when it nears the viewport
-([project-covers.ts](viewer/project-covers.ts)): `list_pages` filtered to the
-Project, 50 rows, at most 4 requests at once. The answer fills the cover's
-previews, its age and its count. Past 50 Pages the count is the record's
-`page_count`, or "50+ Pages" for a Project another person owns. An answer never moves a cover. The Pages library, at `/pages`,
-shows the Pages `list_pages` returns, including Pages in Projects; an owned
-Page's row links its Project's listing, and a shared row never does. Home, at
-`/`, is the top level: the account's Projects and its Pages in no Project in
+The viewer lists them on Home. Home, at `/`, is the top level: the account's
+Projects and its Pages in no Project in
 one list, newest activity first, under the library's date groups
 ([library-home.ts](viewer/library-home.ts) `homeEntries`):
 
@@ -5371,8 +5362,8 @@ one list, newest activity first, under the library's date groups
   `list_projects`' `page_count`, exact however many rows have loaded. A
   Project another person owns carries no count, and `list_projects` carries
   no member count, so for one Home says only "Shared with you". It links to
-  the Project's listing, `/?project=<id>`
-  ([routes.ts](shared/routes.ts) `projectListingPath`).
+  the Project's listing, `/project/<id>`
+  ([routes.ts](shared/routes.ts) `projectPath`).
 - **A Page in no Project** is the library's row or card. A Page shared with
   the account that is in no Project is not on Home; it is on Shared with you.
 
@@ -5392,10 +5383,38 @@ the loose Pages. "No Projects or Pages of your own yet." shows only when
 every row has loaded and `list_projects` answered; until then Load more
 shows.
 
-A search, or a `show` or `project` in the address at `/`, shows the list there
-instead.
+A search, or a `show` or `project=none` in the address at `/`, shows the list
+there instead. Lists show the Pages `list_pages` returns, including Pages in
+Projects; an owned Page's row links its Project's listing, and a shared row
+never does.
 
-A Project's listing, `/?project=<id>`, is the folder a person steps into. Its
+A Project has one address, `/project/<id>` with an optional `/<slug>`
+([routes.ts](shared/routes.ts) `readPageRoute`):
+
+| Address | Screen |
+| --- | --- |
+| `/project/<id>`, with the library's `q`, `sort`, `group` or `show` | The Project's listing |
+| `/project/<id>?doc=1` | The Project's own content as a document |
+| `/project/<id>` with `thread`, `view`, `image` or a `#heading` | The document, at what the link names |
+
+The viewer writes `doc=1` whenever the document is open, so a thread, view or
+heading link needs none. Copy link gives the bare address. A signed-out
+visitor gets the sign-in screen for either. When `list_pages` refuses the
+listing as `project_not_found`, the viewer replaces the address with the
+document's, so the existing No access and retry screens show. On that screen
+each return to the tab asks for the account's Projects again; once an answer
+holds a Project that an earlier answer lacked, the listing shows again (or
+the document, for an address that names a thread, view or heading)
+([no-access.ts](viewer/no-access.ts)). A listing that answers for a Project
+the account's Projects lack asks for them again once, so the banner can name
+it ([project-list.ts](viewer/project-list.ts) `unlistedProjectStep`).
+
+Three alias addresses read as the screen that covers them, and the viewer
+replaces them in the address bar: `/?project=<id>` is `/project/<id>` with the
+rest of the search, `/pages` is `/` with the same search, and `/projects` is
+`/`.
+
+A Project's listing, `/project/<id>`, is the folder a person steps into. Its
 head (`ProjectBanner` in [LibraryList.tsx](viewer/LibraryList.tsx)) is a Home
 link, the Project's name beside its folder icon, its Page count, and its
 description cut to three lines with a "Read more" button, or "About this
@@ -5416,7 +5435,7 @@ Project’s own document." A figure that came with no picture says "Open the
 Project to see this figure." Content that opens with the description as a
 plain paragraph starts after it.
 Beside the button a link leads to the content as a document at
-`/project/<id>`: "Edit" for the Project's owner or an editor
+`/project/<id>?doc=1`: "Edit" for the Project's owner or an editor
 (`list_projects`' `role`), "Open" for anyone else. A Project with no
 description shows that link once the intro is open.
 The listing has Sort and the display and no grouping switch. Its Pages draw
@@ -5428,11 +5447,11 @@ Project when the account owns it ("Search in <name>"); until ownership is confir
 person owns it searches everything. If the Projects fail to load, the listing
 offers Try again so the name, intro and New menu can recover. Breadcrumbs, the Project link over a
 Page, the rail's Project links, a Project in Go to, a matching Project in a
-search and a `/projects` cover all lead to the listing. Go to's "Open
+search, a Project link in a Page and a Home cover all lead to the listing. Go to's "Open
 Project" row over a Project's Pages opens the Project's own content.
 
-Every dashboard screen (Home, a listing, `/pages`, Shared with you, Trash,
-Inbox and `/projects`) has the same header: links to Home, Shared with you
+Every dashboard screen (Home, a listing, Shared with you, Trash and Inbox)
+has the same header: links to Home, Shared with you
 (`/?show=shared`) and Trash (`/trash`), the current one marked with
 `aria-current="page"`; the search; Inbox; and one New menu with Page and
 Project (`HomeListNav` in [Library.tsx](viewer/Library.tsx), placed by
@@ -5444,7 +5463,7 @@ the account owns or edits, "Loose Page" for one it may not add to, and a
 disabled "Checking access…" until the role is known, or "Page unavailable"
 if the Project could not be found.
 
-What Home and `/pages` show when the plain view lists no Pages:
+What Home shows when it lists no Pages:
 
 | Case | What the person sees |
 | --- | --- |
@@ -5454,7 +5473,7 @@ What Home and `/pages` show when the plain view lists no Pages:
 | No Projects, and `/api/starters` is in flight | Get started, with a skeleton in place of the examples |
 | No Projects, and `/api/starters` failed | Get started, with Try again in place of the examples |
 | No Projects, and the deployment offers no starters | "No Pages yet. Start one from New." |
-| Projects | Home lists its Projects; `/pages` shows the same line |
+| Projects | Home lists its Projects |
 | The account can't write | "No Pages yet. Pages shared with you appear under Shared with you." |
 
 No browser sign-in reaches the last row today: every cookie session can write.
@@ -5466,22 +5485,20 @@ header's New menu, so no head has a New Page button.
 
 | Screen | Address | Name | Note | Button |
 | --- | --- | --- | --- | --- |
-| All Pages | `/pages` | All Pages | count | none |
+| Your Pages | `/?show=owned` | Your Pages | count | none |
 | Shared with you | `/?show=shared` | Shared with you | count and people ("9 Pages · 3 people") | none; By person / By date and the display sit there |
-| Loose Pages | `/pages?show=owned&project=none` | Loose Pages | `loose_count` | none |
-| A Project | `/?project=<id>` | the Project's name | count | none |
-| Search | `q` on any of them | Search results | the list searched, when it is not All Pages | none |
+| Loose Pages | `/?show=owned&project=none` | Loose Pages | `loose_count` | none |
+| A Project | `/project/<id>` | the Project's name | count | none |
+| Search | `q` on any of them, or on Home | Search results | the list searched, when the search is not of every Page | none |
 | Trash | `/trash` | Trash | count | Empty Trash |
-| Projects | `/projects` | Projects | count | New Project |
 | Inbox | `/inbox` | Inbox | none | Mark all read |
 
 `list_pages` totals Loose Pages alone, so the other counts show once the last
 answer carried no cursor. No list screen has tabs or a Project bar; the
-header's links are the way between them. `show=owned` alone lists the
-account's own Pages, headed Your Pages; nothing links to it, nor to the Loose
-Pages view. Go to's footer links to `/pages` (All Pages) and `/projects` (All
-Projects), and the account menu's usage row and the Page limit's Review Pages
-button lead to `/pages`.
+header's links are the way between them. Your Pages lists the account's own
+Pages, in Projects or not: the Pages its limit counts. The account menu's
+usage row and the Page limit's Review Pages button lead to it. Nothing links
+to the Loose Pages view. Go to's footer links to Home.
 
 Shared with you names each Page's sharer from the `owner` its row carries, and
 the account's access from its `role`.
@@ -5500,20 +5517,21 @@ skeleton until the chunk arrives.
 
 The library's view lives in the address, defaults left out, so a reload, Back
 and a shared link reproduce it
-([routes.ts](shared/routes.ts) `normalizeLibraryView`):
+([routes.ts](shared/routes.ts) `normalizeLibraryView`, `libraryPath`). The
+parameters ride at `/`, or at `/project/<id>` for a Project's listing:
 
 | Parameter | Values | Effect |
 | --- | --- | --- |
 | `q` | text | `list_pages` `query`, trimmed and cut to its 200-unit limit |
-| `show` | `owned`, `shared` | `access`. `shared` is Shared with you; `owned` is reached by address or with `project` |
+| `show` | `owned`, `shared` | `access`. `shared` is Shared with you; `owned` is Your Pages. A Project's listing takes neither: it lists for any member |
 | `sort` | `title` | `sort: "title"`; omitted is Last activity |
-| `project` | a Project ID, or `none` | `project_id`; dropped with `show=shared` (which `list_pages` refuses). A Project ID is that Project's listing, for any member. `none` implies `show=owned` and is the Loose Pages view: the Pages in no Project as a grid of Page cards under its own head (Home, the name and count), with Sort and no grouping or display toggle; text search there covers every owned Page |
+| `project` | `none` | `project_id`. `none` implies `show=owned` and is the Loose Pages view: the Pages in no Project as a grid of Page cards under its own head (Home, the name and count), with Sort and no grouping or display toggle; text search there covers every owned Page |
 | `group` | `none`, `project`, `date` | group sections over the loaded rows; omitted is `date` under Last activity (`none` under Title), `date` needs Last activity, and returning from Title to Last activity restores `date`. On Shared with you, `none` under Last activity is By date and anything else is By person, `none` under `sort=title` included |
 
 Library navigation, grouping, drafts, and view modes:
 
 - **URL & history:** selecting a view pushes a history entry; typing a search
-  replaces it; re-selecting the active view is a no-op. `/` and `/pages` replace
+  replaces it; re-selecting the active view is a no-op. The library replaces
   non-canonical addresses. Back and Forward between library URLs update the
   mounted library directly (changing grouping alone sends no network request and
   preserves focus).
@@ -5568,7 +5586,7 @@ Library navigation, grouping, drafts, and view modes:
   The Last activity column announces `"Last active 2 days ago, …"` to screen
   readers.
 - **Local drafts & copies ("On this device"):** unsynced browser drafts appear
-  first on All Pages and an owned view when no Project filter is set (client-side title
+  first on Home and an owned view when no Project is listed (client-side title
   matching filters them during search). Local copies of Pages owned by someone
   else show only when listed by the server (even with unconfirmed edits), so
   revoked titles disappear from library and picker. Each checkpoint stores
@@ -6059,8 +6077,8 @@ In-tab caches, picker walks, and `401` recovery:
 
 - **Shared `list_projects` & in-memory listing cache (`viewer/project-list.ts`, `viewer/listing-cache.ts`):**
   a library visit sends one `list_pages` for its view. `list_projects` shares
-  one in-flight request per account across the Project filter, Browse picker,
-  Move to…, and `/projects` page 1. The first page of each viewed library filter
+  one in-flight request per account across Home, a Project's listing, the Browse picker
+  and Move to…. The first page of each viewed library filter
   stays in memory (keyed by account and request, 5-minute TTL) so Back/return
   paints immediately while revalidating; after 5 minutes, shared titles wait for
   Page hosts and show `Loading…`. Failed refreshes clear remembered rows.
@@ -6668,8 +6686,8 @@ any of its text is kept. Results with a section match show as an "In the text" s
 the Page title, a "Shared with you" chip, the content time, and up to three
 matches, each with its heading trail and the matched words marked. A match opens
 the Page at its heading ([BodySearchSection.tsx](viewer/BodySearchSection.tsx)).
-Matching Projects appear in a "Projects" list above "In the text" in All Pages
-and an owned view when no Project filter is active. Server rows already shown in a fresh "In the text"
+Matching Projects appear in a "Projects" list above "In the text" in a search of every Page
+and of an owned view when no Project is listed. Server rows already shown in a fresh "In the text"
 result set are deduplicated from the rows below (unsynced local device rows stay
 visible), and any remaining title-only hits render under an "In titles" heading.
 The Shared with you tab and an owned view send `access`, so the server filters

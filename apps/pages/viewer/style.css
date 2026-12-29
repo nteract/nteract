@@ -2061,9 +2061,9 @@ details.account-actions > div a:hover {
   text-decoration: underline;
 }
 
-/* Index routes (/pages, /projects).
-   Each row is one link the full width of the list, at least 56px tall. On
-   /pages a row's Project chip is its own 28px link above the row link, in
+/* The library's lists.
+   Each row is one link the full width of the list, at least 56px tall. A
+   row's Project chip is its own 28px link above the row link, in
    the Source column; phones hide that column and keep Name and Updated. */
 .index-view .library-heading {
   margin-bottom: 1rem;
@@ -2166,7 +2166,7 @@ details.account-actions > div a:hover {
   min-height: 48px;
   margin-top: 1rem;
 }
-/* /pages: the title and search share the heading row; the toolbar below it
+/* A list: the title and search share the heading row; the toolbar below it
    holds the List/Grid toggle at its end. */
 .index-heading .index-search {
   flex: 0 1 20rem;
@@ -2598,8 +2598,7 @@ details.account-actions > div a:hover {
   }
 }
 /* Pages and Trash share one 1200px dashboard column and scrollbar gutter so
-   switching tabs never shifts sideways. /projects shares it for its cover
-   grid. Inbox keeps the narrower 840px reading width so comment rows stay
+   switching tabs never shifts sideways. Inbox keeps the narrower 840px reading width so comment rows stay
    scannable. */
 .page-library.index-view,
 .page-library.trash-view {
@@ -2893,19 +2892,6 @@ p.library-state {
 .library-view .index-table-no-source .index-page-row {
   grid-template-columns: minmax(0, 1fr) 6.5rem;
 }
-/* A Project filter the account can't name, and the way out of it. */
-.library-filter-notice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-  margin: 0 0 1rem;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 0.6rem;
-  color: var(--muted-foreground);
-  font-size: 0.9rem;
-}
 /* The "In the text" section (BodySearchSection.tsx): Pages whose text
    matched the search, above the title matches, on the list rows' rhythm.
    A newer search dims it as it dims the rows. */
@@ -3019,11 +3005,6 @@ p.library-state {
   background: color-mix(in srgb, #fbd452 24%, transparent);
   color: #fde68a;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, #fbd452 38%, transparent);
-}
-.library-filter-notice .subtle-button {
-  min-height: 36px;
-  border: 1px solid var(--border);
-  color: var(--foreground);
 }
 @media (max-width: 1160px) {
   .header-connect-suffix {

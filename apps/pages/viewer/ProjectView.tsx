@@ -1,10 +1,5 @@
 import { Boxes } from "lucide-react";
-import {
-  isPlainNavigation,
-  pageLinkPath,
-  pageTitleSlug,
-  projectListingPath,
-} from "../shared/routes.ts";
+import { isPlainNavigation, pageLinkPath, pageTitleSlug, projectPath } from "../shared/routes.ts";
 
 export type ProjectPageRow = { page_id: string; title?: string; [key: string]: unknown };
 export type ProjectTreeRow = { page: ProjectPageRow; depth: number };
@@ -24,7 +19,7 @@ export type ProjectToolCaller = (
 export function ProjectChip({ projectId }: { projectId: string }) {
   return (
     <nav className="breadcrumbs project-eyebrow" aria-label="Project">
-      <a href={projectListingPath(projectId)} title="Show this Project’s Pages">
+      <a href={projectPath(projectId)} title="Show this Project’s Pages">
         <Boxes size={14} aria-hidden="true" />
         <span>Project</span>
       </a>
@@ -51,7 +46,7 @@ export function Breadcrumbs({
         {crumbs.map((crumb) =>
           crumb.kind === "project" ? (
             <li key={crumb.project_id}>
-              <a href={projectListingPath(crumb.project_id)}>{crumb.title || "Untitled"}</a>
+              <a href={projectPath(crumb.project_id)}>{crumb.title || "Untitled"}</a>
             </li>
           ) : (
             <li key={crumb.page_id}>

@@ -8,7 +8,9 @@
 //      Project's name and count, its description, its own content folded
 //      open in place, the link to that content as a document, and a header
 //      search that stays inside the Project.
-//   3. /pages still lists every Page with its controls, and Home returns.
+//   3. Your Pages (/?show=owned) lists the account's own Pages with its
+//      controls, and Home returns. /pages and /projects land on Home, and
+//      /?project=<id> on the Project's listing.
 //   4. A search at Home shows the list, and clearing it restores Home.
 //   5. An account with nothing sees the empty state, not an empty list.
 //   6. Nothing overflows sideways at 390px, and rows and controls there are
@@ -17,9 +19,7 @@
 //      list, counted beside Home's name.
 //   8. The Loose Pages view (`project=none`) keeps its own head, Sort and a
 //      grid of Page cards, with none, one and many Pages.
-//   9. /projects shows every Project as a cover, last active first, for an
-//      account with none, one and many. A cover leads to the listing.
-//  10. An account whose newest 50 Pages are all in one Project, near its Page
+//   9. An account whose newest 50 Pages are all in one Project, near its Page
 //      limit: true counts, the loose Pages counted though none has loaded,
 //      and Load more. Usage is in the account menu with a dot on the avatar,
 //      and a banner shows only at the limit.
@@ -38,6 +38,7 @@ import {
   signIn,
   smokeEnv,
 } from "./smoke-harness.ts";
+import { projectListingAddress } from "./page-address.mjs";
 
 interface HomeReport {
   completed: string[];
@@ -120,7 +121,7 @@ const LONG_PAGES = 51;
 /** The header's New menu and its choices (Page, Project). */
 const NEW_MENU = "header details.header-new > summary";
 const NEW_ITEMS = "header details.header-new .menu-popover button";
-const LOOSE_LIST = "/pages?show=owned&project=none";
+const LOOSE_LIST = "/?show=owned&project=none";
 
 // Pages that open with a picture: a loose Page, the only Page of a Project,
 // and the newest Page of a Project with two.
@@ -288,26 +289,6 @@ try {
       onPage: (p) => openPages.push(p),
       onError: (error) => report.errors.push(`${email}: ${error.message}`),
     });
-
-  /**
-   * /projects in `view`: `count` covers under the Home link, the heading and
-   * New Project, with nothing cut sideways. Captures it as `name`.
-   */
-  const projectsScreen = async (view: Page, name: string, count: number, first?: string) => {
-    if (new URL(view.url()).pathname !== "/projects") await view.goto(`${origin}/projects`);
-    const main = view.locator("main.projects-view");
-    await expect(main.getByRole("link", { name: "Home", exact: true })).toBeVisible();
-    const expectedHeading =
-      count > 0 ? `Projects ${count} ${count === 1 ? "Project" : "Projects"}` : "Projects";
-    await expect(main.getByRole("heading", { name: expectedHeading, exact: true })).toBeVisible();
-    await expect(main.getByRole("button", { name: "New Project", exact: true })).toBeVisible();
-    await expect(main.locator(".home-projects > li")).toHaveCount(count);
-    if (count === 0) await expect(main).toContainText("No Projects yet");
-    if (first) await expect(main.locator(".home-projects > li").first()).toContainText(first);
-    await view.waitForLoadState("networkidle");
-    assert.ok(await noSidewaysScroll(view), `no sideways overflow on /projects (${name})`);
-    await capture(view, name);
-  };
 
   /**
    * Home's previews in `view`, in the grid:
@@ -500,7 +481,7 @@ try {
   const tide = rows.filter({ hasText: "Tide Tables" });
   await expect(tide.locator("svg.home-project-icon")).toBeVisible();
   await expect(tide.locator(".index-row-detail")).toHaveText("3 Pages · 3 updated today");
-  await expect(tide.getByRole("link")).toHaveAttribute("href", /^\/\?project=prj_/);
+  await expect(tide.getByRole("link")).toHaveAttribute("href", /^\/project\/prj_[0-9a-f-]+$/);
   await capture(page, "home-list-1280-light");
   // Title sorts the one list, Projects among the Pages, with no headings.
   await home.getByRole("button", { name: "Title", exact: true }).click();
@@ -522,7 +503,7 @@ try {
   await expect(page.locator("main")).toContainText("Gauge repair log");
   await expect(page).toHaveURL(`${origin}/?q=gauge`);
   await page.goBack();
-  await expect(page).toHaveURL(`${origin}/?project=${shared.project_id}`);
+  await expect(page).toHaveURL(projectListingAddress(origin, shared.project_id));
   await expect(page.locator("main .index-row-link")).toHaveText("Alto line");
   await lists.getByRole("link", { name: "Home" }).click();
   await expect(page).toHaveURL(`${origin}/`);
@@ -530,7 +511,7 @@ try {
 
   // A Project is a folder: its entry opens its listing.
   await tide.getByRole("link").click();
-  await expect(page).toHaveURL(/\/\?project=prj_/);
+  await expect(page).toHaveURL(/\/project\/prj_[0-9a-f-]+(\/[A-Za-z0-9_-]+)?$/);
   const listing = page.locator("main.library-view");
   await expect(listing.getByRole("heading", { level: 1 })).toHaveText("Tide Tables 3 Pages");
   await expect(listing.locator(".library-project-banner-desc")).toHaveText(
@@ -538,7 +519,7 @@ try {
   );
   await expect(listing.getByRole("link", { name: "Edit Tide Tables" })).toHaveAttribute(
     "href",
-    /^\/project\/prj_/,
+    /^\/project\/prj_[0-9a-f-]+\?doc=1$/,
   );
   // Read more folds the Project's own content open in place, and back.
   const listingUrl = page.url();
@@ -567,7 +548,7 @@ try {
   await search.fill("gauge");
   await expect(listing).toContainText("Gauge repair log");
   await expect(listing).not.toContainText("Harbour readings");
-  await expect(page).toHaveURL(/[?&]project=prj_/);
+  await expect(page).toHaveURL(/\/project\/prj_[^?#]+\?q=gauge$/);
   await search.fill("");
   await expect(listing.locator(".index-row-link")).toHaveCount(3);
   await page.waitForLoadState("networkidle");
@@ -578,9 +559,9 @@ try {
   await home.getByRole("button", { name: "Grid view", exact: true }).click();
   complete("A Project's entry opens its listing, whose search stays inside it");
 
-  await page.goto(`${origin}/pages`);
+  await page.goto(`${origin}/?show=owned`);
   const allPages = page.locator("main.page-library");
-  await expect(allPages.getByRole("heading", { level: 1 })).toContainText("All Pages");
+  await expect(allPages.getByRole("heading", { level: 1 })).toContainText("Your Pages");
   await expect(allPages.getByRole("link", { name: "Home", exact: true })).toHaveAttribute(
     "href",
     "/",
@@ -589,11 +570,25 @@ try {
   for (const gone of [".library-tab", ".project-filter-bar"])
     await expect(page.locator(gone)).toHaveCount(0);
   await page.waitForLoadState("networkidle");
-  await capture(page, "all-pages-1280-light");
+  await capture(page, "your-pages-1280-light");
   await allPages.getByRole("link", { name: "Home", exact: true }).click();
   await expect(page).toHaveURL(`${origin}/`);
   await expect(home.getByRole("heading", { level: 1 })).toContainText("Home");
-  complete("/pages lists every Page, and Home returns");
+  // /pages and /projects read as Home, and a `project` in the library's
+  // search as that Project's listing: each lands on the address it reads as.
+  for (const address of ["/pages", "/projects"]) {
+    await page.goto(`${origin}${address}`);
+    await expect(page).toHaveURL(`${origin}/`);
+    await expect(home.getByRole("heading", { level: 1 })).toContainText("Home");
+  }
+  await page.goto(`${origin}/?project=${shared.project_id}`);
+  await expect(page).toHaveURL(projectListingAddress(origin, shared.project_id));
+  await expect(page.locator(".library-project-banner h1")).toContainText("Choir Parts");
+  await page.goto(`${origin}/`);
+  await expect(home.getByRole("heading", { level: 1 })).toContainText("Home");
+  complete(
+    "Your Pages lists the account's own Pages, Home returns, and /pages, /projects and /?project=<id> land on their addresses",
+  );
 
   await page.keyboard.press("/");
   await page.keyboard.type("tide");
@@ -605,16 +600,6 @@ try {
   await page.goto(`${origin}/`);
   await expect(home.getByRole("heading", { level: 1 })).toContainText("Home");
   complete("A search at Home shows the list");
-
-  await page.goto(`${origin}/projects`);
-  // Every Project, last active first, each with a count from its own request.
-  await projectsScreen(page, "projects-1280-light", projectCount, "Choir Parts");
-  const covers = page.locator("main.projects-view .home-projects > li");
-  await expect(covers.locator(".home-project-description").first()).toBeVisible();
-  await expect(covers.locator(".home-meta").first()).toContainText(/\d+ Pages?/);
-  await covers.first().getByRole("link").click();
-  await expect(page).toHaveURL(/\/\?project=prj_/);
-  complete("/projects shows every Project as a cover, which leads to its listing");
 
   for (const [scheme, width] of [
     ["dark", 1280],
@@ -670,19 +655,17 @@ try {
     }
     await capture(view, `home-${width}-${scheme}`);
     if (width === 390) {
-      await view.goto(`${origin}/pages`);
+      await view.goto(`${origin}/?show=owned`);
       await expect(view.locator("main").getByRole("heading", { level: 1 })).toContainText(
-        "All Pages",
+        "Your Pages",
       );
       await view.waitForLoadState("networkidle");
-      assert.ok(await noSidewaysScroll(view), `no sideways overflow on /pages at ${width}px`);
-      await capture(view, `all-pages-${width}-${scheme}`);
+      assert.ok(await noSidewaysScroll(view), `no sideways overflow on Your Pages at ${width}px`);
+      await capture(view, `your-pages-${width}-${scheme}`);
     }
-    if (width !== 768)
-      await projectsScreen(view, `projects-${width}-${scheme}`, projectCount, "Choir Parts");
     await view.context().close();
   }
-  complete("Home and /projects stack at 390px and read in dark");
+  complete("Home stacks at 390px and reads in dark");
 
   for (const [scheme, width] of [
     ["light", 1280],
@@ -697,7 +680,6 @@ try {
     await view.waitForLoadState("networkidle");
     assert.ok(await noSidewaysScroll(view), `no sideways overflow when empty at ${width}px`);
     await capture(view, `home-empty-${width}-${scheme}`);
-    await projectsScreen(view, `projects-empty-${width}-${scheme}`, 0);
     await looseScreen(view, `loose-empty-${width}-${scheme}`, 0);
     await view.context().close();
   }
@@ -750,13 +732,6 @@ try {
       "viewer",
     );
     for (const name of pages) await create(name, project.project_id, "viewer");
-    if (title !== SPARSE_PROJECTS[0][0]) continue;
-    for (const [scheme, width] of SCREENS) {
-      const view = await open("bob@localhost", scheme, width);
-      await expect(view.locator("main.library-home .home .home-project")).toHaveCount(1);
-      await projectsScreen(view, `projects-one-${width}-${scheme}`, 1, title);
-      await view.context().close();
-    }
   }
   const looseTotal = SPARSE_FIRST + SPARSE_MORE;
   for (const [scheme, width] of SCREENS) {
@@ -843,7 +818,7 @@ try {
     assert.ok(await noSidewaysScroll(view), `no sideways overflow at the limit at ${width}px`);
     await capture(view, `home-at-limit-${width}-${scheme}`);
     await view.getByRole("button", { name: "Review Pages", exact: true }).click();
-    await expect(view).toHaveURL(`${origin}/pages`);
+    await expect(view).toHaveURL(`${origin}/?show=owned`);
     // The list behind the button may still be loading through the route.
     await view.unrouteAll({ behavior: "ignoreErrors" });
     await view.context().close();

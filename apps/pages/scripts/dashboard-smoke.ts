@@ -1,7 +1,7 @@
 // List head, Project listing head, Search dedup, and Inbox E2E.
 // Covers the real browser interactions and layout invariants of the list
 // screens and the inbox:
-//   1. All Pages opens with a Home link, its name and count; the header's New
+//   1. Your Pages opens with a Home link, its name and count; the header's New
 //      menu makes Pages; no tab row and no Project bar. Active segmented controls
 //      (By date / By Project, Grid / List) keep their highlight fill on hover,
 //      no row Copy link or toolbar Collapse-all button renders, and Last
@@ -33,7 +33,7 @@ import {
   signIn as signInLocal,
   smokeEnv,
 } from "./smoke-harness.ts";
-import { pageIdOf } from "./page-address.mjs";
+import { pageIdOf, projectListingAddress } from "./page-address.mjs";
 
 interface DashboardReport {
   completed: string[];
@@ -242,20 +242,20 @@ try {
     onError: (err) => report.errors.push(`owner: ${err.message}`),
   });
   await expect(page.locator("html")).toHaveClass(/dark/);
-  // Sign-in lands on Home (/). The list and its controls are the full list's,
-  // at /pages.
-  await page.goto(`${origin}/pages`);
+  // Sign-in lands on Home (/). The list and its grouping controls are Your
+  // Pages', at /?show=owned.
+  await page.goto(`${origin}/?show=owned`);
   await expect(page.locator(".pages-trigger")).toHaveCount(0);
   await expect(page.locator(".index-nav")).toHaveCount(0);
   await expect(page.locator(".index-row-action")).toHaveCount(0);
   await expect(page.locator(".library-fold-button")).toHaveCount(0);
 
-  // 1. All Pages' head: Home and the name with its count. The header's New
+  // 1. Your Pages' head: Home and the name with its count. The header's New
   //    menu makes the Page. No tab row and no Project bar.
   const listMain = page.locator("main.page-library");
   const listHead = page.locator(".library-list-heading");
   await expect(listMain.locator("a.index-back-link")).toHaveAttribute("href", "/");
-  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("All Pages");
+  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("Your Pages");
   await expect(listHead.locator(".library-list-note")).toContainText(/^\d+ Pages$/);
   for (const gone of [".library-tab", ".project-chit", ".library-workspace-bar"])
     await expect(page.locator(gone)).toHaveCount(0);
@@ -302,11 +302,11 @@ try {
     "rgba(0, 0, 0, 0)",
     "active List view pill must not disappear on hover",
   );
-  complete("All Pages head, right alignment, and active hover fills hold");
+  complete("Your Pages head, right alignment, and active hover fills hold");
 
   // 2. A Project's listing is headed by the Project's name, with the way to
   //    its own content under it.
-  await page.goto(`${origin}/?project=${encodeURIComponent(tinkerProject.project_id)}`);
+  await page.goto(`${origin}/project/${tinkerProject.project_id}`);
   await expect(listHead.getByRole("heading", { level: 1 })).toContainText(
     "Tinker and Inkling Experiments",
   );
@@ -332,9 +332,9 @@ try {
   );
   await expect(banner.locator("a.library-project-edit")).toHaveAttribute(
     "href",
-    `/project/${tinkerProject.project_id}`,
+    `/project/${tinkerProject.project_id}?doc=1`,
   );
-  for (const gone of ["Add Page", "Open Project", "Clear Project filter"])
+  for (const gone of ["Add Page", "Open Project"])
     await expect(banner.getByRole("button", { name: gone })).toHaveCount(0);
   await page.screenshot({ path: `${output}/dashboard-project-banner-1280-dark.png` });
 
@@ -352,13 +352,11 @@ try {
     (projectPages.pages ?? []).some((p: { page_id: string }) => p.page_id === createdInProjectId),
     "New Page in a Project's listing made the Page inside that Project",
   );
-  await page.goto(`${origin}/?project=${encodeURIComponent(tinkerProject.project_id)}`);
+  await page.goto(`${origin}/project/${tinkerProject.project_id}`);
   await expect(banner).toBeVisible({ timeout: 30_000 });
   await listMain.locator("a.index-back-link").click();
   await expect(page).toHaveURL(`${origin}/`);
   await expect(banner).toHaveCount(0);
-  await page.goto(`${origin}/pages`);
-  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("All Pages");
   complete("A Project's listing has a plain head, and New creates inside the Project");
 
   // 3. Header Omni Search (`/`), Matching Projects list, and In the text vs In titles dedup.
@@ -377,7 +375,7 @@ try {
     page
       .locator(".library-matching-projects")
       .getByRole("link", { name: "Quartz Field Guide", exact: true }),
-  ).toHaveAttribute("href", `/?project=${quartzProject.project_id}`);
+  ).toHaveAttribute("href", `/project/${quartzProject.project_id}`);
   await expect(page.getByRole("button", { name: /^Filter Pages in/ })).toHaveCount(0);
   await expect(listHead.getByRole("heading", { level: 1 })).toContainText("Search results");
   await expect(
@@ -407,7 +405,7 @@ try {
   await page.screenshot({ path: `${output}/dashboard-search-860-dark.png` });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.locator(".library-matching-project-link").click();
-  await expect(page).toHaveURL(`${origin}/?project=${quartzProject.project_id}`);
+  await expect(page).toHaveURL(projectListingAddress(origin, quartzProject.project_id));
   await expect(banner).toContainText("Quartz Field Guide");
   await page.goBack();
   await expect(headerSearch).toHaveValue("quartz");
@@ -509,7 +507,7 @@ try {
   );
   await page.screenshot({ path: `${output}/inbox-390-dark.png` });
 
-  await page.goto(`${origin}/?project=${encodeURIComponent(tinkerProject.project_id)}`);
+  await page.goto(`${origin}/project/${tinkerProject.project_id}`);
   await expect(banner).toBeVisible({ timeout: 30_000 });
   for (const control of ["button.library-project-about", "a.library-project-edit"]) {
     const box = await banner.locator(control).boundingBox();

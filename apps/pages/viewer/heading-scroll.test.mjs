@@ -38,7 +38,9 @@ function browser(href) {
 
 test("routeIdOf names a Page or Project address and nothing else", () => {
   assert.equal(routeIdOf(`https://pages.example/p/${id}#plan`), id);
-  assert.equal(routeIdOf(`https://pages.example/project/${project}`), project);
+  assert.equal(routeIdOf(`https://pages.example/project/${project}?doc=1`), project);
+  assert.equal(routeIdOf(`https://pages.example/project/${project}#goals`), project);
+  assert.equal(routeIdOf(`https://pages.example/project/${project}`), null, "its listing");
   assert.equal(routeIdOf("https://pages.example/pages"), null);
 });
 
@@ -107,7 +109,9 @@ test("Back asks for the entry's recorded position, else its heading", () => {
   traverse(`/p/${id}`, null);
   assert.equal(scroll.store.snapshot().name, "idle");
   // A Project route's entry.
-  traverse(`/project/${project}`, { [SCROLL_STATE_KEY]: { path: `/project/${project}`, y: 0 } });
+  traverse(`/project/${project}?doc=1`, {
+    [SCROLL_STATE_KEY]: { path: `/project/${project}?doc=1`, y: 0 },
+  });
   assert.deepEqual(scroll.store.snapshot(), {
     name: "pending",
     routeId: project,

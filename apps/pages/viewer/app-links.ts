@@ -3,10 +3,18 @@
 // browser's. A component needs its own click handler only to do something
 // beyond following its href, and one that calls preventDefault wins here.
 import { inAppLink } from "./heading-links.ts";
-import { isPlainNavigation, readFocusParam, readPageRoute } from "../shared/routes.ts";
-import type { FocusTarget, PageRoute } from "../shared/routes.ts";
+import {
+  isLibraryRoute,
+  isPlainNavigation,
+  readFocusParam,
+  readPageRoute,
+} from "../shared/routes.ts";
+import type { FocusTarget, LibraryRoute, PageRoute, ProjectRoute } from "../shared/routes.ts";
 
-export type DocumentRoute = Extract<PageRoute, { kind: "page" | "project" }>;
+/** A Page, or a Project's own content at its document address. */
+export type DocumentRoute =
+  | Extract<PageRoute, { kind: "page" }>
+  | Extract<ProjectRoute, { document: true }>;
 export type AppLink =
   /** A place in the document the address shows; no anchor is its own link. */
   | { kind: "section"; anchor: string | null }
@@ -17,7 +25,9 @@ export type AppLink =
       thread: string | null;
       item: FocusTarget | null;
     }
-  | { kind: "index"; route: Exclude<PageRoute, DocumentRoute | { kind: "missing" }> };
+  /** A screen that is no document: the library (Home, a Project's listing),
+   * the inbox or Trash. */
+  | { kind: "index"; route: LibraryRoute | Extract<PageRoute, { kind: "inbox" | "trash" }> };
 
 /** The thread, view or image a document link asks to open. */
 export function linkQuery(url: URL): { thread: string | null; item: FocusTarget | null } {
@@ -49,6 +59,8 @@ export function appLink(event: MouseEvent, base: string): AppLink | null {
   const document = inAppLink(href, base);
   if (document) {
     const { route, anchor, samePage } = document;
+    // A Project's bare address is its listing, wherever the link is drawn.
+    if (isLibraryRoute(route)) return { kind: "index", route };
     const { thread, item } = linkQuery(new URL(href!, base));
     // A bare fragment resolves with the address's own search, so what that
     // search names isn't what the link asks for.

@@ -107,15 +107,15 @@ async function heldTab(person) {
 }
 /** Open the Page in a tab with its receipts held, then leave it for the
  * library while a receipt is outstanding. Nothing was edited, so the copy
- * is never pending and the library shows the Page once, as the server's row. */
-async function leaveUnedited(person) {
+ * is never pending and the library shows the Page once, as the server's row.
+ * `list` is the library view that lists the Page for `person`. */
+async function leaveUnedited(person, list) {
   const { tab, receipts } = await heldTab(person);
   await tab.goto(`${origin}/p/${pageId}`);
   await expect(content(tab)).toContainText("shared garden");
   await expect.poll(receipts).toBeGreaterThan(0);
   assert.deepEqual(await storedPending(tab), [false]);
-  // The full list shows a Page once; Home can show it in two sections.
-  await tab.goto(`${origin}/pages`);
+  await tab.goto(`${origin}${list}`);
   await expect(tab.locator(".library-view")).toBeVisible({ timeout: 30000 });
   await expect(libraryRows(tab)).toHaveCount(1, { timeout: 30000 });
   await expect(tab.getByText("On this device")).toHaveCount(0);
@@ -240,8 +240,8 @@ try {
     "Distinct OIDC accounts; private defaults; owner invite UI; viewer/editor admission",
   );
   // The owner's and the viewer's open tabs stay open beside these.
-  await leaveUnedited(viewer);
-  await leaveUnedited(owner);
+  await leaveUnedited(viewer, "/?show=shared");
+  await leaveUnedited(owner, "/?show=owned");
   {
     // An owner edit in a tab that ends before its receipt lands. Only that
     // tab holds the Page, so no other session acknowledges the edit first.
@@ -272,7 +272,7 @@ try {
     await tab.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
     const next = await owner.context().newPage();
     next.on("pageerror", (error) => report.errors.push(error.message));
-    await next.goto(`${origin}/pages`);
+    await next.goto(`${origin}/?show=owned`);
     await expect(next.locator(".library-view")).toBeVisible({ timeout: 30000 });
     assert.deepEqual(await storedPending(next), [true]);
     await expect(libraryRows(next)).toHaveCount(1, { timeout: 30000 });

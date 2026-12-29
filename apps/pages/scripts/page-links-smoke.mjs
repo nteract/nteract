@@ -3,8 +3,8 @@
 // however its text is formatted), the lock on labeled links the reader
 // can't open, the hover card's faces for both kinds,
 // crossing a formatted link, Escape, keyboard access from a comment link,
-// Open in place for a Page and a Project, the open Project's own links left
-// plain, and the caret around a glyph link in an editable block. Then
+// Open in place for a Page and a Project's listing, the Project document's
+// own links left plain, and the caret around a glyph link in an editable block. Then
 // chits: bare links drawing titles or Page unavailable, their hover card and
 // link menu, reveal on caret, pasting a URL (undo, paste as plain text),
 // copying, and chits in comments.
@@ -21,7 +21,7 @@
 import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
-import { pageAddress, projectAddress } from "./page-address.mjs";
+import { pageAddress, projectAddress, projectListingAddress } from "./page-address.mjs";
 
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const output = await smokeOutput("/tmp/pages-page-links");
@@ -559,6 +559,21 @@ try {
   await expect(projectLink(page, project.project_id)).toBeVisible({ timeout: 30000 });
   await hover(page, projectLink(page, project.project_id), "readable");
   await card(page).getByRole("link", { name: "Open", exact: true }).click();
+  // The Project's bare address is its listing: its name and description lead,
+  // and its Edit link is the document's address.
+  await expect(page).toHaveURL(projectListingAddress(origin, project.project_id), {
+    timeout: 15000,
+  });
+  const banner = page.locator(".library-project-banner");
+  await expect(banner.getByRole("heading", { level: 1 })).toContainText(PROJECT_TITLE, {
+    timeout: 30000,
+  });
+  await expect(banner.locator(".library-project-banner-desc")).toHaveText(PROJECT_DESCRIPTION);
+  await expect(banner.locator("a.library-project-edit")).toHaveAttribute(
+    "href",
+    `/project/${project.project_id}?doc=1`,
+  );
+  await page.goto(`${origin}/project/${project.project_id}?doc=1`);
   await expect(page).toHaveURL(projectAddress(origin, project.project_id), { timeout: 15000 });
   await expect(page.locator("wg-content").first()).toContainText("Ship the hover card", {
     timeout: 30000,
@@ -568,7 +583,9 @@ try {
   await expect(self).toHaveText("this Project");
   await expect(self).not.toHaveClass(/project-link/);
   await expect(link(page, target.page_id)).toHaveText("the evening focus");
-  checkpoint("Open goes to the Project in place, whose content leaves its own link plain");
+  checkpoint(
+    "Open goes to the Project's listing in place; the Project's document leaves its own link plain",
+  );
 
   stage = "chits";
   {

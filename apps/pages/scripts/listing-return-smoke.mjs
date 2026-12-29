@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { api, keepListView, launchSmokeBrowser, smokeEnv, tool } from "./smoke-harness.ts";
+import { projectListingAddress } from "./page-address.mjs";
 
 const { origin, output } = await smokeEnv();
 const browser = await launchSmokeBrowser();
@@ -49,10 +50,10 @@ try {
       window.dispatchEvent(new Event("focus"));
     });
   const project = await mutate("create_project", { title: "Return fixture" });
-  await reader.goto(origin + "/projects");
-  // A Project on /projects is a cover: one link whose name starts with the title.
+  await reader.goto(origin + "/");
+  // A Project on Home is one link whose name starts with the title.
   const cover = (tab, title) =>
-    tab.getByRole("list", { name: "Projects" }).getByRole("link", { name: title });
+    tab.locator("main.library-home a[href^='/project/']").filter({ hasText: title });
   await expect(cover(reader, "Return fixture")).toBeVisible();
   await away();
   await mutate("create_project", { title: "Created while away" });
@@ -60,7 +61,7 @@ try {
   await expect(newProject).toHaveCount(0);
   await resume();
   await expect(newProject).toBeVisible();
-  await reader.goto(origin + "/?project=" + project.project_id);
+  await reader.goto(origin + "/project/" + project.project_id);
   const createPage = (title) =>
     mutate("create_page", { title, project_id: project.project_id, markdown: title });
   // Before the listing mounts the progress bar is also absent. Only the
@@ -72,9 +73,10 @@ try {
   await expect(added).toHaveCount(0);
   await resume();
   await expect(added).toBeVisible();
-  await expect(reader).toHaveURL(origin + "/?project=" + project.project_id);
+  await expect(reader).toHaveURL(projectListingAddress(origin, project.project_id));
   await reader.setViewportSize({ width: 390, height: 844 });
-  await reader.goto(project.url);
+  // The Project's document, with its tree, is its address with ?doc=1.
+  await reader.goto(project.url + "?doc=1");
   const tree = reader.getByRole("navigation", { name: "Pages in Return fixture" });
   await tree.getByRole("button", { name: /\d+ Pages?/ }).click();
   await expect(tree.getByRole("link", { name: "Library return" })).toBeVisible();
@@ -120,7 +122,7 @@ try {
     expected_revision: 0,
     role: "viewer",
   });
-  await member.goto(origin + "/projects");
+  await member.goto(origin + "/");
   const shared = cover(member, "Return fixture");
   await expect(shared).toBeVisible();
   await away(member);

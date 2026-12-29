@@ -47,6 +47,12 @@ const document = (route, rest = {}) => ({
   ...rest,
 });
 const page = { kind: "page", pageId: other, path: `/p/${other}` };
+const projectDocument = {
+  kind: "project",
+  projectId: project,
+  path: `/project/${project}?doc=1`,
+  document: true,
+};
 
 test("a plain link to any screen moves in place, with its query and heading", () => {
   const rows = [
@@ -57,10 +63,10 @@ test("a plain link to any screen moves in place, with its query and heading", ()
     [`/p/${id}?thread=t1`, document({ ...page, pageId: id, path: `/p/${id}` }, { thread: "t1" })],
     [`/p/${other}?view=sales`, document(page, { item: { kind: "view", id: "sales" } })],
     [`/p/${other}?image=${image}`, document(page, { item: { kind: "image", id: image } })],
-    [
-      `/project/${project}`,
-      document({ kind: "project", projectId: project, path: `/project/${project}` }),
-    ],
+    [`/project/${project}?doc=1`, document(projectDocument)],
+    [`/project/${project}/Plan?doc=1`, document({ ...projectDocument, slug: "Plan" })],
+    [`/project/${project}#goals`, document(projectDocument, { anchor: "goals" })],
+    [`/project/${project}?thread=t1`, document(projectDocument, { thread: "t1" })],
     ["#plan", { kind: "section", anchor: "plan" }],
     [`/p/${id}#plan`, { kind: "section", anchor: "plan" }],
     [`/p/${id}`, { kind: "section", anchor: null }],
@@ -73,8 +79,11 @@ test("a plain link to any screen moves in place, with its query and heading", ()
   for (const [href, path] of [
     ["/", "/"],
     ["/?q=plan", "/?q=plan"],
-    ["/pages?sort=title", "/pages?sort=title"],
-    ["/projects", "/projects"],
+    ["/pages?sort=title", "/?sort=title"],
+    ["/projects", "/"],
+    [`/project/${project}`, `/project/${project}`],
+    [`/project/${project}/Plan?sort=title`, `/project/${project}?sort=title`],
+    [`/?project=${project}`, `/project/${project}`],
     ["/inbox?view=open", "/inbox?view=open"],
     ["/trash", "/trash"],
   ]) {
@@ -83,6 +92,34 @@ test("a plain link to any screen moves in place, with its query and heading", ()
     assert.equal(followed[0].route.path, path);
     assert.equal(taken, true);
   }
+});
+
+test("a Project's bare address is its listing, in Page content and on its own document", () => {
+  const listing = (path) => click(`<a href="/project/${project}">go</a>`, { path }).followed;
+  for (const path of [`/p/${id}`, `/project/${project}?doc=1`, `/project/${project}#goals`]) {
+    const [link] = listing(path);
+    assert.equal(link.kind, "index", path);
+    assert.equal(link.route.library.projectId, project, path);
+  }
+  const { followed, taken } = click(
+    `<section data-block-id="a"><a href="/project/${project}/Plan" target="_blank">go</a></section>`,
+  );
+  assert.equal(followed[0]?.kind, "index", "a Project link in Page content opens in place");
+  assert.equal(followed[0].route.slug, "Plan");
+  assert.equal(taken, true);
+});
+
+test("a heading link on a Project's listing opens the Project's document there", () => {
+  for (const href of ["#goals", `/project/${project}#goals`])
+    assert.deepEqual(
+      click(`<a href="${href}">go</a>`, { path: `/project/${project}` }).followed,
+      [document(projectDocument, { anchor: "goals" })],
+      href,
+    );
+  assert.deepEqual(
+    click(`<a href="#goals">go</a>`, { path: `/project/${project}?doc=1` }).followed,
+    [{ kind: "section", anchor: "goals" }],
+  );
 });
 
 test("a bare fragment doesn't ask for the thread the address already names", () => {

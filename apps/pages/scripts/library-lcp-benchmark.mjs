@@ -338,8 +338,11 @@ try {
         }).observe(document, { childList: true, subtree: true, characterData: true });
       }).observe({ type: "largest-contentful-paint", buffered: true });
   };
-  // What a load opens, and what shows it has drawn.
-  const target = PAGE_OPEN ? `${proxy.origin}/p/${ids[0]}` : `${proxy.origin}/pages?grid=1`;
+  // What a load opens, and what shows it has drawn. The owner's Pages are
+  // loose, so Home's grid holds them; the viewer's are under Shared with you,
+  // as one list by date.
+  const grid = SHARED ? "/?show=shared&group=none&grid=1" : "/?grid=1";
+  const target = PAGE_OPEN ? `${proxy.origin}/p/${ids[0]}` : `${proxy.origin}${grid}`;
   const drawn = (page) =>
     PAGE_OPEN
       ? expect

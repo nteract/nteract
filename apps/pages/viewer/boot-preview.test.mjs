@@ -244,7 +244,7 @@ test("only the projection's shape counts as a preview", () => {
 });
 
 test("a Project route shows its boot preview and keeps it while opening that Project", async () => {
-  const t = tab(deferred(), { path: `/project/${PROJECT}`, key: PROJECT });
+  const t = tab(deferred(), { path: `/project/${PROJECT}?doc=1`, key: PROJECT });
   assert.equal(t.state().name, "pending");
   t.response.resolve(answer("alice"));
   await flush();

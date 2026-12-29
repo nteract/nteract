@@ -87,16 +87,22 @@ test("a refusal with no signed-in account or no target is not shown", () => {
 });
 
 const REFUSAL = { kind: "page", targetId: "page-1", principal: PRINCIPAL };
-const SHOWN = { name: "shown", ...REFUSAL };
+const SHOWN = { name: "shown", ...REFUSAL, unlisted: false };
 const SAMPLE = {
   refused: { type: "refused", refusal: REFUSAL },
+  projects: { type: "projects", projectIds: ["project-1"] },
   cleared: { type: "cleared" },
 };
-const at = { none: NO_ACCESS_INITIAL, shown: SHOWN };
+const at = {
+  none: NO_ACCESS_INITIAL,
+  shown: SHOWN,
+  listed: { name: "listed", targetId: "project-1", principal: PRINCIPAL },
+};
 // The next state for each state × event.
 const NEXT = {
-  none: { refused: "shown", cleared: "none" },
-  shown: { refused: "shown", cleared: "none" },
+  none: { refused: "shown", projects: "none", cleared: "none" },
+  shown: { refused: "shown", projects: "shown", cleared: "none" },
+  listed: { refused: "shown", projects: "listed", cleared: "none" },
 };
 
 test("every state × event has its next state", () => {
@@ -117,7 +123,29 @@ test("a newer refusal replaces the one shown", () => {
   assert.deepEqual(noAccessStep(SHOWN, { type: "refused", refusal: project }), {
     name: "shown",
     ...project,
+    unlisted: false,
   });
+});
+
+test("a refused Project is listed only once the account's Projects lacked it and then hold it", () => {
+  const refused = noAccessStep(NO_ACCESS_INITIAL, {
+    type: "refused",
+    refusal: { kind: "project", targetId: "project-1", principal: PRINCIPAL },
+  });
+  const projects = (...projectIds) => ({ type: "projects", projectIds });
+  // A list that holds it from the start may be out of date.
+  assert.equal(noAccessStep(refused, projects("project-1")), refused);
+  const unlisted = noAccessStep(refused, projects("project-2"));
+  assert.deepEqual(unlisted, { ...refused, unlisted: true });
+  assert.equal(noAccessStep(unlisted, projects()), unlisted, "the same answer changes nothing");
+  assert.deepEqual(noAccessStep(unlisted, projects("project-2", "project-1")), {
+    name: "listed",
+    targetId: "project-1",
+    principal: PRINCIPAL,
+  });
+  // A Page has no place among the Projects.
+  assert.equal(noAccessStep(SHOWN, projects("page-1")), SHOWN);
+  assert.equal(noAccessStep(SHOWN, projects()), SHOWN);
 });
 
 test("a refused event without a usable refusal changes nothing", () => {

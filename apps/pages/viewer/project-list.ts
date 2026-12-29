@@ -1,7 +1,7 @@
 /**
  * The signed-in account's Projects (all list_projects pages), shared by the
- * shell: the library's Project filter and Project labels, the Browse picker,
- * Move to… and /projects all share one walk. A request
+ * shell: the library's Projects and Project labels, the Browse picker and
+ * Move to… all share one walk. A request
  * made while another for the same account is in flight joins it.
  *
  * States:
@@ -207,6 +207,25 @@ const EMPTY: ProjectListSnapshot = Object.freeze({
   projects: Object.freeze([]),
   status: "idle",
 });
+
+/**
+ * A Project's listing answered while the account's Projects are `ready`.
+ * list_projects learns some Projects only from the hint list_pages writes
+ * (access through an organization), so Projects asked for alongside that
+ * listing can lack the Project it lists. `asked` is the Project a visit to
+ * the library already asked again about (null for none), `projectId` the one
+ * listed (null outside a Project) and `listed` whether the Projects hold it.
+ * `refresh` asks for the Projects again, fresh: once for each Project a visit
+ * finds unlisted, so an answer that still lacks it asks nothing more.
+ */
+export function unlistedProjectStep(
+  asked: string | null,
+  { projectId, listed }: { projectId: string | null; listed: boolean },
+): { asked: string | null; refresh: boolean } {
+  if (!projectId) return { asked: null, refresh: false };
+  if (listed || asked === projectId) return { asked, refresh: false };
+  return { asked: projectId, refresh: true };
+}
 
 /** Runs the machine against `call` (request.ts `tool`). The store holds
  * `{ principal, projects, status }`; `status` follows the machine's state,

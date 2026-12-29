@@ -38,7 +38,13 @@ test("links to this app's Pages and Projects open in place; everything else does
     [
       `/project/${project}#intro`,
       {
-        route: { kind: "project", projectId: project, path: `/project/${project}`, slug: null },
+        route: {
+          kind: "project",
+          projectId: project,
+          path: `/project/${project}?doc=1`,
+          slug: null,
+          document: true,
+        },
         anchor: "intro",
         samePage: false,
       },
@@ -49,7 +55,8 @@ test("links to this app's Pages and Projects open in place; everything else does
         route: {
           kind: "project",
           projectId: project,
-          path: `/project/${project}`,
+          path: `/project/${project}?doc=1`,
+          document: true,
           slug: "Launch-plan",
         },
         anchor: "intro",
@@ -68,7 +75,33 @@ test("links to this app's Pages and Projects open in place; everything else does
   ];
   for (const [href, expected] of rows) assert.deepEqual(inAppLink(href, here), expected, href);
   // A Project route's own fragment is the same Page.
-  assert.equal(inAppLink("#intro", `https://pages.example/project/${project}`).samePage, true);
+  assert.equal(
+    inAppLink("#intro", `https://pages.example/project/${project}?doc=1`).samePage,
+    true,
+  );
+  // `doc` only says the document is open: a link without it is still to it.
+  for (const base of [`/project/${project}?doc=1`, `/project/${project}/Launch?doc=1&thread=t1`])
+    assert.equal(
+      inAppLink(
+        `/project/${project}/Launch${base.includes("thread") ? "?thread=t1" : ""}#goals`,
+        `https://pages.example${base}`,
+      ).samePage,
+      true,
+      base,
+    );
+  assert.equal(
+    inAppLink(
+      `/project/${project}?thread=t2#goals`,
+      `https://pages.example/project/${project}?doc=1`,
+    ).samePage,
+    false,
+    "another search is another view of the document",
+  );
+  assert.equal(
+    inAppLink("#intro", `https://pages.example/project/${project}`).samePage,
+    false,
+    "a Project's listing shows no document",
+  );
 });
 
 test("an anchor finds its heading exactly, or by case for a hand-typed fragment", () => {

@@ -272,7 +272,7 @@ test("a Project's count, activity and cover come from its loaded rows", () => {
   );
   for (const project of covers) {
     assert.equal(project.accent, groupAccent({ key: `project:${project.id}` }).accent);
-    assert.equal(project.href, `/?project=${project.id}`, "a cover leads to the listing");
+    assert.equal(project.href, `/project/${project.id}`, "a cover leads to the listing");
   }
 });
 
@@ -307,12 +307,10 @@ test("Loose Pages are the account's own Pages in no Project", () => {
   assert.deepEqual(listed.map(isLoose), [true, false, false, true]);
 });
 
-test("a count is a floor until the listing ends, and says nothing when nothing loaded", () => {
+test("a count names its Pages, and says nothing when it is unknown", () => {
   assert.equal(pageCountLabel({ count: 12, exact: true }), "12 Pages");
   assert.equal(pageCountLabel({ count: 1, exact: true }), "1 Page");
   assert.equal(pageCountLabel({ count: 0, exact: true }), "0 Pages");
-  assert.equal(pageCountLabel({ count: 12, exact: false }), "12+ Pages");
-  assert.equal(pageCountLabel({ count: 1, exact: false }), "1+ Pages");
   assert.equal(pageCountLabel({ count: 0, exact: false }), null);
 });
 

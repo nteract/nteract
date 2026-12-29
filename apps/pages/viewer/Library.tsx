@@ -1,24 +1,24 @@
 import { onListingReturn } from "./listing-return.ts";
+import { unlistedProjectStep } from "./project-list.ts";
 import { Button } from "@/components/ui/button";
 import { ListingEmptyState } from "./EmptyStateArt.tsx";
 import { ListSkeleton } from "./ListSkeleton.tsx";
-// The Pages library, at / and /pages: the Pages the account can open, as one
-// list per view. All Pages is the plain view at /pages; Shared with you
-// (`show=shared`), Loose Pages (`project=none`) and a search (`q`) are views
-// of the same listing, each with a sort and group sections over the rows it
-// has loaded. Every list has one head (LibraryList.tsx ListHeader): a Home
-// link, its name with a count, and at most one button. It renders from the
-// shell chunk; nothing here imports the editor.
+// The Pages library: the Pages the account can open, as one list per view.
+// The plain view, at /, is Home (LibraryHome.tsx): the account's Projects and
+// loose Pages as one list, with a sort and a display control and no grouping
+// to choose. Shared with you (`show=shared`), Your Pages (`show=owned`),
+// Loose Pages (`project=none`) and a search (`q`) are views of the same
+// listing at /, each with a sort and group sections over the rows it has
+// loaded. Every list has one head (LibraryList.tsx ListHeader): a Home link,
+// its name with a count, and at most one button. It renders from the shell
+// chunk; nothing here imports the editor.
 //
-// At / (`home`), the plain view is Home (LibraryHome.tsx): the account's
-// Projects and loose Pages as one list, with a sort and a display control
-// and no grouping to choose. A search or Shared with you shows its list
-// there.
-//
-// `project=<id>` is a Project's listing: its Pages under the Project's own
-// head (LibraryList.tsx ProjectBanner). A Project's name leads here from
-// Home, /projects, a search and an open Page (routes.ts projectListingPath);
-// the Project's own content opens at /project/<id>.
+// A Project's listing is the view at the Project's address, /project/<id>:
+// its Pages under the Project's own head (LibraryList.tsx ProjectBanner). A
+// Project's name leads here from Home, a search and an open Page (routes.ts
+// projectPath); the Project's own content opens as a document at
+// projectDocumentPath. A listing list_pages refuses as one the account can't
+// list is reported to onProjectRefused, which opens that document instead.
 //
 // One Listing (listing.ts) owns the request and its rows. React keeps local
 // UI state only: the search box's text, the grouping and the display. The
@@ -135,7 +135,6 @@ export type LibrarySort = import("../shared/routes.ts").LibrarySort;
 export type LibraryView = import("../shared/routes.ts").LibraryView;
 export type LibraryViewInput = import("../shared/routes.ts").LibraryViewInput;
 export type DisplayMode = import("./display-mode.ts").DisplayMode;
-export type IndexKind = import("./IndexViews.tsx").IndexKind;
 export type LibraryRowProject = import("./library-groups.ts").LibraryRowProject;
 export type FoldKind = import("./library-folds.ts").FoldKind;
 export type FoldsByKind = import("./library-folds.ts").FoldsByKind;
@@ -174,8 +173,6 @@ export type LibraryProps = {
   tool: ToolCaller;
   principal?: string | null;
   view: LibraryViewInput;
-  /** This library is at /, where the plain view is Home. */
-  home?: boolean;
   /** Go to / from another library address. */
   onHome?: () => void;
   projects?: readonly LibraryProject[] | null;
@@ -187,6 +184,8 @@ export type LibraryProps = {
   drafts?: readonly LibraryPageItem[];
   creating?: boolean;
   onViewChange: (view: LibraryView, options?: LibraryViewChangeOptions) => void;
+  /** list_pages refused `projectId`'s listing: this account can't list it. */
+  onProjectRefused?: (projectId: string) => void;
   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
   onStarter?: (starter: StarterId) => Promise<void>;
   onCreate: () => void;
@@ -244,17 +243,14 @@ export type LibraryRowsProps = {
   onOpenTable?: (key: string) => void;
 };
 
-/** The list of every Page the account can open, at /pages. */
-export const ALL_PAGES = "All Pages";
-/** The list `show=owned` names. Nothing links to it; its address still opens. */
+/** The list `show=owned` names: the Pages the account's limit counts. The
+ * account menu's usage row and the limit's Review Pages button link to it. */
 export const OWNED_PAGES = "Your Pages";
 /** The list of other people's Pages the account can open (`show=shared`). */
 export const SHARED_PAGES = "Shared with you";
 /** A Project's listing, while the Project it names isn't known. */
 export const PROJECT_PAGES = "Project Pages";
 export { PROJECT_NOT_FOUND };
-/** What the library says about a Project filter it can't name. */
-export const UNKNOWN_PROJECT_MESSAGE = "This Project isn't one you can open.";
 
 /**
  * What an empty listing says, for the view it listed.
@@ -288,7 +284,6 @@ export function Library({
   tool,
   principal = null,
   view: shown,
-  home = false,
   onHome,
   projects,
   projectsStatus = "ready",
@@ -296,6 +291,7 @@ export function Library({
   drafts = [],
   creating = false,
   onViewChange,
+  onProjectRefused,
   onOpen,
   onStarter,
   onCreate,
@@ -333,6 +329,7 @@ export function Library({
   // The owner's latest callbacks, for the listing's subscription and replies.
   const latest = useRef({
     onViewChange,
+    onProjectRefused,
     onAnswer,
     onError,
     onQuerySync,
@@ -342,6 +339,7 @@ export function Library({
   });
   latest.current = {
     onViewChange,
+    onProjectRefused,
     onAnswer,
     onError,
     onQuerySync,
@@ -382,10 +380,9 @@ export function Library({
     });
     const created = new Listing({
       fetch: fetchPages,
-      // A Project the account can't list says so in the list, with the way
-      // out, rather than in the banner. When the account's Projects still
-      // hold that Project, ask the shell to refresh `list_projects` so its
-      // banner drops without waiting for a reload.
+      // A Project the account can't list goes to onProjectRefused, never to
+      // the banner. When the account's Projects still hold that Project, ask
+      // the shell to refresh `list_projects`, so Home stops listing it.
       report: (message) => {
         const state = created.snapshot().state;
         if (
@@ -399,6 +396,7 @@ export function Library({
         if (missing && latest.current.projects?.some((project) => project.project_id === missing)) {
           latest.current.onRefreshProjects?.({ fresh: true });
         }
+        if (missing) latest.current.onProjectRefused?.(missing);
       },
       idOf: (page) => String(page.page_id ?? ""),
       cache: scope,
@@ -468,7 +466,7 @@ export function Library({
   }, [listing, bodySearch]);
   // A new `view` from the owner (Back or Forward to another library address)
   // takes effect here; one this library reported itself already shows.
-  const shownKey = libraryPath("/", normalizeLibraryView(shown));
+  const shownKey = libraryPath(shown);
   const applied = useRef(shownKey);
   useEffect(() => {
     latest.current.onQuerySync?.(start.query);
@@ -580,7 +578,7 @@ export function Library({
     }
     setGroup(next.group);
     reported.current = libraryRequest(next);
-    applied.current = libraryPath("/", next);
+    applied.current = libraryPath(next);
     latest.current.onViewChange(next, { replace: false });
     if (!sameLibraryRequest(next, listedParams) || view.failed) {
       listing.load(next);
@@ -761,9 +759,9 @@ export function Library({
 
   // The controls show what was chosen, which a slow request hasn't listed yet.
   const chosen = normalizeLibraryView({ ...params, query: text, group });
-  // Home shows for the plain view at /: nothing searched or filtered. Its
-  // rows are the listing's, which library-home.ts orders for itself.
-  const overview = !params.query && isPlainHomeLibrary(home ? "home" : "pages", chosen);
+  // Home shows for the plain view: nothing searched or filtered. Its rows are
+  // the listing's, which library-home.ts orders for itself.
+  const overview = !params.query && isPlainHomeLibrary(chosen);
   // The list's parts, once its chunk has loaded. Home needs none of them.
   const listState = useSyncExternalStore(listChunk.subscribe, listChunk.snapshot);
   const list = listState.name === "ready" ? listState.module : null;
@@ -795,21 +793,15 @@ export function Library({
         : null,
     [overview, rows, projects, chosen.sort, now, complete, looseTotal],
   );
-  // A `project` list_pages refused as one the account can't list. The
-  // account's Projects may not yet include one created a moment ago.
+  // A Project's listing list_pages refused as one the account can't list:
+  // the owner opens the Project's document in its place (onProjectRefused),
+  // so the list offers nothing meanwhile.
   const unknownProject =
     !!chosen.projectId &&
     view.failureCode === PROJECT_NOT_FOUND &&
     params.projectId === chosen.projectId;
-  // A Project may be shared again. Retry only when the missing ID reappears,
-  // never just because another copy of a stale Project list arrived.
-  const absent = useRef<string | null>(null);
-  useEffect(() => {
-    const id = unknownProject ? params.projectId : null;
-    const returned = id && id === absent.current && titles.has(id);
-    absent.current = id && !titles.has(id) ? id : null;
-    if (returned && listing.snapshot() === snapshot) listing.load(params);
-  }, [listing, snapshot, params, unknownProject, titles]);
+  // A request for another view: the bar runs and the rows it replaces dim.
+  const pending = view.loading || view.searching;
   const activeProject = useMemo(
     () =>
       chosen.projectId && !unknownProject
@@ -817,6 +809,21 @@ export function Library({
         : null,
     [projects, chosen.projectId, unknownProject],
   );
+  // The Project's listing answered and the account's Projects lack it: ask
+  // for them again, once (unlistedProjectStep), so the banner can name it.
+  const askedProject = useRef<string | null>(null);
+  const answered = !pending && !view.failed && !view.refreshing;
+  const listedProject =
+    inProject && params.projectId === chosen.projectId ? params.projectId : null;
+  useEffect(() => {
+    if (!answered || projectsStatus !== "ready") return;
+    const step = unlistedProjectStep(askedProject.current, {
+      projectId: listedProject,
+      listed: !!activeProject,
+    });
+    askedProject.current = step.asked;
+    if (step.refresh) latest.current.onRefreshProjects?.({ fresh: true });
+  }, [answered, projectsStatus, listedProject, activeProject]);
   // Match the header's global placeholder until ownership is known.
   unscoped.current = inProject && activeProject?.role !== "owner";
   const dateGroupAvailable = groupApplies("date", chosen.sort);
@@ -913,15 +920,14 @@ export function Library({
     if (mayGetStarted && getStartedChunk.snapshot().name === "idle") getStartedChunk.request();
   }, [mayGetStarted]);
   const awaitingStarted = !!getStarted && !GetStarted && startedState.name !== "failed";
-  // A request for another view: the bar runs and the rows it replaces dim.
-  const pending = view.loading || view.searching;
   // The host allows only the Project owner and editors to add Pages to a Project.
   const canCreateInActiveProject =
     !!activeProject &&
     !!onCreateInProject &&
     (activeProject.role === "owner" || activeProject.role === "editor");
   // What the list's head says (LibraryList.tsx ListHeader): the list's name,
-  // or "Search results" over a query with the list it searched. The count
+  // or "Search results" over a query with the list it searched. A view with
+  // no list of its own (null) shows only as a search of every Page. The count
   // shows once it is known: list_pages totals Loose Pages alone, so every
   // other list counts its rows when the last answer held them all.
   const listName = loose
@@ -932,7 +938,7 @@ export function Library({
         ? PROJECT_PAGES
         : params.access === "owned"
           ? OWNED_PAGES
-          : ALL_PAGES;
+          : null;
   const searched = !!(params.query || normalizedQuery);
   // Whether the rows that show are a search's matches. A new request keeps
   // the rows of the one before it until it answers, so this follows the last
@@ -941,11 +947,11 @@ export function Library({
   if (!pending) rowsSearched.current = !!params.query;
   const total = loose ? looseTotal : complete && !view.failed ? rows.length : null;
   const heading = {
-    title: searched ? "Search results" : listName,
+    title: searched || !listName ? "Search results" : listName,
     note: searched
-      ? listName === ALL_PAGES
-        ? null
-        : `in ${listName === PROJECT_PAGES ? activeProject?.title || "a Project" : listName}`
+      ? listName
+        ? `in ${listName === PROJECT_PAGES ? activeProject?.title || "a Project" : listName}`
+        : null
       : total
         ? shared
           ? sharedNote(total, people)
@@ -1110,7 +1116,7 @@ export function Library({
           </h1>
         </>
       )}
-      {!overview && !searchBridge && (
+      {!searchBridge && (
         <form
           className="index-search library-search-form"
           role="search"
@@ -1159,18 +1165,6 @@ export function Library({
         <p className="sr-only" role="status">
           {view.searching ? (params.query || text ? "Searching…" : "Loading…") : ""}
         </p>
-        {unknownProject && (
-          <p className="library-filter-notice" role="status">
-            <span>{UNKNOWN_PROJECT_MESSAGE}</span>
-            <button
-              type="button"
-              className="subtle-button"
-              onClick={() => choose({ access: null, projectId: null })}
-            >
-              Clear Project filter
-            </button>
-          </p>
-        )}
         {matchingProjects.length > 0 && list && (
           <list.MatchingProjects projects={matchingProjects} onOpenProject={showProject} />
         )}
@@ -1385,7 +1379,7 @@ export function HomeListNav({
         Home
       </a>
       <a
-        href={libraryPath("/", { access: "shared" })}
+        href={libraryPath({ access: "shared" })}
         aria-current={mark("shared")}
         onClick={onShared && follow(onShared)}
       >

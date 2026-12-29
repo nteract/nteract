@@ -46,16 +46,15 @@ import {
   FOCUS_LINK_EVENT,
   INBOX_PATH,
   LIBRARY_DEFAULTS,
-  PAGES_PATH,
-  PROJECTS_PATH,
+  PROJECT_DOCUMENT_PARAM,
   TRASH_PATH,
   clampPagesQuery,
   inboxPath,
   isIndexRoute,
   isLibraryRoute,
+  isProjectDocumentRoute,
   NO_PROJECT,
   isPlainHomeLibrary,
-  libraryBase,
   libraryPath,
   copyLinkPath,
   pageTitleSlug,
@@ -126,7 +125,6 @@ import { bootRenderPage, takeRenderRoute } from "./render-route.ts";
 import { AccountMenu, displayAccountName, type MenuAccount, type Owner } from "./AccountMenu.tsx";
 import {
   ShellDialogs,
-  lazyDialog,
   projectFromReceipt,
   type ContainerDialog,
   type Project,
@@ -144,7 +142,7 @@ import type { LibraryProps } from "./Library.tsx";
 import type { CommentThread } from "./CommentsPanel.tsx";
 import type { NoAccessState } from "./no-access.ts";
 
-type ScreenKind = "home" | "pages" | "projects" | "inbox" | "trash";
+type ScreenKind = "home" | "inbox" | "trash";
 type Visit = {
   kind: ScreenKind;
   principal: string | null;
@@ -217,7 +215,7 @@ function routedPreviewId(href: string = location.href) {
   const route = readPageRoute(href);
   return route.kind === "page"
     ? route.pageId
-    : route.kind === "project"
+    : isProjectDocumentRoute(route)
       ? route.projectId
       : undefined;
 }
@@ -248,8 +246,8 @@ if (!render) {
 }
 
 // The editor, and the WASM runtime it waits for, load beside the shell from
-// boot on a Page and Project content. Home (/) and the Page, Project and Inbox
-// lists warm them once the session names an account; elsewhere the first Page
+// boot on a Page and a Project's document. Home (/), a Project's listing and
+// the Inbox warm them once the session names an account; elsewhere the first Page
 // open or creation starts them (wasm-preload.ts editorStart, which theme.js
 // reads too). A Page session
 // exists only once it has loaded, so code that holds a session reads
@@ -302,8 +300,8 @@ const warmEditor = () => editor.start();
 // App is mounted. `recovering` says a recovery is running, which asks for the
 // account's Projects itself.
 const accountHooks = { otherAccount: () => {}, generation: () => 0, recovering: () => false };
-// The account's Projects, one list_projects walk shared by the library's
-// Project filter, the Browse picker, Move to… and /projects.
+// The account's Projects, one list_projects walk shared by the library, the
+// Browse picker and Move to….
 const projectList = new ProjectList({
   call: tool,
   onOtherAccount: () => accountHooks.otherAccount(),
@@ -349,7 +347,6 @@ const inboxCount = new InboxCount({
 // The inbox screen is its own chunk: the library at / never needs it. A
 // chunk that fails to load reaches the shell's ScreenBoundary, which offers
 // Reload.
-const ProjectsIndex = lazyDialog((module) => module.ProjectsIndex);
 const Inbox = lazy(() => import("./Inbox.tsx").then((module) => ({ default: module.Inbox })));
 const inboxMarks = new InboxMarks({
   call: tool,
@@ -442,9 +439,9 @@ function App() {
     // latest answer, or null. The account menu shows it on every screen.
     [quota, setQuota] = useState<unknown>(null),
     [projectOpen, setProjectOpen] = useState<string | null>(null),
-    // A listing screen: { kind: "projects" | "pages" | "home" | "inbox",
-    // library, inbox, visit, principal } or null. "home" and "pages" are the
-    // Pages library at / and /pages; `inbox` is the comment inbox's view.
+    // A listing screen: { kind: "home" | "inbox" | "trash", library, inbox,
+    // visit, principal } or null. "home" is the Pages library, at / and at a
+    // Project's address for its listing; `inbox` is the comment inbox's view.
     // `visit` remounts the listing for each navigation to it; Back
     // and Forward from one library address to another keep it, and the
     // mounted library takes the new `library` (normalizeLibraryView), which
@@ -589,7 +586,7 @@ function App() {
    * when a request is in flight, after a create or move this tab made. Page
    * listings belong to their screens: the library lists its own view, and
    * the picker walks every Page only while it is open. */
-  const refresh = async ({ fresh = false, listProjects = true } = {}) => {
+  const refresh = async ({ fresh = false } = {}) => {
     const identity = authentication.current?.identity;
     if (!identity) return;
     const revision = ++catalogRevision.current;
@@ -599,7 +596,7 @@ function App() {
     // A failure leaves the Project filter empty and everything else usable.
     // Defer `list_projects` behind a closing session only when this tab just
     // renamed a Project; leaving a regular Page refreshes Projects immediately.
-    if (listProjects && !refreshProjectsAfterClose)
+    if (!refreshProjectsAfterClose)
       void projectList.request(identity.principal, { fresh }).catch(() => {});
     const local = await listLocalPages(identity).catch(() => null);
     const stillCurrent = () =>
@@ -612,7 +609,7 @@ function App() {
     if (closing.length)
       void Promise.all(closing)
         .then(() => {
-          if (listProjects && refreshProjectsAfterClose && stillCurrent())
+          if (refreshProjectsAfterClose && stillCurrent())
             void projectList.request(identity.principal, { fresh: true }).catch(() => {});
           return listLocalPages(identity);
         })
@@ -1025,10 +1022,17 @@ function App() {
       if (host.isCurrent(revision)) setOpening(false);
     }
   }
-  /** Show the Pages library at /, with `library` as its view. */
+  /** Show the Pages library with `library` as its view, at the view's
+   * address (libraryPath): / or, for a Project's listing, the Project's
+   * address, with `slug` when the link that led here carried one. */
   function home(
     event: React.MouseEvent | null,
-    { historyMode = "push", refreshCatalog = true, library = LIBRARY_DEFAULTS } = {},
+    {
+      historyMode = "push",
+      refreshCatalog = true,
+      library = LIBRARY_DEFAULTS,
+      slug = null as string | null,
+    } = {},
   ) {
     if (event) {
       if (!isPlainNavigation(event)) return;
@@ -1049,11 +1053,26 @@ function App() {
     setProjectOpen(null);
     setIndex(listingVisit("home", library));
     if (historyMode !== "none")
-      writeRoute(libraryPath("/", library), {
+      writeRoute(libraryAddress(library, slug), {
         replace: historyMode === "replace",
         state: { pageId: null },
       });
     if (refreshCatalog) void refresh().catch((error) => showError(error));
+  }
+  /** The library's address for `library` (libraryPath). A Project's listing
+   * carries a slug: its title's, from the account's Projects, or else
+   * `given` (a link's), or else the one the address shows for it now. */
+  function libraryAddress(library: LibraryView, given: string | null = null): string {
+    const id = library.projectId;
+    if (!id || id === NO_PROJECT) return libraryPath(library);
+    const listed = projectList.store.snapshot().projects.find((item) => item.project_id === id);
+    const shown = readPageRoute(location.href);
+    return libraryPath(
+      library,
+      pageTitleSlug(listed?.title) ??
+        given ??
+        (shown.kind === "project" && shown.projectId === id ? shown.slug : null),
+    );
   }
   /** A new visit to a listing screen, for setIndex. */
   function listingVisit(kind: ScreenKind, library: LibraryView = LIBRARY_DEFAULTS): Visit {
@@ -1112,7 +1131,8 @@ function App() {
   function linkFollowed() {
     window.dispatchEvent(new Event(FOCUS_LINK_EVENT));
   }
-  /** A link to a Page or Project, from Page content or its hover card. */
+  /** A link to a Page or Project, from Page content or its hover card. A
+   * Project's bare address shows its listing. */
   function openRoute(
     route: import("./PageLinkCard.tsx").PageLinkRoute & { slug?: string | null },
     anchor: string | null = null,
@@ -1122,6 +1142,11 @@ function App() {
     if (route.kind === "page") {
       headingScroll.request(route.pageId, anchor);
       void open(route.pageId, options);
+    } else if (route.kind === "project" && route.listing) {
+      home(null, {
+        library: { ...LIBRARY_DEFAULTS, projectId: route.projectId },
+        slug: route.slug ?? null,
+      });
     } else if (route.kind === "project") {
       headingScroll.request(route.projectId, anchor);
       void openProject(route.projectId, options);
@@ -1132,7 +1157,11 @@ function App() {
     // Signed out, the server decides what an address shows.
     if (!authentication.current?.identity) return false;
     if (link.kind === "index") {
-      if (link.route.kind === "home") home(null, { library: link.route.library });
+      if (isLibraryRoute(link.route))
+        home(null, {
+          library: link.route.library,
+          slug: link.route.kind === "project" ? link.route.slug : null,
+        });
       else openIndex(link.route);
       return true;
     }
@@ -1151,23 +1180,15 @@ function App() {
     }
     return true;
   }
-  /** Show an index route (readPageRoute's `projects`, `pages`, `inbox` or
-   * `trash`). */
+  /** Show an index route (readPageRoute's `inbox` or `trash`). */
   function openIndex(route: PageRoute, { historyMode = "push" } = {}) {
     if (!isIndexRoute(route)) return;
     home(null, { historyMode: "none", refreshCatalog: false });
     if (historyMode !== "none") writeRoute(route.path, { replace: historyMode === "replace" });
     setIndex({
-      ...listingVisit(route.kind, route.kind === "pages" ? route.library : undefined),
+      ...listingVisit(route.kind),
       inbox: route.kind === "inbox" ? route.inbox : undefined,
     });
-  }
-  /** Header Inbox, Back to Pages links, and the switcher's index links.
-   * Pages opens the library at /. */
-  function navigateIndex(kind: string) {
-    if (kind === "projects") openIndex(readPageRoute(PROJECTS_PATH));
-    else if (kind === "inbox") openIndex(readPageRoute(INBOX_PATH));
-    else home(null);
   }
   /** A filter chosen on the inbox: its address follows, as a new history
    * entry, while visit `visit` still shows. */
@@ -1191,18 +1212,6 @@ function App() {
   const reportListing = (visit: number, principal: string | null) => (message: string) => {
     if (indexCurrent(visit, principal)) setError(message);
   };
-  // Following a Project or Shared with you uses the link's Home address.
-  // Sorting or searching an existing listing keeps its original base.
-  const libraryDestination = (
-    route: Extract<PageRoute, { kind: "home" | "pages" }>,
-    library: LibraryView,
-  ) =>
-    (library.access === "shared" && route.library.access !== "shared") ||
-    (library.projectId &&
-      library.projectId !== NO_PROJECT &&
-      library.projectId !== route.library.projectId)
-      ? "/"
-      : libraryBase(route);
   /** A view chosen in the library: the address and the visit's view follow
    * it, so Back, a reload, or a remount after a failed Page open show it
    * again. A choice pushes a history entry; a typed search replaces it. A
@@ -1213,13 +1222,8 @@ function App() {
     (library: LibraryView, { replace }: { replace?: boolean } = {}) => {
       const route = readPageRoute(location.href);
       if (!indexCurrent(visit, principal) || !isLibraryRoute(route)) return;
-      const base = libraryDestination(route, library);
-      setIndex((current) =>
-        current?.visit === visit
-          ? { ...current, kind: base === "/" ? "home" : "pages", library }
-          : current,
-      );
-      writeRoute(libraryPath(base, library), { replace, state: { pageId: null } });
+      setIndex((current) => (current?.visit === visit ? { ...current, library } : current));
+      writeRoute(libraryAddress(library), { replace, state: { pageId: null } });
     };
   /** The library's view at an address no visit owns: after a Page closed
    * without navigating (moved to Trash, say), / shows the library. */
@@ -1228,12 +1232,23 @@ function App() {
   const followAddress = (library: LibraryView, { replace }: { replace?: boolean } = {}) => {
     const route = readPageRoute(location.href);
     if (host.current || !isLibraryRoute(route)) return;
-    writeRoute(libraryPath(libraryDestination(route, library), library), {
-      replace,
-      state: { pageId: null },
-    });
+    writeRoute(libraryAddress(library), { replace, state: { pageId: null } });
     setAddressTick((tick) => tick + 1);
   };
+  /** list_pages refused a Project's listing as one this account can't list
+   * (not a member, or the Project is gone). The Project's document address
+   * opens in the listing's place, so its No access and retry screens show.
+   * `visit` is the listing's, or null for the one the address alone shows. */
+  const openRefusedProject =
+    (visit: number | null, principal: string | null) => (projectId: string) => {
+      const route = readPageRoute(location.href);
+      const showing =
+        visit === null
+          ? !host.current && authentication.current?.identity?.principal === principal
+          : indexCurrent(visit, principal);
+      if (showing && isLibraryRoute(route) && route.library.projectId === projectId)
+        void openProject(projectId, { historyMode: "replace" });
+    };
   const reportAddressListing = (message: string) => {
     if (!host.current && isLibraryRoute(readPageRoute(location.href))) setError(message);
   };
@@ -1241,6 +1256,11 @@ function App() {
     setError("");
     retry();
   };
+  /** The account's own Pages as one list (`show=owned`): the Pages its limit
+   * counts. */
+  function showOwnPages() {
+    home(null, { library: { ...LIBRARY_DEFAULTS, access: "owned" } });
+  }
   /** Trash is its own address, so Back returns to what showed before it. */
   function showTrash() {
     openIndex(readPageRoute(TRASH_PATH));
@@ -1278,7 +1298,7 @@ function App() {
       !shown.projectOpen &&
       !shown.unopened &&
       shown.noAccess.name === "none" &&
-      (shown.index?.kind === "home" || shown.index?.kind === "pages") &&
+      shown.index?.kind === "home" &&
       shown.index.principal === authentication.current?.identity?.principal
     );
   }
@@ -1287,7 +1307,7 @@ function App() {
     const opens =
       route.kind === "page"
         ? host.current?.pageId !== route.pageId
-        : route.kind === "project" && contentProject() !== route.projectId;
+        : isProjectDocumentRoute(route) && contentProject() !== route.projectId;
     if (!opens) {
       stay();
       return followRouteNow();
@@ -1314,10 +1334,8 @@ function App() {
       setError("");
       setNotice("");
       picker.close();
-      setIndex((current) =>
-        current ? { ...current, kind: route.kind, library: route.library } : current,
-      );
-      writeRoute(route.path, { replace: true, state: { pageId: null } });
+      setIndex((current) => (current ? { ...current, library: route.library } : current));
+      writeRoute(libraryAddress(route.library), { replace: true, state: { pageId: null } });
       return;
     }
     if (route.kind === "page")
@@ -1326,15 +1344,17 @@ function App() {
         thread: shownThread(route.pageId, location.href),
       });
     // Replace keeps the address canonical.
-    else if (route.kind === "project")
+    else if (isProjectDocumentRoute(route))
       openProject(route.projectId, {
         historyMode: "replace",
         thread: shownThread(route.projectId, location.href),
       });
     // Replace drops a trailing slash or an empty search from the address.
     else if (isIndexRoute(route)) openIndex(route, { historyMode: "replace" });
-    // Replace drops unknown or default parameters from the address.
-    else if (route.kind === "home")
+    // Replace keeps a library address canonical: unknown and default
+    // parameters go, and an address that reads as a library's (/pages,
+    // /projects, /?project=<id>) becomes that library's own.
+    else if (isLibraryRoute(route))
       home(null, { historyMode: "replace", refreshCatalog: false, library: route.library });
     // An address that names nothing lands on Home, which says so. Replace
     // puts Home's address in its place, so a reload shows Home alone.
@@ -1342,9 +1362,7 @@ function App() {
       home(null, { historyMode: "replace", refreshCatalog: false });
       setError("This Page link is not valid.");
     }
-    // The Projects index requests its first page through the same ProjectList
-    // after its route chunk mounts, even if the local catalog has finished.
-    void refresh({ listProjects: route.kind !== "projects" }).catch((error) => {
+    void refresh().catch((error) => {
       if (!host.current) showError(error);
     });
   }
@@ -1580,13 +1598,42 @@ function App() {
     projectWalk.open(treePrincipal, goToScope);
     return () => void projectWalk.close();
   }, [goToScope, treePrincipal]);
+  // No access for a Project (no-access.ts): each return to the tab asks for
+  // the account's Projects again, and once they hold the Project it opens in
+  // the screen's place.
+  const refusedProject =
+    noAccess.name === "shown" && noAccess.kind === "project" ? noAccess.targetId : null;
+  const refusedPrincipal = refusedProject ? account?.principal : null;
+  useEffect(() => {
+    if (!refusedPrincipal) return;
+    return onListingReturn(
+      () => void projectList.request(refusedPrincipal, { fresh: true }).catch(() => {}),
+    );
+  }, [refusedProject, refusedPrincipal]);
+  useEffect(() => {
+    if (refusedProject && projectsReady)
+      dispatchNoAccess({
+        type: "projects",
+        projectIds: projects.map((project) => project.project_id),
+      });
+  }, [refusedProject, projectsReady, projects]);
+  useEffect(() => {
+    if (noAccess.name !== "listed") return;
+    const route = readPageRoute(location.href);
+    if (route.kind !== "project" || route.projectId !== noAccess.targetId)
+      dispatchNoAccess({ type: "cleared" });
+    // The bare document address is where a refused listing lands
+    // (openRefusedProject). Any other names a thread, view or heading to open.
+    else if (location.search === `?${PROJECT_DOCUMENT_PARAM}=1` && !location.hash)
+      home(null, {
+        historyMode: "replace",
+        library: { ...LIBRARY_DEFAULTS, projectId: noAccess.targetId },
+      });
+    else void openProject(noAccess.targetId, { historyMode: "none" });
+  }, [noAccess]);
   const dashboardScreen =
     !!account && !page && !opening && !projectOpen && !unopened && noAccess.name === "none";
-  const isLibraryScreen =
-    dashboardScreen &&
-    index?.kind !== "trash" &&
-    index?.kind !== "inbox" &&
-    index?.kind !== "projects";
+  const isLibraryScreen = dashboardScreen && index?.kind !== "trash" && index?.kind !== "inbox";
   const currentLibraryRoute = readPageRoute(location.href);
   const currentLibraryView = index?.library ?? libraryOf(currentLibraryRoute);
   // The Project a listing shows, when the header's search stays inside it:
@@ -1602,9 +1649,7 @@ function App() {
     ? `Search in ${searchProject.title || "this Project"}`
     : null;
   const isHomeOverview =
-    isLibraryScreen &&
-    !dashboardQuery.trim() &&
-    isPlainHomeLibrary(index?.kind ?? currentLibraryRoute.kind, currentLibraryView);
+    isLibraryScreen && !dashboardQuery.trim() && isPlainHomeLibrary(currentLibraryView);
   // Where the header's New menu makes a Page (library-home.ts newPagePlace).
   const newPage = newPagePlace(
     isLibraryScreen && currentLibraryView.projectId !== NO_PROJECT
@@ -1650,7 +1695,7 @@ function App() {
   }, [isLibraryScreen, account?.principal, localListing, editorModule]);
   // The library's skeleton waits on the account's Projects, so while it shows
   // with nothing asked, ask. Most navigations already have (refresh). The same
-  // account signing back in has not, nor has All Pages opened from a Page
+  // account signing back in has not, nor has a library opened from a Page
   // after a routine session check changed the account. While a recovery runs
   // it asks, or gives up, by itself.
   useEffect(() => {
@@ -1689,8 +1734,7 @@ function App() {
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
   }, [dashboardScreen]);
-  const refreshHeaderInbox =
-    dashboardScreen && (index?.kind === "trash" || index?.kind === "projects");
+  const refreshHeaderInbox = dashboardScreen && index?.kind === "trash";
   useEffect(() => {
     if (!refreshHeaderInbox) return;
     inboxCount.refresh();
@@ -2104,7 +2148,7 @@ function App() {
       deletedProjectId &&
       (projectOpen === deletedProjectId ||
         (deletedDocumentId && host.current?.pageId === deletedDocumentId) ||
-        (route.kind === "project" && route.projectId === deletedProjectId));
+        (isProjectDocumentRoute(route) && route.projectId === deletedProjectId));
     if (isCurrent) {
       placementWatch.current?.stop();
       placementWatch.current = null;
@@ -2196,18 +2240,15 @@ function App() {
     element?.scrollIntoView({ block: "center", inline: "nearest" });
   }
   useEffect(() => {
-    // /pages is headed "Pages", the product name, so its tab is the product
-    // name alone rather than "Pages · Pages".
+    // The library's tab is the product name alone.
     document.title = brandTabTitle(
       page
         ? page.title || "Untitled"
-        : index?.kind === "projects" && !projectOpen && !opening
-          ? "Projects"
-          : index?.kind === "inbox" && !projectOpen && !opening
-            ? "Inbox"
-            : index?.kind === "trash" && !projectOpen && !opening
-              ? "Trash"
-              : undefined,
+        : index?.kind === "inbox" && !projectOpen && !opening
+          ? "Inbox"
+          : index?.kind === "trash" && !projectOpen && !opening
+            ? "Trash"
+            : undefined,
     );
   }, [page?.title, index, projectOpen, opening]);
   // The open Page's title as this tab has it, over a listing's older copy.
@@ -2273,10 +2314,9 @@ function App() {
       : null;
   const shownAccountName = displayAccountName(menuAccount);
   const usage = quotaUsage(quota);
-  // On Home and /pages, where New Page is the main action. A Page or Project
+  // In the library, where New Page is the main action. A Page or Project
   // already open still saves, so neither shows it.
-  const libraryKind = page ? null : (index?.kind ?? readPageRoute(location.href).kind);
-  const limitBanner = libraryKind === "home" || libraryKind === "pages" ? quotaBanner(usage) : null;
+  const limitBanner = isLibraryScreen ? quotaBanner(usage) : null;
   const openComments = threads.filter((thread) => thread.state === "open").length;
   const recoveryDownload = recoveryDownloadAction(localRecoveries, downloadDraft);
   // The page menu: Document actions on desktop, the ⋯ menu on phones. A run
@@ -2606,7 +2646,7 @@ function App() {
               }
               active={index?.kind === "inbox"}
               onOpen={() => {
-                if (index?.kind !== "inbox") navigateIndex("inbox");
+                if (index?.kind !== "inbox") openIndex(readPageRoute(INBOX_PATH));
               }}
             />
           )}
@@ -2678,7 +2718,7 @@ function App() {
             signedIn={!!account}
             controls={authentication.current?.accountControls === true}
             usage={usage}
-            onShowPages={() => openIndex(readPageRoute(PAGES_PATH))}
+            onShowPages={showOwnPages}
             onSignOut={signout}
             onSignedOut={() => void leaveSignedOut().catch(showError)}
           />
@@ -2712,13 +2752,8 @@ function App() {
             className="quota-banner"
             actions={
               usage?.level === "full" &&
-              libraryKind === "home" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => openIndex(readPageRoute(PAGES_PATH))}
-                >
+              currentLibraryView.access !== "owned" && (
+                <Button type="button" variant="outline" size="sm" onClick={showOwnPages}>
                   Review Pages
                 </Button>
               )
@@ -2782,9 +2817,7 @@ function App() {
                   : null,
               onCreateInProject: (projectId) => createIn({ project_id: projectId }),
               onTrash: showTrash,
-              // Go to's All Pages is the full list; Home is the brand link.
-              onOpenIndex: (kind) =>
-                kind === "pages" ? openIndex(readPageRoute(PAGES_PATH)) : navigateIndex(kind),
+              onHome: () => home(null),
               projects,
               currentProjectId: projectOpen,
               onOpenProject: (id) => openProject(id),
@@ -2969,22 +3002,8 @@ function App() {
               >
                 Retry opening Project
               </button>
-              <a href={PROJECTS_PATH}>Back to Projects</a>
+              <a href="/">Home</a>
             </main>
-          ) : index?.kind === "projects" ? (
-            <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
-              <ProjectsIndex
-                key={index.visit}
-                tool={tool}
-                principal={index.principal}
-                requestProjects={() => projectList.request(index.principal)}
-                onNavigate={navigateIndex}
-                onOpenProject={(id) => openProject(id)}
-                onProjectCreated={projectCreated}
-                onError={reportListing(index.visit, index.principal)}
-                onRetry={retryListing}
-              />
-            </Suspense>
           ) : index?.kind === "inbox" ? (
             <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
               <Inbox
@@ -2995,7 +3014,7 @@ function App() {
                 view={index.inbox}
                 count={inboxCount}
                 marks={inboxMarks}
-                onNavigate={navigateIndex}
+                onHome={() => home(null)}
                 onViewChange={followInbox(index.visit)}
                 onOpen={(id, link) =>
                   void open(id, { slug: link?.slug ?? null, thread: link?.thread ?? null })
@@ -3035,7 +3054,6 @@ function App() {
               tool={tool}
               principal={index?.principal ?? account.principal}
               view={index?.library ?? libraryOf(readPageRoute(location.href))}
-              home={(index?.kind ?? readPageRoute(location.href).kind) === "home"}
               onHome={() => home(null)}
               projects={projects}
               projectsStatus={projectsStatus}
@@ -3043,6 +3061,10 @@ function App() {
               drafts={localPages}
               creating={creating}
               onViewChange={index ? followLibrary(index.visit, index.principal) : followAddress}
+              onProjectRefused={openRefusedProject(
+                index?.visit ?? null,
+                index?.principal ?? account.principal,
+              )}
               onOpen={(id, link) => {
                 // A match in the text opens its Page at the match's heading.
                 const anchor = link?.anchor ?? null;

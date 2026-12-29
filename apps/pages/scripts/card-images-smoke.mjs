@@ -83,8 +83,11 @@ const signIn = (email, viewport = { width: 1280, height: 900 }, options = {}) =>
     onError: (error) => report.errors.push(`${email}: ${error.stack}`),
   });
 
-async function openGrid(page) {
-  await page.goto(`${origin}/pages?grid=1`);
+/** Shared with you as one list by date: Home (/) lists only the account's
+ * own Projects and Pages, and by person its grid is a table per person. */
+const SHARED_LIST = "/?show=shared&group=none";
+async function openGrid(page, list = "/") {
+  await page.goto(`${origin}${list}`);
   await page.evaluate(() => {
     localStorage.setItem("nteract.pages.view", "grid");
   });
@@ -287,7 +290,7 @@ try {
     { pageId, hash: image.card_hash },
   );
   assert.ok([403, 415].includes(memberUpload), String(memberUpload));
-  await openGrid(alice);
+  await openGrid(alice, SHARED_LIST);
   const memberCard = card(alice, TITLE).locator('img.page-card-image[data-theme="light"]');
   await expect(memberCard).toBeVisible({ timeout: 30000 });
   await expect.poll(() => memberCard.evaluate((img) => img.naturalWidth)).toBe(640);
@@ -682,7 +685,7 @@ try {
   });
   const aliceUploads = uploads(alice);
   await alice.emulateMedia({ colorScheme: "light" });
-  await openGrid(alice);
+  await openGrid(alice, SHARED_LIST);
   await expect.poll(() => shownWidth(alice), { timeout: 30000 }).toBe(1280);
   await alice.waitForTimeout(8000);
   assert.deepEqual(aliceUploads, []);

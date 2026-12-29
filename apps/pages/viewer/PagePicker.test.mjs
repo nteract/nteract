@@ -60,7 +60,7 @@ async function picker(t, props) {
           onOpen: () => {},
           onCreate: () => calls.push("create"),
           onTrash: () => calls.push("trash"),
-          onOpenIndex: (kind) => calls.push(kind),
+          onHome: () => calls.push("home"),
           facts: goToFacts(changes.projects ?? props.projects),
           ...props,
           ...changes,
@@ -91,10 +91,22 @@ test("Go to on a wide window covers the header's field and ends in a footer", as
   );
   assert.equal(dialog.querySelector("input").placeholder, "Go to or search");
   const footer = dialog.querySelector(".picker-footer");
-  assert.deepEqual(names(footer), ["New Page", "All Pages", "All Projects", "Trash"]);
+  assert.deepEqual(names(footer), ["New Page", "Home", "Trash"]);
   assert.equal(dialog.querySelector(".picker-content").lastElementChild, footer);
+  const home = footer.querySelector(".picker-index a");
+  assert.equal(home.getAttribute("href"), "/");
   await act(() => footer.querySelector(".picker-trash").click());
   assert.deepEqual(calls, ["close", "trash"]);
+  await act(() =>
+    home.dispatchEvent(
+      new home.ownerDocument.defaultView.MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+      }),
+    ),
+  );
+  assert.deepEqual(calls, ["close", "trash", "close", "home"]);
 });
 
 test("New Page is one button; in a Project it asks where the Page lands", async (t) => {
@@ -104,7 +116,7 @@ test("New Page is one button; in a Project it asks where the Page lands", async 
     onCreateInProject: (id) => calls.push(`create in ${id}`),
   });
   const footer = dialog.querySelector(".picker-footer");
-  assert.deepEqual(names(footer), ["New Page", "All Pages", "All Projects", "Trash"]);
+  assert.deepEqual(names(footer), ["New Page", "Home", "Trash"]);
   const button = footer.querySelector(".picker-create");
   assert.equal(button.getAttribute("aria-expanded"), "false");
   await act(() => button.click());
@@ -164,7 +176,7 @@ test("the phone's sheet starts with its field and ends in the footer", async (t)
     ["picker-search", "Close Go to"],
   );
   const footer = dialog.querySelector(".picker-footer");
-  assert.deepEqual(names(footer), ["New Page", "All Pages", "All Projects", "Trash"]);
+  assert.deepEqual(names(footer), ["New Page", "Home", "Trash"]);
   assert.equal(dialog.querySelector(".picker-content").lastElementChild, footer);
   await act(() => row.querySelector("button").click());
   assert.deepEqual(calls, ["close"]);

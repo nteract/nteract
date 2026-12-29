@@ -1722,7 +1722,11 @@ test("a Project card draws its label, title, description, first screen and actio
       new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
     ),
   );
-  assert.deepEqual(m.opened, [{ route: { kind: "project", projectId: PROJECT }, anchor: null }]);
+  assert.deepEqual(
+    m.opened,
+    [{ route: { kind: "project", projectId: PROJECT, listing: true }, anchor: null }],
+    "a Project's bare address is its listing",
+  );
   assert.equal(m.card(), null);
   await act(async () => m.root.unmount());
 

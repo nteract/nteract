@@ -25,11 +25,12 @@ const projectId = "prj_1a160b47-6df1-4983-81eb-489ca5a26812";
 const page = (n) => `0000000${n}-0000-4000-8000-000000000000`;
 
 test("Project links resolve and stay distinct from Page links", () => {
-  assert.deepEqual(readPageRoute(`/project/${projectId}`), {
+  assert.deepEqual(readPageRoute(`/project/${projectId}?doc=1`), {
     kind: "project",
     projectId,
-    path: `/project/${projectId}`,
+    path: `/project/${projectId}?doc=1`,
     slug: null,
+    document: true,
   });
   assert.equal(readPageRoute(`/project/${page(1)}`).kind, "missing");
   assert.equal(readPageRoute(`/p/${projectId}`).kind, "missing");
@@ -39,7 +40,7 @@ test("Project links resolve and stay distinct from Page links", () => {
     history: { pushState: (_, __, path) => calls.push(path) },
     location: { pathname: "/", search: "", hash: "" },
   });
-  assert.deepEqual(calls, [`/project/${projectId}`]);
+  assert.deepEqual(calls, [`/project/${projectId}?doc=1`]);
 });
 
 test("legacy sp_ Project IDs and /s/ links are rejected as missing", () => {
@@ -205,7 +206,7 @@ test("document placement uses host-disclosed kind and leaves direct-only access 
 test("the Project eyebrow names the Project and leads to its listing", () => {
   const html = renderToStaticMarkup(createElement(ProjectChip, { projectId }));
   assert.match(html, /Project/);
-  assert.match(html, new RegExp(`<a href="/\\?project=${projectId}"`));
+  assert.match(html, new RegExp(`<a href="/project/${projectId}"`));
 });
 
 test("the picker has one New Page, with or without a Project to add to", () => {

@@ -1,8 +1,9 @@
 // Projects through MCP and the browser on one local OIDC deployment: create a
 // Project and nested Pages over MCP, list them, open them in the browser, follow
-// breadcrumbs, browse /pages as a list and a grid at desktop width, browse
-// /pages and /projects on a phone-sized screen, filter, sort and group the
-// Pages library as an account with its own and shared Pages, add Pages
+// breadcrumbs, browse Your Pages (/?show=owned) as a list and a grid at
+// desktop width, browse it and a Project's listing on a phone-sized screen,
+// filter, sort and group the Pages library as an account with its own and
+// shared Pages, add Pages
 // from a Project at the 640px breakpoint and from the picker,
 // check a direct-grant editor gets no create affordances, a Project editor
 // adds Pages the owner owns while a Project viewer can't, and trash and
@@ -10,7 +11,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
-import { pageAddress, pageIdOf } from "./page-address.mjs";
+import { pageAddress, pageIdOf, projectAddress, projectListingAddress } from "./page-address.mjs";
 import {
   api as browserApi,
   createMcpClient,
@@ -291,17 +292,17 @@ try {
   await expect(owner.locator(".account-actions")).toBeVisible({
     timeout: 60000,
   });
-  // Open the Project at its canonical /project/ path.
-  await owner.goto(`${origin}/project/${project.project_id}`);
+  // Open the Project's document: its /project/ path with ?doc=1.
+  await owner.goto(`${origin}/project/${project.project_id}?doc=1`);
   await expect(owner.getByLabel("Page title")).toHaveValue(title, { timeout: 60000 });
   await expect(owner.locator("wg-content").first()).toContainText("Where the launch lives.");
   await expect(owner.locator("wg-content").first()).toHaveAttribute("contenteditable", "true");
-  await expect(owner).toHaveURL(projectUrl(origin, project));
+  await expect(owner).toHaveURL(`${projectUrl(origin, project)}?doc=1`);
   const projectNav = owner.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(owner.locator(".project-eyebrow")).toHaveText("Project");
   await expect(owner.locator(".project-eyebrow a")).toHaveAttribute(
     "href",
-    `/?project=${project.project_id}`,
+    `/project/${project.project_id}`,
   );
   // At this width the rail holds the Project's Pages, so the Pages line under
   // the title is not drawn. Hiding the rail brings the line back; the choice
@@ -476,9 +477,14 @@ try {
   // The Project crumb leads to the Project's listing; its intro links the
   // Project's own content.
   await crumbs.getByRole("link", { name: title }).click();
-  await expect(owner).toHaveURL(`${origin}/?project=${project.project_id}`);
+  await expect(owner).toHaveURL(projectListingAddress(origin, project.project_id));
   await expect(owner.getByRole("heading", { level: 1 })).toContainText(title);
+  await expect(owner.locator("a.library-project-edit")).toHaveAttribute(
+    "href",
+    `/project/${project.project_id}?doc=1`,
+  );
   await owner.locator("a.library-project-edit").click();
+  await expect(owner).toHaveURL(projectAddress(origin, project.project_id));
   await expect(owner.getByLabel("Page title")).toHaveValue(title);
   await expect(owner.locator("wg-content").first()).toContainText("Where the launch lives.");
   await owner.getByRole("button", { name: /^Go to, / }).click();
@@ -488,11 +494,9 @@ try {
   await expect(switcher.getByRole("group", { name: `Pages in ${title}` })).toContainText("Roadmap");
   await expect(switcher.getByRole("group", { name: "Projects", exact: true })).toHaveCount(0);
   const browse = switcher.getByRole("navigation", { name: "Browse" });
-  await expect(browse.getByRole("link", { name: "All Pages" })).toHaveAttribute("href", "/pages");
-  await expect(browse.getByRole("link", { name: "All Projects" })).toHaveAttribute(
-    "href",
-    "/projects",
-  );
+  // The footer's one way out to the lists is Home.
+  await expect(browse.getByRole("link")).toHaveCount(1);
+  await expect(browse.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
   await owner.keyboard.press("Escape");
   await expect(switcher).toBeHidden();
   complete("Breadcrumbs led to the Project's listing and its content, and Go to lists its Pages");
@@ -542,7 +546,7 @@ try {
   const pagePath = `/p/${topPage.page_id}`;
   for (const { width, path, touch = false } of [
     { width: 390, path: pagePath, touch: true },
-    { width: 540, path: `/project/${project.project_id}` },
+    { width: 540, path: `/project/${project.project_id}?doc=1` },
     { width: 1280, path: pagePath },
   ]) {
     const tab = await browser.newPage({
@@ -603,7 +607,7 @@ try {
   await expect(topPageCrumbs.getByRole("link")).toHaveCount(1);
   await expect(topPageCrumbs.getByRole("link", { name: title })).toHaveAttribute(
     "href",
-    `/?project=${project.project_id}`,
+    `/project/${project.project_id}`,
   );
   const titleInset = (tab) => tab.getByLabel("Page title").evaluate((el) => el.offsetTop);
   const projectPageInset = await titleInset(owner);
@@ -647,10 +651,10 @@ try {
     "The picker's New Page offers the Project and Your items; In <Project> lands at its top level",
   );
 
-  // /pages at 1280px: Name, Source and Last activity columns, and a grid of cards
-  // that this browser remembers, with no query or stored flag.
-  await owner.goto(`${origin}/pages`);
-  await expect(owner.getByRole("heading", { level: 1, name: /^All Pages/ })).toBeVisible({
+  // Your Pages at 1280px: Name, Source and Last activity columns, and a grid of
+  // cards that this browser remembers, with no query or stored flag.
+  await owner.goto(`${origin}/?show=owned`);
+  await expect(owner.getByRole("heading", { level: 1, name: /^Your Pages/ })).toBeVisible({
     timeout: 60000,
   });
   const desktopPages = owner.getByRole("list", { name: "Today", exact: true });
@@ -674,7 +678,7 @@ try {
   await owner.mouse.click(timeBox.x + timeBox.width / 2, timeBox.y + timeBox.height / 2);
   await expect(owner).toHaveURL(pageAddress(origin, plan.page_id));
   await owner.goBack();
-  await expect(owner).toHaveURL(`${origin}/pages`);
+  await expect(owner).toHaveURL(`${origin}/?show=owned`);
   await owner.screenshot({ path: `${output}/pages-list-desktop.png` });
   const display = owner.getByRole("group", { name: "Display" });
   await expect(display.getByRole("button", { name: "Grid view" })).toBeVisible();
@@ -701,19 +705,19 @@ try {
   await card.click();
   await expect(owner).toHaveURL(`${origin}/p/${plan.page_id}/Q4-plan`);
   await owner.goBack();
-  await expect(owner).toHaveURL(`${origin}/pages`);
+  await expect(owner).toHaveURL(`${origin}/?show=owned`);
   await display.getByRole("button", { name: "List view" }).click();
   await desktopRow("Q4 plan")
     .getByRole("link", { name: `Project ${title}` })
     .click();
   // A row's Project label shows that Project's listing in place.
-  await expect(owner).toHaveURL(`${origin}/?project=${project.project_id}`);
+  await expect(owner).toHaveURL(projectListingAddress(origin, project.project_id));
   await expect(owner.locator(".library-project-banner h1")).toContainText(title);
   await owner.goBack();
-  await expect(owner).toHaveURL(`${origin}/pages`);
+  await expect(owner).toHaveURL(`${origin}/?show=owned`);
   await expect(desktopRow("Q4 plan")).toBeVisible();
   complete(
-    "/pages at 1280px shows Source and Last activity columns, a remembered grid of card links, and Project labels that show their Project's listing",
+    "Your Pages at 1280px shows Source and Last activity columns, a remembered grid of card links, and Project labels that show their Project's listing",
   );
 
   // The Home link, the heading row and the menus hold still when a list comes
@@ -787,8 +791,8 @@ try {
     await install();
     const shared = await sample();
     await owner.evaluate(() => history.go(-2));
-    await expect(owner).toHaveURL(`${origin}/pages`);
-    await expect(listHeading("All Pages")).toBeVisible({ timeout: 30000 });
+    await expect(owner).toHaveURL(`${origin}/?show=owned`);
+    await expect(listHeading("Your Pages")).toBeVisible({ timeout: 30000 });
     await expect(desktopRow("Q4 plan")).toBeVisible({ timeout: 30000 });
     await expect(owner.locator(".library-results")).toHaveAttribute("aria-busy", "false");
     assert.equal(
@@ -805,7 +809,7 @@ try {
     assert.deepEqual(
       chrome(shared),
       chrome(before),
-      "Shared with you keeps the same Home link, heading row, menus and width as All Pages",
+      "Shared with you keeps the same Home link, heading row, menus and width as Your Pages",
     );
     assert.equal(
       JSON.parse(shared).controls[3],
@@ -841,7 +845,7 @@ try {
     await owner.screenshot({ path: `${output}/library-empty-shared.png` });
     await record();
     await owner.evaluate(() => history.go(-2));
-    await expect(owner).toHaveURL(`${origin}/pages`);
+    await expect(owner).toHaveURL(`${origin}/?show=owned`);
     await expect(desktopRow("Q4 plan")).toBeVisible({ timeout: 30000 });
     await expect.poll(() => owner.evaluate(() => window.__frames.length)).toBe(90);
     assert.deepEqual(
@@ -853,8 +857,8 @@ try {
   }
   complete("Switching to an empty list and back moves no control, and the results stay put");
 
-  // On a phone /pages lists from the shell. /projects also loads its index
-  // panel. Both start the editor once the session names an account.
+  // On a phone Your Pages lists from the shell, and starts the editor once
+  // the session names an account.
   const phoneContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 3,
@@ -914,7 +918,7 @@ try {
     assert.ok(Math.min(...heights) >= 44, `row heights ${heights}`);
   };
 
-  await phone.goto(`${origin}/pages`);
+  await phone.goto(`${origin}/?show=owned`);
   // Only live links count. A template in the head also carries inert
   // preloads that belong to the first executable view.
   const shellChunks = await phone
@@ -922,7 +926,7 @@ try {
     .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
   const nonShellChunks = () => chunks.filter((chunk) => !shellChunks.includes(chunk));
   const allPages = phone.getByRole("list", { name: "Today", exact: true });
-  await expect(phone.getByRole("heading", { level: 1, name: /^All Pages/ })).toBeVisible({
+  await expect(phone.getByRole("heading", { level: 1, name: /^Your Pages/ })).toBeVisible({
     timeout: 60000,
   });
   const pageRow = (name) =>
@@ -933,9 +937,9 @@ try {
     await expect(pageRow(name).locator(".index-cell-source")).toBeHidden();
   }
   await expect(pageRow(title)).toHaveCount(0);
-  await fitsScreen("/pages");
+  await fitsScreen("Your Pages");
   await minimumRowHeight(allPages);
-  // Identify the editor from the modules /pages requested: the list
+  // Identify the editor from the modules the list requested: the list
   // (LibraryList.tsx) is a lazy module too, so a non-shell URL alone is
   // ambiguous.
   const findEditor = async () => {
@@ -950,10 +954,10 @@ try {
     .poll(async () => (editorChunk = await findEditor()), { timeout: 30000 })
     .not.toBeNull();
   await phone.screenshot({ path: `${output}/pages-mobile.png` });
-  complete("/pages on a phone lists Pages by Name and Last activity, and warms the editor");
+  complete("Your Pages on a phone lists Pages by Name and Last activity, and warms the editor");
 
   await phone.getByRole("searchbox", { name: "Search Pages" }).fill("Q4");
-  await expect(phone).toHaveURL(`${origin}/pages?q=Q4`);
+  await expect(phone).toHaveURL(`${origin}/?q=Q4&show=owned`);
   await expect(allPages.getByRole("listitem")).toHaveCount(1);
   await expect(pageRow("Q4 plan")).toBeVisible();
   await phone.screenshot({ path: `${output}/pages-search-mobile.png` });
@@ -968,27 +972,25 @@ try {
   await agentEdits(phone, plan.page_id, "The fourth quarter.", "The fourth quarter, revised.");
   await phone.screenshot({ path: `${output}/agent-caret-from-pages-mobile.png` });
   await phone.goBack();
-  await expect(phone).toHaveURL(`${origin}/pages?q=Q4`);
+  await expect(phone).toHaveURL(`${origin}/?q=Q4&show=owned`);
   await expect(phone.getByRole("searchbox", { name: "Search Pages" })).toHaveValue("Q4");
   await expect(pageRow("Q4 plan")).toBeVisible();
   complete(
-    "Search narrowed /pages, a row opened its Page with an agent's caret, and Back returned to the search",
+    "Search narrowed Your Pages, a row opened its Page with an agent's caret, and Back returned to the search",
   );
 
-  await phone.goto(`${origin}/projects`);
-  await expect(phone).toHaveURL(`${origin}/projects`);
-  const projectList = phone.getByRole("list", { name: "Projects" });
-  const projectRow = projectList.getByRole("listitem").filter({ hasText: title });
-  await expect(projectRow).toContainText("Where the launch lives.");
-  await fitsScreen("/projects");
-  await minimumRowHeight(projectList);
-  await phone.screenshot({ path: `${output}/projects-mobile.png` });
-  // A cover leads to the Project's listing, whose intro links its content.
-  await projectRow.getByRole("link").tap();
-  await expect(phone).toHaveURL(`${origin}/?project=${project.project_id}`);
+  // Home lists the Project as a row, which leads to the Project's listing:
+  // its description, and the link to its content.
+  await phone.goto(`${origin}/`);
+  const projectRow = phone
+    .locator("main.library-home")
+    .getByRole("link", { name: title, exact: true });
+  await projectRow.tap();
+  await expect(phone).toHaveURL(projectListingAddress(origin, project.project_id));
+  await expect(phone.locator(".library-project-banner-desc")).toHaveText("Where the launch lives.");
   await fitsScreen("the Project's listing");
   await phone.locator("a.library-project-edit").tap();
-  await expect(phone).toHaveURL(projectUrl(origin, project));
+  await expect(phone).toHaveURL(projectAddress(origin, project.project_id));
   const mobileProjectNav = phone.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(mobileProjectNav).toBeVisible();
   await expect(phone.locator("wg-content").first()).toContainText("Where the launch lives.");
@@ -997,19 +999,19 @@ try {
   await oneLineButton(phone, "New Page", "the Project");
   await phone.screenshot({ path: `${output}/project-mobile.png` });
   await phone.goBack();
-  await expect(phone).toHaveURL(`${origin}/?project=${project.project_id}`);
+  await expect(phone).toHaveURL(projectListingAddress(origin, project.project_id));
   await phone.goBack();
-  await expect(phone).toHaveURL(`${origin}/projects`);
+  await expect(phone).toHaveURL(`${origin}/`);
   await expect(projectRow).toBeVisible();
   complete(
-    "/projects lists the Project with its description, opens it with New Page on one line, and Back returns",
+    "Home's Project row opens its listing with its description, which opens the Project with New Page on one line, and Back returns",
   );
 
   // The Project at the 640px breakpoint: the Project eyebrow instead of a crumb
   // repeating the title, the Project's Pages under the title, and an inline
   // New Page action in the popover that adds one at the top level and opens it.
   await phone.setViewportSize({ width: 640, height: 900 });
-  await phone.goto(`${origin}/project/${project.project_id}`);
+  await phone.goto(`${origin}/project/${project.project_id}?doc=1`);
   const chip = phone.locator(".project-eyebrow");
   await expect(chip).toHaveText("Project", { timeout: 60000 });
   await expect(phone.getByRole("navigation", { name: "Breadcrumbs" })).toHaveCount(0);
@@ -1030,7 +1032,7 @@ try {
     button.click();
     button.click();
   });
-  await expect(phone).not.toHaveURL(new RegExp(`/project/${project.project_id}(/|$)`), {
+  await expect(phone).not.toHaveURL(new RegExp(`/project/${project.project_id}([/?]|$)`), {
     timeout: 30000,
   });
   await expect(phone.getByLabel("Page title")).toBeVisible({ timeout: 30000 });
@@ -1086,7 +1088,7 @@ try {
   await expect(phone.getByRole("menuitem", { name: "New sub-page" })).toBeVisible();
   await phone.screenshot({ path: `${output}/new-sub-page-menu-phone.png` });
   await phone.keyboard.press("Escape");
-  await phone.goto(`${origin}/project/${project.project_id}`);
+  await phone.goto(`${origin}/project/${project.project_id}?doc=1`);
   await expect(chip).toBeVisible({ timeout: 60000 });
   await fitsScreen("the Project on a phone");
   await phoneMenu.tap();
@@ -1221,8 +1223,9 @@ try {
     await sortSegment(alice, choice).click();
     await expect(sortSegment(alice, choice)).toHaveAttribute("aria-pressed", "true");
   };
-  // The full list is at /pages; / is Home.
-  const at = (search) => `${origin}/pages${search}`;
+  // Your Pages, the list of alice's own Pages with the grouping controls, is
+  // at /?show=owned; / is Home. `rest` is the rest of its search.
+  const at = (rest = "") => `${origin}/?show=owned${rest}`;
   // What each library visit costs: list_pages and list_projects calls at
   // /api/tools, counted from a mark once the screen has settled: the rows
   // are no longer busy and no tool call is in flight.
@@ -1249,20 +1252,23 @@ try {
     };
   };
   const coldMark = toolCalls.length;
-  await alice.goto(at(""));
-  await expect(alice.getByRole("heading", { level: 1, name: /^All Pages/ })).toBeAttached({
+  await alice.goto(at());
+  await expect(alice.getByRole("heading", { level: 1, name: /^Your Pages/ })).toBeAttached({
     timeout: 60000,
   });
-  for (const name of ["Alpha survey", "Zeta loose note", "Roadmap", title])
+  // Her own Pages, in a Project or not. The owner's Pages shared with her
+  // are under Shared with you.
+  for (const name of ["Alpha survey", "Zeta loose note"])
     await expect(rowLink(name)).toBeVisible({ timeout: 30000 });
-  await expect(listHeading("All Pages")).toBeVisible();
-  await expect(listHeading("All Pages").locator(".library-list-note")).toHaveText(/^\d+ Pages$/);
+  for (const name of ["Roadmap", title]) await expect(rowLink(name)).toHaveCount(0);
+  await expect(listHeading("Your Pages")).toBeVisible();
+  await expect(listHeading("Your Pages").locator(".library-list-note")).toHaveText(/^\d+ Pages$/);
   await expect(homeLink).toHaveAttribute("href", "/");
   await expect(aliceNewPage).toBeVisible();
   assert.deepEqual(
     await listingsSince(coldMark),
     { list_pages: 1, list_projects: 1 },
-    "a cold visit to /pages lists once and asks list_projects once",
+    "a cold visit to Your Pages lists once and asks list_projects once",
   );
   complete("A cold library visit sends one list_pages and one list_projects");
   // Last activity is the time list_pages orders by: content_updated_at, else
@@ -1340,19 +1346,20 @@ try {
   await alice.goForward();
   await expect(alice).toHaveURL(`${origin}/?show=shared`);
   await expect(listHeading("Shared with you")).toBeVisible({ timeout: 30000 });
-  // The owned view has no link; its address still works.
-  await alice.goto(at("?show=owned"));
-  await expect(alice).toHaveURL(at("?show=owned"));
+  // Your Pages has no link in the header; its address opens it.
+  await alice.goto(at());
+  await expect(alice).toHaveURL(at());
   await expect(listHeading("Your Pages")).toBeVisible();
   await expect(rowLink("Zeta loose note")).toBeVisible();
   await expect(rowLink("Roadmap")).toHaveCount(0);
-  complete("The library lists everything, the account's own Pages and Pages shared with it");
+  complete("The library lists the account's own Pages and the Pages shared with it");
 
-  // A Project's listing: its Pages under a plain head that names it. An
-  // older address with show=owned settles on the listing's own.
+  // A Project's listing: its Pages under a plain head that names it. A
+  // `project` in the library's search settles on the listing's own address.
   const projectBanner = alice.locator(".library-project-banner");
-  await alice.goto(at(`?show=owned&project=${aliceProject.project_id}`));
-  await expect(alice).toHaveURL(at(`?project=${aliceProject.project_id}`));
+  const aliceListing = projectListingAddress(origin, aliceProject.project_id);
+  await alice.goto(at(`&project=${aliceProject.project_id}`));
+  await expect(alice).toHaveURL(aliceListing);
   await expect(listHeading(aliceProject.title)).toBeVisible({ timeout: 60000 });
   await expect(projectBanner.locator("h1 svg.library-project-banner-icon")).toBeVisible();
   await expect(projectBanner.locator("button.library-project-about")).toHaveAttribute(
@@ -1362,22 +1369,22 @@ try {
   await expect(aliceNewPage).toHaveCount(1);
   await expect(rowLink("Alpha survey")).toBeVisible();
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
-  await alice.goto(at(""));
-  await expect(listHeading("All Pages")).toBeVisible();
+  await alice.goto(at());
+  await expect(listHeading("Your Pages")).toBeVisible();
   await expect(projectBanner).toHaveCount(0);
   await expect(rowLink("Zeta loose note")).toBeVisible();
   await alice.goBack();
-  await expect(alice).toHaveURL(at(`?project=${aliceProject.project_id}`));
+  await expect(alice).toHaveURL(aliceListing);
   await expect(listHeading(aliceProject.title)).toBeVisible();
   await expect(rowLink("Zeta loose note")).toHaveCount(0);
-  await alice.goto(at(""));
-  await expect(alice).toHaveURL(at(""));
-  await expect(listHeading("All Pages")).toBeVisible({ timeout: 60000 });
-  await expect(rowLink("Roadmap")).toBeVisible({ timeout: 30000 });
+  await alice.goto(at());
+  await expect(alice).toHaveURL(at());
+  await expect(listHeading("Your Pages")).toBeVisible({ timeout: 60000 });
+  await expect(rowLink("Alpha survey")).toBeVisible({ timeout: 30000 });
   complete("A Project's listing shows its Pages under its name, and Back restores it");
 
   await sortBy("Title");
-  await expect(alice).toHaveURL(at("?sort=title"));
+  await expect(alice).toHaveURL(at("&sort=title"));
   await expect(rowLink("Zeta loose note")).toBeVisible();
   // The previous order shows, busy, until the title-sorted page lands.
   await expect(library).toHaveAttribute("aria-busy", "false");
@@ -1388,17 +1395,18 @@ try {
   );
   await expect(groupControl("By date")).toHaveAttribute("aria-disabled", "true");
   await sortBy("Last activity");
-  await expect(alice).toHaveURL(at(""));
+  await expect(alice).toHaveURL(at());
   await expect(groupControl("By date")).toHaveAttribute("aria-pressed", "true");
   await groupControl("By Project").click();
-  await expect(alice).toHaveURL(at("?group=project"));
+  await expect(alice).toHaveURL(at("&group=project"));
   const heading = (name) => alice.getByRole("heading", { level: 2, name: new RegExp(`^${name}`) });
   await expect(heading(aliceProject.title).getByRole("link")).toHaveAttribute(
     "href",
-    `/?project=${aliceProject.project_id}`,
+    `/project/${aliceProject.project_id}`,
   );
-  await expect(heading("Shared with you")).toBeVisible();
+  // Her own Pages make two groups: the Project's and Loose Pages.
   await expect(heading("Loose Pages")).toBeVisible();
+  await expect(heading("Shared with you")).toHaveCount(0);
   await expect(
     alice.getByRole("list", { name: aliceProject.title, exact: true }).getByRole("link", {
       name: "Alpha survey",
@@ -1407,12 +1415,13 @@ try {
   ).toBeVisible();
   await expect(
     alice
-      .getByRole("list", { name: "Shared with you", exact: true })
-      .getByRole("link", { name: "Roadmap", exact: true }),
+      .getByRole("list", { name: "Loose Pages", exact: true })
+      .getByRole("link", { name: "Zeta loose note", exact: true }),
   ).toBeVisible();
   await alice.screenshot({ path: `${shots}/library-desktop-grouped-project.png` });
-  // Fold a Project group with a click and Shared with you from the keyboard:
-  // their rows go, their counts stay, and the folds survive a reload.
+  // Fold the Project's group with a click, then open and fold it again from
+  // the keyboard: its rows go, its count stays, and the fold survives a
+  // reload.
   const groupToggle = (name) =>
     alice.locator(".library-group-toggle").filter({
       has: alice.locator(".library-group-label", { hasText: new RegExp(`^${name}$`) }),
@@ -1425,45 +1434,41 @@ try {
   await expect(aliceGroup).toHaveAttribute("aria-expanded", "false");
   await expect(rowLink("Alpha survey")).toBeHidden();
   await expect(aliceCount).toHaveText(countOpen);
-  // A folded group's rows leave the tab order: Tab from its Show Project link
-  // reaches the next heading.
+  // The groups come in the listing's order, so the keyboard reaches a heading
+  // by its own Show Project link: Shift+Tab from the link is the heading.
   await alice
     .locator(".library-group-heading")
     .filter({ has: aliceGroup })
     .getByRole("link", { name: `Show Project ${aliceProject.title}` })
     .focus();
-  await alice.keyboard.press("Tab");
-  await expect(groupToggle("Shared with you")).toBeFocused();
+  await alice.keyboard.press("Shift+Tab");
+  await expect(aliceGroup).toBeFocused();
   assert.notEqual(
-    await groupToggle("Shared with you").evaluate(
-      (element) => getComputedStyle(element).outlineStyle,
-    ),
+    await aliceGroup.evaluate((element) => getComputedStyle(element).outlineStyle),
     "none",
     "a keyboard-focused heading shows its focus",
   );
   await alice.keyboard.press("Enter");
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false");
-  await expect(rowLink("Roadmap")).toBeHidden();
+  await expect(aliceGroup).toHaveAttribute("aria-expanded", "true");
+  await expect(rowLink("Alpha survey")).toBeVisible();
   await alice.keyboard.press(" ");
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "true");
-  await alice.keyboard.press(" ");
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false");
+  await expect(aliceGroup).toHaveAttribute("aria-expanded", "false");
+  await expect(rowLink("Alpha survey")).toBeHidden();
   await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "true");
   await expect(rowLink("Zeta loose note")).toBeVisible();
   await alice.mouse.move(0, 0);
   await still(alice);
   await alice.screenshot({ path: `${shots}/library-desktop-folded-light.png` });
   await alice.reload();
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false", {
+  await expect(groupToggle(aliceProject.title)).toHaveAttribute("aria-expanded", "false", {
     timeout: 60000,
   });
-  await expect(groupToggle(aliceProject.title)).toHaveAttribute("aria-expanded", "false");
   await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "true");
   await expect(rowLink("Alpha survey")).toBeHidden();
   await alice.emulateMedia({ colorScheme: "dark" });
   await alice.reload();
   await expect(alice.locator("html")).toHaveClass(/dark/);
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false", {
+  await expect(groupToggle(aliceProject.title)).toHaveAttribute("aria-expanded", "false", {
     timeout: 60000,
   });
   await expect(rowLink("Zeta loose note")).toBeVisible();
@@ -1475,38 +1480,36 @@ try {
     timeout: 60000,
   });
   await expect(groupToggle(aliceProject.title)).toHaveAttribute("aria-expanded", "false");
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false");
   await groupToggle(aliceProject.title).click();
-  await groupToggle("Shared with you").click();
   await expect(rowLink("Alpha survey")).toBeVisible();
   complete("Group headings fold by click and keyboard and survive a reload");
   await alice.reload();
-  await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
+  await expect(heading("Loose Pages")).toBeVisible({ timeout: 60000 });
   await expect(groupControl("By Project")).toHaveAttribute("aria-pressed", "true");
   await alice.goBack();
-  await expect(alice).toHaveURL(at(""));
+  await expect(alice).toHaveURL(at());
   await expect(groupControl("By date")).toHaveAttribute("aria-pressed", "true");
   await expect(heading("Today")).toBeVisible();
   await alice.goForward();
-  await expect(alice).toHaveURL(at("?group=project"));
-  await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
+  await expect(alice).toHaveURL(at("&group=project"));
+  await expect(heading("Loose Pages")).toBeVisible({ timeout: 60000 });
   complete("Sort by title, then group by Project; the address survives reload, Back and Forward");
 
   await groupControl("By Project").click();
-  await expect(alice).toHaveURL(at("?group=none"));
+  await expect(alice).toHaveURL(at("&group=none"));
   await expect(alice.locator(".library-group")).toHaveCount(0);
   await groupControl("By date").click();
-  await expect(alice).toHaveURL(at(""));
+  await expect(alice).toHaveURL(at());
   await expect(heading("Today")).toBeVisible();
   // Back and Forward over a grouping: the mounted library regroups the rows
   // it has, with nothing on the wire, and focus stays on the control.
   const groupMark = toolCalls.length;
   await groupControl("By date").focus();
   await alice.goBack();
-  await expect(alice).toHaveURL(at("?group=none"));
+  await expect(alice).toHaveURL(at("&group=none"));
   await expect(alice.locator(".library-group")).toHaveCount(0);
   await alice.goForward();
-  await expect(alice).toHaveURL(at(""));
+  await expect(alice).toHaveURL(at());
   await expect(heading("Today")).toBeVisible();
   await expect(groupControl("By date")).toBeFocused();
   assert.deepEqual(
@@ -1535,7 +1538,7 @@ try {
   );
   const backMark = toolCalls.length;
   await alice.goBack();
-  await expect(alice).toHaveURL(at(""));
+  await expect(alice).toHaveURL(at());
   await expect(heading("Today")).toBeVisible({ timeout: 30000 });
   assert.deepEqual(
     await listingsSince(backMark),
@@ -1551,11 +1554,11 @@ try {
   await expect(alice.locator("html")).toHaveClass(/dark/);
   await expect(heading("Today")).toBeVisible({ timeout: 60000 });
   await groupControl("By Project").click();
-  await expect(heading("Shared with you")).toBeVisible();
+  await expect(heading("Loose Pages")).toBeVisible();
   await alice.screenshot({ path: `${shots}/library-desktop-dark.png` });
   await alice.emulateMedia({ colorScheme: "light" });
   // The shortcut opens on the grid, and the library's address drops it.
-  await alice.goto(`${origin}/pages?group=project&grid=1`);
+  await alice.goto(`${at("&group=project")}&grid=1`);
   const aliceDisplay = alice.getByRole("group", { name: "Display" });
   await expect(aliceDisplay.getByRole("button", { name: "Grid view" })).toHaveAttribute(
     "aria-pressed",
@@ -1568,12 +1571,12 @@ try {
       .locator(".index-card")
       .getByRole("link", { name: "Alpha survey", exact: true }),
   ).toBeVisible();
-  await expect(alice).toHaveURL(at("?group=project"));
+  await expect(alice).toHaveURL(at("&group=project"));
   await aliceDisplay.getByRole("button", { name: "List view" }).click();
   await expect(alice.locator(".index-grid")).toHaveCount(0);
   complete("?grid=1 opens the library on the grid");
   await alice.reload();
-  await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
+  await expect(heading("Loose Pages")).toBeVisible({ timeout: 60000 });
   await expect(aliceDisplay.getByRole("button", { name: "List view" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -1613,12 +1616,12 @@ try {
   const narrow = await alicePhone.newPage();
   phones.set("alice-phone", narrow);
   narrow.on("pageerror", (error) => report.errors.push(error.message));
-  await narrow.goto(`${origin}/pages?group=project`);
+  await narrow.goto(at("&group=project"));
   // The nav says Pages; on a phone the heading is for screen readers only.
-  await expect(narrow.getByRole("heading", { level: 1, name: /^All Pages/ })).toBeAttached({
+  await expect(narrow.getByRole("heading", { level: 1, name: /^Your Pages/ })).toBeAttached({
     timeout: 60000,
   });
-  await expect(narrow.getByRole("heading", { level: 2, name: /^Shared with you/ })).toBeVisible({
+  await expect(narrow.getByRole("heading", { level: 2, name: /^Loose Pages/ })).toBeVisible({
     timeout: 30000,
   });
   await narrow.setViewportSize({ width: 320, height: 844 });
@@ -1675,7 +1678,7 @@ try {
   await sortSegment(narrow, "Title").tap();
   await expect(sortSegment(narrow, "Title")).toHaveAttribute("aria-pressed", "true");
   await narrow.screenshot({ path: `${shots}/library-phone-sort-title.png` });
-  await expect(narrow).toHaveURL(`${origin}/pages?sort=title&group=project`);
+  await expect(narrow).toHaveURL(at("&sort=title&group=project"));
   const dashboardSearch = narrow.getByRole("searchbox", { name: "Search Pages" });
   await dashboardSearch.fill("Alpha survey");
   await expect(narrow.getByRole("link", { name: "Alpha survey", exact: true })).toBeVisible();
@@ -1785,7 +1788,7 @@ try {
     await expect(tab.locator(".account-actions")).toBeVisible({
       timeout: 60000,
     });
-    await tab.goto(`${origin}/project/${team.project_id}`);
+    await tab.goto(`${origin}/project/${team.project_id}?doc=1`);
     await expect(tab.locator("wg-content").first()).toContainText("Where the team writes.", {
       timeout: 30000,
     });
@@ -1800,7 +1803,7 @@ try {
     await teamList.getByRole("button", { name: /\d+ Pages?/ }).click();
     await expect(teamList.getByRole("button", { name: "New Page" })).toHaveCount(0);
     // A viewer's Project listing makes no Page: no New Page in its head.
-    await tab.goto(`${origin}/?project=${team.project_id}`);
+    await tab.goto(`${origin}/project/${team.project_id}`);
     await expect(tab.locator(".library-project-banner button.library-project-about")).toBeVisible();
     await expect(tab.locator(".library-project-banner h1")).toBeVisible();
     await expect(tab.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
@@ -1840,17 +1843,17 @@ try {
     const { pathname } = new URL(request.url());
     if (pathname.startsWith("/chunks/")) freshChunks.push(pathname);
   });
-  await fresh.goto(`${origin}/projects`);
+  await fresh.goto(`${origin}/`);
   const freshCover = fresh
-    .getByRole("list", { name: "Projects" })
-    .getByRole("link", { name: title });
+    .locator("main.library-home")
+    .getByRole("link", { name: title, exact: true });
   await expect(freshCover).toBeVisible({ timeout: 60000 });
   await expect.poll(() => freshChunks.includes(editorChunk), { timeout: 30000 }).toBe(true);
-  // From that fresh /projects load, which warms the editor, into the Project
+  // From that fresh Home load, which warms the editor, into the Project
   // and one of its Pages: an agent's caret shows.
-  // The cover leads to the Project's listing, whose intro links its content.
+  // The row leads to the Project's listing, whose intro links its content.
   await freshCover.tap();
-  await expect(fresh).toHaveURL(/\/\?project=prj_/);
+  await expect(fresh).toHaveURL(projectListingAddress(origin, project.project_id));
   await fresh.locator("a.library-project-edit").tap();
   const inProject = fresh.getByRole("navigation", { name: `Pages in ${title}` });
   await expect(fresh.locator("wg-content").first()).toContainText("Where the launch lives.");
@@ -1862,12 +1865,11 @@ try {
   });
   await agentEdits(fresh, roadmap.page_id, "What ships when.", "What ships when, and why.");
   await fresh.goBack();
-  await expect(fresh).toHaveURL(projectUrl(origin, project));
+  await expect(fresh).toHaveURL(projectAddress(origin, project.project_id));
   await fresh.goBack();
-  await expect(fresh).toHaveURL(`${origin}/?project=${project.project_id}`);
+  await expect(fresh).toHaveURL(projectListingAddress(origin, project.project_id));
   await fresh.goBack();
-  await expect(fresh).toHaveURL(`${origin}/projects`);
-  await fresh.goto(`${origin}/`);
+  await expect(fresh).toHaveURL(`${origin}/`);
   await expect(fresh.locator(".index-nav")).toHaveCount(0);
   await expect(fresh.locator(".pages-trigger")).toHaveCount(0);
   await expect(fresh.getByRole("searchbox", { name: "Search Pages" })).toBeVisible();
@@ -1882,7 +1884,7 @@ try {
   await fresh.screenshot({ path: `${output}/pages-library-mobile.png` });
   await phoneContext.close();
   complete(
-    "A fresh /projects load starts the editor after the session answer, a Page in its Project shows an agent's caret, and / opens the Pages library",
+    "A fresh Home load starts the editor after the session answer, a Page in its Project shows an agent's caret, and Back returns to the Pages library",
   );
 
   // Agent caret glide (viewer/caret-glide.ts), an experiment behind ?glide=1.
@@ -2073,19 +2075,23 @@ try {
   assert.equal(cycle.body.code, "placement_cycle");
   complete("move_page nested a Page under a shared one for its owner, not for an API key");
 
-  // A person creates a Project from /projects, then moves a loose Page into
+  // A person creates a Project from the header's New menu, then moves a loose Page into
   // it from the Page's menu on a phone. The Page keeps its heads, its sub-page
   // follows, and it moves on to Your items and back over MCP.
   const notesTitle = "Conference notes " + Date.now();
-  await owner.goto(`${origin}/projects`);
-  await owner.getByRole("button", { name: "New Project", exact: true }).click();
+  await owner.goto(`${origin}/`);
+  await owner.locator(NEW_MENU).click();
+  await owner
+    .locator("header details.header-new .menu-popover")
+    .getByRole("button", { name: "Project", exact: true })
+    .click();
   const creator = owner.getByRole("dialog", { name: "New Project" });
   await creator.getByLabel("Title").fill(notesTitle);
   await creator.getByLabel(/Description/).fill("Talks and hallway notes.");
   await owner.screenshot({ path: `${output}/new-project-dialog.png` });
   await creator.getByRole("button", { name: "Create Project" }).click();
   await expect(owner.getByLabel("Page title")).toHaveValue(notesTitle, { timeout: 30000 });
-  await expect(owner).toHaveURL(new RegExp(`/project/prj_`));
+  await expect(owner).toHaveURL(/\/project\/prj_[0-9a-f-]+(\/[A-Za-z0-9_-]+)?\?doc=1$/);
   const notesProject = (await ok("owner", "list_projects")).projects.find(
     (entry) => entry.title === notesTitle,
   );
@@ -2241,7 +2247,7 @@ try {
   await expect(member.locator(".account-actions")).toBeVisible();
   // The app shell can paint before the signed-in browser has listed its Projects.
   // Opening the invitation's Project waits for the normal claim on Project access.
-  await member.goto(`${origin}/project/${leaseProject.project_id}`);
+  await member.goto(`${origin}/project/${leaseProject.project_id}?doc=1`);
   await expect(
     member.getByRole("link", { name: "Inherited lease Page", exact: true }),
   ).toBeVisible();

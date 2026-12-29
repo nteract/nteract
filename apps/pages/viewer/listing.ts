@@ -1,5 +1,5 @@
-// Interprets listing-machine.ts for the Pages library and /projects, and
-// projects their rows.
+// Interprets listing-machine.ts for the Pages library and a Page's
+// sub-pages, and projects their rows.
 //
 // The store holds the machine state and the rows on screen. A page of rows
 // reaches the store only through the machine's `show` effect (or `paint`, for
@@ -29,7 +29,7 @@ import {
   normalizePagesQuery,
   pageLinkPath,
   pageTitleSlug,
-  projectListingPath,
+  projectPath,
   unlistedCopyShows,
 } from "../shared/routes.ts";
 
@@ -580,33 +580,6 @@ export const pagesRequest =
   };
 
 /**
- * One /projects request. list_projects has no search or filter, so
- * `params` is unused. `first()`, when given, answers the first page: the
- * shell's shared list_projects request (project-list.ts), so /projects and
- * the shell never ask for it twice.
- */
-export const projectsRequest =
-  (
-    call: ListingToolCall,
-    {
-      limit = PROJECTS_PER_REQUEST,
-      first,
-    }: { limit?: number; first?: () => Promise<unknown> } = {},
-  ) =>
-  async ({ cursor }: { cursor?: string | null }) => {
-    const result = (
-      !cursor && first
-        ? await first()
-        : await call("list_projects", { limit, ...(cursor ? { cursor } : {}) })
-    ) as ListingToolResult;
-    return {
-      items: result.projects ?? [],
-      cursor: nextCursor(result),
-      ...(typeof result.principal === "string" ? { principal: result.principal } : {}),
-    };
-  };
-
-/**
  * When a Page was last active: the time the Last activity sort orders by, so
  * the Last activity column and the date groups agree with the row order.
  * list_pages items carry `content_updated_at` (when the Page host last
@@ -666,7 +639,7 @@ export function pageRow(
       ? {
           id: projectId,
           title: projectTitles.get(projectId) || "Project",
-          href: projectListingPath(projectId),
+          href: projectPath(projectId),
         }
       : null,
     shared: page.shared === true,

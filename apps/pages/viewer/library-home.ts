@@ -5,7 +5,7 @@
 //
 // Home is the top level of a drive: one list of the account's Projects and
 // its loose Pages, mixed. A Page in a Project shows inside that Project's
-// listing (routes.ts projectListingPath), not here.
+// listing (routes.ts projectPath), not here.
 //
 // A listed Project carries no member count and no activity time of its own.
 // What Home says about a Project:
@@ -23,7 +23,7 @@
 // them (`loose_count`), so their count is exact once an answer carried it.
 import { toDate } from "./relative-time.ts";
 import { dateGroup, groupAccent, groupRows } from "./library-groups.ts";
-import { LIBRARY_SORTS, projectListingPath } from "../shared/routes.ts";
+import { LIBRARY_SORTS, projectPath } from "../shared/routes.ts";
 
 type TimeInput = import("./relative-time.ts").TimeInput;
 type TimeFormatOptions = import("./relative-time.ts").TimeFormatOptions;
@@ -53,7 +53,7 @@ export type HomeCount = { count: number; exact: boolean };
 export type HomeProject<T> = HomeCount & {
   id: string;
   title: string;
-  /** The Project's listing (projectListingPath). */
+  /** The Project's listing (projectPath). */
   href: string;
   /** groupAccent's accent for the Project, "1" to "6". */
   accent: string;
@@ -62,8 +62,6 @@ export type HomeProject<T> = HomeCount & {
   shared: boolean;
   /** Its newest loaded Pages, for the cover. */
   previews: T[];
-  /** The Project's description, where a cover shows it (/projects). */
-  description?: string;
 };
 /** One line of Home: a Project, or a loose Page. */
 export type HomeEntry<T> =
@@ -154,7 +152,7 @@ export function projectCovers<T extends HomeRow>(
       return {
         id: project.project_id,
         title: project.title || "Untitled",
-        href: projectListingPath(project.project_id),
+        href: projectPath(project.project_id),
         accent: groupAccent({ key: `project:${project.project_id}` }).accent,
         activityAt: laterActivity(newest, own),
         shared,
@@ -339,12 +337,10 @@ export function projectLine(entry: Extract<HomeEntry<unknown>, { kind: "project"
 }
 
 /**
- * "12 Pages", "1 Page", or "50+ Pages" for a floor (project-covers.ts).
- * Null when nothing is known: no row of the place has loaded and more could.
+ * "12 Pages" or "1 Page". Null when the count is unknown (projectCovers).
  */
 export function pageCountLabel({ count, exact }: HomeCount): string | null {
-  if (!exact && count === 0) return null;
-  return `${count}${exact ? "" : "+"} ${count === 1 && exact ? "Page" : "Pages"}`;
+  return exact ? `${count} ${count === 1 ? "Page" : "Pages"}` : null;
 }
 
 /**

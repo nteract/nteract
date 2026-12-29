@@ -6,34 +6,49 @@
 // screen never says the target exists.
 //
 //   none ─refused─▶ shown ─cleared─▶ none
+//                     shown ─projects─▶ listed ─cleared─▶ none
 //
 // States:
 // - none: no refusal on screen.
-// - shown: `{ kind, targetId, principal }`. `kind` is "page" or "project",
-//   `targetId` the id the address named, and `principal` the account the
-//   host refused. The driver clears it when the signed-in account changes,
-//   so a refusal on screen is always the signed-in account's.
+// - shown: `{ kind, targetId, principal, unlisted }`. `kind` is "page" or
+//   "project", `targetId` the id the address named, and `principal` the
+//   account the host refused. The driver clears it when the signed-in account
+//   changes, so a refusal on screen is always the signed-in account's.
+//   `unlisted` says an answer of the account's Projects lacked a refused
+//   Project.
+// - listed: `{ targetId, principal }`. The refused Project is among the
+//   account's Projects again, so the driver opens it again, which clears
+//   this.
 //
 // Events:
 // - refused `{ refusal }`: noAccessRefusal's answer for a failed open. A
 //   newer refusal replaces the one on screen.
+// - projects `{ projectIds }`: the account's Projects, as list_projects
+//   answered. Only a Project seen missing and then present is listed: a list
+//   that holds a refused Project throughout may be out of date.
 // - cleared: a navigation started, a session installed, or the signed-in
 //   account changed.
 //
-// The driver owns navigation home. Signing in again is a browser navigation.
+// The driver owns navigation. Signing in again is a browser navigation.
 
 export type NoAccessKind = "page" | "project";
 export type NoAccessRefusal = { kind: NoAccessKind; targetId: string; principal: string };
 export type NoAccessState =
   | { name: "none" }
-  | { name: "shown"; kind: NoAccessKind; targetId: string; principal: string };
+  | { name: "shown"; kind: NoAccessKind; targetId: string; principal: string; unlisted: boolean }
+  | { name: "listed"; targetId: string; principal: string };
 export type NoAccessEvent =
   | { type: "refused"; refusal?: Partial<NoAccessRefusal> | null }
+  | { type: "projects"; projectIds: readonly string[] }
   | { type: "cleared" };
 
-export const STATES: readonly ("none" | "shown")[] = Object.freeze(["none", "shown"]);
+export const STATES: readonly NoAccessState["name"][] = Object.freeze(["none", "shown", "listed"]);
 
-export const EVENTS: readonly ("refused" | "cleared")[] = Object.freeze(["refused", "cleared"]);
+export const EVENTS: readonly NoAccessEvent["type"][] = Object.freeze([
+  "refused",
+  "projects",
+  "cleared",
+]);
 
 export const NO_ACCESS_INITIAL: Readonly<NoAccessState> = Object.freeze({ name: "none" });
 
@@ -47,7 +62,15 @@ export function noAccessStep(state: NoAccessState, event: NoAccessEvent): NoAcce
     case "refused": {
       const { kind, targetId, principal } = event.refusal ?? {};
       if ((kind !== "page" && kind !== "project") || !targetId || !principal) return state;
-      return { name: "shown", kind, targetId, principal };
+      return { name: "shown", kind, targetId, principal, unlisted: false };
+    }
+    case "projects": {
+      if (state.name !== "shown" || state.kind !== "project") return state;
+      const listed = event.projectIds.includes(state.targetId);
+      if (!listed) return state.unlisted ? state : { ...state, unlisted: true };
+      return state.unlisted
+        ? { name: "listed", targetId: state.targetId, principal: state.principal }
+        : state;
     }
     case "cleared":
       return state.name === "none" ? state : NO_ACCESS_INITIAL;

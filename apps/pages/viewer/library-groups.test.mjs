@@ -86,7 +86,7 @@ test("Project groups: each Project, Your items, Shared with you, and this device
     key: `project:${launch}`,
     label: "Launch",
     projectId: launch,
-    href: `/?project=${launch}`,
+    href: `/project/${launch}`,
   });
   assert.equal(projectGroup(pageRow({ page_id: id(2) }, titles)), ITEMS_GROUP);
   assert.equal(

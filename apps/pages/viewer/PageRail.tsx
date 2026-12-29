@@ -17,12 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import "./page-rail.css";
-import {
-  isPlainNavigation,
-  pageLinkPath,
-  pageTitleSlug,
-  projectListingPath,
-} from "../shared/routes.ts";
+import { isPlainNavigation, pageLinkPath, pageTitleSlug, projectPath } from "../shared/routes.ts";
 import { groupAccent } from "./library-groups.ts";
 import {
   railShown,
@@ -182,7 +177,7 @@ function TreeLevel({
         <a
           className="page-rail-item page-rail-project"
           data-accent={accentOf(project.project_id)}
-          href={projectListingPath(project.project_id)}
+          href={projectPath(project.project_id)}
           title={`Show ${name}’s Pages`}
         >
           <Boxes size={16} aria-hidden="true" />
@@ -342,7 +337,7 @@ function ProjectsLevel({
                     : "page-rail-item page-rail-project-row"
                 }
                 data-accent={accentOf(item.project_id)}
-                href={projectListingPath(item.project_id)}
+                href={projectPath(item.project_id)}
                 title={titled(item.title)}
                 aria-current={current ? "true" : undefined}
                 onClick={

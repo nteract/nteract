@@ -24,7 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   LIBRARY_DEFAULTS,
   LIBRARY_SORTS,
-  projectListingPath,
+  projectDocumentPath,
   projectPath,
 } from "../shared/routes.ts";
 import {
@@ -326,7 +326,7 @@ export function ProjectBanner({
             {description && !shown && <span className="sr-only"> about {title}</span>}
           </button>
           {(description || shown) && (
-            <a className="library-project-edit" href={projectPath(project.project_id)}>
+            <a className="library-project-edit" href={projectDocumentPath(project.project_id)}>
               <Mark size={14} aria-hidden="true" />
               {canEdit ? "Edit" : "Open"}
               <span className="sr-only"> {title}</span>
@@ -401,7 +401,7 @@ export function MatchingProjects({
                 {onOpenProject ? (
                   <a
                     className="library-matching-project-link"
-                    href={projectListingPath(project.project_id)}
+                    href={projectPath(project.project_id)}
                     onClick={follow(() => onOpenProject(project.project_id))}
                   >
                     {title}

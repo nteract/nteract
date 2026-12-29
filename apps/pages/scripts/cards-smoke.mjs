@@ -134,8 +134,10 @@ async function cardsFor(page, ids, timeout = 30_000) {
 }
 
 /** Open the library as a grid and check that a reload remembers the shortcut. */
-async function openGrid(page) {
-  await page.goto(`${origin}/pages?grid=1`);
+async function openGrid(page, list = "/") {
+  const address = new URL(list, origin);
+  address.searchParams.set("grid", "1");
+  await page.goto(address.href);
   await expect(page.getByRole("button", { name: "Grid view" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -359,7 +361,7 @@ try {
     ["wide", owner],
     ["narrow", phone],
   ]) {
-    await page.goto(`${origin}/pages?grid=1`);
+    await page.goto(`${origin}/?grid=1`);
     for (const spec of created)
       await expect(card(page, spec.title).locator(".page-card-preview")).toBeVisible({
         timeout: 30000,
@@ -427,7 +429,7 @@ try {
     await owner.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
     await expect(owner.locator(".library-view")).toBeVisible({ timeout: 60000 });
     const landed = (await probe(owner)).titles;
-    await owner.goto(`${origin}/pages?grid=1`);
+    await owner.goto(`${origin}/?grid=1`);
     await expect(owner.getByRole("heading", { name: "Get started", exact: true })).toBeVisible({
       timeout: 30000,
     });
@@ -447,9 +449,9 @@ try {
     assert.ok(!Object.values(records).some((record) => record.principal === session));
     // Sign out through the app: every record goes.
     await owner.locator("summary[aria-label=Account]").click();
-    // Signing out loads /pages again, the address it is already at, so the
-    // address can't tell the two documents apart. The old one may also draw the
-    // signed-out screen before it goes: wait for the next one, then its screen.
+    // Signing out loads /pages, where a signed-out visitor stays. The old
+    // document may draw the signed-out screen before it goes: wait for the
+    // next one, then its screen.
     const reloaded = owner.waitForEvent("load", { timeout: 30000 });
     await owner.getByRole("button", { name: "Sign out" }).click();
     await reloaded;
@@ -495,7 +497,9 @@ try {
   assert.equal(forAlice.body.principal, alicePrincipal);
   assert.ok(forAlice.body.cards[shared], "the member reads the shared card");
   for (const id of ids.slice(1)) assert.equal(forAlice.body.cards[id], null, "unshared: null");
-  await openGrid(alice);
+  // Home (/) lists only her own Projects and Pages: the shared Page is under
+  // Shared with you, as one list by date.
+  await openGrid(alice, "/?show=shared&group=none");
   await expect(card(alice, "Launch plan").locator(".page-card-preview h1")).toContainText(
     "Goals for the release",
     { timeout: 30000 },
@@ -545,7 +549,8 @@ try {
   await alice.route("**/api/tools", (route) =>
     toolsHeld ? heldTools.push(route) : route.continue(),
   );
-  await alice.reload();
+  // Home lists a draft only this device holds; Shared with you lists none.
+  await alice.goto(`${origin}/`);
   await expect(card(alice, "Device draft")).toBeVisible({ timeout: 30000 });
   await expect
     .poll(() => heldTools.length, { message: "the library asked the server", timeout: 30000 })

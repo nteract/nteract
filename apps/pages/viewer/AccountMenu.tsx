@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowUpRight, Files, LogOut, Plug, Unplug, UserRound } from "lucide-react";
 import { accountLinks, type AccountLink } from "../shared/account-links.ts";
-import { PAGES_PATH } from "../shared/routes.ts";
+import { libraryPath } from "../shared/routes.ts";
 import { AppearanceControls } from "./AppearanceControls.tsx";
 import { follow } from "./IndexViews.tsx";
 import { LazyDialogBoundary } from "./LazyDialogBoundary.tsx";
@@ -97,7 +97,7 @@ export function AccountMenu({
               <a
                 className="account-usage"
                 data-level={usage.level}
-                href={PAGES_PATH}
+                href={libraryPath({ access: "owned" })}
                 onClick={follow(() => {
                   closeMenu();
                   onShowPages();

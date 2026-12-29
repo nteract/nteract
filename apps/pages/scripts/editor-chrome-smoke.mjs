@@ -943,7 +943,7 @@ try {
   await expect(inGroup.locator('a[aria-current="page"]')).toContainText("Project note 1");
   await inGroup.getByRole("option", { name: `Open Project ${projectTitle}` }).click();
   await expect(goTo).toHaveCount(0);
-  await expect(a).toHaveURL(new RegExp(`/project/${groupProject}`));
+  await expect(a).toHaveURL(new RegExp(`/project/${groupProject}(/[A-Za-z0-9_-]+)?\\?doc=1$`));
   complete("Go to's empty field lists the Project's Pages and Recent, a few rows each");
 
   assert.deepEqual(report.errors, []);

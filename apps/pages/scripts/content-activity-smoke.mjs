@@ -175,7 +175,7 @@ async function signedInTab() {
 async function inboxLink(label, timeout = 30_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
-    await tab.goto(origin + "/pages");
+    await tab.goto(origin + "/");
     const link = tab.locator("a.library-inbox");
     // The count arrives after the library paints. Wait for its answer before
     // deciding to load again: a reload drops the request in flight.
@@ -371,7 +371,7 @@ async function checkInbox(pageId, title) {
   assert.equal(nextAnswer.unread.waiting, 0);
   assert.equal(nextAnswer.unread.total, 0);
   await expect(next).toHaveCount(0);
-  await tab.goto(origin + "/pages");
+  await tab.goto(origin + "/");
   await expect(tab.locator("a.library-inbox")).toHaveAttribute("aria-label", "Inbox");
   await expect(tab.locator(".library-inbox-count")).toHaveCount(0);
   complete("Next waiting thread opens the other Page on its passage, and the count reaches zero");

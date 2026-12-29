@@ -1,7 +1,7 @@
 /**
- * One paged listing (list_pages or list_projects) as a state machine.
+ * One paged listing (list_pages) as a state machine.
  *
- * The Pages library and /projects each run one. The rows themselves live
+ * The Pages library and a Page's sub-pages (SubPages.tsx) each run one. The rows themselves live
  * beside this state in Listing (listing.ts); the machine owns which request
  * is in flight, the cursor for the next page, and whether a failure lost the
  * first page or only the next one.
