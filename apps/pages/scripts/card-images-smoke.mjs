@@ -305,8 +305,8 @@ try {
   await shoot(alice, "card-images-member.png");
   complete("The member's grid shows the image");
 
-  // Hold the first answer across a full navigation. The shared slot can
-  // paint from IndexedDB, but the separate image record cannot.
+  // Hold the first answer across a full navigation. Shared with you paints
+  // nothing from this device, and the separate image record cannot paint.
   const reload = Promise.withResolvers();
   const holdReload = async (route) => {
     if (route.request().postDataJSON()?.operation === "list_pages") await reload.promise;
@@ -324,7 +324,6 @@ try {
     await alice.reload();
     assert.equal((await request).headers()["x-pages-card-theme"], undefined);
     await alice.clock.resume();
-    await expect(alice.locator(".index-card-held").first()).toBeVisible();
     await expect(card(alice, TITLE)).toHaveCount(0);
     await expect(alice.locator("img.page-card-image")).toHaveCount(0);
   } finally {

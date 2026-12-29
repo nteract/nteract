@@ -240,7 +240,8 @@ try {
     "Distinct OIDC accounts; private defaults; owner invite UI; viewer/editor admission",
   );
   // The owner's and the viewer's open tabs stay open beside these.
-  await leaveUnedited(viewer, "/?show=shared");
+  // One list by date: by person, a shared Page is a person-card, not a row.
+  await leaveUnedited(viewer, "/?show=shared&group=none");
   await leaveUnedited(owner, "/?show=owned");
   {
     // An owner edit in a tab that ends before its receipt lands. Only that
