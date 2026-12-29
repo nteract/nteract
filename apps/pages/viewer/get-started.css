@@ -335,6 +335,8 @@
    the example shows before any scrolling. "Blank Page" does New Page's job
    here. */
 @media (max-width: 640px) {
+  /* The phone navigation immediately above the heading already links Home. */
+  .library-view:has(.get-started) > .index-back-link,
   body:has(.get-started) .library-list-heading .library-list-create,
   body:has(.get-started) .library-list-heading > button {
     display: none;

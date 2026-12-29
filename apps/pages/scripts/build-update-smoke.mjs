@@ -217,7 +217,7 @@ try {
   await owner.keyboard.insertText(" Checkpointed.");
   await paragraph(owner, "Deploy garden. Before deploy. During deploy. Checkpointed.");
   await owner.getByRole("link", { name: PRODUCT_NAME, exact: true }).click();
-  await expect(owner.getByRole("heading", { name: "Pages", exact: true })).toBeVisible();
+  await expect(owner.getByRole("heading", { name: /^Home\b/, level: 1 })).toBeVisible();
   await owner.evaluate(() => {
     window.__pagesBeforeReload = true;
   });
@@ -263,7 +263,7 @@ try {
     "Deploy garden. Before deploy. During deploy. Checkpointed. After banner.",
   );
   await owner.getByRole("link", { name: PRODUCT_NAME, exact: true }).click();
-  await expect(owner.getByRole("heading", { name: "Pages", exact: true })).toBeVisible();
+  await expect(owner.getByRole("heading", { name: /^Home\b/, level: 1 })).toBeVisible();
   await expect.poll(() => receipts.inFlight, { timeout: 15000 }).toBeGreaterThan(0);
   let loadedAt = 0;
   owner.once("load", () => {

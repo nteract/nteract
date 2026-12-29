@@ -23,6 +23,22 @@
   margin-bottom: 0;
   border-bottom: 0;
 }
+/* When controls wrap, keep the intro with its heading above them. */
+@media (max-width: 960px) {
+  .library-project-banner {
+    display: flex;
+    flex-direction: column;
+  }
+  .library-project-banner .library-list-heading {
+    display: contents;
+  }
+  .library-project-intro {
+    margin-top: 0.5rem;
+  }
+  .library-project-banner .library-options {
+    margin-bottom: 1rem;
+  }
+}
 .library-project-banner-desc {
   display: -webkit-box;
   max-width: 70ch;

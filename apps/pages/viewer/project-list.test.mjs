@@ -441,3 +441,42 @@ test("retitle patches a remembered Project in place and leaves idle or unrelated
   assert.equal(list.retitle("prj_unknown", "Other"), false);
   assert.equal(shown(), same, "no-op retitle keeps the same snapshot reference");
 });
+
+test("Home and /projects share every cursor, with each Project listed once", async () => {
+  const { list, calls, shown } = harness();
+  const first = list.request("alice");
+  const projects = Array.from({ length: 100 }, (_, i) => ({ project_id: String(i) }));
+  calls[0].resolve({ principal: "alice", projects, next_cursor: "next" });
+  await settle();
+  assert.equal(list.request("alice"), first);
+  assert.deepEqual(calls[1].args, { limit: 100, cursor: "next" });
+  assert.equal(shown().status, "loading");
+  const last = { project_id: "100", role: "editor" };
+  calls[1].resolve({ principal: "alice", projects: [projects[0], last] });
+  const result = await first;
+  assert.equal(result.next_cursor, null);
+  assert.deepEqual(result.projects, [...projects, last]);
+  assert.deepEqual(shown().projects, result.projects);
+});
+
+test("a cursor cannot mix accounts, loop or continue a superseded walk", async () => {
+  for (const reason of ["changed", "missing", "loop", "reset"]) {
+    const { list, calls, shown, others } = harness();
+    const result = list.request("alice");
+    calls[0].resolve({ principal: "alice", projects: [{ project_id: "1" }], next_cursor: "next" });
+    await settle();
+    if (reason === "reset") list.reset();
+    calls[1].resolve({
+      principal: reason === "changed" ? "bob" : reason === "missing" ? undefined : "alice",
+      projects: [{ project_id: "2" }],
+      next_cursor: reason === "reset" ? "other" : "next",
+    });
+    if (reason === "changed") assert.equal((await result).projects, undefined);
+    else await assert.rejects(result);
+    await settle();
+    assert.equal(calls.length, 2);
+    assert.equal(others.length, Number(reason === "changed"));
+    assert.equal(shown().status, reason === "reset" ? "idle" : "failed");
+    assert.deepEqual(shown().projects, []);
+  }
+});

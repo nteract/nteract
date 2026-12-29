@@ -15,6 +15,7 @@ import { useEffect, useId, useMemo } from "react";
 import { Folder } from "lucide-react";
 import { ActivityTime, GridCard, PageRow, follow } from "./IndexViews.tsx";
 import { PageCardPreview } from "./PageCardPreview.tsx";
+import { ROLE_LABELS } from "./sharing-roles.ts";
 import { SHARED_GROUP } from "./library-groups.ts";
 import { homeCardRows, pageCountLabel, projectLine } from "./library-home.ts";
 import { usePageCard } from "./use-page-card.ts";
@@ -112,10 +113,10 @@ export function LibraryHome({
               key={entry.id}
               row={entry.row}
               now={now}
-              access={false}
+              access={!!entry.row.shared}
               place={false}
               priority={first.has(entry.id)}
-              defer={false}
+              defer={busy && entry.row.shared}
               onOpen={onOpen}
               onWarm={onWarm}
               cards={cards}
@@ -123,7 +124,19 @@ export function LibraryHome({
               backfill={backfill}
             />
           ) : (
-            <PageRow key={entry.id} row={entry.row} now={now} onOpen={onOpen} onWarm={onWarm} />
+            <PageRow
+              key={entry.id}
+              row={entry.row}
+              now={now}
+              onOpen={onOpen}
+              onWarm={onWarm}
+              access={
+                entry.row.shared &&
+                entry.row.role && (
+                  <span className="index-row-access">{ROLE_LABELS[entry.row.role]}</span>
+                )
+              }
+            />
           ),
         );
         return (

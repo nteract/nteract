@@ -302,7 +302,7 @@ const warmEditor = () => editor.start();
 // App is mounted. `recovering` says a recovery is running, which asks for the
 // account's Projects itself.
 const accountHooks = { otherAccount: () => {}, generation: () => 0, recovering: () => false };
-// The account's Projects, one list_projects request shared by the library's
+// The account's Projects, one list_projects walk shared by the library's
 // Project filter, the Browse picker, Move to… and /projects.
 const projectList = new ProjectList({
   call: tool,
@@ -1191,6 +1191,17 @@ function App() {
   const reportListing = (visit: number, principal: string | null) => (message: string) => {
     if (indexCurrent(visit, principal)) setError(message);
   };
+  // Following a Project from /pages uses the link's Home address.
+  // Sorting or searching an existing listing keeps its original base.
+  const libraryDestination = (
+    route: Extract<PageRoute, { kind: "home" | "pages" }>,
+    library: LibraryView,
+  ) =>
+    library.projectId &&
+    library.projectId !== NO_PROJECT &&
+    library.projectId !== route.library.projectId
+      ? "/"
+      : libraryBase(route);
   /** A view chosen in the library: the address and the visit's view follow
    * it, so Back, a reload, or a remount after a failed Page open show it
    * again. A choice pushes a history entry; a typed search replaces it. A
@@ -1201,8 +1212,13 @@ function App() {
     (library: LibraryView, { replace }: { replace?: boolean } = {}) => {
       const route = readPageRoute(location.href);
       if (!indexCurrent(visit, principal) || !isLibraryRoute(route)) return;
-      setIndex((current) => (current?.visit === visit ? { ...current, library } : current));
-      writeRoute(libraryPath(libraryBase(route), library), { replace, state: { pageId: null } });
+      const base = libraryDestination(route, library);
+      setIndex((current) =>
+        current?.visit === visit
+          ? { ...current, kind: base === "/" ? "home" : "pages", library }
+          : current,
+      );
+      writeRoute(libraryPath(base, library), { replace, state: { pageId: null } });
     };
   /** The library's view at an address no visit owns: after a Page closed
    * without navigating (moved to Trash, say), / shows the library. */
@@ -1211,7 +1227,10 @@ function App() {
   const followAddress = (library: LibraryView, { replace }: { replace?: boolean } = {}) => {
     const route = readPageRoute(location.href);
     if (host.current || !isLibraryRoute(route)) return;
-    writeRoute(libraryPath(libraryBase(route), library), { replace, state: { pageId: null } });
+    writeRoute(libraryPath(libraryDestination(route, library), library), {
+      replace,
+      state: { pageId: null },
+    });
     setAddressTick((tick) => tick + 1);
   };
   const reportAddressListing = (message: string) => {

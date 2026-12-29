@@ -1058,8 +1058,7 @@ test("an address with a Project lists the Pages in that Project under its name, 
   await app.unmount();
 
   // An address naming a Project the account's Projects don't hold still
-  // filters: list_projects' first page may not have it yet (created a moment
-  // ago, or past the first 50). Only list_pages can say it's unknown.
+  // filters: list_projects may predate its creation. Only list_pages can say it's unknown.
   for (const projects of [[], PROJECTS.filter((project) => project.project_id !== prjNotes)]) {
     const unknown = await mount(
       createElement(
@@ -1077,6 +1076,37 @@ test("an address with a Project lists the Pages in that Project under its name, 
     assert.equal(unknown.host.querySelector(".library-filter-notice"), null);
     await unknown.unmount();
   }
+});
+
+test("entering a shared Project hides previous rows and shows roles in either display", async () => {
+  const pending = deferred();
+  const props = libraryProps({
+    tool: async (operation, args) =>
+      operation !== "list_pages"
+        ? {}
+        : args.project_id
+          ? pending.promise
+          : { pages: [{ page_id: id(1), title: "Loose Page" }] },
+    projects: [{ project_id: projectId, title: "Launch", role: "viewer" }],
+    clock: fixedClock(),
+  });
+  const app = await mount(createElement(Library, props));
+  const { host } = app;
+  assert.deepEqual(text(host, ".index-row-link"), ["Loose Page"]);
+  await app.rerender(createElement(Library, { ...props, view: { projectId } }));
+  await settle();
+  assert.deepEqual(text(host, ".index-row-link"), []);
+  await act(async () =>
+    pending.resolve({ pages: [{ page_id: id(2), title: "Inside", shared: true, role: "viewer" }] }),
+  );
+  await settle();
+  assert.deepEqual(text(host, ".index-row-link"), ["Inside"]);
+  assert.deepEqual(text(host, ".index-row-access"), ["Can view"]);
+  await click(button(host, "Grid view"));
+  await settle();
+  assert.deepEqual(text(host, ".index-card-access"), ["Can view"]);
+  await click(button(host, "List view"));
+  await app.unmount();
 });
 
 test("Read more folds a Project's own content open in place, and Show less folds it back", async () => {
@@ -1124,7 +1154,7 @@ test("Read more folds a Project's own content open in place, and Show less folds
       `/project/${projectId}`,
     );
     await click(about());
-    assert.deepEqual(asked, [`/api/connect?project=${projectId}&sync=automerge&preview=1`]);
+    assert.deepEqual(asked, [`/api/projects/${projectId}/intro`]);
     assert.equal(about().textContent, "Show less");
     assert.equal(about().getAttribute("aria-expanded"), "true");
     assert.equal(region().id, about().getAttribute("aria-controls"));
@@ -1165,7 +1195,7 @@ test("Read more folds a Project's own content open in place, and Show less folds
     assert.equal(region().hidden, true);
     assert.equal(host.querySelector(".library-project-edit"), null);
     await click(about());
-    assert.equal(asked.at(-1), `/api/connect?project=${prjNotes}&sync=automerge&preview=1`);
+    assert.equal(asked.at(-1), `/api/projects/${prjNotes}/intro`);
     assert.equal(host.querySelector(".library-project-edit").textContent, "Open Notes");
 
     // A read folded away never shows, nor does it when another is asked.

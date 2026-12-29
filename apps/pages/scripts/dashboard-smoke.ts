@@ -372,12 +372,12 @@ try {
       .locator(".library-matching-projects")
       .getByRole("link", { name: "Quartz Field Guide", exact: true }),
   ).toBeVisible();
-  // A matching Project opens its Project; nothing here filters the list by it.
+  // A matching Project leads to the same listing as a Home cover.
   await expect(
     page
       .locator(".library-matching-projects")
       .getByRole("link", { name: "Quartz Field Guide", exact: true }),
-  ).toHaveAttribute("href", `/project/${quartzProject.project_id}`);
+  ).toHaveAttribute("href", `/?project=${quartzProject.project_id}`);
   await expect(page.getByRole("button", { name: /^Filter Pages in/ })).toHaveCount(0);
   await expect(listHead.getByRole("heading", { level: 1 })).toContainText("Search results");
   await expect(
@@ -406,7 +406,12 @@ try {
   await expect(newMenu).toBeVisible();
   await page.screenshot({ path: `${output}/dashboard-search-860-dark.png` });
   await page.setViewportSize({ width: 1280, height: 800 });
-  complete("Header search deduplicates hits, shows editorial Projects, and holds at 860px split");
+  await page.locator(".library-matching-project-link").click();
+  await expect(page).toHaveURL(`${origin}/?project=${quartzProject.project_id}`);
+  await expect(banner).toContainText("Quartz Field Guide");
+  await page.goBack();
+  await expect(headerSearch).toHaveValue("quartz");
+  complete("Header search deduplicates hits, opens Project listings and holds at 860px split");
 
   // 4. Trash shares the exact 1200px column, opens with no stale search, and
   //    typing in header search from Trash returns directly to the library with

@@ -235,10 +235,10 @@ const refusal = async (promise) => {
   assert.fail("the read should reject");
 };
 
-test("the read asks the Project's discovery for its preview, and takes nothing else", async () => {
+test("the read asks for the Project's passive preview, and takes nothing else", async () => {
   const { asked, result } = read(() => Response.json(body));
   assert.deepEqual(await result, { ...intro, truncated: false });
-  assert.deepEqual(asked, [[`/api/connect?project=${TIDE}&sync=automerge&preview=1`, true]]);
+  assert.deepEqual(asked, [[`/api/projects/${TIDE}/intro`, true]]);
 });
 
 test("a 401, 403 or 404 is a refusal no retry can change", async () => {

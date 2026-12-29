@@ -1,6 +1,6 @@
 // What Home (/) lists: a presentation over the rows the library has loaded
-// (pageRow in listing.ts) and the account's Projects (list_projects' first
-// page), never a request of its own. Pure: the caller passes both, and says
+// (pageRow in listing.ts) and the account's Projects (list_projects),
+// never a request of its own. Pure: the caller passes both, and says
 // whether the listing reached its end.
 //
 // Home is the top level of a drive: one list of the account's Projects and
@@ -88,7 +88,7 @@ export type HomeListing<T> = {
   /** The entries in the sort's order: under date headings for a dated sort,
    * otherwise one section with no label. */
   sections: HomeSection<T>[];
-  /** How many Projects list_projects' first page named. */
+  /** How many Projects list_projects named. */
   projects: number;
   /** The account's loose Pages. */
   loose: HomeCount;
@@ -270,8 +270,7 @@ export function homeEntries<T extends HomeRow>(
  * - "outside": the account may not add to the Project listed. The Page is
  *   in no Project, and the menu says so.
  * - "unknown": the Project listed is not among `projects`, because
- *   list_projects has not answered, failed, or its first page left the
- *   Project out. The menu offers no Page rather than guess the place.
+ *   list_projects has not answered, failed, or omitted the Project. The menu offers no Page rather than guess the place.
  */
 export function newPagePlace<P extends HomeProjectInput>(
   projectId: string | null | undefined,

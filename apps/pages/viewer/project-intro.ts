@@ -1,17 +1,7 @@
-// Reads a Project's intro for project-intro-machine.ts: the read-only
-// preview of the Project's own content (model/page-preview.ts), from the
-// discovery request a Project route's head script makes (early-session.ts).
-//
-// The read is /api/connect, which is an admission, not a passive read. It
-// goes through the content Page's admission queue. There it can claim a
-// pending invitation for the account, repair an index report the Page still
-// owes, record a member's name the Page had not observed, and retry a
-// pending title projection. It records an "opened" only when the account's
-// access comes from an organization, a domain or a signed-in link. It opens
-// no sync session, and the Project's document makes its own discovery when
-// it opens.
+// Read the Project's preview without opening a session or claiming an
+// invitation. The gateway resolves the Project's content for this account.
 import { isPagePreview, type BootPreviewData } from "./boot-preview.ts";
-import { previewAnswer, projectConnectUrl } from "./early-session.ts";
+import { previewAnswer } from "./early-session.ts";
 import { request, type RequestRuntimeOptions } from "./request.ts";
 
 export type ProjectIntro = BootPreviewData & { truncated?: boolean };
@@ -53,7 +43,7 @@ export async function readProjectIntro(
   runtime?: RequestRuntimeOptions,
 ): Promise<ProjectIntro> {
   const body = await request(
-    `${projectConnectUrl(projectId)}&preview=1`,
+    `/api/projects/${encodeURIComponent(projectId)}/intro`,
     { signal },
     runtime,
   ).catch((error: unknown) => {

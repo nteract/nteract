@@ -1,7 +1,7 @@
 /**
- * The signed-in account's Projects (list_projects' first page), shared by the
+ * The signed-in account's Projects (all list_projects pages), shared by the
  * shell: the library's Project filter and Project labels, the Browse picker,
- * Move to… and the first page of /projects all read one request. A request
+ * Move to… and /projects all share one walk. A request
  * made while another for the same account is in flight joins it.
  *
  * States:
@@ -308,6 +308,32 @@ export class ProjectList {
     return true;
   }
 
+  // Keep one request key across cursors. Publish only a complete answer,
+  // under one account. A Project moved during the walk may occur twice.
+  async #fetch(key: string): Promise<ProjectListAnswer> {
+    const limit = PROJECTS_PER_REQUEST;
+    const first = await this.#call("list_projects", { limit });
+    let cursor = first.next_cursor;
+    if (!cursor) return first;
+    if (!inFlight(this.#state) || this.#state.key !== key) throw Error(REJECT.stale);
+    if (!first.principal) throw Error("Missing account on paginated Projects");
+    if (first.principal !== this.#state.principal) return { principal: first.principal };
+    const projects = new Map(first.projects?.map((project) => [project.project_id, project]));
+    const seen = new Set<string>();
+    while (cursor) {
+      if (typeof cursor !== "string" || seen.has(cursor)) throw Error("Invalid Projects cursor");
+      seen.add(cursor);
+      const next = await this.#call("list_projects", { limit, cursor });
+      if (!inFlight(this.#state) || this.#state.key !== key) throw Error(REJECT.stale);
+      if (!next.principal) throw Error("Missing account on paginated Projects");
+      if (next.principal !== first.principal) return { principal: next.principal };
+      for (const project of next.projects ?? [])
+        if (!projects.has(project.project_id)) projects.set(project.project_id, project);
+      cursor = next.next_cursor;
+    }
+    return { ...first, projects: [...projects.values()], next_cursor: null };
+  }
+
   #run(effect: ProjectListEffect) {
     switch (effect.type) {
       case "clear":
@@ -324,12 +350,7 @@ export class ProjectList {
       case "fetch": {
         const { key } = effect;
 
-        let promise: Promise<ProjectListAnswer>;
-        try {
-          promise = Promise.resolve(this.#call("list_projects", { limit: PROJECTS_PER_REQUEST }));
-        } catch (error) {
-          promise = Promise.reject(error);
-        }
+        const promise = this.#fetch(key);
         this.#flight = { key, promise };
         promise.then(
           (answer) => {

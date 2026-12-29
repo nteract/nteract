@@ -138,7 +138,10 @@ try {
     await expect(main.locator("a.index-back-link")).toHaveAttribute("href", "/");
     await expect(main.locator("a.index-back-link")).toHaveText(/Home/);
     if ((view.viewportSize()?.width ?? 1280) < 600) {
-      const box = await main.locator("a.index-back-link").boundingBox();
+      const home = (await main.locator(".get-started").count())
+        ? view.getByRole("navigation", { name: "Lists" }).getByRole("link", { name: "Home" })
+        : main.locator("a.index-back-link");
+      const box = await home.boundingBox();
       assert.ok((box?.height ?? 0) >= 44, `the phone's Home link is ${box?.height}px tall`);
     }
     await expect(main.locator("h1")).toContainText(title);
@@ -477,7 +480,6 @@ try {
   const main = view.locator("main");
   const lists = view.getByRole("navigation", { name: "Lists" });
   for (const [link, address, title] of [
-    ["All Pages", "/pages", "All Pages"],
     ["Shared with you", SHARED, "Shared with you"],
     ["Trash", "/trash", "Trash"],
   ]) {
@@ -489,7 +491,7 @@ try {
     await expect(view).toHaveURL(`${origin}/`);
     await expect(lists).toBeVisible();
   }
-  complete("Home's three links open their lists, and each Home link returns");
+  complete("Shared with you and Trash open their lists, and each Home link returns");
 
   // Trash is an address: Back leaves it, Forward returns, a reload keeps it.
   await view.goto(`${origin}/`);
@@ -549,13 +551,9 @@ try {
     await view.waitForLoadState("networkidle");
     await capture(view, `unknown-address-many-${width}-${scheme}`);
   }
-  assert.equal(
-    await view
-      .locator(`a[href*="project=${projects[0]}"], a[href*="project=${projects[1]}"]`)
-      .count(),
-    0,
-    "nothing on Home links to a Project filter",
-  );
+  for (const project of projects) {
+    await expect(view.locator(`main.library-home a[href="/?project=${project}"]`)).toHaveCount(1);
+  }
   complete("All Pages groups by Project and lists; a Project filter and a bad address still open");
 
   assert.deepEqual(report.errors, [], `unexpected pageerrors: ${report.errors.join("; ")}`);

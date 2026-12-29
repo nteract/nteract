@@ -5385,7 +5385,8 @@ previews on a tint of its accent. Home's note counts the Loose Pages from
 `list_pages`' `loose_count`.
 
 Home draws the loose Pages as soon as rows are known, from this device or the
-host, and the Projects join the list when `list_projects` answers. If that
+host. The Projects join once the shared `list_projects` request has followed
+all cursors for the account. If that
 request fails, Home says "Your Projects didn’t load." with Try again above
 the loose Pages. "No Projects or Pages of your own yet." shows only when
 every row has loaded and `list_projects` answered; until then Load more
@@ -5401,11 +5402,11 @@ description cut to three lines with a "Read more" button, or "About this
 Project" when it has none. The button folds the Project's own content open in
 place, read-only, under the description, and "Show less" folds it back
 ([project-intro-machine.ts](viewer/project-intro-machine.ts)). The content is
-the preview from `/api/connect?project=<id>&preview=1`
-([project-intro.ts](viewer/project-intro.ts)), for the library's account. That
-request is an admission, not a passive read: it can claim a pending
-invitation, and records an "opened" when access comes from an organization,
-a domain or a signed-in link. A loaded intro is kept through a fold and
+a preview from `GET /api/projects/<id>/intro`
+([project-intro.ts](viewer/project-intro.ts)), for the library's browser session.
+The gateway checks Project access and resolves the content Page. Its host
+checks read access before returning the preview, without claiming invitations
+or recording an open. A loaded intro is kept through a fold and
 dropped when the banner shows another Project. It shows a shimmer while it
 loads. A failed read says "The intro didn’t load." with Try again; a 401, 403
 or 404, an answer for another account or one with no preview says "This
@@ -5420,7 +5421,7 @@ Beside the button a link leads to the content as a document at
 description shows that link once the intro is open.
 The listing has Sort and the display and no grouping switch. Its Pages draw
 as Home's do (`LibraryHome`): plain date headings under Last activity, no
-Project column, and cards that do not name the Project. The header's search covers the
+Project column, and cards that do not name the Project. Shared rows and cards show the reader's role. The header's search covers the
 Project when the account owns it ("Search in <name>"); for a Project another
 person owns it searches everything. Breadcrumbs, the Project link over a
 Page, the rail's Project links, a Project in Go to, a matching Project in a

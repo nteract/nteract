@@ -587,7 +587,8 @@ export function Library({
   const chooseRef = useRef(choose);
   chooseRef.current = choose;
   /** A Project's name was followed: its listing shows, with no search. */
-  const showProject = (projectId: string) => choose({ projectId, access: null, query: "" });
+  const showProject = (projectId: string) =>
+    choose({ ...LIBRARY_DEFAULTS, projectId, sort: listing.params().sort });
 
   // Card previews for grid mode, on Home and in a list, one loader per mount.
   // List mode never asks, and neither does a grid that doesn't know its account.
@@ -691,10 +692,14 @@ export function Library({
   // shared them. Of rows held over, only shared ones show, and the skeleton
   // stands in when none do. Rows this list's own answer brought all show.
   const shared = view.params.access === "shared";
+  // Previous results can include loose Pages and other Projects. Never
+  // present them as members of the Project whose first page is in flight.
+  const inProject = !!params.projectId && params.projectId !== NO_PROJECT;
   const heldOver = shared && view.searching;
   const listRows = useMemo(
-    () => (heldOver ? rows.filter((row) => row.shared) : rows),
-    [heldOver, rows],
+    () =>
+      inProject && view.searching ? EMPTY : heldOver ? rows.filter((row) => row.shared) : rows,
+    [inProject, view.searching, heldOver, rows],
   );
   const visibleRows = useMemo(
     () => (textHitIds ? listRows.filter((row) => row.local || !textHitIds.has(row.id)) : listRows),
@@ -709,7 +714,6 @@ export function Library({
   const byPerson = shared && personView(group, params.sort);
   // A Project's listing is every row's Project, so it groups by date alone,
   // under Home's headings, and a search of it is one list.
-  const inProject = !!params.projectId && params.projectId !== NO_PROJECT;
   const shownGroup: LibraryGroup = inProject
     ? !params.query && groupApplies("date", params.sort)
       ? "date"
@@ -789,8 +793,7 @@ export function Library({
     [overview, rows, projects, chosen.sort, now, complete, looseTotal],
   );
   // A `project` list_pages refused as one the account can't list. The
-  // account's Projects can't decide it: they are list_projects' first page,
-  // and a Project created a moment ago may not be in them yet.
+  // account's Projects may not yet include one created a moment ago.
   const unknownProject =
     !!chosen.projectId &&
     view.failureCode === PROJECT_NOT_FOUND &&

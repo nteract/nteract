@@ -707,7 +707,7 @@ try {
     .getByRole("link", { name: `Project ${title}` })
     .click();
   // A row's Project label shows that Project's listing in place.
-  await expect(owner).toHaveURL(`${origin}/pages?project=${project.project_id}`);
+  await expect(owner).toHaveURL(`${origin}/?project=${project.project_id}`);
   await expect(owner.locator(".library-project-banner h1")).toContainText(title);
   await owner.goBack();
   await expect(owner).toHaveURL(`${origin}/pages`);

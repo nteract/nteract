@@ -147,6 +147,7 @@ for (const direct of [false, true])
       // A direct grant reads by document ID only, as a plain Page; the
       // project_id selector never widens it to the Project.
       if (direct) {
+        assert.equal((await readIntro(w, "member", project)).status, 404);
         const selected = await w.call("member", "read_page", { project_id: project.project_id });
         assert.equal(selected.status, 404, JSON.stringify(selected.body));
         assert.equal(selected.body.code, "project_not_found");
@@ -196,6 +197,34 @@ for (const direct of [false, true])
       );
     });
 
+async function readIntro(w, who, project, person = true) {
+  const path = `/api/projects/${project.project_id}/intro`;
+  return worker.fetch(
+    new Request(`https://pages.invalid${path}`, {
+      headers: await w.credential(who, path, undefined, person),
+    }),
+    w.env,
+  );
+}
+
+test("a Project intro is a private browser read of the resolved content", async (t) => {
+  const w = await world(t);
+  const project = await w.createProject("Launch");
+  const answer = await readIntro(w, "owner", project);
+  assert.equal(answer.status, 200);
+  assert.equal(answer.headers.get("cache-control"), "no-store");
+  const body = await answer.json();
+  assert.deepEqual(Object.keys(body).sort(), ["identity", "preview"]);
+  assert.deepEqual(body.identity, { principal: w.owner });
+  assert.equal(body.preview.title, "Launch");
+  assert.equal((await readIntro(w, "owner", project, false)).status, 403);
+  assert.equal((await readIntro(w, "stranger", project)).status, 404);
+  assert.equal((await grant(w, project, "viewer")).status, 200);
+  assert.equal((await readIntro(w, "member", project)).status, 200);
+  assert.equal((await grant(w, project, null, false, 1)).status, 200);
+  assert.equal((await readIntro(w, "member", project)).status, 404);
+});
+
 test("Project lookup neither claims invitations nor creates discovery hints", async (t) => {
   const w = await world(t);
   const project = await w.createProject();
@@ -218,6 +247,7 @@ test("Project lookup neither claims invitations nor creates discovery hints", as
   const discovery = await w.catalogStorage(w.member).list({ prefix: "project-discovery/" });
   // A direct grant plus an unclaimed invitation is not Project read access,
   // and the selector check never claims the invitation.
+  assert.equal((await readIntro(w, "member", project)).status, 404);
   const selected = await w.call("member", "read_page", { project_id: project.project_id });
   assert.equal(selected.status, 404, JSON.stringify(selected.body));
   assert.deepEqual(await storage.get("space/record"), before);
@@ -628,6 +658,7 @@ test("reading content by project_id never claims a member's pending invitation",
   assert.equal(invited.status, 200, JSON.stringify(invited.body));
   const storage = w.projects.get(project.project_id).ctx.storage;
   const before = await storage.get("space/record");
+  assert.equal((await readIntro(w, "member", project)).status, 200);
   for (const address of [{ project_id: project.project_id }, { page_id: project.document_id }]) {
     const read = await w.call("member", "read_page", address);
     assert.equal(read.status, 200, JSON.stringify(read.body));
