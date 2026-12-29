@@ -233,6 +233,8 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
         `view_type ${view_type} doesn't match ${isModule ? "module" : "spec"}; omit view_type.`,
       );
     if (isModule) {
+      if (Object.hasOwn(fields, "files"))
+        fail("invalid_view", "set_view uses data for source bindings. Rename files to data.");
       if (isMap(fields.models)) {
         for (const [id, child] of Object.entries(fields.models)) {
           if (isMap(child) && Object.hasOwn(child, "files"))

@@ -809,6 +809,46 @@ test("a CSV source reads back with its media type and no column summary", async 
   assert.doesNotMatch(overSingle.body.error, /sources:true/);
 });
 
+test("only a detailed read of an older module explains how to save its bindings", async (t) => {
+  const { doc, comments, revisions } = fixture(t);
+  const module = { source_id: "main" };
+  const files = { rows: { source_id: "table", revision: "3" } };
+  const readSpec = (spec) =>
+    readTool(
+      doc,
+      "read_page",
+      { view_id: "widget", views: true },
+      {
+        commentsDoc: comments,
+        revisions,
+        views: {
+          ids: () => ["widget"],
+          doc: () => ({
+            title: "Chart",
+            media_type: MODULE_MEDIA_TYPE,
+            revision: "7",
+            data: {},
+            producer: { kind: "edit_page", at: "2026-11-15T00:00:00.000Z", by: {} },
+            spec: JSON.stringify(spec),
+          }),
+        },
+      },
+    );
+  const old = await readSpec({ module, models: { child: { module, files } } });
+  const current = await readSpec({ module, models: { child: { module, data: files } } });
+  assert.equal(old.status, 200);
+  assert.equal(current.body.view_hint, undefined);
+  assert.match(old.body.view_hint, /files.*data.*view_revision/);
+  assert.deepEqual(old.body.view, current.body.view);
+  assert.deepEqual(old.body.views, current.body.views);
+  assert.deepEqual(old.body.view.models.child.data, files);
+  const mixed = await readSpec({ module, files, data: {} });
+  assert.match(mixed.body.view_hint, /both files and data/);
+  assert.deepEqual(mixed.body.view.files, files);
+  assert.deepEqual(mixed.body.view.data, {});
+  assert.equal(mixed.body.views[0].dependencies_unavailable, true);
+});
+
 test("a malformed widget keeps Page reads and its repair revision available", async (t) => {
   const { doc, comments, revisions } = fixture(t);
   const placed = A.change(doc, (draft) =>
