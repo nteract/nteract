@@ -5,10 +5,16 @@ import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 import { PRODUCT_NAME } from "../shared/product.ts";
 
-/** A Page's card in Home's Jump back in. Home can show a Page in a second
- * section too. */
+/** A loose Page's entry on Home, as a row or as a card. */
+/** The header's New menu, and its first choice: a Page in no Project. */
+const NEW_MENU = "header details.header-new > summary";
+async function newPage(page) {
+  await page.locator(NEW_MENU).click();
+  await page.locator("header details.header-new .menu-popover button").first().click();
+}
+
 const homeLink = (page, title) =>
-  page.locator(".home-recent").getByRole("link", { name: new RegExp(title) });
+  page.locator("main.library-home .home").getByRole("link", { name: new RegExp(title) });
 const origin = localSmokeOrigin(process.env.PAGES_ORIGIN || "http://localhost:9894");
 const browser = await launchSmokeBrowser();
 const errors = [];
@@ -33,7 +39,7 @@ try {
   const page = await context.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(origin + "/api/auth/login");
-  await expect(page.getByRole("button", { name: "New Page", exact: true })).toBeVisible();
+  await expect(page.locator(NEW_MENU)).toBeVisible();
   let release;
   const gate = new Promise((resolve) => {
     release = resolve;
@@ -45,7 +51,7 @@ try {
     await route.continue().catch(() => {});
   });
   const started = performance.now();
-  await page.getByRole("button", { name: "New Page", exact: true }).click();
+  await newPage(page);
   await expect(titleInput(page)).toBeFocused({ timeout: 3000 });
   const titleReadyMs = Math.round(performance.now() - started);
   // An untitled Page has no slug: its address is the bare link.
@@ -119,7 +125,7 @@ try {
   await expect(editor(page)).toContainText("A second peer joined.");
   // A new draft must publish edits from its first live session, without a reload.
   await page.getByRole("link", { name: PRODUCT_NAME, exact: true }).click();
-  await page.getByRole("button", { name: "New Page", exact: true }).click();
+  await newPage(page);
   await expect(titleInput(page)).toBeFocused();
   // An empty Page shows no prompt text: nothing to mistake for the caret's line.
   await expect(page.locator("wg-placeholder")).toHaveCount(0);
@@ -182,7 +188,7 @@ try {
       }),
     }),
   );
-  await page.getByRole("button", { name: "New Page", exact: true }).click();
+  await newPage(page);
   await expect(titleInput(page)).toBeFocused();
   const rejectedId = new URL(page.url()).pathname.split("/")[2];
   await page.getByLabel("Document actions", { exact: true }).click();
@@ -203,9 +209,9 @@ try {
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
   await page.unroute("**/api/auth/session");
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(page.locator(`.home-recent a[href^="/p/${plainId}"]`)).toBeVisible();
+  await expect(page.locator(`.home a[href^="/p/${plainId}"]`)).toBeVisible();
   // Trash in one tab must survive the other tab's final local checkpoint.
-  await page.locator(`.home-recent a[href^="/p/${plainId}"]`).click();
+  await page.locator(`.home a[href^="/p/${plainId}"]`).click();
   await peer.goto(plainUrl);
   await expect(editor(peer)).toHaveText("Written and saved without reopening.");
   await saved(page);
@@ -216,9 +222,9 @@ try {
   // An open tab of the owner learns the Page moved to Trash.
   await expect(peer.getByText("This Page is in Trash.")).toBeVisible({ timeout: 20000 });
   await peer.getByRole("link", { name: PRODUCT_NAME, exact: true }).click();
-  await expect(peer.locator(`.home-recent a[href^="/p/${plainId}"]`)).toHaveCount(0);
+  await expect(peer.locator(`.home a[href^="/p/${plainId}"]`)).toHaveCount(0);
   await page.reload();
-  await expect(page.locator(`.home-recent a[href^="/p/${plainId}"]`)).toHaveCount(0);
+  await expect(page.locator(`.home a[href^="/p/${plainId}"]`)).toHaveCount(0);
   // A link with any slug opens the same Page. The address takes the Page's
   // own title as its slug, the tab shows that title, and an in-page heading
   // link works.
@@ -276,7 +282,7 @@ try {
   // Back and Forward between the library and the titled Page.
   await peer.getByRole("link", { name: PRODUCT_NAME, exact: true }).click();
   await expect(peer).toHaveURL(origin + "/");
-  const row = peer.locator(`.home-recent a[href^="/p/${slugged.page_id}"]`);
+  const row = peer.locator(`.home a[href^="/p/${slugged.page_id}"]`);
   await expect(row).toHaveAttribute("href", `/p/${slugged.page_id}/Third-name-${stamp}`);
   await peer.goBack();
   await expect(peer).toHaveURL(`${thirdUrl}#the-plan`);

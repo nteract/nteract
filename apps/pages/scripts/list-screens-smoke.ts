@@ -3,9 +3,9 @@
 //   1. Each starts with the Home link, then its heading, with no tab row and
 //      no Project chit bar: All Pages (/pages), a search, Shared with you
 //      (/?show=shared), Loose Pages and Trash (/trash).
-//   2. Home reaches All Pages, Shared with you and Trash by its three links,
-//      and each list's Home link returns.
-//   3. New Page heads All Pages and Loose Pages, not Shared with you.
+//   2. Every screen has the dashboard's links (Home, Shared with you, Trash)
+//      with the current one marked, and each list's Home link returns.
+//   3. The header's New menu makes Pages and Projects; no list head does.
 //   4. All Pages keeps the list display and By Project, whose loose group is
 //      "Loose Pages". Shared with you offers no By Project.
 //   5. Trash opens from its address, survives a reload and Back leaves it.
@@ -133,12 +133,15 @@ try {
   });
 
   /** The head every list screen has, and the chrome none of them has. */
-  const head = async (title: string, create: boolean) => {
+  const head = async (title: string, current: string | null = null) => {
     const main = view.locator("main");
     await expect(main.locator("a.index-back-link")).toHaveAttribute("href", "/");
     await expect(main.locator("a.index-back-link")).toHaveText(/Home/);
     if ((view.viewportSize()?.width ?? 1280) < 600) {
-      const box = await main.locator("a.index-back-link").boundingBox();
+      const home = (await main.locator(".get-started").count())
+        ? view.getByRole("navigation", { name: "Lists" }).getByRole("link", { name: "Home" })
+        : main.locator("a.index-back-link");
+      const box = await home.boundingBox();
       assert.ok((box?.height ?? 0) >= 44, `the phone's Home link is ${box?.height}px tall`);
     }
     await expect(main.locator("h1")).toContainText(title);
@@ -148,7 +151,11 @@ try {
     await expect(view.getByRole("group", { name: "Show" })).toHaveCount(0);
     await expect(
       main.locator(".library-list-heading").getByRole("button", { name: "New Page" }),
-    ).toHaveCount(create ? 1 : 0);
+    ).toHaveCount(0);
+    await expect(view.locator("header details.header-new > summary")).toBeVisible();
+    const marked = view.locator('nav.home-lists a[aria-current="page"]');
+    if (current) await expect(marked).toHaveText(current);
+    else await expect(marked).toHaveCount(0);
   };
 
   /** Each screen at one stage, in every width and scheme. */
@@ -166,10 +173,8 @@ try {
 
       await view.goto(`${origin}/`);
       const lists = view.getByRole("navigation", { name: "Lists" });
-      await expect(lists.getByRole("link", { name: "All Pages" })).toHaveAttribute(
-        "href",
-        "/pages",
-      );
+      await expect(lists.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
+      await expect(lists.locator('a[aria-current="page"]')).toHaveText("Home");
       await expect(lists.getByRole("link", { name: "Shared with you" })).toHaveAttribute(
         "href",
         SHARED,
@@ -180,26 +185,24 @@ try {
       await view.goto(`${origin}/pages`);
       const all = counts.mine + counts.shared;
       // On a phone (<= 640px, matching get-started.css) the empty Get started
-      // screen hides the heading's New Page button so the preview starts above
-      // the fold; Blank Page takes its place.
-      const phoneGetStarted = !all && width <= 640;
+      // screen offers Blank Page above the fold.
       if (all) await expect(main.locator(".library-list-note")).toHaveText(pages(all));
       else {
         await expect(main).toContainText("Get started");
-        if (phoneGetStarted)
+        if (width <= 640)
           await expect(main.getByRole("button", { name: "Blank Page" })).toBeVisible();
       }
-      await head("All Pages", !phoneGetStarted);
+      await head("All Pages");
       await shot("all-pages");
 
       await view.goto(`${origin}/pages?q=ledger`);
-      await head("Search results", true);
+      await head("Search results");
       if (counts.mine) await expect(main).toContainText("Shed ledger");
       else await expect(main).toContainText("No Pages match");
       await shot("search");
 
       await view.goto(`${origin}${SHARED}`);
-      await head("Shared with you", false);
+      await head("Shared with you", "Shared with you");
       await expect(view.getByRole("button", { name: "By Project" })).toHaveCount(0);
       await expect(view.getByRole("group", { name: "Group by" })).toHaveCount(0);
       if (counts.shared) {
@@ -217,12 +220,12 @@ try {
       await shot("shared");
 
       await view.goto(`${origin}${LOOSE}`);
-      await head("Loose Pages", true);
+      await head("Loose Pages");
       await shot("loose");
 
       await view.goto(`${origin}/trash`);
       await expect(view.locator("main.trash-view")).toBeVisible();
-      await head("Trash", false);
+      await head("Trash", "Trash");
       if (counts.trash) {
         await expect(main.getByRole("button", { name: "Empty Trash" })).toBeVisible();
         await expect(main.getByRole("button", { name: "Restore" })).toHaveCount(counts.trash);
@@ -477,7 +480,6 @@ try {
   const main = view.locator("main");
   const lists = view.getByRole("navigation", { name: "Lists" });
   for (const [link, address, title] of [
-    ["All Pages", "/pages", "All Pages"],
     ["Shared with you", SHARED, "Shared with you"],
     ["Trash", "/trash", "Trash"],
   ]) {
@@ -489,7 +491,7 @@ try {
     await expect(view).toHaveURL(`${origin}/`);
     await expect(lists).toBeVisible();
   }
-  complete("Home's three links open their lists, and each Home link returns");
+  complete("Shared with you and Trash open their lists, and each Home link returns");
 
   // Trash is an address: Back leaves it, Forward returns, a reload keeps it.
   await view.goto(`${origin}/`);
@@ -531,9 +533,9 @@ try {
       .click();
     await view.getByRole("button", { name: "By Project" }).click();
 
-    // A Project filter opens from its address, though nothing links to it.
+    // A Project's listing, at its older address too.
     await view.goto(`${origin}/pages?show=owned&project=${projects[0]}`);
-    await head("Project Pages", false);
+    await head("Harvest Supper");
     await expect(main.locator(".library-project-banner")).toContainText("Harvest Supper");
     await expect(main).toContainText("Harvest Supper: Plan");
     await expect(main).not.toContainText("Footpath Survey: Plan");
@@ -549,13 +551,9 @@ try {
     await view.waitForLoadState("networkidle");
     await capture(view, `unknown-address-many-${width}-${scheme}`);
   }
-  assert.equal(
-    await view
-      .locator(`a[href*="project=${projects[0]}"], a[href*="project=${projects[1]}"]`)
-      .count(),
-    0,
-    "nothing on Home links to a Project filter",
-  );
+  for (const project of projects) {
+    await expect(view.locator(`main.library-home a[href="/?project=${project}"]`)).toHaveCount(1);
+  }
   complete("All Pages groups by Project and lists; a Project filter and a bad address still open");
 
   assert.deepEqual(report.errors, [], `unexpected pageerrors: ${report.errors.join("; ")}`);

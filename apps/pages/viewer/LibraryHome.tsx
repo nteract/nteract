@@ -1,35 +1,31 @@
-// Home (/): what the account was last working on, over the rows the library
-// has loaded (Library.tsx) and its Projects. Jump back in, Project covers,
-// one card for Loose Pages, then Also changed with the way to the full list.
-// An account with no Projects gets Loose Pages as a list in the card's
-// place. A section with nothing to show is left out.
-// Its sections come from library-home.ts; this file only draws them.
+// Home (/): the top level of a drive, over the rows the library has loaded
+// (Library.tsx) and its Projects. One list of Projects and loose Pages,
+// mixed, in the sort's order, under date headings for a dated sort. A
+// Project leads to its listing; a Page opens. A Project's listing draws its
+// Pages the same way. The entries come from library-home.ts; this file only
+// draws them, as rows or as a grid by the display mode.
 //
-// Previews are the library grid's cards (use-page-card.ts): each asks for
-// its Page's card when it nears the viewport. A cover or thumbnail with no
-// card yet, or none to show, is a muted Page icon.
-import { type ReactNode, useEffect, useId, useMemo } from "react";
-import { Folder, Plus, UserRound } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { NO_PROJECT, PAGES_PATH, PROJECTS_PATH, libraryPath } from "../shared/routes.ts";
-import { ActivityTime, follow } from "./IndexViews.tsx";
+// A Page is the library's own row and card (IndexViews.tsx PageRow,
+// GridCard). A Project is a row beside them in the list, and its cover in the
+// grid, the one /projects draws (ProjectsIndex.tsx). Previews are the
+// library grid's cards (use-page-card.ts): each asks for its Page's card when
+// it nears the viewport. A cover with no card yet, or none to show, is a
+// muted Page icon. The list draws no previews and asks for none.
+import { useEffect, useId, useMemo } from "react";
+import { Folder } from "lucide-react";
+import { ActivityTime, GridCard, PageRow, follow } from "./IndexViews.tsx";
 import { PageCardPreview } from "./PageCardPreview.tsx";
-import { DEVICE_GROUP, SHARED_GROUP, groupAccent } from "./library-groups.ts";
-import {
-  HOME_PROJECTS,
-  HOME_RECENT,
-  LOOSE_PAGES,
-  homePreviewRows,
-  pageCountLabel,
-  projectsCaption,
-} from "./library-home.ts";
+import { ROLE_LABELS } from "./sharing-roles.ts";
+import { SHARED_GROUP } from "./library-groups.ts";
+import { homeCardRows, pageCountLabel, projectLine } from "./library-home.ts";
 import { usePageCard } from "./use-page-card.ts";
 import "./library-home.css";
 
 export type HomeRow = ReturnType<typeof import("./listing.ts").pageRow>;
-export type HomeSections = import("./library-home.ts").HomeSections<HomeRow>;
+export type HomeListing = import("./library-home.ts").HomeListing<HomeRow>;
 export type HomeProject = import("./library-home.ts").HomeProject<HomeRow>;
+type HomeEntry = import("./library-home.ts").HomeEntry<HomeRow>;
+type ProjectEntry = Extract<HomeEntry, { kind: "project" }>;
 type CardSources = {
   cards: import("./use-page-card.ts").PageCards;
   shrink: import("./use-page-card.ts").CardShrinkOffers;
@@ -39,260 +35,186 @@ type CardSources = {
 };
 type OpenPage = (pageId: string, options?: { slug?: string | null }) => void;
 export type LibraryHomeProps = CardSources & {
-  sections: HomeSections;
+  sections: HomeListing["sections"];
+  display: import("./display-mode.ts").DisplayMode;
   now: number;
+  /** How many of the grid's first Page cards load their images eagerly. */
+  eager: number;
+  /** What the entries are, for a list with no heading of its own. */
+  label?: string;
   onOpen: OpenPage;
-  onOpenProject: (projectId: string) => void;
+  /** Shows a Project's listing in place. Without it the link navigates. */
+  onShowProject?: (projectId: string) => void;
   onWarm?: () => void;
-  onCreateProject?: () => void;
-  onShowProjects?: () => void;
-  /** Go to the full list at /pages, in `view` when one is named. */
-  onShowAll?: (view?: { projectId: string }) => void;
-  /** Compact-viewport list links placed beside Jump back in when the header
-   * drops them below the wide breakpoint. */
-  listNav?: ReactNode;
 };
-
-/** The full list of the Pages in no Project. */
-const LOOSE_PATH = libraryPath(PAGES_PATH, { projectId: NO_PROJECT });
 
 export function LibraryHome({
   sections,
+  display,
   now,
+  eager,
+  label = "Projects and Pages",
   busy,
   cards,
   shrink,
   backfill,
   onOpen,
-  onOpenProject,
+  onShowProject,
   onWarm,
-  onCreateProject,
-  onShowProjects,
-  onShowAll,
-  listNav,
 }: LibraryHomeProps) {
-  const { recent, projects, projectTotal, projectsKnown, loose, also } = sections;
+  const grid = display === "grid";
   const sources = { cards, shrink, backfill, busy };
-  const previews = useMemo(() => homePreviewRows(sections), [sections]);
-  // Restored shared rows wait for list_pages, as in the grid.
+  const previews = useMemo(() => (grid ? homeCardRows(sections) : NO_ROWS), [grid, sections]);
+  // Restored shared rows wait for list_pages, as in the library's grid.
   useEffect(
     () => cards.arrange(busy ? previews.filter((row) => !row.shared) : previews),
     [cards, previews, busy],
   );
-  const recentId = useId();
-  const projectsId = useId();
-  const looseId = useId();
-  const alsoId = useId();
-  const open = { onOpen, onWarm };
-  const looseCount = loose?.exact ? pageCountLabel(loose) : null;
-  const showLoose = onShowAll && follow(() => onShowAll({ projectId: NO_PROJECT }));
+  const first = useMemo(
+    () =>
+      new Set(
+        sections
+          .flatMap((section) => section.rows)
+          .flatMap((entry) => (entry.kind === "page" ? [entry.id] : []))
+          .slice(0, eager),
+      ),
+    [sections, eager],
+  );
+  const prefix = useId();
   return (
-    <div className="home" aria-busy={busy}>
-      {recent.length > 0 && (
-        <section aria-labelledby={recentId}>
-          {listNav ? (
-            <div className="home-head home-recent-head">
-              <h2 className="home-heading" id={recentId}>
-                Jump back in
-              </h2>
-              <div className="home-head-end">{listNav}</div>
-            </div>
+    <div
+      className={`home library-results${grid ? "" : " index-table index-table-no-source"}`}
+      aria-busy={busy}
+    >
+      {!grid && (
+        <div className="index-columns" aria-hidden="true">
+          <span className="index-column-name">Name</span>
+          <span className="index-column-updated">Last activity</span>
+        </div>
+      )}
+      {sections.map((section, index) => {
+        const labelId = `${prefix}-${index}`;
+        const entries = section.rows.map((entry) =>
+          entry.kind === "project" ? (
+            grid ? (
+              <ProjectCover
+                key={entry.id}
+                project={entry.project}
+                line={projectLine(entry)}
+                now={now}
+                onOpen={onShowProject}
+                {...sources}
+              />
+            ) : (
+              <ProjectRow key={entry.id} entry={entry} now={now} onOpen={onShowProject} />
+            )
+          ) : grid ? (
+            <GridCard
+              key={entry.id}
+              row={entry.row}
+              now={now}
+              access={!!entry.row.shared}
+              place={false}
+              priority={first.has(entry.id)}
+              defer={busy && entry.row.shared}
+              onOpen={onOpen}
+              onWarm={onWarm}
+              cards={cards}
+              shrink={shrink}
+              backfill={backfill}
+            />
           ) : (
-            <h2 className="home-heading" id={recentId}>
-              Jump back in
-            </h2>
-          )}
-          <ul className="home-recent" aria-labelledby={recentId}>
-            {recent.map((row) => (
-              <RecentCard key={row.id} row={row} now={now} {...sources} {...open} />
-            ))}
-          </ul>
-        </section>
-      )}
-      {projectsKnown && (
-        <section aria-labelledby={projectsId}>
-          <div className="home-head">
-            <h2 className="home-heading" id={projectsId}>
-              Projects
-            </h2>
-            {projects.length > 0 && (
-              <span className="home-caption">{projectsCaption(projects.length, projectTotal)}</span>
-            )}
-            <span className="home-head-end">
-              {projectTotal > 0 && (
-                <a
-                  className="home-link"
-                  href={PROJECTS_PATH}
-                  onClick={onShowProjects && follow(onShowProjects)}
-                >
-                  All {projectTotal} {projectTotal === 1 ? "Project" : "Projects"}
-                </a>
-              )}
-              {onCreateProject && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="home-new-project bg-card"
-                  onClick={onCreateProject}
-                >
-                  <Plus size={15} aria-hidden="true" /> New Project
-                </Button>
-              )}
-            </span>
-          </div>
-          {projects.length > 0 ? (
-            <ul className="home-projects" aria-labelledby={projectsId}>
-              {projects.map((project) => (
-                <ProjectCover
-                  key={project.id}
-                  project={project}
-                  now={now}
-                  onOpenProject={onOpenProject}
-                  {...sources}
-                />
-              ))}
-            </ul>
-          ) : (
-            <p className="home-none">No Projects yet. A Project keeps related Pages together.</p>
-          )}
-        </section>
-      )}
-      {loose?.main && (
-        <section aria-labelledby={looseId}>
-          <div className="home-head home-loose-list-head">
-            <h2 className="home-heading" id={looseId}>
-              {LOOSE_PAGES}
-            </h2>
-            <span className="home-caption">
-              {looseCount ? `${looseCount}, not in a Project` : "Not in a Project"}
-            </span>
-            {loose.more && (
-              <span className="home-head-end">
-                <a className="home-link" href={LOOSE_PATH} onClick={showLoose}>
-                  {loose.exact ? `All ${loose.count} Loose Pages` : "All Loose Pages"}
-                </a>
-              </span>
-            )}
-          </div>
-          {loose.rows.length > 0 && (
-            <ul className="home-rows" aria-labelledby={looseId}>
-              {loose.rows.map((row) => (
-                <li key={row.id}>
-                  <a className="home-row home-row-plain" {...pageLink(row, open)}>
-                    <span className="home-row-title">{row.title}</span>
-                    <ActivityTime value={row.activityAt} now={now} />
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-      {loose && !loose.main && (
-        <section className="home-loose" aria-labelledby={looseId}>
-          <div className="home-loose-head">
-            <h2 className="home-loose-name" id={looseId}>
-              <UserRound size={17} aria-hidden="true" />
-              <a className="home-loose-link" href={LOOSE_PATH} onClick={showLoose}>
-                {LOOSE_PAGES}
-              </a>
-            </h2>
-            <p className="home-meta">
-              {looseCount ? `${looseCount}, not in a Project` : "Not in a Project"}
-            </p>
-          </div>
-          {loose.rows.length > 0 && (
-            <ul className="home-loose-pages" aria-labelledby={looseId}>
-              {loose.rows.map((row) => (
-                <LoosePage key={row.id} row={row} {...sources} {...open} />
-              ))}
-            </ul>
-          )}
-          {loose.more && (
-            <a className="home-link home-loose-all" href={LOOSE_PATH} onClick={showLoose}>
-              See all<span className="sr-only"> {LOOSE_PAGES}</span>
-            </a>
-          )}
-        </section>
-      )}
-      {(also.length > 0 || recent.length > 0) && (
-        <section aria-labelledby={also.length > 0 ? alsoId : undefined}>
-          <div className="home-head home-also-head">
-            {also.length > 0 && (
-              <h2 className="home-subheading" id={alsoId}>
-                Also changed
+            <PageRow
+              key={entry.id}
+              row={entry.row}
+              now={now}
+              onOpen={onOpen}
+              onWarm={onWarm}
+              access={
+                entry.row.shared &&
+                entry.row.role && (
+                  <span className="index-row-access">{ROLE_LABELS[entry.row.role]}</span>
+                )
+              }
+            />
+          ),
+        );
+        return (
+          <section key={section.key} aria-labelledby={section.label ? labelId : undefined}>
+            {section.label && (
+              <h2 className="library-text-heading" id={labelId}>
+                {section.label}
               </h2>
             )}
-            <span className="home-head-end">
-              <a
-                className="home-link"
-                href={PAGES_PATH}
-                onClick={onShowAll && follow(() => onShowAll())}
-              >
-                See everything that changed
-              </a>
-            </span>
-          </div>
-          {also.length > 0 && (
-            <ul className="home-rows" aria-labelledby={alsoId}>
-              {also.map((row) => (
-                <li key={row.id}>
-                  <a className="home-row" {...pageLink(row, open)}>
-                    <span className="home-row-title">{row.title}</span>
-                    <span className="home-row-where">
-                      <Place row={row} />
-                    </span>
-                    <ActivityTime value={row.activityAt} now={now} />
-                  </a>
-                </li>
-              ))}
+            <ul
+              className={grid ? "index-grid" : "index-list index-page-list"}
+              aria-labelledby={section.label ? labelId : undefined}
+              aria-label={section.label ? undefined : label}
+            >
+              {entries}
             </ul>
-          )}
-        </section>
-      )}
+          </section>
+        );
+      })}
     </div>
   );
 }
 
-/** A Page link's address and handlers, as the library's rows carry them. */
-const pageLink = (row: HomeRow, { onOpen, onWarm }: { onOpen: OpenPage; onWarm?: () => void }) => ({
-  href: row.href,
-  "data-warm-page": row.shared || row.local ? undefined : row.id,
-  onPointerDown: onWarm,
-  onClick: follow(() => onOpen(row.id, { slug: row.slug })),
-});
+const NO_ROWS: readonly HomeRow[] = Object.freeze([]);
 
 /**
- * Where a Page is: its Project behind the Project's accent dot, or Loose
- * Pages, Shared with you, or On this device. The name carries the meaning;
- * the dot only helps the eye find the Project again.
+ * A Project in list mode: its folder in the Project's accent, its name,
+ * which links the whole row to the Project's listing, the line under it
+ * (projectLine), and its last activity.
  */
-function Place({ row }: { row: HomeRow }) {
-  if (row.local) return <span className="home-place">{DEVICE_GROUP.label}</span>;
-  if (row.project)
-    return (
-      <span
-        className="home-place"
-        data-accent={groupAccent({ key: `project:${row.project.id}` }).accent}
-      >
-        <span className="project-chit-dot" aria-hidden="true" />
-        <span className="home-place-name">{row.project.title}</span>
-      </span>
-    );
-  return <span className="home-place">{row.shared ? SHARED_GROUP.label : LOOSE_PAGES}</span>;
+function ProjectRow({
+  entry,
+  now,
+  onOpen,
+}: {
+  entry: ProjectEntry;
+  now: number;
+  onOpen?: (projectId: string) => void;
+}) {
+  const { project } = entry;
+  const line = projectLine(entry);
+  return (
+    <li className="index-row index-page-row" data-accent={project.accent}>
+      <div className="index-cell-name">
+        <Folder className="index-row-icon home-project-icon" size={19} aria-hidden="true" />
+        <div className="index-row-body">
+          <a
+            className="index-row-link"
+            href={project.href}
+            onClick={onOpen && follow(() => onOpen(project.id))}
+          >
+            {project.title}
+          </a>
+          {(line || project.shared) && (
+            <p className="index-row-detail">
+              {line}
+              {line && project.shared && " · "}
+              {project.shared && SHARED_GROUP.label}
+            </p>
+          )}
+        </div>
+      </div>
+      <div className="index-cell-updated">
+        <ActivityTime value={project.activityAt} now={now} />
+      </div>
+    </li>
+  );
 }
 
 /** One preview: the element whose place on screen asks for the card. */
 function Preview({
   row,
   className,
-  priority = false,
   cards,
   shrink,
   backfill,
   busy,
-}: CardSources & { row: HomeRow; className: string; priority?: boolean }) {
+}: CardSources & { row: HomeRow; className: string }) {
   const { element, card, onImageLoaded } = usePageCard<HTMLDivElement>({
     row,
     cards,
@@ -302,61 +224,39 @@ function Preview({
   });
   return (
     <div className={className} ref={element} aria-hidden="true">
-      <PageCardPreview card={card} priority={priority} onImageLoaded={onImageLoaded} />
+      <PageCardPreview card={card} onImageLoaded={onImageLoaded} />
     </div>
   );
 }
 
-function RecentCard({
-  row,
-  now,
-  onOpen,
-  onWarm,
-  ...sources
-}: CardSources & { row: HomeRow; now: number; onOpen: OpenPage; onWarm?: () => void }) {
-  return (
-    <li className="home-card">
-      <a className="home-card-link" {...pageLink(row, { onOpen, onWarm })}>
-        <Preview row={row} className="home-card-preview" priority {...sources} />
-        <span className="home-card-text">
-          <span className="home-card-title" title={row.title}>
-            {row.title}
-          </span>
-          <span className="home-meta">
-            <Place row={row} />
-            <span aria-hidden="true">·</span>
-            <ActivityTime value={row.activityAt} now={now} />
-          </span>
-        </span>
-      </a>
-    </li>
-  );
-}
-
 /**
- * One Project's cover, on Home and on /projects (ProjectsIndex.tsx).
- * `element` receives the list item, for a caller that watches its place on
- * screen.
+ * One Project's cover, in Home's grid and on /projects (ProjectsIndex.tsx):
+ * a link to the Project's listing. `onOpen` shows that listing in place;
+ * without it the link navigates. `line` is what reads under the name, for a
+ * caller that says more than the Page count. `element` receives the list
+ * item, for a caller that watches its place on screen.
  */
 export function ProjectCover({
   project,
+  line,
   now,
-  onOpenProject,
+  onOpen,
   element,
   ...sources
 }: CardSources & {
   project: HomeProject;
+  line?: string | null;
   now: number;
-  onOpenProject: (projectId: string) => void;
+  onOpen?: (projectId: string) => void;
   element?: import("react").Ref<HTMLLIElement>;
 }) {
-  const count = pageCountLabel(project);
+  const count = line === undefined ? pageCountLabel(project) : line;
   return (
     <li className="home-project" data-accent={project.accent} ref={element}>
       <a
         className="home-project-link"
         href={project.href}
-        onClick={follow(() => onOpenProject(project.id))}
+        onClick={onOpen && follow(() => onOpen(project.id))}
       >
         <div className="home-cover" aria-hidden="true">
           {project.previews.map((row) => (
@@ -384,65 +284,5 @@ export function ProjectCover({
         </span>
       </a>
     </li>
-  );
-}
-
-function LoosePage({
-  row,
-  onOpen,
-  onWarm,
-  ...sources
-}: CardSources & { row: HomeRow; onOpen: OpenPage; onWarm?: () => void }) {
-  return (
-    <li>
-      <a className="home-loose-page" {...pageLink(row, { onOpen, onWarm })}>
-        <Preview row={row} className="home-thumb" {...sources} />
-        <span className="home-loose-title">{row.title}</span>
-      </a>
-    </li>
-  );
-}
-
-/**
- * Home's shape while its first rows load: the Jump back in cards and a row
- * of Project covers.
- */
-export function LibraryHomeSkeleton({ className = "" }: { className?: string }) {
-  return (
-    <div role="status" className={`home ${className}`}>
-      <span className="sr-only">Loading…</span>
-      <div aria-hidden="true">
-        <Skeleton className="home-skeleton-heading" />
-        <div className="home-recent">
-          {Array.from({ length: HOME_RECENT }, (_, index) => (
-            <div key={index} className="home-card home-skeleton-card">
-              <Skeleton
-                className="home-card-preview"
-                style={{ animationDelay: `${index * 60}ms` }}
-              />
-              <div className="home-card-text">
-                <Skeleton style={{ height: "0.9rem", width: `${[72, 88, 64, 80, 70][index]}%` }} />
-                <Skeleton style={{ height: "0.7rem", width: "5rem", marginTop: "0.55rem" }} />
-              </div>
-            </div>
-          ))}
-        </div>
-        <Skeleton className="home-skeleton-heading home-skeleton-heading-next" />
-        <div className="home-projects">
-          {Array.from({ length: HOME_PROJECTS / 2 }, (_, index) => (
-            <div key={index} className="home-project home-skeleton-card">
-              <Skeleton
-                className="home-skeleton-cover"
-                style={{ animationDelay: `${index * 60}ms` }}
-              />
-              <div className="home-project-text">
-                <Skeleton style={{ height: "0.9rem", width: `${[52, 66, 44, 58][index]}%` }} />
-                <Skeleton style={{ height: "0.7rem", width: "6rem", marginTop: "0.5rem" }} />
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
   );
 }

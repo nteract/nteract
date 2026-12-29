@@ -7,25 +7,26 @@
 // holds at most 100 rules (scripts/viewer-chunks.mjs HEADER_RULE_LIMIT), one
 // per hashed file, so the two screens share one chunk rather than each taking
 // its own.
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import {
   ArrowDownUp,
   ArrowUpRight,
   Boxes,
-  CalendarDays,
-  ChevronRight,
   FileText,
+  Folder,
   HardDrive,
-  LayoutGrid,
-  List,
-  Plus,
+  Pencil,
   UserRound,
   Users,
-  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { LIBRARY_DEFAULTS, LIBRARY_SORTS, projectPath } from "../shared/routes.ts";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  LIBRARY_DEFAULTS,
+  LIBRARY_SORTS,
+  projectListingPath,
+  projectPath,
+} from "../shared/routes.ts";
 import {
   DEVICE_GROUP,
   SOMEONE,
@@ -39,15 +40,33 @@ import { initials } from "./initials.ts";
 import { ProfilePicture } from "./ProfilePicture.tsx";
 import { ROLE_LABELS } from "./sharing-roles.ts";
 import { PageCardPreview } from "./PageCardPreview.tsx";
+import { previewNodes } from "./PagePreview.tsx";
+import {
+  emptyIntro,
+  introBlocks,
+  start as introStart,
+  transition as introTransition,
+} from "./project-intro-machine.ts";
 import { ChoiceMenu } from "./ChoiceMenu.tsx";
-import { ActivityTime, follow } from "./IndexViews.tsx";
+import {
+  ActivityTime,
+  DisplayToggle,
+  GridCard,
+  ListHeader,
+  PageRow,
+  SortSegments,
+  follow,
+} from "./IndexViews.tsx";
 import { usePageCard } from "./use-page-card.ts";
 import "./library-list.css";
 
-export { ListHeader } from "./IndexViews.tsx";
+export { ListHeader };
 export { TrashView } from "./TrashView.tsx";
 
 type DisplayMode = import("./display-mode.ts").DisplayMode;
+type PreviewOptions = import("./PagePreview.tsx").PreviewOptions;
+type ProjectIntro = import("./project-intro.ts").ProjectIntro;
+type ReadProjectIntro = (projectId: string, signal: AbortSignal) => Promise<ProjectIntro>;
 type PersonLayout = import("./library-groups.ts").PersonLayout;
 type LibraryGroup = import("../shared/routes.ts").LibraryGroup;
 type LibraryView = import("../shared/routes.ts").LibraryView;
@@ -137,83 +156,227 @@ export function LibraryOptions({
   );
 }
 
+type IntroStep = import("./project-intro-machine.ts").ProjectIntroStep<ProjectIntro>;
+type IntroEvent = import("./project-intro-machine.ts").ProjectIntroEvent<ProjectIntro>;
+
+function introStep(current: IntroStep, event: IntroEvent): IntroStep {
+  const next = introTransition(current.state, event);
+  // A step that changes nothing keeps its object, so no effect runs twice.
+  return next.state === current.state && !next.effects.length ? current : next;
+}
+
 /**
- * The Project the list is filtered to: its name and description, with Add
- * Page (when `onAddPage` is given: the host allows only its owner and
- * editors), Open Project, and the way to clear the filter.
+ * The intro's state for `projectId` and what changes it. It runs the
+ * machine's effects through `read`: one read at a time, dropped when the
+ * machine cancels it, the banner shows another Project, or the banner goes.
+ */
+function useProjectIntro(projectId: string, read: ReadProjectIntro) {
+  const [{ state, effects }, send] = useReducer(introStep, undefined, introStart<ProjectIntro>);
+  const reading = useRef<AbortController | null>(null);
+  const reader = useRef(read);
+  reader.current = read;
+  useEffect(() => {
+    for (const effect of effects) {
+      reading.current?.abort();
+      reading.current = null;
+      if (effect.type !== "load") continue;
+      const controller = new AbortController();
+      const { request } = effect;
+      reading.current = controller;
+      reader.current(effect.projectId, controller.signal).then(
+        (intro) => send({ type: "loaded", request, intro }),
+        (refusal: { retry?: unknown } | null) =>
+          send({ type: "refused", request, retry: refusal?.retry !== false }),
+      );
+    }
+  }, [effects]);
+  // The banner stays mounted from one Project's listing to the next.
+  useEffect(() => () => send({ type: "leave" }), [projectId]);
+  useEffect(() => () => reading.current?.abort(), []);
+  return { state, send };
+}
+
+const INTRO_LINE_WIDTHS_PCT = [92, 100, 84, 62];
+
+/**
+ * A Project's content as its intro: the preview's blocks through
+ * PagePreview.tsx's allowlist, starting after the description when the
+ * content opens with it (introBlocks). A preview cut short says where the
+ * rest is. Content that shows nothing, and was not cut short, says there is
+ * no intro yet.
+ */
+function ProjectIntroDoc({
+  intro,
+  description,
+  projectId,
+}: {
+  intro: ProjectIntro;
+  description: string;
+  projectId: string;
+}) {
+  const cut = intro.truncated === true;
+  const empty = emptyIntro(intro.blocks);
+  if (empty && !cut)
+    return <p className="library-project-doc-note">This Project has no intro yet.</p>;
+  return (
+    <>
+      {!empty && (
+        <div className="wordgard-document">
+          <div className="preview-content">
+            {introBlocks(intro.blocks, description).map((block) => (
+              <Fragment key={block.id}>
+                {previewNodes(block.content, block.id, {
+                  pictures: intro.view_snapshots as PreviewOptions["pictures"],
+                  snapshotPageId: intro.snapshotPageId as string | undefined,
+                  currentProjectId: projectId,
+                })}
+              </Fragment>
+            ))}
+          </div>
+        </div>
+      )}
+      {cut && (
+        <p className="library-project-doc-note">The rest is in the Project’s own document.</p>
+      )}
+    </>
+  );
+}
+
+/**
+ * A Project's listing head: the way back to Home, the Project's name behind
+ * its folder in the Project's accent, `note` beside it, and `children`, the
+ * listing's actions (ListHeader). Under it, the Project's intro: its
+ * description, cut to a few lines, and a button that folds the Project's own
+ * content open in place, read-only (project-intro-machine.ts); content that
+ * opens with the description starts after it there. Beside the
+ * button a link leads to that content as a document: "Edit" for an owner or
+ * editor (list_projects' `role`), "Open" for anyone else. list_projects
+ * carries no excerpt of the content and doesn't say whether it is empty, so a
+ * Project with no description shows the button alone until it is open.
+ * `readIntro` reads the content for the library's account (project-intro.ts
+ * readProjectIntro) and rejects with whether asking again can help; the
+ * library passes it, so this chunk shares no module with the head script's
+ * discovery.
  */
 export function ProjectBanner({
   project,
-  creating,
-  onAddPage,
-  onOpenProject,
-  onClear,
+  readIntro,
+  note = null,
+  onHome,
+  headingRef,
+  children,
 }: {
   project: LibraryProject;
-  creating: boolean;
-  onAddPage?: (projectId: string) => void;
-  onOpenProject?: (projectId: string) => void;
-  onClear: () => void;
+  readIntro: ReadProjectIntro;
+  note?: string | null;
+  onHome?: () => void;
+  headingRef?: import("react").Ref<HTMLHeadingElement>;
+  children?: import("react").ReactNode;
 }) {
+  const title = project.title || "Untitled";
+  const description = (project.description ?? "").trim();
+  const regionId = useId();
+  const { state, send } = useProjectIntro(project.project_id, readIntro);
+  const foldButton = useRef<HTMLButtonElement>(null);
+  const shown = state.name !== "folded" && state.projectId === project.project_id;
+  // The Project grant applies throughout this listing. Individual Pages
+  // may grant more access, so never infer a Page role from this label.
+  const role =
+    project.role === "viewer" || project.role === "commenter" || project.role === "editor"
+      ? `Project ${project.role}`
+      : null;
+  const canEdit = project.role === "owner" || project.role === "editor";
+  const Mark = canEdit ? Pencil : ArrowUpRight;
   return (
     <div
       className="library-project-banner"
       data-accent={groupAccent({ key: `project:${project.project_id}` }).accent}
     >
-      <div className="library-project-banner-info">
-        <div className="library-project-banner-head">
-          <span className="project-chit-dot" aria-hidden="true" />
-          <strong className="library-project-banner-title">{project.title || "Untitled"}</strong>
-        </div>
-        {project.description && (
-          <span className="library-project-banner-desc">{project.description}</span>
+      <ListHeader
+        title={
+          <>
+            <Folder className="library-project-banner-icon" aria-hidden="true" />
+            {title}
+          </>
+        }
+        note={role ? [note, role].filter(Boolean).join(" · ") : note}
+        onHome={onHome}
+        headingRef={headingRef}
+      >
+        {children}
+      </ListHeader>
+      <div className="library-project-intro">
+        {description && (
+          <p className="library-project-banner-desc" data-open={shown || undefined}>
+            {description}
+          </p>
         )}
-      </div>
-      <div className="library-project-banner-actions">
-        {onAddPage && (
-          <Button
+        <div className="library-project-intro-actions">
+          <button
             type="button"
-            variant="outline"
-            size="sm"
-            className="library-project-add bg-card whitespace-nowrap max-sm:h-10"
-            disabled={creating}
-            onClick={() => onAddPage(project.project_id)}
+            className="library-project-about"
+            ref={foldButton}
+            aria-expanded={shown}
+            aria-controls={regionId}
+            onClick={() =>
+              send(shown ? { type: "fold" } : { type: "open", projectId: project.project_id })
+            }
           >
-            <Plus size={15} aria-hidden="true" /> Add Page
-          </Button>
-        )}
-        {onOpenProject && (
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="library-project-open bg-card whitespace-nowrap no-underline max-sm:h-10"
-          >
-            <a
-              href={projectPath(project.project_id)}
-              onClick={follow(() => onOpenProject(project.project_id))}
-            >
-              Open Project <ArrowUpRight size={15} aria-hidden="true" />
+            {shown ? "Show less" : description ? "Read more" : "About this Project"}
+            {description && !shown && <span className="sr-only"> about {title}</span>}
+          </button>
+          {(description || shown) && (
+            <a className="library-project-edit" href={projectPath(project.project_id)}>
+              <Mark size={14} aria-hidden="true" />
+              {canEdit ? "Edit" : "Open"}
+              <span className="sr-only"> {title}</span>
             </a>
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="library-project-clear h-8 w-8 text-muted-foreground hover:text-foreground max-sm:h-10 max-sm:w-10"
-          aria-label="Clear Project filter"
-          title="Clear Project filter"
-          onClick={onClear}
-        >
-          <X size={15} aria-hidden="true" />
-        </Button>
+          )}
+        </div>
+        <div className="library-project-doc" id={regionId} hidden={!shown}>
+          {!shown ? null : state.name === "loading" ? (
+            <div role="status">
+              <span className="sr-only">Loading…</span>
+              {INTRO_LINE_WIDTHS_PCT.map((width, index) => (
+                <Skeleton
+                  key={width}
+                  className="library-project-doc-line"
+                  style={{ width: `${width}%`, animationDelay: `${index * 60}ms` }}
+                />
+              ))}
+            </div>
+          ) : state.name === "failed" ? (
+            <p className="library-project-doc-note" role="status">
+              {state.retry ? "The intro didn’t load. " : "This Project’s intro isn’t available."}
+              {state.retry && (
+                <button
+                  type="button"
+                  className="library-project-about"
+                  onClick={() => {
+                    // This button goes with the failure; the fold button stays.
+                    foldButton.current?.focus();
+                    send({ type: "retry" });
+                  }}
+                >
+                  Try again
+                </button>
+              )}
+            </p>
+          ) : (
+            <ProjectIntroDoc
+              intro={state.intro}
+              description={description}
+              projectId={project.project_id}
+            />
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-/** The Projects whose titles a search matches, above the Pages it lists. */
+/** The Projects whose titles a search matches, above the Pages it lists.
+ * Each leads to its Project's listing. */
 export function MatchingProjects({
   projects,
   onOpenProject,
@@ -238,7 +401,7 @@ export function MatchingProjects({
                 {onOpenProject ? (
                   <a
                     className="library-matching-project-link"
-                    href={projectPath(project.project_id)}
+                    href={projectListingPath(project.project_id)}
                     onClick={follow(() => onOpenProject(project.project_id))}
                   >
                     {title}
@@ -307,10 +470,9 @@ function PersonSwitch({
 }
 
 /**
- * The list's order. Two orders are two segments with a thumb under the
- * chosen one, which slides when the choice changes. The thumb's two places
- * are all the styles know, so any other number of `sorts` (LIBRARY_SORTS)
- * gets the menu.
+ * The list's order: two orders are two segments (IndexViews.tsx
+ * SortSegments), and any other number of `sorts` (LIBRARY_SORTS) gets the
+ * menu.
  */
 export function SortSwitch({
   value,
@@ -331,84 +493,30 @@ export function SortSwitch({
         onChoose={onChoose}
       />
     );
-  return (
-    <div
-      className="library-group-switch library-sort-switch"
-      role="group"
-      aria-label="Sort"
-      data-chosen={sorts.findIndex((entry) => entry.value === value)}
-    >
-      {sorts.map((entry) => (
-        <button
-          key={entry.value}
-          type="button"
-          className="library-group-switch-button"
-          aria-pressed={entry.value === value}
-          onClick={() => entry.value !== value && onChoose(entry.value)}
-        >
-          {entry.label}
-        </button>
-      ))}
-    </div>
-  );
+  return <SortSegments value={value} onChoose={onChoose} sorts={sorts} />;
 }
 
 /**
- * Grid or list, remembered for this browser.
- */
-function DisplayToggle({
-  mode,
-  onChange,
-}: {
-  mode: DisplayMode;
-  onChange: (mode: DisplayMode) => void;
-}) {
-  return (
-    <div className="index-display" role="group" aria-label="Display">
-      {DISPLAY_CHOICES.map(({ value, label, Icon }) => (
-        <button
-          key={value}
-          type="button"
-          className="icon-button index-display-button"
-          aria-label={label}
-          aria-pressed={mode === value}
-          onClick={() => onChange(value)}
-        >
-          <Icon aria-hidden="true" />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-const DISPLAY_CHOICES: readonly {
-  value: DisplayMode;
-  label: string;
-  Icon: import("lucide-react").LucideIcon;
-}[] = Object.freeze([
-  { value: "grid", label: "Grid view", Icon: LayoutGrid },
-  { value: "list", label: "List view", Icon: List },
-]);
-
-/**
- * The icon beside a group's label, by its accent (groupAccent).
+ * The icon beside a group's label, by its accent (groupAccent). A date
+ * group has none, and an owner's group leads with the owner.
  */
 const GROUP_ICONS: Readonly<Record<string, import("lucide-react").LucideIcon>> = Object.freeze({
   shared: Users,
-  owner: Users,
   device: HardDrive,
   items: UserRound,
-  date: CalendarDays,
 });
 
 /**
- * A group's heading: a disclosure button that folds the group's rows, with
- * its label and how many of its rows have loaded, which stay when folded. A
- * Project group links to its Project beside the button. The accent (a bar,
- * a tint and the label's color) helps the eye; the label names the group.
- * An owner's group leads with their picture, or their initials ("?" for an
- * owner the host did not name), and says how many of their Pages have loaded
- * in words: "shared 3 Pages", or "3 matches" under a search.
+ * A group's heading: a plain row over a hairline, with the group's label and
+ * how many of its rows have loaded. The row is a button that folds the
+ * group's rows: at its end it says "Show" when folded, and "Hide" under the
+ * pointer, with the keyboard's focus, or always on a touch screen. A date group is its label alone, as
+ * on Home. A Project group leads with its icon in the Project's accent and
+ * links to its Project's listing beside the button. An owner's group leads
+ * with their picture, or their initials on their own color (personAccent,
+ * "?" on the neutral one for an owner the host did not name), and says how
+ * many of their Pages have loaded in words: "shared 3 Pages", or "3 matches"
+ * under a search.
  */
 function GroupHeading({
   labelId,
@@ -431,10 +539,10 @@ function GroupHeading({
   const count = section.rows.length;
   const words = personCount(count, { matches });
   const ownerCount = `${words.lead}${words.count}`;
-  const { accent, recency } = groupAccent(section);
-  const Icon = GROUP_ICONS[accent] ?? Boxes;
+  const { accent } = groupAccent(section);
+  const Icon = accent === "date" ? null : (GROUP_ICONS[accent] ?? Boxes);
   return (
-    <h2 className="library-group-heading" data-accent={accent} data-recency={recency ?? undefined}>
+    <h2 className="library-group-heading" data-accent={accent}>
       <button
         type="button"
         className="library-group-toggle"
@@ -442,19 +550,22 @@ function GroupHeading({
         aria-controls={listId}
         onClick={() => onToggle(section.key)}
       >
-        <ChevronRight className="library-group-chevron" size={16} aria-hidden="true" />
         {section.owner ? (
           <ProfilePicture
             imageUrl={section.owner.picture}
             className="library-owner-avatar"
             fallback={
-              <span className="library-owner-avatar library-owner-initials" aria-hidden="true">
+              <span
+                className="library-owner-avatar library-owner-initials"
+                data-accent={personAccent(section) ?? undefined}
+                aria-hidden="true"
+              >
                 {section.owner.name ? initials(section.owner.name) : "?"}
               </span>
             }
           />
         ) : (
-          <Icon className="library-group-icon" size={14} aria-hidden="true" />
+          Icon && <Icon className="library-group-icon" size={14} aria-hidden="true" />
         )}
         <span className="library-group-label" id={labelId}>
           {section.label}
@@ -469,13 +580,16 @@ function GroupHeading({
             </span>
           </span>
         )}
+        <span className="library-group-show" aria-hidden="true">
+          {folded ? "Show" : "Hide"}
+        </span>
       </button>
       {section.href && section.projectId && (
         <a
           className="icon-button library-group-open"
           href={section.href}
-          aria-label={`Open Project ${section.label}`}
-          title="Open Project"
+          aria-label={`Show Project ${section.label}`}
+          title="Show Project"
           onClick={follow(() => {
             if (section.projectId) onOpenProject(section.projectId);
           })}
@@ -642,36 +756,27 @@ function PageList({
               row.held ? (
                 <HeldRow key={row.id} source={source} />
               ) : (
-                <li className="index-row index-page-row" key={row.id}>
-                  <div className="index-cell-name">
-                    <FileText className="index-row-icon" size={19} aria-hidden="true" />
-                    <a
-                      className="index-row-link"
-                      href={row.href}
-                      data-warm-page={row.shared || row.local ? undefined : row.id}
-                      onPointerDown={onWarm}
-                      onClick={follow(() => onOpen(row.id, { slug: row.slug }))}
-                    >
-                      {row.title}
-                    </a>
-                  </div>
-                  {source && (
-                    <div className="index-cell-source">
+                <PageRow
+                  key={row.id}
+                  row={row}
+                  now={now}
+                  onOpen={onOpen}
+                  onWarm={onWarm}
+                  source={
+                    source ? (
                       <Source
                         row={row}
                         grouping={grouping}
                         access={access}
                         onOpenProject={onOpenProject}
                       />
-                    </div>
-                  )}
-                  <div className="index-cell-updated">
-                    {access && row.role && (
-                      <span className="index-row-access">{ROLE_LABELS[row.role]}</span>
-                    )}
-                    <ActivityTime value={row.activityAt} now={now} />
-                  </div>
-                </li>
+                    ) : undefined
+                  }
+                  access={
+                    access &&
+                    row.role && <span className="index-row-access">{ROLE_LABELS[row.role]}</span>
+                  }
+                />
               ),
             )}
           </ul>
@@ -774,95 +879,6 @@ function PageGrid({
         )}
       </Sections>
     </div>
-  );
-}
-
-/**
- * One grid card, with its Page's card preview (use-page-card.ts).
- */
-function GridCard({
-  row,
-  cards,
-  shrink,
-  backfill,
-  onOpen,
-  onWarm,
-  priority,
-  defer,
-  now,
-  access,
-}: {
-  /** The time to read the Page's age against; null shows no age. */
-  now: number | null;
-  /** The card says what the account may do with a shared Page. */
-  access: boolean;
-  row: LibraryRow;
-  cards: PageCards;
-  shrink?: CardShrinkOffers | null;
-  backfill?: CardBackfillOffers | null;
-  onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
-  onWarm?: () => void;
-  priority: boolean;
-  defer: boolean;
-}) {
-  const titleId = useId();
-  const metaId = useId();
-  const { element, card, onImageLoaded } = usePageCard<HTMLLIElement>({
-    row,
-    cards,
-    shrink,
-    backfill,
-    defer,
-  });
-  // A held shared slot: the card's shape, no title, link or preview.
-  if (row.held)
-    return (
-      <li className="index-card index-card-held" ref={element} aria-hidden="true">
-        <div className="index-card-link">
-          <PageCardPreview card={null} />
-          <span className="index-card-body">
-            <span className="index-card-title">{"\u00a0"}</span>
-            <span className="index-card-meta">{"\u00a0"}</span>
-          </span>
-        </div>
-      </li>
-    );
-  const role = access ? row.role : null;
-  const placeAccent = row.project ? groupAccent({ key: `project:${row.project.id}` }).accent : null;
-  return (
-    <li className="index-card" ref={element}>
-      <a
-        className="index-card-link"
-        href={row.href}
-        aria-labelledby={titleId}
-        aria-describedby={metaId}
-        data-warm-page={row.shared || row.local ? undefined : row.id}
-        onPointerDown={onWarm}
-        onClick={follow(() => onOpen(row.id, { slug: row.slug }))}
-      >
-        <PageCardPreview card={card} priority={priority} onImageLoaded={onImageLoaded} />
-        <span className="index-card-body">
-          <span id={titleId} className="index-card-title" title={row.title}>
-            {row.title}
-          </span>
-          <span id={metaId} className="index-card-meta">
-            {role ? (
-              <span className="index-card-access">{ROLE_LABELS[role]}</span>
-            ) : row.project ? (
-              <span className="index-card-place" data-accent={placeAccent ?? undefined}>
-                <span className="project-chit-dot" aria-hidden="true" />
-                <span className="index-card-place-name">{row.project.title}</span>
-              </span>
-            ) : (
-              <span className="index-card-place-name">
-                {row.shared ? "Shared" : row.local ? "On this device" : "Loose Pages"}
-              </span>
-            )}
-            {now !== null && <ActivityTime value={row.activityAt} now={now} />}
-          </span>
-        </span>
-      </a>
-    </li>
   );
 }
 

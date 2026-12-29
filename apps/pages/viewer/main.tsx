@@ -2,7 +2,7 @@ import { onListingReturn } from "./listing-return.ts";
 import { browserSessionResponse, sharingAccessResponse } from "./response-values.ts";
 import "./tailwind.css";
 import React, { Suspense, lazy, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { createRoot } from "react-dom/client";
 import {
@@ -53,6 +53,7 @@ import {
   inboxPath,
   isIndexRoute,
   isLibraryRoute,
+  NO_PROJECT,
   isPlainHomeLibrary,
   libraryBase,
   libraryPath,
@@ -98,6 +99,7 @@ import {
 import { listAllPages } from "./page-list.ts";
 import { listingCache, thumbnailView } from "./listing-cache.ts";
 import { readDisplayMode } from "./display-mode.ts";
+import { newPagePlace } from "./library-home.ts";
 import { PageRefs } from "./page-refs.ts";
 import { provideChitRefs } from "./chit-refs.ts";
 import { CurrentPage, CurrentProject } from "./current-page.ts";
@@ -300,7 +302,7 @@ const warmEditor = () => editor.start();
 // App is mounted. `recovering` says a recovery is running, which asks for the
 // account's Projects itself.
 const accountHooks = { otherAccount: () => {}, generation: () => 0, recovering: () => false };
-// The account's Projects, one list_projects request shared by the library's
+// The account's Projects, one list_projects walk shared by the library's
 // Project filter, the Browse picker, Move to… and /projects.
 const projectList = new ProjectList({
   call: tool,
@@ -417,7 +419,8 @@ const bannerShows = (error: unknown) =>
 
 function App() {
   const documentDisclosure = useDismissibleDisclosure(),
-    activityDisclosure = useDismissibleDisclosure();
+    activityDisclosure = useDismissibleDisclosure(),
+    newDisclosure = useDismissibleDisclosure();
   const pageCommands = useRef<import("./PageControls.tsx").PageCommands | null>(null);
   const [account, setAccount] = useState<Owner | null | undefined>(undefined),
     [menuAccount, setMenuAccount] = useState<MenuAccount | null>(null),
@@ -1188,6 +1191,18 @@ function App() {
   const reportListing = (visit: number, principal: string | null) => (message: string) => {
     if (indexCurrent(visit, principal)) setError(message);
   };
+  // Following a Project or Shared with you uses the link's Home address.
+  // Sorting or searching an existing listing keeps its original base.
+  const libraryDestination = (
+    route: Extract<PageRoute, { kind: "home" | "pages" }>,
+    library: LibraryView,
+  ) =>
+    (library.access === "shared" && route.library.access !== "shared") ||
+    (library.projectId &&
+      library.projectId !== NO_PROJECT &&
+      library.projectId !== route.library.projectId)
+      ? "/"
+      : libraryBase(route);
   /** A view chosen in the library: the address and the visit's view follow
    * it, so Back, a reload, or a remount after a failed Page open show it
    * again. A choice pushes a history entry; a typed search replaces it. A
@@ -1198,8 +1213,13 @@ function App() {
     (library: LibraryView, { replace }: { replace?: boolean } = {}) => {
       const route = readPageRoute(location.href);
       if (!indexCurrent(visit, principal) || !isLibraryRoute(route)) return;
-      setIndex((current) => (current?.visit === visit ? { ...current, library } : current));
-      writeRoute(libraryPath(libraryBase(route), library), { replace, state: { pageId: null } });
+      const base = libraryDestination(route, library);
+      setIndex((current) =>
+        current?.visit === visit
+          ? { ...current, kind: base === "/" ? "home" : "pages", library }
+          : current,
+      );
+      writeRoute(libraryPath(base, library), { replace, state: { pageId: null } });
     };
   /** The library's view at an address no visit owns: after a Page closed
    * without navigating (moved to Trash, say), / shows the library. */
@@ -1208,7 +1228,10 @@ function App() {
   const followAddress = (library: LibraryView, { replace }: { replace?: boolean } = {}) => {
     const route = readPageRoute(location.href);
     if (host.current || !isLibraryRoute(route)) return;
-    writeRoute(libraryPath(libraryBase(route), library), { replace, state: { pageId: null } });
+    writeRoute(libraryPath(libraryDestination(route, library), library), {
+      replace,
+      state: { pageId: null },
+    });
     setAddressTick((tick) => tick + 1);
   };
   const reportAddressListing = (message: string) => {
@@ -1566,10 +1589,55 @@ function App() {
     index?.kind !== "projects";
   const currentLibraryRoute = readPageRoute(location.href);
   const currentLibraryView = index?.library ?? libraryOf(currentLibraryRoute);
+  // The Project a listing shows, when the header's search stays inside it:
+  // search_pages scopes to a Project only for its owner (Library.tsx).
+  const searchProject =
+    isLibraryScreen && currentLibraryView.projectId
+      ? (projects.find(
+          (project) =>
+            project.project_id === currentLibraryView.projectId && project.role === "owner",
+        ) ?? null)
+      : null;
+  const projectSearchLabel = searchProject
+    ? `Search in ${searchProject.title || "this Project"}`
+    : null;
   const isHomeOverview =
     isLibraryScreen &&
     !dashboardQuery.trim() &&
     isPlainHomeLibrary(index?.kind ?? currentLibraryRoute.kind, currentLibraryView);
+  // Where the header's New menu makes a Page (library-home.ts newPagePlace).
+  const newPage = newPagePlace(
+    isLibraryScreen && currentLibraryView.projectId !== NO_PROJECT
+      ? currentLibraryView.projectId
+      : null,
+    projects,
+  );
+  // The dashboard's links, the same on every dashboard screen. A wide
+  // viewport has them in the header; below that they take a line of their
+  // own above the screen.
+  const dashboardNav = dashboardScreen ? (
+    <HomeListNav
+      className={compactDashboardNav ? "dashboard-lists" : "header-home-lists"}
+      compact={!compactDashboardNav}
+      current={
+        index?.kind === "trash"
+          ? "trash"
+          : !isLibraryScreen
+            ? null
+            : currentLibraryView.access === "shared"
+              ? "shared"
+              : isHomeOverview
+                ? "home"
+                : null
+      }
+      onHome={() => home(null)}
+      onShared={() => {
+        if (librarySearchBridge.current) librarySearchBridge.current.showShared();
+        else home(null, { library: { ...LIBRARY_DEFAULTS, access: "shared" } });
+      }}
+      onTrash={showTrash}
+    />
+  ) : null;
   const showConnectAgent =
     dashboardScreen &&
     authentication.current?.accountControls === true &&
@@ -2394,18 +2462,7 @@ function App() {
             />
             {brand.name}
           </a>
-          {isHomeOverview && !compactDashboardNav && (
-            <HomeListNav
-              className="header-home-lists"
-              compact
-              onShowAll={() => openIndex(readPageRoute(PAGES_PATH))}
-              onShared={() => {
-                if (librarySearchBridge.current) librarySearchBridge.current.showShared();
-                else home(null, { library: { ...LIBRARY_DEFAULTS, access: "shared" } });
-              }}
-              onTrash={showTrash}
-            />
-          )}
+          {!compactDashboardNav && dashboardNav}
           {account && page && (
             <button
               className="subtle-button pages-trigger document-switcher"
@@ -2451,9 +2508,9 @@ function App() {
               <Search size={17} aria-hidden="true" />
               <input
                 ref={headerSearchInput}
-                aria-label="Search Pages"
+                aria-label={projectSearchLabel ?? "Search Pages"}
                 aria-keyshortcuts="/"
-                placeholder="Search Pages & Projects"
+                placeholder={projectSearchLabel ?? "Search Pages & Projects"}
                 type="search"
                 enterKeyHint="search"
                 value={dashboardQuery}
@@ -2492,18 +2549,53 @@ function App() {
               </a>
             </Button>
           )}
-          {isHomeOverview && (
-            <Button
-              type="button"
-              className="header-create-button"
-              onClick={create}
-              disabled={creating}
-            >
-              <Plus size={16} aria-hidden="true" />
-              <span className="header-create-label">
-                New<span className="header-create-suffix"> Page</span>
-              </span>
-            </Button>
+          {dashboardScreen && (
+            // The one way to make something from a dashboard screen. The
+            // account menu's disclosure (AccountMenu.tsx), with two choices.
+            <details className="header-new" ref={newDisclosure}>
+              <summary className={buttonVariants({ className: "header-create-button" })}>
+                <Plus size={16} aria-hidden="true" />
+                <span className="header-create-label">New</span>
+              </summary>
+              <div className="menu-popover">
+                <button
+                  type="button"
+                  disabled={creating || newPage.kind === "unknown"}
+                  onClick={() => {
+                    if (newDisclosure.current) newDisclosure.current.open = false;
+                    if (newPage.kind === "project")
+                      void createIn({ project_id: newPage.project.project_id });
+                    else void create();
+                  }}
+                >
+                  <FilePlus size={16} aria-hidden="true" />
+                  <span className="header-new-label">
+                    {newPage.kind === "unknown"
+                      ? projectsStatus === "loading" || projectsStatus === "idle"
+                        ? "Checking access…"
+                        : "Page unavailable"
+                      : newPage.kind === "outside"
+                        ? "Loose Page"
+                        : "Page"}
+                    {newPage.kind === "project" && (
+                      <span className="header-new-where">
+                        {" "}
+                        in {newPage.project.title || "this Project"}
+                      </span>
+                    )}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (newDisclosure.current) newDisclosure.current.open = false;
+                    setContainerDialog({ kind: "create" });
+                  }}
+                >
+                  <FolderInput size={16} aria-hidden="true" /> Project
+                </button>
+              </div>
+            </details>
           )}
           {dashboardScreen && inbox.name !== "unavailable" && (
             <InboxLink
@@ -2648,6 +2740,7 @@ function App() {
           </Notice>
         ))}
       </div>
+      {compactDashboardNav && dashboardNav}
       {notice && (
         <p className="app-notice" role="status">
           {notice}
@@ -2778,7 +2871,6 @@ function App() {
               onTrash={showTrash}
               onNewProject={() => setContainerDialog({ kind: "create" })}
               creating={creating}
-              onOpenProject={(id) => openProject(id)}
               onOpenPage={open}
               onCreateIn={createIn}
               tool={tool}
@@ -2945,8 +3037,6 @@ function App() {
               view={index?.library ?? libraryOf(readPageRoute(location.href))}
               home={(index?.kind ?? readPageRoute(location.href).kind) === "home"}
               onHome={() => home(null)}
-              onShowAll={(view) => openIndex(readPageRoute(libraryPath(PAGES_PATH, view)))}
-              onShowProjects={() => navigateIndex("projects")}
               projects={projects}
               projectsStatus={projectsStatus}
               canWrite={authentication.current?.canWrite === true}
@@ -2959,7 +3049,6 @@ function App() {
                 if (anchor) headingScroll.request(id, anchor);
                 void open(id, { fromLibrary: true, slug: link?.slug ?? null, anchor });
               }}
-              onOpenProject={(id) => openProject(id)}
               onCreate={create}
               onStarter={
                 authentication.current?.canWrite && projectsReady && !projects.length
@@ -2967,12 +3056,10 @@ function App() {
                   : undefined
               }
               onCreateInProject={(projectId) => void createIn({ project_id: projectId })}
-              onCreateProject={() => setContainerDialog({ kind: "create" })}
               onTrash={showTrash}
               inboxCount={inboxCount}
               searchBridge={librarySearchBridge}
               onQuerySync={setDashboardQuery}
-              headerNav={!compactDashboardNav}
               headerCreate
               onWarm={warmEditor}
               onError={index ? reportListing(index.visit, index.principal) : reportAddressListing}

@@ -29,7 +29,7 @@ import {
   normalizePagesQuery,
   pageLinkPath,
   pageTitleSlug,
-  projectPath,
+  projectListingPath,
   unlistedCopyShows,
 } from "../shared/routes.ts";
 
@@ -666,7 +666,7 @@ export function pageRow(
       ? {
           id: projectId,
           title: projectTitles.get(projectId) || "Project",
-          href: projectPath(projectId),
+          href: projectListingPath(projectId),
         }
       : null,
     shared: page.shared === true,
@@ -703,7 +703,7 @@ export function pageRow(
  * A Project's content document (`contents`, its document IDs) is never a
  * Page: the server never lists it, so its local copy would otherwise look
  * like a draft forever. `contents` comes from list_projects, so a copy can
- * still show until that answers, if it fails, or past its first 100 Projects.
+ * still show until that answers or if it fails.
  */
 export function deviceRows<T extends PageListingLike & { title?: string | null }>(
   local: readonly T[] | null | undefined,

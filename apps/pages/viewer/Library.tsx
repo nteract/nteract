@@ -10,13 +10,15 @@ import { ListSkeleton } from "./ListSkeleton.tsx";
 // link, its name with a count, and at most one button. It renders from the
 // shell chunk; nothing here imports the editor.
 //
-// At / (`home`), the plain view is Home (LibraryHome.tsx): the same rows
-// drawn as Jump back in, Project covers, Loose Pages and Also changed, with
-// no sort, grouping or display control, and links to All Pages, Shared with
-// you and Trash. A search or Shared with you shows its list there.
+// At / (`home`), the plain view is Home (LibraryHome.tsx): the account's
+// Projects and loose Pages as one list, with a sort and a display control
+// and no grouping to choose. A search or Shared with you shows its list
+// there.
 //
-// `project=<id>` lists one Project's Pages. Nothing in the app links to it (a
-// Project opens at /project/<id>); the address stays for links made before.
+// `project=<id>` is a Project's listing: its Pages under the Project's own
+// head (LibraryList.tsx ProjectBanner). A Project's name leads here from
+// Home, /projects, a search and an open Page (routes.ts projectListingPath);
+// the Project's own content opens at /project/<id>.
 //
 // One Listing (listing.ts) owns the request and its rows. React keeps local
 // UI state only: the search box's text, the grouping and the display. The
@@ -80,8 +82,8 @@ import { Inbox as InboxIcon, Plus, Search, Trash2 } from "lucide-react";
 import {
   INBOX_PATH,
   LIBRARY_DEFAULTS,
+  LIBRARY_SORTS,
   NO_PROJECT,
-  PAGES_PATH,
   TRASH_PATH,
   clampPagesQuery,
   groupApplies,
@@ -107,16 +109,24 @@ import { readFolds, toggleFold, writeFolds } from "./library-folds.ts";
 import { listingCache, thumbnailView } from "./listing-cache.ts";
 import { trashCount } from "./quota.ts";
 import { readDisplayMode, writeDisplayMode } from "./display-mode.ts";
+import { readProjectIntro } from "./project-intro.ts";
 import { Clock } from "./clock.ts";
 import { FIRST_SCREEN_CARDS } from "../shared/card-stream.ts";
 import { PageCards } from "./page-cards.ts";
-import { LibraryHome, LibraryHomeSkeleton } from "./LibraryHome.tsx";
-import { LOOSE_PAGES, homeSections } from "./library-home.ts";
+import { LibraryHome } from "./LibraryHome.tsx";
+import { LOOSE_PAGES, homeEntries, homeNote, pageSections } from "./library-home.ts";
 import { CardShrinkOffers } from "./card-shrink-offers.ts";
 import { CardBackfillOffers } from "./card-backfill-offers.ts";
 import { BODY_SEARCH_MEMORY, BodySearchLoader } from "./body-search-loader.ts";
 import { Store, useStore } from "./store.ts";
-import { ListingFooter, follow, useConnected } from "./IndexViews.tsx";
+import {
+  DisplayToggle,
+  ListHeader,
+  ListingFooter,
+  SortSegments,
+  follow,
+  useConnected,
+} from "./IndexViews.tsx";
 
 export type LibraryAccess = import("../shared/routes.ts").LibraryAccess;
 export type LibraryGroup = import("../shared/routes.ts").LibraryGroup;
@@ -168,10 +178,6 @@ export type LibraryProps = {
   home?: boolean;
   /** Go to / from another library address. */
   onHome?: () => void;
-  /** Go to the full list at /pages, showing `view` when given. */
-  onShowAll?: (view?: LibraryViewInput) => void;
-  /** Go to /projects. */
-  onShowProjects?: () => void;
   projects?: readonly LibraryProject[] | null;
   /** What is known of this account's Projects. Home's shape, and what an
    * empty library says, wait on list_projects' answer. */
@@ -182,11 +188,9 @@ export type LibraryProps = {
   creating?: boolean;
   onViewChange: (view: LibraryView, options?: LibraryViewChangeOptions) => void;
   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
-  onOpenProject: (projectId: string) => void;
   onStarter?: (starter: StarterId) => Promise<void>;
   onCreate: () => void;
   onCreateInProject?: (projectId: string) => void;
-  onCreateProject?: () => void;
   onTrash: () => void;
   onWarm?: () => void;
   onError: (message: string) => void;
@@ -206,9 +210,7 @@ export type LibraryProps = {
     } | null;
   } | null;
   onQuerySync?: ((query: string) => void) | null;
-  /** The shell renders Home's list links in the header on wide viewports. */
-  headerNav?: boolean;
-  /** The shell renders Home's New Page button in the header. */
+  /** The shell's header has the New menu, so no head here makes a Page. */
   headerCreate?: boolean;
 };
 export type LibraryRowsProps = {
@@ -219,6 +221,7 @@ export type LibraryRowsProps = {
   busy: boolean;
   now: number;
   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
+  /** Shows a Project's listing. */
   onOpenProject: (projectId: string) => void;
   onWarm?: () => void;
   cards: PageCards;
@@ -247,7 +250,7 @@ export const ALL_PAGES = "All Pages";
 export const OWNED_PAGES = "Your Pages";
 /** The list of other people's Pages the account can open (`show=shared`). */
 export const SHARED_PAGES = "Shared with you";
-/** The list an older `project=<id>` link opens; its banner names the Project. */
+/** A Project's listing, while the Project it names isn't known. */
 export const PROJECT_PAGES = "Project Pages";
 export { PROJECT_NOT_FOUND };
 /** What the library says about a Project filter it can't name. */
@@ -267,8 +270,8 @@ export function emptyMessage(params: LibraryRequest, canWrite = true): string {
   // a read-only API key or an OAuth grant without `pages:write`, if one ever
   // reaches the library.
   if (!canWrite) return "No Pages yet. Pages shared with you appear under Shared with you.";
-  if (params.access === "owned") return "You have no Pages yet. Start one with New Page.";
-  return "No Pages yet. Start one with New Page.";
+  if (params.access === "owned") return "You have no Pages yet. Start one from New.";
+  return "No Pages yet. Start one from New.";
 }
 
 /**
@@ -287,8 +290,6 @@ export function Library({
   view: shown,
   home = false,
   onHome,
-  onShowAll,
-  onShowProjects,
   projects,
   projectsStatus = "ready",
   canWrite = true,
@@ -296,11 +297,9 @@ export function Library({
   creating = false,
   onViewChange,
   onOpen,
-  onOpenProject,
   onStarter,
   onCreate,
   onCreateInProject,
-  onCreateProject,
   onTrash,
   onWarm,
   onError,
@@ -314,7 +313,6 @@ export function Library({
   inboxCount = null,
   searchBridge = null,
   onQuerySync = null,
-  headerNav = false,
   headerCreate = false,
 }: LibraryProps) {
   // The Get started screen names the account on its example's agent caret.
@@ -353,17 +351,17 @@ export function Library({
   };
   // One cache scope per mount: the account this library lists for.
   const scope = useMemo(() => cache?.scope(principal) ?? null, []);
+  // The display this browser chose, or the default when it holds no choice
+  // (display-mode.ts readDisplayMode).
   const [display, setDisplay] = useState(() => readDisplayMode(browser()));
   // The Loose Pages view is one grid in the sort's order: no grouping and no
   // list. It follows the view the address asks for, so its chrome and its
   // first request's cards don't wait for the listing to apply that view.
-  const loose = normalizeLibraryView(shown).projectId === NO_PROJECT;
+  const asked = normalizeLibraryView(shown);
+  const loose = asked.projectId === NO_PROJECT;
   const shownDisplay = loose ? "grid" : display;
   const displayNow = useRef(shownDisplay);
   displayNow.current = shownDisplay;
-  // Whether Home shows, for the listing's requests. Set below, once the
-  // chosen view is known.
-  const overviewNow = useRef(false);
   // The grid's card loader, set once it exists, for cards the device kept
   // or list_pages delivered inline.
   const cardsRef: import("react").RefObject<PageCards | null> = useRef(null);
@@ -380,7 +378,7 @@ export function Library({
       });
     };
     const fetchPages = pagesRequest(toolCall, {
-      includeCards: () => (displayNow.current === "grid" || overviewNow.current) && !!principal,
+      includeCards: () => displayNow.current === "grid" && !!principal,
     });
     const created = new Listing({
       fetch: fetchPages,
@@ -449,10 +447,13 @@ export function Library({
       .subscribe((listed) => {
         if (!listed || sameLibraryRequest(listed, reported.current)) return;
         const nextListed = listed as LibraryRequest;
+        // Entering global search from a Project leaves the listing.
+        // Keep it in history, then replace only subsequent keystrokes.
+        const leftProject = !!reported.current.projectId && !nextListed.projectId;
         reported.current = nextListed;
         latest.current.onViewChange(
           normalizeLibraryView({ ...nextListed, group: groupNow.current }),
-          { replace: true },
+          { replace: !leftProject },
         );
       });
     const searched = listing.store
@@ -491,19 +492,26 @@ export function Library({
       change(raw: string) {
         const value = clampPagesQuery(raw);
         setText(value);
-        listing.search(value);
+        if (value && unscoped.current && listing.params().projectId)
+          listing.load({ ...listing.params(), projectId: null, query: value });
+        else listing.search(value);
       },
 
       submit(raw: string) {
         const value = clampPagesQuery(raw);
         setText(value);
-        const next = { ...listing.params(), query: value };
+        const listed = listing.params();
+        const next = {
+          ...listed,
+          projectId: value && unscoped.current ? null : listed.projectId,
+          query: value,
+        };
         listing.load(next);
         bodySearch.show(next);
       },
 
       showShared() {
-        chooseRef.current?.({ access: "shared", projectId: null });
+        chooseRef.current?.({ ...LIBRARY_DEFAULTS, access: "shared" });
       },
     };
     return () => {
@@ -566,6 +574,10 @@ export function Library({
       ...(restoreDefaultGroup ? { group: LIBRARY_DEFAULTS.group } : {}),
     });
     if (sameLibraryView(next, current) && !view.failed) return;
+    if (next.query !== current.query) {
+      setText(next.query);
+      latest.current.onQuerySync?.(next.query);
+    }
     setGroup(next.group);
     reported.current = libraryRequest(next);
     applied.current = libraryPath("/", next);
@@ -577,9 +589,12 @@ export function Library({
   };
   const chooseRef = useRef(choose);
   chooseRef.current = choose;
+  /** A Project's name was followed: its listing shows, with no search. */
+  const showProject = (projectId: string) =>
+    choose({ ...LIBRARY_DEFAULTS, projectId, sort: listing.params().sort });
 
-  // Card previews for grid mode and Home, one loader per mount. List mode
-  // never asks, and neither does a grid that doesn't know its account.
+  // Card previews for grid mode, on Home and in a list, one loader per mount.
+  // List mode never asks, and neither does a grid that doesn't know its account.
   // Cards the device kept draw at once and are asked for again; each answer
   // is kept for the next visit.
   const cards = useConnected(
@@ -602,6 +617,10 @@ export function Library({
     if (shown) setDisplay(shown);
   }, []);
 
+  // Whether the Project listed is one whose text the account can't search:
+  // search_pages scopes to a Project only for its owner. A search typed in
+  // the header there searches everything.
+  const unscoped = useRef(false);
   const search: import("react").RefObject<HTMLInputElement | null> = useRef(null);
   useEffect(() => {
     if (searchBridge) return;
@@ -676,10 +695,14 @@ export function Library({
   // shared them. Of rows held over, only shared ones show, and the skeleton
   // stands in when none do. Rows this list's own answer brought all show.
   const shared = view.params.access === "shared";
+  // Previous results can include loose Pages and other Projects. Never
+  // present them as members of the Project whose first page is in flight.
+  const inProject = !!params.projectId && params.projectId !== NO_PROJECT;
   const heldOver = shared && view.searching;
   const listRows = useMemo(
-    () => (heldOver ? rows.filter((row) => row.shared) : rows),
-    [heldOver, rows],
+    () =>
+      inProject && view.searching ? EMPTY : heldOver ? rows.filter((row) => row.shared) : rows,
+    [inProject, view.searching, heldOver, rows],
   );
   const visibleRows = useMemo(
     () => (textHitIds ? listRows.filter((row) => row.local || !textHitIds.has(row.id)) : listRows),
@@ -692,10 +715,22 @@ export function Library({
   // as the grouping: `group=none` is the list by date, and anything else is by
   // person. A sort with no dates (an older link's `sort=title`) is by person.
   const byPerson = shared && personView(group, params.sort);
-  const shownGroup = !loose && !shared && groupApplies(group, params.sort) ? group : null;
+  // A Project's listing is every row's Project, so it groups by date alone,
+  // under Home's headings, and a search of it is one list.
+  const shownGroup: LibraryGroup = inProject
+    ? !params.query && groupApplies("date", params.sort)
+      ? "date"
+      : null
+    : !loose && !shared && groupApplies(group, params.sort)
+      ? group
+      : null;
   const sections = useMemo(
     () => (byPerson ? ownerSections(visibleRows) : groupRows(visibleRows, shownGroup, { now })),
     [byPerson, visibleRows, shownGroup, now],
+  );
+  const projectSections = useMemo(
+    () => pageSections(inProject ? sections : EMPTY),
+    [inProject, sections],
   );
   const people = useMemo(
     () => (shared ? peopleCount(ownerSections(listRows)) : 0),
@@ -726,10 +761,9 @@ export function Library({
 
   // The controls show what was chosen, which a slow request hasn't listed yet.
   const chosen = normalizeLibraryView({ ...params, query: text, group });
-  // Home shows for the plain view at /: nothing searched, filtered,
-  // re-sorted or regrouped. Its rows are the listing's, most recently active first.
+  // Home shows for the plain view at /: nothing searched or filtered. Its
+  // rows are the listing's, which library-home.ts orders for itself.
   const overview = !params.query && isPlainHomeLibrary(home ? "home" : "pages", chosen);
-  overviewNow.current = overview;
   // The list's parts, once its chunk has loaded. Home needs none of them.
   const listState = useSyncExternalStore(listChunk.subscribe, listChunk.snapshot);
   const list = listState.name === "ready" ? listState.module : null;
@@ -757,17 +791,12 @@ export function Library({
   const homeView = useMemo(
     () =>
       overview
-        ? homeSections(rows, projects, {
-            complete,
-            looseTotal,
-            projectsKnown: projectsStatus === "ready",
-          })
+        ? homeEntries(rows, projects, { sort: chosen.sort, now, complete, looseTotal })
         : null,
-    [overview, rows, projects, complete, looseTotal, projectsStatus],
+    [overview, rows, projects, chosen.sort, now, complete, looseTotal],
   );
   // A `project` list_pages refused as one the account can't list. The
-  // account's Projects can't decide it: they are list_projects' first page,
-  // and a Project created a moment ago may not be in them yet.
+  // account's Projects may not yet include one created a moment ago.
   const unknownProject =
     !!chosen.projectId &&
     view.failureCode === PROJECT_NOT_FOUND &&
@@ -788,6 +817,8 @@ export function Library({
         : null,
     [projects, chosen.projectId, unknownProject],
   );
+  // Match the header's global placeholder until ownership is known.
+  unscoped.current = inProject && activeProject?.role !== "owner";
   const dateGroupAvailable = groupApplies("date", chosen.sort);
   const matchingProjects = useMemo(() => {
     if (!normalizedQuery || chosen.projectId || chosen.access === "shared") return EMPTY;
@@ -828,9 +859,11 @@ export function Library({
   // What an empty library says depends on whether the account has Projects:
   // the skeleton holds until list_projects answers, and a request that failed
   // offers another.
-  const awaitingProjects =
-    nothingYet && (projectsStatus === "idle" || projectsStatus === "loading");
-  const projectsFailed = nothingYet && projectsStatus === "failed";
+  const projectsPending = projectsStatus === "idle" || projectsStatus === "loading";
+  const awaitingProjects = nothingYet && projectsPending;
+  // Home needs the Projects for its entries, a listing for its heading and
+  // creation role. Offer retry even when list_pages itself succeeded.
+  const projectsFailed = (nothingYet || overview || inProject) && projectsStatus === "failed";
   const emptyState = empty && !awaitingProjects && !projectsFailed && (
     <ListingEmptyState
       state={view.canLoadMore || view.refreshing ? null : illustration}
@@ -847,25 +880,21 @@ export function Library({
   // skeleton shows until the answer replaces them. Rows this browser kept for
   // Home itself arrive under revalidating, and do show.
   const homeRowsStale = overview && view.searching;
-  const showHome =
+  // Home draws what is known: the loose Pages among the rows at once, and
+  // the Projects when list_projects answers, which joins them to the list.
+  const homeReady =
     overview &&
     !homeRowsStale &&
     (rows.length > 0 || (!view.loading && !view.failed && !!projects?.length));
-  // On compact viewports (when the shell moves list links out of the header)
-  // tuck them beside Jump back in instead of adding a standalone row above it.
-  // Standalone <Library home /> mounts without headerCreate keep their controls
-  // row intact.
-  const listNavInHome =
-    overview && headerCreate && !headerNav && showHome && !!homeView?.recent.length;
-  const homeNav =
-    overview && !headerNav ? (
-      <HomeListNav
-        onShowAll={onShowAll ? () => onShowAll() : undefined}
-        onShared={() => choose({ access: "shared", projectId: null })}
-        onTrash={onTrash}
-      />
-    ) : null;
-  const homeControlsEmpty = overview && headerCreate && (headerNav || listNavInHome);
+  const showHome = homeReady && !!homeView?.sections.length;
+  // Rows loaded and none of them Home's: every Page so far is someone
+  // else's, or in a Project that isn't known. While list_projects is out the
+  // skeleton holds, since the rows' Projects may be about to show.
+  const awaitingHome = homeReady && !showHome && projectsPending;
+  // Home has nothing of the account's own. That is known only once every row
+  // has loaded and list_projects answered; until then the footer offers more
+  // rows and a failure offers another try.
+  const homeBare = homeReady && !showHome && complete && projectsStatus === "ready";
   // An account with nothing in the default unfiltered view sees Get started,
   // with no list options (group, sort, display) above it. It draws at once, so
   // both listings must have answered: a reload of an account that has Pages or
@@ -922,10 +951,19 @@ export function Library({
           ? sharedNote(total, people)
           : `${total} ${total === 1 ? "Page" : "Pages"}`
         : null,
-    // New Page makes a Page in no Project: not one for a list of other
-    // people's Pages, and a Project's list has Add Page of its own.
-    create: !shared && (loose || !params.projectId),
+    // New Page makes a Page where the list is: in no Project, or in the
+    // Project listed when the account may add to it. A list of other
+    // people's Pages has none.
+    create: !shared && (loose || !params.projectId || canCreateInActiveProject),
   };
+  const createHere = () =>
+    activeProject && canCreateInActiveProject
+      ? onCreateInProject?.(activeProject.project_id)
+      : onCreate?.();
+  // A Project's listing counts its rows once they have all loaded; until
+  // then its owner has list_projects' count.
+  const listedCount =
+    total ?? (typeof activeProject?.page_count === "number" ? activeProject.page_count : null);
   // A link on Home that opens a list unmounts with Home, and the keyboard's
   // place with it: the list's heading takes it. Focus that is somewhere (the
   // search field, while a query shows the list) stays there.
@@ -953,19 +991,65 @@ export function Library({
   return (
     <main className={`page-library index-view library-view${overview ? " library-home" : ""}`}>
       {overview ? (
-        <h1 className="sr-only" ref={headingRef} tabIndex={-1}>
-          Home
-        </h1>
+        (() => {
+          // The shell's header makes a Page on Home; without one, Home does.
+          const create = !headerCreate && (
+            <Button
+              type="button"
+              className="library-list-create"
+              onClick={() => onCreate?.()}
+              disabled={creating}
+            >
+              <Plus size={18} aria-hidden="true" /> New Page
+            </Button>
+          );
+          return homeReady && !awaitingHome ? (
+            <ListHeader
+              title="Home"
+              note={homeView && homeNote(homeView)}
+              showHome={false}
+              headingRef={headingRef}
+            >
+              <div className="library-list-actions">
+                {showHome && (
+                  <div className="library-options">
+                    <SortSegments
+                      value={chosen.sort}
+                      onChoose={(sort) => choose({ sort })}
+                      sorts={LIBRARY_SORTS}
+                    />
+                    <DisplayToggle mode={display} onChange={chooseDisplay} />
+                  </div>
+                )}
+                {create}
+              </div>
+            </ListHeader>
+          ) : (
+            // Nothing of Home's to name yet: the skeleton, Get started or the
+            // empty state stands alone under an unseen heading.
+            <>
+              <h1 className="sr-only" ref={headingRef} tabIndex={-1}>
+                Home
+              </h1>
+              {create && <div className="library-heading library-list-heading">{create}</div>}
+            </>
+          );
+        })()
       ) : list ? (
-        <list.ListHeader
-          title={heading.title}
-          note={heading.note}
-          onHome={onHome}
-          headingRef={headingRef}
-        >
-          {(!getStarted || heading.create) && (
+        (() => {
+          const actions = (!getStarted || (heading.create && !headerCreate)) && (
             <div className="library-list-actions">
-              {!getStarted && (
+              {!getStarted && inProject ? (
+                // Home's controls: a Project's listing has no grouping to choose.
+                <div className="library-options">
+                  <SortSegments
+                    value={chosen.sort}
+                    onChoose={(sort) => choose({ sort })}
+                    sorts={LIBRARY_SORTS}
+                  />
+                  <DisplayToggle mode={display} onChange={chooseDisplay} />
+                </div>
+              ) : !getStarted ? (
                 <list.LibraryOptions
                   chosen={chosen}
                   dateGroupAvailable={dateGroupAvailable}
@@ -975,20 +1059,46 @@ export function Library({
                   sortOnly={loose}
                   byPerson={shared ? personView(chosen.group, chosen.sort) : null}
                 />
-              )}
-              {heading.create && (
+              ) : null}
+              {heading.create && !headerCreate && (
                 <Button
                   type="button"
                   className="library-list-create"
-                  onClick={() => onCreate?.()}
+                  onClick={createHere}
                   disabled={creating}
                 >
                   <Plus size={18} aria-hidden="true" /> New Page
                 </Button>
               )}
             </div>
-          )}
-        </list.ListHeader>
+          );
+          return activeProject ? (
+            <list.ProjectBanner
+              project={activeProject}
+              readIntro={(id, signal) => readProjectIntro(id, signal, principal)}
+              note={
+                searched
+                  ? "Search results"
+                  : listedCount
+                    ? `${listedCount} ${listedCount === 1 ? "Page" : "Pages"}`
+                    : null
+              }
+              onHome={onHome}
+              headingRef={headingRef}
+            >
+              {actions}
+            </list.ProjectBanner>
+          ) : (
+            <list.ListHeader
+              title={heading.title}
+              note={heading.note}
+              onHome={onHome}
+              headingRef={headingRef}
+            >
+              {actions}
+            </list.ListHeader>
+          );
+        })()
       ) : (
         // The head is in the list's chunk, which didn't load.
         <>
@@ -1038,42 +1148,9 @@ export function Library({
           </label>
         </form>
       )}
-      {activeProject && list && (
-        <list.ProjectBanner
-          project={activeProject}
-          creating={creating}
-          onAddPage={canCreateInActiveProject ? onCreateInProject : undefined}
-          onOpenProject={onOpenProject}
-          onClear={() => choose({ access: null, projectId: null })}
-        />
-      )}
       <div
-        className={`library-controls${
-          overview
-            ? homeControlsEmpty
-              ? " library-controls-empty"
-              : " library-controls-home"
-            : " library-controls-plain"
-        }`}
+        className={`library-controls ${overview ? "library-controls-empty" : "library-controls-plain"}`}
       >
-        {overview ? (
-          <>
-            {!listNavInHome && homeNav}
-            {!headerCreate && (
-              <div className="library-home-actions">
-                <Button
-                  type="button"
-                  className="library-create-button"
-                  onClick={() => onCreate?.()}
-                  disabled={creating}
-                >
-                  <Plus size={18} aria-hidden="true" />
-                  <span className="library-create-label">New Page</span>
-                </Button>
-              </div>
-            )}
-          </>
-        ) : null}
         <span className="library-progress" data-active={pending} aria-hidden="true" />
       </div>
       <div className="library-body" data-stale={view.searching}>
@@ -1095,7 +1172,7 @@ export function Library({
           </p>
         )}
         {matchingProjects.length > 0 && list && (
-          <list.MatchingProjects projects={matchingProjects} onOpenProject={onOpenProject} />
+          <list.MatchingProjects projects={matchingProjects} onOpenProject={showProject} />
         )}
         {/* Matches in Page text, above the title matches. */}
         {textSection && textModule && (
@@ -1111,16 +1188,14 @@ export function Library({
             bar along the control row still runs. */}
         {((pending && listRows.length === 0) ||
           homeRowsStale ||
+          awaitingHome ||
           awaitingProjects ||
-          awaitingStarted) &&
-          (overview ? (
-            <LibraryHomeSkeleton className="library-state" />
-          ) : (
-            <ListSkeleton
-              variant={shownDisplay === "grid" ? "grid" : "list"}
-              className="index-status library-state"
-            />
-          ))}
+          awaitingStarted) && (
+          <ListSkeleton
+            variant={shownDisplay === "grid" ? "grid" : "list"}
+            className="index-status library-state"
+          />
+        )}
         {view.failed && !unknownProject && (
           <p className="index-status library-state">
             <button
@@ -1166,21 +1241,29 @@ export function Library({
         ) : (
           !showHome && !awaitingStarted && emptyState
         )}
+        {homeBare && (
+          <ListingEmptyState
+            state={null}
+            className="library-state"
+            captionClassName="library-empty"
+          >
+            No Projects or Pages of your own yet. Pages other people shared are under {SHARED_PAGES}
+            .
+          </ListingEmptyState>
+        )}
         {showHome && homeView && (
           <LibraryHome
-            sections={homeView}
+            sections={homeView.sections}
+            display={display}
             now={now}
+            eager={FIRST_SCREEN_CARDS}
             busy={view.searching || view.refreshing}
             cards={cards}
             shrink={shrink}
             backfill={backfill}
             onOpen={onOpen}
-            onOpenProject={onOpenProject}
+            onShowProject={showProject}
             onWarm={onWarm}
-            onCreateProject={onCreateProject}
-            onShowProjects={onShowProjects}
-            onShowAll={onShowAll}
-            listNav={listNavInHome ? homeNav : undefined}
           />
         )}
         {!overview && listState.name === "failed" && (
@@ -1198,7 +1281,23 @@ export function Library({
                 In titles
               </h2>
             )}
-            {list ? (
+            {inProject ? (
+              // Home's rows and headings: no Project column, since every
+              // row is in the Project listed.
+              <LibraryHome
+                sections={projectSections}
+                display={shownDisplay}
+                label="Pages"
+                now={now}
+                eager={FIRST_SCREEN_CARDS}
+                busy={view.searching || view.refreshing}
+                cards={cards}
+                shrink={shrink}
+                backfill={backfill}
+                onOpen={onOpen}
+                onWarm={onWarm}
+              />
+            ) : list ? (
               <list.LibraryRows
                 display={shownDisplay}
                 access={shared}
@@ -1215,7 +1314,7 @@ export function Library({
                 busy={view.searching || view.refreshing}
                 now={now}
                 onOpen={onOpen}
-                onOpenProject={onOpenProject}
+                onOpenProject={showProject}
                 onWarm={onWarm}
                 cards={cards}
                 shrink={shrink}
@@ -1230,8 +1329,8 @@ export function Library({
             )}
           </section>
         )}
-        {/* Without the list's chunk there are no rows for more to join. */}
-        {!overview && !view.failed && list && (
+        {/* More rows join Home, or the list once its chunk has loaded. */}
+        {!view.failed && (overview ? homeReady : list) && (
           <ListingFooter view={view} listing={listing} label="Pages" onRetry={onRetry} />
         )}
       </div>
@@ -1258,30 +1357,38 @@ const NO_TEXT_SEARCH = new Store(NO_TEXT_SEARCH_STATE);
 const browser = () => (typeof window === "undefined" ? undefined : window);
 
 /**
- * Home's navigation links to each list screen (All Pages, Shared with you,
- * Trash). Wide viewports render this compactly in the dashboard header beside
- * the brand; narrower viewports render it beside Jump back in so half-width
- * windows keep the header spacious.
+ * The dashboard's links, the same on every dashboard screen: Home, Shared
+ * with you and Trash. `current` names the one the screen is, marked with
+ * aria-current. The shell places it (main.tsx): compactly in the header
+ * beside the brand on a wide viewport, on its own line above the screen
+ * below that.
  */
 export function HomeListNav({
   className = "",
   compact = false,
-  onShowAll,
+  current = null,
+  onHome,
   onShared,
   onTrash,
 }: {
   className?: string;
   compact?: boolean;
-  onShowAll?: () => void;
+  current?: "home" | "shared" | "trash" | null;
+  onHome?: () => void;
   onShared?: () => void;
   onTrash?: () => void;
 }) {
+  const mark = (name: typeof current) => (current === name ? "page" : undefined);
   return (
     <nav className={`home-lists${className ? ` ${className}` : ""}`} aria-label="Lists">
-      <a href={PAGES_PATH} onClick={onShowAll && follow(onShowAll)}>
-        All Pages
+      <a href="/" aria-current={mark("home")} onClick={onHome && follow(onHome)}>
+        Home
       </a>
-      <a href={libraryPath("/", { access: "shared" })} onClick={onShared && follow(onShared)}>
+      <a
+        href={libraryPath("/", { access: "shared" })}
+        aria-current={mark("shared")}
+        onClick={onShared && follow(onShared)}
+      >
         {compact ? (
           <>
             Shared<span className="sr-only"> with you</span>
@@ -1290,11 +1397,9 @@ export function HomeListNav({
           "Shared with you"
         )}
       </a>
-      {onTrash && (
-        <a href={TRASH_PATH} onClick={follow(onTrash)}>
-          {!compact && <Trash2 size={15} aria-hidden="true" />} Trash
-        </a>
-      )}
+      <a href={TRASH_PATH} aria-current={mark("trash")} onClick={onTrash && follow(onTrash)}>
+        {!compact && <Trash2 size={15} aria-hidden="true" />} Trash
+      </a>
     </nav>
   );
 }

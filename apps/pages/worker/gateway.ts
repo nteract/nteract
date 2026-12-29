@@ -2157,6 +2157,22 @@ const gateway = {
           ...(agentPictures.size && { agentPictures: Object.fromEntries(agentPictures) }),
         });
       }
+      // A Project intro needs both Project membership and Page read access.
+      // Resolve the content here so the browser cannot substitute a Page ID.
+      const intro = url.pathname.match(/^\/api\/projects\/([^/]+)\/intro$/);
+      if (intro && request.method === "GET") {
+        const project = intro[1];
+        if (!isProjectId(project)) throw new HttpError(400, "Invalid project");
+        const identity = await authenticate(request, env);
+        if (identity.credentialKind !== "oidc")
+          throw new HttpError(403, "A signed-in browser session is required");
+        const reader = withOwnOrigin(request, env);
+        await requireProjectReader(reader, env, project);
+        const target = await resolveProjectContent(env, { project_id: project }, request.signal);
+        return await env.PAGES.getByName(requirePageIdArgument(target.page_id)).fetch(
+          forwarded(reader, "/internal/project-intro", {}),
+        );
+      }
       const previewRoute = url.pathname.match(/^\/api\/pages\/([^/]+)\/open-preview$/);
       if (previewRoute && request.method === "POST") {
         const pageId = previewRoute[1];

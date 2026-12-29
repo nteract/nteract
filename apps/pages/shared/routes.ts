@@ -307,11 +307,13 @@ export const defaultLibraryGroup = (sort: unknown): LibraryGroup =>
 /**
  * The one rule for the library's view, wherever it comes from (the address,
  * a control, a request). Unknown values fall back to the defaults.
- * - A Project holds only its owner's Pages, so a Project filter lists Your
- *   items (`access: "owned"`), and the shared tab takes no Project:
- *   list_pages refuses `access: "shared"` with `project_id`.
- *   NO_PROJECT in a Project's place lists the Pages in no Project, which are
- *   owned too.
+ * - A Project filter takes no access filter. A Project holds only its
+ *   owner's Pages: to its owner they are owned, and to a member they are
+ *   shared, so either filter would hide them from one of the two. The shared
+ *   tab takes no Project: list_pages refuses `access: "shared"` with
+ *   `project_id`.
+ * - NO_PROJECT in a Project's place lists the Pages in no Project, which are
+ *   the account's own (`access: "owned"`).
  * - Date groups need a dated sort; under any other the rows show ungrouped.
  */
 export function normalizeLibraryView(input: LibraryViewInput | null = {}): LibraryView {
@@ -333,7 +335,7 @@ export function normalizeLibraryView(input: LibraryViewInput | null = {}): Libra
   const group = groupApplies(requested, sort) ? requested : null;
   return Object.freeze({
     query: normalizePagesQuery(value.query),
-    access: projectId ? "owned" : access,
+    access: projectId === NO_PROJECT ? "owned" : projectId ? null : access,
     sort,
     projectId,
     group,
@@ -409,20 +411,22 @@ export function libraryPath(
 export const pagesPath = (query: string = ""): string => libraryPath(PAGES_PATH, { query });
 
 /**
- * Whether `kind` and `view` show the plain Home overview at `/`: no active
- * search, access filter, Project filter, or non-default sort/grouping. Shared
- * by the app shell header (`main.tsx`) and `Library.tsx` so header chrome and
- * Home body always stay in lockstep.
+ * A Project's listing: the library filtered to the Project's Pages, at Home's
+ * address. Every link from a Project's name goes through here, so the
+ * listing's address has one definition. The Project's own content opens at
+ * projectPath.
+ */
+export const projectListingPath = (projectId: string): string => libraryPath("/", { projectId });
+
+/**
+ * Whether `kind` and `view` show Home at `/`: no search, access filter or
+ * Project filter. Home has its own sort and groups by date under a dated
+ * sort, so the view's sort and grouping don't decide it. Shared by the app
+ * shell header (`main.tsx`) and `Library.tsx` so header chrome and Home body
+ * always stay in lockstep.
  */
 export function isPlainHomeLibrary(kind: string | null | undefined, view: LibraryView): boolean {
-  return (
-    kind === "home" &&
-    !view.query &&
-    view.access === null &&
-    view.projectId === null &&
-    view.sort === LIBRARY_DEFAULTS.sort &&
-    view.group === LIBRARY_DEFAULTS.group
-  );
+  return kind === "home" && !view.query && view.access === null && view.projectId === null;
 }
 
 // The comment inbox (viewer/Inbox.tsx): the account's comment threads across

@@ -5,6 +5,7 @@ import {
   DISPLAY_KEY,
   DISPLAY_MODES,
   readDisplayMode,
+  storedDisplayMode,
   writeDisplayMode,
 } from "./display-mode.ts";
 
@@ -39,6 +40,14 @@ test("a stored mode reads back; anything else is the grid", () => {
   assert.equal(readDisplayMode(undefined), "grid");
   assert.equal(readDisplayMode({}), "grid");
   assert.equal(readDisplayMode(blockedBrowser()), "grid");
+});
+
+test("a browser that holds no valid choice has none stored", () => {
+  assert.equal(storedDisplayMode(memoryBrowser()), null);
+  assert.equal(storedDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "table" })), null);
+  assert.equal(storedDisplayMode(blockedBrowser()), null);
+  assert.equal(storedDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "grid" })), "grid");
+  assert.equal(storedDisplayMode(memoryBrowser({ [DISPLAY_KEY]: "list" })), "list");
 });
 
 test("writing stores a valid mode and refuses others", () => {

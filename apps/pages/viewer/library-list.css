@@ -1,140 +1,134 @@
-/* The library's list (LibraryList.tsx): group headings and folds, the
-   grouping switch, the display toggle, the Project filter's banner and the
-   Projects a search matches. Injected by that chunk
-   (scripts/browser-lazy-styles.mjs), after app.css. */
-.index-display {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-inline-start: auto;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--card);
+/* The library's list (LibraryList.tsx): group headings and folds, a
+   Project's listing head and the Projects a search matches. Injected by
+   that chunk (scripts/browser-lazy-styles.mjs), after app.css. The sort
+   switch, the display toggle and the head's action row are in style.css:
+   Home draws them without this chunk. */
+/* A Project's listing head (ProjectBanner): a plain page header. ListHeader,
+   with the Project's folder in its accent before the name, then the intro
+   as text: no box, tint or border. */
+.library-project-banner-icon {
+  width: 0.9em;
+  height: 0.9em;
+  margin-inline-end: 0.35em;
+  vertical-align: -0.08em;
+  color: var(--project-accent, var(--muted-foreground));
 }
-.index-display .index-display-button {
-  width: 32px;
-  height: 30px;
-  border: 0;
-  border-radius: 0.35rem;
-  color: var(--muted-foreground);
+.library-project-intro {
+  margin: 0 0 1rem;
+  font-size: 0.9rem;
 }
-.index-display .index-display-button:hover:not(:disabled):not([aria-pressed="true"]) {
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
-  color: var(--foreground);
-}
-.index-display .index-display-button[aria-pressed="true"],
-.index-display .index-display-button[aria-pressed="true"]:hover {
-  background: var(--accent);
-  color: var(--foreground);
-}
-.index-display .index-display-button:focus-visible {
-  outline-offset: 0;
-}
-@media (max-width: 640px) {
-  .index-display .index-display-button {
-    width: 44px;
-    height: 44px;
-  }
-}
-.library-project-banner {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem 1.25rem;
-  margin: 0 0 0.9rem;
-  padding: 0.7rem 0.9rem;
-  border: 1px solid color-mix(in srgb, var(--project-accent) 38%, var(--border));
-  border-radius: 0.65rem;
-  background: color-mix(in srgb, var(--project-accent) 7%, var(--background));
-  font-size: 0.875rem;
-}
-/* A list screen's head: ListHeader base rules live in style.css so /projects
-   and /inbox share them; below 960px New Page stays anchored top-right while
-   the list controls wrap cleanly onto the next row. */
-.library-list-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin-inline-start: auto;
-}
-.library-list-actions .library-options {
-  margin-inline-start: 0;
-  padding-bottom: 0;
-}
-.library-list-create {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-@media (max-width: 960px) {
-  .library-list-actions {
-    display: contents;
-  }
-  .library-list-create {
-    order: 2;
-    margin-inline-start: auto;
-  }
-  .library-list-heading .library-options {
-    order: 3;
-    width: 100%;
-  }
-}
-@media (max-width: 640px) {
-  .library-list-create {
-    min-height: 44px;
-  }
-}
-/* Grid cards carry the Page's age at the right end of their footer meta row. */
-.index-card-meta .index-time {
-  flex: none;
-  margin-inline-start: auto;
-  color: var(--muted-foreground);
-  font-size: 0.78rem;
-  font-weight: 400;
-}
-.index-card-access {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted-foreground);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* A list's controls now sit in ListHeader; this bar holds only the loading progress strip. */
+/* A list's controls sit in ListHeader; this bar holds only the loading progress strip. */
 .library-controls-plain {
   justify-content: flex-end;
   margin-bottom: 0;
   border-bottom: 0;
 }
-.library-project-banner-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  flex: 1 1 0;
-  min-width: 0;
-}
-.library-project-banner-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-}
-.library-project-banner-title {
-  font-weight: 600;
-  overflow-wrap: anywhere;
+/* When controls wrap, keep the intro with its heading above them. */
+@media (max-width: 960px) {
+  .library-project-banner {
+    display: flex;
+    flex-direction: column;
+  }
+  .library-project-banner .library-list-heading {
+    display: contents;
+  }
+  .library-project-intro {
+    margin-top: 0.5rem;
+  }
+  .library-project-banner .library-options {
+    margin-bottom: 1rem;
+  }
 }
 .library-project-banner-desc {
-  color: var(--muted-foreground);
-  font-size: 0.84rem;
-  line-height: 1.45;
+  display: -webkit-box;
+  max-width: 70ch;
+  margin: 0 0 0.35rem;
+  overflow: hidden;
+  line-height: 1.5;
   overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
-.library-project-banner-actions {
-  flex: none;
+/* Open, the description reads whole above the Project's content. */
+.library-project-banner-desc[data-open] {
+  display: block;
+}
+/* The intro's controls: the fold button, then the way to the document. */
+.library-project-intro-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0 1rem;
+}
+.library-project-about,
+.library-project-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.library-project-about {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.library-project-edit {
+  text-decoration: none;
+}
+:is(.library-project-about, .library-project-edit):hover {
+  color: var(--foreground);
+}
+:is(.library-project-about, .library-project-edit):focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+/* The Project's own content, read-only, on the prose measure under a rule. */
+.library-project-doc {
+  max-width: 70ch;
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+  font-size: 1rem;
+}
+/* The editor's line height, which the Page's own ancestors give it there. */
+.library-project-doc .wordgard-document {
+  line-height: 1.7;
+}
+/* Nothing here loads a figure that came with no picture: it takes a line
+   and says where it draws. */
+.library-project-doc .preview-view {
+  min-height: 0;
+}
+.library-project-doc .preview-view:not(:has(img:not([hidden])))::before {
+  content: "Open the Project to see this figure.";
+  line-height: 1.5;
+}
+.library-project-doc-line {
+  height: 0.9rem;
+  margin: 0.55rem 0;
+}
+.library-project-doc-note {
+  margin: 0.35rem 0 0;
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+@media (max-width: 640px) {
+  .library-project-about,
+  .library-project-edit {
+    min-height: 44px;
+  }
+  .library-project-edit {
+    min-width: 44px;
+  }
 }
 .library-matching-projects {
   margin: 0 0 1.25rem;
@@ -180,75 +174,11 @@ a.library-matching-project-link:hover {
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.library-group-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--card);
-}
-.library-group-switch-button {
-  min-height: 30px;
-  padding: 0 0.65rem;
-  border: 0;
-  border-radius: 0.35rem;
-  color: var(--muted-foreground);
-  font-size: 0.85rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.library-group-switch-button:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) {
-  color: var(--foreground);
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
-}
-.library-group-switch-button[aria-pressed="true"],
-.library-group-switch-button[aria-pressed="true"]:hover:not([aria-disabled="true"]) {
-  background: var(--accent);
-  color: var(--foreground);
-}
-/* Sort: two equal segments over one thumb. The thumb sits under the chosen
-   segment and slides to the other; the segments themselves stay clear. */
-.library-sort-switch {
-  position: relative;
-  display: inline-grid;
-  grid-template-columns: 1fr 1fr;
-}
-.library-sort-switch::before {
-  content: "";
-  position: absolute;
-  inset-block: 2px;
-  inset-inline-start: 2px;
-  width: calc((100% - 6px) / 2);
-  border-radius: 0.35rem;
-  background: var(--accent);
-  transition: transform 160ms ease;
-}
-.library-sort-switch[data-chosen="1"]::before {
-  transform: translateX(calc(100% + 2px));
-}
-.library-sort-switch .library-group-switch-button {
-  position: relative;
-}
-.library-sort-switch .library-group-switch-button[aria-pressed="true"],
-.library-sort-switch .library-group-switch-button[aria-pressed="true"]:hover {
-  background: transparent;
-}
-@media (prefers-reduced-motion: reduce) {
-  .library-sort-switch::before {
-    transition: none;
-  }
-}
-.library-group-switch-button[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
 /* Group sections: a heading row per group, then its rows. On desktop the
    heading sticks under the app header while its rows scroll past. The
-   heading is a disclosure button (the chevron turns when open) with the
-   group's accent: a bar at its start, a faint tint and the label's color.
-   Folded, a group shows its heading and count only. */
+   heading is a plain row over a hairline; the row is the button that folds
+   the group, and says "Show" or "Hide" at its end. Folded, a group shows
+   its heading and its count. */
 .library-group + .library-group {
   margin-top: 1.25rem;
 }
@@ -256,43 +186,16 @@ a.library-matching-project-link:hover {
   margin-top: 0.4rem;
 }
 .library-group-heading {
-  --group-accent: var(--foreground);
-  --group-bar: var(--muted-foreground);
-  position: relative;
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  min-height: 40px;
+  min-height: 36px;
   margin: 0;
-  padding: 0 0.35rem 0 0.4rem;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in oklab, var(--group-bar) 6%, var(--background));
+  background: var(--background);
   color: var(--muted-foreground);
   font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-.library-group-heading::before {
-  content: "";
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 0;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--group-bar);
-}
-.library-group-heading:is(
-  [data-accent="1"],
-  [data-accent="2"],
-  [data-accent="3"],
-  [data-accent="4"],
-  [data-accent="5"],
-  [data-accent="6"],
-  [data-accent="shared"],
-  [data-accent="device"]
-) {
-  --group-bar: var(--group-accent);
+  font-weight: 500;
 }
 .library-group-heading[data-accent="1"] {
   --group-accent: var(--chart-1);
@@ -312,102 +215,83 @@ a.library-matching-project-link:hover {
 .library-group-heading[data-accent="6"] {
   --group-accent: var(--chart-6);
 }
-.library-group-heading[data-accent="shared"] {
-  --group-accent: var(--group-shared);
-}
-.library-group-heading[data-accent="device"] {
-  --group-accent: var(--group-device);
-}
-/* Date groups: one neutral accent whose bar fades with age, Today darkest. */
-.library-group-heading[data-recency="0"] {
-  --group-bar: var(--foreground);
-}
-.library-group-heading[data-recency="1"] {
-  --group-bar: color-mix(in oklab, var(--foreground) 78%, var(--background));
-}
-.library-group-heading[data-recency="2"] {
-  --group-bar: color-mix(in oklab, var(--foreground) 60%, var(--background));
-}
-.library-group-heading[data-recency="3"] {
-  --group-bar: color-mix(in oklab, var(--foreground) 46%, var(--background));
-}
-.library-group-heading[data-recency="4"] {
-  --group-bar: color-mix(in oklab, var(--foreground) 34%, var(--background));
-}
-.library-group-heading[data-recency="5"] {
-  --group-bar: color-mix(in oklab, var(--foreground) 24%, var(--background));
-}
 .library-group-toggle {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.5rem;
   min-width: 0;
-  min-height: 40px;
+  min-height: 36px;
   margin: 0;
-  padding: 0 0.5rem 0 0.5rem;
+  padding: 0 0.6rem;
   border: 0;
-  border-radius: 0.4rem;
+  border-radius: var(--radius-md);
+  background: none;
   color: inherit;
   font: inherit;
-  letter-spacing: inherit;
   text-align: start;
-}
-.library-group-toggle:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--group-bar) 8%, transparent);
+  cursor: pointer;
 }
 .library-group-toggle:focus-visible {
   outline: 1px solid var(--ring);
-  outline-offset: -1px;
+  outline-offset: 0;
 }
-.library-group-chevron {
-  flex-shrink: 0;
-  color: var(--muted-foreground);
-  transition: transform 150ms ease;
-}
-.library-group-toggle[aria-expanded="true"] .library-group-chevron {
-  transform: rotate(90deg);
-}
-@media (prefers-reduced-motion: reduce) {
-  .library-group-chevron {
-    transition: none;
-  }
-}
+/* A Project's icon wears the Project's accent; any other group's is muted. */
 .library-group-icon {
   flex-shrink: 0;
-  color: var(--group-accent);
+  color: var(--group-accent, var(--muted-foreground));
 }
 .library-group-label {
   min-width: 0;
   overflow: hidden;
-  color: var(--group-accent);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A named group reads in the foreground; a date is a quiet label, as on Home. */
+.library-group-heading:not([data-accent="date"]) .library-group-label {
+  color: var(--foreground);
+  font-weight: 600;
+}
 .library-group-count {
   flex-shrink: 0;
-  padding: 0 0.45rem;
-  border-radius: 1rem;
-  background: var(--accent);
-  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
+}
+.library-group-show {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.library-group-toggle:hover .library-group-show {
+  color: var(--foreground);
+}
+/* "Hide" shows where the row can be acted on: under the pointer, with the
+   keyboard's focus, and always where there is no pointer to hover with. */
+.library-group-toggle[aria-expanded="true"]:not(:hover, :focus-visible) .library-group-show {
+  visibility: hidden;
+}
+@media (pointer: coarse) {
+  .library-group-toggle[aria-expanded="true"] .library-group-show {
+    visibility: visible;
+  }
 }
 /* A phone's list has no Access column, so the access sits beside the time. */
 .index-row-access {
-  display: none;
+  margin-inline-end: 0.6rem;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
-@media (max-width: 640px) {
-  .index-row-access {
-    display: inline;
-    margin-inline-end: 0.6rem;
-    color: var(--muted-foreground);
-    font-size: 0.8rem;
-    white-space: nowrap;
+/* Project listings have no Source column at any width. */
+@media (width > 640px) {
+  .index-table:not(.home) .index-row-access {
+    display: none;
   }
 }
 /* An owner's group in Shared with you: their picture or initials, their
    name, then how many of their Pages have loaded. */
-.library-group-heading[data-accent="owner"] {
+.library-group-heading[data-accent="owner"],
+.library-group-heading[data-accent="owner"] .library-group-toggle {
   min-height: 44px;
 }
 .library-owner-avatar {
@@ -421,20 +305,13 @@ a.library-matching-project-link:hover {
   object-fit: cover;
 }
 .library-owner-initials {
-  border: 1px solid var(--border);
-  background: var(--accent);
-  color: var(--foreground);
   font-size: 0.65rem;
-  font-weight: 600;
-  line-height: 1;
-  user-select: none;
 }
 .library-group-heading[data-accent="owner"] .library-group-label {
   font-size: 0.875rem;
 }
 .library-owner-count {
   flex-shrink: 0;
-  font-weight: 400;
   white-space: nowrap;
 }
 .library-group-open {
@@ -448,7 +325,7 @@ a.library-matching-project-link:hover {
 }
 .library-group-open:focus-visible {
   outline: 1px solid var(--ring);
-  outline-offset: -1px;
+  outline-offset: 0;
 }
 @media (min-width: 901px) {
   .library-group-heading {
@@ -458,43 +335,6 @@ a.library-matching-project-link:hover {
   }
 }
 @media (max-width: 640px) {
-  .library-group-switch {
-    flex: 1 1 100%;
-  }
-  .library-group-switch-button {
-    flex: 1 1 0;
-    min-height: 40px;
-  }
-  /* Sort shares its row with Grid/List and takes what is left. */
-  .library-group-switch.library-sort-switch {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .library-sort-switch .library-group-switch-button {
-    min-height: 44px;
-  }
-  .library-project-banner {
-    flex-wrap: wrap;
-    gap: 0.65rem;
-  }
-  .library-project-banner-info {
-    flex: 1 1 100%;
-  }
-  .library-project-banner-actions {
-    flex-wrap: wrap;
-  }
-  .library-project-banner-actions .library-project-add,
-  .library-project-banner-actions .library-project-open {
-    min-height: 40px;
-  }
-  .library-project-clear {
-    width: 40px;
-    height: 40px;
-  }
-  .index-display .index-display-button {
-    width: 44px;
-    height: 44px;
-  }
   .library-group-heading,
   .library-group-toggle {
     min-height: 44px;
@@ -550,31 +390,35 @@ a.library-matching-project-link:hover {
 }
 /* A person with no picture: their initials on one of the group accents,
    which read at 4.5:1 against the page (style.css, Group accents). The
-   unnamed get the neutral one. */
-.person-initials {
+   unnamed get the neutral one. A person's table and their list heading
+   share the rule, so a person has one color in both. */
+.person-initials,
+.library-owner-initials {
   background: var(--muted-foreground);
   color: var(--background);
-  font-size: 1.15rem;
   font-weight: 600;
   line-height: 1;
   user-select: none;
 }
-.person-initials[data-accent="1"] {
+.person-initials {
+  font-size: 1.15rem;
+}
+:is(.person-initials, .library-owner-initials)[data-accent="1"] {
   background: var(--chart-1);
 }
-.person-initials[data-accent="2"] {
+:is(.person-initials, .library-owner-initials)[data-accent="2"] {
   background: var(--chart-2);
 }
-.person-initials[data-accent="3"] {
+:is(.person-initials, .library-owner-initials)[data-accent="3"] {
   background: var(--chart-3);
 }
-.person-initials[data-accent="4"] {
+:is(.person-initials, .library-owner-initials)[data-accent="4"] {
   background: var(--chart-4);
 }
-.person-initials[data-accent="5"] {
+:is(.person-initials, .library-owner-initials)[data-accent="5"] {
   background: var(--chart-5);
 }
-.person-initials[data-accent="6"] {
+:is(.person-initials, .library-owner-initials)[data-accent="6"] {
   background: var(--chart-6);
 }
 .person-name {

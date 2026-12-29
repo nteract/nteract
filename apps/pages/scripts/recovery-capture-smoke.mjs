@@ -38,7 +38,8 @@ try {
   page.on("download", (download) => downloads.push(download));
   await page.goto(origin);
   await page.getByRole("link", { name: "Sign in", exact: true }).click();
-  await page.getByRole("button", { name: "New Page", exact: true }).click();
+  await page.locator("header details.header-new > summary").click();
+  await page.locator("header details.header-new .menu-popover button").first().click();
   await page.getByRole("textbox", { name: "Page title" }).fill("Recovery smoke");
   const editor = page.getByRole("textbox", { name: "Document text", exact: true });
   await editor.fill("Capture native history");
@@ -67,13 +68,14 @@ try {
   assert.ok(copy.document_id && copy.comments_document_id);
   const doc = A.load(Buffer.from(copy.snapshot, "base64"));
   const comments = A.load(Buffer.from(copy.comments_snapshot, "base64"));
-  assert.deepEqual(A.getHeads(doc), copy.revision);
+  assert.deepEqual(A.getHeads(doc), copy.heads);
   assert.deepEqual(A.getHeads(comments), copy.comment_heads);
   assert.equal(copy.comment_drafts.length, 1);
   assert.equal(copy.comment_drafts[0].body, "Unsent rich draft");
   assert.ok(copy.comment_drafts[0].spans.some((span) => span.marks?.strong));
+  // Select All includes the opening paragraph marker in the native range.
   assert.equal(
-    resolveCommentDraft(doc, copy.comment_drafts[0].anchor).selected_text,
+    resolveCommentDraft(doc, copy.comment_drafts[0].anchor).selected_text.replace(/^\ufffc/, ""),
     "Rejected local history",
   );
   await expect(editor).toHaveText("Rejected local history");

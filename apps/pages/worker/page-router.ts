@@ -734,6 +734,18 @@ export async function run(
       });
     }
     const state = pageState(host.metadata);
+    // The gateway checked the Project and resolved its content Page.
+    // Recheck the Page as the caller, before invitation claims or opens.
+    if (url.pathname === "/internal/project-intro") {
+      if (state !== "active") throw spaceNotFound();
+      if (!loadedPageValue(host.policy, "access policy").account(identity).canRead)
+        throw spaceNotFound();
+      const unopened = host.formatRefusal();
+      if (unopened) throw unopened;
+      if (host.recoveryBlocked) throw new HttpError(503, "Page is temporarily unavailable");
+      const doc = pageDocument(loadedPageValue(host.handle, "document handle").doc());
+      return json({ identity: { principal: identity.principal }, preview: pagePreview(doc) });
+    }
     // Pointer intent isn't an open. Only the owner can prepare a Page.
     // Never claim an invitation, observe a reader, or send sync metadata.
     if (url.pathname === "/internal/open-preview") {

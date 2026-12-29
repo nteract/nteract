@@ -276,12 +276,8 @@ test("search_unavailable is remembered for the account: nothing is asked again",
 test("a Project filter scopes the search; a Project the caller doesn't own shows nothing", async () => {
   const { search, calls } = searcher();
   search.show(params("heron", { access: "owned", projectId }));
-  assert.deepEqual(calls[0].args, {
-    query: "heron",
-    limit: 10,
-    project_id: projectId,
-    access: "owned",
-  });
+  // A Project filter takes no access filter (normalizeLibraryView).
+  assert.deepEqual(calls[0].args, { query: "heron", limit: 10, project_id: projectId });
   calls[0].reject(refusal(404, "search_scope_unavailable"));
   await flush();
   assert.equal(search.snapshot().name, "idle");
@@ -475,6 +471,6 @@ test("bodySearchRequest reads the query, Project and tab of a library request", 
   assert.deepEqual(bodySearchRequest(params("heron", { projectId, access: "owned" })), {
     query: "heron",
     projectId,
-    access: "owned",
+    access: null,
   });
 });

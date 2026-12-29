@@ -5,6 +5,7 @@ import {
   anchorFragment,
   pageLinkPath,
   pageTitleSlug,
+  projectListingPath,
   projectPath,
   isPlainNavigation,
 } from "../shared/routes.ts";
@@ -561,11 +562,17 @@ export function PagePicker({
       )}
     </a>
   );
-  /** `detail` says what the row is where Pages and Projects share a list. */
-  const projectLink = (project: PickerProject, detail?: string) => (
+  /**
+   * `detail` says what the row is where Pages and Projects share a list. A
+   * Project's row leads to its listing, which the shell follows once the
+   * sheet has closed. Over the Project's own content its row returns the
+   * sheet to that Project's Pages. `content` is the row over a Project's
+   * Pages that opens the Project's own content instead.
+   */
+  const projectLink = (project: PickerProject, detail?: string, content = false) => (
     <a
       className="picker-page"
-      href={projectPath(project.project_id)}
+      href={content ? projectPath(project.project_id) : projectListingPath(project.project_id)}
       key={project.project_id}
       {...row(`project-${project.project_id}`)}
       aria-current={
@@ -575,12 +582,13 @@ export function PagePicker({
       }
       onClick={(event) => {
         if (!isPlainNavigation(event)) return;
-        event.preventDefault();
-        // Over the Project's own content its row has nowhere to go: the
-        // sheet returns to that Project's Pages.
-        if (level && projectGroup?.own && project.project_id === projectGroup.project_id)
+        if (level && projectGroup?.own && project.project_id === projectGroup.project_id) {
+          event.preventDefault();
           return sendLevel({ type: "current" });
+        }
         onClose();
+        if (!content) return;
+        event.preventDefault();
         onOpenProject?.(project.project_id);
       }}
     >
@@ -856,7 +864,7 @@ export function PagePicker({
       aria-busy={projectGroup.pages === null && !projectGroup.failed}
       data-go-to-group="tree"
     >
-      {!projectGroup.own && onOpenProject && projectLink(projectGroup)}
+      {!projectGroup.own && onOpenProject && projectLink(projectGroup, undefined, true)}
       <h3 className="picker-section" role="presentation">
         Pages
         {projectGroup.pages && <span className="go-to-count">{projectGroup.pages.length}</span>}

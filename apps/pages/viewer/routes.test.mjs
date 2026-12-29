@@ -44,6 +44,8 @@ import {
   libraryRequest,
   normalizeLibraryView,
   sameLibraryRequest,
+  NO_PROJECT,
+  projectListingPath,
 } from "../shared/routes.ts";
 const id = "1a160b47-6df1-4983-81eb-489ca5a26812";
 test("canonical and existing shared Page links resolve to the same document", () => {
@@ -585,15 +587,22 @@ test("/trash is an index route with one address", () => {
   for (const path of ["/trash/x", "/Trash", "/trashed", `/trash/${id}`])
     assert.equal(readPageRoute(path).kind, "missing", path);
 });
-test("a Project filter still reads from an older link, at / and /pages", () => {
+test("a Project's listing reads at / and /pages, with no access filter", () => {
   const projectId = `prj_${id}`;
   for (const base of ["/", "/pages"]) {
-    const route = readPageRoute(`${base}?project=${projectId}`);
-    assert.equal(route.kind, base === "/" ? "home" : "pages");
-    assert.equal(route.library.projectId, projectId);
-    assert.equal(route.library.access, "owned");
-    assert.equal(route.path, `${base}?show=owned&project=${projectId}`);
+    for (const address of [
+      `${base}?project=${projectId}`,
+      `${base}?show=owned&project=${projectId}`,
+    ]) {
+      const route = readPageRoute(address);
+      assert.equal(route.kind, base === "/" ? "home" : "pages");
+      assert.equal(route.library.projectId, projectId);
+      assert.equal(route.library.access, null, "a member's Pages there are shared, not owned");
+      assert.equal(route.path, `${base}?project=${projectId}`);
+    }
   }
+  assert.equal(projectListingPath(projectId), `/?project=${projectId}`);
+  assert.equal(readPageRoute("/?project=none").library.access, "owned", "loose Pages are owned");
 });
 test("/inbox is an index route whose view lives in the address, waiting by default", () => {
   for (const path of ["/inbox", "/inbox/", "/inbox?view=waiting", "/inbox?view=nonsense"])
@@ -817,10 +826,10 @@ test("the library keeps its view in the address at / and /pages, defaults left o
   };
   for (const base of ["/", "/pages"]) {
     const path = libraryPath(base, view);
-    assert.equal(path, `${base}?q=road&show=owned&sort=title&group=project&project=${prj}`);
+    assert.equal(path, `${base}?q=road&sort=title&group=project&project=${prj}`);
     const route = readPageRoute(path);
     assert.equal(route.kind, base === "/" ? "home" : "pages");
-    assert.deepEqual(route.library, { ...view, query: "road" });
+    assert.deepEqual(route.library, { ...view, access: null, query: "road" });
     assert.equal(route.path, path, "a route's path is its canonical address");
     assert.equal(isLibraryRoute(route), true);
     assert.equal(libraryBase(route), base);
@@ -853,8 +862,16 @@ test("one rule normalizes the library view: unknown values, Projects and date gr
   );
   assert.deepEqual(normalizeLibraryView({ projectId: prj }), {
     ...LIBRARY_DEFAULTS,
-    access: "owned",
     projectId: prj,
+  });
+  assert.deepEqual(normalizeLibraryView({ access: "owned", projectId: prj }), {
+    ...LIBRARY_DEFAULTS,
+    projectId: prj,
+  });
+  assert.deepEqual(normalizeLibraryView({ projectId: NO_PROJECT }), {
+    ...LIBRARY_DEFAULTS,
+    access: "owned",
+    projectId: NO_PROJECT,
   });
   assert.deepEqual(
     normalizeLibraryView({ access: "shared", projectId: prj }),
@@ -913,10 +930,15 @@ test("one rule normalizes the library view: unknown values, Projects and date gr
 
 test("a library request is the view without its grouping", () => {
   const request = libraryRequest({ query: "a", group: "date", projectId: prj });
-  assert.deepEqual(request, { query: "a", access: "owned", sort: "activity", projectId: prj });
+  assert.deepEqual(request, { query: "a", access: null, sort: "activity", projectId: prj });
   assert.equal(sameLibraryRequest(request, { ...request }), true);
   assert.equal(sameLibraryRequest(request, libraryRequest({ query: "a", projectId: prj })), true);
-  for (const change of [{ query: "b" }, { access: null }, { sort: "title" }, { projectId: null }])
+  for (const change of [
+    { query: "b" },
+    { access: "owned" },
+    { sort: "title" },
+    { projectId: null },
+  ])
     assert.equal(sameLibraryRequest(request, { ...request, ...change }), false);
   assert.equal(sameLibraryRequest(undefined, request), false);
 });

@@ -1,5 +1,6 @@
-// /projects: every Project of the account as the cover Home draws
+// /projects: every Project of the account as the cover Home's grid draws
 // (LibraryHome.tsx ProjectCover), last active first, with its description.
+// A cover leads to its Project's listing.
 //
 // The order comes from list_projects and one unfiltered list_pages request:
 // a Project's last activity is its newest Page's among the account's most
@@ -266,7 +267,6 @@ export function ProjectsIndex({
                 project={project}
                 covers={covers}
                 now={now}
-                onOpenProject={onOpenProject}
                 cards={cards}
                 shrink={shrink}
                 backfill={backfill}

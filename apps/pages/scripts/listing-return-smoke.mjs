@@ -60,17 +60,19 @@ try {
   await expect(newProject).toHaveCount(0);
   await resume();
   await expect(newProject).toBeVisible();
-  await reader.goto(origin + "/?show=owned&project=" + project.project_id);
+  await reader.goto(origin + "/?project=" + project.project_id);
   const createPage = (title) =>
     mutate("create_page", { title, project_id: project.project_id, markdown: title });
-  await expect(reader.locator(".library-progress[data-active=true]")).toHaveCount(0);
+  // Before the listing mounts the progress bar is also absent. Only the
+  // confirmed empty state proves the first read finished before we left.
+  await expect(reader.locator(".library-empty")).toHaveText("No Pages in this Project.");
   await away();
   const first = await createPage("Library return");
   const added = reader.getByRole("link", { name: /Library return/ }).first();
   await expect(added).toHaveCount(0);
   await resume();
   await expect(added).toBeVisible();
-  await expect(reader).toHaveURL(origin + "/?show=owned&project=" + project.project_id);
+  await expect(reader).toHaveURL(origin + "/?project=" + project.project_id);
   await reader.setViewportSize({ width: 390, height: 844 });
   await reader.goto(project.url);
   const tree = reader.getByRole("navigation", { name: "Pages in Return fixture" });

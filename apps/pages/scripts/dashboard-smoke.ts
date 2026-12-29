@@ -1,15 +1,16 @@
-// List head, Project filter banner, Search dedup, and Inbox E2E.
+// List head, Project listing head, Search dedup, and Inbox E2E.
 // Covers the real browser interactions and layout invariants of the list
 // screens and the inbox:
-//   1. All Pages opens with a Home link, its name and count, and New Page in
-//      the head; no tab row and no Project bar. Active segmented controls
+//   1. All Pages opens with a Home link, its name and count; the header's New
+//      menu makes Pages; no tab row and no Project bar. Active segmented controls
 //      (By date / By Project, Grid / List) keep their highlight fill on hover,
 //      no row Copy link or toolbar Collapse-all button renders, and Last
 //      activity aligns flush with the right edge.
-//   2. A Project filter address keeps its banner: role-gated "Add Page",
-//      "Open Project", and the clear button right-aligned beside multi-line
-//      descriptions at 1280px, stacked cleanly at 390px without sideways
-//      overflow.
+//   2. A Project's listing has a plain head: the Home link, the Project's
+//      name, its description cut to a few lines with the link to its own
+//      content. The header's New menu makes the Page in the Project. No
+//      box, close button or other buttons. It reads at 1280px
+//      and at 390px without sideways overflow.
 //   3. Header omni-search (`/` shortcut) deduplicates Pages already in "In the
 //      text" from "In titles" and renders Matching Projects on the editorial
 //      list rhythm, each a link to its Project.
@@ -249,8 +250,8 @@ try {
   await expect(page.locator(".index-row-action")).toHaveCount(0);
   await expect(page.locator(".library-fold-button")).toHaveCount(0);
 
-  // 1. All Pages' head: Home, the name with its count, New Page. No tab row
-  //    and no Project bar.
+  // 1. All Pages' head: Home and the name with its count. The header's New
+  //    menu makes the Page. No tab row and no Project bar.
   const listMain = page.locator("main.page-library");
   const listHead = page.locator(".library-list-heading");
   await expect(listMain.locator("a.index-back-link")).toHaveAttribute("href", "/");
@@ -260,18 +261,14 @@ try {
     await expect(page.locator(gone)).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Projects" })).toHaveCount(0);
 
-  const createBtn = page.getByRole("button", { name: "New Page", exact: true });
-  await expect(createBtn).toBeVisible();
-  const initialCreateBox = await createBtn.boundingBox();
+  const newMenu = page.locator("header details.header-new > summary");
+  const newItems = page.locator("header details.header-new .menu-popover button");
+  await expect(newMenu).toBeVisible();
+  await expect(listMain.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
   const initialHeadBox = await listHead.boundingBox();
-  assert.ok(initialCreateBox && initialHeadBox, "New Page button should be visible");
-  assert.ok(
-    initialCreateBox.y >= initialHeadBox.y - 1 &&
-      initialCreateBox.y + initialCreateBox.height <= initialHeadBox.y + initialHeadBox.height + 1,
-    "New Page sits in the list head",
-  );
+  assert.ok(initialHeadBox, "the list head should be visible");
 
-  // Right-edge alignment: Last activity header aligns with New Page at the right edge of ListHeader.
+  // Right-edge alignment: Last activity header aligns with the right edge of ListHeader.
   const lastActivityCol = page.locator(".index-column-updated");
   await expect(lastActivityCol).toBeVisible();
   await expect(page.locator(".index-display")).toBeVisible();
@@ -279,7 +276,7 @@ try {
   assert.ok(lastActivityBox);
   assert.ok(
     Math.abs(
-      lastActivityBox.x + lastActivityBox.width - (initialCreateBox.x + initialCreateBox.width),
+      lastActivityBox.x + lastActivityBox.width - (initialHeadBox.x + initialHeadBox.width),
     ) <= 12,
     "Last activity column aligns flush with ListHeader right edge",
   );
@@ -307,33 +304,44 @@ try {
   );
   complete("All Pages head, right alignment, and active hover fills hold");
 
-  // 2. A Project filter is reached by its address only. It names the list
-  //    "Project Pages", offers no list-level New Page, and keeps the banner.
-  await page.goto(
-    `${origin}/pages?show=owned&project=${encodeURIComponent(tinkerProject.project_id)}`,
+  // 2. A Project's listing is headed by the Project's name, with the way to
+  //    its own content under it.
+  await page.goto(`${origin}/?project=${encodeURIComponent(tinkerProject.project_id)}`);
+  await expect(listHead.getByRole("heading", { level: 1 })).toContainText(
+    "Tinker and Inkling Experiments",
   );
-  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("Project Pages");
   await expect(listMain.locator("a.index-back-link")).toHaveAttribute("href", "/");
-  await expect(listHead.getByRole("button", { name: "New Page", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Klondike sweep log", exact: true })).toBeVisible();
 
-  // Banner info and actions stay side-by-side at 1280px even with a multi-line description.
+  // A plain head: no box around it, and the description at most three lines.
   const banner = page.locator(".library-project-banner");
   await expect(banner).toBeVisible();
-  await expect(banner).toContainText("Tinker and Inkling Experiments");
-  const infoBox = await banner.locator(".library-project-banner-info").boundingBox();
-  const actionsBox = await banner.locator(".library-project-banner-actions").boundingBox();
-  assert.ok(infoBox && actionsBox);
-  assert.ok(
-    actionsBox.x >= infoBox.x + infoBox.width - 2,
-    `banner actions wrapped below description at 1280px (info right=${infoBox.x + infoBox.width}, actions x=${actionsBox.x})`,
+  const plain = await banner.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return [style.borderTopWidth, style.backgroundColor];
+  });
+  assert.deepEqual(plain, ["0px", "rgba(0, 0, 0, 0)"], "the Project's head is not a box");
+  const description = banner.locator(".library-project-banner-desc");
+  const lines = await description.evaluate(
+    (element) => element.clientHeight / parseFloat(getComputedStyle(element).lineHeight),
   );
+  assert.ok(lines <= 3.2, `the description shows ${lines} lines`);
+  await expect(banner.locator("button.library-project-about")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await expect(banner.locator("a.library-project-edit")).toHaveAttribute(
+    "href",
+    `/project/${tinkerProject.project_id}`,
+  );
+  for (const gone of ["Add Page", "Open Project", "Clear Project filter"])
+    await expect(banner.getByRole("button", { name: gone })).toHaveCount(0);
   await page.screenshot({ path: `${output}/dashboard-project-banner-1280-dark.png` });
 
-  // Owner sees banner "Add Page" and clicking it creates a Page in that Project.
-  const addPageBtn = banner.getByRole("button", { name: "Add Page", exact: true });
-  await expect(addPageBtn).toBeVisible();
-  await addPageBtn.click();
+  // The header's New menu makes a Page in that Project, and says so.
+  await newMenu.click();
+  await expect(newItems.first()).toContainText("Page in ");
+  await newItems.first().click();
   await expect(page.getByLabel("Page title")).toBeVisible({ timeout: 30_000 });
   const createdInProjectId = pageIdOf(page.url());
   const projectPages = await mcp("list_pages", {
@@ -342,17 +350,16 @@ try {
   });
   assert.ok(
     (projectPages.pages ?? []).some((p: { page_id: string }) => p.page_id === createdInProjectId),
-    "banner Add Page created the new Page inside the active Project",
+    "New Page in a Project's listing made the Page inside that Project",
   );
-  await page.goto(`${origin}/?show=owned&project=${encodeURIComponent(tinkerProject.project_id)}`);
+  await page.goto(`${origin}/?project=${encodeURIComponent(tinkerProject.project_id)}`);
   await expect(banner).toBeVisible({ timeout: 30_000 });
-  await banner.getByRole("button", { name: "Clear Project filter", exact: true }).click();
+  await listMain.locator("a.index-back-link").click();
+  await expect(page).toHaveURL(`${origin}/`);
   await expect(banner).toHaveCount(0);
   await page.goto(`${origin}/pages`);
   await expect(listHead.getByRole("heading", { level: 1 })).toContainText("All Pages");
-  complete(
-    "Project filter address keeps its banner beside the Project Pages head, and banner Add Page creates inside Project",
-  );
+  complete("A Project's listing has a plain head, and New creates inside the Project");
 
   // 3. Header Omni Search (`/`), Matching Projects list, and In the text vs In titles dedup.
   await page.keyboard.press("/");
@@ -365,12 +372,12 @@ try {
       .locator(".library-matching-projects")
       .getByRole("link", { name: "Quartz Field Guide", exact: true }),
   ).toBeVisible();
-  // A matching Project opens its Project; nothing here filters the list by it.
+  // A matching Project leads to the same listing as a Home cover.
   await expect(
     page
       .locator(".library-matching-projects")
       .getByRole("link", { name: "Quartz Field Guide", exact: true }),
-  ).toHaveAttribute("href", `/project/${quartzProject.project_id}`);
+  ).toHaveAttribute("href", `/?project=${quartzProject.project_id}`);
   await expect(page.getByRole("button", { name: /^Filter Pages in/ })).toHaveCount(0);
   await expect(listHead.getByRole("heading", { level: 1 })).toContainText("Search results");
   await expect(
@@ -388,7 +395,7 @@ try {
   );
   await page.screenshot({ path: `${output}/dashboard-search-1280-dark.png` });
 
-  // Split-window layout (860px): New Page stays top-right, controls stack cleanly,
+  // Split-window layout (860px): the header keeps New, controls stack cleanly,
   // and the header search bar does not balloon past 44px when filled with text.
   await page.setViewportSize({ width: 860, height: 800 });
   const splitSearchBox = await page.locator(".header-search .library-search").boundingBox();
@@ -396,19 +403,15 @@ try {
     splitSearchBox && splitSearchBox.height <= 44,
     `filled header search bar stayed compact at 860px (got ${splitSearchBox?.height}px)`,
   );
-  const splitCreateBox = await createBtn.boundingBox();
-  const splitHeadBox = await listHead.boundingBox();
-  assert.ok(splitCreateBox && splitHeadBox);
-  assert.ok(
-    splitCreateBox.y >= splitHeadBox.y - 4 &&
-      splitCreateBox.y + splitCreateBox.height <= splitHeadBox.y + splitHeadBox.height + 4 &&
-      Math.abs(splitCreateBox.x + splitCreateBox.width - (splitHeadBox.x + splitHeadBox.width)) <=
-        4,
-    "New Page stays anchored top-right at 860px split width",
-  );
+  await expect(newMenu).toBeVisible();
   await page.screenshot({ path: `${output}/dashboard-search-860-dark.png` });
   await page.setViewportSize({ width: 1280, height: 800 });
-  complete("Header search deduplicates hits, shows editorial Projects, and holds at 860px split");
+  await page.locator(".library-matching-project-link").click();
+  await expect(page).toHaveURL(`${origin}/?project=${quartzProject.project_id}`);
+  await expect(banner).toContainText("Quartz Field Guide");
+  await page.goBack();
+  await expect(headerSearch).toHaveValue("quartz");
+  complete("Header search deduplicates hits, opens Project listings and holds at 860px split");
 
   // 4. Trash shares the exact 1200px column, opens with no stale search, and
   //    typing in header search from Trash returns directly to the library with
@@ -498,7 +501,7 @@ try {
     "Inbox dark mode keeps transparent resolved rows, aligned avatars, and single check pill",
   );
 
-  // 6. Phone viewport (390x844): Inbox + active Project banner stack cleanly with no overflow.
+  // 6. Phone viewport (390x844): Inbox and a Project's listing read with no overflow.
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
@@ -506,21 +509,18 @@ try {
   );
   await page.screenshot({ path: `${output}/inbox-390-dark.png` });
 
-  await page.goto(`${origin}/?show=owned&project=${encodeURIComponent(tinkerProject.project_id)}`);
+  await page.goto(`${origin}/?project=${encodeURIComponent(tinkerProject.project_id)}`);
   await expect(banner).toBeVisible({ timeout: 30_000 });
-  const phoneInfoBox = await banner.locator(".library-project-banner-info").boundingBox();
-  const phoneActionsBox = await banner.locator(".library-project-banner-actions").boundingBox();
-  assert.ok(phoneInfoBox && phoneActionsBox);
-  assert.ok(
-    phoneActionsBox.y >= phoneInfoBox.y + phoneInfoBox.height - 2,
-    "at 390px phone width, Project banner actions stack cleanly below info",
-  );
+  for (const control of ["button.library-project-about", "a.library-project-edit"]) {
+    const box = await banner.locator(control).boundingBox();
+    assert.ok(box && box.height >= 44, `${control} is a 44px touch target`);
+  }
   assert.ok(
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-    "no sideways overflow on filtered library at 390px",
+    "no sideways overflow on a Project's listing at 390px",
   );
   await page.screenshot({ path: `${output}/dashboard-project-banner-390-dark.png` });
-  complete("390px phone Inbox and filtered Project banner stack cleanly with zero sideways scroll");
+  complete("390px phone Inbox and a Project's listing read with zero sideways scroll");
 
   assert.deepEqual(report.errors, [], `unexpected pageerrors: ${report.errors.join("; ")}`);
   report.cleaned = true;

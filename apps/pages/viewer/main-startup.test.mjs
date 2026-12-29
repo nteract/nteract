@@ -690,7 +690,7 @@ test("an inbox found unavailable from /inbox hides the library's Inbox without a
   }
 });
 
-test("Home has header search, Inbox corner and links to the lists, and leaves the list's controls to /pages", async () => {
+test("every dashboard screen has one header: search, Inbox, the three links with the current one marked, and New", async () => {
   const listing = {
     ...catalog,
     list_pages: {
@@ -703,61 +703,138 @@ test("Home has header search, Inbox corner and links to the lists, and leaves th
   const before = globalThis.__editorImports ?? 0;
   await boot(signedIn, listing);
   await settle();
-  assert.equal(document.querySelector("main h1")?.textContent, "Home");
+  assert.equal(document.querySelector("main h1")?.textContent, "Home 1 Loose Page");
   assert.ok(document.querySelector("main.library-home"), "Home shows at /");
   assert.equal(globalThis.__editorImports, before + 1);
   assert.equal(document.querySelector(".index-nav"), null, "no floating Pages/Projects pill nav");
   assert.equal(document.querySelector(".pages-trigger"), null, "no Browse pill on the dashboard");
   assert.ok(document.querySelector('header input[type="search"]'), "omni search lives in header");
   assert.ok(document.querySelector("header a.library-inbox"), "Inbox sits in the header corner");
-  assert.ok(
-    document.querySelector('header nav.home-lists[aria-label="Lists"]'),
-    "wide viewports place Home's list links in the header",
-  );
-  assert.equal(
-    document.querySelector('main nav.home-lists[aria-label="Lists"]'),
-    null,
-    "wide viewports omit the duplicate list nav inside main",
-  );
-  assert.ok(
-    document.querySelector("header button.header-create-button"),
-    "Home places New Page in the header",
-  );
-  assert.deepEqual(
-    [...document.querySelectorAll('nav.home-lists[aria-label="Lists"] a')].map((link) => [
+  /** The header's links: each name, where it leads, and whether it is current. */
+  const links = () =>
+    [...document.querySelectorAll('header nav.home-lists[aria-label="Lists"] a')].map((link) => [
       link.textContent.trim(),
       link.getAttribute("href"),
-    ]),
+      link.getAttribute("aria-current"),
+    ]);
+  const expected = (current) =>
     [
-      ["All Pages", "/pages"],
+      ["Home", "/"],
       ["Shared with you", "/?show=shared"],
       ["Trash", "/trash"],
-    ],
-    "Home links to each list",
-  );
+    ].map(([name, href]) => [name, href, name === current ? "page" : null]);
+  assert.deepEqual(links(), expected("Home"), "wide viewports place the links in the header");
+  assert.equal(markup("main nav.home-lists"), null, "no second copy inside main");
+  /** The header's New menu, and no other way to make a Page or a Project. */
+  const newMenu = () => {
+    const menu = document.querySelector("header details.header-new");
+    assert.equal(menu?.querySelector("summary")?.textContent.trim(), "New");
+    assert.deepEqual(
+      [...menu.querySelectorAll(".menu-popover button")].map((item) => item.textContent.trim()),
+      ["Page", "Project"],
+    );
+    assert.equal(
+      [...document.querySelectorAll("main button")].some(
+        (button) => button.textContent.trim() === "New Page",
+      ),
+      false,
+      "no second New Page in the screen",
+    );
+  };
+  newMenu();
   assert.equal(markup('[role="group"][aria-label="Show"]'), null, "Home has no tab row");
-  for (const label of ["Display", "Group by"])
-    assert.equal(markup(`[role="group"][aria-label="${label}"]`), null, `Home has no ${label}`);
-  // The full list keeps them.
+  for (const label of ["Display", "Sort"])
+    assert.ok(markup(`main [role="group"][aria-label="${label}"]`), `Home has ${label}`);
+  assert.equal(markup('[role="group"][aria-label="Group by"]'), null, "Home has no Group by");
+  // The full list groups too.
   history.pushState(null, "", "/pages");
   await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
-  await until(() => document.querySelector('[role="group"][aria-label="Display"]'));
+  await until(() => document.querySelector('[role="group"][aria-label="Group by"]'));
   assert.match(document.querySelector("main h1")?.textContent, /^All Pages/);
   assert.equal(markup("main.library-home"), null);
-  assert.equal(markup("nav.home-lists"), null, "a list has no links to the other lists");
-  assert.equal(
-    document.querySelector("header button.header-create-button"),
-    null,
-    "lists keep their own New Page button instead of the header button",
-  );
+  assert.deepEqual(links(), expected(null), "/pages is none of the three");
+  newMenu();
   assert.equal(document.querySelector("main a.index-back-link")?.getAttribute("href"), "/");
   assert.equal(
     document.querySelector('[aria-label="List view"]').getAttribute("aria-pressed"),
     "true",
   );
+  for (const [address, current] of [
+    ["/?show=shared", "Shared with you"],
+    ["/trash", "Trash"],
+    ["/projects", null],
+    ["/inbox", null],
+    ["/", "Home"],
+  ]) {
+    history.pushState(null, "", address);
+    await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+    await settle();
+    assert.deepEqual(links(), expected(current), address);
+    newMenu();
+  }
 });
 
-test("compact Home moves list links beside Jump back in, and header Connect agent tracks session grants", async () => {
+test("New says where its Page lands in a Project's listing, and offers none while that is unknown", async () => {
+  const project = "prj_3b160b47-6df1-4983-81eb-489ca5a26812";
+  const page = () => document.querySelector("header details.header-new .menu-popover button");
+  const listing = (list_projects) => ({
+    list_pages: { pages: [], next_cursor: null, principal: "one" },
+    list_projects,
+  });
+  const listed = (role) => ({
+    projects: [{ project_id: project, title: "Tide Tables", role }],
+    next_cursor: null,
+    principal: "one",
+  });
+  for (const [role, label] of [
+    ["owner", "Page in Tide Tables"],
+    ["editor", "Page in Tide Tables"],
+    ["commenter", "Loose Page"],
+    ["viewer", "Loose Page"],
+  ]) {
+    history.replaceState(null, "", `/?project=${project}`);
+    await boot(signedIn, listing(listed(role)));
+    await settle();
+    assert.equal(page().textContent.trim(), label, role);
+    assert.equal(page().disabled, false, role);
+    assert.equal(
+      document.querySelector('header nav.home-lists a[aria-current="page"]'),
+      null,
+      "a Project's listing is none of the header's links",
+    );
+  }
+  // list_projects is still out: the role is unknown, so no Page is offered.
+  const held = deferredAnswer();
+  history.replaceState(null, "", `/?project=${project}`);
+  await boot(
+    signedIn,
+    listing(() => held.promise),
+  );
+  await settle();
+  assert.equal(page().textContent.trim(), "Checking access…");
+  assert.equal(page().disabled, true, "while Projects load");
+  held.resolve(Response.json(listed("owner")));
+  await settle();
+  assert.equal(page().textContent.trim(), "Page in Tide Tables");
+  assert.equal(page().disabled, false);
+  // It failed: still unknown.
+  history.replaceState(null, "", `/?project=${project}`);
+  await boot(
+    signedIn,
+    listing(() => Response.json({ error: "Unavailable" }, { status: 503 })),
+  );
+  await settle();
+  assert.equal(page().disabled, true, "after list_projects failed");
+  assert.equal(page().textContent.trim(), "Page unavailable");
+  // Off a Project's listing the Page is in no Project.
+  history.replaceState(null, "", "/");
+  await boot(signedIn, listing(listed("viewer")));
+  await settle();
+  assert.equal(page().textContent.trim(), "Page");
+  assert.equal(page().disabled, false);
+});
+
+test("a compact dashboard puts its links on a line above the screen, and header Connect agent tracks session grants", async () => {
   const listing = {
     ...catalog,
     list_pages: {
@@ -802,9 +879,24 @@ test("compact Home moves list links beside Jump back in, and header Connect agen
       "compact viewports drop list links out of the header",
     );
     assert.ok(
-      document.querySelector("main .home-recent-head nav.home-lists"),
-      "compact viewports tuck list links beside Jump back in",
+      document.querySelector("nav.home-lists.dashboard-lists"),
+      "compact viewports put the links on a line of their own",
     );
+    assert.equal(
+      document.querySelector('nav.dashboard-lists a[aria-current="page"]')?.textContent.trim(),
+      "Home",
+    );
+    history.pushState(null, "", "/trash");
+    await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+    await settle();
+    assert.equal(
+      document.querySelector('nav.dashboard-lists a[aria-current="page"]')?.textContent.trim(),
+      "Trash",
+      "on every dashboard screen",
+    );
+    history.pushState(null, "", "/");
+    await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
+    await settle();
     const connect = document.querySelector("header a.header-connect-link");
     assert.ok(connect, "Connect agent shows when no agent grant is active");
     assert.equal(connect.getAttribute("href"), "/connect");
@@ -816,7 +908,7 @@ test("compact Home moves list links beside Jump back in, and header Connect agen
       for (const fn of listeners.get("(max-width: 1024px)") ?? []) fn();
     });
     assert.ok(document.querySelector("header nav.home-lists"));
-    assert.equal(document.querySelector("main nav.home-lists"), null);
+    assert.equal(document.querySelector("nav.dashboard-lists"), null);
 
     // Once the account connects an agent and returns to the tab, the header CTA hides.
     connected = true;
@@ -909,6 +1001,16 @@ test("a library choice pushes the address at / and /pages, and Back restores the
   assert.equal(location.pathname + location.search, "/");
   assert.ok(document.querySelector("main.library-home"));
   assert.deepEqual(home.banners(), []);
+
+  // Shared with you is a destination. Following it from /pages drops a
+  // previous search and sort, just like opening its link in a new tab.
+  history.replaceState(null, "", "/pages?q=road&sort=title");
+  await boot(signedIn, listed);
+  await settle();
+  await click(document.querySelector('nav.home-lists a[href="/?show=shared"]'));
+  await settle();
+  assert.equal(location.pathname + location.search, "/?show=shared");
+  assert.equal(heading(), "Shared with you");
 
   // A sort is a choice at /pages.
   history.replaceState(null, "", "/pages");
@@ -1010,16 +1112,17 @@ const gatedCatalog = (
     return { pages, next_cursor: null, principal: who.current };
   },
 });
-/** The links that open a Page: a list row, or one of Home's cards and rows. */
-const PAGE_LINKS = ".index-row-link, .home-card-link, .home-row, .home-loose-page";
-const linkTitle = (link) =>
-  (link.querySelector(".home-card-title, .home-row-title, .home-loose-title") ?? link).textContent;
+/** The links that open a Page: a row or a grid card, on Home or a list. */
+const PAGE_LINKS = "a.index-row-link, a.index-card-link";
+const linkTitle = (link) => (link.querySelector(".index-card-title") ?? link).textContent;
 const pageLinks = () => [...document.querySelectorAll(PAGE_LINKS)];
-/** The titles on screen, each once: Home can show a Page in two sections. */
+/** The titles on screen, each once. */
 const rows = () => [...new Set(pageLinks().map(linkTitle))];
 /** The start of what `selector` matches, or null. Assert on this, not on the
  * element: a failing assertion holding a jsdom node makes the test runner
  * serialize the whole DOM, which hangs the file instead of naming the test. */
+/** New Page: the first choice of the header's New menu. */
+const newPage = () => document.querySelector("header details.header-new .menu-popover button");
 const markup = (selector) => document.querySelector(selector)?.outerHTML.slice(0, 200) ?? null;
 const click = (element) =>
   act(() => {
@@ -2034,11 +2137,10 @@ test("Project and content Page links open the existing document editor and tree"
     assert.equal(document.querySelector(".project-view"), null);
     assert.equal(document.querySelectorAll(".project-pages a").length, 1);
     assert.equal(toolCalls(app, "get_project"), 1, "resolved Project details are reused");
-    assert.ok(document.querySelector(".project-eyebrow"), "Project eyebrow is shown");
     assert.equal(
-      document.querySelector(".project-eyebrow a"),
-      null,
-      "Project eyebrow is not a link",
+      document.querySelector(".project-eyebrow a")?.getAttribute("href"),
+      `/?project=${PROJECT}`,
+      "the Project eyebrow leads to the Project's listing",
     );
     const count = opened.length;
     history.pushState(null, "", `/p/${ROADMAP}`);
@@ -2983,7 +3085,7 @@ test("clicking Trash on a local draft preserves it when the host refuses deletio
       Response.json({ error: "Forbidden", code: "permission_denied" }, { status: 403 }),
   });
   await settle();
-  await click(button("New Page"));
+  await click(newPage());
   assert.ok(await until(() => pageAction("Move to Trash")));
   await click(pageAction("Move to Trash"));
   await settle();
@@ -3008,7 +3110,7 @@ for (const registration of ["pending", "rejected"]) {
       read_page: () => placed.promise,
     });
     await settle();
-    await click(button("New Page"));
+    await click(newPage());
     assert.ok(await until(() => pageAction("Copy link")));
     if (registration === "rejected") {
       // Rejected registration leaves no host Page for read_page to locate.
@@ -3155,7 +3257,7 @@ test("a Page created in this tab finds its place once it registers", async (t) =
         : Response.json({ error: "Page not found", code: "page_not_found" }, { status: 404 }),
   });
   await settle();
-  await click(button("New Page"));
+  await click(newPage());
   await settle();
   assert.equal(shownPagePath(), `/p/${PLAN}`);
   assert.ok(await until(() => pageAction("Move to…")), "Move to… is offered");
@@ -3189,7 +3291,7 @@ test("a Page created in this tab is in the library when Back returns there", asy
   await settle();
   assert.deepEqual(rows(), ["Roadmap"]);
   globalThis.__createPage = () => Promise.resolve(fakeSession(PLAN, "one", "Untitled"));
-  await click(button("New Page"));
+  await click(newPage());
   await settle();
   assert.equal(shownPagePath(), `/p/${PLAN}`);
   Object.assign(gate, closed());
@@ -3285,7 +3387,8 @@ test("the limit banner is Home's and /pages', with no usage row when creating is
   assert.match(banner() ?? "", /Creating Pages is turned off/);
   assert.equal(document.querySelector(".account-usage"), null);
   assert.equal(document.querySelector(".account-usage-dot"), null);
-  await click(document.querySelector('.home a[href="/projects"]'));
+  history.pushState(null, "", "/projects");
+  await act(() => window.dispatchEvent(new window.PopStateEvent("popstate")));
   await settle();
   assert.equal(location.pathname, "/projects");
   assert.equal(banner(), null, "no New Page on /projects");
@@ -3976,11 +4079,11 @@ test("renaming a Project updates its Home cover immediately on return", async (t
     }),
   });
   await settle();
-  assert.equal(
-    document.querySelector(".home-project-title")?.textContent,
-    "Launch",
-    "initial Project title shows on the dashboard",
-  );
+  // The Project's entry on Home, as a row or as a cover.
+  const projectName = () =>
+    document.querySelector(".home [data-accent] .index-row-link, .home .home-project-title")
+      ?.textContent;
+  assert.equal(projectName(), "Launch", "initial Project title shows on the dashboard");
   // Open the Project, rename its content document, and return while the
   // refreshed list_projects response is still in flight.
   history.pushState(null, "", `/project/${PROJECT}`);
@@ -3993,7 +4096,7 @@ test("renaming a Project updates its Home cover immediately on return", async (t
   await settle();
   assert.equal(location.pathname, "/");
   assert.equal(
-    document.querySelector(".home-project-title")?.textContent,
+    projectName(),
     "Launch v2",
     "projectList.retitle shows the renamed title before list_projects resolves",
   );
@@ -4001,7 +4104,7 @@ test("renaming a Project updates its Home cover immediately on return", async (t
   holdList = false;
   for (const release of pendingLists.splice(0)) release();
   await settle();
-  assert.equal(document.querySelector(".home-project-title")?.textContent, "Launch v2");
+  assert.equal(projectName(), "Launch v2");
 });
 
 test("Back from a regular Page requests list_projects immediately without waiting for close", async (t) => {
@@ -4078,9 +4181,8 @@ test("Library tab return and stale project_not_found filter refresh list_project
     }),
   });
   await settle();
-  const banner = () => document.querySelector(".library-project-banner-title")?.textContent;
+  const banner = () => document.querySelector(".library-project-banner h1")?.textContent;
   assert.equal(banner(), "Archive", "the Project's banner shows before deletion");
-  assert.equal(document.querySelector("main h1")?.textContent, "Project Pages");
 
   // Delete the Project externally, then come back to the tab.
   deleted = true;

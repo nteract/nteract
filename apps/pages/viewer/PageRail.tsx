@@ -1,7 +1,8 @@
 // The left rail beside a Project or a Page in a Project. It lists one level
 // at a time (rail-machine.ts): the Page's outline, the Project's Pages, or
 // the account's Projects. Its back line changes the level and never the open
-// document; a row opens what it names. On a Project, the Pages line under the
+// document; a row opens what it names, and the Project's name over its tree
+// leads to the Project's listing. On a Project, the Pages line under the
 // title shows wherever the rail is not on the Project's tree. The show/hide
 // button keeps its corner of the window whether the rail shows or not.
 import { useLayoutEffect, useRef, useState } from "react";
@@ -16,7 +17,12 @@ import {
   Trash2,
 } from "lucide-react";
 import "./page-rail.css";
-import { isPlainNavigation, pageLinkPath, pageTitleSlug, projectPath } from "../shared/routes.ts";
+import {
+  isPlainNavigation,
+  pageLinkPath,
+  pageTitleSlug,
+  projectListingPath,
+} from "../shared/routes.ts";
 import { groupAccent } from "./library-groups.ts";
 import {
   railShown,
@@ -42,7 +48,6 @@ export type PageRailProps = {
   /** The Page's outline, drawn as the rail's outline level. */
   outline: import("react").ReactNode;
   onOpenPage: (pageId: string, options?: { slug?: string | null }) => unknown;
-  onOpenProject: (projectId: string) => void;
   onHome: () => void;
   onTrash?: () => void;
   onNewProject?: () => void;
@@ -143,31 +148,20 @@ function Filter({
 
 /** The Project's Pages and sub-pages, the open Page marked. */
 function TreeLevel({
-  state,
   dispatch,
   project,
   pageId,
   tree,
   onOpenPage,
-  onOpenProject,
   onCreate,
   creating,
-}: Pick<
-  PageRailProps,
-  | "state"
-  | "dispatch"
-  | "pageId"
-  | "tree"
-  | "onOpenPage"
-  | "onOpenProject"
-  | "onCreate"
-  | "creating"
-> & { project: RailProject }) {
+}: Pick<PageRailProps, "dispatch" | "pageId" | "tree" | "onOpenPage" | "onCreate" | "creating"> & {
+  project: RailProject;
+}) {
   const [query, setQuery] = useState("");
   // Each parent the person opened or folded here. The rest follow the open
   // Page (rail-tree.ts).
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
-  const own = state.context === "project";
   const name = project.title || "Project";
   const { rows, total } = tree.pages
     ? railTreeRows(tree.pages, { folds, currentId: pageId, query })
@@ -188,14 +182,8 @@ function TreeLevel({
         <a
           className="page-rail-item page-rail-project"
           data-accent={accentOf(project.project_id)}
-          href={projectPath(project.project_id)}
-          aria-current={own ? "page" : undefined}
-          onClick={(event) => {
-            if (!isPlainNavigation(event)) return;
-            event.preventDefault();
-            if (own) dispatch({ type: "current" });
-            else onOpenProject(project.project_id);
-          }}
+          href={projectListingPath(project.project_id)}
+          title={`Show ${name}’s Pages`}
         >
           <Boxes size={16} aria-hidden="true" />
           <span className="page-rail-name">{name}</span>
@@ -290,20 +278,26 @@ function TreeLevel({
   );
 }
 
-/** The account's Projects, the open one marked, with the way home on top. */
+/**
+ * The account's Projects, the open one marked, with the way home on top.
+ * Each is a link to its listing, which the shell follows in place. Over the
+ * open Project's own content, its marked row returns to that Project's
+ * Pages instead (rail-machine.ts `current`).
+ */
 function ProjectsLevel({
   dispatch,
   project,
   state,
   projects,
-  onOpenProject,
   onHome,
   onTrash,
   onNewProject,
 }: Pick<
   PageRailProps,
-  "state" | "dispatch" | "projects" | "onOpenProject" | "onHome" | "onTrash" | "onNewProject"
-> & { project: RailProject }) {
+  "state" | "dispatch" | "projects" | "onHome" | "onTrash" | "onNewProject"
+> & {
+  project: RailProject;
+}) {
   const [query, setQuery] = useState("");
   // The open Project shows even before list_projects names it.
   const listed = projects.some((item) => item.project_id === project.project_id)
@@ -348,16 +342,18 @@ function ProjectsLevel({
                     : "page-rail-item page-rail-project-row"
                 }
                 data-accent={accentOf(item.project_id)}
-                href={projectPath(item.project_id)}
+                href={projectListingPath(item.project_id)}
                 title={titled(item.title)}
                 aria-current={current ? "true" : undefined}
-                onClick={(event) => {
-                  if (!isPlainNavigation(event)) return;
-                  event.preventDefault();
-                  // The open Project's own content is on screen already.
-                  if (current && state.context === "project") dispatch({ type: "current" });
-                  else onOpenProject(item.project_id);
-                }}
+                onClick={
+                  current && state.context === "project"
+                    ? (event) => {
+                        if (!isPlainNavigation(event)) return;
+                        event.preventDefault();
+                        dispatch({ type: "current" });
+                      }
+                    : undefined
+                }
               >
                 <Boxes size={16} aria-hidden="true" />
                 <span className="page-rail-name">{titled(item.title)}</span>

@@ -408,7 +408,7 @@ test("the request adapters page with cursors and search only where the API can",
     ["list_pages", { limit: 50, include_cards: true }],
     ["list_pages", { limit: 50 }],
     ["list_pages", { limit: 50, query: "road", cursor: "next" }],
-    ["list_pages", { limit: 50, access: "owned", sort: "title", project_id: projectId }],
+    ["list_pages", { limit: 50, sort: "title", project_id: projectId }],
     ["list_pages", { limit: 50, access: "shared" }],
     ["list_projects", { limit: 100, cursor: "c" }],
   ]);
@@ -438,7 +438,6 @@ test("Grid retries an older worker's refusal of inline cards without dropping th
   const args = {
     limit: 50,
     query: "road",
-    access: "owned",
     sort: "title",
     project_id: projectId,
     cursor: "here",
@@ -480,7 +479,7 @@ test("library Page rows retain only host-disclosed Project membership", () => {
     slug: null,
     activityAt: null,
     contentUpdatedAt: null,
-    project: { id: projectId, title: "Launch", href: `/project/${projectId}` },
+    project: { id: projectId, title: "Launch", href: `/?project=${projectId}` },
     shared: false,
     owner: null,
     role: null,
@@ -577,7 +576,7 @@ test("a change to any param supersedes the request in flight; typing keeps the o
   listing.load({ query: "plan", access: "owned", projectId, sort: "title" });
   assert.deepEqual(requests[3].params, {
     query: "plan",
-    access: "owned",
+    access: null,
     sort: "title",
     projectId,
   });
@@ -594,7 +593,7 @@ test("a change to any param supersedes the request in flight; typing keeps the o
 
 test("an expired cursor restarts with the same params", async () => {
   const { listing, requests } = harness();
-  const params = { query: "", access: "owned", sort: "title", projectId };
+  const params = { query: "", access: null, sort: "title", projectId };
   listing.load(params);
   requests[0].resolve({ items: [{ id: "a" }], cursor: "c1" });
   await settle();
