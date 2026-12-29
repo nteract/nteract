@@ -1460,10 +1460,11 @@ test("private home starts sign-in for guests and opens Pages for a returning ses
     );
   const guest = await visit();
   assert.equal(guest.status, 302);
-  assert.equal(guest.headers.get("location"), "/api/auth/login?return_to=%2Fpages");
+  assert.equal(guest.headers.get("location"), "/api/auth/login?return_to=%2F");
   assert.match(guest.headers.get("cache-control"), /no-store/);
-  const started = await begin(f);
+  const started = await begin(f, { returnTo: "/" });
   const completed = await callback(f, await throughAuthsu(started.authorize), started.cookie);
+  assert.equal(completed.headers.get("location"), "/");
   const returning = await visit(setCookie(completed, SERVER_SESSION_COOKIE));
   assert.equal(returning.status, 200);
   assert.equal(returning.headers.get("location"), null);
