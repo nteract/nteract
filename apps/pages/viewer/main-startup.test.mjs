@@ -811,7 +811,7 @@ test("New says where its Page lands in a Project's listing, and offers none whil
     listing(() => held.promise),
   );
   await settle();
-  assert.equal(page().textContent.trim(), "Page");
+  assert.equal(page().textContent.trim(), "Checking access…");
   assert.equal(page().disabled, true, "while Projects load");
   held.resolve(Response.json(listed("owner")));
   await settle();
@@ -825,6 +825,7 @@ test("New says where its Page lands in a Project's listing, and offers none whil
   );
   await settle();
   assert.equal(page().disabled, true, "after list_projects failed");
+  assert.equal(page().textContent.trim(), "Page unavailable");
   // Off a Project's listing the Page is in no Project.
   history.replaceState(null, "", "/");
   await boot(signedIn, listing(listed("viewer")));
@@ -1000,6 +1001,16 @@ test("a library choice pushes the address at / and /pages, and Back restores the
   assert.equal(location.pathname + location.search, "/");
   assert.ok(document.querySelector("main.library-home"));
   assert.deepEqual(home.banners(), []);
+
+  // Shared with you is a destination. Following it from /pages drops a
+  // previous search and sort, just like opening its link in a new tab.
+  history.replaceState(null, "", "/pages?q=road&sort=title");
+  await boot(signedIn, listed);
+  await settle();
+  await click(document.querySelector('nav.home-lists a[href="/?show=shared"]'));
+  await settle();
+  assert.equal(location.pathname + location.search, "/?show=shared");
+  assert.equal(heading(), "Shared with you");
 
   // A sort is a choice at /pages.
   history.replaceState(null, "", "/pages");

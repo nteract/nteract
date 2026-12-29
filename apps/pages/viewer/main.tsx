@@ -1191,15 +1191,16 @@ function App() {
   const reportListing = (visit: number, principal: string | null) => (message: string) => {
     if (indexCurrent(visit, principal)) setError(message);
   };
-  // Following a Project from /pages uses the link's Home address.
+  // Following a Project or Shared with you uses the link's Home address.
   // Sorting or searching an existing listing keeps its original base.
   const libraryDestination = (
     route: Extract<PageRoute, { kind: "home" | "pages" }>,
     library: LibraryView,
   ) =>
-    library.projectId &&
-    library.projectId !== NO_PROJECT &&
-    library.projectId !== route.library.projectId
+    (library.access === "shared" && route.library.access !== "shared") ||
+    (library.projectId &&
+      library.projectId !== NO_PROJECT &&
+      library.projectId !== route.library.projectId)
       ? "/"
       : libraryBase(route);
   /** A view chosen in the library: the address and the visit's view follow
@@ -1597,6 +1598,9 @@ function App() {
             project.project_id === currentLibraryView.projectId && project.role === "owner",
         ) ?? null)
       : null;
+  const projectSearchLabel = searchProject
+    ? `Search in ${searchProject.title || "this Project"}`
+    : null;
   const isHomeOverview =
     isLibraryScreen &&
     !dashboardQuery.trim() &&
@@ -2504,13 +2508,9 @@ function App() {
               <Search size={17} aria-hidden="true" />
               <input
                 ref={headerSearchInput}
-                aria-label="Search Pages"
+                aria-label={projectSearchLabel ?? "Search Pages"}
                 aria-keyshortcuts="/"
-                placeholder={
-                  searchProject
-                    ? `Search in ${searchProject.title || "this Project"}`
-                    : "Search Pages & Projects"
-                }
+                placeholder={projectSearchLabel ?? "Search Pages & Projects"}
                 type="search"
                 enterKeyHint="search"
                 value={dashboardQuery}
@@ -2570,7 +2570,13 @@ function App() {
                 >
                   <FilePlus size={16} aria-hidden="true" />
                   <span className="header-new-label">
-                    {newPage.kind === "outside" ? "Loose Page" : "Page"}
+                    {newPage.kind === "unknown"
+                      ? projectsStatus === "loading" || projectsStatus === "idle"
+                        ? "Checking access…"
+                        : "Page unavailable"
+                      : newPage.kind === "outside"
+                        ? "Loose Page"
+                        : "Page"}
                     {newPage.kind === "project" && (
                       <span className="header-new-where">
                         {" "}

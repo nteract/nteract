@@ -452,10 +452,11 @@ test("Home and /projects share every cursor, with each Project listed once", asy
   assert.deepEqual(calls[1].args, { limit: 100, cursor: "next" });
   assert.equal(shown().status, "loading");
   const last = { project_id: "100", role: "editor" };
-  calls[1].resolve({ principal: "alice", projects: [projects[0], last] });
+  const updated = { ...projects[0], role: "viewer" };
+  calls[1].resolve({ principal: "alice", projects: [updated, last] });
   const result = await first;
   assert.equal(result.next_cursor, null);
-  assert.deepEqual(result.projects, [...projects, last]);
+  assert.deepEqual(result.projects, [updated, ...projects.slice(1), last]);
   assert.deepEqual(shown().projects, result.projects);
 });
 

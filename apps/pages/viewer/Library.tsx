@@ -447,10 +447,13 @@ export function Library({
       .subscribe((listed) => {
         if (!listed || sameLibraryRequest(listed, reported.current)) return;
         const nextListed = listed as LibraryRequest;
+        // Entering global search from a Project leaves the listing.
+        // Keep it in history, then replace only subsequent keystrokes.
+        const leftProject = !!reported.current.projectId && !nextListed.projectId;
         reported.current = nextListed;
         latest.current.onViewChange(
           normalizeLibraryView({ ...nextListed, group: groupNow.current }),
-          { replace: true },
+          { replace: !leftProject },
         );
       });
     const searched = listing.store
@@ -508,7 +511,7 @@ export function Library({
       },
 
       showShared() {
-        chooseRef.current?.({ access: "shared", projectId: null });
+        chooseRef.current?.({ ...LIBRARY_DEFAULTS, access: "shared" });
       },
     };
     return () => {
@@ -814,7 +817,8 @@ export function Library({
         : null,
     [projects, chosen.projectId, unknownProject],
   );
-  unscoped.current = !!activeProject && activeProject.role !== "owner";
+  // Match the header's global placeholder until ownership is known.
+  unscoped.current = inProject && activeProject?.role !== "owner";
   const dateGroupAvailable = groupApplies("date", chosen.sort);
   const matchingProjects = useMemo(() => {
     if (!normalizedQuery || chosen.projectId || chosen.access === "shared") return EMPTY;
@@ -857,9 +861,9 @@ export function Library({
   // offers another.
   const projectsPending = projectsStatus === "idle" || projectsStatus === "loading";
   const awaitingProjects = nothingYet && projectsPending;
-  // Home lists the Projects, so it says so whenever they failed to load,
-  // above whatever Pages it has. Any other list says so only when empty.
-  const projectsFailed = (nothingYet || overview) && projectsStatus === "failed";
+  // Home needs the Projects for its entries, a listing for its heading and
+  // creation role. Offer retry even when list_pages itself succeeded.
+  const projectsFailed = (nothingYet || overview || inProject) && projectsStatus === "failed";
   const emptyState = empty && !awaitingProjects && !projectsFailed && (
     <ListingEmptyState
       state={view.canLoadMore || view.refreshing ? null : illustration}

@@ -1101,6 +1101,7 @@ test("entering a shared Project hides previous rows and shows roles in either di
   );
   await settle();
   assert.deepEqual(text(host, ".index-row-link"), ["Inside"]);
+  assert.match(head(host).note, /Project viewer/);
   assert.deepEqual(text(host, ".index-row-access"), ["Can view"]);
   await click(button(host, "Grid view"));
   await settle();
@@ -3272,6 +3273,47 @@ test("clearing the box takes the section away at once; a newer search dims it un
   await setInput(host.querySelector('input[type="search"]'), "");
   assert.equal(host.querySelector(".library-text"), null, "gone before the debounce");
   await app.unmount();
+});
+
+test("the header scopes typed search only to a known owned Project and lets a failed role load retry", async () => {
+  for (const [status, role] of [
+    ["loading", null],
+    ["failed", null],
+    ["ready", "editor"],
+    ["ready", "owner"],
+  ]) {
+    const calls = [];
+    const searchBridge = { current: null };
+    const retries = [];
+    const app = await mount(
+      createElement(
+        Library,
+        libraryProps({
+          searchBridge,
+          tool: searchingTool(calls, () => bodyAnswer([])),
+          projectsStatus: status,
+          projects: role ? [{ project_id: projectId, title: "Launch", role }] : [],
+          view: { projectId },
+          onRefreshProjects: () => retries.push(true),
+        }),
+      ),
+    );
+    try {
+      if (status === "failed") {
+        await click(button(app.host, "Try again"));
+        assert.equal(retries.length, 1);
+      }
+      await act(async () => searchBridge.current.submit("heron"));
+      await settle();
+      for (const operation of ["list_pages", "search_pages"]) {
+        const args = calls.findLast(([name]) => name === operation)?.[1];
+        assert.equal(args?.query, "heron", operation);
+        assert.equal(args.project_id, role === "owner" ? projectId : undefined, operation);
+      }
+    } finally {
+      await app.unmount();
+    }
+  }
 });
 
 test("a Project filter scopes the text search, and a Project the account doesn't own shows nothing", async () => {

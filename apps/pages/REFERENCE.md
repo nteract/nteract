@@ -5421,9 +5421,12 @@ Beside the button a link leads to the content as a document at
 description shows that link once the intro is open.
 The listing has Sort and the display and no grouping switch. Its Pages draw
 as Home's do (`LibraryHome`): plain date headings under Last activity, no
-Project column, and cards that do not name the Project. Shared rows and cards show the reader's role. The header's search covers the
-Project when the account owns it ("Search in <name>"); for a Project another
-person owns it searches everything. Breadcrumbs, the Project link over a
+Project column, and cards that do not name the Project. The heading shows a
+member's Project role. A Page may grant more access. Rows and cards show an
+individual role only when the host supplies it. The header's search covers the
+Project when the account owns it ("Search in <name>"); until ownership is confirmed or for a Project another
+person owns it searches everything. If the Projects fail to load, the listing
+offers Try again so the name, intro and New menu can recover. Breadcrumbs, the Project link over a
 Page, the rail's Project links, a Project in Go to, a matching Project in a
 search and a `/projects` cover all lead to the listing. Go to's "Open
 Project" row over a Project's Pages opens the Project's own content.
@@ -5438,7 +5441,8 @@ their own above the screen. In a Project's listing the menu's first choice
 says where the Page lands (`newPagePlace` in
 [library-home.ts](viewer/library-home.ts)): "Page in <name>" for a Project
 the account owns or edits, "Loose Page" for one it may not add to, and a
-disabled "Page" while the Project is not among `list_projects`' answer.
+disabled "Checking access…" until the role is known, or "Page unavailable"
+if the Project could not be found.
 
 What Home and `/pages` show when the plain view lists no Pages:
 

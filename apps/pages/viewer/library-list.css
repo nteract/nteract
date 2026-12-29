@@ -277,15 +277,15 @@ a.library-matching-project-link:hover {
 }
 /* A phone's list has no Access column, so the access sits beside the time. */
 .index-row-access {
-  display: none;
+  margin-inline-end: 0.6rem;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
-@media (max-width: 640px) {
-  .index-row-access {
-    display: inline;
-    margin-inline-end: 0.6rem;
-    color: var(--muted-foreground);
-    font-size: 0.8rem;
-    white-space: nowrap;
+/* Project listings have no Source column at any width. */
+@media (width > 640px) {
+  .index-table:not(.home) .index-row-access {
+    display: none;
   }
 }
 /* An owner's group in Shared with you: their picture or initials, their

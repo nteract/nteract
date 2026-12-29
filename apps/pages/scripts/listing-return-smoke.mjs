@@ -63,7 +63,9 @@ try {
   await reader.goto(origin + "/?project=" + project.project_id);
   const createPage = (title) =>
     mutate("create_page", { title, project_id: project.project_id, markdown: title });
-  await expect(reader.locator(".library-progress[data-active=true]")).toHaveCount(0);
+  // Before the listing mounts the progress bar is also absent. Only the
+  // confirmed empty state proves the first read finished before we left.
+  await expect(reader.locator(".library-empty")).toHaveText("No Pages in this Project.");
   await away();
   const first = await createPage("Library return");
   const added = reader.getByRole("link", { name: /Library return/ }).first();

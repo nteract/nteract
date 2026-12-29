@@ -738,10 +738,10 @@ export async function run(
     // Recheck the Page as the caller, before invitation claims or opens.
     if (url.pathname === "/internal/project-intro") {
       if (state !== "active") throw spaceNotFound();
-      const unopened = host.formatRefusal();
-      if (unopened) throw unopened;
       if (!loadedPageValue(host.policy, "access policy").account(identity).canRead)
         throw spaceNotFound();
+      const unopened = host.formatRefusal();
+      if (unopened) throw unopened;
       if (host.recoveryBlocked) throw new HttpError(503, "Page is temporarily unavailable");
       const doc = pageDocument(loadedPageValue(host.handle, "document handle").doc());
       return json({ identity: { principal: identity.principal }, preview: pagePreview(doc) });

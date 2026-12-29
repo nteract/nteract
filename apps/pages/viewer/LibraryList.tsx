@@ -279,6 +279,12 @@ export function ProjectBanner({
   const { state, send } = useProjectIntro(project.project_id, readIntro);
   const foldButton = useRef<HTMLButtonElement>(null);
   const shown = state.name !== "folded" && state.projectId === project.project_id;
+  // The Project grant applies throughout this listing. Individual Pages
+  // may grant more access, so never infer a Page role from this label.
+  const role =
+    project.role === "viewer" || project.role === "commenter" || project.role === "editor"
+      ? `Project ${project.role}`
+      : null;
   const canEdit = project.role === "owner" || project.role === "editor";
   const Mark = canEdit ? Pencil : ArrowUpRight;
   return (
@@ -293,7 +299,7 @@ export function ProjectBanner({
             {title}
           </>
         }
-        note={note}
+        note={role ? [note, role].filter(Boolean).join(" · ") : note}
         onHome={onHome}
         headingRef={headingRef}
       >

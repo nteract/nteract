@@ -510,6 +510,24 @@ try {
   await expect(page).toHaveURL(`${origin}/`);
   complete("Home is one list of Projects and loose Pages, as a grid and as rows");
 
+  // The host omits per-Page roles on this listing. The Project grant is
+  // still known and the global search must not send an owner-only filter.
+  await rows.filter({ hasText: "Choir Parts" }).getByRole("link").click();
+  await expect(page.locator(".library-project-banner h1")).toContainText("Project editor");
+  await expect(page.locator("main .index-row-link")).toHaveText("Alto line");
+  await expect(page.getByRole("searchbox")).toHaveAccessibleName("Search Pages");
+  await page.getByRole("button", { name: "Read more about Choir Parts" }).click();
+  await expect(page.locator(".library-project-doc")).toContainText("Guidance");
+  await page.getByRole("searchbox").fill("gauge");
+  await expect(page.locator("main")).toContainText("Gauge repair log");
+  await expect(page).toHaveURL(`${origin}/?q=gauge`);
+  await page.goBack();
+  await expect(page).toHaveURL(`${origin}/?project=${shared.project_id}`);
+  await expect(page.locator("main .index-row-link")).toHaveText("Alto line");
+  await lists.getByRole("link", { name: "Home" }).click();
+  await expect(page).toHaveURL(`${origin}/`);
+  complete("A shared Project shows the Project role, a readable intro and global search");
+
   // A Project is a folder: its entry opens its listing.
   await tide.getByRole("link").click();
   await expect(page).toHaveURL(/\/\?project=prj_/);
@@ -545,6 +563,7 @@ try {
   await page.keyboard.press("Escape");
   const search = page.locator('header input[type="search"]');
   await expect(search).toHaveAttribute("placeholder", "Search in Tide Tables");
+  await expect(search).toHaveAccessibleName("Search in Tide Tables");
   await search.fill("gauge");
   await expect(listing).toContainText("Gauge repair log");
   await expect(listing).not.toContainText("Harbour readings");

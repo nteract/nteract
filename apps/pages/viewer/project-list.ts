@@ -34,9 +34,9 @@
  * account than the request's (another window signed in) settles as `failed`,
  * so it never shows as this account's Projects, and `onOtherAccount` asks the
  * shell to recheck who is signed in, as the library and the Browse picker do
- * for a list_pages answer. An answer that names no
- * account (an older API, during a deploy) shows, as the library listing shows
- * such a page, but it is never authoritative past its own request: the next
+ * for a list_pages answer. Every page of a paginated result must name
+ * the same account. A single page from an older API may omit the account
+ * during a deploy. It shows only for its own request: the next
  * request replaces it, and if that request fails the unverified Projects go
  * rather than stay. The listing cache (listing-cache.ts) applies the same
  * rule by never storing a page that names no account.
@@ -327,8 +327,8 @@ export class ProjectList {
       if (!inFlight(this.#state) || this.#state.key !== key) throw Error(REJECT.stale);
       if (!next.principal) throw Error("Missing account on paginated Projects");
       if (next.principal !== first.principal) return { principal: next.principal };
-      for (const project of next.projects ?? [])
-        if (!projects.has(project.project_id)) projects.set(project.project_id, project);
+      // Preserve the first position but use the latest title and role.
+      for (const project of next.projects ?? []) projects.set(project.project_id, project);
       cursor = next.next_cursor;
     }
     return { ...first, projects: [...projects.values()], next_cursor: null };
