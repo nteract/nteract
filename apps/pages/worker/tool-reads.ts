@@ -349,22 +349,31 @@ function viewsRead(
   stateDoc?: ViewStateDocShape | null,
 ) {
   const view = () => {
-    const raw = requireView(views, view_id);
+    const { legacyBindings, ...raw } = requireView(views, view_id);
     const authored = authorView(raw);
     const meta = viewStateMetaFromRecord(raw);
     const hasPersistence = Object.keys(meta.persistence).length > 0;
     const live_state = hasPersistence ? readViewLiveState(stateDoc, meta) : undefined;
+    const view_hint =
+      legacyBindings === "translated"
+        ? "Older files bindings appear as data. On the next set_view, keep data and pass the view's revision as view_revision."
+        : legacyBindings === "conflict"
+          ? "This view has both files and data on the same model. Review both maps and keep the intended bindings in data before saving."
+          : undefined;
     return {
-      ...authored,
-      ...(live_state && { live_state }),
-      ...(snapshot && { snapshot }),
+      view: {
+        ...authored,
+        ...(live_state && { live_state }),
+        ...(snapshot && { snapshot }),
+      },
+      ...(view_hint && { view_hint }),
     };
   };
   return {
     ...(list === true && {
       views: (views?.ids() ?? []).map((id) => authorView(viewSummary(views?.doc(id), id))),
     }),
-    ...(view_id !== undefined && { view: view() }),
+    ...(view_id !== undefined && view()),
   };
 }
 

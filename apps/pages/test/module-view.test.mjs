@@ -16,6 +16,7 @@ import {
   viewGenesis,
   viewSummary,
 } from "../model/view-doc.ts";
+import { projectView } from "../viewer/view-store.ts";
 import { anywidgetPlan, planChange } from "../viewer/module-view.ts";
 
 const bind = (source_id, extra) => ({ source_id, ...extra });
@@ -100,6 +101,40 @@ test("one flat operation defines a view, and a read returns the fields that wrot
   );
 });
 
+test("stored files bindings open and resave as data without touching the original view", () => {
+  const doc = A.change(viewGenesis(id), (draft) => {
+    setView(draft, operation(full), { sourcesDoc, by: writer });
+    const legacy = structuredClone(full);
+    for (const model of [legacy, legacy.models.child]) {
+      model.files = model.data;
+      delete model.data;
+    }
+    draft.spec = JSON.stringify(legacy);
+  });
+  const heads = A.getHeads(doc);
+  const { view } = projectView("explorer", doc);
+  assert.deepEqual(view.spec, full);
+  assert.equal(viewSummary(doc, "explorer").dependencies.length, 9);
+  const plan = anywidgetPlan(view, {
+    resolve: ({ source_id, revision }) => ({
+      asset_id: hashes[source_id],
+      media_type: mediaTypes.get(hashes[source_id]),
+      revision: revision ?? "2",
+    }),
+  });
+  assert.equal(plan.versions["data/config"].revision, "1");
+  assert.equal(plan.versions["models/child/data/audioBytes"].revision, "2");
+  assert.deepEqual(A.getHeads(doc), heads);
+  assert.ok(JSON.parse(doc.spec).files);
+  const saved = A.change(doc, (draft) => {
+    setView(draft, operation({ ...view.spec, view_revision: view.revision }), {
+      sourcesDoc,
+      by: writer,
+    });
+  });
+  assert.deepEqual(JSON.parse(saved.spec), full);
+});
+
 test("the fields pick the format, and a view_type may only agree", () => {
   const spec = { mark: "bar", data: { values: [{ a: 1 }] } };
   const type = (fields) => validateViewOperation(operation(fields)).media_type;
@@ -117,6 +152,7 @@ test("the fields pick the format, and a view_type may only agree", () => {
     [{ spec, view_type: "chart" }, /omit it/],
     [{ spec: { module: bind("code") }, view_type: "anywidget" }, /A widget is a JavaScript view/],
     [{ spec, state: { a: 1 } }, /state belongs to a JavaScript view/],
+    [{ module: bind("code"), files: {} }, /uses data/],
     [{ module: bind("code"), attrs: {} }, /insert_node takes type and attrs/],
     [
       { module: bind("code"), models: { child: { module: bind("code"), files: {} } } },
@@ -169,6 +205,7 @@ test("a view refuses unsafe, ambiguous and unbounded definitions", () => {
     [{ module, state: { constructor: 1 } }, /^state must be/],
     [{ module, data: null }, /^data must map/],
     [{ module, files: { y: bind("binary") } }, /does not take files/],
+    [{ module, files: {}, data: {} }, /both files and data/],
     [{ module, data: { "1x": bind("binary") } }, /isn't a data name/],
     [{ module, data: { x: bind("binary", { as: "text" }) } }, /as "bytes" or "json"/],
     [{ module, data: { x: bind("binary", { path: ["a"] }) } }, /as "bytes" or "json"/],

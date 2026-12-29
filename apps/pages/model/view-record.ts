@@ -34,6 +34,7 @@ export type ViewRecord = {
   data?: Record<string, PagesSourceBinding>;
   spec: Record<string, unknown>;
   state_since?: Record<string, number>;
+  legacyBindings?: "translated" | "conflict";
   producer: { kind: string; at: string; by: Record<string, unknown> };
 };
 
@@ -100,6 +101,22 @@ function dataOf(data: unknown): Record<string, PagesSourceBinding> | undefined {
   return Object.fromEntries(out);
 }
 
+// Older module specs called data bindings "files". Only change the freshly
+// parsed JSON. A read must never write to Automerge or relax set_view.
+// Leave the whole spec intact if a model uses both spellings, so an author
+// can inspect both maps and decide which bindings to keep.
+function readLegacyBindings(spec: Record<string, unknown>): ViewRecord["legacyBindings"] {
+  const models = isMap(spec.models) ? [spec, ...Object.values(spec.models).filter(isMap)] : [spec];
+  const old = models.filter((model) => Object.hasOwn(model, "files"));
+  if (!old.length) return undefined;
+  if (old.some((model) => Object.hasOwn(model, "data"))) return "conflict";
+  for (const model of old) {
+    model.data = model.files;
+    delete model.files;
+  }
+  return "translated";
+}
+
 /**
  * The view a document holds, as an agent reads it with its spec, or
  * undefined for a document with no view yet. A record no host write
@@ -137,6 +154,7 @@ export function readView(
     !isMap(producer.by)
   )
     fail("invalid_view", "Malformed view record");
+  const legacyBindings = isExecutableView(doc.media_type) ? readLegacyBindings(spec) : undefined;
   const rawSince = doc.state_since;
   const state_since =
     isMap(rawSince) &&
@@ -151,6 +169,7 @@ export function readView(
     ...(doc.catalog_revision ? { catalog_revision: doc.catalog_revision } : {}),
     ...(isExecutableView(doc.media_type) ? {} : { data }),
     spec,
+    ...(legacyBindings && { legacyBindings }),
     ...(state_since && Object.keys(state_since).length ? { state_since } : {}),
     producer: {
       kind: producer.kind,
