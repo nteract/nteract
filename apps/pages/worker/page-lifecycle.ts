@@ -152,6 +152,8 @@ export type LifecycleEffect =
         | "refreshAccess"
         | "projectTitle"
         | "retireIndex"
+        | "oweTables"
+        | "releaseTables"
         | "closePolicy"
         | "deleteDocument"
         | "flush"
@@ -419,6 +421,10 @@ export const pageLifecycleSpec = {
       refreshAccess: effect(),
       projectTitle: effect(),
       retireIndex: effect(),
+      // Arm the alarm that tells this Page's live tables it is gone, before the
+      // deleted record can be durable without it. Then tell them.
+      oweTables: effect(),
+      releaseTables: effect(),
       closePolicy: effect(),
       deleteDocument: effect(),
       flush: effect(),
@@ -541,8 +547,10 @@ const RESTORE_COMMIT: LifecycleEffect[] = [
  */
 const deletionBarriers = (receipt: boolean): LifecycleEffect[] => [
   effectOf("restrictIndex"),
+  effectOf("oweTables"),
   put(receipt, true),
   effectOf("sync"),
+  effectOf("releaseTables"),
   effectOf("closePolicy"),
   effectOf("deleteDocument"),
   effectOf("flush"),
@@ -557,8 +565,10 @@ const PURGE_COMMIT: LifecycleEffect[] = [...deletionBarriers(true), effectOf("en
  * barrier may not have finished repeats the write on the next tombstone.
  */
 const TOMBSTONE_BARRIER: LifecycleEffect[] = [
+  effectOf("oweTables"),
   put(false, true),
   effectOf("sync"),
+  effectOf("releaseTables"),
   effectOf("retireIndex"),
 ];
 

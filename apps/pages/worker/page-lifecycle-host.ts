@@ -30,6 +30,7 @@ import type { CommentInboxWriter } from "./comment-inbox-writer.ts";
 import { catalogIndexEpoch } from "./catalog-index.ts";
 import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
 import type { DatasetSummaries } from "./dataset-summary.ts";
+import { tableReleaseBounds } from "./page-tables.ts";
 import type { PageActivity } from "./page-activity.ts";
 import {
   checkPurgePreview,
@@ -125,6 +126,8 @@ export interface PageLifecycleHost {
   dropViews(): void;
   deleteAssets(): Promise<unknown>;
   purgeConvertedRecords(): Promise<unknown>;
+  oweTables(): Promise<unknown>;
+  releaseTables(budgetMs?: number): Promise<unknown>;
   documentIds(): string[];
   loadDocument(): Promise<unknown>;
   watchContent(): Promise<unknown>;
@@ -544,6 +547,12 @@ async function lifecycleEffect(
         host.commentInbox?.request();
         host.commentInbox?.pump();
       }
+      return;
+    case "oweTables":
+      await host.oweTables();
+      return;
+    case "releaseTables":
+      await host.releaseTables(tableReleaseBounds.purgeMs);
       return;
     case "closePolicy":
       host.contentActivity?.stop();

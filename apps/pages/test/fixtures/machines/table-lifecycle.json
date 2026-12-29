@@ -1,0 +1,874 @@
+{
+  "machine": "table-lifecycle",
+  "description": "A live table's life, from the create that reserves its slot to the tombstone its last Page leaves (worker/table-lifecycle.ts).",
+  "states": [
+    "absent",
+    "creating",
+    "live",
+    "releasing",
+    "deleted"
+  ],
+  "events": [
+    "create",
+    "reserved",
+    "refused",
+    "held",
+    "unheld",
+    "expired",
+    "lastPageGone",
+    "released"
+  ],
+  "unreachable": [],
+  "cases": {
+    "creating/create": [
+      "same-page",
+      "another-page"
+    ],
+    "releasing/released": [
+      "gone",
+      "never-made",
+      "another-claim"
+    ]
+  },
+  "rows": [
+    {
+      "state": {
+        "name": "absent"
+      },
+      "event": {
+        "type": "create",
+        "claim": "c2",
+        "owner": "user:ada",
+        "page_id": "11111111-1111-4111-8111-111111111111"
+      },
+      "expect": {
+        "state": {
+          "name": "creating",
+          "claim": "c2",
+          "owner": "user:ada",
+          "page_id": "11111111-1111-4111-8111-111111111111"
+        },
+        "effects": [
+          {
+            "type": "reserve"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "absent"
+      },
+      "event": {
+        "type": "reserved"
+      },
+      "expect": {
+        "state": {
+          "name": "absent"
+        },
+        "effects": [],
+        "rejected": "absent"
+      }
+    },
+    {
+      "state": {
+        "name": "absent"
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "absent"
+        },
+        "effects": [],
+        "rejected": "absent"
+      }
+    },
+    {
+      "state": {
+        "name": "absent"
+      },
+      "event": {
+        "type": "held"
+      },
+      "expect": {
+        "state": {
+          "name": "absent"
+        },
+        "effects": [],
+        "rejected": "absent"
+      }
+    },
+    {
+      "state": {
+        "name": "absent"
+      },
+      "event": {
+        "type": "unheld"
+      },
+      "expect": {
+        "state": {
+          "name": "absent"
+        },
+        "effects": [],
+        "rejected": "absent"
+      }
+    },
+    {
+      "state": {
+        "name": "absent"
+      },
+      "event": {
+        "type": "expired"
+      },
+      "expect": {
+        "state": {
+          "name": "absent"
+        },
+        "effects": [],
+        "rejected": "absent"
+      }
+    },
+    {
+      "state": {
+        "name": "absent"
+      },
+      "event": {
+        "type": "lastPageGone"
+      },
+      "expect": {
+        "state": {
+          "name": "absent"
+        },
+        "effects": [],
+        "rejected": "absent"
+      }
+    },
+    {
+      "state": {
+        "name": "absent"
+      },
+      "event": {
+        "type": "released",
+        "claim": "c1"
+      },
+      "expect": {
+        "state": {
+          "name": "absent"
+        },
+        "effects": [],
+        "rejected": "absent"
+      }
+    },
+    {
+      "case": "same-page",
+      "state": {
+        "name": "creating",
+        "page_id": "11111111-1111-4111-8111-111111111111",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "create",
+        "claim": "c2",
+        "owner": "user:ada",
+        "page_id": "11111111-1111-4111-8111-111111111111"
+      },
+      "expect": {
+        "state": {
+          "name": "creating",
+          "page_id": "11111111-1111-4111-8111-111111111111",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [
+          {
+            "type": "reserve"
+          }
+        ]
+      }
+    },
+    {
+      "case": "another-page",
+      "state": {
+        "name": "creating",
+        "page_id": "11111111-1111-4111-8111-111111111111",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "create",
+        "claim": "c2",
+        "owner": "user:ada",
+        "page_id": "22222222-2222-4222-8222-222222222222"
+      },
+      "expect": {
+        "state": {
+          "name": "creating",
+          "page_id": "11111111-1111-4111-8111-111111111111",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "another-page"
+      }
+    },
+    {
+      "state": {
+        "name": "creating",
+        "page_id": "11111111-1111-4111-8111-111111111111",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "reserved"
+      },
+      "expect": {
+        "state": {
+          "name": "creating",
+          "page_id": "11111111-1111-4111-8111-111111111111",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [
+          {
+            "type": "hold"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "creating",
+        "page_id": "11111111-1111-4111-8111-111111111111",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "absent"
+        },
+        "effects": []
+      }
+    },
+    {
+      "state": {
+        "name": "creating",
+        "page_id": "11111111-1111-4111-8111-111111111111",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "held"
+      },
+      "expect": {
+        "state": {
+          "name": "live",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [
+          {
+            "type": "open"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "creating",
+        "page_id": "11111111-1111-4111-8111-111111111111",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "unheld"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "claim": "c1",
+          "owner": "user:ada",
+          "gone": false
+        },
+        "effects": [
+          {
+            "type": "release"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "creating",
+        "page_id": "11111111-1111-4111-8111-111111111111",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "expired"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "claim": "c1",
+          "owner": "user:ada",
+          "gone": false
+        },
+        "effects": [
+          {
+            "type": "release"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "creating",
+        "page_id": "11111111-1111-4111-8111-111111111111",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "lastPageGone"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "claim": "c1",
+          "owner": "user:ada",
+          "gone": false
+        },
+        "effects": [
+          {
+            "type": "release"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "creating",
+        "page_id": "11111111-1111-4111-8111-111111111111",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "released",
+        "claim": "c1"
+      },
+      "expect": {
+        "state": {
+          "name": "creating",
+          "page_id": "11111111-1111-4111-8111-111111111111",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "creating"
+      }
+    },
+    {
+      "state": {
+        "name": "live",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "create",
+        "claim": "c2",
+        "owner": "user:ada",
+        "page_id": "11111111-1111-4111-8111-111111111111"
+      },
+      "expect": {
+        "state": {
+          "name": "live",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "live"
+      }
+    },
+    {
+      "state": {
+        "name": "live",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "reserved"
+      },
+      "expect": {
+        "state": {
+          "name": "live",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "live"
+      }
+    },
+    {
+      "state": {
+        "name": "live",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "live",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "live"
+      }
+    },
+    {
+      "state": {
+        "name": "live",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "held"
+      },
+      "expect": {
+        "state": {
+          "name": "live",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "live"
+      }
+    },
+    {
+      "state": {
+        "name": "live",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "unheld"
+      },
+      "expect": {
+        "state": {
+          "name": "live",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "live"
+      }
+    },
+    {
+      "state": {
+        "name": "live",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "expired"
+      },
+      "expect": {
+        "state": {
+          "name": "live",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "live"
+      }
+    },
+    {
+      "state": {
+        "name": "live",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "lastPageGone"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "claim": "c1",
+          "owner": "user:ada",
+          "gone": true
+        },
+        "effects": [
+          {
+            "type": "wipe"
+          },
+          {
+            "type": "release"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "live",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "released",
+        "claim": "c1"
+      },
+      "expect": {
+        "state": {
+          "name": "live",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "live"
+      }
+    },
+    {
+      "state": {
+        "name": "releasing",
+        "gone": true,
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "create",
+        "claim": "c2",
+        "owner": "user:ada",
+        "page_id": "11111111-1111-4111-8111-111111111111"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "gone": true,
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "releasing"
+      }
+    },
+    {
+      "state": {
+        "name": "releasing",
+        "gone": true,
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "reserved"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "gone": true,
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "releasing"
+      }
+    },
+    {
+      "state": {
+        "name": "releasing",
+        "gone": true,
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "gone": true,
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "releasing"
+      }
+    },
+    {
+      "state": {
+        "name": "releasing",
+        "gone": true,
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "held"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "gone": true,
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "releasing"
+      }
+    },
+    {
+      "state": {
+        "name": "releasing",
+        "gone": true,
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "unheld"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "gone": true,
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "releasing"
+      }
+    },
+    {
+      "state": {
+        "name": "releasing",
+        "gone": true,
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "expired"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "gone": true,
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "releasing"
+      }
+    },
+    {
+      "state": {
+        "name": "releasing",
+        "gone": true,
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "lastPageGone"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "gone": true,
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "releasing"
+      }
+    },
+    {
+      "case": "gone",
+      "state": {
+        "name": "releasing",
+        "gone": true,
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "released",
+        "claim": "c1"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": []
+      }
+    },
+    {
+      "case": "never-made",
+      "state": {
+        "name": "releasing",
+        "gone": false,
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "released",
+        "claim": "c1"
+      },
+      "expect": {
+        "state": {
+          "name": "absent"
+        },
+        "effects": []
+      }
+    },
+    {
+      "case": "another-claim",
+      "state": {
+        "name": "releasing",
+        "gone": true,
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "released",
+        "claim": "c0"
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "gone": true,
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "another-claim"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "create",
+        "claim": "c2",
+        "owner": "user:ada",
+        "page_id": "11111111-1111-4111-8111-111111111111"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "reserved"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "held"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "unheld"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "expired"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "lastPageGone"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "released",
+        "claim": "c1"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    }
+  ]
+}

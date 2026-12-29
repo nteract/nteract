@@ -1154,7 +1154,9 @@ export function errorResponse(error: unknown, stage: string = "request"): Respon
   // A coded server failure keeps its message and code. It is retryable unless
   // the error says otherwise (a tokenless write's timeout: reconcile first).
   const code = typeof err?.code === "string" ? err.code : "";
-  const coded = status >= 500 && RETRYABLE_SERVER_CODES.includes(code);
+  // A table's rate limit is a refusal that a wait lifts, so it says how long.
+  const coded =
+    (status >= 500 && RETRYABLE_SERVER_CODES.includes(code)) || code === "table_rate_limited";
   const retryable = coded && err?.retryable !== false;
   // A retryable failure may say how long to wait, in the body and as
   // Retry-After (whole seconds, never less than the body's wait).
@@ -1193,7 +1195,7 @@ export function errorResponse(error: unknown, stage: string = "request"): Respon
             excerpt: String(unsupported.excerpt ?? "").slice(0, 80),
           },
         }),
-      ...(["page_quota_exceeded", "trash_capacity"].includes(code) &&
+      ...(["page_quota_exceeded", "trash_capacity", "table_quota_exceeded"].includes(code) &&
         typeof limit === "number" &&
         Number.isSafeInteger(limit) &&
         typeof count === "number" &&
@@ -1201,8 +1203,8 @@ export function errorResponse(error: unknown, stage: string = "request"): Respon
           limit,
           count,
         }),
-      // The Project owner's limit, never the owner's Page count.
-      ...(code === "project_owner_quota_exceeded" &&
+      // The owner's limit, never how many Pages or tables they have.
+      ...(["project_owner_quota_exceeded", "table_owner_quota_exceeded"].includes(code) &&
         typeof limit === "number" &&
         Number.isSafeInteger(limit) && { limit }),
       ...(code === "unsupported_schema_feature" &&

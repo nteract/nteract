@@ -8,7 +8,7 @@ import { TABLE_LIMITS, queryTable } from "../shared/tables.ts";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { LOG_LIMITS, TableStore } from "./table-store.ts";
 
-const HOME = { page_id: "11111111-1111-4111-8111-111111111111", project_id: null };
+const PAGE = "11111111-1111-4111-8111-111111111111";
 const actor = { principal: "user:a", name: "Ada", agent: null };
 const columns = [
   { column_id: "name", name: "Name", type: "text" },
@@ -19,12 +19,16 @@ let nonces = 0;
 const by = (extra) => ({ actor, at: 1_000, ...extra });
 function made(t, rows = [], storage = sqliteObject(t)) {
   const store = new TableStore(storage);
-  const first = store.create(
-    HOME,
-    HOME.page_id,
-    { title: "Evals", columns, upsert_rows: rows },
-    by({ receipt: { key: `k${++nonces}`, digest: "d" } }),
-  );
+  store.prepare();
+  store.step({ type: "create", claim: "c", owner: actor.principal, page_id: PAGE });
+  let first;
+  store.step({ type: "held" }, () => {
+    first = store.open(
+      PAGE,
+      { title: "Evals", columns, upsert_rows: rows },
+      by({ receipt: { key: `k${++nonces}`, digest: "d" } }),
+    );
+  });
   return { store, storage, first };
 }
 const snapshot = (store) => ({
@@ -135,11 +139,17 @@ test("a tab that applies each change holds what is stored, and undo goes all the
       states.push(snapshot(store));
       assert.deepEqual(tab, states.at(-1), `seed ${seed}, step ${step}: ${JSON.stringify(edit)}`);
     }
-    // A tab that was away catches up to the same table.
-    let late = states[Math.floor(states.length / 2)];
-    for (const { seq, change } of store.since(late.seq) ?? [])
-      late = applyChange(late, seq, change);
-    if (store.since(states[Math.floor(states.length / 2)].seq)) assert.deepEqual(late, tab);
+    // A tab away since any edit catches up to the same table, and is sent no
+    // value the table doesn't hold now.
+    const now = new Set(tab.rows.flatMap(({ cells }) => Object.values(cells)));
+    for (const late of states) {
+      const change = store.since(late.seq);
+      assert.deepEqual(applyChange(late, tab.seq, change), tab, `seed ${seed} from ${late.seq}`);
+      for (const row of Object.values(change.rows ?? {}))
+        for (const value of Object.values(row?.c ?? {}))
+          assert.ok(value === null || now.has(value), `seed ${seed} from ${late.seq}: ${value}`);
+      if (change.title !== undefined) assert.equal(change.title, tab.title);
+    }
     // Nobody else has edited, so undoing each in turn visits each state again.
     const visible = ({ title, columns: held, rows }) => ({
       title,

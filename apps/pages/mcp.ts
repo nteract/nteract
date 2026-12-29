@@ -632,7 +632,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "edit_table",
-    "Write a live table by row_id; no read or revision needed. To make one, omit table_id: send page_id or project_id, title, columns. insert_node places it on Pages. /llms/tables.txt.",
+    "Write a live table by row_id; no read or revision needed. To make one, omit table_id: send page_id or project_id, title, columns. insert_node shows it; only its owner can on another Page. /llms/tables.txt.",
     {
       page_id: page,
       project_id: project,

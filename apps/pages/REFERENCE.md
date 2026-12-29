@@ -2924,11 +2924,11 @@ fractional positions, so inserting one rewrites no other.
 
 | SQLite table | Holds |
 | --- | --- |
-| `meta` | Title, the count of edits (`seq`), row count, bytes, home |
+| `meta` | Title, the count of edits (`seq`), row count, bytes, and where the table is in its [life](#table-life), with its owner |
 | `columns`, `rows` | The table now, a row's cells as one JSON value |
 | `log`, `log_parts` | Each edit: who, when, and every value before and after |
 | `receipts` | The answer each nonce got |
-| `places` | The Pages it has been put on, besides its home |
+| `places` | The Pages it is on |
 
 A Page's body holds a `live-table` leaf naming the `table_id`, behind the
 `live-table` schema feature, so a build without it opens the Page read-only. The
@@ -2938,27 +2938,79 @@ own at `/t/<table_id>`.
 
 ### Table access
 
-A table has no access list. It has a home and up to 20 other places. The home is
-the Page it was made on or, when its maker can edit the Project's own content,
-that Project's content document. A caller has the most access that any of those
-gives. The table's object asks each Page host in turn at
+A table has no access list. It is on 1 to 20 Pages, and a caller has the most
+access that any of those gives. The table's object asks each Page host in turn at
 `/internal/table-access`, with the caller's own credentials, on every request.
 The Page a request came from is only a hint for which to ask first.
 
-- Putting a table on a Page (`insert_node`, or "Share with this Page") gives that
-  Page's readers the table to read and its editors the table to edit. It takes
-  edit access to both.
-- A node that names a table which isn't on that Page, as after a paste, shares
-  nothing. Someone who can open the table by other means sees it there with a
-  notice.
+A table's **owner** is the owner of the Page it was made on, recorded once and
+never changed. An editor who makes a table on someone's Page makes it that
+person's, as with a Page added to a Project. Purging that Page moves control to
+nobody else, whoever holds another place.
+
+| | Page reader | Page editor | Table's owner |
+| --- | --- | --- | --- |
+| Read rows and history | Yes | Yes | Yes, even with no Page they can open |
+| Edit and undo | No | Yes | Through a Page they can edit |
+| Put it on another Page, or take it off one | No | No | Yes, with edit access to the Page it goes on |
+| See the Pages it is on | Those they can open, and a count | Same | All. A Page they can't open shows its id and when it was added, not its title |
+
+- Putting a table on a Page gives that Page's people the table, so it takes what
+  changing a Page's access takes: the owner, and a credential that may share (a
+  browser session, or an OAuth grant with `pages:share`). It holds for
+  `insert_node`, "Share with this Page" and `/api/tables/<id>/place`. Others get
+  `403 table_share_forbidden`. An `edit_page` that would put a table where its
+  caller can't is refused whole.
+- Anyone who can edit a Page can place a node for a table that is on it already.
+- A node that names a table which isn't on that Page, as after a paste or a copy,
+  shares nothing. Someone who can open the table by other means sees it there
+  with a notice.
 - Removing a node leaves the table on the Page's list. The table's own page takes
-  it off.
+  it off, and closes every open socket so each is admitted again.
+- A table always has a Page. Taking it off its last one is refused with
+  `409 table_last_place`.
 - A caller with no access is told what a caller naming no table is told:
   `404 table_not_found`. A Page host that can't answer gives
   `503 table_unavailable`, unless another place already gave enough.
 
-A table outlives the Pages it is on. Purging a Page leaves the table, and once
-every one of its Pages is gone nobody can open it and nothing deletes it.
+### Table life
+
+[table-lifecycle.ts](worker/table-lifecycle.ts) is the state machine:
+
+```text
+absent -> creating -> live -> releasing -> deleted
+              \-> releasing -> absent      (refused by the Page, or abandoned)
+```
+
+A create takes a slot in the owner's Catalog, has the Page record the table
+(`host/table/<table_id>` in the Page host), then writes the rows. One that stops
+partway can be sent again under its nonce. If nobody does, the table's alarm gives
+the slot back after two minutes.
+
+When a Page is permanently deleted, its host tells every table it recorded. A
+table whose last Page that was deletes its rows, log, receipts and places in one
+transaction, then gives its slot back. Trash tells nobody, so a restored Page has
+its tables. Both halves finish without being asked again: the Page host arms an
+alarm before its deleted record is stored, and the table arms one until the
+Catalog has confirmed. A deleted table keeps only its state, so a late edit gets
+`404` and the create sent again gets `409 table_deleted`. A table never records a
+Page that was deleted while it was being put there.
+
+### Table limits
+
+An account may own as many live tables as Pages. The limit is the account's
+[Page limit](#page-quotas), resolved by the same rules, and the two are counted
+apart. The owner's Catalog holds one `table/<table_id>` key for each table and
+counts them when one is made ([table-slots.ts](worker/table-slots.ts)). Its queue
+runs one request at a time, so concurrent creates can't pass the limit. At the
+limit a create gets `409 table_quota_exceeded` with `limit` and `count`, or
+`409 table_owner_quota_exceeded` with `limit` alone on someone else's Page. A
+limit of 0 stops new tables. No limit deletes or hides a table.
+
+Every edit that isn't a replay of a recorded nonce is charged to a rate limit in
+the table's object: 120 at once and then 5 a second for each person, and 240 and
+20 for the table. Past it an edit gets `429 table_rate_limited` with
+`retry_after_ms`.
 
 ### Table writes
 
@@ -2997,7 +3049,11 @@ A tab holds each table it shows through a read-only WebSocket,
 object sends the whole table once, then each change. A socket is admitted for 60
 seconds. The tab opens the next before that, naming the last edit it holds, and
 gets only what it missed. So someone whose access is removed stops getting
-changes within a minute.
+changes within a minute. What it missed is sent as the table is now: the cells,
+rows and columns touched since that edit, with their present values, and the ids
+of those deleted. A value that has since been overwritten or deleted is never
+sent, since the reader may not have had access while it was there. Nor is it in
+an answer, a refusal or the history list. An undo can put it back in the table.
 
 Each edited cell runs
 [table-cell-machine.ts](viewer/table-cell-machine.ts). It shows the person's
@@ -5019,6 +5075,8 @@ the point of refusal:
 | `400 table_column_mismatch` | `insert_markdown` after a table row has a cell count different from the table's header width (passage edits guarded past a changed revision refuse deleted rows with `409 target_structure_changed`; unguarded native CRDT merges from a browser typing into a concurrently deleted row keep the typed text in the preceding row, matching top-level `delete_node`) |
 | `400 replace_match_too_large` | `replace_match` change exceeds diff budget with no unique-word split point |
 | `400 invalid_comment_selector` | Comment action on missing thread, message, or block (`thread_ids` batch adds `not_found_thread_ids`) |
+| `409 table_quota_exceeded` / `409 table_owner_quota_exceeded` | The account that would own a new live table is at its limit; carries `limit`, and `count` for the owner (see [Table limits](#table-limits)) |
+| `429 table_rate_limited` | Too many edits to one live table; `retryable: true` with `retry_after_ms` |
 | `409 page_quota_exceeded` / `409 trash_capacity` | Account or Trash at capacity; both carry `limit` and `count` (see [Page quotas](#page-quotas)) |
 | `503 page_busy` | Page hit celld's per-cell request limit or Cloudflare overload (`retryable: true`, `retry_after_ms`) |
 | `503 page_transient_failure` | Transient Cloudflare error between gateway and object (retryable when request is safe to repeat) |

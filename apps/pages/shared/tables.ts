@@ -198,6 +198,11 @@ export const TABLE_ERROR_CODES: readonly string[] = Object.freeze([
   "table_rate_limited",
   "table_unavailable",
   "table_change_not_found",
+  "table_share_forbidden",
+  "table_last_place",
+  "table_deleted",
+  "table_quota_exceeded",
+  "table_owner_quota_exceeded",
 ]);
 
 export class TableRefusal extends Error {

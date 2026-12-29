@@ -155,12 +155,17 @@ export function LiveTableView({
   full?: boolean;
 }) {
   const access = useStore(held.access$);
-  const editable = useStore(editable$) && access.canWrite;
+  const pageEditable = useStore(editable$);
+  const editable = pageEditable && access.canWrite;
   if (projection.status === "ready")
     return (
       <>
         {!access.placed && (
-          <NotShared {...options} canShare={editable} onShared={() => held.wake()} />
+          <NotShared
+            {...options}
+            canShare={pageEditable && access.canShare}
+            onShared={() => held.wake()}
+          />
         )}
         <LiveTable table={projection.table} edits={held.edits} editable={editable} {...options} />
       </>
@@ -198,10 +203,12 @@ function NotShared({
   return (
     <p className="live-table live-table-problem" role="status">
       This table isn&apos;t shared with this Page, so other people here may not see it.{" "}
-      {canShare && (
+      {canShare ? (
         <button type="button" disabled={state === "sharing"} onClick={() => void share()}>
           Share with this Page
         </button>
+      ) : (
+        "Only the table's owner can share it."
       )}
       {state !== "idle" && state !== "sharing" && ` ${state}`}
     </p>

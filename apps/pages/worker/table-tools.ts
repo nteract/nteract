@@ -21,6 +21,9 @@ import { readResponseJson, untilAborted } from "./tool-deadline.ts";
 export const TABLE_OPERATIONS: readonly string[] = Object.freeze(["read_table", "edit_table"]);
 export type TableEnv = ProjectContentEnv & { TABLES?: NamedDurableObjectNamespace };
 type Args = Record<string, unknown>;
+/** The caller's own Page limit, which is their table limit too (page-quota.ts).
+ * It is asked for only when a table is made. */
+export type TableLimit = () => Promise<number>;
 
 const invalidId = () =>
   new HttpError(400, "table_id is the tbl_… id edit_table returned", "invalid_table");
@@ -68,6 +71,7 @@ export async function tableTool(
   input: Args,
   principal: string,
   signal: AbortSignal,
+  limit: TableLimit,
 ): Promise<Response> {
   const pageId = await namedPage(request, env, input, signal);
   const { page_id: _page, project_id: _project, table_id: tableId, ...args } = input;
@@ -91,7 +95,9 @@ export async function tableTool(
         "Name a table_id to change a table, or a page_id or project_id to make one there",
         "invalid_table",
       );
-    return call(await newTableId(principal, args.nonce), "/internal/table/create", args);
+    const made = await newTableId(principal, args.nonce);
+    // Last, so an argument by that name can't stand in for it.
+    return call(made, "/internal/table/create", { ...args, page_limit: await limit() });
   }
   if (tableId !== undefined) return call(tableId, "/internal/table/read", args);
   if (!pageId)
@@ -119,7 +125,7 @@ export async function tableTool(
 }
 
 /** Put each table an edit_page inserts on the Page, so the people who read the
- * Page can read it. Called with `check` before the edit, which refuses a table
+ * Page can read it. Only the table's owner may, unless it is there already. Called with `check` before the edit, which refuses a table
  * that couldn't be put there, and without it once the edit has landed, so a
  * refused edit shares nothing. Answers the first refusal, or undefined. */
 export async function placeInsertedTables(
@@ -164,6 +170,7 @@ export async function tableRoute(
   request: Request,
   env: TableEnv,
   pathname: string,
+  limit: (identity: Awaited<ReturnType<typeof authenticate>>) => Promise<number>,
 ): Promise<Response | undefined> {
   const match = /^\/api\/tables(?:\/([^/]+)(?:\/(live|read|place|places))?)?$/.exec(pathname);
   if (!match) return undefined;
@@ -180,7 +187,10 @@ export async function tableRoute(
   if (!isMap(body)) throw new HttpError(400, "Table arguments must be an object");
   if (tableId === undefined)
     return tableObject(env, await newTableId(identity.principal, body.nonce)).fetch(
-      forwarded(request, "/internal/table/create", body),
+      forwarded(request, "/internal/table/create", {
+        ...body,
+        page_limit: await limit(identity),
+      }),
     );
   return tableObject(env, tableId).fetch(forwarded(request, BROWSER_PATHS[action], body));
 }

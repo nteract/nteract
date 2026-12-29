@@ -14,7 +14,7 @@
 import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import { pageUrl, projectUrl } from "../shared/routes.ts";
 import { HttpError } from "./auth.ts";
-import { PROJECT_CONTENT_OPERATIONS } from "./project-content.ts";
+import { CONTENT_SELECTOR_OPERATIONS } from "./project-content.ts";
 
 export type PagesEnv = import("../types/pages.d.ts").PagesEnv;
 
@@ -98,7 +98,7 @@ export function toInternalCall(
     const record = args as Record<string, unknown>;
     if (Object.hasOwn(record, "space_id"))
       throw new HttpError(400, "`space_id` is now `project_id`", "argument_renamed");
-    if (Object.hasOwn(record, "project_id") && !PROJECT_CONTENT_OPERATIONS.has(operation))
+    if (Object.hasOwn(record, "project_id") && !CONTENT_SELECTOR_OPERATIONS.has(operation))
       internalArgs = renameKey(record, "project_id", "space_id");
   }
   return { operation: INTERNAL_OPERATION[operation] ?? operation, args: internalArgs };
