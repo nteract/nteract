@@ -95,7 +95,7 @@ test("the sign-in home redirects only a browser opening the bare root", async (t
   env.PAGES_SIGNED_OUT_HOME = "sign-in";
   const home = await send("/", browser);
   assert.equal(home.status, 302);
-  assert.equal(home.headers.location, "/api/auth/login?return_to=%2Fpages");
+  assert.equal(home.headers.location, "/api/auth/login?return_to=%2F");
   assert.equal(home.headers["cache-control"], "private, no-store");
   for (const [path, init] of [
     ["/pages", browser],
