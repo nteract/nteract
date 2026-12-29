@@ -313,6 +313,9 @@ export class LiveTable {
 
     const own = page.actor.principal === page.owner;
     let committed: Committed | undefined;
+    // Armed before the step it backs, here and below. One with nothing to do
+    // does nothing.
+    await this.ctx.storage.setAlarm(Date.now() + CREATE_MS);
     let step = this.store.step({
       type: "create",
       claim: crypto.randomUUID(),
@@ -322,7 +325,6 @@ export class LiveTable {
     if (step.rejected === "releasing") throw unavailable("This table is being cleared. Try again.");
     if (step.rejected)
       throw new HttpError(409, "This nonce was used for a different request", "nonce_conflict");
-    await this.ctx.storage.setAlarm(Date.now() + CREATE_MS);
     // An answer a deletion got ahead of is refused by the state it left.
     const next = (event: TableLifeEvent, write?: () => void) => {
       step = this.store.step(event, write);
@@ -341,8 +343,9 @@ export class LiveTable {
       } else if (effect?.type === "hold") {
         const held = await this.#ask(request, pageId, true);
         if (!held?.can_write) {
+          // The create's own alarm backs this release.
           next({ type: "unheld" });
-          await this.#release();
+          this.#release();
           throw needsPageEdit();
         }
         next({ type: "held" }, () => {
@@ -383,10 +386,9 @@ export class LiveTable {
     return { response, claim: life.claim, body: isMap(body) ? body : {} };
   }
 
-  /** Give the slot back. The alarm is set first, so it happens however this
+  /** Give the slot back. An alarm is armed already, so it happens however this
    * ends. Nobody waits for the Catalog: it may be waiting for whoever asked. */
-  async #release() {
-    await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
+  #release() {
     holdUntilSettled(
       this.ctx,
       this.#settleRelease().catch((error) => logFailure(error, "table-release")),
@@ -404,24 +406,20 @@ export class LiveTable {
   async alarm() {
     this.env = await withPagesSecrets(this.env);
     await this.#queue(async () => {
-      const { name } = this.store.life();
-      if (name === "creating" && !this.store.step({ type: "expired" }).rejected)
-        await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
-      try {
-        await this.#settleRelease();
-      } catch (error) {
-        logFailure(error, "table-release");
-        await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
-      }
+      if (!["creating", "releasing"].includes(this.store.life().name)) return;
+      await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
+      this.store.step({ type: "expired" });
+      await this.#settleRelease().catch((error) => logFailure(error, "table-release"));
     });
   }
 
   /** A Page this table may be on was permanently deleted. */
   async #pageGone(pageId: unknown) {
     if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id", "invalid_table");
+    if (this.store.exists()) await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
     const ended = this.store.pageGone(pageId);
     this.#readmit();
-    if (ended) await this.#release();
+    if (ended) this.#release();
     return { ok: true };
   }
 
@@ -497,10 +495,16 @@ export class LiveTable {
   async #place(request: Request, args: Record<string, unknown>) {
     const { on } = args;
     if (!validPageId(on)) throw new HttpError(400, "Invalid page_id", "invalid_table");
-    await this.#access(request, { hint: args.page_id });
+    const { pages } = await this.#access(request, { hint: args.page_id });
     const done = { ok: true, table_id: this.tableId };
-    // Where the table already is, a second node shares nothing new.
-    if (args.remove !== true && this.store.isOn(on)) return done;
+    // Where the table already is, a second node shares nothing new. Only someone
+    // who can open that Page is told it is there.
+    if (
+      args.remove !== true &&
+      this.store.isOn(on) &&
+      (pages.has(on) || (await this.#ask(request, on)))
+    )
+      return done;
     await this.#requireOwner(request);
     if (!this.store.exists()) throw missing();
     if (args.remove === true) {
@@ -510,10 +514,12 @@ export class LiveTable {
     }
     const check = args.check === true;
     this.store.hold(on, Date.now(), check);
-    const page = await this.#ask(request, on, !check);
-    if (!page?.can_write) {
+    try {
+      const page = await this.#ask(request, on, !check);
+      if (!page?.can_write) throw needsPageEdit();
+    } catch (error) {
       if (!check) this.store.unhold(on);
-      throw needsPageEdit();
+      throw error;
     }
     // Deleted, or the Page was, while it answered.
     if (!check && !this.store.placed(on)) throw missing();
@@ -569,6 +575,7 @@ export class LiveTable {
     // From here to acceptWebSocket nothing waits, so no change falls between
     // what is sent and what is broadcast.
     const { store } = this;
+    const owns = access.actor.principal === this.#owner;
     this.ctx.acceptWebSocket(socket);
     socket.serializeAttachment({ until: Date.now() + TABLE_LEASE_MS } satisfies Attachment);
     const since = store.since(Number(url.searchParams.get("since") ?? Number.NaN));
@@ -576,8 +583,9 @@ export class LiveTable {
       t: "hello",
       seq: store.seq,
       can_write: access.canWrite,
-      can_share: access.actor.principal === this.#owner,
-      placed: !hint || store.isOn(hint),
+      can_share: owns,
+      // Of a Page they can't open, anyone else is told nothing.
+      placed: !hint || (owns ? store.isOn(hint) : access.pages.has(hint)),
       resumed: !!since,
     });
     if (since) send(socket, { t: "missed", seq: store.seq, change: since });

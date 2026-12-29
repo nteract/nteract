@@ -552,3 +552,74 @@ test("a limit sent as an argument is ignored", async (t) => {
   });
   assert.equal(made.body.code, "table_quota_exceeded");
 });
+
+test("nobody but the owner learns that a table is on a Page they can't open", async (t) => {
+  const w = await tableWorld(t);
+  const [shared, secret, elsewhere] = [
+    await w.page("Shared"),
+    await w.page("Secret"),
+    await w.page("Elsewhere"),
+  ];
+  await w.role(shared, "editor");
+  const table = await w.makeOk("owner", shared);
+  assert.equal((await w.insert("owner", secret, table)).status, 200);
+  const opened = sockets(t);
+  const probe = async (on) => {
+    const { status, body } = await w.api("member", `/${table}/place`, { on, check: true });
+    const { sent } = await w.watch(opened, "member", table, `?page=${on}`);
+    return [status, body.code, sent[0].placed];
+  };
+  assert.deepEqual(await probe(secret), await probe(elsewhere));
+  assert.deepEqual(await probe(shared), [200, undefined, true]);
+  const { sent } = await w.watch(opened, "owner", table, `?page=${secret}`);
+  assert.equal(sent[0].placed, true);
+});
+
+test("a share whose Page didn't answer keeps no room", async (t) => {
+  const w = await tableWorld(t);
+  const [first, second] = [await w.page("First"), await w.page("Second")];
+  const table = await w.makeOk("owner", first);
+  const get = w.env.PAGES.getByName;
+  w.env.PAGES.getByName = (id) => ({
+    fetch: (request, init) =>
+      id === second
+        ? Promise.resolve(Response.json({ error: "Down" }, { status: 503 }))
+        : get(id).fetch(request, init),
+  });
+  assert.equal((await w.api("owner", `/${table}/place`, { on: second })).status, 503);
+  assert.equal(w.stored(table).places, 1);
+});
+
+test("every alarm is armed before the step it backs, and a deleted Page's outlives a failed read", async (t) => {
+  const w = await tableWorld(t);
+  const on = await w.page("Only");
+  const table = await w.makeOk("owner", on);
+  const { storage } = w.objects.get(table);
+  const lives = [];
+  const arm = storage.setAlarm;
+  storage.setAlarm = (at) => {
+    lives.push(JSON.parse(storage.rows("SELECT value FROM meta WHERE key = 'life'")[0].value).name);
+    return arm(at);
+  };
+  await w.trash(on);
+  w.tableFaults.set("/internal/table/page-gone", "before");
+  assert.equal((await w.purge(on)).status, 200);
+  const page = w.pages.get(on);
+  // Asking for the next alarm doesn't push one that is armed back.
+  const due = await page.tablesDueAt();
+  page.scheduledAlarmAt = due;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 1_000 });
+  assert.equal(await page.tablesDueAt(), due);
+  t.mock.timers.tick(120_000);
+  t.mock.method(page, "releaseTables", async () => {
+    throw Error("storage read failed");
+  });
+  await assert.rejects(w.ringPage(on));
+  assert.ok(page.ctx.storage.alarmAt > Date.now(), "armed before it is needed");
+  page.releaseTables.mock.restore();
+  w.tableFaults.clear();
+  await w.ringPage(on);
+  await w.settle();
+  assert.equal(lives[0], "live");
+  assert.equal(await w.slots(), 0);
+});

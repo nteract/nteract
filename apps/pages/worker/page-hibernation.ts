@@ -960,9 +960,12 @@ export async function alarm(host: PageHibernationHost): Promise<void> {
   // A deleted Page has no sockets or card. All it can owe is telling its live
   // tables (page-tables.ts), until none is left.
   if (host.metadata && pageState(host.metadata) === "deleted") {
-    await host.releaseTables();
     const at = await host.tablesDueAt();
-    if (at !== null) await scheduleAlarmAt(host, at, true);
+    if (at === null) return;
+    // The next try is armed first, so a failure here doesn't end them.
+    await scheduleAlarmAt(host, at, true);
+    await host.releaseTables();
+    if ((await host.tablesDueAt()) === null) await scheduleAlarmAt(host, null, true);
     return;
   }
   // Before the socket work and its backoff: a due card needs neither.

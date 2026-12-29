@@ -40,7 +40,11 @@ const owed = async (host: PageTablesHost, limit?: number) => [
 /** When the alarm must next tell a table, or null when none is owed. */
 export async function tablesDueAt(host: PageTablesHost): Promise<number | null> {
   if (!host.metadata || pageState(host.metadata) !== "deleted") return null;
-  return (await owed(host, 1)).length ? Date.now() + tableReleaseBounds.retryMs : null;
+  if (!(await owed(host, 1)).length) return null;
+  // One that is armed stays where it is, however often this is asked.
+  const armed = host.scheduledAlarmAt;
+  const now = Date.now();
+  return armed && armed > now ? armed : now + tableReleaseBounds.retryMs;
 }
 
 /** Arm the alarm when a Page that is about to be deleted has any tables. */
