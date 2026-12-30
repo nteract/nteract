@@ -91,6 +91,9 @@ export type ViewEntry = {
   handle: HostHandle | undefined;
   state: ViewState;
   queue: Promise<void>;
+  /** Set when boot recovery deferred a pending view intent on history capacity
+   * so boot does not release an uninitialized view slot holding that intent. */
+  recoveryDeferred?: boolean;
 };
 
 export type PageToolCall = {

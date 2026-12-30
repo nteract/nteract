@@ -990,19 +990,21 @@ export class Page {
     this.observeActivity();
     // Journal recovery writes; a boot the runtime gave up on stops here.
     this.assertNotAbandoned();
-    try {
-      await recoverDocumentMutations(this.ctx.storage, this.handle, () => this.flush());
-    } catch (error) {
-      if (isHistoryCapacityError(error)) {
-        // Capacity is checked on a clone before any pending edit reaches the
-        // serving handle. Preserve accepted history and the unresolved intent.
-        this.recoveryBlocked = {
-          code: "page_recovery_blocked",
-          pending: true,
-          message:
-            "A pending edit exceeds this Page's history capacity. Accepted content is available read-only.",
-        };
-      } else throw error;
+    if (this.pageEditable()) {
+      try {
+        await recoverDocumentMutations(this.ctx.storage, this.handle, () => this.flush());
+      } catch (error) {
+        if (isHistoryCapacityError(error)) {
+          // Preserve accepted history and any unresolved pending intent when a
+          // replayed edit exceeds this Page's history capacity.
+          this.recoveryBlocked = {
+            code: "page_recovery_blocked",
+            pending: true,
+            message:
+              "A pending edit exceeds this Page's history capacity. Accepted content is available read-only.",
+          };
+        } else throw error;
+      }
     }
     await this.loadComments();
     await this.sourcesEvent({ type: "boot", recorded: recordNamesSources(this.metadata) });
@@ -1036,7 +1038,13 @@ export class Page {
       // it again.
       await this.releasingTolerated(viewId, { type: "boot", recorded: true });
       const doc = this.viewDoc(viewId);
-      if (!opened && doc && doc.revision === undefined && this.pageEditable())
+      if (
+        !opened &&
+        doc &&
+        doc.revision === undefined &&
+        this.pageEditable() &&
+        !this.views?.get(viewId)?.recoveryDeferred
+      )
         await this.releasingTolerated(viewId, { type: "release" });
       this.forgetIdleView(viewId);
     }
@@ -1518,7 +1526,7 @@ export class Page {
     if (this.commentsHandle || !this.commentsUuid) return;
     this.commentsHandle = await this.importDerived(COMMENTS_MODULE, this.commentsUuid);
     this.assertNotAbandoned();
-    if (this.pageEditable()) {
+    if (this.pageEditable() && !unsupportedFeatures(this.commentsHandle.doc()).length) {
       try {
         await recoverDocumentMutations(
           this.ctx.storage,
@@ -1610,13 +1618,19 @@ export class Page {
         );
         this.assertNotAbandoned();
         if (effect === "load") {
-          if (this.pageEditable())
-            await recoverDocumentMutations(
-              this.ctx.storage,
-              this.sourcesHandle,
-              () => this.flush(),
-              SOURCES_DOC,
-            );
+          if (this.pageEditable()) {
+            try {
+              await recoverDocumentMutations(
+                this.ctx.storage,
+                this.sourcesHandle,
+                () => this.flush(),
+                SOURCES_DOC,
+              );
+            } catch (error) {
+              if (isHistoryCapacityError(error)) logFailure(error, "sources-recovery");
+              else throw error;
+            }
+          }
           return { type: "loaded" };
         }
         await loadedPageValue(this.plain, "sync host").flush([documentId]);
@@ -1689,12 +1703,17 @@ export class Page {
     );
     this.assertNotAbandoned();
     if (this.pageEditable()) {
-      await recoverDocumentMutations(
-        this.ctx.storage,
-        this.stateHandle,
-        () => this.flush(),
-        STATE_MODULE.kind,
-      );
+      try {
+        await recoverDocumentMutations(
+          this.ctx.storage,
+          this.stateHandle,
+          () => this.flush(),
+          STATE_MODULE.kind,
+        );
+      } catch (error) {
+        if (isHistoryCapacityError(error)) logFailure(error, "state-recovery");
+        else throw error;
+      }
       this.assertNotAbandoned();
     }
   }
@@ -1930,13 +1949,22 @@ export class Page {
         entry.handle = await this.importDerived(VIEW_MODULE, entry.uuid);
         this.assertNotAbandoned();
         if (effect === "load") {
-          if (this.pageEditable())
-            await recoverDocumentMutations(
-              this.ctx.storage,
-              entry.handle,
-              () => this.flush(),
-              keyedDoc(VIEW_MODULE, viewId),
-            );
+          entry.recoveryDeferred = false;
+          if (this.pageEditable()) {
+            try {
+              await recoverDocumentMutations(
+                this.ctx.storage,
+                entry.handle,
+                () => this.flush(),
+                keyedDoc(VIEW_MODULE, viewId),
+              );
+            } catch (error) {
+              if (isHistoryCapacityError(error)) {
+                entry.recoveryDeferred = true;
+                logFailure(error, "view-recovery");
+              } else throw error;
+            }
+          }
           return { type: "loaded" };
         }
         await loadedPageValue(this.plain, "sync host").flush([derivedDocumentId(entry.uuid)]);

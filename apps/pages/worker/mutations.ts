@@ -565,6 +565,7 @@ export async function documentMutation({
   if (entry.pending) {
     // The gate would refuse the replay; it stays pending for a build that
     // supports the stamp, and the caller gets the schema refusal.
+    requireSupportedSchema(handle.doc());
     if (schemaDoc) requireSupportedSchema(schemaDoc());
     // Also retries an ambiguous intent put from the admission cache. Do not
     // replace these bytes with a newly authored edit if storage.get was empty.
