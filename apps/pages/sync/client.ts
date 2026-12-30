@@ -494,8 +494,6 @@ export class SyncClient {
       throw new SyncClientError("store", "invalid-record", "Record exceeds its size limit");
 
     const tree = this.#tree(id);
-    tree.refusedTerminal = false;
-    tree.localWriteSeq += 1;
     const before = tree.doc;
     const base = before ?? A.init();
     const beforeHeads = A.getHeads(base);
@@ -523,6 +521,8 @@ export class SyncClient {
     if (!added.length && !pending && !tree.failure) return;
 
     if (added.length) {
+      tree.refusedTerminal = false;
+      tree.localWriteSeq += 1;
       tree.held += 1;
       if (tree.handles.size) {
         const info: ClientPatchInfo = patchInfo ?? {

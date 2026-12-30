@@ -175,24 +175,26 @@ export function documentFeatures(doc: unknown): string[] {
   }
   const ids: Set<string> = new Set();
   if (backend) {
-    // Never call `A.getHeads(doc)` here: `documentFeatures` is called inside
-    // `A.change` callbacks (`stampFeatures`), where `A.getHeads(draft)`
-    // prematurely finalizes/drops the in-progress Automerge transaction.
-    for (const [kind, schemaObj] of backend.getAll("_root", "schema")) {
+    // Pass `A.getHeads(doc)` for immutable documents and historical `A.view`
+    // snapshots (e.g. `footnotes.ts` / `schemaStampRefusal` `before` checks),
+    // but omit it inside an in-progress `A.change` transaction (`pendingOps() > 0`)
+    // where calling `A.getHeads(draft)` prematurely drops pending ops.
+    const heads = backend.pendingOps() > 0 ? undefined : A.getHeads(doc as A.Doc<unknown>);
+    for (const [kind, schemaObj] of backend.getAll("_root", "schema", heads)) {
       if (kind !== "map") {
         ids.add(MALFORMED_FEATURE);
         continue;
       }
-      for (const [listKind, listObj] of backend.getAll(schemaObj as A.ObjID, "features")) {
+      for (const [listKind, listObj] of backend.getAll(schemaObj as A.ObjID, "features", heads)) {
         if (listKind !== "list") {
           ids.add(MALFORMED_FEATURE);
           continue;
         }
-        const length = backend.length(listObj as A.ObjID);
+        const length = backend.length(listObj as A.ObjID, heads);
         for (let i = 0; i < length; i++) {
-          for (const [entryKind, entryVal] of backend.getAll(listObj as A.ObjID, i)) {
+          for (const [entryKind, entryVal] of backend.getAll(listObj as A.ObjID, i, heads)) {
             if (entryKind === "str") ids.add(String(entryVal));
-            else if (entryKind === "text") ids.add(backend.text(entryVal as A.ObjID));
+            else if (entryKind === "text") ids.add(backend.text(entryVal as A.ObjID, heads));
             else ids.add(MALFORMED_FEATURE);
           }
         }

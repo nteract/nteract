@@ -660,3 +660,38 @@ test(
     assert.equal(refusals, 1, "remote change did not re-trigger the refused local edit");
   },
 );
+
+test(
+  "redundant store() of already-known bytes during an in-flight terminal refusal does not re-trigger admission",
+  { timeout: 5000 },
+  async (t) => {
+    let refusals = 0;
+    const { id, base, client, handle } = await fixture(t, {
+      policy: {
+        admit(conn, _doc, _live, _fresh, preview) {
+          if (conn.principal === "account:a") {
+            refusals++;
+            throw new Refusal("invalid_block", "bad block");
+          }
+          return preview;
+        },
+      },
+    });
+    const send = client.link.host.send;
+    const held = [];
+    client.link.host.send = (frame) => {
+      if (frame.t === "refused") held.push(frame);
+      else send(frame);
+    };
+    handle.change((d) => {
+      d.n = 1;
+    });
+    await until(() => held.length === 1);
+    // Redundantly store already-known base bytes while refusal is in flight.
+    await client.backend.store(id, A.save(base));
+    client.link.host.send = send;
+    send(held.shift());
+    await delay(100);
+    assert.equal(refusals, 1, "no-op store did not cause a duplicate refusal");
+  },
+);
