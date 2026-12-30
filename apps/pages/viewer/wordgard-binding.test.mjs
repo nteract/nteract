@@ -1479,3 +1479,98 @@ test("undo after bold over a stored strong restores the stored spans", () => {
   assert.deepEqual(storedText(replica), before);
   editor.binding.destroy();
 });
+
+test("sustained typing inside an expanding bold span skips redundant mark ops", () => {
+  const replica = fixture("**ab**");
+  const editor = editorFor(replica, "one");
+  const beforeChanges = A.getAllChanges(replica.doc).length;
+  for (let i = 0; i < 300; i++) {
+    const at = 2 + i;
+    assert.equal(
+      editor.run(insertText, { from: at, to: at, insert: "x", userEvent: "input.type" }),
+      true,
+    );
+  }
+  assertInSync(editor, replica, "one", "300 bold keystrokes");
+  assert.deepEqual(storedText(replica), [[`a${"x".repeat(300)}b`, { strong: true }]]);
+  const added = A.getAllChanges(replica.doc).slice(beforeChanges);
+  assert.equal(added.length, 300);
+  // Each keystroke writes only its splice op, not redundant markBegin/markEnd ops.
+  for (const bytes of added) {
+    assert.equal(A.decodeChange(bytes).ops.length, 1);
+  }
+  assert.equal(editor.run(undo), true);
+  assertInSync(editor, replica, "one", "undo bold typing");
+  editor.binding.destroy();
+});
+
+test("link typing inherits inside without redundant ops, marks at boundaries, and updates changed values", () => {
+  const hrefA = { href: "https://example.com/a", title: null };
+  const hrefB = { href: "https://example.com/b", title: null };
+  const replica = fixture("[ab](https://example.com/a)");
+  const editor = editorFor(replica, "one");
+
+  // Typing strictly inside a link inherits the mark with 1 op (no redundant A.mark).
+  const beforeInside = A.getAllChanges(replica.doc).length;
+  assert.equal(
+    editor.run(insertText, { from: 2, to: 2, insert: "x", userEvent: "input.type" }),
+    true,
+  );
+  assertInSync(editor, replica, "one", "inside link");
+  assert.deepEqual(storedText(replica), [["axb", { link: JSON.stringify(hrefA) }]]);
+  const insideChange = A.getAllChanges(replica.doc).slice(beforeInside);
+  assert.equal(insideChange.length, 1);
+  assert.equal(A.decodeChange(insideChange[0]).ops.length, 1);
+
+  // Inserting link-marked text at the non-expanding right boundary writes A.mark.
+  editor.dispatch({
+    changes: { from: 4, insert: [Leaf.text("y", [PagesLink.of(hrefA)])] },
+  });
+  assertInSync(editor, replica, "one", "link boundary insert");
+  assert.deepEqual(storedText(replica), [["axby", { link: JSON.stringify(hrefA) }]]);
+
+  // Inserting text with a DIFFERENT link value inside an existing link writes A.mark.
+  editor.dispatch({
+    changes: { from: 2, insert: [Leaf.text("z", [PagesLink.of(hrefB)])] },
+  });
+  assertInSync(editor, replica, "one", "different link value inside link");
+  assert.deepEqual(storedText(replica), [
+    ["a", { link: JSON.stringify(hrefA) }],
+    ["z", { link: JSON.stringify(hrefB) }],
+    ["xby", { link: JSON.stringify(hrefA) }],
+  ]);
+  editor.binding.destroy();
+});
+
+test("inserting plain text inside a bold run still unmarks the inserted range", () => {
+  const replica = fixture("**ab**");
+  const editor = editorFor(replica, "one");
+  editor.dispatch({
+    changes: { from: 2, insert: [Leaf.text("plain")] },
+  });
+  assertInSync(editor, replica, "one", "plain inside bold");
+  assert.deepEqual(storedText(replica), [
+    ["a", { strong: true }],
+    ["plain", {}],
+    ["b", { strong: true }],
+  ]);
+  editor.binding.destroy();
+});
+
+test("typing inside a bold span follows a concurrent unbold of the enclosing span", () => {
+  const base = fixture("**ab**");
+  const peerA = replicaOf(A.clone(base.doc, { actor: "01".repeat(16) }));
+  const peerB = replicaOf(A.clone(base.doc, { actor: "02".repeat(16) }));
+
+  const edA = editorFor(peerA, "one");
+  assert.equal(edA.run(insertText, { from: 2, to: 2, insert: "x", userEvent: "input.type" }), true);
+  edA.binding.destroy();
+
+  const edB = editorFor(peerB, "one");
+  edB.dispatch({ selection: { anchor: 1, head: 3 } });
+  assert.equal(edB.run(toggleMark, Strong), true);
+  edB.binding.destroy();
+
+  const merged = replicaOf(A.merge(A.clone(peerA.doc), peerB.doc));
+  assert.deepEqual(storedText(merged), [["axb", {}]]);
+});
