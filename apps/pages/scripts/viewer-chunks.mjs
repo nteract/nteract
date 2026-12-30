@@ -143,7 +143,48 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
         urls["sift-csv.wasm"] ?? SIFT_CSV_WASM_URL,
       ),
       browserWasmPlugin(app, wasm),
+      sharedShellImports(app),
     ],
+  };
+}
+
+/** esbuild splits by the set of entry points that use each module. Give lazy
+ * viewer entries the same already-loaded Home imports so small shared modules
+ * travel together. Group stable utilities, not UI or the build id: changes to
+ * this group invalidate the chunks importing it across releases.
+ * @param {string} app
+ * @returns {import("esbuild").Plugin}
+ */
+function sharedShellImports(app) {
+  const viewer = path.join(app, "viewer");
+  const shared = `
+    import "../shared/machine.ts";
+    import "../shared/agent-avatars.ts";
+    import "../shared/render-report-limits.ts";
+    import "./card-raster.ts";
+    import "./figure-preview.ts";
+    import "./format-gate.ts";
+    import "./no-access.ts";
+    import "./page-list.ts";
+    import "./theme.ts";
+    import "./thumbnail.ts";
+    import "./trash-core.ts";
+  `;
+  return {
+    name: "pages-shared-shell-imports",
+    setup(build) {
+      build.onResolve({ filter: /^\.\/[^/]+\.tsx?$/ }, (args) => {
+        if (args.kind !== "dynamic-import" || args.resolveDir !== viewer) return;
+        return { path: path.resolve(viewer, args.path), pluginData: shared };
+      });
+      build.onLoad({ filter: /[/\\]viewer[/\\][^/\\]+\.tsx?$/ }, ({ path: file, pluginData }) => {
+        if (pluginData !== shared) return;
+        return {
+          contents: shared + readFileSync(file, "utf8"),
+          loader: file.endsWith(".tsx") ? "tsx" : "ts",
+        };
+      });
+    },
   };
 }
 
