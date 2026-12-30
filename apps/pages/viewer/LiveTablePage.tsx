@@ -3,9 +3,10 @@
  * size of the window, with the Pages it is on and what has been changed. It
  * loads with the editor chunk, which holds the grid.
  */
-import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, History, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, History, Trash2, X } from "lucide-react";
 import { pageLinkPath, projectLinkPath } from "../shared/routes.ts";
+import { DeleteTableDialog } from "./DeleteTableDialog.tsx";
 import { LiveTableView } from "./live-table.tsx";
 import { timeCell } from "./relative-time.ts";
 import { Store, useStore } from "./store.ts";
@@ -83,6 +84,7 @@ export function LiveTablePage({
             <History size={15} aria-hidden="true" /> History
           </button>
         )}
+        {held && seq > 0 && <DeleteTable tableId={tableId} held={held} title={title ?? ""} />}
       </div>
       <div className="live-table-page-body">
         {/* The grid takes its look from the document styles, as PagePreview does. */}
@@ -112,6 +114,45 @@ export function LiveTablePage({
         )}
       </div>
     </main>
+  );
+}
+
+/** The owner's way to delete the table for good. The feed says when it is gone. */
+function DeleteTable({
+  tableId,
+  held,
+  title,
+}: {
+  tableId: string;
+  held: HeldTable;
+  title: string;
+}) {
+  const { canShare } = useStore(held.access$);
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  if (!canShare) return null;
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="subtle-button live-table-delete"
+        onClick={() => setOpen(true)}
+      >
+        <Trash2 size={15} aria-hidden="true" /> Delete table
+      </button>
+      {open && (
+        <DeleteTableDialog
+          tableId={tableId}
+          title={title}
+          returnFocus={() => button.current}
+          onClose={() => {
+            setOpen(false);
+            held.wake();
+          }}
+        />
+      )}
+    </>
   );
 }
 

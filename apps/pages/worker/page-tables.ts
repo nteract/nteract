@@ -8,12 +8,23 @@
  * goes only once its table answered. The alarm is armed before the deleted record
  * is stored, so whatever is left is told without anybody asking again. A table
  * told twice does nothing the second time.
+ *
+ * Before that, whoever is asked to confirm the deletion is told which tables go
+ * with the Page (`surveyTables`). Only each table knows, since it depends on the
+ * other Pages the table is on. A key stays when a table is taken off the Page, so
+ * a table that says it isn't here is left out.
  */
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { pageState } from "./access.ts";
 import { logFailure } from "./auth.ts";
 import type { HostEnv } from "./host-env.ts";
-import { PAGE_GONE_PATH, PAGE_TABLE_PREFIX } from "./table-access.ts";
+import {
+  PAGE_GONE_PATH,
+  PAGE_LEAVING_PATH,
+  PAGE_TABLE_PREFIX,
+  type LeavingMark,
+  type TableLeaving,
+} from "./table-access.ts";
 import { withTimeout } from "./catalog-index.ts";
 import type { NamedDurableObjectNamespace } from "./project-access.ts";
 
@@ -32,6 +43,86 @@ export const tableReleaseBounds = {
   retryMs: 60_000,
   concurrency: 10,
 };
+/** How long one table, and all of them, may take to say what a deletion does to
+ * them. Mutable so tests can shorten them. */
+export const tableSurveyBounds = { answerMs: 3_000, totalMs: 6_000, concurrency: 25 };
+/** The most tables of each kind an answer names. The rest are counted. */
+export const NAMED_TABLES = 50;
+
+type NamedTable = { table_id: string; title: string };
+/** What permanently deleting this Page does to the live tables on it, by table
+ * id: those deleted with it, those that stay on another Page, and those that
+ * didn't say. */
+export type TableSurvey = {
+  deleted: NamedTable[];
+  staying: (NamedTable & { pages: number })[];
+  unchecked: string[];
+};
+
+/** Ask every table on the Page what its deletion would do. Null when it has
+ * none, and then nothing was asked or written. */
+export async function surveyTables(
+  host: PageTablesHost,
+  mark: LeavingMark = "look",
+): Promise<TableSurvey | null> {
+  const keys = await owed(host);
+  if (!keys.length || !host.metadata) return null;
+  const { pageId } = host.metadata;
+  const { TABLES: tables } = host.env;
+  const until = Date.now() + tableSurveyBounds.totalMs;
+  const survey: TableSurvey = { deleted: [], staying: [], unchecked: [] };
+  const ask = async (tableId: string): Promise<TableLeaving | null> => {
+    if (!tables || Date.now() >= until) return null;
+    try {
+      const answer = await withTimeout(
+        tables.getByName(tableId).fetch(
+          new Request(`https://pages.internal${PAGE_LEAVING_PATH}`, {
+            method: "POST",
+            body: JSON.stringify({ page_id: pageId, mark }),
+          }),
+        ),
+        tableSurveyBounds.answerMs,
+        "A live table did not answer",
+      );
+      if (answer.ok) return (await answer.json()) as TableLeaving;
+      await answer.body?.cancel();
+      throw new Error(`A live table answered ${answer.status}`);
+    } catch (error) {
+      logFailure(error, "page-tables");
+      return null;
+    }
+  };
+  for (let from = 0; from < keys.length; from += tableSurveyBounds.concurrency) {
+    const ids = keys
+      .slice(from, from + tableSurveyBounds.concurrency)
+      .map((key) => key.slice(PAGE_TABLE_PREFIX.length));
+    const answers = await Promise.all(ids.map(ask));
+    ids.forEach((table_id, at) => {
+      const answer = answers[at];
+      if (!answer) survey.unchecked.push(table_id);
+      else if (!answer.on) return;
+      else if (answer.goes) survey.deleted.push({ table_id, title: answer.title });
+      else survey.staying.push({ table_id, title: answer.title, pages: answer.pages });
+    });
+  }
+  return survey.deleted.length || survey.staying.length || survey.unchecked.length ? survey : null;
+}
+
+/** A survey as a preview shows it. */
+export const shownTables = (survey: TableSurvey, limit = NAMED_TABLES) => ({
+  deleted: survey.deleted.slice(0, limit),
+  deleted_total: survey.deleted.length,
+  staying: survey.staying.slice(0, limit),
+  staying_total: survey.staying.length,
+  unchecked_total: survey.unchecked.length,
+});
+/** What a preview token holds of a survey: the tables it said would be deleted,
+ * and those it couldn't check. Undefined when there are none, so the token of a
+ * Page without them is the one it always was. */
+export const tablesBinding = (survey: TableSurvey | null | undefined) =>
+  survey && (survey.deleted.length || survey.unchecked.length)
+    ? JSON.stringify([survey.deleted.map(({ table_id }) => table_id), survey.unchecked])
+    : undefined;
 
 const owed = async (host: PageTablesHost, limit?: number) => [
   ...(await host.ctx.storage.list({ prefix: PAGE_TABLE_PREFIX, ...(limit && { limit }) })).keys(),

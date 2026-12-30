@@ -15,7 +15,8 @@ import { tableFeedMachine, type FeedEvent, type FeedState } from "./table-feed-m
 export type TableProjection =
   | { status: "pending" }
   | { status: "ready"; table: TableSnapshot }
-  | { status: "unavailable"; sentence: string };
+  | { status: "unavailable"; sentence: string }
+  | { status: "deleted" };
 export type TableAccess = {
   canWrite: boolean;
   /** Whether this person owns the table, so may put it on another Page. */
@@ -133,6 +134,14 @@ export class TableFeed {
     };
   }
 
+  /** The table is gone for good, so nothing of it is kept or asked for. */
+  #end() {
+    this.#held = undefined;
+    this.access$.update(() => NO_ACCESS);
+    this.#table$.next({ status: "deleted" });
+    this.#step({ type: "deleted" });
+  }
+
   #take(frame: TableFrame) {
     switch (frame.t) {
       case "hello":
@@ -173,7 +182,14 @@ export class TableFeed {
         this.#held = applyChange(this.#held, frame.seq, frame.change);
         if (this.#state.name === "live") this.#publish();
         return;
+      case "deleted":
+        this.#end();
+        return;
       case "refused":
+        if (frame.code === "table_deleted") {
+          this.#end();
+          return;
+        }
         // Anything but a plain no may pass: a lapsed sign-in is renewed by the
         // session, and a busy host answers later.
         if (frame.status === 401 || frame.status === 429 || frame.status >= 500) {

@@ -40,7 +40,13 @@ import {
   type TableChange,
 } from "../shared/table-changes.ts";
 import { migrateObjectSchema } from "./object-sql-schema.ts";
-import { tableLifecycle, type TableLife, type TableLifeEvent } from "./table-lifecycle.ts";
+import { TABLE_LEAVING_MS, type LeavingMark, type TableLeaving } from "./table-access.ts";
+import {
+  tableLifecycle,
+  type TableDeletion,
+  type TableLife,
+  type TableLifeEvent,
+} from "./table-lifecycle.ts";
 
 type SqlValue = string | number | null;
 export type SqlCursor = Iterable<Record<string, SqlValue>> & {
@@ -102,7 +108,7 @@ const MIGRATIONS = [
       "CREATE TABLE log (seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, counts TEXT NOT NULL, undoes INTEGER, bytes INTEGER NOT NULL)",
       "CREATE TABLE log_parts (seq INTEGER NOT NULL, part INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (seq, part)) WITHOUT ROWID",
       "CREATE TABLE receipts (key TEXT PRIMARY KEY, digest TEXT NOT NULL, answer TEXT NOT NULL, seq INTEGER NOT NULL)",
-      "CREATE TABLE places (page_id TEXT PRIMARY KEY, at INTEGER NOT NULL, held INTEGER NOT NULL) WITHOUT ROWID",
+      "CREATE TABLE places (page_id TEXT PRIMARY KEY, at INTEGER NOT NULL, held INTEGER NOT NULL, leaving INTEGER) WITHOUT ROWID",
     ],
   },
 ];
@@ -599,18 +605,66 @@ export class TableStore {
   unhold(pageId: string) {
     this.#sql.exec("DELETE FROM places WHERE page_id = ? AND held = 0", pageId);
   }
-  /** Take the table off a Page. Its last Page is only left by deleting that
-   * Page, so nothing takes a table where nobody can open or delete it. */
-  unplace(pageId: string) {
+  /** Take the table off a Page. Never its last one, so nothing leaves a table
+   * where nobody can open it. A Page being permanently deleted doesn't count. */
+  unplace(pageId: string, at: number) {
     if (!this.isOn(pageId)) return;
-    if (this.places().length === 1)
+    if (!this.#staysWithout(pageId, at))
       throw new TableRefusal(
         409,
         "table_last_place",
-        "This is the only Page the table is on. Put it on another Page first, or permanently delete this Page to delete the table with it.",
+        "This is the only Page the table is on. Put it on another Page first, or delete the table.",
       );
     this.#sql.exec("DELETE FROM places WHERE page_id = ?", pageId);
   }
+  /** Whether the table is on a Page besides `pageId` that isn't on its way out. */
+  #staysWithout(pageId: string, at: number): boolean {
+    const { count } = this.#sql
+      .exec(
+        "SELECT count(*) AS count FROM places WHERE held = 1 AND page_id <> ? AND (leaving IS NULL OR leaving < ?)",
+        pageId,
+        at - TABLE_LEAVING_MS,
+      )
+      .one();
+    return Number(count) > 0;
+  }
+
+  /** What permanently deleting `pageId` would do to the table. `leave` also marks
+   * that Page as on its way out, so another Page deleted before this one has said
+   * it is gone is told that the table goes with it. `stay` takes the mark back. */
+  leaving(pageId: string, at: number, mark: LeavingMark): TableLeaving {
+    if (!this.exists() || !this.isOn(pageId)) return { on: false };
+    if (mark !== "look")
+      this.#sql.exec(
+        "UPDATE places SET leaving = ? WHERE page_id = ?",
+        mark === "leave" ? at : null,
+        pageId,
+      );
+    return {
+      on: true,
+      goes: !this.#staysWithout(pageId, at),
+      title: this.title,
+      pages: this.places().length,
+    };
+  }
+
+  /** The owner deletes the table. The Pages it was on are kept with the
+   * tombstone, and nothing else is. */
+  remove(by: Omit<TableDeletion, "pages">) {
+    const pages = this.places().map(({ page_id }) => page_id);
+    return this.step({ type: "ownerDeleted", deletion: { ...by, pages } });
+  }
+
+  /** The secret this table's deletion previews are signed with (trash.ts), kept
+   * in `meta` so it goes with the table. */
+  readonly secrets = {
+    get: async (key: string) => {
+      const held = this.#meta(key);
+      return typeof held === "string" ? Uint8Array.from(JSON.parse(held) as number[]) : undefined;
+    },
+    put: async (key: string, value: Uint8Array) =>
+      this.#set(key, JSON.stringify(Array.from(value))),
+  };
 
   /** A Page was permanently deleted. When it was the last one, the table goes
    * with it, in the same transaction. */

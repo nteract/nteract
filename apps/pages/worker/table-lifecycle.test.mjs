@@ -9,5 +9,5 @@ const TABLE = new URL("../test/fixtures/machines/table-lifecycle.json", import.m
 
 test("the table-lifecycle table runs through the pure machine", async () => {
   const { pairs, unreachable } = await runTable(tableLifecycle, loadTable(TABLE));
-  assert.deepEqual([pairs, unreachable], [40, 0]);
+  assert.deepEqual([pairs, unreachable], [45, 0]);
 });

@@ -42,13 +42,13 @@ export function tableQuotaError(limit: number, count: number, own: boolean) {
     ? [
         limit === 0
           ? "Making live tables is turned off for this account."
-          : `This account has reached its limit of ${tableCount(limit)}. Add rows or columns to a table it has, or permanently delete a Page whose tables are no longer needed.`,
+          : `This account has reached its limit of ${tableCount(limit)}. Add rows or columns to a table it has, or delete a table that is no longer needed.`,
         "table_quota_exceeded",
       ]
     : [
         limit === 0
           ? "This Page's owner can't have live tables right now, and tables made on a Page count against its owner's limit. Ask the owner."
-          : `This Page's owner has reached their limit of ${tableCount(limit)}. Tables made on a Page count against its owner's limit. Add to a table that is there, or ask the owner to free space.`,
+          : `This Page's owner has reached their limit of ${tableCount(limit)}. Tables made on a Page count against its owner's limit. Add to a table that is there, or ask the owner to delete a table they no longer need.`,
         "table_owner_quota_exceeded",
       ];
   return Object.assign(new HttpError(409, error, code), {

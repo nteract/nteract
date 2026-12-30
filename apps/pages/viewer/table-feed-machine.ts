@@ -14,6 +14,7 @@
  *   again now and then, since access can be given.
  * - parked: the lease ended, or a retry came due, while the tab was hidden. No
  *   socket and no timer.
+ * - deleted: the table was permanently deleted. Nothing asks again.
  * - closed: the session is over.
  *
  * Events:
@@ -21,6 +22,7 @@
  * - ready: the object has sent all the tab lacked.
  * - dropped: the socket failed or closed.
  * - refused: the object said no.
+ * - deleted: the object said the table is gone for good.
  * - timer: the state's timer fired; `hidden` says whether the tab is.
  * - wake: the tab was shown, came online, was admitted to its Page again, or
  *   saved an edit the feed hasn't shown.
@@ -39,12 +41,14 @@ export type FeedState =
   | { name: "waiting"; attempt: number }
   | { name: "refused" }
   | { name: "parked" }
+  | { name: "deleted" }
   | { name: "closed" };
 export type FeedEvent =
   | { type: "open" }
   | { type: "ready" }
   | { type: "dropped" }
   | { type: "refused" }
+  | { type: "deleted" }
   | { type: "timer"; hidden: boolean }
   | { type: "wake" }
   | { type: "close" };
@@ -63,6 +67,7 @@ const connect = (attempt: number): Result => ({
   state: { name: "connecting", attempt },
   effects: [{ type: "connect" }, { type: "schedule", delay: CONNECT_MS }],
 });
+const GONE: Result = { state: { name: "deleted" }, effects: [{ type: "disconnect" }] };
 const wait = (attempt: number): Result => ({
   state: { name: "waiting", attempt },
   effects: [{ type: "disconnect" }, { type: "schedule", delay: feedDelay(attempt) }],
@@ -73,7 +78,7 @@ function transition(state: FeedState, event: FeedEvent): Result {
   if (event.type === "close")
     return {
       state: { name: "closed" },
-      effects: state.name === "idle" ? [] : [{ type: "disconnect" }],
+      effects: state.name === "idle" || state.name === "deleted" ? [] : [{ type: "disconnect" }],
     };
   switch (state.name) {
     case "idle":
@@ -85,6 +90,8 @@ function transition(state: FeedState, event: FeedEvent): Result {
         case "dropped":
         case "timer":
           return wait(state.attempt);
+        case "deleted":
+          return GONE;
         case "refused":
           return {
             state: { name: "refused" },
@@ -96,6 +103,8 @@ function transition(state: FeedState, event: FeedEvent): Result {
       switch (event.type) {
         case "dropped":
           return wait(1);
+        case "deleted":
+          return GONE;
         case "wake":
           return connect(1);
         case "timer":
@@ -116,13 +125,15 @@ function transition(state: FeedState, event: FeedEvent): Result {
       return event.type === "wake" ? connect(1) : reject(state, "refused");
     case "parked":
       return event.type === "wake" ? connect(1) : reject(state, "parked");
+    case "deleted":
+      return reject(state, "deleted");
   }
 }
 
 export const tableFeedMachine = defineMachine<FeedState, FeedEvent, FeedEffect>({
   name: "table-feed",
-  states: ["idle", "connecting", "live", "waiting", "refused", "parked", "closed"],
-  events: ["open", "ready", "dropped", "refused", "timer", "wake", "close"],
+  states: ["idle", "connecting", "live", "waiting", "refused", "parked", "deleted", "closed"],
+  events: ["open", "ready", "dropped", "refused", "deleted", "timer", "wake", "close"],
   initial: { name: "idle" },
   transition,
 });

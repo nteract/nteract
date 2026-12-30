@@ -30,7 +30,9 @@ import type { CommentInboxWriter } from "./comment-inbox-writer.ts";
 import { catalogIndexEpoch } from "./catalog-index.ts";
 import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
 import type { DatasetSummaries } from "./dataset-summary.ts";
-import { tableReleaseBounds } from "./page-tables.ts";
+import { shownTables, tableReleaseBounds, tablesBinding, type TableSurvey } from "./page-tables.ts";
+import type { LeavingMark } from "./table-access.ts";
+import { holdUntilSettled } from "./request-hold.ts";
 import type { PageActivity } from "./page-activity.ts";
 import {
   checkPurgePreview,
@@ -128,6 +130,7 @@ export interface PageLifecycleHost {
   purgeConvertedRecords(): Promise<unknown>;
   oweTables(): Promise<unknown>;
   releaseTables(budgetMs?: number): Promise<unknown>;
+  surveyTables(mark?: LeavingMark): Promise<TableSurvey | null>;
   documentIds(): string[];
   loadDocument(): Promise<unknown>;
   watchContent(): Promise<unknown>;
@@ -281,6 +284,22 @@ export async function lifecycle(
     await host.withdrawListing?.();
     state = lifecycleState(host);
   }
+  if (event.type === "purgePreview" && state.name === "trashed") {
+    context.tables = await host.surveyTables();
+    state = lifecycleState(host);
+  }
+  let tables: TableSurvey | null = null;
+  if (
+    event.type === "purgeConfirm" &&
+    event.key === "fresh" &&
+    state.name === "trashed" &&
+    !isSuperseded(state, event)
+  ) {
+    // Marked in the tables as they answer, so a Page deleted at the same time
+    // counts a table this one is leaving as its own to delete.
+    tables = await host.surveyTables("leave");
+    state = lifecycleState(host);
+  }
   if (
     event.type === "purgeConfirm" &&
     event.key === "fresh" &&
@@ -296,6 +315,7 @@ export async function lifecycle(
       doc,
       identity.principal,
       args.preview_token,
+      tablesBinding(tables),
     );
     // Verification awaited crypto and storage. Recheck the live document and
     // record in the same synchronous step that tombstones the Page. While
@@ -313,6 +333,8 @@ export async function lifecycle(
       event.preview = "changed";
     state = lifecycleState(host);
   }
+  if (tables && !(event.type === "purgeConfirm" && event.preview === "valid"))
+    holdUntilSettled(host.ctx, host.surveyTables("stay"));
   // No await from the head guard to the policy-visible record.
   if (event.type === "trash") {
     const unopened = Boolean(host.formatRefusal());
@@ -742,7 +764,9 @@ export async function lifecycleReply(
           metadata,
           doc,
           loadedPageValue(context.identity, "preview identity").principal,
+          tablesBinding(context.tables),
         )),
+        ...(context.tables && { live_tables: shownTables(context.tables) }),
       });
     }
     case "current":

@@ -784,6 +784,18 @@ export const tools: McpToolDescriptor[] = [
     WRITE,
   ),
   tool(
+    "delete_table",
+    "Permanently delete owned live table from every Page. Call 'preview' first, show user, only after they agree call 'confirm' + preview_token + nonce.",
+    {
+      table_id: string,
+      action: choice("preview", "confirm"),
+      preview_token: string,
+      nonce,
+    },
+    ["table_id", "action"],
+    DESTRUCTIVE,
+  ),
+  tool(
     "purge_page",
     "Permanently delete owned trashed Page. Call 'preview' first, show user, only after they agree call 'confirm' + preview_token + nonce.",
     {

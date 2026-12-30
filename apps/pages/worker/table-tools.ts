@@ -1,5 +1,5 @@
 /**
- * The gateway's side of live tables: read_table and edit_table, the browser's
+ * The gateway's side of live tables: read_table, edit_table and delete_table, the browser's
  * /api/tables routes, and the tables an edit_page places. Each finds the table
  * object by id and forwards the caller's credentials; the object decides access
  * (table-host.ts).
@@ -7,7 +7,8 @@
 import { TABLE_BLOCK, TABLE_QUERY_FIELDS, validTableId } from "../shared/tables.ts";
 import { validNonce } from "../model/nonce.ts";
 import { isMap } from "../model/view-record.ts";
-import { HttpError, authenticate, json, readJson, requireWrite } from "./auth.ts";
+import { HttpError, authenticate, json, logFailure, readJson, requireWrite } from "./auth.ts";
+import { TRASHED_TABLES_PATH } from "./host-support.ts";
 import { forwarded, requireProjectReader } from "./gateway-forward.ts";
 import {
   contentSelector,
@@ -18,7 +19,11 @@ import {
 import { requirePageIdArgument } from "./spaces.ts";
 import { readResponseJson, untilAborted } from "./tool-deadline.ts";
 
-export const TABLE_OPERATIONS: readonly string[] = Object.freeze(["read_table", "edit_table"]);
+export const TABLE_OPERATIONS: readonly string[] = Object.freeze([
+  "read_table",
+  "edit_table",
+  "delete_table",
+]);
 export type TableEnv = ProjectContentEnv & { TABLES?: NamedDurableObjectNamespace };
 type Args = Record<string, unknown>;
 /** The caller's own Page limit, which is their table limit too (page-quota.ts).
@@ -63,7 +68,7 @@ async function namedPage(request: Request, env: TableEnv, args: Args, signal: Ab
   return requirePageIdArgument(target.page_id);
 }
 
-/** Run read_table or edit_table. */
+/** Run read_table, edit_table or delete_table. */
 export async function tableTool(
   request: Request,
   env: TableEnv,
@@ -73,6 +78,15 @@ export async function tableTool(
   signal: AbortSignal,
   limit: TableLimit,
 ): Promise<Response> {
+  if (operation === "delete_table") {
+    const { table_id: id, ...deletion } = input;
+    return untilAborted(
+      tableObject(env, id).fetch(forwarded(request, "/internal/table/delete", deletion), {
+        signal,
+      }),
+      signal,
+    );
+  }
   const pageId = await namedPage(request, env, input, signal);
   const { page_id: _page, project_id: _project, table_id: tableId, ...args } = input;
   const call = (id: unknown, path: string, body: Args) =>
@@ -118,7 +132,9 @@ export async function tableTool(
     ids.slice(0, 20).map(async (id) => {
       const answer = await call(id, "/internal/table/read", { describe: true });
       const body = await readResponseJson(answer, signal);
-      return answer.ok && isMap(body) ? body : { table_id: id, unavailable: true };
+      if (answer.ok && isMap(body)) return body;
+      const gone = isMap(body) && body.code === "table_deleted";
+      return { table_id: id, ...(gone ? { deleted: true } : { unavailable: true }) };
     }),
   );
   return json({ page_id: pageId, tables });
@@ -161,18 +177,50 @@ const BROWSER_PATHS: Readonly<Record<string, string>> = Object.freeze({
   read: "/internal/table/read",
   place: "/internal/table/place",
   places: "/internal/table/places",
+  delete: "/internal/table/delete",
 });
+
+/** Pages one Empty Trash check may name. The browser asks again for more. */
+export const TRASH_CHECK_PAGES = 25;
+/** What emptying Trash would do to live tables, one answer for each Page. The
+ * browser adds them up (viewer/trash.ts), since a table on two of the Pages goes
+ * only when both do. A Page that didn't answer says so. */
+async function trashedTables(request: Request, env: TableEnv, pageIds: unknown) {
+  if (!Array.isArray(pageIds) || pageIds.length > TRASH_CHECK_PAGES)
+    throw new HttpError(400, `page_ids lists at most ${TRASH_CHECK_PAGES} Pages`, "invalid_table");
+  const ids = pageIds.map((id) => requirePageIdArgument(id));
+  const pages = await Promise.all(
+    ids.map(async (page_id) => {
+      try {
+        const answer = await env.PAGES.getByName(page_id).fetch(
+          forwarded(request, TRASHED_TABLES_PATH, { page_id }),
+        );
+        if (answer.ok) return (await answer.json()) as Args;
+        await answer.body?.cancel();
+        // Restored or deleted elsewhere: emptying Trash takes nothing with it.
+        if (answer.status < 500 && answer.status !== 429) return { page_id };
+      } catch (error) {
+        logFailure(error, "trashed-tables");
+      }
+      return { page_id, unavailable: true };
+    }),
+  );
+  return json({ pages });
+}
 
 /** The browser's routes, or undefined for a path that isn't one:
  * `POST /api/tables` makes a table on `page_id`; `POST /api/tables/<id>` edits
- * it; `/read`, `/place` and `/places` go with it; `GET …/live` is the feed. */
+ * it; `/read`, `/place`, `/places` and `/delete` go with it; `GET …/live` is the feed.
+ * `POST /api/tables/trash` is Empty Trash's check. */
 export async function tableRoute(
   request: Request,
   env: TableEnv,
   pathname: string,
   limit: (identity: Awaited<ReturnType<typeof authenticate>>) => Promise<number>,
 ): Promise<Response | undefined> {
-  const match = /^\/api\/tables(?:\/([^/]+)(?:\/(live|read|place|places))?)?$/.exec(pathname);
+  const match = /^\/api\/tables(?:\/([^/]+)(?:\/(live|read|place|places|delete))?)?$/.exec(
+    pathname,
+  );
   if (!match) return undefined;
   const [, tableId, action = ""] = match;
   if (action === "live") {
@@ -185,6 +233,7 @@ export async function tableRoute(
   if (action !== "read" && action !== "places") requireWrite(identity);
   const body = await readJson(request);
   if (!isMap(body)) throw new HttpError(400, "Table arguments must be an object");
+  if (tableId === "trash" && !action) return trashedTables(request, env, body.page_ids);
   if (tableId === undefined)
     return tableObject(env, await newTableId(identity.principal, body.nonce)).fetch(
       forwarded(request, "/internal/table/create", {

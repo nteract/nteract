@@ -79,3 +79,15 @@ export const tableHistory = (tableId: string) =>
 /** Take back one edit. `kept` counts what someone has changed since. */
 export const undoTableEdit = (tableId: string, seq: number) =>
   post(`/${tableId}`, { undo: seq }) as Promise<{ changed: boolean; kept: number }>;
+
+/** What a table's deletion takes, and the token that confirms it. */
+export type TableDeletePreview = {
+  title: string;
+  row_count: number;
+  page_count: number;
+  preview_token: string;
+};
+export const previewTableDelete = (tableId: string) =>
+  post(`/${tableId}/delete`, { action: "preview" }) as Promise<TableDeletePreview>;
+export const confirmTableDelete = (tableId: string, preview_token: string, nonce: string) =>
+  post(`/${tableId}/delete`, { action: "confirm", preview_token, nonce });

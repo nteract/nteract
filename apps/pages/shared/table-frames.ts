@@ -4,7 +4,8 @@
  * `hello`, then the whole table (`table`, `rows`…) or, when `resumed`, what the
  * tab `missed` since the edit it named, then `ready`, then each `change`. A
  * `missed` holds the values there are now, never one that has since gone.
- * `refused` comes instead of all of it. */
+ * `refused` comes instead of all of it, and `deleted` last of all: the table is
+ * gone for good. */
 import type { CellValue, TableColumn } from "./tables.ts";
 import type { ForwardChange } from "./table-changes.ts";
 
@@ -25,4 +26,5 @@ export type TableFrame =
   | { t: "rows"; rows: [id: string, position: string, cells: Record<string, CellValue>][] }
   | { t: "missed" | "change"; seq: number; change: ForwardChange }
   | { t: "ready"; seq: number }
+  | { t: "deleted" }
   | { t: "refused"; status: number; code: string | null; message: string };

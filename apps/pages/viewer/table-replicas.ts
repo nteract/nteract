@@ -94,6 +94,9 @@ export class TableReplicas {
     };
     this.#tables.set(tableId, entry);
     feed.table$.subscribe((projection) => {
+      // Nothing typed for a deleted table can be saved: it is handed back.
+      if (projection.status === "deleted")
+        edits.synced({ title: "", columns: [], rows: [], seq: shown });
       if (projection.status !== "ready") return;
       shown = projection.table.seq;
       edits.synced(projection.table);

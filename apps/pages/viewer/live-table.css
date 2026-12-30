@@ -583,6 +583,14 @@
   gap: 6px;
   margin-left: auto;
 }
+.live-table-delete {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.live-table-delete:hover {
+  color: var(--destructive);
+}
 .live-table-page-body {
   display: flex;
   align-items: flex-start;

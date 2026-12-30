@@ -177,6 +177,34 @@ export async function tableWorld(t, options) {
     role,
     trash,
     purge,
+    /** Delete a table as `who` does after agreeing to its preview. */
+    remove: async (who, id, { nonce = w.key(), between } = {}) => {
+      const preview = await w.call(who, "delete_table", { table_id: id, action: "preview" });
+      if (preview.status !== 200) return preview;
+      await between?.();
+      return w.call(who, "delete_table", {
+        table_id: id,
+        action: "confirm",
+        preview_token: preview.body.preview_token,
+        nonce,
+      });
+    },
+    /** What `who` is told a purge of the Page does to its tables. */
+    doomed: async (pageId, who = "owner") => {
+      const { status, body } = await w.call(who, "purge_page", {
+        page_id: pageId,
+        action: "preview",
+      });
+      assert.equal(status, 200, JSON.stringify(body));
+      return { token: body.preview_token, tables: body.live_tables };
+    },
+    confirm: (pageId, token, { who = "owner", nonce = w.key() } = {}) =>
+      w.call(who, "purge_page", {
+        page_id: pageId,
+        action: "confirm",
+        preview_token: token,
+        nonce,
+      }),
     /** Every value left in a table's storage, for a purge to have cleared. */
     stored: (id) => {
       const { storage } = objects.get(id);

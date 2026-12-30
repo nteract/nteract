@@ -14,7 +14,7 @@ const PAGE = "11111111-1111-4111-8111-111111111111";
 
 test("the table-feed table runs through the pure machine", async () => {
   const { pairs, unreachable } = await runTable(tableFeedMachine, loadTable(TABLE));
-  assert.deepEqual([pairs, unreachable], [49, 0]);
+  assert.deepEqual([pairs, unreachable], [64, 0]);
 });
 
 const columns = [{ id: "name", name: "Name", type: "text", position: "a0" }];
@@ -193,4 +193,37 @@ test("a saved edit the feed never shows is asked for", async () => {
   assert.deepEqual(h.names(), ["A2", "B"]);
   tables.close();
   assert.equal(h.feed.state, "closed");
+});
+
+test("a deleted table is said to be gone, is never asked for again, and hands typed text back", async () => {
+  for (const frame of [
+    { t: "deleted" },
+    { t: "refused", status: 410, code: "table_deleted", message: "Gone" },
+  ]) {
+    const h = harness();
+    const tables = new TableReplicas(
+      {
+        pageId: PAGE,
+        save: async () => ({ status: "retryable", message: "" }),
+        feed: () => h.feed,
+      },
+      { watchDrafts: () => ({ set() {}, stop() {} }) },
+    );
+    const held = tables.hold(ID);
+    h.load();
+    held.edits.step("a", "name", { type: "commit", value: "Typed", base: "A" });
+    assert.equal(tables.unsaved, true);
+    if (frame.t === "refused") h.feed.wake();
+    h.send(frame);
+    assert.deepEqual(h.shown, { status: "deleted" });
+    assert.equal(h.feed.access$.snapshot().canWrite, false);
+    assert.deepEqual(held.edits.lost$.snapshot(), ["Typed"]);
+    assert.equal(tables.unsaved, false, "nothing holds the tab open");
+    const asked = h.sockets.length;
+    assert.equal(h.sockets.at(-1).closed, true);
+    h.pass(10 * REFUSED_MS);
+    tables.connected();
+    assert.equal(h.sockets.length, asked);
+    tables.close();
+  }
 });

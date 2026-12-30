@@ -1,6 +1,6 @@
 /**
  * A live table's life, from the create that reserves its slot to the tombstone
- * its last Page leaves. table-host.ts keeps the state in the object's `meta` and
+ * its deletion leaves. table-host.ts keeps the state in the object's `meta` and
  * runs the effects; the Catalog's side of a slot is table-slots.ts.
  *
  * States:
@@ -14,6 +14,9 @@
  *   from a create that failed.
  * - deleted: for good. Only this is kept, so a create sent again late can't make
  *   the table anew.
+ * Both of the last two keep `deletion` when the owner deleted the table: who that
+ * was, the request, so it can be answered again, and the Pages the table was on,
+ * whose people are told it was deleted and not that it never was.
  *
  * Events:
  * - create: someone who may write Page `page_id` asked for the table.
@@ -23,6 +26,7 @@
  * - expired: the alarm found the create unfinished.
  * - lastPageGone: the last Page the table was on, or was being made on, was
  *   permanently deleted.
+ * - ownerDeleted: the table's owner confirmed deleting it.
  * - released: the Catalog gave slot `claim` back.
  *
  * A create runs its effects one at a time and feeds each answer in, while
@@ -38,12 +42,15 @@
 import { defineMachine, reject, type TransitionResult } from "../shared/machine.ts";
 
 type Claimed = { claim: string; owner: string };
+/** The owner's own deletion: their request's nonce key and digest, and the Pages
+ * the table was on. */
+export type TableDeletion = { owner: string; key: string; digest: string; pages: string[] };
 export type TableLife =
   | { name: "absent" }
   | ({ name: "creating"; page_id: string } & Claimed)
   | ({ name: "live" } & Claimed)
-  | ({ name: "releasing"; gone: boolean } & Claimed)
-  | { name: "deleted" };
+  | ({ name: "releasing"; gone: boolean; deletion?: TableDeletion } & Claimed)
+  | { name: "deleted"; deletion?: TableDeletion };
 export type TableLifeEvent =
   | ({ type: "create"; page_id: string } & Claimed)
   | { type: "reserved" }
@@ -52,6 +59,7 @@ export type TableLifeEvent =
   | { type: "unheld" }
   | { type: "expired" }
   | { type: "lastPageGone" }
+  | { type: "ownerDeleted"; deletion: TableDeletion }
   | { type: "released"; claim: string };
 export type TableLifeEffect =
   | { type: "reserve" }
@@ -61,8 +69,8 @@ export type TableLifeEffect =
   | { type: "release" };
 type Result = TransitionResult<TableLife, TableLifeEffect>;
 
-const release = ({ claim, owner }: Claimed, gone: boolean): Result => ({
-  state: { name: "releasing", claim, owner, gone },
+const release = ({ claim, owner }: Claimed, gone: boolean, deletion?: TableDeletion): Result => ({
+  state: { name: "releasing", claim, owner, gone, ...(deletion && { deletion }) },
   effects: [...(gone ? [{ type: "wipe" as const }] : []), { type: "release" }],
 });
 
@@ -102,11 +110,17 @@ function transition(state: TableLife, event: TableLifeEvent): Result {
       }
       return reject(state, "creating");
     case "live":
-      return event.type === "lastPageGone" ? release(state, true) : reject(state, "live");
+      if (event.type === "lastPageGone") return release(state, true);
+      if (event.type === "ownerDeleted") return release(state, true, event.deletion);
+      return reject(state, "live");
     case "releasing":
       if (event.type !== "released") return reject(state, "releasing");
       if (event.claim !== state.claim) return reject(state, "another-claim");
-      return { state: { name: state.gone ? "deleted" : "absent" }, effects: [] };
+      if (!state.gone) return { state: { name: "absent" }, effects: [] };
+      return {
+        state: { name: "deleted", ...(state.deletion && { deletion: state.deletion }) },
+        effects: [],
+      };
     case "deleted":
       return reject(state, "deleted");
   }
@@ -123,11 +137,12 @@ export const tableLifecycle = defineMachine<TableLife, TableLifeEvent, TableLife
     "unheld",
     "expired",
     "lastPageGone",
+    "ownerDeleted",
     "released",
   ],
   cases: {
     "creating/create": ["same-page", "another-page"],
-    "releasing/released": ["gone", "never-made", "another-claim"],
+    "releasing/released": ["gone", "owner-deleted", "never-made", "another-claim"],
   },
   initial: { name: "absent" },
   transition,

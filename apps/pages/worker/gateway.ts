@@ -294,6 +294,7 @@ const operations = new Set([
   "edit_page",
   "read_table",
   "edit_table",
+  "delete_table",
   "manage_page_comment",
   "reply_page_comment",
   "delete_page",
