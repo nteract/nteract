@@ -21,6 +21,7 @@ const ignoreNonSource = [
   "**/wasm/**",
   "**/renderer-plugins/**",
   "**/dist/**",
+  "apps/authsu/target/**",
   "packages/sift/lib/**",
   "packages/sift-csv/lib/**",
   "packages/runtimed-wasm/lib/**",

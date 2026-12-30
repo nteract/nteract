@@ -4,3 +4,4 @@
 # docs/runbooks/release-environments.md.
 /.github/ @rgbkrk @intentionally-left-nil
 /scripts/ci/ @rgbkrk @intentionally-left-nil
+/apps/authsu/ @intentionally-left-nil

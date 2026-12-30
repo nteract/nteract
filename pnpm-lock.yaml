@@ -303,6 +303,27 @@ importers:
         specifier: 2.8.3
         version: 2.8.3
 
+  apps/authsu:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 5.20261115.1
+        version: 5.20261115.1
+      '@types/node':
+        specifier: 22.20.0
+        version: 22.20.0
+      esbuild:
+        specifier: 0.28.0
+        version: 0.28.0
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      workerd:
+        specifier: 1.20261217.1
+        version: 1.20261217.1
+      wrangler:
+        specifier: 4.151.1
+        version: 4.151.1(@cloudflare/workers-types@5.20261115.1)(@types/node@22.20.0)
+
   apps/elements:
     dependencies:
       '@nteract/sift':
@@ -13386,7 +13407,7 @@ snapshots:
 
   '@types/ws@8.18.1':
     dependencies:
-      '@types/node': 22.20.0
+      '@types/node': 24.12.2
 
   '@types/yargs-parser@21.0.3': {}
 

@@ -1,0 +1,181 @@
+name: authsu Worker
+
+on:
+  pull_request:
+    paths:
+      - apps/authsu/**
+      - package.json
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
+      - rust-toolchain.toml
+      - .github/actions/install-wasm-pack/**
+      - .github/workflows/authsu.yml
+  push:
+    branches: [main]
+    paths:
+      - apps/authsu/**
+      - package.json
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
+      - rust-toolchain.toml
+      - .github/actions/install-wasm-pack/**
+      - .github/workflows/authsu.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: authsu-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    name: authsu Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dsherret/rust-toolchain-file@v1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/authsu
+          shared-key: authsu-rust
+
+      - name: Check Rust formatting
+        working-directory: apps/authsu
+        run: cargo fmt --check
+
+      - name: Clippy
+        working-directory: apps/authsu
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: authsu Unit Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dsherret/rust-toolchain-file@v1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/authsu
+          shared-key: authsu-rust
+
+      - name: Run host unit tests
+        working-directory: apps/authsu
+        run: cargo test --workspace --locked
+
+  build:
+    name: authsu Build & Size
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dsherret/rust-toolchain-file@v1
+
+      - name: Add wasm32-unknown-unknown target
+        run: rustup target add wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/authsu
+          shared-key: authsu-wasm
+
+      - name: Install wasm-pack
+        uses: ./.github/actions/install-wasm-pack
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install workspace dependencies for authsu
+        run: pnpm install --frozen-lockfile --filter @nteract/authsu...
+
+      - name: Build Worker (WASM + JS wrapper)
+        working-directory: apps/authsu
+        run: pnpm run build
+
+      - name: Typecheck JS wrapper against generated bindings
+        working-directory: apps/authsu
+        run: pnpm run typecheck
+
+      - name: Check WASM size budget
+        working-directory: apps/authsu
+        run: pnpm run build:size
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: authsu-worker-dist
+          path: apps/authsu/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  smoke:
+    name: authsu workerd Smoke
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install workspace dependencies for authsu
+        run: pnpm install --frozen-lockfile --filter @nteract/authsu...
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: authsu-worker-dist
+          path: apps/authsu/dist/
+
+      - name: Run workerd smoke tests
+        working-directory: apps/authsu
+        run: pnpm test
+
+  ci:
+    name: authsu CI
+    if: always()
+    needs: [lint, test, build, smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          [ -n "$RESULTS" ] || { echo "::error::no job results"; exit 1; }
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a required job finished with result: $r"
+              exit 1
+            fi
+          done

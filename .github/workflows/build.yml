@@ -245,9 +245,9 @@ jobs:
               - "Cargo.toml"
               - "Cargo.lock"
 
-      # Pages has its own workflows (authenticated-automerge-spike.yml,
-      # pages-browser-e2e.yml), so apps/pages alone does not count as source
-      # for this workflow's build, test and release lanes.
+      # Pages and authsu have their own workflows (authenticated-automerge-spike.yml,
+      # pages-browser-e2e.yml, authsu.yml), so changes confined to them do not count
+      # as source for this workflow's build, test and release lanes.
       - name: Check app source paths
         id: app_source_filter
         uses: dorny/paths-filter@v4
@@ -257,6 +257,7 @@ jobs:
             app_source:
               - "apps/**"
               - "!apps/pages/**"
+              - "!apps/authsu/**"
 
       - name: Check e2e source paths
         id: e2e_source_filter
