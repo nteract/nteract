@@ -9,6 +9,7 @@ import { parquetFixture, parquetFromTable } from "../test/parquet-fixture.mjs";
 import { Bucket } from "./source-bucket-fixture.mjs";
 import { Storage, pageId } from "./trash-fixture.mjs";
 import { assetIdOf, imageAssetKey } from "./image-assets.ts";
+import { world } from "./projects-fixture.mjs";
 import { Page } from "./index.ts";
 
 const CSV = "text/csv";
@@ -423,4 +424,45 @@ test("the browser route writes rows without a Page revision", async (t) => {
     operations: [{ op: "delete_source", source_id: "runs", source_revision: "2" }],
   });
   assert.deepEqual([other.status, other.body.code], [400, "invalid_rows"]);
+});
+
+test("a reader by signed-in link reads rows and can't write them", async (t) => {
+  const w = await world(t);
+  w.env.PAGES_ASSETS = new Bucket();
+  const page_id = (await w.createPage({ title: "Runs" })).body.page_id;
+  const { revision } = (await w.call("owner", "read_page", { page_id })).body;
+  const edit = (who, operations) =>
+    w.call(who, "edit_page", { page_id, revision, nonce: w.key(), operations });
+  const keyed = await edit("owner", [
+    { op: "set_source", source_id: "runs", text: TABLE, media_type: CSV, key: "id" },
+  ]);
+  assert.equal(keyed.status, 200, JSON.stringify(keyed.body));
+  const rows = (who) =>
+    w.call(who, "read_page", { page_id, source_id: "runs", rows: { where: { id: "a" } } });
+  assert.equal((await rows("member")).status, 403);
+  for (const [index, role] of ["viewer", "commenter"].entries()) {
+    const linked = await w.call("owner", "manage_page_access", {
+      page_id,
+      action: "set_signed_in_link",
+      role,
+      expected_revision: index,
+      nonce: w.key(),
+    });
+    assert.equal(linked.status, 200, JSON.stringify(linked.body));
+    await w.settle();
+    assert.equal((await rows("member")).body.source.rows[0].status, "queued");
+    assert.equal((await edit("member", [patch({ id: "a", status: "done" })])).status, 403);
+    const grid = await w.page(page_id).fetch(
+      new Request("https://pages.invalid/internal/source-rows", {
+        method: "POST",
+        headers: { authorization: `Bearer ${w.token("member")}`, "x-pages-driver": "Browser" },
+        body: JSON.stringify({
+          nonce: w.key(),
+          operations: [patch({ id: "a", status: "done" })],
+        }),
+      }),
+    );
+    assert.equal(grid.status, 403, await grid.text());
+  }
+  assert.equal((await rows("owner")).body.source.source_revision, "1");
 });
