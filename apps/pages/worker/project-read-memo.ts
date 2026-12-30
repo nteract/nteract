@@ -1,7 +1,7 @@
 /**
  * `list_projects` answers from Project hosts, remembered for a short while.
  *
- * A listing with member or opened hints reads every candidate Project's host
+ * A listing reads each non-owned Project named by member or opened hints
  * with the caller's credentials (`/internal/space/read`). The Catalog keeps
  * each successful answer for PROJECT_READ_TTL_MS, keyed by Project and by the
  * caller's access basis (`accessBasis`): the parts of a credential that can
