@@ -629,6 +629,21 @@ try {
   await a.goBack();
   await expect(view(a)).toHaveCount(0);
   assert.equal(new URL(a.url()).pathname.split("/")[2], project_id);
+  // A Project's name leads to its listing, which names them too.
+  await a.goto(origin + "/?project=" + project_id);
+  const inListing = a.locator(".library-project-tables").getByRole("link", { name: "Papers" });
+  await expect(inListing).toBeVisible();
+  await a.screenshot({ path: output + "/project-listing-tables.png" });
+  await a.emulateMedia({ colorScheme: "dark" });
+  await a.setViewportSize({ width: 390, height: 800 });
+  await a.screenshot({ path: output + "/project-listing-tables-phone-dark.png" });
+  await a.emulateMedia({ colorScheme: "light" });
+  await a.setViewportSize({ width: 1280, height: 900 });
+  await inListing.click();
+  await expect(inView(a, "p1", "title")).toHaveText("Edited on its own");
+  await a.goBack();
+  await expect(inListing).toBeVisible();
+  await a.goto(origin + "/project/" + project_id);
   // On a narrow window the list is under the Project's title.
   await a.setViewportSize({ width: 800, height: 900 });
   await a.getByRole("button", { name: /Pages?, 2 tables/ }).click();

@@ -3035,7 +3035,10 @@ table. It has the Page's access and nothing more.
 
 `list_pages` with a `project_id` gives each Page that has some a `tables` list,
 `[{ table_id, title }]`: the tables in its text, in order. The Project's Pages
-line and the side rail list them from it. A Project's own content isn't one of
+line, the side rail and the Project's listing (`ProjectTables` in
+[LibraryList.tsx](viewer/LibraryList.tsx)) list them from it. The listing shows
+the first eight over its Pages, from the Pages it has loaded, and none during a
+search. A Project's own content isn't one of
 its Pages, so tables in it aren't listed.
 
 The names come from the D1 table `pages_catalog_page_tables`

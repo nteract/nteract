@@ -16,6 +16,7 @@ import {
   Folder,
   HardDrive,
   Pencil,
+  Table2,
   UserRound,
   Users,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import {
   LIBRARY_SORTS,
   projectListingPath,
   projectPath,
+  tableLinkPath,
 } from "../shared/routes.ts";
 import {
   DEVICE_GROUP,
@@ -416,6 +418,57 @@ export function MatchingProjects({
             </li>
           );
         })}
+      </ul>
+    </section>
+  );
+}
+
+const FIRST_TABLES = 8;
+
+/**
+ * The live tables on the Pages listed so far, over a Project's Pages. Each
+ * opens over the window on its own Page. The first few show, so a Project with
+ * many keeps its Pages in sight.
+ */
+export function ProjectTables({
+  rows,
+  onOpen,
+}: {
+  rows: readonly LibraryRow[];
+  onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
+}) {
+  const headingId = useId();
+  const [all, setAll] = useState(false);
+  const tables = rows.flatMap((row) => (row.tables ?? []).map((table) => ({ row, table })));
+  if (!tables.length) return null;
+  const more = all ? 0 : tables.length - FIRST_TABLES;
+  return (
+    <section className="library-project-tables" aria-labelledby={headingId}>
+      <h2 className="library-text-heading" id={headingId}>
+        Tables
+      </h2>
+      <ul>
+        {(more > 0 ? tables.slice(0, FIRST_TABLES) : tables).map(({ row, table }) => (
+          <li key={`${row.id} ${table.table_id}`}>
+            <a
+              href={tableLinkPath({ page_id: row.id, title: row.title }, table.table_id)}
+              title={`${table.title}, in ${row.title}`}
+              onClick={follow(() =>
+                onOpen(row.id, { slug: row.slug, item: { kind: "table", id: table.table_id } }),
+              )}
+            >
+              <Table2 size={15} aria-hidden="true" />
+              <span>{table.title}</span>
+            </a>
+          </li>
+        ))}
+        {more > 0 && (
+          <li>
+            <button type="button" onClick={() => setAll(true)}>
+              {more} more {more === 1 ? "table" : "tables"}
+            </button>
+          </li>
+        )}
       </ul>
     </section>
   );

@@ -3050,7 +3050,12 @@ function App() {
                 // A match in the text opens its Page at the match's heading.
                 const anchor = link?.anchor ?? null;
                 if (anchor) headingScroll.request(id, anchor);
-                void open(id, { fromLibrary: true, slug: link?.slug ?? null, anchor });
+                void open(id, {
+                  fromLibrary: true,
+                  slug: link?.slug ?? null,
+                  anchor,
+                  item: link?.item ?? null,
+                });
               }}
               onCreate={create}
               onStarter={

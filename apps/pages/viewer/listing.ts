@@ -23,6 +23,7 @@ import { isUnansweredFailure } from "./request.ts";
 import { listingMachine, PROJECT_NOT_FOUND } from "./listing-machine.ts";
 import { Store } from "./store.ts";
 import { matchingPages } from "./page-list.ts";
+import { tableTitle } from "./projects.ts";
 import {
   LIBRARY_DEFAULTS,
   libraryRequest,
@@ -40,6 +41,7 @@ export type ListingEvent = import("./listing-machine.ts").ListingEvent;
 export type ListingEffect = import("./listing-machine.ts").ListingEffect;
 export type LibraryViewInput = import("../shared/routes.ts").LibraryViewInput;
 export type PageListingLike = import("../shared/routes.ts").PageListingLike;
+type ProjectTable = import("./projects.ts").ProjectTable;
 export type ListingPageItem = {
   page_id: string;
   title?: string | null;
@@ -51,6 +53,7 @@ export type ListingPageItem = {
   pending?: boolean;
   registered?: boolean;
   owned?: boolean;
+  tables?: readonly ProjectTable[];
   [key: string]: unknown;
 };
 export type ListingProjectItem = {
@@ -687,6 +690,11 @@ export function pageRow(
     shared: page.shared === true,
     owner: held ? null : rowOwner(page.owner),
     role: held ? null : rowRole(page.role),
+    // The live tables on it, which only a Project's listing names.
+    ...(!held &&
+      page.tables?.length && {
+        tables: page.tables.map((table) => ({ ...table, title: tableTitle(table) })),
+      }),
     local: local ? (page.pending ? "pending" : "copy") : null,
   };
 }

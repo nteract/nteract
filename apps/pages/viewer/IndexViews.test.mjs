@@ -3836,6 +3836,45 @@ test("a Project's listing offers New Page, made in that Project, only to its own
   }
 });
 
+test("a Project's listing names the live tables on its Pages, and each opens on its Page", async () => {
+  const tables = (page, count) =>
+    Array.from({ length: count }, (_, at) => ({
+      table_id: `t${page}-${at}`,
+      title: at ? `Table ${page}.${at}` : "",
+    }));
+  const pages = [
+    { page_id: id(1), title: "Evals", project_id: projectId, tables: tables(1, 2) },
+    { page_id: id(2), title: "Notes", project_id: projectId },
+    { page_id: id(3), title: "Runs", project_id: projectId, tables: tables(3, 8) },
+  ];
+  const opened = [];
+  const props = (view) =>
+    libraryProps({
+      tool: catalogTool([], pages),
+      view,
+      projects: [{ project_id: projectId, title: "Lab", role: "owner" }],
+      clock: fixedClock(),
+      onOpen: (page, options) => opened.push([page, options]),
+    });
+  const app = await mount(createElement(Library, props({ projectId })));
+  const section = () => app.host.querySelector(".library-project-tables");
+  const links = () => [...section().querySelectorAll("a")];
+  assert.equal(section().querySelector("h2").textContent.trim(), "Tables");
+  assert.equal(links().length, 8);
+  assert.equal(links()[0].textContent, "Untitled table");
+  assert.match(links()[1].getAttribute("href"), /\?table=t1-1$/);
+  await click(links()[1]);
+  assert.deepEqual(opened, [[id(1), { slug: "Evals", item: { kind: "table", id: "t1-1" } }]]);
+  const more = section().querySelector("button");
+  assert.equal(more.textContent, "2 more tables");
+  await click(more);
+  assert.equal(links().length, 10);
+  await app.unmount();
+  const home = await mount(createElement(Library, props({})));
+  assert.equal(home.host.querySelector(".library-project-tables"), null);
+  await home.unmount();
+});
+
 test("a library without an InboxCount shows no Inbox and asks nothing of it", async () => {
   const calls = [];
   const { host, unmount } = await mount(

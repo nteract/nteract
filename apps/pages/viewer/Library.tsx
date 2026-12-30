@@ -163,7 +163,12 @@ export type LibraryAnswer = { quota: unknown; principal: string | null };
 export type CardRowLike = import("./page-cards.ts").CardRowLike;
 export type RecalledCardEntry = import("./page-cards.ts").RecalledCardEntry;
 export type ListingParams = import("./listing-machine.ts").ListingParams;
-export type LibraryOpenOptions = { slug?: string | null; anchor?: string | null };
+export type LibraryOpenOptions = {
+  slug?: string | null;
+  anchor?: string | null;
+  /** What on the Page to open over the window, as ?table= does. */
+  item?: import("../shared/routes.ts").FocusTarget | null;
+};
 export type LibraryViewChangeOptions = { replace?: boolean };
 export type LibraryListInfo = { id: string | undefined; folded: boolean };
 // The Get started screen's chunk, as an explicit load like the list's. React
@@ -1234,6 +1239,9 @@ export function Library({
         )}
         {matchingProjects.length > 0 && list && (
           <list.MatchingProjects projects={matchingProjects} onOpenProject={showProject} />
+        )}
+        {inProject && list && !params.query && (
+          <list.ProjectTables key={params.projectId} rows={visibleRows} onOpen={onOpen} />
         )}
         {/* Matches in Page text, above the title matches. */}
         {textSection && textModule && (
