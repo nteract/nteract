@@ -506,7 +506,9 @@ try {
     await expect(home.locator(".home")).toHaveAttribute("aria-busy", "false");
     await expect(link).toHaveAttribute("href", href!);
     await page.mouse.up();
-    await expect(page).toHaveURL(new URL(href!, origin).href);
+    // The listing's address gains the Project's name once it opens.
+    const opened = new URL(href!, origin).href;
+    await expect(page).toHaveURL((url) => url.href === opened || url.href.startsWith(`${opened}/`));
   } finally {
     resume();
     await page.unroute("**/api/tools");
