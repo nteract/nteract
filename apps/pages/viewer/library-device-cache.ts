@@ -406,8 +406,9 @@ export class LibraryDeviceCache {
   }
 
   /**
-   * `principal`'s rows and cards (readRecord), or null. A record past its
-   *  age limit reads as nothing and is removed. Never rejects.
+   * Return this account's rows and cards, plus owned Projects on Home.
+   * The two records expire independently, so Projects can arrive with no
+   * rows. Remove expired records and return null if neither survives.
    */
   async read(principal: string | null | undefined, home = true): Promise<ReadDeviceRecord | null> {
     if (!principal) return null;

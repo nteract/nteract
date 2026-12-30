@@ -332,6 +332,7 @@ export function Library({
   const now = useStore(clock.store);
   // The owner's latest callbacks, for the listing's subscription and replies.
   const latest = useRef({
+    home,
     onViewChange,
     onAnswer,
     onError,
@@ -341,6 +342,7 @@ export function Library({
     principal,
   });
   latest.current = {
+    home,
     onViewChange,
     onAnswer,
     onError,
@@ -350,7 +352,8 @@ export function Library({
     principal,
   };
   // One cache scope per mount: the account this library lists for.
-  const scope = useMemo(() => cache?.scope(principal, home) ?? null, []);
+  // Back and Forward can change the route without remounting this library.
+  const scope = useMemo(() => cache?.scope(principal, () => latest.current.home) ?? null, []);
   // The display this browser chose, or the default when it holds no choice
   // (display-mode.ts readDisplayMode).
   const [display, setDisplay] = useState(() => readDisplayMode(browser()));
@@ -822,18 +825,23 @@ export function Library({
     const release = () => setPress(null);
     const end = (event: PointerEvent) => {
       if (event.pointerId !== press.pointer) return;
+      // A release outside the window can leave only a move with no
+      // buttons down when the pointer returns.
+      if (event.type === "pointermove" && (event.buttons || frame !== undefined)) return;
       // The click follows pointerup. A drag or a release outside the link
       // may produce no click at all.
       if (event.type === "pointerup") frame = requestAnimationFrame(release);
       else release();
     };
     window.addEventListener("pointerup", end, true);
+    window.addEventListener("pointermove", end, true);
     window.addEventListener("pointercancel", end, true);
     window.addEventListener("blur", release);
     window.addEventListener("dragstart", release);
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
       window.removeEventListener("pointerup", end, true);
+      window.removeEventListener("pointermove", end, true);
       window.removeEventListener("pointercancel", end, true);
       window.removeEventListener("blur", release);
       window.removeEventListener("dragstart", release);

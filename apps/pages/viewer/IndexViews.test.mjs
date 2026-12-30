@@ -4717,6 +4717,62 @@ test("Home never draws rows another view left while its own first page loads", a
   await app.unmount();
 });
 
+test("Back to Home reads owned Projects even when the library mounted on a Pages search", async () => {
+  const cache = new ListingCache({
+    device: {
+      read: async (_principal, home) => (home ? { rows: [], projects: PROJECTS, cards: [] } : null),
+      write() {},
+      writeCards() {},
+    },
+  });
+  const answer = deferred();
+  const props = homeProps({
+    cache,
+    projects: [],
+    projectsStatus: "loading",
+    tool: async (name, args) => {
+      if (name === "search_pages") return noBodySearch();
+      if (name === "page_cards") return { cards: {} };
+      if (args.query) return { pages: CATALOG, next_cursor: null };
+      return answer.promise;
+    },
+  });
+  const app = await mount(
+    createElement(Library, { ...props, home: false, view: { query: "notes" } }),
+  );
+  try {
+    await app.rerender(createElement(Library, { ...props, view: {} }));
+    await settle();
+    assert.deepEqual(homeNames(app.host), ["Launch", "Notes"]);
+  } finally {
+    await app.unmount();
+    answer.resolve({ pages: [], next_cursor: null });
+  }
+});
+
+for (const end of ["pointercancel", "dragstart", "blur", "pointermove"]) {
+  test(`Home releases the pressed order on ${end}`, async () => {
+    const props = homeProps({ tool: catalogTool() });
+    const app = await mount(createElement(Library, props));
+    const { host } = app;
+    const pointer = (name, buttons) =>
+      Object.assign(new window.MouseEvent(name, { bubbles: true, buttons }), {
+        pointerId: 1,
+        isPrimary: true,
+      });
+    const note = head(host).note;
+    await act(() => host.querySelector(".home a").dispatchEvent(pointer("pointerdown", 1)));
+    await app.rerender(createElement(Library, { ...props, projects: [PROJECTS[0]] }));
+    assert.deepEqual(homeNames(host), ["Launch", "Loose notes", "Notes"]);
+    assert.equal(head(host).note, note);
+    // With no pointerup in this window, returning with no buttons down
+    // must also release the order.
+    await act(() => window.dispatchEvent(pointer(end, 0)));
+    assert.deepEqual(homeNames(host), ["Launch", "Loose notes"]);
+    await app.unmount();
+  });
+}
+
 for (const first of ["projects", "pages", "failure"]) {
   test(`Home restores the mixed listing immediately and accepts ${first} first`, async () => {
     const answer = deferred();

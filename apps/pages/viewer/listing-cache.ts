@@ -344,7 +344,7 @@ export class ListingCache {
    *  the view it keeps. A device read happens only through a scope, so only
    *  for an account the session named.
    */
-  scope(principal: string | null | undefined, home = false): ListingCacheScope | null {
+  scope(principal: string | null | undefined, isHome = () => false): ListingCacheScope | null {
     if (!principal) return null;
     const device = this.#device;
     return {
@@ -363,7 +363,7 @@ export class ListingCache {
       deviceView,
       device: device
         ? {
-            read: () => device.read(principal, home),
+            read: () => device.read(principal, isHome()),
             cards: (entries) => void device.writeCards(principal, entries),
           }
         : null,
