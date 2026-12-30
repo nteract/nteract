@@ -8,7 +8,7 @@ import { viewerCsp } from "../shared/viewer-csp.ts";
 // Every file the viewer loads by a build-specific name carries a content hash,
 // so it is served immutable and a return visit revalidates only index.html.
 import { createHash } from "node:crypto";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { browserLazyStylesPlugin } from "./browser-lazy-styles.mjs";
@@ -366,18 +366,18 @@ export function withModulePreloads(html, preloads, views) {
 // one: theme.js preloads it only where the editor starts at boot
 // (viewer/wasm-preload.ts).
 const HTML_REFERENCES = Object.freeze({
-  "theme.js": 'src="/theme.js"',
   "app.css": 'href="/app.css"',
   "app.js": 'src="/app.js"',
 });
 
-/** index.html with each shell asset reference pointing at its hashed file.
+/** index.html with the synchronous bootstrap inline and hashed app URLs.
  * `assets` maps source names to dist paths. Each reference must appear in the
  * source exactly once.
  * @param {string} html
  * @param {Record<string, string>} assets
+ * @param {string} bootstrap
  */
-export function withHashedAssets(html, assets) {
+export function withHashedAssets(html, assets, bootstrap) {
   for (const [name, attribute] of Object.entries(HTML_REFERENCES)) {
     const file = assets[name];
     if (viewerAsset(file ?? "")?.name !== name)
@@ -386,7 +386,12 @@ export function withHashedAssets(html, assets) {
     if (parts.length !== 2) throw new Error(`index.html must reference /${name} exactly once`);
     html = parts.join(attribute.replace(`/${name}`, publicUrl(file)));
   }
-  return html;
+  // The HTML parser must see exactly the bytes authorized by script-src.
+  if (!bootstrap || /<\/script|<!--|\r/i.test(bootstrap))
+    throw new Error("Viewer bootstrap is not safe to inline");
+  const parts = html.split("<!-- viewer-bootstrap -->");
+  if (parts.length !== 2) throw new Error("Expected one viewer-bootstrap placeholder");
+  return parts.join(`<script>${bootstrap}</script>`);
 }
 
 const FAVICON_PLACEHOLDER = '<link rel="icon" href="/favicon.png" />';
@@ -452,19 +457,27 @@ export function headersFile(security, hashed) {
   return "/*\n" + security.map((header) => `  ${header}\n`).join("") + rules.join("");
 }
 
+/** @param {string} script */
+export const viewerBootstrapHash = (script) => createHash("sha256").update(script).digest("base64");
+
 /** esbuild defines naming the hashed theme script and stylesheet, for the
  * Worker's own HTML pages (shared/shell-assets.ts). `files` lists the hashed
  * dist paths, e.g. the keys of the receipt's viewer_assets.
  * @param {Iterable<string>} files
+ * @param {string} bootstrapHash
  */
-export function shellAssetDefine(files) {
+export function shellAssetDefine(files, bootstrapHash) {
   /** @param {string} name */
   const url = (name) => {
     const matches = [...files].filter((file) => viewerAsset(file)?.name === name);
     if (matches.length !== 1) throw new Error(`Expected one hashed ${name}`);
     return JSON.stringify(publicUrl(matches[0]));
   };
-  return { __PAGES_THEME_SCRIPT__: url("theme.js"), __PAGES_STYLESHEET__: url("app.css") };
+  return {
+    __PAGES_THEME_SCRIPT__: url("theme.js"),
+    __PAGES_STYLESHEET__: url("app.css"),
+    __PAGES_BOOTSTRAP_SHA256__: JSON.stringify(bootstrapHash),
+  };
 }
 
 /** shellAssetDefine for the files in a built `public` directory, for local
@@ -474,5 +487,9 @@ export function shellAssetDefine(files) {
  */
 export function publicShellAssetDefine(publicDirectory) {
   const files = readdirSync(publicDirectory).map((name) => `public/${name}`);
-  return files.some((file) => viewerAsset(file)) ? shellAssetDefine(files) : {};
+  if (!files.some((file) => viewerAsset(file))) return {};
+  const theme = files.find((file) => viewerAsset(file)?.name === "theme.js");
+  if (!theme) throw new Error("Missing viewer bootstrap");
+  const script = readFileSync(path.join(publicDirectory, path.basename(theme)), "utf8");
+  return shellAssetDefine(files, viewerBootstrapHash(script));
 }

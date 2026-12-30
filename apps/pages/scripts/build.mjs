@@ -1,5 +1,6 @@
 // @ts-check
 import { EMPTY_STATE_ART, emptyArtPath } from "../shared/empty-state-art.ts";
+import { viewerCsp } from "../shared/viewer-csp.ts";
 import { AUTH_D1, USAGE_D1 } from "./d1-databases.mjs";
 import { workerShape } from "./worker-shape.mjs";
 import { checkerDefines, workerWasmPlugin } from "./worker-modules.mjs";
@@ -18,7 +19,7 @@ import {
 import {
   CRITICAL_PATH_CEILING,
   VIEWER_ASSETS,
-  VIEWER_CSP,
+  viewerBootstrapHash,
   criticalPath,
   hashedAssetPath,
   headersFile,
@@ -78,8 +79,7 @@ await writeAsset(
   "automerge.wasm",
   await readFile(require.resolve("@automerge/automerge/automerge.wasm")),
 );
-await writeAsset(
-  "theme.js",
+const bootstrap = new TextDecoder().decode(
   firstOutput(
     await build({
       entryPoints: [path.join(app, "viewer/theme-bootstrap.ts")],
@@ -94,6 +94,9 @@ await writeAsset(
     }),
   ),
 );
+// OAuth and /connect use the same script externally under their own CSPs.
+await writeAsset("theme.js", bootstrap);
+const bootstrapHash = viewerBootstrapHash(bootstrap);
 await writeAsset(
   "mermaid.js",
   firstOutput(
@@ -217,7 +220,7 @@ await build({
     ...buildDefine,
     ...catalogDefine,
     ...checkerDefines(),
-    ...shellAssetDefine(Object.values(assets)),
+    ...shellAssetDefine(Object.values(assets), bootstrapHash),
   },
   plugins: [workerWasmPlugin(dist)],
 });
@@ -260,6 +263,7 @@ await writeFile(
             executableViewPreloads(viewer.metafile),
           ),
           assets,
+          bootstrap,
         ),
       ),
     ),
@@ -271,7 +275,7 @@ await writeFile(
     [
       "X-Content-Type-Options: nosniff",
       "Referrer-Policy: same-origin",
-      `Content-Security-Policy: ${VIEWER_CSP}`,
+      `Content-Security-Policy: ${viewerCsp(undefined, { bootstrapSha256: bootstrapHash })}`,
     ],
     [...viewerChunks, ...Object.values(assets)],
   ),

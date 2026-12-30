@@ -24,6 +24,7 @@ import http2 from "node:http2";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { brotliCompressSync, constants as zlib } from "node:zlib";
 
 const COMPRESSIBLE = /^(text\/|application\/(javascript|json|wasm)|image\/svg)/;
@@ -85,7 +86,10 @@ export function proxyBrowserArgs(spki) {
 }
 
 /** Start a loopback proxy. Only the TLS listener needs a public key pin. */
-export async function startEdgeProxy(origin, { http2: secure = false, viewer = () => null } = {}) {
+export async function startEdgeProxy(
+  origin,
+  { http2: secure = false, viewer = () => null, sessionDelayMs = 0 } = {},
+) {
   const upstream = new URL(origin);
   const brotliCache = new Map();
   let proxyOrigin;
@@ -132,7 +136,8 @@ export async function startEdgeProxy(origin, { http2: secure = false, viewer = (
     const file = name && path.join(root, name);
     return file && existsSync(file) ? file : null;
   };
-  const handle = (request, response) => {
+  const handle = async (request, response) => {
+    if (sessionDelayMs && request.url === "/api/auth/session") await delay(sessionDelayMs);
     const file = viewerFile(request);
     if (file) {
       send(
