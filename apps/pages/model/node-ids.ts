@@ -96,6 +96,7 @@ export function addressedNodeIds(
   doc: A.Doc<unknown>,
   path: A.Prop[],
   { nodes, placed, tree, opening }: ReturnType<typeof blockAddresses>,
+  cursorAt = (at: number) => A.getCursor(doc, path, at),
 ): NodeIdEntry[] {
   if (!placed) throw Error("This block holds a node this build can't place");
 
@@ -117,7 +118,7 @@ export function addressedNodeIds(
     // inner block marker never aliases the whole list.
     const listWithoutOuter = isList && !LIST_ITEM_MARKERS.has(markerName);
     return {
-      id: at === null || listWithoutOuter ? null : A.getCursor(doc, path, at),
+      id: at === null || listWithoutOuter ? null : cursorAt(at),
       at,
       end,
     };

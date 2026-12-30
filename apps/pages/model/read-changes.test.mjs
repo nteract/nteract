@@ -418,15 +418,38 @@ test("heading paths use current titles when both a section and its prose changed
   );
 });
 
-test("replaced native text objects do not make the historical path read the latest object", () => {
+test("dense historical blocks resolve marker cursors in bulk across marks and surrogate pairs", (t) => {
+  const doc = page(Array.from({ length: 64 }, (_, i) => `Line **${i}** \u{1D11E}`).join("\n\n"));
+  const original = nodeAddresses(doc, "one");
+  const heads = A.getHeads(doc);
+  const live = A.change(doc, (draft) => {
+    A.splice(draft, textPath("one"), 0, 10);
+    delete draft.blocks.one;
+  });
+  const cursor = t.mock.method(A.getBackend(live), "getCursor");
+  const delta = read(live, heads);
+  assert.deepEqual(
+    delta.changes.map((entry) => entry.node_id),
+    original,
+  );
+  assert.ok(cursor.mock.callCount() < 4);
+});
+
+test("replaced native text objects retain the original deletion cursors without a fork", (t) => {
   let doc = page();
   const before = A.getHeads(doc);
+  const original = nodeAddresses(doc, "one");
   doc = A.change(doc, (draft) => {
     draft.blocks.one.richText = "";
     setRichMarkdown(draft, "one", "Replacement only.");
   });
+  const fork = t.mock.method(A.getBackend(doc), "fork");
   const result = read(doc, before);
-  assert.equal(result.changes.filter((c) => c.change === "deleted").length, 4);
+  assert.equal(fork.mock.callCount(), 0);
+  assert.deepEqual(
+    result.changes.filter((c) => c.change === "deleted").map((c) => c.node_id),
+    original,
+  );
   assert.equal(result.changes.filter((c) => c.change === "inserted").length, 1);
   assert.equal(result.changes.at(-1).markdown, "Replacement only.");
 });
@@ -593,7 +616,25 @@ test("an unprojectable baseline returns safe resync guidance after current conte
   assert.deepEqual(read(doc, heads).changes, []);
 });
 
-test("comment defaults return compact changes and all mode only changed current messages", () => {
+test("replacing a comment's marked text with identical plain text reports a formatting change", () => {
+  const doc = page();
+  const { comments, result } = comment(doc, newCommentsDoc(), {
+    block_id: "one",
+    body: "Original",
+  });
+  const path = ["threads", result.thread_id, "messages", result.message_id, "richText"];
+  const marked = A.change(comments, (draft) => {
+    A.mark(draft, path, { start: 0, end: 8, expand: "both" }, "strong", true);
+  });
+  const before = A.getHeads(marked);
+  const after = A.change(marked, (draft) => {
+    draft.threads[result.thread_id].messages[result.message_id].richText = "Original";
+  });
+  const delta = readBoth(doc, after, A.getHeads(doc), before, { comments: "all" });
+  assert.equal(delta.comments[0].messages[0].body, "Original");
+});
+
+test("comment defaults return compact changes and all mode only changed current messages", (t) => {
   const doc = page();
   let { comments, result: ids } = comment(doc, newCommentsDoc(), {
     block_id: "one",
@@ -608,7 +649,9 @@ test("comment defaults return compact changes and all mode only changed current 
   }));
   // Comment writes never move the Page's heads.
   assert.deepEqual(A.getHeads(doc), before);
+  const fork = t.mock.method(A.getBackend(comments), "fork");
   const summary = readBoth(doc, comments, before, commentsBefore);
+  assert.equal(fork.mock.callCount(), 0);
   assert.deepEqual(summary.comment_heads, A.getHeads(comments));
   assert.deepEqual(summary.changes, []);
   assert.equal(summary.comments.length, 1);
