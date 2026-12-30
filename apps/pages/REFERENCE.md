@@ -5687,11 +5687,12 @@ Project/parent listings, `list_projects` caching, and breadcrumbs:
   refuses the mutation with 503 and preserves the obligation, even after the
   flag is turned off. Unauthorized callers and pure reads never withdraw.
 - **`list_projects` & 30 s read memo (`worker/project-read-memo.ts`):**
-  draws candidates from `pages_catalog_spaces`, confirms each against the
-  owner's `space/<id>` entry (cursors seal filters), and stays in the Catalog's
-  queue (writing index sync marks when the account index is on). Accounts with
-  member or opened hints read each candidate Project host with the caller's
-  credentials, caching successful answers in memory for 30 s keyed by Project
+  the authenticated account's Catalog supplies owned summaries from `space/<id>`,
+  excluding pending and deleting Projects even if a hint also names them.
+  Without hints, `pages_catalog_spaces` can select candidates during index
+  repair. A listing that needs no repair leaves the Catalog's queue. For each
+  remaining Project named by member or opened hints, the Catalog reads its host
+  with the caller's credentials. It caches successful answers for 30 s by Project
   and credential access basis (write scope, org, email-domain proof; reuse
   counts as `cat_space_memo`). Refusals and errors are never cached; invited
   Projects always read live to claim invitations. Discovery updates and

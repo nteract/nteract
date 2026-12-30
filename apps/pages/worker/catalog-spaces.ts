@@ -992,9 +992,24 @@ async function withPageCounts<Space extends { space_id: string; owner?: unknown 
   );
 }
 
-/** Spaces this account owns, newest change first. D1 rows choose
- * candidates; each must match this account's own `space/` entry, which
- * supplies what is returned.
+/** Only the owner's Catalog holds a `space/` entry. It supplies listing
+ * metadata, never a revision for writes or permission to open the Project. */
+function ownedSummary(entry: CatalogSpaceEntry, principal: string) {
+  if (entry.pending || entry.deletion) return null;
+  return {
+    space_id: entry.space_id,
+    role: "owner",
+    owner: principal,
+    title: entry.title,
+    description: entry.description ?? "",
+    document_id: entry.document_id,
+    created_at: entry.created_at,
+    updated_at: entry.updated_at,
+  };
+}
+
+/** Owned and shared Projects, newest change first. Without sharing hints,
+ * D1 rows can choose candidates for this account's own `space/` entries.
  *
  * Without `repair` the entries choose too, and D1's rows are neither read nor
  * written. A listing outside the Catalog's queue must not repair them: its
@@ -1049,9 +1064,8 @@ export async function listSpaces(
   const opened = await openedProjects(storage);
   endDiscovery();
   const hasHints = discovered.size > 0 || opened.length > 0;
-  // Both paths repair the owner's projection. With hints the Project hosts
-  // supply the list, so a clean index needn't open D1. An index failure,
-  // including a failed dirty check, must never prevent listing from the hosts.
+  // Both paths repair the owner's projection. With hints we already have
+  // all candidates, so a clean index needn't open D1.
   const prepareIndex = async () => {
     const epoch = catalogIndexEpoch(host.env);
     if (!epoch || !repair) return;
@@ -1076,47 +1090,40 @@ export async function listSpaces(
     return undefined;
   };
   if (hasHints) {
-    // Owned Projects, member hints and opened hints, one candidate per
-    // Project, so a Project with more than one is read once.
-    type Candidate = { space_id: string; pending?: boolean; deletion?: string };
-    const candidates = new Map<string, Candidate>();
-    for (const candidate of [
-      ...(await storage.list<CatalogSpaceEntry>({ prefix: "space/" })).values(),
-      ...discovered.values(),
-      ...opened,
-    ])
-      if (!candidates.has(candidate.space_id)) candidates.set(candidate.space_id, candidate);
-    // Each candidate's answer is remembered for 30 seconds
-    // (project-read-memo.ts); a reuse counts as `space_memo`. Only a 200
-    // answer is kept.
+    // Hints supply IDs only. An owned entry takes precedence even when
+    // pending or deleting, so a duplicate hint cannot make it visible.
+    const candidates = new Set([...discovered.values(), ...opened].map((hint) => hint.space_id));
+    const owned = [];
+    for (const entry of (await storage.list<CatalogSpaceEntry>({ prefix: "space/" })).values()) {
+      candidates.delete(entry.space_id);
+      const space = ownedSummary(entry, identity.principal);
+      if (space) owned.push(space);
+    }
     const basis = accessBasis(identity);
     // Each Project is its own host, so the reads run
     // `projectReadBounds.concurrency` at a time: a listing waits about as
     // long as its slowest reads, not their sum. The answers are sorted
     // below, so the order they arrive in decides nothing. `space_read`
     // still sums every read, so it can exceed the listing's own time.
-    const readCandidate = async (candidate: Candidate) => {
-      if (candidate.pending || candidate.deletion) return null;
-      const kept = host.projectReads.lookup(candidate.space_id, basis, Date.now());
+    const readCandidate = async (spaceId: string) => {
+      const kept = host.projectReads.lookup(spaceId, basis, Date.now());
       if (isProjectMetadata(kept)) {
         timing.count("space_memo");
         return kept;
       }
-      const generation = host.projectReads.begin(candidate.space_id);
-      const response = await readSpace(candidate.space_id);
+      const generation = host.projectReads.begin(spaceId);
+      const response = await readSpace(spaceId);
       if (response.ok) {
         const space: unknown = await response.json();
         if (!isProjectMetadata(space)) throw new Error("Invalid listed Project metadata");
-        host.projectReads.answered(candidate.space_id, generation, basis, space, Date.now());
+        host.projectReads.answered(spaceId, generation, basis, space, Date.now());
         return space;
       }
       if (![403, 404, 409].includes(response.status))
         throw new HttpError(503, "Project access is temporarily unavailable");
       return null;
     };
-    const spaces = (
-      await boundedMap([...candidates.values()], projectReadBounds.concurrency, readCandidate)
-    ).filter((space) => space !== null);
+    const shared = await boundedMap([...candidates], projectReadBounds.concurrency, readCandidate);
     const context = {
       principal: identity.principal,
       needle: null,
@@ -1128,7 +1135,7 @@ export async function listSpaces(
           maxLength: SHORT_CURSOR_MAX_LENGTH,
         })
       : null;
-    const sorted = [...new Map(spaces.map((space) => [space.space_id, space])).values()]
+    const sorted = [...owned, ...shared.filter((space) => space !== null)]
       .sort(
         (a, b) => b.updated_at.localeCompare(a.updated_at) || b.space_id.localeCompare(a.space_id),
       )
@@ -1177,20 +1184,8 @@ export async function listSpaces(
       scanned += rows.length;
       for (const row of rows) {
         const entry = await storage.get<CatalogSpaceEntry>(`space/${row.page_id}`);
-        if (!entry || entry.pending || entry.deletion) continue;
-        spaces.push({
-          row,
-          space: {
-            space_id: entry.space_id,
-            role: "owner",
-            owner: identity.principal,
-            title: entry.title,
-            description: entry.description ?? "",
-            document_id: entry.document_id,
-            created_at: entry.created_at,
-            updated_at: entry.updated_at,
-          },
-        });
+        const space = entry && ownedSummary(entry, identity.principal);
+        if (space) spaces.push({ row, space });
       }
       position = rows.at(-1) ?? position;
       if (spaces.length > limit || rows.length < want) return spaces;

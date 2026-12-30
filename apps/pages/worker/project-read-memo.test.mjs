@@ -282,15 +282,14 @@ test("get_project and access changes this Catalog handles drop the Project's ans
   assert.equal(catalog.projectReads.holds(project.project_id), false, "access change (leave)");
 });
 
-test("create, update and delete in this Catalog drop the Project's answer", async (t) => {
-  const { w, project: shared, list } = await memberWorld(t);
-  // The member owns a Project too; their listing reads it from its host.
+test("mixed listings follow local creates, updates and deletes without reading owned hosts", async (t) => {
+  const { w, project: shared, list, reads } = await memberWorld(t);
   const created = await w.call("member", "create_project", { title: "Mine", nonce: w.key() });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   const own = created.body.project_id;
-  const catalog = w.catalog(w.member);
   const first = await list();
-  assert.deepEqual(first.reads.sort(), [own, shared.project_id].sort());
+  assert.deepEqual(first.reads, [shared.project_id]);
+  assert.equal(first.body.projects.find((entry) => entry.project_id === own).page_count, 0);
   assert.deepEqual((await list()).reads, []);
   const updated = await w.call("member", "update_project", {
     project_id: own,
@@ -300,8 +299,11 @@ test("create, update and delete in this Catalog drop the Project's answer", asyn
   });
   assert.equal(updated.status, 200, JSON.stringify(updated.body));
   const afterUpdate = await list();
-  assert.deepEqual(afterUpdate.reads, [own], "update");
+  assert.deepEqual(afterUpdate.reads, [], "update");
   assert.ok(afterUpdate.body.projects.some((entry) => entry.title === "Mine v2"));
+  const direct = await w.call("member", "get_project", { project_id: own });
+  assert.deepEqual(reads, [own], "only the Project host supplies the write revision");
+  assert.equal(direct.body.revision, 1);
   const preview = await w.call("member", "delete_project", { project_id: own, action: "preview" });
   assert.equal(preview.status, 200, JSON.stringify(preview.body));
   const deleted = await w.call("member", "delete_project", {
@@ -311,16 +313,121 @@ test("create, update and delete in this Catalog drop the Project's answer", asyn
     nonce: w.key(),
   });
   assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
-  assert.equal(catalog.projectReads.holds(own), false, "delete");
   const afterDelete = await list();
+  assert.deepEqual(afterDelete.reads, []);
   assert.deepEqual(
     afterDelete.body.projects.map((entry) => entry.project_id),
     [shared.project_id],
   );
   const again = await w.call("member", "create_project", { title: "Again", nonce: w.key() });
   assert.equal(again.status, 200);
-  assert.equal(catalog.projectReads.holds(again.body.project_id), false, "create");
-  assert.deepEqual((await list()).reads, [again.body.project_id]);
+  const afterCreate = await list();
+  assert.deepEqual(afterCreate.reads, []);
+  assert.ok(afterCreate.body.projects.some((entry) => entry.project_id === again.body.project_id));
+});
+
+test("18 owned Projects and one shared Project cost one cold read, even across cursors", async (t) => {
+  const { w, project, list, reads } = await memberWorld(t);
+  for (let n = 0; n < 18; n++) {
+    const created = await w.call("member", "create_project", {
+      title: `Mine ${n}`,
+      nonce: w.key(),
+    });
+    assert.equal(created.status, 200);
+  }
+  // Duplicate hints never supply ownership, even when they name this account.
+  const storage = w.catalogStorage(w.member);
+  const opened = (id) =>
+    storage.put(`project-opened/${id}`, {
+      space_id: id,
+      owner: w.member,
+      at: Date.now(),
+    });
+  await opened(project.project_id);
+  const first = await list();
+  assert.deepEqual(first.reads, [project.project_id]);
+  assert.equal(first.body.projects.length, 19);
+  const shared = first.body.projects.find((entry) => entry.project_id === project.project_id);
+  assert.equal(shared.role, "viewer");
+  assert.equal(shared.owner, w.owner);
+  assert.equal(shared.page_count, undefined);
+  const owned = first.body.projects.filter((entry) => entry.owner === w.member);
+  assert.equal(owned.length, 18);
+  assert.ok(owned.every((entry) => entry.role === "owner" && entry.page_count === 0));
+  await opened(owned[2].project_id);
+  reads.length = 0;
+  const page = await w.call("member", "list_projects", { limit: 10 });
+  assert.ok(page.body.next_cursor);
+  const rest = await w.call("member", "list_projects", { cursor: page.body.next_cursor });
+  assert.deepEqual([...page.body.projects, ...rest.body.projects], first.body.projects);
+  assert.deepEqual(reads, []);
+  for (const [index, state] of [{ pending: true }, { deletion: "closing" }].entries()) {
+    const id = owned[index].project_id;
+    await opened(id);
+    const key = `space/${id}`;
+    await storage.put(key, { ...(await storage.get(key)), ...state });
+  }
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + PROJECT_READ_TTL_MS });
+  const expired = await list();
+  assert.deepEqual(expired.reads, [project.project_id]);
+  const hidden = owned.slice(0, 2).map((entry) => entry.project_id);
+  assert.deepEqual(
+    expired.body.projects,
+    first.body.projects.filter((p) => !hidden.includes(p.project_id)),
+  );
+});
+
+test("a late mixed listing cannot restore a revoked answer or overwrite a newer owner summary", async (t) => {
+  const { w, project, list } = await memberWorld(t);
+  const own = await w.call("member", "create_project", { title: "Before", nonce: w.key() });
+  await list(); // Finish index repair so the next listing runs outside the queue.
+  w.catalog(w.member).projectReads.evict(project.project_id);
+  const held = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const host = w.projects.get(project.project_id);
+  const fetch = host.fetch.bind(host);
+  t.mock.method(host, "fetch", async (request) => {
+    const response = await fetch(request);
+    if (new URL(request.url).pathname === "/internal/space/read") {
+      held.resolve();
+      await release.promise;
+    }
+    return response;
+  });
+  const pending = w.call("member", "list_projects");
+  await held.promise;
+  try {
+    const updated = await w.call("member", "update_project", {
+      project_id: own.body.project_id,
+      title: "After",
+      expected_revision: 0,
+      nonce: w.key(),
+    });
+    assert.equal(updated.status, 200);
+    const removed = await w.call("owner", "manage_project_access", {
+      project_id: project.project_id,
+      action: "set_role",
+      principal: w.member,
+      role: null,
+      expected_revision: 1,
+      nonce: w.key(),
+    });
+    assert.equal(removed.status, 200);
+  } finally {
+    release.resolve();
+  }
+  assert.equal((await pending).status, 200);
+  assert.equal(w.catalog(w.member).projectReads.holds(project.project_id), false);
+  const next = await list();
+  assert.deepEqual(
+    next.body.projects.map((entry) => entry.title),
+    ["After"],
+  );
+  assert.deepEqual(next.reads, []);
+  assert.equal(
+    (await w.call("member", "get_project", { project_id: project.project_id })).status,
+    404,
+  );
 });
 
 test("a refused or failed read is not remembered", async (t) => {
