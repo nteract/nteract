@@ -1,5 +1,6 @@
 import * as A from "@automerge/automerge/slim";
 import { PLAIN_FORMAT, isEditorForm, validateCommentSpans } from "./comment-content.ts";
+import { historicalText } from "./richtext-format.ts";
 import {
   COMMENT_AGENT_FEATURE,
   COMMENT_CELLS_FEATURE,
@@ -326,7 +327,7 @@ function validMessageBodyAtHead(
   const message = thread.messages[messageId];
   if (!isMap(message)) return false;
   try {
-    const spans = A.spans(viewed, ["threads", threadId, "messages", messageId, "richText"]);
+    const spans = historicalText(viewed, message).spans;
     validateCommentSpans(spans);
     return true;
   } catch {
