@@ -481,3 +481,36 @@ test("a cursor cannot mix accounts, loop or continue a superseded walk", async (
     assert.deepEqual(shown().projects, []);
   }
 });
+
+test("only current, verified Project walks reach device storage", async () => {
+  const saved = [];
+  const replies = [];
+  const list = new ProjectList({
+    call: () => {
+      const reply = deferred();
+      replies.push(reply);
+      return reply.promise;
+    },
+    onVerified: (...answer) => saved.push(answer),
+  });
+  const first = list.request("alice");
+  const second = list.request("alice", { fresh: true });
+  replies[0].resolve({ principal: "alice", projects: [] });
+  replies[1].resolve({ projects: [] });
+  await Promise.all([first, second]);
+  const switched = list.request("alice");
+  replies[2].resolve({ principal: "bob", projects: [] });
+  await switched;
+  const signedOut = list.request("alice");
+  list.reset();
+  replies[3].resolve({ principal: "alice", projects: [] });
+  await signedOut;
+  assert.deepEqual(saved, []);
+  const final = list.request("alice");
+  replies[4].resolve({ principal: "alice", projects: [{ project_id: "a" }], next_cursor: "two" });
+  await settle();
+  assert.deepEqual(saved, []);
+  replies[5].resolve({ principal: "alice", projects: [{ project_id: "b" }] });
+  await final;
+  assert.deepEqual(saved, [["alice", [{ project_id: "a" }, { project_id: "b" }]]]);
+});
