@@ -137,24 +137,27 @@ export function handleContract(name, makeFixture) {
         const seen = [];
         const listener = ({ patches }) => seen.push(patches);
         f.handle.on("change", listener);
-        for (const field of ["title", "blocks", "future"]) {
+        for (const field of ["title", "blocks", "schema"]) {
           const event = nextEvent(t, f.handle, "change", ({ patches }) =>
             patches.some((patch) => patch.path[0] === field),
           );
           await writer.update((doc) =>
             A.change(doc, (d) => {
               if (field === "blocks") d.blocks.b.richText += " more";
-              else if (field === "future") d.future.keep.push(3);
+              else if (field === "schema") d.schema.features.push("strike");
               else d.title = `${origin} title`;
             }),
           );
           const { patches } = await event;
           assert.ok(patches.some((patch) => patch.path[0] === field));
-          assert.equal(changesContent(patches), field !== "future");
+          assert.equal(changesContent(patches), field !== "schema");
           await peer.settle();
           assert.equal(f.handle.doc().title, `${origin} title`);
           assert.equal(f.handle.doc().blocks.b.richText, field === "title" ? "Text" : "Text more");
-          assert.deepEqual(f.handle.doc().future.keep, field === "future" ? [1, 2, 3] : [1, 2]);
+          assert.deepEqual(
+            f.handle.doc().schema.features,
+            field === "schema" ? ["comments-doc", "strike"] : ["comments-doc"],
+          );
           assert.deepEqual(peer.handle.doc(), f.handle.doc());
           assert.deepEqual(A.getHeads(peer.handle.doc()), A.getHeads(f.handle.doc()));
         }
