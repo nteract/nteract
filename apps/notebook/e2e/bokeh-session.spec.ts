@@ -9,8 +9,9 @@ import {
 import { McpPeer } from "./mcp-peer";
 
 // Panel version under test; override to run the suite against another release.
+// markdown-it-py 4.4 calls LinkifyIt.pretest, removed in linkify-it-py 3.
 const PANEL_DEPENDENCIES = (
-  process.env.NTERACT_E2E_PANEL_DEPENDENCIES ?? "panel==1.9.4,bokeh==3.9.1"
+  process.env.NTERACT_E2E_PANEL_DEPENDENCIES ?? "panel==1.9.4,bokeh==3.9.1,linkify-it-py<3"
 )
   .split(",")
   .map((dependency) => dependency.trim())
