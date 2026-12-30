@@ -11,7 +11,11 @@ import { nodeAddresses } from "../model/addresses.ts";
 import { textPath } from "../model/richtext.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import { stampFeatures } from "../model/schema-features.ts";
+import { browser, newId, urlOf } from "../sync/test-helpers.mjs";
+import { framePipe } from "../sync/wire.ts";
 import { captureCommentDraft, resolveCommentDraft } from "./comment-draft.ts";
+import { PageSession } from "./session.ts";
+import { createWordgardBinding } from "./wordgard-binding.ts";
 import { decode } from "./wordgard-model.ts";
 import { projectChanges } from "./wordgard-projection.ts";
 import {
@@ -981,22 +985,82 @@ test("comment anchors resolve once per projection map, and only for their own bl
   assert.equal(moved.ranges[0].to, first.ranges[0].to + 5);
 });
 
-test("first remote sync into an empty editor does not flash remote-edit illumination, while later edits do", () => {
-  const h = harness(fixture(""));
-  // A whitespace-only remote update keeps the editor blank and does not arm illumination.
-  batch(h, [["e0".repeat(16), (d, path) => A.splice(d, path, 0, 0, "   ")]]);
-  assert.equal(entries(h.collaboration.ranges()).length, 0, "whitespace sync does not illuminate");
-  // Opening load arrives as a remote change into an empty block: no flash.
-  batch(h, [["e1".repeat(16), (d, path) => A.splice(d, path, 0, 3, "Opening text.")]]);
-  assert.equal(entries(h.collaboration.ranges()).length, 0, "initial load does not illuminate");
+for (const source of ["", "Cached text."]) {
+  test(`a ${source ? "populated" : "blank"} replica skips catch-up but illuminates the first live edit`, async (t) => {
+    const { repo } = await browser(null, {}, { connect: false });
+    const id = newId();
+    const cached = fixture(source);
+    const session = new PageSession("fixture");
+    session.repo = repo;
+    session.handle = await repo.import(A.save(cached), { docId: urlOf(id) });
+    session.handle.on("change", (event) => session.receiveChange(event));
+    const binding = createWordgardBinding(session, "first");
+    const collab = createWordgardCollaboration({
+      replica: session,
+      id: "first",
+      getEditor: () => null,
+      getCurrent: () => binding.current,
+    });
+    const events = [];
+    binding.observe((event) => {
+      events.push(event);
+      collab.observeChange(event);
+    });
+    t.after(async () => {
+      collab.destroy();
+      binding.destroy();
+      await session.close();
+    });
 
-  // Subsequent live peer edit after content is present illuminates normally.
-  batch(h, [["e2".repeat(16), (d, path) => A.splice(d, path, 13, 0, " Peer addition.")]]);
-  assert.ok(entries(h.collaboration.ranges()).length > 0, "later remote edits illuminate");
+    const append = (doc, text) =>
+      A.change(A.clone(doc), (d) =>
+        A.splice(d, textPath("first"), d.blocks.first.richText.length, 0, text),
+      );
+    const first = append(cached, "First chunk.");
+    const last = append(first, "Last chunk.");
+    const live = append(last, "Live.");
+    const link = framePipe();
+    repo.addConnection(link.client);
+    // Split the advertised history across frames without waiting for a save receipt.
+    const send = async (before, after, frontier) => {
+      const message = A.decodeSyncMessage(A.generateSyncMessage(frontier, A.initSyncState())[1]);
+      message.changes = A.getChanges(before, after);
+      const received = new Promise((resolve) => session.handle.once("change", resolve));
+      link.host.send({
+        t: "sync",
+        doc: id,
+        has: true,
+        heads: A.getHeads(frontier),
+        m: A.encodeSyncMessage(message),
+      });
+      await received;
+      assert.ok(binding.current.doc.eq(current(after).doc));
+      assert.equal(events.at(-1).remote, true);
+    };
+    await send(cached, first, last);
+    await send(first, last, last);
+    assert.deepEqual(
+      events.map((event) => event.changeOps),
+      [[], []],
+    );
+    assert.deepEqual(entries(collab.ranges()), []);
+    await send(last, live, live);
+    assert.equal(events.at(-1).changeOps.length, 1);
+    const ranges = entries(collab.ranges());
+    assert.equal(ranges.length, 1);
+    const [mark] = ranges;
+    assert.equal(mark.to - mark.from, "Live.".length);
+  });
+}
+
+test("the first live edit in a synced blank block illuminates", () => {
+  const h = harness(fixture(""));
+  batch(h, [["e1".repeat(16), (d, path) => A.splice(d, path, 0, 0, "Live.")]]);
+  assert.equal(marks(h).length, 1);
   h.collaboration.destroy();
 });
 
-test("local typing into an empty editor arms illumination for subsequent remote edits", () => {
+test("local typing into an empty editor leaves subsequent remote edits visible", () => {
   const h = harness(fixture(""));
   const before = h.replica.doc;
   const afterLocal = A.change(A.clone(before), (d) =>

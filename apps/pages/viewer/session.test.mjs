@@ -701,9 +701,11 @@ test("deferred observer failures do not interrupt composition release or later o
   session.observeChange(() => {
     throw Error("stale editor during composition");
   });
-  session.observeChange(() => observed++);
+  session.observeChange((event) => {
+    if (event.catchUp) observed++;
+  });
   const release = session.holdRemote();
-  session.receiveChange({ doc: after, patchInfo: { before, after } });
+  session.receiveChange({ doc: after, patchInfo: { before, after }, catchUp: true });
   t.after(() => clearTimeout(session.savedTimer));
   assert.equal(observed, 0);
   assert.equal(session.status, "Syncing");

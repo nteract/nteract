@@ -80,6 +80,7 @@ export type ReplicaChangeEvent = {
   after?: ClientDoc;
   patches?: A.Patch[];
   remote?: boolean;
+  catchUp?: boolean;
 };
 export type BindingReplica = {
   readonly doc: A.Doc<PageDoc> | PageDoc;
@@ -673,8 +674,9 @@ export function createWordgardBinding(
     if (!projectionAt(state, afterHeads))
       step({ type: "read", heads: afterHeads, projection: read(nativeAfter) });
     const after = publishedProjection(state);
+    // Project every remote patch, but only live edits need attribution.
     const remoteChanges =
-      event.remote && nativeBefore
+      event.remote && !event.catchUp && nativeBefore
         ? A.getChangesMetaSince(nativeAfter, A.getHeads(nativeBefore))
         : [];
     const actors = [...new Set(remoteChanges.map((change) => change.actor))];
