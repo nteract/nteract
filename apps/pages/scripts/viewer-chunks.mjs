@@ -143,7 +143,67 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
         urls["sift-csv.wasm"] ?? SIFT_CSV_WASM_URL,
       ),
       browserWasmPlugin(app, wasm),
+      sharedShellImports(app),
     ],
+  };
+}
+
+export const SHELL_UTILITIES = [
+  "shared/machine.ts",
+  "shared/agent-avatars.ts",
+  "shared/render-report-limits.ts",
+  "viewer/card-raster.ts",
+  "viewer/figure-preview.ts",
+  "viewer/format-gate.ts",
+  "viewer/no-access.ts",
+  "viewer/page-list.ts",
+  "viewer/theme.ts",
+  "viewer/thumbnail.ts",
+  "viewer/trash-core.ts",
+];
+
+/** esbuild splits by the set of entry points that use each module. Give lazy
+ * viewer entries the same already-loaded Home imports so small shared modules
+ * travel together. Keep React components and build identity out: changes to
+ * this group invalidate the chunks importing it across releases.
+ * @param {string} app
+ * @returns {import("esbuild").Plugin}
+ */
+function sharedShellImports(app) {
+  const viewer = path.resolve(app, "viewer");
+  const shared = SHELL_UTILITIES.map((file) => `import "../${file}";\n`).join("");
+  // Select by file, not by the first importer esbuild happens to resolve.
+  const entries = new Set([
+    "AccountDialogs.tsx",
+    "PagePicker.tsx",
+    "StateScreens.tsx",
+    "Inbox.tsx",
+    "NextWaiting.tsx",
+    "GetStarted.tsx",
+    "LibraryList.tsx",
+    "DialogSurface.tsx",
+    "page-editor.ts",
+    "body-search-chunk.ts",
+    "card-shell.ts",
+    "card-passes.ts",
+    "diagram-math.ts",
+    "sift-table.tsx",
+    "module-view.ts",
+    "view-chart.ts",
+    "module-csv.ts",
+  ]);
+  return {
+    name: "pages-shared-shell-imports",
+    setup(build) {
+      build.onLoad({ filter: /[/\\]viewer[/\\][^/\\]+\.tsx?$/ }, ({ path: file }) => {
+        if (path.dirname(file) !== viewer || !entries.has(path.basename(file))) return;
+        return {
+          // Leave source locations and leading directives intact.
+          contents: readFileSync(file, "utf8") + "\n" + shared,
+          loader: file.endsWith(".tsx") ? "tsx" : "ts",
+        };
+      });
+    },
   };
 }
 

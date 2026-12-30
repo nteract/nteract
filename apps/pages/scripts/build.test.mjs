@@ -22,6 +22,7 @@ import { AUTH_CRON, USAGE_CRON } from "../shared/schedule.ts";
 import { browserMermaidPlugin } from "./browser-mermaid.mjs";
 import {
   CRITICAL_PATH_CEILING,
+  SHELL_UTILITIES,
   IMMUTABLE,
   VIEWER_ASSETS,
   VIEWER_CHUNK,
@@ -809,6 +810,14 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   // the recorded ceiling, without the editor.
   const critical = criticalPath(result.metafile);
   assert.deepEqual(critical.files.sort(), ["public/app.js", ...preloads].sort());
+  assert.ok(critical.files.length <= 27, `Home requires ${critical.files.length} script requests`);
+  // A slow response for one of these small helpers can delay the whole shell.
+  const utilities = preloads.find((file) => inputsOf([file]).includes("shared/machine.ts"));
+  assert.ok(utilities);
+  const grouped = inputsOf([utilities]);
+  for (const file of SHELL_UTILITIES) assert.ok(grouped.includes(file), file);
+  assert.ok(!grouped.includes("shared/build-identity.ts"));
+  assert.ok(!grouped.includes("viewer/IndexViews.tsx"));
   assert.equal(critical.files.includes(editor), false);
   assert.ok(critical.bytes <= CRITICAL_PATH_CEILING);
   // Lazy stylesheets self-inject via browser-lazy-styles.mjs instead of inflating app.css.
