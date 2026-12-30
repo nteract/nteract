@@ -23,6 +23,8 @@ const TERMINAL_REFUSALS = new Set([
   "history_capacity",
   "invalid_block",
   "malformed_change",
+  "merge_conflict",
+  "unsupported_feature",
 ]);
 
 /**

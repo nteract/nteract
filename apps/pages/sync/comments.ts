@@ -11,6 +11,8 @@ const NON_BLOCKING: readonly string[] = [
   REJECTION.INVALID_PRINCIPAL,
   REJECTION.MALFORMED_CHANGE,
   REJECTION.OUTDATED_FORM,
+  REJECTION.UNSUPPORTED_FEATURE,
+  REJECTION.MERGE_CONFLICT,
 ];
 
 /**
@@ -44,10 +46,12 @@ export function commentAdmission({
       throw new Refusal("comments_blocked", "Comment writes are blocked for this account", {
         fatal: true,
       });
+    // Use the host's own BUILD_FEATURES (default), never client-declared
+    // `conn.features`: a client cannot authorize itself to stamp an unknown
+    // feature onto the comments document.
     const result = admitCommentChanges(live, fresh, conn.principal ?? "", {
       ...(conn.role !== undefined && { role: conn.role }),
       actorPrincipal,
-      ...(conn.features && { features: conn.features }),
     });
     if (!result.ok)
       throw new Refusal(result.reason.code, result.reason.message, {

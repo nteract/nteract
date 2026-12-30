@@ -127,8 +127,8 @@ export const PAGE_MODULE = Object.freeze({
    * open and the principal is not blocked. Host writes produce valid blocks
    * and skip this check.
    */
-  admit(_conn, _doc, _live, fresh, preview) {
-    const refused = blockChangeRefusal(preview, fresh);
+  admit(_conn, _doc, live, fresh, preview) {
+    const refused = blockChangeRefusal(preview, fresh, { before: live });
     if (refused) throw new Refusal(refused.code, refused.message);
     return preview;
   },

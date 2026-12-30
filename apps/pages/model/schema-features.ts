@@ -40,6 +40,10 @@ export type SchemaGateEvent =
   | { type: "refused" }
   | { type: "edit" }
   | { type: "reload" };
+export type SchemaStampRefusal =
+  | { kind: "malformed"; message: string; features: string[] }
+  | { kind: "removed"; message: string; features: string[] }
+  | { kind: "unsupported"; message: string; features: string[] };
 export type StampableDoc = { schema?: { features?: string[] }; [key: string]: unknown };
 
 export const FEATURE_ID = /^[a-z][a-z0-9-]{0,63}$/;
@@ -180,6 +184,49 @@ export function unsupportedFeatures(
   build: Iterable<string> = BUILD_FEATURES,
 ): string[] {
   return missingFeatures(documentFeatures(doc), build);
+}
+
+/**
+ * Validate a document's resulting schema stamp after an incoming change
+ * touched `schema`. Every conflicting `schema` / `features` value is judged
+ * through `documentFeatures`:
+ * - A non-map `schema`, non-array `features`, non-string entry, or string not
+ *   matching `FEATURE_ID` is `malformed`.
+ * - Dropping any feature ID that `before` carried is `removed` (stamps only
+ *   grow).
+ * - Any well-formed feature ID absent from `known` (`BUILD_FEATURES` by
+ *   default) is `unsupported`.
+ */
+export function schemaStampRefusal(
+  after: unknown,
+  { before, known = BUILD_FEATURES }: { before?: unknown; known?: readonly string[] } = {},
+): SchemaStampRefusal | null {
+  const stamp = documentFeatures(after);
+  const invalid = stamp.filter((id) => id === MALFORMED_FEATURE || !FEATURE_ID.test(id));
+  if (invalid.length)
+    return {
+      kind: "malformed",
+      message: "A schema stamp must be { features: [...] } of valid feature IDs",
+      features: invalid,
+    };
+  if (before !== undefined) {
+    const prior = documentFeatures(before).filter((id) => id !== MALFORMED_FEATURE);
+    const removed = prior.filter((id) => !stamp.includes(id));
+    if (removed.length)
+      return {
+        kind: "removed",
+        message: "A schema stamp's features can't be removed",
+        features: removed,
+      };
+  }
+  const unknown = stamp.filter((id) => !known.includes(id));
+  if (unknown.length)
+    return {
+      kind: "unsupported",
+      message: "The schema stamp names an unknown feature",
+      features: unknown,
+    };
+  return null;
 }
 
 const MAX_DECLARED = 64;

@@ -11,7 +11,7 @@ import {
   THREAD_STATUSES,
 } from "./comments-doc.ts";
 import { COMMENTING_ROLES, commentDecision } from "./comment-rules.ts";
-import { BUILD_FEATURES, documentFeatures } from "./schema-features.ts";
+import { BUILD_FEATURES, documentFeatures, schemaStampRefusal } from "./schema-features.ts";
 import { normalizeAgentAssertions } from "../shared/client-provenance.ts";
 
 export type CommentsDoc = import("./comments-doc.ts").CommentsDoc;
@@ -34,7 +34,8 @@ export type AdmissionContext = {
   principal: string;
   role: string;
   features: readonly string[];
-  stamped: () => string[];
+  admitted: A.Doc<unknown>;
+  batchHeads: readonly string[];
   read: (container: unknown, key: string) => unknown;
   thread: (threadId: string) => unknown;
   plan: AdmissionPlan;
@@ -103,6 +104,10 @@ export const REJECTION = Object.freeze({
   INVALID_VALUE: "invalid_value",
   INVALID_ID: "invalid_id",
   UNSUPPORTED_FEATURE: "unsupported_feature",
+  // An honest edit to an existing message whose own spans are valid, but whose
+  // concurrent merge with another edit leaves the body empty or over the
+  // length cap. Refused without blocking its author (sync/comments.ts BLOCKING).
+  MERGE_CONFLICT: "merge_conflict",
   // Spans out of the editor's form, as an earlier build wrote them. A stale
   // tab isn't an attack, so this refusal never blocks the key
   // (sync/comments.ts BLOCKING); the tab must reload (viewer protocol 3).
@@ -297,10 +302,39 @@ function validateStatus(status: unknown): boolean {
  * that encodes differently must not stop people from deleting messages
  * stored before it.
  */
+/**
+ * Whether `threadId`/`messageId` holds valid comment spans when viewed at a
+ * single change head (i.e. before merging concurrent edits).
+ */
+function validMessageBodyAtHead(
+  doc: A.Doc<unknown>,
+  head: string,
+  threadId: string,
+  messageId: string,
+): boolean {
+  const viewed = A.view(doc, [head]) as { threads?: unknown };
+  const threads = viewed.threads;
+  if (!isMap(threads) || !own(threads, threadId)) return false;
+  const thread = threads[threadId];
+  if (!isMap(thread) || !isMap(thread.messages) || !own(thread.messages, messageId)) return false;
+  const message = thread.messages[messageId];
+  if (!isMap(message)) return false;
+  try {
+    const spans = A.spans(viewed, ["threads", threadId, "messages", messageId, "richText"]);
+    validateCommentSpans(spans);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function validateBody(
   message: Record<string, unknown>,
   where: Record<string, unknown>,
-  { contentWritten = true }: { contentWritten?: boolean } = {},
+  {
+    contentWritten = true,
+    isMergeConflict,
+  }: { contentWritten?: boolean; isMergeConflict?: () => boolean } = {},
 ): void {
   for (const key of Object.keys(message))
     if (!(MESSAGE_FIELDS as readonly string[]).includes(key))
@@ -319,11 +353,8 @@ function validateBody(
   try {
     validateCommentSpans(spans);
   } catch (error) {
-    reject(
-      REJECTION.INVALID_VALUE,
-      error instanceof Error ? error.message : "Invalid comment content",
-      where,
-    );
+    const code = isMergeConflict?.() ? REJECTION.MERGE_CONFLICT : REJECTION.INVALID_VALUE;
+    reject(code, error instanceof Error ? error.message : "Invalid comment content", where);
   }
   if (contentWritten && !isEditorForm(spans))
     reject(REJECTION.OUTDATED_FORM, "Comment spans must be in the Pages editor's form", where);
@@ -335,7 +366,7 @@ function validateBody(
 function validateMessageEdits(
   message: unknown,
   where: Record<string, unknown>,
-  options?: { contentWritten?: boolean },
+  options?: { contentWritten?: boolean; isMergeConflict?: () => boolean },
 ): void {
   if (!isMap(message)) reject(REJECTION.INVALID_VALUE, "Message must be a map", where);
   validateBody(message, where, options);
@@ -565,7 +596,12 @@ function finalize(after: A.Doc<unknown>, plan: AdmissionPlan, ctx: AdmissionCont
     validateMessageEdits(
       thread.messages[messageId],
       { thread: threadId, message: messageId },
-      { contentWritten: plan.contentWrites.has(threadId, messageId) },
+      {
+        contentWritten: plan.contentWrites.has(threadId, messageId),
+        isMergeConflict: () =>
+          ctx.batchHeads.length > 0 &&
+          ctx.batchHeads.every((head) => validMessageBodyAtHead(after, head, threadId, messageId)),
+      },
     );
   }
   for (const threadId of plan.status) {
@@ -589,22 +625,19 @@ function finalize(after: A.Doc<unknown>, plan: AdmissionPlan, ctx: AdmissionCont
       reject(REJECTION.INVALID_VALUE, "Invalid thread anchor", { thread: threadId });
   }
   if (plan.schema) {
-    // A stamp only names features this host's build knows: an unknown id
-    // would make every reader's comments read-only.
-    const stamp = documentFeatures(after);
-    const unknown = stamp.filter((id) => !ctx.features.includes(id));
-    if (unknown.length)
-      reject(REJECTION.UNSUPPORTED_FEATURE, "The schema stamp names an unknown feature", {
-        features: unknown,
-      });
-    // A stamp only grows. A build that lacks a feature opens the comments
-    // read-only because of its id, so removing one would let that build edit
-    // content it can't read.
-    const removed = ctx.stamped().filter((id) => !stamp.includes(id));
-    if (removed.length)
-      reject(REJECTION.IMMUTABLE_FIELD, "A schema stamp's features can't be removed", {
-        features: removed,
-      });
+    // A stamp only names features this host's build knows and only grows:
+    // removing a feature would let an older build edit content it can't read,
+    // and an unknown or malformed stamp would lock out readers.
+    const refused = schemaStampRefusal(after, { before: ctx.admitted, known: ctx.features });
+    if (refused) {
+      const code =
+        refused.kind === "removed"
+          ? REJECTION.IMMUTABLE_FIELD
+          : refused.kind === "unsupported"
+            ? REJECTION.UNSUPPORTED_FEATURE
+            : REJECTION.INVALID_VALUE;
+      reject(code, refused.message, { features: refused.features });
+    }
   }
 }
 
@@ -718,11 +751,14 @@ export function admitCommentChanges(
       return (container as Record<string, unknown>)[key];
     };
 
+    const freshDeps = new Set(fresh.flatMap((change) => change.deps));
+    const batchHeads = fresh.map((change) => change.hash).filter((hash) => !freshDeps.has(hash));
     const ctx: AdmissionContext = {
       principal,
       role: options.role,
       features: options.features ?? BUILD_FEATURES,
-      stamped: () => documentFeatures(admitted),
+      admitted,
+      batchHeads,
       read,
       thread: (threadId) => {
         if (!reads.has(threadId))

@@ -299,6 +299,28 @@ test("a receipt for edits the native gate refused answers schema_unsupported at 
   assert.equal(malformed.status, 400);
 });
 
+test("a comment receipt refused for a comments-only unsupported feature answers schema_unsupported immediately", async (t) => {
+  const f = await fixture(t);
+  f.page.commentsHandle.update((doc) =>
+    A.change(doc, (draft) => {
+      draft.schema = { features: ["future-comment-feature"] };
+    }),
+  );
+  const missing = ["f".repeat(64)];
+  const started = Date.now();
+  const refused = await f.pageCall("owner", "/api/saved", {
+    heads: f.heads(),
+    comment_heads: missing,
+    schema_features: ["comments-doc"],
+  });
+  assert.equal(refused.status, 409);
+  assert.deepEqual(refused.body, {
+    error: "This Page uses features this version doesn't support. Reload to update.",
+    code: "schema_unsupported",
+  });
+  assert.ok(Date.now() - started < 2_000, "refuses immediately without waiting 10s");
+});
+
 test("a repeated passage returns the match count until an occurrence is chosen", async (t) => {
   const f = await fixture(t);
   const args = {

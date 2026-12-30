@@ -699,11 +699,13 @@ export class PageSession {
   // Reasons edits are held while the session keeps syncing: the reload gate's
   // "reload" and the build floor's "protocol". They are not lifecycle phases.
   editPauses = new Set<string>();
-  /** The schema gate (schemaGateStep in model/schema-features.ts):
-   * `editable: false` when the Page is stamped with a feature this build
-   * lacks, or the host refused this tab's edits for that reason. Content is
-   * then read-only while sync continues; access and Trash actions are
-   * unaffected. Stamps only grow, so it never reopens. */
+  /** Per-document schema gates (schemaGateStep in model/schema-features.ts):
+   * the Page's stamp gates both content and comments; the comments document's
+   * stamp gates only comments so an unsupported comments feature never locks
+   * out Page editing. `schemaGate` combines both for the reload notice and
+   * reload checkpoint hold. Stamps only grow, so neither gate reopens. */
+  pageSchemaGate = SCHEMA_GATE_INITIAL;
+  commentsSchemaGate = SCHEMA_GATE_INITIAL;
   schemaGate = SCHEMA_GATE_INITIAL;
   /** The format gate (format-gate.ts): `stopped` once the host refuses the
    * Page's stored document format. The Page can never save from this build,
@@ -1599,17 +1601,50 @@ export class PageSession {
     })();
     return this.schemaCheckpointing;
   }
-  /** Both documents gate edits: the Page's stamp, and the comments
-   * document's stamp for the rich content comments carry. */
+  /** Observe each document into its own schema gate: the Page's stamp gates
+   * both body and comments, while the comments document's stamp gates only
+   * comments. */
   observeSchema() {
     this.stepSchema({ type: "observe", doc: this.doc });
-    if (this.commentsDoc) this.stepSchema({ type: "observe", doc: this.commentsDoc });
+    if (this.commentsDoc) this.stepCommentsSchema({ type: "observe", doc: this.commentsDoc });
+  }
+  #syncCombinedSchemaGate() {
+    const p = this.pageSchemaGate;
+    const c = this.commentsSchemaGate;
+    if (p.editable && c.editable) {
+      this.schemaGate = SCHEMA_GATE_INITIAL;
+      return;
+    }
+    if (c.editable) {
+      this.schemaGate = p;
+      return;
+    }
+    if (p.editable) {
+      this.schemaGate = c;
+      return;
+    }
+    const unsupported = [...new Set([...p.unsupported, ...c.unsupported])].sort();
+    this.schemaGate = Object.freeze({
+      editable: false,
+      unsupported: Object.freeze(unsupported),
+      refused: p.refused || c.refused,
+    });
   }
   stepSchema(event: Parameters<typeof schemaGateStep>[1]) {
-    const { gate } = schemaGateStep(this.schemaGate, event, this.buildFeatures);
-    if (gate === this.schemaGate) return;
-    const editable = this.schemaGate.editable;
-    this.schemaGate = gate;
+    const { gate } = schemaGateStep(this.pageSchemaGate, event, this.buildFeatures);
+    if (gate === this.pageSchemaGate) return;
+    const editable = this.pageSchemaGate.editable;
+    this.pageSchemaGate = gate;
+    this.#syncCombinedSchemaGate();
+    if (gate.editable !== editable) this.updateCapabilities();
+    this.emit();
+  }
+  stepCommentsSchema(event: Parameters<typeof schemaGateStep>[1]) {
+    const { gate } = schemaGateStep(this.commentsSchemaGate, event, this.buildFeatures);
+    if (gate === this.commentsSchemaGate) return;
+    const editable = this.commentsSchemaGate.editable;
+    this.commentsSchemaGate = gate;
+    this.#syncCombinedSchemaGate();
     if (gate.editable !== editable) this.updateCapabilities();
     this.emit();
   }
@@ -1711,17 +1746,17 @@ export class PageSession {
   }
   updateCapabilities() {
     const enabled = !this.accessDenied && !this.accessReloadRequired && !this.editsPaused;
-    // Content and comments are document writes; the schema gate holds both.
-    const content =
-      enabled &&
-      !!this.schemaGate.editable &&
-      formatGateStep(this.formatGate, { type: "edit" }).allowed === true;
-    this.canWrite = content && !!this.credentialCanWrite && !!this.access?.canWrite;
+    const formatAllowed = formatGateStep(this.formatGate, { type: "edit" }).allowed === true;
+    // The Page's schema stamp gates both content and comments; the comments
+    // document's own stamp gates only comments.
+    const pageContent = enabled && !!this.pageSchemaGate.editable && formatAllowed;
+    const commentsContent = pageContent && !!this.commentsSchemaGate.editable;
+    this.canWrite = pageContent && !!this.credentialCanWrite && !!this.access?.canWrite;
     // Comments are written to the comments document, so they wait until the
     // install adopts the handle (`commentsView` live, never during `installing`)
     // and the Page's stamp says comments moved.
     this.canComment =
-      content &&
+      commentsContent &&
       !!this.credentialCanWrite &&
       !!this.access?.canComment &&
       this.commentsOpen$.snapshot().name !== "installing" &&

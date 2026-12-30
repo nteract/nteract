@@ -441,6 +441,38 @@ test("reload, then refusal, then a checkpoint slower than the timeout: blocked; 
   assert.deepEqual(reloads, ["reload"]);
 });
 
+test("an unknown feature on the comments document holds only comments read-only, keeping Page edits open", (t) => {
+  const { session: s } = session(t, stamp(unstamped(), ["comments-doc"]), {
+    buildFeatures: ["comments-doc"],
+  });
+  assert.equal(s.canWrite, true);
+  assert.equal(s.canComment, true);
+  // Stamp the comments document with an unknown feature.
+  const commentsHandle = s.commentsHandle;
+  commentsHandle.change((draft) => {
+    draft.schema = { features: ["future-comments-feature"] };
+  });
+  s.receiveCommentsChange();
+  assert.equal(s.canWrite, true, "Page body remains editable");
+  assert.equal(s.canComment, false, "comments become read-only");
+  assert.deepEqual(s.pageSchemaGate, { editable: true, unsupported: [], refused: false });
+  assert.deepEqual(s.commentsSchemaGate, {
+    editable: false,
+    unsupported: ["future-comments-feature"],
+    refused: false,
+  });
+  assert.deepEqual(s.schemaGate, {
+    editable: false,
+    unsupported: ["future-comments-feature"],
+    refused: false,
+  });
+  assert.doesNotThrow(() => s.change((draft) => A.updateText(draft, ["title"], "Still editable")));
+  assert.throws(
+    () => s.comment({ action: "add", block_id: Object.keys(s.doc.blocks)[0], body: "Blocked" }),
+    /not available/,
+  );
+});
+
 test("the schema checkpoint's IndexedDB transaction commits before the session reports written", async (t) => {
   const { session: s, doc } = session(t, unstamped(), { buildFeatures: [] });
   const identity = { principal: "account:schema-idb" };

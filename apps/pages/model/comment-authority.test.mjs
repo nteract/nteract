@@ -581,9 +581,13 @@ test("two edits of one message that merge into a container with no marker are bo
   }
 });
 
-test("an old form is refused without blocking the key: a stale tab isn't an attack", () => {
+test("non-attack refusals (outdated form, unsupported feature, merge conflict) never block the principal", () => {
   assert.equal(REJECTION.OUTDATED_FORM, "outdated_form");
+  assert.equal(REJECTION.UNSUPPORTED_FEATURE, "unsupported_feature");
+  assert.equal(REJECTION.MERGE_CONFLICT, "merge_conflict");
   assert.equal(BLOCKING.has(REJECTION.OUTDATED_FORM), false);
+  assert.equal(BLOCKING.has(REJECTION.UNSUPPORTED_FEATURE), false);
+  assert.equal(BLOCKING.has(REJECTION.MERGE_CONFLICT), false);
   assert.equal(BLOCKING.has(REJECTION.INVALID_VALUE), true);
 });
 
@@ -937,4 +941,43 @@ test("a change that removes a feature from the comments schema stamp is refused"
     d.schema.features[0] = "strike";
   });
   assert.equal(untouched.ok, true, JSON.stringify(untouched.reason));
+  // Malformed schema stamps are invalid_value rather than unsupported_feature.
+  for (const [label, corrupt] of [
+    ["scalar schema", (d) => (d.schema = 5)],
+    ["non-array features", (d) => (d.schema = { features: "notalist" })],
+    ["invalid feature id", (d) => (d.schema = { features: ["strike", "BAD ID!"] })],
+  ]) {
+    const refused = admit(stamped, BOB, "commenter", corrupt);
+    assert.equal(refused.ok, false, label);
+    assert.equal(refused.reason.code, REJECTION.INVALID_VALUE, label);
+  }
+});
+
+test("honest concurrent edits by the same author that merge empty or oversized get non-blocking merge_conflict", () => {
+  const { doc: seeded, ids } = seed();
+  const bobText = ["threads", ids.bobThread, "messages", ids.bobMessage, "richText"];
+
+  // Case 1: two valid concurrent edits to "ab" ("a" and "b") merge to empty.
+  const shortDoc = A.change(A.clone(seeded), (d) =>
+    A.updateSpans(d, bobText, markdownCommentSpans("ab")),
+  );
+  const editA = changesOf(shortDoc, (d) => A.splice(d, bobText, 2, 1, "")); // keeps "a"
+  const editB = changesOf(shortDoc, (d) => A.splice(d, bobText, 1, 1, "")); // keeps "b"
+  const first = admitCommentChanges(shortDoc, editA, BOB, { role: "commenter" });
+  assert.equal(first.ok, true, JSON.stringify(first.reason));
+  const mergedEmpty = admitCommentChanges(first.next, editB, BOB, { role: "commenter" });
+  assert.equal(mergedEmpty.ok, false);
+  assert.equal(mergedEmpty.reason.code, REJECTION.MERGE_CONFLICT);
+  assert.equal(BLOCKING.has(mergedEmpty.reason.code), false);
+  A.free(first.next);
+
+  // Case 2: two valid 9,000-char edits merge past the 16,000-char limit.
+  const bigA = changesOf(shortDoc, (d) => A.splice(d, bobText, 1, 2, "a".repeat(9000)));
+  const bigB = changesOf(shortDoc, (d) => A.splice(d, bobText, 1, 2, "b".repeat(9000)));
+  const firstBig = admitCommentChanges(shortDoc, bigA, BOB, { role: "commenter" });
+  assert.equal(firstBig.ok, true, JSON.stringify(firstBig.reason));
+  const mergedBig = admitCommentChanges(firstBig.next, bigB, BOB, { role: "commenter" });
+  assert.equal(mergedBig.ok, false);
+  assert.equal(mergedBig.reason.code, REJECTION.MERGE_CONFLICT);
+  A.free(firstBig.next);
 });

@@ -111,11 +111,15 @@ export async function waitForHeads(
         : null;
   if (!features) throw new HttpError(400, "Invalid schema_features");
   const refusal = () => {
-    // The Page's stamp gates both documents.
-    const missing = missingFeatures(
-      documentFeatures(loadedPageValue(host.handle, "document handle").doc()),
-      features,
-    );
+    // The Page's stamp gates both documents; a derived target (e.g. comments)
+    // gates writes with its own stamp too.
+    const pageDoc = loadedPageValue(host.handle, "document handle").doc();
+    const targetDoc = handle.doc();
+    const stamp =
+      targetDoc === pageDoc
+        ? documentFeatures(pageDoc)
+        : [...documentFeatures(pageDoc), ...documentFeatures(targetDoc)];
+    const missing = missingFeatures(stamp, features);
     return missing.length
       ? withAdmissionReason(schemaUnsupported(missing), "schema_unsupported")
       : null;
