@@ -246,7 +246,7 @@ function index(doc: A.Doc<PageDoc>): Map<string, IndexedBlockEntry> {
  * or path.
  *
  * `before` is where the entry sits: the id of the next node that has one
- * (nextId), at the baseline for a deleted node and at this revision for an
+ * at the baseline for a deleted node and at this revision for an
  * inserted or moved one, null when no node with an id follows. Two entries
  * that have ids never name the same successor, so a caller rebuilds the
  * order of the Page's nodes that have ids from its baseline and these. A
@@ -267,12 +267,16 @@ function address(
     ...(before !== undefined && { before_node_id: before }),
   };
 }
-/**
- * The id of the first node after `index` in `entries` that has one, or
- * null.
- */
-const nextId = (entries: readonly NativeNodeEntry[], index: number): string | null =>
-  entries.slice(index + 1).find((entry) => entry.node_id !== null)?.node_id ?? null;
+/** Each pass requests successors in increasing index order. Reuse the
+ * lookahead across runs of unmarked nodes, which share a successor. */
+function successors(entries: readonly NativeNodeEntry[]) {
+  let next = 0;
+  return (index: number) => {
+    next = Math.max(next, index + 1);
+    while (next < entries.length && entries[next].node_id === null) next++;
+    return entries[next]?.node_id ?? null;
+  };
+}
 
 function nodeChanges(
   before: readonly NativeNodeEntry[],
@@ -293,11 +297,13 @@ function nodeChanges(
     return by ? { ...record, written_by: by } : record;
   };
   const changes: ChangeRecord[] = [];
+  const oldNext = successors(before);
   for (const [index, entry] of before.entries())
     if (!current.has(entry.key))
       changes.push(
-        withWriter(entry.blockId, address(entry, "deleted", { before: nextId(before, index) })),
+        withWriter(entry.blockId, address(entry, "deleted", { before: oldNext(index) })),
       );
+  const newNext = successors(after);
   for (const [index, entry] of after.entries()) {
     const prior = previous.get(entry.key),
       moved = Boolean(prior && oldOrder.get(entry.key) !== newOrder.get(entry.key));
@@ -307,7 +313,7 @@ function nodeChanges(
           ...address(
             entry,
             !prior ? "inserted" : prior.fingerprint !== entry.fingerprint ? "updated" : "moved",
-            !prior || moved ? { before: nextId(after, index) } : {},
+            !prior || moved ? { before: newNext(index) } : {},
           ),
           markdown: entry.markdown,
           ...entry.fields,

@@ -828,6 +828,15 @@ test("before_node_id names the next node that has an id, past unmarked text", ()
   assert.equal(gone.node_id, baseline[0]);
   assert.equal(gone.before_node_id, baseline[2]);
 
+  // Consecutive deletions can share a successor across an unmarked node.
+  const removed = A.change(A.clone(doc), (draft) => {
+    delete draft.blocks[key];
+  });
+  assert.deepEqual(
+    nodeFeed(removed).map((entry) => entry.before_node_id),
+    [baseline[2], baseline[2], null],
+  );
+
   // Null only when no node with an id follows.
   const last = A.change(A.clone(doc), (draft) =>
     insertParagraph(draft, key, draft.blocks[key].richText.length, "End"),
