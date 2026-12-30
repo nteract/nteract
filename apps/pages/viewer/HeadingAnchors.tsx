@@ -210,7 +210,8 @@ export function HeadingAnchors({
       const position = headingPosition(document.elementFromPoint(middle, y));
       // A heading in a table cell has no row beyond its cell.
       if (!position || position.heading.closest("td, th")) return null;
-      return x < position.heading.getBoundingClientRect().left ? position : null;
+      const heading = position.heading.getBoundingClientRect();
+      return x < heading.left ? { position, box, heading } : null;
     };
 
     let anchorsFor: import("../types/pages.d.ts").PageDoc | null = null;
@@ -242,17 +243,19 @@ export function HeadingAnchors({
         (typeof document.elementFromPoint === "function" ? document.elementFromPoint(x, y) : null);
       if (hit?.closest?.(".heading-anchor")) return "keep";
       if (hit && !element.contains(hit)) return null;
-      // A table cell is its own column: its row doesn't reach other cells.
-      const position =
-        headingPosition(hit) ??
-        (Number.isFinite(x) && !hit?.closest?.("td, th") ? probeRow(x, y) : null);
+      // Paragraphs occupy their own row, and a table cell is its own column.
+      // Only probe possible gutters, including list and quote indents.
+      const direct = headingPosition(hit);
+      const row =
+        !direct && Number.isFinite(x) && !hit?.closest?.("p, td, th") ? probeRow(x, y) : null;
+      const position = direct ?? row?.position;
       if (!position) return null;
       const entry = currentAnchors().find(
         (anchor) => anchor.blockId === position.blockId && anchor.index === position.index,
       );
       if (!entry) return null;
-      const box = element.getBoundingClientRect();
-      const heading = position.heading.getBoundingClientRect();
+      const box = row?.box ?? element.getBoundingClientRect();
+      const heading = row?.heading ?? position.heading.getBoundingClientRect();
       const line = parseFloat(getComputedStyle(position.heading).lineHeight);
       const lineHeight = Number.isFinite(line) ? Math.min(line, heading.height) : heading.height;
       const gutter = heading.left - box.left;
@@ -274,9 +277,7 @@ export function HeadingAnchors({
       a === b || (!!a && !!b && a.anchor === b.anchor && a.top === b.top && a.left === b.left);
 
     const show = (next: HoveredHeading | "keep" | null) => {
-      // Nothing shows once the pointer has left the article, even from a
-      // sample taken before, or after a key until the pointer moves.
-      if (next === "keep" || (next !== null && (pointer === null || typing))) return;
+      if (next === "keep") return;
       setHovered((current) => (sameSpot(current, next) ? current : next));
     };
 
@@ -303,6 +304,8 @@ export function HeadingAnchors({
     )
       .pipe(
         auditTime(0, animationFrameScheduler),
+        // A key or pointerleave can invalidate a sample before the frame runs.
+        filter(() => pointer !== null && !typing),
         map(resolve),
         // Each frame off a row is another null; only the first starts the
         // grace, so moving on through the Page doesn't keep the "#".
