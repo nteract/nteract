@@ -272,6 +272,7 @@ export async function writeComment(
     args,
     identity,
     agent,
+    schemaDoc: () => loadedPageValue(host.handle, "document handle").doc(),
     baseRevision: (input) =>
       passageComment(operation, { action: input.action, selected_text: input.selected_text })
         ? input.revision
@@ -390,13 +391,6 @@ export async function writeSources(
     "clientProvenance" in identity ? identity.clientProvenance : undefined,
   );
   await host.sourcesDocumentId();
-  if (host.sourcesView() && host.pageEditable())
-    await recoverDocumentMutations(
-      host.ctx.storage,
-      loadedPageValue(host.sourcesHandle, "sources handle"),
-      () => host.flush(),
-      SOURCES_DOC,
-    );
   let genesis: A.Doc<Record<string, unknown>> | undefined;
   const handle: DocumentHandle = {
     doc: () =>
@@ -413,6 +407,15 @@ export async function writeSources(
       hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
       handle,
       doc: SOURCES_DOC,
+      beforeNewIntent: async () => {
+        if (host.sourcesView() && host.pageEditable())
+          await recoverDocumentMutations(
+            host.ctx.storage,
+            loadedPageValue(host.sourcesHandle, "sources handle"),
+            () => host.flush(),
+            SOURCES_DOC,
+          );
+      },
       // edit_page's nonces share one lane, whichever document a batch writes.
       lane: PAGE_DOC,
       // A named upload is fenced by create-only source_revision. Its caller
@@ -690,13 +693,6 @@ export async function writeView(
   const uuid =
     host.views?.get(viewId)?.uuid ??
     (await viewDocUuid(loadedPageValue(host.metadata, "metadata").pageId, viewId));
-  if (host.viewDoc(viewId) && host.pageEditable())
-    await recoverDocumentMutations(
-      host.ctx.storage,
-      loadedPageValue(host.views?.get(viewId)?.handle, "view handle"),
-      () => host.flush(),
-      doc,
-    );
   let genesis: A.Doc<Record<string, unknown>> | undefined;
   let viewRevision: string | undefined;
   let warnings: Awaited<ReturnType<typeof viewImportCheck>> = [];
@@ -717,6 +713,15 @@ export async function writeView(
       storage: host.ctx.storage,
       hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
       handle,
+      beforeNewIntent: async () => {
+        if (host.viewDoc(viewId) && host.pageEditable())
+          await recoverDocumentMutations(
+            host.ctx.storage,
+            loadedPageValue(host.views?.get(viewId)?.handle, "view handle"),
+            () => host.flush(),
+            doc,
+          );
+      },
       doc,
       // edit_page's nonces share one lane, whichever document a batch writes.
       lane: PAGE_DOC,
@@ -824,12 +829,6 @@ export async function writeViewState(
   );
   let stateHandle = host.stateHandle;
   if (!stateHandle) stateHandle = await host.ensureStateDocument();
-  await recoverDocumentMutations(
-    host.ctx.storage,
-    stateHandle,
-    () => host.flush(),
-    STATE_MODULE.kind,
-  );
   const handle: DocumentHandle = {
     doc: () => stateHandle!.doc(),
     update: (fn, options) => stateHandle!.update(fn, options),
@@ -845,6 +844,15 @@ export async function writeViewState(
     args,
     identity,
     agent,
+    beforeNewIntent: async () => {
+      if (host.pageEditable())
+        await recoverDocumentMutations(
+          host.ctx.storage,
+          stateHandle!,
+          () => host.flush(),
+          STATE_MODULE.kind,
+        );
+    },
     guard: (input) => {
       requireSupportedSchema(loadedPageValue(host.handle, "document handle").doc());
       host.chargeStateRate(identity.principal, req.view_id ?? req.channel ?? "page");

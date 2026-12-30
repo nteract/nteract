@@ -1737,6 +1737,7 @@ export async function run(
             operation: "reanchor_comments",
             args: { nonce: editArgs.nonce, threads: [...rewrites.keys()] },
             identity,
+            schemaDoc: () => loadedPageValue(host.handle, "document handle").doc(),
             baseRevision: () => undefined,
             guard: (input) => input,
             apply: (draft) => applyCommentRewrites({ threads: commentThreads(draft) }, rewrites),

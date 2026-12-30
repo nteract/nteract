@@ -12,7 +12,11 @@ import { prepareQueuedPagesSecrets } from "./sts-secrets.ts";
 import { pageDocument } from "./page-document.ts";
 import type { DurableObjectState, WebSocket as WorkerSocket } from "@cloudflare/workers-types";
 import * as A from "@automerge/automerge";
-import { documentFeatures, unsupportedFeatures } from "../model/schema-features.ts";
+import {
+  documentFeatures,
+  requireSupportedSchema,
+  unsupportedFeatures,
+} from "../model/schema-features.ts";
 import { commentsMigrated } from "../model/comments.ts";
 import { SourceBytesCache } from "./source-bytes.ts";
 import { viewDocUuid } from "../shared/document-ids.ts";
@@ -1776,6 +1780,28 @@ export class Page {
     loadedPageValue(this.policy, "access policy").account(identity, true);
     if (pageState(this.metadata) !== "active" || this.recoveryBlocked)
       throw new HttpError(403, "Cannot update view state on this Page");
+    requireSupportedSchema(loadedPageValue(this.handle, "document handle").doc());
+    // Recover any deferred pending `pages.state` journal intents before
+    // preparing a browser state write so a smaller browser patch cannot
+    // overtake an unrecovered intent and fork `seq`.
+    if (this.stateHandle) {
+      try {
+        await recoverDocumentMutations(
+          this.ctx.storage,
+          this.stateHandle,
+          () => this.flush(),
+          STATE_MODULE.kind,
+        );
+      } catch (error) {
+        if (isHistoryCapacityError(error))
+          throw new HttpError(
+            409,
+            "A pending view-state edit exceeds history capacity.",
+            "page_recovery_blocked",
+          );
+        throw error;
+      }
+    }
     this.chargeStateRate(identity.principal, request.view_id ?? request.channel ?? "page");
     const viewRecord =
       request.view_id !== undefined

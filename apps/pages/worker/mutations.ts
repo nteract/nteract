@@ -329,6 +329,7 @@ export async function documentMutation({
   // the Page's stamp gates (plain-sync.ts #gate). A pending intent replays
   // only while this build supports that stamp.
   schemaDoc,
+  beforeNewIntent,
   // Optional companion document write journaled in the same entry (e.g.,
   // comment anchor rewrites paired with a Page move_nodes edit). Both sets of
   // changes are persisted atomically before either handle updates; boot
@@ -358,6 +359,10 @@ export async function documentMutation({
   agent?: PagesAgentAssertion | null;
   writerAgent?: PagesAgentAssertion | null;
   schemaDoc?: () => A.Doc<unknown>;
+  /** Runs only for brand-new intents (after completed receipts have already
+   * been checked), e.g. recovering pending intents for a derived document
+   * before preparing a new write without blocking completed receipt replays. */
+  beforeNewIntent?: () => Promise<void>;
   companion?: CompanionMutation;
 }): Promise<Record<string, unknown> | undefined> {
   requireNonce(args);
@@ -376,6 +381,7 @@ export async function documentMutation({
     throw new Error("A journal entry names another document than its lane");
   let recorded = false;
   if (!entry) {
+    if (beforeNewIntent) await beforeNewIntent();
     // A new intent never edits a Page stamped with a schema feature this build
     // can't express. A recorded receipt still replays.
     requireSupportedSchema(handle.doc());
@@ -567,6 +573,8 @@ export async function documentMutation({
     // supports the stamp, and the caller gets the schema refusal.
     requireSupportedSchema(handle.doc());
     if (schemaDoc) requireSupportedSchema(schemaDoc());
+    if (entry.companion && Array.isArray(entry.companion.changes) && companion)
+      requireSupportedSchema(companion.handle.doc());
     // Also retries an ambiguous intent put from the admission cache. Do not
     // replace these bytes with a newly authored edit if storage.get was empty.
     if (!recorded) {

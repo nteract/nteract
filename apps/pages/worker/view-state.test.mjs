@@ -7,6 +7,9 @@ import { createAuthFixture } from "../auth-fixtures.mjs";
 import { Storage, pageId } from "./trash-fixture.mjs";
 import { Page } from "./index.ts";
 import { StateRateLimiter } from "./state-rate-limiter.ts";
+import { DocStore } from "../sync/doc-store.ts";
+import { derivedDocumentId, stateDocUuid } from "../shared/document-ids.ts";
+import { treeOf } from "./plain-sync.ts";
 
 async function stateHost(t) {
   const auth = await createAuthFixture();
@@ -435,4 +438,127 @@ test("channel alias overlap and view-scoped cross-view channel types are rejecte
     reset: ["b"],
   });
   assert.equal(aliasOverlap.status, 400);
+});
+
+test("pages.state boot capacity deferral preserves completed replays, blocks overtaking browser writes, and recovers monotonically", async (t) => {
+  const h = await stateHost(t);
+  assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
+  const stateTree = treeOf(derivedDocumentId(await stateDocUuid(pageId)));
+
+  const r0 = await h.tool(h.host, "read_page", {});
+  // Complete one set_view_state (seq -> 1).
+  const firstStateArgs = {
+    revision: r0.body.revision,
+    nonce: "state-completed-1",
+    operations: [{ op: "set_view_state", view_id: "scatter", patch: { threshold: 0.6 } }],
+  };
+  const first = await h.tool(h.host, "edit_page", firstStateArgs);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(h.host.stateDoc().seq, 1);
+
+  // Interrupt a second set_view_state right after journaling its pending entry.
+  const origPut = h.storage.put.bind(h.storage);
+  let tripped = false;
+  h.storage.put = async (keyOrMap, value) => {
+    await origPut(keyOrMap, value);
+    if (
+      !tripped &&
+      typeof keyOrMap === "object" &&
+      keyOrMap !== null &&
+      Object.entries(keyOrMap).some(
+        ([k, v]) => k.startsWith("host/operation/") && v?.pending === true,
+      )
+    ) {
+      tripped = true;
+      throw new Error("simulated crash after state journal put");
+    }
+  };
+  assert.equal(
+    (
+      await h.tool(h.host, "edit_page", {
+        revision: r0.body.revision,
+        nonce: "state-pending-2",
+        operations: [{ op: "set_view_state", view_id: "scatter", patch: { threshold: 0.8 } }],
+      })
+    ).status,
+    500,
+  );
+  h.storage.put = origPut;
+
+  // Scale pages.state manifest to 16 MiB so boot recovery hits history_capacity.
+  let capped = true;
+  const manifest = DocStore.prototype.manifest;
+  t.mock.method(DocStore.prototype, "manifest", function (id) {
+    const value = manifest.call(this, id);
+    if (capped && id === stateTree && value) {
+      return { ...value, snapshot: { ...value.snapshot, bytes: 16 * 1024 * 1024 } };
+    }
+    return value;
+  });
+
+  const restarted = h.page();
+  const read = await h.tool(restarted, "read_page", {});
+  assert.equal(read.status, 200, JSON.stringify(read.body));
+  assert.equal(read.body.recovery, undefined);
+
+  // Completed set_view_state receipt still replays while the later state intent is deferred.
+  const replayed = await h.tool(restarted, "edit_page", firstStateArgs);
+  assert.equal(replayed.status, 200, JSON.stringify(replayed.body));
+  assert.deepEqual(replayed.body, first.body);
+
+  // Browser state write cannot overtake the deferred state intent and fork seq.
+  const overtaken = await h.call(restarted, "/internal/view-state", {
+    view_id: "scatter",
+    patch: { threshold: 0.9 },
+  });
+  assert.equal(overtaken.status, 409, JSON.stringify(overtaken.body));
+  assert.equal(overtaken.body.code, "page_recovery_blocked");
+
+  // Once capacity returns, browser state write recovers the pending intent first (seq 1 -> 2 -> 3).
+  capped = false;
+  const recovered = await h.call(restarted, "/internal/view-state", {
+    view_id: "scatter",
+    patch: { threshold: 0.9 },
+  });
+  assert.equal(recovered.status, 200, JSON.stringify(recovered.body));
+  assert.equal(recovered.body.state_seq, 3);
+});
+
+test("pending set_view_state retry under an unsupported Page stamp returns 409 unsupported_schema_feature", async (t) => {
+  const h = await stateHost(t);
+  assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
+  const origPut = h.storage.put.bind(h.storage);
+  let tripped = false;
+  h.storage.put = async (keyOrMap, value) => {
+    await origPut(keyOrMap, value);
+    if (
+      !tripped &&
+      typeof keyOrMap === "object" &&
+      keyOrMap !== null &&
+      Object.entries(keyOrMap).some(
+        ([k, v]) => k.startsWith("host/operation/") && v?.pending === true,
+      )
+    ) {
+      tripped = true;
+      throw new Error("simulated crash after state journal put");
+    }
+  };
+  const r0 = await h.tool(h.host, "read_page", {});
+  const stateArgs = {
+    revision: r0.body.revision,
+    nonce: "state-pending-schema",
+    operations: [{ op: "set_view_state", view_id: "scatter", patch: { threshold: 0.8 } }],
+  };
+  assert.equal((await h.tool(h.host, "edit_page", stateArgs)).status, 500);
+  h.storage.put = origPut;
+  await h.host.handle.change((d) => {
+    d.schema = { features: ["comments-doc", "future-feature"] };
+  });
+  await h.host.flush();
+
+  const restarted = h.page();
+  assert.equal((await h.tool(restarted, "read_page", {})).status, 200);
+  const retried = await h.tool(restarted, "edit_page", stateArgs);
+  assert.equal(retried.status, 409, JSON.stringify(retried.body));
+  assert.equal(retried.body.code, "unsupported_schema_feature");
 });
