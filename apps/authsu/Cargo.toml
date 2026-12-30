@@ -1,0 +1,35 @@
+[workspace]
+members = [
+    "crates/app",
+    "crates/worker",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# Pinned to match the monorepo lockfile and cached wasm-pack binary.
+wasm-bindgen = "=0.2.118"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+dead_code = "warn"
+unused_imports = "warn"
+unused_variables = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "debuginfo"

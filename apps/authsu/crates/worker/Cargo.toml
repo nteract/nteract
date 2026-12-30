@@ -1,0 +1,20 @@
+[package]
+name = "authsu-worker"
+description = "Thin wasm-bindgen entrypoint for the authsu Cloudflare Worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+authsu-app = { path = "../app" }
+wasm-bindgen = { workspace = true }
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
+[lints]
+workspace = true
