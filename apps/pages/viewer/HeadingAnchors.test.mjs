@@ -293,6 +293,57 @@ async function hoverLayout() {
 }
 const PLAN = "Copy link to section Plan";
 
+test("moving across prose needs no heading geometry or second hit test", async (t) => {
+  const { article, body, under, pointer, shown, done } = await hoverLayout();
+  try {
+    body.innerHTML = "Body with <strong>marked text</strong>";
+    under.current = body;
+    const bounds = t.mock.method(article, "getBoundingClientRect");
+    const probe = t.mock.fn(document.elementFromPoint);
+    document.elementFromPoint = probe;
+    for (const target of [body, body.querySelector("strong")]) {
+      for (const x of [200, 250, 600]) {
+        await pointer("pointermove", target, x);
+        await frames();
+      }
+    }
+    assert.equal(shown(), undefined);
+    assert.deepEqual([bounds.mock.callCount(), probe.mock.callCount()], [0, 0]);
+    await act(async () => window.dispatchEvent(new window.Event("scroll")));
+    await frames();
+    assert.deepEqual(
+      [bounds.mock.callCount(), probe.mock.callCount()],
+      [0, 1],
+      "only re-hit the pointer on scroll",
+    );
+  } finally {
+    await done();
+  }
+});
+
+test("an indented heading uses one measurement per box for the gutter and #", async (t) => {
+  const { article, plan, pointer, button, shown, done } = await hoverLayout();
+  try {
+    const quote = document.createElement("blockquote");
+    plan.replaceWith(quote);
+    quote.append(plan);
+    const bounds = t.mock.method(article, "getBoundingClientRect");
+    const heading = t.mock.method(plan, "getBoundingClientRect", () => ({
+      left: 160,
+      top: 0,
+      right: 948,
+      height: 32,
+    }));
+    await pointer("pointermove", quote, 135);
+    await frames();
+    assert.equal(shown(), PLAN);
+    assert.equal(button().style.left, "36px");
+    assert.deepEqual([bounds.mock.callCount(), heading.mock.callCount()], [1, 1]);
+  } finally {
+    await done();
+  }
+});
+
 test("the gutter beside a heading shows its #, which stays while the pointer is on it", async () => {
   const { article, body, under, pointer, button, shown, wait, done } = await hoverLayout();
   try {
@@ -337,7 +388,7 @@ test("moving on through the Page hides the # without stopping", async () => {
   }
 });
 
-test("scrolling a heading under a still pointer shows its #, but not while typing", async () => {
+test("scrolling a heading under a still pointer shows its #, but not while typing", async (t) => {
   const { article, body, plan, under, pointer, shown, done } = await hoverLayout();
   try {
     under.current = body;
@@ -352,10 +403,13 @@ test("scrolling a heading under a still pointer shows its #, but not while typin
 
     await act(async () => article.dispatchEvent(new window.KeyboardEvent("keydown")));
     assert.equal(shown(), undefined, "a key hides the #");
+    const bounds = t.mock.method(article, "getBoundingClientRect");
     await act(async () => window.dispatchEvent(new window.Event("scroll")));
+    await frames();
     await pointer("pointerover", plan, 200);
     await frames();
     assert.equal(shown(), undefined, "a scroll after a key, PageDown say, keeps it hidden");
+    assert.equal(bounds.mock.callCount(), 0, "typing suppresses heading measurements");
 
     await pointer("pointermove", plan, 210);
     await frames();
