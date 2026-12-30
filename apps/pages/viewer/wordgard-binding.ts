@@ -153,8 +153,11 @@ function sameMarkValue(a: unknown, b: unknown): boolean {
  * Whether `marks` already cover every offset of `[start, end)` with `name` set
  * to `value`, with no gaps and no conflicting overlapping values. When true
  * right after `A.splice`, Automerge already inherited the mark on the newly
- * inserted text, so calling `A.mark` again would only append redundant mark
- * ops that degrade subsequent `A.marks()` scans quadratically.
+ * inserted text, so calling `A.mark` again would append two redundant mark ops
+ * per keystroke and make subsequent `A.marks()` scans quadratically slower.
+ * Note: `A.Mark` exposes only `{ name, value, start, end }`, not the covering
+ * op's `expand` mode, so skipping assumes stored marks use the registry's
+ * expand rule.
  */
 function rangeCoveredByMark(
   marks: readonly A.Mark[],
@@ -1034,10 +1037,11 @@ export function createWordgardBinding(
                   if (desired[name] !== undefined) {
                     // Skip redundant A.mark() when Automerge already inherited
                     // the exact mark value across [pos, pos + length]: re-marking
-                    // every character in an expanding span piles up O(n^2) mark
-                    // ops in the OpSet. Note: under a concurrent unmark of the
-                    // enclosing span, inherited typing follows that unmark rather
-                    // than re-applying the mark on the newly typed character.
+                    // every character in an expanding span adds two redundant mark
+                    // ops per character, making repeated mark scans increasingly
+                    // expensive. Note: under a concurrent unmark of the enclosing
+                    // span, inherited typing follows that unmark rather than
+                    // re-applying the mark on the newly typed character.
                     if (!rangeCoveredByMark(splicedMarks, name, desired[name], pos, pos + length)) {
                       A.mark(d, path, markRange, name, desired[name]);
                     }

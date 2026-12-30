@@ -1574,3 +1574,36 @@ test("typing inside a bold span follows a concurrent unbold of the enclosing spa
   const merged = replicaOf(A.merge(A.clone(peerA.doc), peerB.doc));
   assert.deepEqual(storedText(merged), [["axb", {}]]);
 });
+
+test("shared A.marks snapshot handles mixed bold/plain/bold tokens and multiple replacements in one transaction", () => {
+  const replica = fixture("**ab** cd **ef**");
+  const editor = editorFor(replica, "one");
+  const beforeChanges = A.getAllChanges(replica.doc).length;
+  // One transaction: insert bold+plain+bold inside **ab**, and bold inside **ef**.
+  editor.dispatch({
+    changes: [
+      {
+        from: 2,
+        insert: [Leaf.text("1", [Strong]), Leaf.text("2"), Leaf.text("3", [Strong])],
+      },
+      {
+        from: 8,
+        insert: [Leaf.text("4", [Strong])],
+      },
+    ],
+  });
+  assertInSync(editor, replica, "one", "multi-range mixed-format transaction");
+  assert.deepEqual(storedText(replica), [
+    ["a1", { strong: true }],
+    ["2", {}],
+    ["3b", { strong: true }],
+    [" cd ", {}],
+    ["e4f", { strong: true }],
+  ]);
+  const added = A.getAllChanges(replica.doc).slice(beforeChanges);
+  assert.equal(added.length, 1);
+  // 4 spliced characters ("1", "2", "3", "4") + 2 unmark ops for "2" (zero
+  // redundant mark ops for the inherited bold tokens "1", "3", and "4").
+  assert.equal(A.decodeChange(added[0]).ops.length, 6);
+  editor.binding.destroy();
+});
