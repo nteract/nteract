@@ -1,7 +1,7 @@
 // Comment reads have no writer or editor-schema dependency. Legacy tolerance
 // here projects stored content only; it never makes that content admissible.
 import * as A from "@automerge/automerge/slim";
-import { codeTextUnmarked, markerParents } from "./richtext-format.ts";
+import { codeTextUnmarked, historicalText, markerParents } from "./richtext-format.ts";
 import { PLAIN_FORMAT, plainCommentText } from "./comment-text.ts";
 import { nativeReadSpans, readChildren, readKind, readMarkdown } from "./native-read.ts";
 import {
@@ -275,15 +275,22 @@ export function commentBodyProjection(
 
 export function commentMessageState<T extends Record<string, unknown>>(
   message: A.Doc<T>,
+  baseline?: A.Doc<unknown>,
 ): (T & { spans: A.Span[] }) | (T & { content_error: "rich_text_unavailable" }) {
   try {
-    return { ...message, spans: A.spans(message, ["richText"]) };
+    return {
+      ...message,
+      spans: baseline ? historicalText(baseline, message).spans : A.spans(message, ["richText"]),
+    };
   } catch {
     return { ...message, content_error: "rich_text_unavailable" };
   }
 }
 
-export function commentThreadState(thread: CommentThread): Omit<CommentThread, "messages"> & {
+export function commentThreadState(
+  thread: CommentThread,
+  baseline?: A.Doc<unknown>,
+): Omit<CommentThread, "messages"> & {
   messages: Record<string, ReturnType<typeof commentMessageState>>;
 } {
   return {
@@ -291,7 +298,7 @@ export function commentThreadState(thread: CommentThread): Omit<CommentThread, "
     messages: Object.fromEntries(
       Object.entries(thread.messages ?? {}).map(([id, message]) => [
         id,
-        commentMessageState(message as unknown as A.Doc<Record<string, unknown>>),
+        commentMessageState(message as unknown as A.Doc<Record<string, unknown>>, baseline),
       ]),
     ),
   };

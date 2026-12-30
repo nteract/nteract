@@ -4,7 +4,7 @@ import * as A from "@automerge/automerge/slim";
 import { orderedBlockIds } from "./order.ts";
 import { projectReadComments } from "./read-comments.ts";
 import { nodeFields } from "./read-content.ts";
-import { textPath } from "./richtext-format.ts";
+import { historicalText, textPath } from "./richtext-format.ts";
 import { blockAddresses } from "./node-addresses.ts";
 import { addressedNodeIds, nodeIds } from "./node-ids.ts";
 import { readableImageIds } from "./image-ids.ts";
@@ -12,7 +12,7 @@ import { tableRowsInBlock } from "./table-rows.ts";
 import { listItemsInBlock } from "./list-items.ts";
 import { commentMessageState, commentThreadState } from "./comment-content.ts";
 import {
-  nativeRead,
+  nativeReadSpans,
   readMarkdown,
   readKind,
   readVisibleText,
@@ -33,9 +33,9 @@ export type NativeNodeEntry = {
   key: string;
   node_id: string | null;
   type: ReadKind | undefined;
-  heading_path: string[];
-  markdown: string;
-  fields: Record<string, unknown>;
+  heading_path?: string[];
+  markdown?: string;
+  fields?: Record<string, unknown>;
   fingerprint: string;
 };
 export type IndexedBlockEntry = {
@@ -140,7 +140,7 @@ function options(args: unknown): {
 export function nativeNodes(
   doc: A.Doc<PageDoc>,
   blockId: string,
-  headings: { level: number; text: string }[],
+  headings: { level: number; text: string }[] | null,
 ): NativeNodeEntry[] | null {
   // Automerge joins path segments with "/". A block with that literal in
   // its key needs the whole-block projection: a root-path cursor could
@@ -148,21 +148,30 @@ export function nativeNodes(
   if (blockId.includes("/")) return null;
   const block = doc.blocks[blockId];
   const path = textPath(blockId);
-  const tree = nativeRead(block, doc.page_id);
-  const objectId = A.getObjectId(block, "richText");
-  const entries: NativeNodeEntry[] = [];
-  let spans;
+  const baseline = headings ? null : historicalText(doc, block);
+  const objectId = baseline?.objectId ?? A.getObjectId(block, "richText");
+  const spans = baseline?.spans ?? A.spans(doc, path);
+  const tree = nativeReadSpans(spans, doc.page_id);
   let addresses;
   let ids;
   try {
-    // A historical view can still read this block by object ID after the
-    // live map has lost its key. Confirm the path before naming its nodes.
-    spans = A.spans(doc, path);
     addresses = blockAddresses(spans);
-    ids = nodeIds(doc, blockId, tree, addressedNodeIds(doc, path, addresses));
+    ids = nodeIds(doc, blockId, tree, addressedNodeIds(doc, path, addresses, baseline?.cursorAt));
   } catch {
     return null;
   }
+  const entries: NativeNodeEntry[] = tree.nodes.map((node, i) => ({
+    blockId,
+    key: `${objectId}:${ids[i].id ?? `unmarked:${i}`}`,
+    node_id: ids[i].id,
+    type: readKind(node),
+    fingerprint: canonical(readFingerprint(node, tree.metadata)),
+  }));
+  // Never match ambiguous marker identities by an index that can have shifted.
+  if (new Set(entries.map((entry) => entry.key)).size !== entries.length)
+    throw Error("Native node identities are ambiguous");
+  // Only current nodes need Markdown, heading paths and nested addresses.
+  if (!headings) return entries;
   const imageIds = readableImageIds(doc, blockId, tree, spans);
 
   let tableRowsByIndex: Map<number, import("./table-rows.ts").TableRowInfo[]> | undefined;
@@ -196,7 +205,6 @@ export function nativeNodes(
         text: readVisibleText(node),
       });
     }
-    const nodeId = ids[nodeIndex].id;
     const tableRowIds = tableRowsByIndex?.get(nodeIndex)?.map((row) => row.id);
     const listItemIds = listItemsByIndex?.get(nodeIndex)?.map((item) => item.id);
     const fieldOpts = {
@@ -207,26 +215,16 @@ export function nativeNodes(
       listItemIds,
       metadata: tree.metadata,
     };
-    entries.push({
-      blockId,
-      // A paragraph of unmarked text has no id; its index stands in.
-      key: `${objectId}:${nodeId ?? `unmarked:${nodeIndex}`}`,
-      node_id: nodeId,
-      type: readKind(node),
-      heading_path: headings.map((heading) => heading.text),
-      markdown: readMarkdown([node]),
-      fields: nodeFields(node, fieldOpts),
-      fingerprint: canonical(readFingerprint(node, tree.metadata)),
-    });
+    const entry = entries[nodeIndex];
+    entry.heading_path = headings.map((heading) => heading.text);
+    entry.markdown = readMarkdown([node]);
+    entry.fields = nodeFields(node, fieldOpts);
   });
-  // Never match ambiguous marker identities by an index that can have shifted.
-  if (new Set(entries.map((entry) => entry.key)).size !== entries.length)
-    throw Error("Native node identities are ambiguous");
   return entries;
 }
 
-function index(doc: A.Doc<PageDoc>): Map<string, IndexedBlockEntry> {
-  const headings: { level: number; text: string }[] = [];
+function index(doc: A.Doc<PageDoc>, historical = false): Map<string, IndexedBlockEntry> {
+  const headings: { level: number; text: string }[] | null = historical ? null : [];
 
   const blocks: Map<string, IndexedBlockEntry> = new Map();
   for (const id of orderedBlockIds(doc)) {
@@ -235,7 +233,7 @@ function index(doc: A.Doc<PageDoc>): Map<string, IndexedBlockEntry> {
     blocks.set(id, { block, pageId: doc.page_id, nodes });
     // A block without node ids can contain headings, but has no native
     // identity. Do not invent a heading path across that boundary.
-    if (!nodes) headings.length = 0;
+    if (!nodes && headings) headings.length = 0;
   }
   return blocks;
 }
@@ -323,7 +321,7 @@ function contentChanges(
   after: A.Doc<PageDoc>,
   writtenBy: ((id: string) => string[]) | undefined,
 ): ChangeRecord[] {
-  const previous = index(before),
+  const previous = index(before, true),
     current = index(after);
 
   for (const [id, prior] of previous) {
@@ -333,7 +331,9 @@ function contentChanges(
       !curr ||
       curr.nodes !== null ||
       String(prior.block.position ?? "") !== String(curr.block.position ?? "") ||
-      blockMarkdown(prior.block, prior.pageId) !== blockMarkdown(curr.block, curr.pageId)
+      readMarkdown(
+        nativeReadSpans(historicalText(before, prior.block).spans, prior.pageId).nodes,
+      ) !== blockMarkdown(curr.block, curr.pageId)
     )
       throw Error("Unindexed block changed");
   }
@@ -352,7 +352,7 @@ function contentChanges(
     changes.push(...(by ? entries.map((entry) => ({ ...entry, written_by: by })) : entries));
   };
   const previousNotes = new Map(
-    footnoteDefinitions(before, referencedFootnotes(before)).map((note) => [
+    footnoteDefinitions(before, referencedFootnotes(before, true), true).map((note) => [
       note.note_id,
       note.markdown,
     ]),
@@ -377,12 +377,13 @@ function contentChanges(
  * current projection of one thread.
  */
 function commentChanges(
-  prior: Record<string, CommentThread>,
+  baseline: A.Doc<CommentsDoc>,
   current: Record<string, CommentThread>,
   mode: CommentsChangeMode,
   project: (id: string, messages: boolean) => ReadCommentThread,
 ): Record<string, unknown>[] {
   if (mode === "none") return [];
+  const prior = baseline.threads ?? {};
 
   const changes: Record<string, unknown>[] = [];
   for (const id of Object.keys(prior))
@@ -390,7 +391,8 @@ function commentChanges(
   for (const id of Object.keys(current)) {
     if (
       Object.hasOwn(prior, id) &&
-      canonical(commentThreadState(prior[id])) === canonical(commentThreadState(current[id]))
+      canonical(commentThreadState(prior[id], baseline)) ===
+        canonical(commentThreadState(current[id]))
     )
       continue;
     const thread = project(id, mode === "all") as ReadCommentThread & {
@@ -404,7 +406,7 @@ function commentChanges(
       thread.messages = (thread.messages ?? []).filter(
         (message) =>
           !Object.hasOwn(priorMessages, message.id) ||
-          canonical(commentMessageState(priorMessages[message.id])) !==
+          canonical(commentMessageState(priorMessages[message.id], baseline)) !==
             canonical(commentMessageState(currentMessages[message.id])),
       );
       thread.removed_message_ids = Object.keys(priorMessages).filter(
@@ -418,27 +420,6 @@ function commentChanges(
     });
   }
   return changes;
-}
-
-/**
- * An owned historical view of `doc` at `heads`, or null when it can't be
- * opened. Free `owned` when done.
- */
-function historical<T>(doc: A.Doc<T>, heads: A.Heads): { owned: A.Doc<T>; view: A.Doc<T> } | null {
-  let owned: A.Doc<T> | undefined;
-  try {
-    // In the pinned SDK, rich-text paths and getObjectId(prop) resolve map fields
-    // against the underlying handle before applying a view's heads. An owned fork
-    // at the baseline also handles deleted/replaced objects correctly. Never free
-    // the shared A.view itself; only this separate clone belongs to the projector.
-    owned = A.clone(A.view(doc, heads));
-    // clone applies patches onto the supplied view and can retain its nested
-    // objects' original-handle metadata. Rematerialize against the owned fork.
-    return { owned, view: A.view(owned, A.getHeads(owned)) };
-  } catch {
-    if (owned) A.free(owned);
-    return null;
-  }
 }
 
 const sameHeads = (a: A.Heads, b: A.Heads) => canonical([...a].sort()) === canonical([...b].sort());
@@ -476,18 +457,12 @@ function commentsDocChanges(
       "The comments baseline is unavailable. Read the Page or list_page_comments to establish a new comment_revision baseline.",
     );
   if (sameHeads(since, A.getHeads(commentsDoc))) return { comments: [] };
-  const before = historical(commentsDoc, since);
-  if (!before)
-    fail(
-      409,
-      "resync_required",
-      "The comments baseline cannot be opened. Read the Page or list_page_comments to establish a new comment_revision baseline.",
-    );
   try {
+    const before = A.view(commentsDoc, since);
     const project = (id: string, messages: boolean) =>
       projectReadComments(page, { thread_ids: [id], include_messages: messages }, commentsDoc)[0];
     return {
-      comments: commentChanges(before.view.threads ?? {}, commentsDoc.threads ?? {}, mode, project),
+      comments: commentChanges(before, commentsDoc.threads ?? {}, mode, project),
     };
   } catch (error) {
     const err = (error && typeof error === "object" ? error : null) as { code?: string } | null;
@@ -497,8 +472,6 @@ function commentsDocChanges(
       "resync_required",
       'Comment changes cannot be projected from this baseline. Retry with comments: "none" for content-only changes, then read current comments. No partial delta was returned.',
     );
-  } finally {
-    A.free(before.owned);
   }
 }
 
@@ -689,45 +662,36 @@ export function projectReadChanges(
     };
   // The common polling case needs no historical backend or content projection.
   if (!sameHeads(settings.heads, heads)) {
-    const before = historical(doc, settings.heads);
-    if (!before)
+    let before: A.Doc<PageDoc>;
+    let changes: ChangeRecord[];
+
+    let written: ReturnType<typeof attribution> | null = null;
+    try {
+      before = A.view(doc, settings.heads);
+      written =
+        attributed && writerOf && resolvedHistory?.changes
+          ? attribution(doc, resolvedHistory.changes, writerOf)
+          : null;
+      changes = contentChanges(before, doc, written?.writtenBy);
+    } catch {
       fail(
         409,
         "resync_required",
-        "The baseline revision cannot be opened. Read the current Page or outline to establish a new baseline.",
+        "Content changes cannot be projected from this baseline. Read the current Page or outline to establish a new baseline. No partial delta was returned.",
       );
-    try {
-      let changes: ChangeRecord[];
-
-      let written: ReturnType<typeof attribution> | null = null;
-      try {
-        written =
-          attributed && writerOf && resolvedHistory?.changes
-            ? attribution(doc, resolvedHistory.changes, writerOf)
-            : null;
-        changes = contentChanges(before.view, doc, written?.writtenBy);
-      } catch {
-        fail(
-          409,
-          "resync_required",
-          "Content changes cannot be projected from this baseline. Read the current Page or outline to establish a new baseline. No partial delta was returned.",
-        );
-      }
-      const titleChanged = before.view.title !== doc.title;
-      const table = written
-        ? writerTable(changes, titleChanged && written.title, written.writer)
-        : null;
-      payload = {
-        ...payload,
-        title_changed: titleChanged,
-        ...(titleChanged ? { title: doc.title } : {}),
-        ...(table?.title && { title_written_by: table.title }),
-        changes: table ? table.changes : changes,
-        ...(table && { writers: table.writers }),
-      };
-    } finally {
-      A.free(before.owned);
     }
+    const titleChanged = before.title !== doc.title;
+    const table = written
+      ? writerTable(changes, titleChanged && written.title, written.writer)
+      : null;
+    payload = {
+      ...payload,
+      title_changed: titleChanged,
+      ...(titleChanged ? { title: doc.title } : {}),
+      ...(table?.title && { title_written_by: table.title }),
+      changes: table ? table.changes : changes,
+      ...(table && { writers: table.writers }),
+    };
   }
   const size = encoder.encode(JSON.stringify(payload)).byteLength;
   if (size > settings.maxBytes)

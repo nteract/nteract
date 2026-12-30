@@ -2,7 +2,8 @@ import * as A from "@automerge/automerge/slim";
 import { NOTE_ID, noteKey } from "./footnote-ref.ts";
 import { parseInlineMarkdown } from "./markdown-inline.ts";
 import { updateSpansConfig } from "./marks.ts";
-import { nativeRead, readMarkdown } from "./native-read.ts";
+import { nativeRead, nativeReadSpans, readMarkdown } from "./native-read.ts";
+import { historicalText } from "./richtext-format.ts";
 import { refused } from "./edit-refusals.ts";
 import { documentFeatures, stampFeatures, stampSpans } from "./schema-features.ts";
 import { orderedBlockIds } from "./order.ts";
@@ -45,18 +46,23 @@ export function noteBody(doc: PageDoc, id: string) {
   return value as { richText: string };
 }
 
-export function footnoteDefinitions(doc: PageDoc, ids: Iterable<string>) {
+export function footnoteDefinitions(doc: PageDoc, ids: Iterable<string>, historical = false) {
   return Array.from(new Set(ids), (note_id) => {
     const body = noteBody(doc, note_id);
-    return { note_id, markdown: body ? readMarkdown(nativeRead(body).nodes) : null };
+    if (!body) return { note_id, markdown: null };
+    const tree = historical ? nativeReadSpans(historicalText(doc, body).spans) : nativeRead(body);
+    return { note_id, markdown: readMarkdown(tree.nodes) };
   });
 }
 
-export function referencedFootnotes(doc: PageDoc) {
+export function referencedFootnotes(doc: PageDoc, historical = false) {
   if (!documentFeatures(doc).includes("footnotes")) return [];
   const ids = new Set<string>();
   for (const block of orderedBlockIds(doc)) {
-    for (const span of A.spans(doc, ["blocks", block, "richText"])) {
+    const spans = historical
+      ? historicalText(doc, doc.blocks[block]).spans
+      : A.spans(doc, ["blocks", block, "richText"]);
+    for (const span of spans) {
       if (span.type === "block" && String(span.value.type) === "footnote-ref") {
         const id = String((span.value.attrs as { note_id?: unknown })?.note_id);
         if (NOTE_ID.test(id)) ids.add(id);
