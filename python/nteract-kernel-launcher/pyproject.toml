@@ -29,4 +29,6 @@ dev = [
     "numpy>=2.2.6",
     "narwhals>=1.0",
     "panel>=1.9,<2",
+    # markdown-it-py 4.4 calls LinkifyIt.pretest, removed in linkify-it-py 3.
+    "linkify-it-py<3",
 ]
