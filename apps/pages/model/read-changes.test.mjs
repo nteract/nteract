@@ -418,6 +418,23 @@ test("heading paths use current titles when both a section and its prose changed
   );
 });
 
+test("dense historical blocks resolve marker cursors in bulk across marks and surrogate pairs", (t) => {
+  const doc = page(Array.from({ length: 64 }, (_, i) => `Line **${i}** \u{1D11E}`).join("\n\n"));
+  const original = nodeAddresses(doc, "one");
+  const heads = A.getHeads(doc);
+  const live = A.change(doc, (draft) => {
+    A.splice(draft, textPath("one"), 0, 10);
+    delete draft.blocks.one;
+  });
+  const cursor = t.mock.method(A.getBackend(live), "getCursor");
+  const delta = read(live, heads);
+  assert.deepEqual(
+    delta.changes.map((entry) => entry.node_id),
+    original,
+  );
+  assert.ok(cursor.mock.callCount() < 4);
+});
+
 test("replaced native text objects retain the original deletion cursors without a fork", (t) => {
   let doc = page();
   const before = A.getHeads(doc);

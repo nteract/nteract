@@ -4,7 +4,7 @@ import * as A from "@automerge/automerge/slim";
 import { orderedBlockIds } from "./order.ts";
 import { projectReadComments } from "./read-comments.ts";
 import { nodeFields } from "./read-content.ts";
-import { historicalText, textPath } from "./richtext-format.ts";
+import { historicalText, MAX_FLOW_BLOCK_LENGTH, textPath } from "./richtext-format.ts";
 import { blockAddresses } from "./node-addresses.ts";
 import { addressedNodeIds, nodeIds } from "./node-ids.ts";
 import { readableImageIds } from "./image-ids.ts";
@@ -129,6 +129,46 @@ function options(args: unknown): {
   };
 }
 
+// A historical getCursor walks the text up to the requested offset. For
+// dense blocks, read the sequence once. Cap the temporary key array by
+// limiting this path to ordinary flow blocks, not arbitrary imported text.
+function markerCursors(
+  doc: A.Doc<PageDoc>,
+  text: ReturnType<typeof historicalText>,
+  addresses: ReturnType<typeof blockAddresses>,
+) {
+  if (addresses.nodes.length < 8 || addresses.length > MAX_FLOW_BLOCK_LENGTH * 2)
+    return text.cursorAt;
+  const backend = A.getBackend(doc);
+  const keys = backend.keys(text.objectId, A.getHeads(doc));
+  const markers = new Map<number, A.Cursor>();
+  let offset = 0;
+  let i = 0;
+  for (const span of text.spans) {
+    if (span.type === "text") {
+      // One key per Unicode scalar, but addresses count UTF-16 units.
+      for (const _char of span.value) i++;
+      offset += span.value.length;
+      continue;
+    }
+    // keys also includes zero-width marks. Only a block marker is a map;
+    // its creation ID is the default forward cursor at that position.
+    while (i < keys.length) {
+      const key = keys[i++];
+      try {
+        if (backend.objInfo(key).type !== "map") return text.cursorAt;
+        markers.set(offset, key);
+        break;
+      } catch {
+        // Scalar and mark keys are not object IDs.
+      }
+    }
+    if (!markers.has(offset)) return text.cursorAt;
+    offset++;
+  }
+  return (at: number) => markers.get(at) ?? text.cursorAt(at);
+}
+
 // A node's identity is its text object plus its node_id
 // (model/node-ids.ts), which survives text and mark changes and earlier
 // insertions. Destroying a marker can produce
@@ -156,7 +196,8 @@ export function nativeNodes(
   let ids;
   try {
     addresses = blockAddresses(spans);
-    ids = nodeIds(doc, blockId, tree, addressedNodeIds(doc, path, addresses, baseline?.cursorAt));
+    const cursorAt = baseline ? markerCursors(doc, baseline, addresses) : undefined;
+    ids = nodeIds(doc, blockId, tree, addressedNodeIds(doc, path, addresses, cursorAt));
   } catch {
     return null;
   }
