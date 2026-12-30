@@ -395,13 +395,9 @@ test("Page root admission validates root keys, title, page_id immutability, and 
     d.schema = { features: ["comments-doc"] };
   });
 
-  // Valid root writes: title text/RawString and known additive schema stamps.
+  // Valid root writes: Automerge text title and known additive schema stamps.
   assert.equal(
     judge(base, (d) => (d.title = "Updated")),
-    null,
-  );
-  assert.equal(
-    judge(base, (d) => (d.title = new A.RawString("Raw title"))),
     null,
   );
   assert.equal(
@@ -409,16 +405,22 @@ test("Page root admission validates root keys, title, page_id immutability, and 
     null,
   );
 
-  // Unknown root keys, malformed title, and page_id mutation/deletion are refused.
+  // Unknown root keys, non-text title (including RawString), and page_id mutation/deletion are refused.
   for (const [label, edit] of [
     ["unknown root key", (d) => (d.attackerKey = "junk")],
+    ["raw-string title", (d) => (d.title = new A.RawString("Raw title"))],
     ["numeric title", (d) => (d.title = 12345)],
     ["object title", (d) => (d.title = { text: "bad" })],
     ["deleted title", (d) => delete d.title],
     ["changed page_id", (d) => (d.page_id = "other")],
     ["deleted page_id", (d) => delete d.page_id],
     ["malformed schema scalar", (d) => (d.schema = 5)],
+    ["malformed schema RawString", (d) => (d.schema = new A.RawString("x"))],
+    ["malformed schema Date", (d) => (d.schema = new Date(0))],
+    ["malformed schema Uint8Array", (d) => (d.schema = new Uint8Array([1]))],
+    ["malformed schema Counter", (d) => (d.schema = new A.Counter(1))],
     ["malformed features string", (d) => (d.schema = { features: "notalist" })],
+    ["malformed features map", (d) => (d.schema = { features: { a: "strike" } })],
     ["malformed features entry", (d) => (d.schema = { features: [123] })],
     ["invalid feature id syntax", (d) => (d.schema = { features: ["comments-doc", "BAD ID!"] })],
     ["deleted schema stamp", (d) => delete d.schema],
@@ -428,6 +430,30 @@ test("Page root admission validates root keys, title, page_id immutability, and 
     const refused = judge(base, edit);
     assert.equal(refused?.code, INVALID_BLOCK, label);
   }
+
+  // Non-map schema scalars are refused on unstamped Pages too.
+  const unstamped = page(1);
+  for (const [label, edit] of [
+    ["unstamped RawString schema", (d) => (d.schema = new A.RawString("x"))],
+    ["unstamped Date schema", (d) => (d.schema = new Date(0))],
+    ["unstamped Uint8Array schema", (d) => (d.schema = new Uint8Array([1]))],
+    ["unstamped Counter schema", (d) => (d.schema = new A.Counter(1))],
+  ]) {
+    const refused = judge(unstamped, edit);
+    assert.equal(refused?.code, INVALID_BLOCK, label);
+  }
+
+  // A losing concurrent replacement at the same features list index is still judged.
+  const withTwo = A.change(base, { time: 0 }, (d) => {
+    d.schema.features.push("strike");
+  });
+  const winner = A.change(A.clone(withTwo, { actor: actor(9) }), { time: 0 }, (d) => {
+    d.schema.features[1] = "strike";
+  });
+  const loser = A.change(A.clone(withTwo, { actor: actor(2) }), { time: 0 }, (d) => {
+    d.schema.features[1] = "from-the-future";
+  });
+  assert.equal(admit(winner, loser)?.code, UNSUPPORTED_FEATURE);
 
   // Well-formed unknown feature ID gets unsupported_feature.
   const unknown = judge(base, (d) => d.schema.features.push("from-the-future"));

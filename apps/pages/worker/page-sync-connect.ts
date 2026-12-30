@@ -112,17 +112,22 @@ export async function waitForHeads(
   if (!features) throw new HttpError(400, "Invalid schema_features");
   const refusal = () => {
     // The Page's stamp gates both documents; a derived target (e.g. comments)
-    // gates writes with its own stamp too.
+    // gates writes with its own stamp too, scoped so the viewer keeps Page
+    // editing open when only comments use an unsupported feature.
     const pageDoc = loadedPageValue(host.handle, "document handle").doc();
+    const pageMissing = missingFeatures(documentFeatures(pageDoc), features);
+    if (pageMissing.length)
+      return withAdmissionReason(schemaUnsupported(pageMissing), "schema_unsupported");
     const targetDoc = handle.doc();
-    const stamp =
-      targetDoc === pageDoc
-        ? documentFeatures(pageDoc)
-        : [...documentFeatures(pageDoc), ...documentFeatures(targetDoc)];
-    const missing = missingFeatures(stamp, features);
-    return missing.length
-      ? withAdmissionReason(schemaUnsupported(missing), "schema_unsupported")
-      : null;
+    if (targetDoc !== pageDoc) {
+      const targetMissing = missingFeatures(documentFeatures(targetDoc), features);
+      if (targetMissing.length) {
+        const error = schemaUnsupported(targetMissing);
+        (error.details as { features: readonly string[]; document?: string }).document = "comments";
+        return withAdmissionReason(error, "schema_unsupported");
+      }
+    }
+    return null;
   };
   const refused = refusal();
   if (refused) throw refused;

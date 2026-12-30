@@ -1203,6 +1203,10 @@ export function errorResponse(error: unknown, stage: string = "request"): Respon
         Array.isArray(details?.features) && {
           unsupported_features: details.features.slice(0, 32).map((id) => String(id).slice(0, 64)),
         }),
+      ...(code === "schema_unsupported" &&
+        details?.document === "comments" && {
+          document: "comments",
+        }),
       // A refused source write names the source and its current revision,
       // null when the source doesn't exist.
       ...(["stale_source", "source_not_found", "modified_source"].includes(code) &&

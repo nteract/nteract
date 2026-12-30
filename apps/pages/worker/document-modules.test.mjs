@@ -146,11 +146,12 @@ test("the host admits, refuses, accounts and gates a third type by asking its mo
     assert.deepEqual(f.refusals, [{ kind: "notes", code: "notes_refused" }]);
 
     // The module's own stamp gates writes: a build without its feature is
-    // refused before the module is asked.
+    // refused non-fatally before the module is asked, keeping the shared socket open.
     const stale = connect(f.plain, [...BUILD_FEATURES], "account:bob");
     const gated = await stale.write(id, seed, (d) => (d.lines.b = "two"));
     assert.equal(gated.t, "refused");
     assert.equal(gated.code, "schema_unsupported");
+    assert.equal(gated.fatal, false);
     assert.equal(notes.asked.admit, 2);
     assert.equal((await f.plain.host.document(treeOf(id))).lines.b, undefined);
   } finally {

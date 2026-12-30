@@ -473,6 +473,58 @@ test("an unknown feature on the comments document holds only comments read-only,
   );
 });
 
+test("a comments-only schema_unsupported receipt refusal keeps Page editing open and re-checkpoints after later Page edits", async (t) => {
+  const { session: s } = session(t, stamp(unstamped(), ["comments-doc"]), {
+    buildFeatures: ["comments-doc"],
+  });
+  s.identity = { principal: "dev" };
+  s.repo = { flush: async () => {} };
+  s.connection = { documentId: "doc" };
+  s.localPage = { pending: true };
+  let checkpoints = 0;
+  s.persistLocal = async () => {
+    checkpoints++;
+  };
+  s.requestWithRenewal = async () => {
+    throw Object.assign(Error("refused"), {
+      status: 409,
+      code: "schema_unsupported",
+      document: "comments",
+    });
+  };
+  s.scheduleReceiptRetry = () => {};
+  await s.saveReceipt();
+
+  assert.equal(s.canWrite, true, "Page remains editable after comments-only receipt refusal");
+  assert.equal(s.canComment, false, "comments become read-only");
+  assert.equal(s.schemaHold, "refused");
+
+  const host = new SessionHost();
+  const gate = new ReloadGate({ scheduler: new VirtualTimeScheduler() });
+  gate.watch(host);
+  host.install(s, host.generation, "dev");
+
+  // First reload writes checkpoint #1 (without acceptCheckpoints, stops to ask).
+  const first = await gate.reload({ reload: () => {} });
+  assert.equal(first.ok, false);
+  assert.equal(checkpoints, 1);
+  assert.equal(s.schemaHold, "written");
+
+  // User makes another Page edit while comments remain read-only.
+  s.change((draft) => A.updateText(draft, ["title"], "Edited after checkpoint"));
+  assert.equal(s.schemaHold, "refused", "newer Page edit invalidates the old checkpoint");
+
+  // Second reload must write a fresh checkpoint #2 before reloading.
+  let reloaded = false;
+  const second = await gate.reload({
+    reload: () => (reloaded = true),
+    acceptCheckpoints: true,
+  });
+  assert.deepEqual(second, { ok: true });
+  assert.equal(reloaded, true);
+  assert.equal(checkpoints, 2);
+});
+
 test("the schema checkpoint's IndexedDB transaction commits before the session reports written", async (t) => {
   const { session: s, doc } = session(t, unstamped(), { buildFeatures: [] });
   const identity = { principal: "account:schema-idb" };

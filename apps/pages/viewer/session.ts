@@ -20,7 +20,7 @@ import {
   take,
   timer,
 } from "rxjs";
-import { documentIdToBinary } from "../shared/automerge-url.ts";
+import { documentIdToBinary, treeIdForDocument } from "../shared/automerge-url.ts";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore } from "../sync/doc-store.ts";
 import { IdbByteStore } from "../sync/idb-byte-store.ts";
@@ -132,6 +132,7 @@ function failureInfo(value: unknown) {
   return {
     message: typeof record.message === "string" ? record.message : String(value),
     code: typeof record.code === "string" ? record.code : undefined,
+    document: typeof record.document === "string" ? record.document : undefined,
     status: typeof record.status === "number" ? record.status : undefined,
     retryAfterMs: typeof record.retryAfterMs === "number" ? record.retryAfterMs : undefined,
     admission: admit && {
@@ -1575,16 +1576,34 @@ export class PageSession {
    * undefined unless the schema gate holds edits the host won't accept;
    * otherwise `refused` until a checkpoint for the reload is written, then
    * `writing`, `written` or `failed`. */
+  /** Current Page and comments heads captured by `schemaCheckpoint`. Under
+   * decoupled Page/comments gates, Page edits can still land after a
+   * comments-only checkpoint, so a written checkpoint is valid only while its
+   * captured heads still match. */
+  schemaCheckpointHeads: string | null = null;
+  #schemaHeadsKey(): string {
+    const pageHeads = this.doc ? A.getHeads(this.doc).join(",") : "";
+    const commentHeads = this.commentsDoc ? A.getHeads(this.commentsDoc).join(",") : "";
+    return `${pageHeads}|${commentHeads}`;
+  }
   get schemaHold() {
     if (this.schemaGate.editable || !this.recoveryPending) return undefined;
+    if (
+      this.schemaCheckpoint === "written" &&
+      this.schemaCheckpointHeads !== this.#schemaHeadsKey()
+    )
+      return "refused";
     return this.schemaCheckpoint ?? "refused";
   }
   /** Write every local edit to this browser's store so a reload can go ahead
-   * without the host's receipt. The schema gate keeps the replica read-only,
-   * so no later local edit can escape the checkpoint. */
+   * without the host's receipt. Fences completion against the captured heads
+   * so a Page edit landing during or after a comments-only checkpoint forces
+   * a fresh checkpoint before reload. */
   checkpointForSchema() {
     if (this.schemaCheckpoint === "writing") return this.schemaCheckpointing;
+    const captured = this.#schemaHeadsKey();
     this.schemaCheckpoint = "writing";
+    this.schemaCheckpointHeads = null;
     this.emit();
     this.schemaCheckpointing = (async () => {
       let written = false;
@@ -1596,7 +1615,17 @@ export class PageSession {
         // Reported as failed below; the edits stay in this tab.
       }
       if (!this.alive) return;
-      this.schemaCheckpoint = written ? "written" : "failed";
+      if (written && this.#schemaHeadsKey() === captured) {
+        this.schemaCheckpoint = "written";
+        this.schemaCheckpointHeads = captured;
+      } else if (written) {
+        // A newer local edit landed while this checkpoint was writing.
+        this.schemaCheckpoint = undefined;
+        this.schemaCheckpointHeads = null;
+      } else {
+        this.schemaCheckpoint = "failed";
+        this.schemaCheckpointHeads = null;
+      }
       this.emit();
     })();
     return this.schemaCheckpointing;
@@ -2076,6 +2105,13 @@ export class PageSession {
   observeRefusal(evidence: SyncRefusalEvent) {
     if (!this.alive || this.hidden || !evidence.correlated) return;
     this.refusalEvidence = evidence;
+    if (
+      evidence.code === "schema_unsupported" &&
+      !evidence.fatal &&
+      this.commentsHandle?.documentId &&
+      evidence.doc === treeIdForDocument(this.commentsHandle.documentId)
+    )
+      this.stepCommentsSchema({ type: "refused" });
     this.emit();
   }
   /** Every copy of this Page the person can download, as one bundle: every
@@ -3234,6 +3270,11 @@ export class PageSession {
         // first stamps, in the same change.
         stampFeatures(doc);
       });
+      if (this.schemaCheckpoint === "written") {
+        this.schemaCheckpoint = undefined;
+        this.schemaCheckpointHeads = null;
+        this.emit();
+      }
       this.queueSaved({ edit: true });
       const receipt = this.receiptState;
       Promise.resolve(stored).catch((error) => {
@@ -4263,8 +4304,9 @@ export class PageSession {
         if (refusal) await this.applyRefusal(refusal);
         if (info.code === "schema_unsupported") {
           // Retrying can't help: these edits need a build with the feature.
-          // The schema notice explains it; no second banner.
-          this.stepSchema({ type: "refused" });
+          // Scope comments-only refusals to comments so Page editing stays open.
+          if (info.document === "comments") this.stepCommentsSchema({ type: "refused" });
+          else this.stepSchema({ type: "refused" });
           this.syncStatus({
             type: "stalled",
             revision: receipt,

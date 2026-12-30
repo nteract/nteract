@@ -941,9 +941,13 @@ test("a change that removes a feature from the comments schema stamp is refused"
     d.schema.features[0] = "strike";
   });
   assert.equal(untouched.ok, true, JSON.stringify(untouched.reason));
-  // Malformed schema stamps are invalid_value rather than unsupported_feature.
+  // Malformed schema stamps (including non-map Automerge scalars) are invalid_value.
   for (const [label, corrupt] of [
     ["scalar schema", (d) => (d.schema = 5)],
+    ["RawString schema", (d) => (d.schema = new A.RawString("x"))],
+    ["Date schema", (d) => (d.schema = new Date(0))],
+    ["Uint8Array schema", (d) => (d.schema = new Uint8Array([1]))],
+    ["Counter schema", (d) => (d.schema = new A.Counter(1))],
     ["non-array features", (d) => (d.schema = { features: "notalist" })],
     ["invalid feature id", (d) => (d.schema = { features: ["strike", "BAD ID!"] })],
   ]) {
@@ -951,6 +955,41 @@ test("a change that removes a feature from the comments schema stamp is refused"
     assert.equal(refused.ok, false, label);
     assert.equal(refused.reason.code, REJECTION.INVALID_VALUE, label);
   }
+  // A losing concurrent replacement at the same features list index is still caught.
+  const win = A.change(A.clone(stamped, { actor: "ff".repeat(16) }), (d) => {
+    d.schema.features[0] = "strike";
+  });
+  const lose = changesOf(stamped, (d) => {
+    d.schema.features[0] = "from-the-future";
+  });
+  const indexConflict = admitCommentChanges(win, lose, BOB, { role: "commenter" });
+  assert.equal(indexConflict.ok, false);
+  assert.equal(indexConflict.reason.code, REJECTION.UNSUPPORTED_FEATURE);
+  A.free(win);
+});
+
+test("a newer client writing an unknown mark alongside its feature stamp gets non-blocking unsupported_feature", () => {
+  const { doc, ids } = seed();
+  const result = admit(doc, BOB, "commenter", (d) => {
+    d.schema = { features: ["future-mark"] };
+    d.threads[ids.aliceThread].messages.futureMsg = {
+      richText: "",
+      author: who(BOB),
+      createdAt: now(),
+      deletedAt: null,
+    };
+    const path = ["threads", ids.aliceThread, "messages", "futureMsg", "richText"];
+    A.updateSpans(d, path, [
+      {
+        type: "block",
+        value: { type: new A.ImmutableString("paragraph"), parents: [], attrs: {}, isEmbed: false },
+      },
+      { type: "text", value: "hello", marks: { "future-mark": true } },
+    ]);
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason.code, REJECTION.UNSUPPORTED_FEATURE);
+  assert.equal(BLOCKING.has(result.reason.code), false);
 });
 
 test("honest concurrent edits by the same author that merge empty or oversized get non-blocking merge_conflict", () => {
@@ -969,6 +1008,20 @@ test("honest concurrent edits by the same author that merge empty or oversized g
   assert.equal(mergedEmpty.ok, false);
   assert.equal(mergedEmpty.reason.code, REJECTION.MERGE_CONFLICT);
   assert.equal(BLOCKING.has(mergedEmpty.reason.code), false);
+
+  // Follow-up unrelated action (resolving the thread or replying) on top of the
+  // merged empty state still gets non-blocking MERGE_CONFLICT, never blocking INVALID_VALUE.
+  const mergedReplica = A.applyChanges(A.clone(first.next), editB)[0];
+  const withResolve = A.change(A.clone(mergedReplica), (d) => {
+    d.threads[ids.bobThread].status = { value: "resolved", at: now() };
+  });
+  const resolveBatch = A.getChanges(first.next, withResolve);
+  const afterResolve = admitCommentChanges(first.next, resolveBatch, BOB, { role: "commenter" });
+  assert.equal(afterResolve.ok, false);
+  assert.equal(afterResolve.reason.code, REJECTION.MERGE_CONFLICT);
+  assert.equal(BLOCKING.has(afterResolve.reason.code), false);
+  A.free(mergedReplica);
+  A.free(withResolve);
   A.free(first.next);
 
   // Case 2: two valid 9,000-char edits merge past the 16,000-char limit.

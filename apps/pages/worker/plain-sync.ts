@@ -978,10 +978,16 @@ export class PlainSync {
     live: HostAutomergeDoc,
     fresh: readonly Uint8Array[],
   ) {
-    const stamps = [this.pageFeatures(), ...(module.featureStamps?.(live) ?? [])];
-    for (const stamp of stamps) {
+    const pageMissing = missingFeatures(this.pageFeatures(), conn.features ?? []);
+    if (pageMissing.length) throw refusalFrom(schemaUnsupported(pageMissing));
+    for (const stamp of module.featureStamps?.(live) ?? []) {
       const missing = missingFeatures(stamp, conn.features ?? []);
-      if (missing.length) throw refusalFrom(schemaUnsupported(missing));
+      if (missing.length) {
+        // A derived document's own stamp (e.g. comments) gates only writes to
+        // that document; keep the shared socket open for Page editing.
+        const error = schemaUnsupported(missing);
+        throw new Refusal(error.code, error.message, { fatal: false });
+      }
     }
     const manifest = this.host.store.manifest(doc.id);
     const stored =

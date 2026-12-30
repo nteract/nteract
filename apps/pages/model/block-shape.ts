@@ -208,8 +208,10 @@ function rootShapeRefusal(
       if (!ids.length || ids.some(([type]) => type !== "text" && type !== "str"))
         return refusal("A Page's page_id must be text");
     } else if (key === "title") {
+      // Title writers (`title-selection.ts`, `model/page.ts` `A.updateText`)
+      // require an Automerge `text` object; a raw string would break later edits.
       const titles = backend.getAll("_root", "title");
-      if (!titles.length || titles.some(([type]) => type !== "text" && type !== "str"))
+      if (!titles.length || titles.some(([type]) => type !== "text"))
         return refusal("A Page's title must be text");
     } else if (key === "schema") {
       const stamp = schemaStampRefusal(after, {

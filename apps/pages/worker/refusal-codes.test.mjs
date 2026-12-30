@@ -317,6 +317,7 @@ test("a comment receipt refused for a comments-only unsupported feature answers 
   assert.deepEqual(refused.body, {
     error: "This Page uses features this version doesn't support. Reload to update.",
     code: "schema_unsupported",
+    document: "comments",
   });
   assert.ok(Date.now() - started < 2_000, "refuses immediately without waiting 10s");
 });

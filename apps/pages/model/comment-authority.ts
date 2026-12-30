@@ -26,6 +26,8 @@ export type AdmissionPlan = {
   newMessages: EntitySet;
   editedMessages: EntitySet;
   contentWrites: EntitySet;
+  /** Change hashes in `fresh` that touched content (`richText`/`bodyFormat`) per message. */
+  contentWriteChanges: Map<string, Map<string, Set<string>>>;
   status: Set<string>;
   anchors: Set<string>;
   schema: boolean;
@@ -35,7 +37,8 @@ export type AdmissionContext = {
   role: string;
   features: readonly string[];
   admitted: A.Doc<unknown>;
-  batchHeads: readonly string[];
+  currentHash: string;
+  changeDeps: ReadonlyMap<string, readonly string[]>;
   read: (container: unknown, key: string) => unknown;
   thread: (threadId: string) => unknown;
   plan: AdmissionPlan;
@@ -78,8 +81,11 @@ export type AdmissionStats = {
  *
  * Cost per batch: constant in document size per operation (one cached
  * `objInfo` lookup and at most one pre-batch read), plus one bounded
- * validation per touched entity. `A.clone` and `applyChanges` are linear in
- * document size; adopting `next` keeps that to one clone per batch.
+ * validation per touched entity (and, only when an edited message fails span
+ * validation, one historical `A.view` per maximal content-writing head of that
+ * message to distinguish a concurrent merge conflict from an invalid edit).
+ * `A.clone` and `applyChanges` are linear in document size; adopting `next`
+ * keeps that to one clone per batch.
  *
  * One rejected change rejects the batch. `admitted` is never modified.
  */
@@ -569,17 +575,65 @@ function checkMessageOperation(
   if (typeof field !== "string" || !(MESSAGE_EDITABLE as readonly string[]).includes(field))
     reject(REJECTION.UNKNOWN_PATH, "Unknown message field", where);
   allowed(ctx, "edit", thread, before, REJECTION.NOT_MESSAGE_AUTHOR, where);
-  if ((CONTENT_FIELDS as readonly string[]).includes(field))
+  if ((CONTENT_FIELDS as readonly string[]).includes(field)) {
     ctx.plan.contentWrites.add(threadId, messageId);
+    let byMessage = ctx.plan.contentWriteChanges.get(threadId);
+    if (!byMessage) ctx.plan.contentWriteChanges.set(threadId, (byMessage = new Map()));
+    let hashes = byMessage.get(messageId);
+    if (!hashes) byMessage.set(messageId, (hashes = new Set()));
+    hashes.add(ctx.currentHash);
+  }
   ctx.plan.editedMessages.add(threadId, messageId);
+}
+
+/**
+ * Maximal heads among `hashes` (hashes not listed as a dependency of another
+ * hash in the same set). Used to judge only the changes that actually wrote a
+ * conflicted message's content, excluding later unrelated descendant actions.
+ */
+function maximalHeads(
+  hashes: ReadonlySet<string> | undefined,
+  changeDeps: ReadonlyMap<string, readonly string[]>,
+): string[] {
+  if (!hashes || hashes.size === 0) return [];
+  const superseded = new Set<string>();
+  for (const hash of hashes) {
+    const stack = [...(changeDeps.get(hash) ?? [])];
+    const visited = new Set<string>();
+    while (stack.length) {
+      const dep = stack.pop()!;
+      if (visited.has(dep)) continue;
+      visited.add(dep);
+      if (hashes.has(dep)) superseded.add(dep);
+      const next = changeDeps.get(dep);
+      if (next) stack.push(...next);
+    }
+  }
+  return [...hashes].filter((hash) => !superseded.has(hash));
 }
 
 function finalize(after: A.Doc<unknown>, plan: AdmissionPlan, ctx: AdmissionContext): void {
   const { principal } = ctx;
   const threads = (after as { threads?: unknown }).threads;
+  if (!isMap(threads)) reject(REJECTION.INVALID_VALUE, "threads must be a map");
+  // Check the resulting schema stamp BEFORE feature-dependent entity/span
+  // validation so a newer client writing a new mark or anchor alongside its
+  // feature stamp receives non-blocking `unsupported_feature` rather than
+  // blocking `invalid_value`. Ownership/authority checks already ran per op.
+  if (plan.schema) {
+    const refused = schemaStampRefusal(after, { before: ctx.admitted, known: ctx.features });
+    if (refused) {
+      const code =
+        refused.kind === "removed"
+          ? REJECTION.IMMUTABLE_FIELD
+          : refused.kind === "unsupported"
+            ? REJECTION.UNSUPPORTED_FEATURE
+            : REJECTION.INVALID_VALUE;
+      reject(code, refused.message, { features: refused.features });
+    }
+  }
   const features = documentFeatures(after);
   const stamped = features.includes(COMMENT_AGENT_FEATURE);
-  if (!isMap(threads)) reject(REJECTION.INVALID_VALUE, "threads must be a map");
   for (const threadId of plan.newThreads)
     if (own(threads, threadId)) validateNewThread(threads, threadId, principal, stamped, features);
   for (const [threadId, messageId] of plan.newMessages) {
@@ -598,9 +652,16 @@ function finalize(after: A.Doc<unknown>, plan: AdmissionPlan, ctx: AdmissionCont
       { thread: threadId, message: messageId },
       {
         contentWritten: plan.contentWrites.has(threadId, messageId),
-        isMergeConflict: () =>
-          ctx.batchHeads.length > 0 &&
-          ctx.batchHeads.every((head) => validMessageBodyAtHead(after, head, threadId, messageId)),
+        isMergeConflict: () => {
+          const heads = maximalHeads(
+            plan.contentWriteChanges.get(threadId)?.get(messageId),
+            ctx.changeDeps,
+          );
+          return (
+            heads.length > 0 &&
+            heads.every((head) => validMessageBodyAtHead(after, head, threadId, messageId))
+          );
+        },
       },
     );
   }
@@ -623,21 +684,6 @@ function finalize(after: A.Doc<unknown>, plan: AdmissionPlan, ctx: AdmissionCont
     // A thread that is not a map has no anchor to validate, so it is refused.
     if (!validateAnchor(isMap(thread) ? thread.target : undefined, features))
       reject(REJECTION.INVALID_VALUE, "Invalid thread anchor", { thread: threadId });
-  }
-  if (plan.schema) {
-    // A stamp only names features this host's build knows and only grows:
-    // removing a feature would let an older build edit content it can't read,
-    // and an unknown or malformed stamp would lock out readers.
-    const refused = schemaStampRefusal(after, { before: ctx.admitted, known: ctx.features });
-    if (refused) {
-      const code =
-        refused.kind === "removed"
-          ? REJECTION.IMMUTABLE_FIELD
-          : refused.kind === "unsupported"
-            ? REJECTION.UNSUPPORTED_FEATURE
-            : REJECTION.INVALID_VALUE;
-      reject(code, refused.message, { features: refused.features });
-    }
   }
 }
 
@@ -751,14 +797,16 @@ export function admitCommentChanges(
       return (container as Record<string, unknown>)[key];
     };
 
-    const freshDeps = new Set(fresh.flatMap((change) => change.deps));
-    const batchHeads = fresh.map((change) => change.hash).filter((hash) => !freshDeps.has(hash));
+    const changeDeps = new Map<string, readonly string[]>(
+      fresh.map((change) => [change.hash, change.deps]),
+    );
     const ctx: AdmissionContext = {
       principal,
       role: options.role,
       features: options.features ?? BUILD_FEATURES,
       admitted,
-      batchHeads,
+      currentHash: "",
+      changeDeps,
       read,
       thread: (threadId) => {
         if (!reads.has(threadId))
@@ -771,6 +819,7 @@ export function admitCommentChanges(
         newMessages: new EntitySet(),
         editedMessages: new EntitySet(),
         contentWrites: new EntitySet(),
+        contentWriteChanges: new Map(),
         status: new Set(),
         anchors: new Set(),
         schema: false,
@@ -778,6 +827,7 @@ export function admitCommentChanges(
     };
     for (const change of fresh) {
       current = change.hash;
+      ctx.currentHash = change.hash;
       stats.changes++;
       for (const op of change.ops) {
         stats.ops++;

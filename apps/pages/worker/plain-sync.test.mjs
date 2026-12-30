@@ -1700,6 +1700,7 @@ for (const audience of syncAudiences)
       if (role === "commenter") await closedByChange(editor);
       const reader = await open(role);
       reader.handle.change((d) => (d.title = `From ${role}`));
+      const readerHeads = A.getHeads(reader.handle.doc());
       // The host's own later change reaches this browser, and the repo's sync
       // throttle has long passed before the host is checked.
       await host.handle.change((d) => (d.title = `Marker ${role}`));
@@ -1708,6 +1709,7 @@ for (const audience of syncAudiences)
       await until(() => A.hasHeads(reader.handle.doc(), markerHeads));
       await new Promise((resolve) => setTimeout(resolve, 250));
       await host.flush();
+      assert.equal(A.hasHeads(host.handle.doc(), readerHeads), false, role);
       assert.equal(host.handle.doc().title, `Marker ${role}`, role);
       share(next);
       await closedByChange(reader);

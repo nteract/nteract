@@ -53,7 +53,14 @@ export const FEATURE_ID = /^[a-z][a-z0-9-]{0,63}$/;
 export const MALFORMED_FEATURE = "!malformed";
 
 const isMap = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value) &&
+  !A.isImmutableString(value) &&
+  !A.isRawString(value) &&
+  !(value instanceof Date) &&
+  !(value instanceof Uint8Array) &&
+  !(value instanceof A.Counter);
 
 /**
  * The feature registry from features.json and marks.json. Throws when the
@@ -136,19 +143,26 @@ export function installFeatureRegistryForTests(registry: FeatureRegistry): () =>
 
 // Every concurrent value of `object[key]`: one when there is no conflict.
 
-function values(object: Record<string, unknown>, key: string): unknown[] {
+function values(
+  object: Record<string, unknown> | readonly unknown[],
+  key: string | number,
+): unknown[] {
   let conflicts;
   try {
-    conflicts = A.getConflicts(object, key);
+    conflicts = A.getConflicts(object as Record<string, unknown>, key as string);
   } catch {
     // Not an Automerge object: a plain projection has no conflicts.
   }
   if (conflicts) return Object.values(conflicts);
-  return object[key] === undefined ? [] : [object[key]];
+  const value = (object as Record<string | number, unknown>)[key];
+  return value === undefined ? [] : [value];
 }
 
 /**
  * The document's stamp as a sorted set of ids. Empty when unstamped.
+ * Walks every conflicting `schema` value, every conflicting `features` list,
+ * and every conflicting entry at each list index so a losing malformed or
+ * unknown entry is never hidden behind a concurrent winner.
  */
 export function documentFeatures(doc: unknown): string[] {
   if (!isMap(doc)) return [];
@@ -160,8 +174,15 @@ export function documentFeatures(doc: unknown): string[] {
       continue;
     }
     for (const list of values(schema, "features")) {
-      if (!Array.isArray(list)) ids.add(MALFORMED_FEATURE);
-      else for (const id of list) ids.add(typeof id === "string" ? id : MALFORMED_FEATURE);
+      if (!Array.isArray(list)) {
+        ids.add(MALFORMED_FEATURE);
+        continue;
+      }
+      for (let i = 0; i < list.length; i++) {
+        for (const id of values(list, i)) {
+          ids.add(typeof id === "string" ? id : MALFORMED_FEATURE);
+        }
+      }
     }
   }
   return [...ids].sort();
@@ -201,6 +222,32 @@ export function schemaStampRefusal(
   after: unknown,
   { before, known = BUILD_FEATURES }: { before?: unknown; known?: readonly string[] } = {},
 ): SchemaStampRefusal | null {
+  // When `after` is an Automerge document, verify actual Automerge object types
+  // (`map` for `schema`, `list` for `features`) across every conflicting value.
+  let backend: ReturnType<typeof A.getBackend> | undefined;
+  try {
+    if (isMap(after)) backend = A.getBackend(after as A.Doc<unknown>);
+  } catch {
+    // Plain JS object in unit tests.
+  }
+  if (backend) {
+    for (const [kind, schemaObj] of backend.getAll("_root", "schema")) {
+      if (kind !== "map")
+        return {
+          kind: "malformed",
+          message: "A schema stamp must be { features: [...] } of valid feature IDs",
+          features: [MALFORMED_FEATURE],
+        };
+      for (const [listKind] of backend.getAll(schemaObj as A.ObjID, "features")) {
+        if (listKind !== "list")
+          return {
+            kind: "malformed",
+            message: "A schema stamp must be { features: [...] } of valid feature IDs",
+            features: [MALFORMED_FEATURE],
+          };
+      }
+    }
+  }
   const stamp = documentFeatures(after);
   const invalid = stamp.filter((id) => id === MALFORMED_FEATURE || !FEATURE_ID.test(id));
   if (invalid.length)
