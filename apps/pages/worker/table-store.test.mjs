@@ -334,3 +334,10 @@ test("a row and a table have a size they stop at, and can always shrink", (t) =>
   assert.ok(added > 10);
   assert.equal(store.commit({ delete_rows: ["f0"] }, by()).changed, true);
 });
+
+test("secrets.put does not write a preview secret after a table is wiped", async (t) => {
+  const { store } = made(t);
+  store.remove({ owner: "user:owner", key: "k1", digest: "d1" });
+  await store.secrets.put("host/purge-preview-secret", new Uint8Array([1, 2, 3]));
+  assert.equal(await store.secrets.get("host/purge-preview-secret"), undefined);
+});

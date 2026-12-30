@@ -1,6 +1,7 @@
 // What an account with no Pages sees on Home: how Pages is used with an
 // agent, and one example Page at a time, drawn large. Library.tsx loads this
 // chunk only over an empty listing. Its states are get-started-machine.ts.
+import "./shell-shared.ts";
 import { useEffect, useId, useMemo, useReducer, useRef } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { Database, Plus } from "lucide-react";

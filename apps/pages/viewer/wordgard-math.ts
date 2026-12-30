@@ -44,8 +44,8 @@ let nextMathSession = 1;
 function loadKatex(): Promise<KatexModule> {
   if (katexLoaded) return Promise.resolve(katexLoaded);
   if (!katexPending) {
-    katexPending = import("katex")
-      .then(({ default: katex }) => {
+    katexPending = import("./diagram-math.ts")
+      .then(({ katex }) => {
         katexLoaded = katex;
         return katex;
       })

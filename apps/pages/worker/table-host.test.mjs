@@ -22,7 +22,8 @@ function world(t, pages) {
         fetch: async (request) => {
           const who = request.headers.get("authorization");
           asked.push(id);
-          const held = pages[id];
+          const held = await pages[id];
+          if (held instanceof Response) return held;
           if (held === "down") return Response.json({ error: "Later" }, { status: 503 });
           if (!who) return Response.json({ error: "Sign in", code: "auth" }, { status: 401 });
           const may = held?.[who];
@@ -180,6 +181,71 @@ test("placing shares the table, and takes its owner and edit access to the Page"
   );
   const { places: seen, hidden } = await places.json();
   assert.deepEqual([seen.map(({ page_id }) => page_id), hidden], [[B], 1], "A isn't named to Eve");
+});
+
+test("read_table needs only the readable hint, but a browser checks for write access", async (t) => {
+  const w = world(t, { [A]: { ada: "write", rob: "write" }, [B]: { ada: "write", rob: "read" } });
+  const table_id = await w.make("ada", A);
+  await w.insert("ada", B, table_id);
+  w.asked.length = 0;
+  const read = await w.tool("rob", "read_table", { table_id, page_id: B });
+  assert.equal(read.rows.length, 1);
+  assert.deepEqual(w.asked, [B]);
+  assert.notEqual(read.can_write, false);
+
+  w.asked.length = 0;
+  const browser = await w.tables.get(table_id).fetch(
+    new Request("https://t/internal/table/read", {
+      method: "POST",
+      headers: { authorization: "rob" },
+      body: JSON.stringify({ page_id: B }),
+    }),
+  );
+  assert.equal((await browser.json()).can_write, true);
+  assert.deepEqual(w.asked, [B, A]);
+});
+
+test("a read without a hint doesn't wait for a slow Page after another grants access", async (t) => {
+  const pages = { [A]: { ada: "write" }, [B]: { ada: "write", rob: "read" } };
+  const w = world(t, pages);
+  const table_id = await w.make("ada", A);
+  await w.insert("ada", B, table_id);
+  const slow = Promise.withResolvers();
+  pages[A] = slow.promise;
+  w.asked.length = 0;
+  const result = await w.tool("rob", "read_table", { table_id });
+  slow.resolve("down");
+  assert.equal(result.status, 200);
+  assert.deepEqual(w.asked.sort(), [A, B]);
+});
+
+test("fallback asks in parallel, tolerates outages but never ignores a 401", async (t) => {
+  const pages = {
+    [A]: { ada: "write", rob: "read" },
+    [B]: { ada: "write" },
+    [C]: { ada: "write", rob: "write" },
+  };
+  const w = world(t, pages);
+  const table_id = await w.make("ada", A);
+  for (const id of [B, C]) assert.equal(await w.insert("ada", id, table_id), undefined);
+  const edit = () => w.tool("rob", "edit_table", { table_id, page_id: A, title: "Updated" });
+  const b = Promise.withResolvers();
+  const c = Promise.withResolvers();
+  pages[B] = b.promise;
+  pages[C] = c.promise;
+  w.asked.length = 0;
+  const pending = edit();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(w.asked[0], A);
+  assert.deepEqual(w.asked.slice(1).sort(), [B, C]);
+  b.resolve(Response.json({}, { status: 429 }));
+  c.resolve({ rob: "write" });
+  assert.equal((await pending).status, 200);
+
+  pages[B] = Response.json({ code: "auth", error: "Sign in" }, { status: 401 });
+  const refused = await w.tool("rob", "edit_table", { table_id, page_id: A, title: "Refused" });
+  assert.equal(refused.status, 401);
+  assert.equal(w.tables.get(table_id).store.title, "Updated");
 });
 
 test("a Page that can't answer matters only when no other does", async (t) => {

@@ -53,7 +53,7 @@ document.addEventListener("click", (event) => event.preventDefault());
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts"; export { ChoiceMenu } from "./ChoiceMenu.tsx"; export { SortSwitch } from "./LibraryList.tsx";',
+      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts"; export { ChoiceMenu } from "./ChoiceMenu.tsx"; export { SortSwitch } from "./LibraryList.tsx"; export { PageRail } from "./PageRail.tsx";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -122,6 +122,7 @@ const {
   bodySearchChunk,
   ChoiceMenu,
   SortSwitch,
+  PageRail,
 } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
 );
@@ -288,6 +289,7 @@ const libraryProps = (overrides) => ({
   onNavigate: () => {},
   onViewChange: () => {},
   onOpen: () => {},
+  onOpenTable: () => {},
   onCreate: () => {},
   onTrash: () => {},
   onWarm: () => {},
@@ -3834,6 +3836,91 @@ test("a Project's listing offers New Page, made in that Project, only to its own
     assert.deepEqual(created, [], "never a loose Page");
     await app.unmount();
   }
+});
+
+test("a Project's listing names its live tables once each, and opens one on its own page", async () => {
+  const table = (n) => ({
+    table_id: `tbl_${n.toString(16).padStart(32, "0")}`,
+    title: n ? `Table ${n}` : "",
+  });
+  const pages = [
+    { page_id: id(1), title: "Evals", project_id: projectId, tables: [0, 1].map(table) },
+    { page_id: id(2), title: "Notes", project_id: projectId },
+    {
+      page_id: id(3),
+      title: "Runs",
+      project_id: projectId,
+      tables: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(table),
+    },
+  ];
+  const opened = [];
+  const props = (view) =>
+    libraryProps({
+      tool: catalogTool([], pages),
+      view,
+      projects: [{ project_id: projectId, title: "Lab", role: "owner" }],
+      clock: fixedClock(),
+      onOpen: () => assert.fail("a table opens no Page"),
+      onOpenTable: (tableId) => opened.push(tableId),
+    });
+  const app = await mount(createElement(Library, props({ projectId })));
+  const section = () => app.host.querySelector(".library-project-tables");
+  const links = () => [...section().querySelectorAll("a")];
+  const texts = (link) => [...link.querySelectorAll("span, small")].map((el) => el.textContent);
+  assert.equal(section().querySelector("h2").textContent.trim(), "Tables");
+  assert.equal(links().length, 8);
+  assert.deepEqual(texts(links()[0]), ["Untitled table", "Evals"]);
+  assert.deepEqual(texts(links()[1]), ["Table 1", "2 Pages"]);
+  assert.equal(links()[1].getAttribute("href"), `/t/${table(1).table_id}`);
+  await click(links()[1]);
+  assert.deepEqual(opened, [table(1).table_id]);
+  const more = section().querySelector("button");
+  assert.equal(more.textContent, "2 more tables");
+  await click(more);
+  assert.equal(links().length, 10);
+  await app.unmount();
+  const home = await mount(createElement(Library, props({})));
+  assert.equal(home.host.querySelector(".library-project-tables"), null);
+  await home.unmount();
+});
+
+test("the rail lists a Project's tables under its Pages, once each", async () => {
+  const table = { table_id: `tbl_${"a".repeat(32)}`, title: "Eval runs" };
+  const opened = [];
+  const app = await mount(
+    createElement(PageRail, {
+      state: {
+        context: "project",
+        key: id(9),
+        level: "tree",
+        open: true,
+        docked: false,
+        room: "beside",
+      },
+      dispatch() {},
+      project: { project_id: projectId, title: "Lab" },
+      pageId: null,
+      tree: {
+        pages: [
+          { page_id: id(1), title: "Evals", tables: [table] },
+          { page_id: id(2), title: "Notes", tables: [table] },
+        ],
+      },
+      projects: [],
+      outline: null,
+      onOpenPage: () => assert.fail("a table opens no Page"),
+      onOpenTable: (tableId) => opened.push(tableId),
+      onHome() {},
+    }),
+  );
+  const links = [...app.host.querySelectorAll(".page-rail-group a")];
+  assert.deepEqual(
+    links.map((link) => [link.getAttribute("href"), link.title]),
+    [[`/t/${table.table_id}`, "Eval runs, on 2 Pages"]],
+  );
+  await click(links[0]);
+  assert.deepEqual(opened, [table.table_id]);
+  await app.unmount();
 });
 
 test("a library without an InboxCount shows no Inbox and asks nothing of it", async () => {

@@ -485,6 +485,9 @@ export const isLibraryRoute = (
 export const libraryBase = (route: PageRoute | null | undefined): string =>
   route?.kind === "pages" ? PAGES_PATH : "/";
 
+/** A live table's own address. */
+export const tablePath = (tableId: string): string => `/t/${tableId}`;
+
 export function readPageRoute(input: string | URL): PageRoute {
   const url = new URL(input, "https://pages.invalid");
   if (/^\/projects\/?$/.test(url.pathname)) return { kind: "projects", path: PROJECTS_PATH };
@@ -496,7 +499,7 @@ export function readPageRoute(input: string | URL): PageRoute {
   // A live table's own page. Its id is the one shared/tables.ts describes; this
   // file is in the head script, so it doesn't import that one.
   const table = /^\/t\/(tbl_[0-9a-f]{32})\/?$/.exec(url.pathname);
-  if (table) return { kind: "table", tableId: table[1], path: `/t/${table[1]}` };
+  if (table) return { kind: "table", tableId: table[1], path: tablePath(table[1]) };
   if (/^\/pages\/?$/.test(url.pathname)) {
     const library = readLibraryView(url.searchParams);
     return { kind: "pages", library, path: libraryPath(PAGES_PATH, library) };

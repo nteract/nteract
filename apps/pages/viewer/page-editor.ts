@@ -3,6 +3,7 @@
 // loads it with import() (editor-loader.ts), at boot or on first use from an
 // index route, and renders the shell without it. Keep every Automerge import behind this module;
 // scripts/build.mjs fails the build if app.js can reach the runtime.
+import "./shell-shared.ts";
 import * as A from "@automerge/automerge";
 
 export { prepareExecutableImage } from "./view-preloads.ts";

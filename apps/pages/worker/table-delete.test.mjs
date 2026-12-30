@@ -551,3 +551,21 @@ test("Empty Trash can ask about many Pages, as their owner only, and writes noth
   assert.doesNotMatch(text(asked.body), /Runs|live_tables/);
   assert.equal((await w.api("owner", "/trash", { page_ids: Array(26).fill(on) })).status, 400);
 });
+
+test("a refused delete_project confirm clears leaving marks on tables that also sit on another Page", async (t) => {
+  const w = await tableWorld(t);
+  const project = await w.createProject("Lab");
+  const other = await w.page("Other");
+  const table = await w.makeOk("owner", undefined, { project_id: project.project_id });
+  assert.equal((await w.insert("owner", other, table)).status, 200);
+  const refused = await w.call("owner", "delete_project", {
+    project_id: project.project_id,
+    action: "confirm",
+    preview_token: "pp1.bad.token",
+    nonce: w.key(),
+  });
+  assert.equal(refused.status, 409, text(refused.body));
+  // Clearing the mark means `other` is not blocked by `table_last_place`.
+  const unplaced = await w.api("owner", `/${table}/place`, { on: other, remove: true });
+  assert.equal(unplaced.status, 200, text(unplaced.body));
+});

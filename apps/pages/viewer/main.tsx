@@ -63,6 +63,7 @@ import {
   savedScroll,
   shownThread,
   shownFocus,
+  tablePath,
   writePageRoute,
   writeRoute,
   isPlainNavigation,
@@ -136,6 +137,8 @@ import { WelcomeScreen } from "./WelcomeScreen.tsx";
 import { useDismissibleDisclosure } from "./use-dismissible-disclosure.ts";
 import { hasDocument, useDocumentPanels } from "./use-document-panels.ts";
 import { useFollowMode } from "./use-follow-mode.ts";
+// Last, so it doesn't change the order of app.css.
+import "./shell-shared.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
@@ -1168,6 +1171,8 @@ function App() {
       tableId: route.kind === "table" ? route.tableId : undefined,
     });
   }
+  const openTable = (tableId: string) =>
+    openIndex({ kind: "table", tableId, path: tablePath(tableId) });
   /** Header Inbox, Back to Pages links, and the switcher's index links.
    * Pages opens the library at /. */
   function navigateIndex(kind: string) {
@@ -2882,6 +2887,7 @@ function App() {
               onNewProject={() => setContainerDialog({ kind: "create" })}
               creating={creating}
               onOpenPage={open}
+              onOpenTable={openTable}
               onCreateIn={createIn}
               tool={tool}
               onOtherAccount={() => accountHooks.otherAccount()}
@@ -3070,6 +3076,7 @@ function App() {
                 if (anchor) headingScroll.request(id, anchor);
                 void open(id, { fromLibrary: true, slug: link?.slug ?? null, anchor });
               }}
+              onOpenTable={openTable}
               onCreate={create}
               onStarter={
                 authentication.current?.canWrite && projectsReady && !projects.length

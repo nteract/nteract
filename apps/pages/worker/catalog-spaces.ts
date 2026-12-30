@@ -773,7 +773,7 @@ export async function runDeletionEffect(
         run.reply = content;
         return { type: "closed", ok: false, refusal: "space" };
       }
-      const { revision, heads, comment_heads, content_tables } = await content.json();
+      const { revision, heads, comment_heads, content_tables, live_tables } = await content.json();
       const closed = await space({
         step: "close",
         content_revision: revision,
@@ -784,7 +784,7 @@ export async function runDeletionEffect(
       });
       if (!closed.ok) {
         await requireAnswer(closed);
-        if (content_tables) await keepTables(host, run);
+        if (live_tables) await keepTables(host, run);
         run.reply = closed;
         return { type: "closed", ok: false, refusal: "space" };
       }

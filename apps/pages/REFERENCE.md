@@ -2976,6 +2976,23 @@ nobody else, whoever holds another place.
   `404 table_not_found`. A Page host that can't answer gives
   `503 table_unavailable`, unless another place already gave enough.
 
+### A Project's tables
+
+`list_pages` with a `project_id`, outside Trash, gives each Page that has some a
+`tables` list, `[{ table_id, title }]`: the tables that are on it, by title. A
+table on several Pages is in each one's list. The Project's Pages line, its rail
+and its listing show each table once, with its Page or how many Pages of the
+Project it is on, and link to `/t/<table_id>`. A Project's own content isn't one
+of its Pages, so a table only there isn't listed.
+
+The names come from the D1 table `pages_catalog_page_tables`
+([table-index.ts](worker/table-index.ts)), a projection of each table's title and
+`places`. The table's object reports a change after its answer. When D1 didn't
+take it, the object's alarm sends it again a minute later. A table made before this projection, or
+under another `PAGES_CATALOG_INDEX` label, is listed once it is next used. Rows
+are read only for Pages the listing has checked the caller can open. `tables` is
+left out when the index is off or D1 can't answer.
+
 ### Table life
 
 [table-lifecycle.ts](worker/table-lifecycle.ts) is the state machine:
@@ -2995,9 +3012,27 @@ table whose last Page that was deletes its rows, log, receipts and places in one
 transaction, then gives its slot back. Trash tells nobody, so a restored Page has
 its tables. Both halves finish without being asked again: the Page host arms an
 alarm before its deleted record is stored, and the table arms one until the
-Catalog has confirmed. A deleted table keeps only its state, so a late edit gets
-`404` and the create sent again gets `409 table_deleted`. A table never records a
+Catalog has confirmed. After a last-Page purge a late edit gets
+`404` and the create sent again gets `410 table_deleted`. A table never records a
 Page that was deleted while it was being put there.
+
+`purge_page` and `delete_project` previews include `live_tables` when applicable.
+`deleted` names tables that lose their last place by `table_id` and `title`.
+`staying` names those kept elsewhere and includes their Page count (`pages`).
+Both lists are capped. Show `deleted_total`, `staying_total` and `unchecked_total`
+(tables that couldn't be checked). The token binds the tables that go and those
+that couldn't be checked. A changed set requires a new preview.
+
+The table owner can also delete it permanently everywhere with `delete_table`
+(`table_id`) or `POST /api/tables/<id>/delete`. Both require write scope.
+Other readers and editors get `403 table_delete_forbidden`. Send `action:"preview"`
+and show the person `title`, `row_count` and `page_count`. Only after they agree,
+send `action:"confirm"` with the unchanged `preview_token` and a new `nonce`.
+The ten-minute token binds the owner, table ID, title and set of Pages, not row
+edits. On `409 purge_preview_invalid`, preview again and get fresh consent.
+An identical retry returns the same `{ ok: true, table_id, deleted: true }`.
+The owner and readers of a Page it was on get `410 table_deleted` on reads;
+others get `404`. Deletion leaves the Page blocks in place.
 
 ### Table limits
 
@@ -5138,7 +5173,7 @@ MCP vs. HTTP error mapping:
 Every tool declares all four MCP annotation hints, and `tool()` refuses one that
 doesn't, because clients read an absent hint as destructive and open-world.
 Reads are read-only. Keyed writes are idempotent and not destructive: edits stay
-in Automerge history. `delete_page`, `purge_page` and `delete_project` are destructive; Trash is
+in Automerge history. `delete_page`, `purge_page`, `delete_table` and `delete_project` are destructive; Trash is
 reversible, but it revokes every collaborator's access until restored.
 `create_page_asset_upload` is an ordinary write (it
 needs write scope). It is open-world, because with `file` it downloads the
@@ -5458,7 +5493,7 @@ projecting, so members may not find the Page until its title projects again
 
 `purge_page` is a two-step owner operation on a trashed Page. `action:"preview"`
 returns the title, comment count, collaborators who lose access, pending
-invitations, and an HMAC-signed `preview_token` valid for ten minutes. The token
+invitations, any `live_tables` that go or stay, and an HMAC-signed `preview_token` valid for ten minutes. The token
 binds the owner, current heads, ACL, and lifecycle revision; any change
 invalidates it. Confirmation rechecks the live heads and record in the same
 synchronous step that tombstones the Page. While trashed, the policy refuses
@@ -5788,11 +5823,11 @@ Library navigation, grouping, drafts, and view modes:
 | --- | --- | --- |
 | `list_projects` | `project_id?`, `cursor?`, `limit?` | Without `project_id`: Projects (`page_count` on owned ones) + `next_cursor`; with `project_id` (host `get_project`): `project_id`, `title`, `description`, `revision`, `role`, `owner`, `url`, `document_id` |
 | `manage_project` | `action` (`create` or `update`), `project_id` & `expected_revision` (update), `title?`, `description?`, `nonce` | `create` (host `create_project`): new Project + `document_id`; `update` (host `update_project`): updated Project or `superseded` |
-| `delete_project` | `project_id`, `action` (`preview` or `confirm`), `preview_token` (confirm), `nonce` (confirm) | preview: `title`, `collaborators`, `pending_invitations`, `comment_count`, `preview_token`; confirm: `{ project_id, deleted: true }` |
+| `delete_project` | `project_id`, `action` (`preview` or `confirm`), `preview_token` (confirm), `nonce` (confirm) | preview: `title`, `collaborators`, `pending_invitations`, `comment_count`, optional `live_tables`, `preview_token`; confirm: `{ project_id, deleted: true }` |
 | `get_access` | `page_id` or `project_id` (never both; `pages:share`) | effective access, `revision`, `members`, `invites`, domain/org options (host `get_page_access` / `get_project_access`) |
 | `manage_access` | `page_id` or `project_id` (never both), `action`, `expected_revision`, `nonce`, action fields (`pages:share`) | updated sharing roster (host `manage_page_access` / `manage_project_access`) |
 | `create_page` | adds `project_id?`, `parent_id?` | adds `project_id`, `parent_id` (`null` at the top level) |
-| `list_pages` | adds `project_id?`, `parent_id?` (`null` = top level), `kind?` | owned rows add `project_id`, `parent_id`, `position`; never the content document |
+| `list_pages` | adds `project_id?`, `parent_id?` (`null` = top level), `kind?` | owned rows add `project_id`, `parent_id`, `position`; with a `project_id`, Pages with [live tables](#a-projects-tables) add `tables`; never the content document |
 | `read_page` and every other tool taking `page_id` | `project_id` in place of `page_id` addresses the Project's content (exactly one; both is `invalid_arguments`) | adds `kind` (`page` or `project`), `project_id`, `parent_id`, `breadcrumbs`; content reads carry its `page_id` (= `document_id`) |
 | `move_page` | `page_id`, `parent_id`, `position?`, `nonce` | `page_id`, `project_id`, `parent_id`, `position`, `location_revision`, `descendants`, `trashed_descendants` |
 
@@ -6033,6 +6068,7 @@ being created or in Trash, is refused with `project_not_empty`; deleting a
 Project never deletes a Page. It follows `purge_page`'s two steps.
 `action:"preview"` reserves nothing and returns the Project's title,
 collaborators, pending invitations, its content's comment count and heads,
+any `live_tables` its content takes or leaves elsewhere,
 and a `preview_token` the Space signs, valid for ten minutes. The token binds
 the owner, the Project's revision and ACL, and the heads of the content and of
 its comments document.

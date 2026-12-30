@@ -546,11 +546,23 @@ try {
   assert.ok(overflow <= 1, `the Page scrolls sideways by ${overflow}px on a phone`);
   complete("a phone opens cards, switches to the grid, and the Page doesn't scroll sideways");
 
-  // The node goes; the table stays for whoever puts it back.
   await other.reload();
   await expect(table(other)).toBeVisible({ timeout: 30000 });
   await expect(cell(other, "row_1", "status")).toHaveText("done");
   complete("a reload draws the same table");
+
+  await owner.goto(`${origin}/t/${tableId}`);
+  await owner.getByRole("button", { name: "Delete table" }).click({ timeout: 30000 });
+  const dialog = owner.getByRole("alertdialog", { name: /Delete .*Eval runs/ });
+  await expect(dialog).toContainText("1,687 rows");
+  await expect(dialog).toContainText("2 Pages");
+  await dialog.getByRole("button", { name: "Delete permanently" }).click();
+  await expect(other.locator("section.wordgard-live-table")).toContainText(
+    "This table was permanently deleted.",
+  );
+  const deleted = await api(owner, `/api/tables/${tableId}/read`, {});
+  assert.deepEqual([deleted.status, deleted.body.code], [410, "table_deleted"]);
+  complete("the owner previews and deletes a shared table and the open Page reports its deletion");
 
   // Trash keeps a table. Deleting its only Page for good deletes it.
   const shortPage = await tool(owner, "create_page", {
@@ -572,13 +584,20 @@ try {
   await must("restore_page", { page_id: doomedId, nonce: crypto.randomUUID() });
   assert.equal((await must("read_table", { table_id: shortId })).title, "Short lived");
   await must("delete_page", { page_id: doomedId, nonce: crypto.randomUUID() });
-  await purgeTrashedFixture(must, doomedId, async () => ({ nonce: crypto.randomUUID() }));
+  const preview = await must("purge_page", { page_id: doomedId, action: "preview" });
+  assert.deepEqual(preview.live_tables.deleted, [{ table_id: shortId, title: short.title }]);
+  await must("purge_page", {
+    page_id: doomedId,
+    action: "confirm",
+    preview_token: preview.preview_token,
+    nonce: crypto.randomUUID(),
+  });
   const gone = await tool(owner, "read_table", { table_id: shortId });
   assert.deepEqual([gone.status, gone.body.code], [404, "table_not_found"]);
   await expect
     .poll(async () => (await tool(owner, "edit_table", { page_id: pageId, ...short })).body.code)
     .toBe("table_deleted");
-  complete("purging a table's only Page deletes the table for good");
+  complete("purging a table's only Page names the table before deleting it for good");
 
   assert.deepEqual(report.errors, []);
 } catch (error) {

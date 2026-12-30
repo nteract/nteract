@@ -565,12 +565,10 @@ function tab({ role = "owner", unfinished = () => null } = {}) {
       return Response.json({ card_hash: init.method === "PUT" ? A : null });
     },
     scheduler,
-    loadModel: async () => ({
-      pageCard: async (doc) => {
-        hashed.push(doc);
-        return { card_hash: A, blocks: doc.version ? [{}] : [] };
-      },
-    }),
+    cardOf: async (doc) => {
+      hashed.push(doc);
+      return { card_hash: A, blocks: doc.version ? [{}] : [] };
+    },
     loadShell: async () => ({
       // As card-shell.ts does: a first screen that mounted unfinished
       // (`unfinished(draw)` names why) stops the draw before any raster.

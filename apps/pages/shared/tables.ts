@@ -104,8 +104,6 @@ export function readTableNode(value: unknown): ({ table_id: string } & TableView
   ) as TableView;
   return { table_id: value.table_id, ...view };
 }
-/** A table's own address. */
-export const tablePath = (tableId: string) => `/t/${tableId}`;
 /** A table node's Markdown line. */
 export const tableLine = (tableId: string) => `[Live table: ${tableId}]`;
 

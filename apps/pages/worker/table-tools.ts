@@ -113,7 +113,8 @@ export async function tableTool(
     // Last, so an argument by that name can't stand in for it.
     return call(made, "/internal/table/create", { ...args, page_limit: await limit() });
   }
-  if (tableId !== undefined) return call(tableId, "/internal/table/read", args);
+  if (tableId !== undefined)
+    return call(tableId, "/internal/table/read", { ...args, stopOnRead: true });
   if (!pageId)
     throw new HttpError(400, "Pass a table_id, or a page_id to list its tables", "invalid_table");
   if (TABLE_QUERY_FIELDS.some((name) => args[name] !== undefined) || args.history !== undefined)
@@ -130,7 +131,7 @@ export async function tableTool(
   const ids = isMap(found) && Array.isArray(found.table_ids) ? found.table_ids : [];
   const tables = await Promise.all(
     ids.slice(0, 20).map(async (id) => {
-      const answer = await call(id, "/internal/table/read", { describe: true });
+      const answer = await call(id, "/internal/table/read", { describe: true, stopOnRead: true });
       const body = await readResponseJson(answer, signal);
       if (answer.ok && isMap(body)) return body;
       const gone = isMap(body) && body.code === "table_deleted";

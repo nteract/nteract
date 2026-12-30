@@ -35,21 +35,16 @@ export function browserSiftPlugin(app, wasmUrl = SIFT_WASM_URL, csvWasmUrl = SIF
     name: "pages-sift-assets",
     setup(b) {
       // @nteract/sift-csv 0.3.1's one entry (lib/index.js) imports
-      // node:fs/promises to read its WASM from a file: URL under Node, and
-      // esbuild can't resolve that for the browser. This stub stands in for
-      // node:fs/promises' readFile; the viewer always sets an https WASM URL
-      // first, so it is never called. Remove it once the package's browser
-      // entry stops importing node:fs/promises.
+      // node:fs/promises, dynamically, to read its WASM from a file: URL under
+      // Node, and esbuild can't resolve that for the browser. The import stays
+      // as written: the viewer always sets an https WASM URL first, so it never
+      // runs, and a stub module would ship as a chunk of its own. Remove this
+      // once the package's browser entry stops importing node:fs/promises.
       b.onResolve({ filter: /^node:fs\/promises$/ }, (args) =>
         /[\\/]@nteract[\\/]sift-csv[\\/]/.test(args.importer)
-          ? { path: "node-fs-promises", namespace: "sift-assets" }
+          ? { path: args.path, external: true }
           : undefined,
       );
-      b.onLoad({ filter: /^node-fs-promises$/, namespace: "sift-assets" }, () => ({
-        contents:
-          'export async function readFile() { throw Error("The CSV parser reads its WASM by URL in a browser."); }',
-        loader: "js",
-      }));
       b.onResolve({ filter: /^pages-sift-csv-assets$/ }, () => ({
         path: SIFT_CSV_ASSETS_MODULE,
         namespace: "sift-assets",

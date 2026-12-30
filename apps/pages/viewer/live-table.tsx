@@ -52,8 +52,8 @@ import {
   type TableRow,
   type TableSnapshot,
   type TableView,
-  tablePath,
 } from "../shared/tables.ts";
+import { tablePath } from "../shared/routes.ts";
 import { previewNodes } from "./PagePreview.tsx";
 import { Store, useStore, type ReadableStore } from "./store.ts";
 import { placeTable } from "./table-client.ts";

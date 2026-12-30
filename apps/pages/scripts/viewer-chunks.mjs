@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { browserIconsPlugin } from "./browser-icons.mjs";
 import { browserLazyStylesPlugin } from "./browser-lazy-styles.mjs";
 import { browserMermaidPlugin } from "./browser-mermaid.mjs";
 import { SIFT_CSV_WASM_URL, SIFT_WASM_URL, browserSiftPlugin } from "./browser-sift.mjs";
@@ -134,6 +135,7 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
     metafile: true,
     define: { "process.env.NODE_ENV": '"production"', ...wasmUrlDefine(wasm), ...define },
     plugins: [
+      browserIconsPlugin(app),
       browserLazyStylesPlugin(app),
       browserTailwindPlugin(app),
       browserMermaidPlugin(app, urls["mermaid.js"]),
@@ -282,7 +284,7 @@ const BODY_SEARCH_ENTRY_INPUT = /(?:^|\/)viewer\/body-search-chunk\.ts$/;
 // The first grid response can carry images. The decoder, cancellation and
 // account-scoped reuse checks (including the IndexedDB lookup that prevents
 // retransmission on reload) must be ready before the first listing.
-// 600 KiB (~25 KiB above the current 575 KiB baseline) leaves modest headroom
+// 600 KiB (~19 KiB above the current 581 KiB baseline) leaves modest headroom
 // for pre-launch UI polish without letting the editor or WASM leak in.
 export const CRITICAL_PATH_CEILING = 614_400;
 

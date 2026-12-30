@@ -117,7 +117,7 @@ export const CORE_GUIDES = Object.freeze([
     path: "/llms/tables.txt",
     title: "Live tables",
     description:
-      "read_table and edit_table: rows by stable ID, typed columns, filters, upserts and patches.",
+      "read_table, edit_table and delete_table: rows by stable ID, typed columns, filters, upserts and patches.",
   },
   {
     path: "/llms/comments.txt",
@@ -425,7 +425,7 @@ ${part.authErrorItems}
 - dataset_not_found (404): missing asset_id on this Page or asset_from source.
 - source_not_readable (403), not_a_dataset (415, Parquet only), dataset_too_large (413, >5 MiB), too_many_copies (400, max 8/batch).
 - Sources & views: invalid_source (400; JSON >1 MiB can 413), source_not_found (404), stale_source (409, returns current \`source_revision\`), modified_source (409, local edits; pass \`replace_modified: true\` to replace), invalid_view, unknown_source, unknown_source_revision, view_limit (400), view_not_found (404), stale_view (409), unknown_view (400), view_unavailable (503, retryable:true), document_conflict (409).
-- Live tables: invalid_table, invalid_cell, unknown_column (400), table_not_found, row_not_found, table_change_not_found (404), cell_changed, table_changed, column_type_mismatch, table_full, table_last_place, table_deleted (409), table_quota_exceeded (409, \`limit\` and \`count\`), table_owner_quota_exceeded (409, \`limit\`), table_read_only, table_share_forbidden (403), table_rate_limited (429, retry after \`retry_after_ms\`), table_unavailable (503, retry). See /llms/tables.txt.
+- Live tables: invalid_table, invalid_cell, unknown_column (400), table_not_found, row_not_found, table_change_not_found (404), cell_changed, table_changed, column_type_mismatch, table_full, table_last_place (409), table_deleted (410), table_quota_exceeded (409, \`limit\` and \`count\`), table_owner_quota_exceeded (409, \`limit\`), table_read_only, table_share_forbidden, table_delete_forbidden (403), table_rate_limited (429, retry after \`retry_after_ms\`), table_unavailable (503, retry). See /llms/tables.txt.
 - Uploads: unsupported_file_download_host (400), invalid_file_download_url (400; see \`/llms/assets-and-sources.txt\`), unsupported_media_type (415), request_canceled (408), upload_capability_expired (401), upload_capability_invalid (401), upload_mismatch (400).
 - Reads: invalid_read_selector, invalid_change_selector, read_target_not_found, ambiguous_section, comment_not_found, read_revision_changed, read_budget_exceeded, changes_budget_exceeded, read_metadata_budget_exceeded, mcp_request_id_too_large (413), search_unavailable (404, search off), search_scope_unavailable (404, Project not owned).
 - Sharing: company_email_proof_required (403), organization_proof_required (403), member_search_unavailable (404/503), member_not_found (404), link_audience_set (409).
@@ -1120,8 +1120,20 @@ create is refused with \`table_quota_exceeded\` (or
 \`table_owner_quota_exceeded\` on someone else's Page). Add rows or columns to a
 table that is there instead of making another.
 
-A table is deleted for good when the last Page it is on is permanently deleted.
-Trash keeps it.
+## Delete a table
+
+Only the table's owner can permanently delete it from every Page. Other readers
+and editors get \`table_delete_forbidden\`. Call \`delete_table\` with \`table_id\`
+and \`action: "preview"\`. Show the person the title, row_count and page_count.
+Only after they agree, send the same table_id with \`action: "confirm"\`, the
+unchanged \`preview_token\` and a new \`nonce\`. On \`purge_preview_invalid\`,
+preview again and ask again. Deletion cannot be undone.
+
+Trash keeps the table. Permanently deleting its last Page or Project content
+deletes it too. Show the \`live_tables\` in a \`purge_page\` or \`delete_project\`
+preview: \`deleted\` names tables that go, \`staying\` those kept elsewhere.
+Names are limited. Include deleted_total, staying_total and unchecked_total
+(tables that couldn't be checked).
 
 ## Write rows
 
@@ -1237,7 +1249,8 @@ project_id_as_page_id or page_id_as_project_id, naming the right tool and argume
   holds a Page, even one in Trash, returns project_not_empty: move its Pages
   out, or trash and purge them, first. Call it with {"action": "preview"}: the
   result has title, collaborators who lose access, pending_invitations,
-  comment_count (null when Pages can't read the content's format) and a
+  comment_count (null when Pages can't read the content's format), live_tables
+  when applicable (which tables go and which stay), and a
   preview_token valid for ten minutes. Show that to the
   person and get confirmation. Then call {"action": "confirm"} with the
   unchanged preview_token and a nonce. A content edit, comment or
@@ -1332,10 +1345,10 @@ do; do not treat it as success.
   Trash are not listed.
 - restore_page returns the Page with the same page_id, content, comments and
   sharing. Collaborators regain their previous access.
-- purge_page deletes permanently and cannot be undone. Call it first with
-  {"action": "preview"}: the result has title, comment_count, collaborators who
-  lose access, and a preview_token valid for ten minutes. Show that to the person
-  and get confirmation. Then call {"action": "confirm"} with the unchanged
+- purge_page is permanent. First call {"action": "preview"} for title,
+  comment_count, collaborators who lose access, live_tables (if any go or stay),
+  and a preview_token valid for ten minutes. Show the preview and get consent.
+  Then call {"action": "confirm"} with the unchanged
   preview_token and a new nonce. An edit or
   sharing change after the preview returns purge_preview_invalid; preview again.
   Only trashed Pages can be purged (otherwise page_not_in_trash).
@@ -2130,7 +2143,7 @@ does not decode the file on the server, so read the Parquet yourself when you
 need its rows, schema or row count; GET of asset_url with your bearer header
 returns the bytes. The table loads with the reader's own session.`,
     toolAnnotationsParagraph: `Tool annotations mark reads readOnlyHint, keyed writes idempotentHint, and
-manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
+delete_table, manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
 links and resources/read reads those URLs. API-key clients send an ${provider.label} API
 key; supported OAuth clients send a Pages access token. Both authenticate with
 Authorization: Bearer (see ${origin}/llms/connect.txt).`,
@@ -2513,7 +2526,7 @@ keeps using it, up to 30 days between uses. Do not send or search for any other
 credential. list_pages returns the account (principal, display_name). If the
 account is unexpected, check it with the human.`,
     toolAnnotationsParagraph: `Tool annotations mark reads readOnlyHint, keyed writes idempotentHint, and
-manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
+delete_table, manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
 links and resources/read reads those URLs. A supported OAuth client sends its
 access token as Authorization: Bearer.`,
     authErrorItems: `- auth_required (401): no credential was sent. Connect the MCP client by OAuth;
@@ -2689,7 +2702,7 @@ decode the file on the server, so read the Parquet yourself when you need its
 rows, schema or row count; an OAuth token cannot GET asset_url, so keep the
 source file. The table loads with the reader's own session.`,
     toolAnnotationsParagraph: `Tool annotations mark reads readOnlyHint, keyed writes idempotentHint, and
-manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
+delete_table, manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
 links and resources/read reads those URLs. A supported OAuth client sends a
 Pages access token as Authorization: Bearer.`,
     opening: `Shared documents that people and agents edit together. Agents connect over MCP

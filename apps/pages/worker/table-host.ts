@@ -26,6 +26,12 @@
  * itself is synchronous, so nothing comes between its check and its commit.
  * The runtime holds the answer and the broadcast until the write is durable.
  *
+ * Listing. A Project names the tables on its Pages from D1 (table-index.ts), a
+ * copy of this object's title and places. After each request the object compares
+ * them with what D1 last took and sends what differs. No answer waits for that
+ * or fails with it. One D1 didn't take is sent again from the alarm,
+ * or after the next request.
+ *
  * Open tabs. A socket gets the whole table, or the changes since the edit it
  * names, then each change as it lands. It is admitted for LEASE_MS and sent
  * nothing after that: the tab opens another, which is admitted again. So
@@ -52,6 +58,7 @@ import {
   readJson,
   requireWrite,
 } from "./auth.ts";
+import { catalogIndexEpoch } from "./catalog-index.ts";
 import { forwarded } from "./gateway-forward.ts";
 import type { HostEnv } from "./host-env.ts";
 import { fingerprint } from "./mutations.ts";
@@ -68,6 +75,7 @@ import {
   type LeavingMark,
   type PageTableAccess,
 } from "./table-access.ts";
+import { deleteTableIndex, reportTablePlaces } from "./table-index.ts";
 import type { TableDeletion, TableLifeEvent } from "./table-lifecycle.ts";
 import { TABLE_SLOT_PATH } from "./table-slots.ts";
 import { bindingOf, checkPreviewToken, issuePreviewToken } from "./trash.ts";
@@ -80,7 +88,8 @@ type Attachment = { until: number };
  * alarm gives up on a create. The gap leaves no late answer to race it. */
 const RESERVE_MS = 30_000;
 const CREATE_MS = 120_000;
-/** The wait before a slot that wasn't given back is asked for again. */
+/** The wait before a slot that wasn't given back is asked for again, and before
+ * a report the catalog index didn't take is sent again. */
 const RELEASE_MS = 60_000;
 /** Edits to one table: each person's, and everyone's together. A person's agent
  * may send 120 at once and five a second after that. */
@@ -135,6 +144,8 @@ export class LiveTable {
   readonly #rate = new StateRateLimiter(TABLE_RATES);
   /** Creates and the alarm, one at a time. `page-gone` never waits here. */
   readonly #queue: ReturnType<typeof serialQueue>;
+  /** The report to the catalog index that is running, if one is. */
+  #listing: Promise<void> | undefined;
 
   constructor(ctx: DurableObjectState, env: HostEnv) {
     this.ctx = ctx;
@@ -148,7 +159,9 @@ export class LiveTable {
   }
 
   fetch(request: Request): Promise<Response> {
-    const work = this.#run(request).catch((error) => errorResponse(tableRefusal(error), "table"));
+    const work = this.#run(request)
+      .catch((error) => errorResponse(tableRefusal(error), "table"))
+      .finally(() => this.#list());
     holdUntilSettled(this.ctx, work);
     return work;
   }
@@ -188,6 +201,58 @@ export class LiveTable {
     throw new HttpError(404, "Not found");
   }
 
+  /** What the catalog index should hold of this table and doesn't, or undefined.
+   * `mark` names it, with the index's epoch, so a new epoch reports it anew. A
+   * table that is gone has no mark. */
+  #unlisted(): { mark?: string; pageIds: string[] } | undefined {
+    const epoch = catalogIndexEpoch(this.env);
+    if (epoch === null) return undefined;
+    const life = this.store.life().name;
+    if (life === "live") {
+      const pageIds = this.store.places().map(({ page_id }) => page_id);
+      const mark = JSON.stringify([epoch, this.store.title, pageIds]);
+      return mark === this.store.listed ? undefined : { mark, pageIds };
+    }
+    const owed = (life === "releasing" || life === "deleted") && this.store.listed !== undefined;
+    return owed ? { pageIds: [] } : undefined;
+  }
+
+  /** Bring the catalog index up to date, one report at a time and never thrown. */
+  #list() {
+    try {
+      if (!this.#listing && this.#unlisted()) this.#listing = this.#settleListing();
+      if (this.#listing) holdUntilSettled(this.ctx, this.#listing);
+      return this.#listing;
+    } catch (error) {
+      logFailure(error, "table-index");
+      return undefined;
+    }
+  }
+  /** Report until D1 holds what the table says now: it can change meanwhile. */
+  async #settleListing() {
+    try {
+      for (let next = this.#unlisted(); next; next = this.#unlisted()) {
+        const { mark, pageIds } = next;
+        const landed = pageIds.length
+          ? await reportTablePlaces(this.env, this.ctx, {
+              tableId: this.tableId,
+              title: this.store.title,
+              pageIds,
+            })
+          : await deleteTableIndex(this.env, this.ctx, this.tableId);
+        if (!landed) return void (await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS));
+        // A table deleted meanwhile still owes its deletion.
+        if (!mark || this.store.exists()) this.store.listed = mark;
+      }
+      // Nothing is owed to the Catalog either, so nothing is left for the alarm.
+      if (this.store.life().name === "deleted") await this.ctx.storage.deleteAlarm();
+    } catch (error) {
+      logFailure(error, "table-index");
+    } finally {
+      this.#listing = undefined;
+    }
+  }
+
   /** The caller, for the few answers no Page can give. Checked as the Page
    * hosts check it, on the same route. */
   identify(request: Request) {
@@ -216,36 +281,46 @@ export class LiveTable {
     return null;
   }
 
-  /** The caller's access: `hint`, the Page they came from, is asked first when
-   * the table is on it, then the other places, until one lets them write. A Page
-   * that can't answer matters only if no other one does. The owner reads the
-   * table whatever the Pages say. */
+  /** Ask the caller's Page first. Only discover other grants if the caller
+   * needs them. A places listing needs every answer, even for an editor. */
   async #access(
     request: Request,
-    { hint, write = false }: { hint?: unknown; write?: boolean } = {},
+    { hint, need }: { hint?: unknown; need: "read" | "write" | "capability" | "places" },
   ): Promise<Access> {
     if (!this.store.exists()) throw await this.#absent(request, hint);
-    const listed = this.store.places().map(({ page_id }) => page_id);
-    const order = new Set(
-      typeof hint === "string" && listed.includes(hint) ? [hint, ...listed] : listed,
-    );
+    const remaining = new Set(this.store.places().map(({ page_id }) => page_id));
     const pages = new Map<string, PageTableAccess>();
     let failure: unknown;
     let access: Access | undefined;
-    for (const pageId of order) {
-      let answer: PageTableAccess | null;
+    const ask = async (pageId: string) => {
       try {
-        answer = await this.#ask(request, pageId);
+        return await this.#ask(request, pageId);
       } catch (error) {
         if (error instanceof HttpError && error.status === 401) throw error;
         failure ??= error;
-        continue;
+        return null;
       }
-      if (!answer) continue;
+    };
+    const record = (pageId: string, answer: PageTableAccess | null) => {
+      if (!answer) return;
       pages.set(pageId, answer);
-      if (!access || answer.can_write)
+      if (!access || (!access.canWrite && answer.can_write))
         access = { actor: answer.actor, canWrite: answer.can_write, pages };
-      if (answer.can_write) break;
+    };
+    if (typeof hint === "string" && remaining.delete(hint)) record(hint, await ask(hint));
+    if (!access || need === "places" || (need !== "read" && !access.canWrite)) {
+      // Only a pure read can finish before the other Pages answer. Keep late
+      // replies out of the returned access map.
+      const first = need === "read" ? Promise.withResolvers<PageTableAccess[]>() : null;
+      const all = Promise.all(
+        [...remaining].map(async (id) => {
+          const answer = await ask(id);
+          if (answer) first?.resolve([answer]);
+          return answer;
+        }),
+      );
+      const answers = first ? await Promise.race([first.promise, all]) : await all;
+      for (const answer of answers) if (answer) record(answer.page_id, answer);
     }
     if (!access) {
       const identity = await this.identify(request);
@@ -255,9 +330,9 @@ export class LiveTable {
     // The table may have been deleted while the Pages answered. From here to a
     // read or a write nothing waits.
     if (!this.store.exists()) throw access ? this.#lost() : missing();
-    if (failure && (!access || (write && !access.canWrite))) throw failure;
+    if (failure && (!access || (need === "write" && !access.canWrite))) throw failure;
     if (!access) throw missing();
-    if (write && !access.canWrite)
+    if (need === "write" && !access.canWrite)
       throw new HttpError(403, "You can read this table but not change it", "table_read_only");
     return access;
   }
@@ -452,19 +527,25 @@ export class LiveTable {
     if (this.store.life().name !== "releasing") return;
     const { response, claim } = await this.#slot({ action: "release" });
     if (!response.ok) throw new Error(`The Catalog kept a table's slot: ${response.status}`);
-    if (!this.store.step({ type: "released", claim }).rejected)
+    // The alarm stays while the catalog index is still to be told.
+    if (!this.store.step({ type: "released", claim }).rejected && !this.#unlisted())
       await this.ctx.storage.deleteAlarm();
   }
 
-  /** The object's alarm: finish what a create or a deletion left. */
+  /** The object's alarm: finish what a create or a deletion left, and what the
+   * catalog index didn't take. */
   async alarm() {
     this.env = await withPagesSecrets(this.env);
-    await this.#queue(async () => {
-      if (!["creating", "releasing"].includes(this.store.life().name)) return;
-      await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
-      this.store.step({ type: "expired" });
-      await this.#settleRelease().catch((error) => logFailure(error, "table-release"));
-    });
+    try {
+      await this.#queue(async () => {
+        if (!["creating", "releasing"].includes(this.store.life().name)) return;
+        await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
+        this.store.step({ type: "expired" });
+        await this.#settleRelease().catch((error) => logFailure(error, "table-release"));
+      });
+    } finally {
+      await this.#list();
+    }
   }
 
   /** A Page this table may be on was permanently deleted. */
@@ -499,7 +580,7 @@ export class LiveTable {
     if (before) return before;
     if (!this.store.exists()) throw await this.#absent(request, undefined);
     if (identity.principal !== this.#owner) {
-      await this.#access(request);
+      await this.#access(request, { need: "read" });
       throw new HttpError(
         403,
         "Only this table's owner can delete it. Ask them.",
@@ -526,7 +607,9 @@ export class LiveTable {
         row_count: store.rowCount,
         page_count: store.places().length,
       };
-      const issued = await issuePreviewToken(store.secrets, await bindingOf(shown));
+      const binding = await bindingOf(shown);
+      if (!store.exists()) throw this.#lost();
+      const issued = await issuePreviewToken(store.secrets, binding);
       if (!store.exists()) throw this.#lost();
       return { ...about, ...issued };
     }
@@ -537,7 +620,11 @@ export class LiveTable {
         "Call with action preview, then confirm with its unchanged preview_token",
         "purge_preview_required",
       );
-    const checked = await checkPreviewToken(store.secrets, await bindingOf(shown), token);
+    const binding = await bindingOf(shown);
+    const sinceBinding = answered();
+    if (sinceBinding) return sinceBinding;
+    if (!store.exists()) throw this.#lost();
+    const checked = await checkPreviewToken(store.secrets, binding, token);
     if (checked === "valid") await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
     // From here nothing waits. The same request may have landed meanwhile.
     const since = answered();
@@ -574,7 +661,7 @@ export class LiveTable {
   }
 
   async #edit(request: Request, args: Record<string, unknown>) {
-    const { actor } = await this.#access(request, { hint: args.page_id, write: true });
+    const { actor } = await this.#access(request, { hint: args.page_id, need: "write" });
     const receipt = await this.#receipt(request, args, actor);
     // Working out the receipt waited, so the table is looked at again.
     if (!this.store.exists()) throw this.#lost();
@@ -621,9 +708,18 @@ export class LiveTable {
   }
 
   async #read(request: Request, args: Record<string, unknown>) {
-    const { canWrite } = await this.#access(request, { hint: args.page_id });
+    const stopOnRead = args.stopOnRead === true;
+    const { canWrite } = await this.#access(request, {
+      hint: args.page_id,
+      need: stopOnRead ? "read" : "capability",
+    });
     const { store } = this;
-    const about = { table_id: this.tableId, seq: store.seq, can_write: canWrite };
+    // A readable Page doesn't rule out write access through another Page.
+    const about = {
+      table_id: this.tableId,
+      seq: store.seq,
+      ...((!stopOnRead || canWrite || store.places().length === 1) && { can_write: canWrite }),
+    };
     if (args.describe === true)
       return {
         ...about,
@@ -645,7 +741,7 @@ export class LiveTable {
   async #place(request: Request, args: Record<string, unknown>) {
     const { on } = args;
     if (!validPageId(on)) throw new HttpError(400, "Invalid page_id", "invalid_table");
-    const { pages } = await this.#access(request, { hint: args.page_id });
+    const { pages } = await this.#access(request, { hint: args.page_id, need: "read" });
     const done = { ok: true, table_id: this.tableId };
     // Where the table already is, a second node shares nothing new. Only someone
     // who can open that Page is told it is there.
@@ -679,19 +775,20 @@ export class LiveTable {
   /** The Pages it is on. The owner gets each one, without the title of a Page
    * they can't open. Anyone else gets those they can open, and a count. */
   async #places(request: Request, args: Record<string, unknown>) {
-    const { actor, canWrite, pages } = await this.#access(request, { hint: args.page_id });
+    const { actor, canWrite, pages } = await this.#access(request, {
+      hint: args.page_id,
+      need: "places",
+    });
     const owns = actor.principal === this.#owner;
-    const answers = await Promise.all(
-      this.store.places().map(async ({ page_id, at }) => {
-        const page = pages.get(page_id) ?? (await this.#ask(request, page_id).catch(() => null));
-        return {
-          page_id,
-          placed_at: at,
-          title: page?.title ?? null,
-          project_id: page?.project_content ? page.project_id : null,
-        };
-      }),
-    );
+    const answers = this.store.places().map(({ page_id, at }) => {
+      const page = pages.get(page_id);
+      return {
+        page_id,
+        placed_at: at,
+        title: page?.title ?? null,
+        project_id: page?.project_content ? page.project_id : null,
+      };
+    });
     const places = owns ? answers : answers.filter(({ title }) => title !== null);
     return {
       can_write: canWrite,
@@ -708,7 +805,7 @@ export class LiveTable {
     const hint = url.searchParams.get("page");
     let access: Access;
     try {
-      access = await this.#access(request, { hint });
+      access = await this.#access(request, { hint, need: "capability" });
     } catch (error) {
       const refused = errorResponse(tableRefusal(error), "table");
       const body = (await refused.json()) as { error?: string; code?: string };

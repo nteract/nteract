@@ -65,6 +65,8 @@ export type PageWorkspaceProps = {
   onNewProject: () => void;
   creating: boolean;
   onOpenPage: (id: string, options?: { slug?: string | null; thread?: string | null }) => unknown;
+  /** Opens a live table on its own page. */
+  onOpenTable: (tableId: string) => void;
   onCreateIn: (placement: PagePlacement) => void;
   tool: typeof tool;
   onOtherAccount: () => void;
@@ -113,6 +115,7 @@ export function PageWorkspace({
   onNewProject,
   creating,
   onOpenPage,
+  onOpenTable,
   onCreateIn,
   tool: callTool,
   onOtherAccount,
@@ -232,6 +235,7 @@ export function PageWorkspace({
           projects={projects}
           outline={outline}
           onOpenPage={onOpenPage}
+          onOpenTable={onOpenTable}
           onHome={onHome}
           onTrash={onTrash}
           onNewProject={onNewProject}
@@ -287,6 +291,7 @@ export function PageWorkspace({
                 title={placementProject?.title}
                 pages={projectPagesShown ? projectPagesList : null}
                 onOpen={onOpenPage}
+                onOpenTable={onOpenTable}
                 onCreate={
                   addsToProject
                     ? () => onCreateIn({ project_id: placement.project_id! })

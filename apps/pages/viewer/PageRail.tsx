@@ -14,6 +14,7 @@ import {
   FileText,
   Plus,
   Search,
+  Table2,
   Trash2,
 } from "lucide-react";
 import "./page-rail.css";
@@ -22,7 +23,9 @@ import {
   pageLinkPath,
   pageTitleSlug,
   projectListingPath,
+  tablePath,
 } from "../shared/routes.ts";
+import { projectTables, tablePlace, tableTitle } from "./projects.ts";
 import { groupAccent } from "./library-groups.ts";
 import {
   railShown,
@@ -48,6 +51,8 @@ export type PageRailProps = {
   /** The Page's outline, drawn as the rail's outline level. */
   outline: import("react").ReactNode;
   onOpenPage: (pageId: string, options?: { slug?: string | null }) => unknown;
+  /** Opens a live table on its own page. */
+  onOpenTable: (tableId: string) => void;
   onHome: () => void;
   onTrash?: () => void;
   onNewProject?: () => void;
@@ -153,9 +158,13 @@ function TreeLevel({
   pageId,
   tree,
   onOpenPage,
+  onOpenTable,
   onCreate,
   creating,
-}: Pick<PageRailProps, "dispatch" | "pageId" | "tree" | "onOpenPage" | "onCreate" | "creating"> & {
+}: Pick<
+  PageRailProps,
+  "dispatch" | "pageId" | "tree" | "onOpenPage" | "onOpenTable" | "onCreate" | "creating"
+> & {
   project: RailProject;
 }) {
   const [query, setQuery] = useState("");
@@ -166,6 +175,8 @@ function TreeLevel({
   const { rows, total } = tree.pages
     ? railTreeRows(tree.pages, { folds, currentId: pageId, query })
     : { rows: [], total: 0 };
+  const listsTables = projectTables(tree.pages ?? []).length > 0;
+  const tables = projectTables(tree.pages ?? [], query);
   return (
     <>
       <div className="page-rail-lead">
@@ -190,9 +201,11 @@ function TreeLevel({
         </a>
       </div>
       <Filter
-        label="Filter Pages"
+        label={listsTables ? "Filter Pages and tables" : "Filter Pages"}
         placeholder={
-          tree.pages ? `Filter ${total} ${total === 1 ? "Page" : "Pages"}…` : "Filter Pages…"
+          tree.pages
+            ? `Filter ${total} ${total === 1 ? "Page" : "Pages"}${listsTables ? " and tables" : ""}…`
+            : "Filter Pages…"
         }
         value={query}
         onChange={setQuery}
@@ -261,6 +274,31 @@ function TreeLevel({
           );
         })}
         {!tree.pages && !tree.failed && <SkeletonRows />}
+        {tables.length > 0 && (
+          <li className="page-rail-group">
+            <h3 id="page-rail-tables">Tables</h3>
+            <ul aria-labelledby="page-rail-tables">
+              {tables.map(({ table, pages }) => (
+                <li className="page-rail-item" key={table.table_id}>
+                  <span className="page-rail-twist" aria-hidden="true" />
+                  <a
+                    className="page-rail-link"
+                    href={tablePath(table.table_id)}
+                    title={`${tableTitle(table)}, on ${tablePlace(pages)}`}
+                    onClick={(event) => {
+                      if (!isPlainNavigation(event)) return;
+                      event.preventDefault();
+                      onOpenTable(table.table_id);
+                    }}
+                  >
+                    <Table2 size={15} aria-hidden="true" />
+                    <span className="page-rail-name">{tableTitle(table)}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </li>
+        )}
       </ul>
       {tree.failed ? (
         <p className="page-rail-empty" role="status">
@@ -268,9 +306,14 @@ function TreeLevel({
         </p>
       ) : (
         tree.pages &&
-        rows.length === 0 && (
+        rows.length === 0 &&
+        tables.length === 0 && (
           <p className="page-rail-empty" role="status">
-            {query.trim() ? "No matching Pages." : "No Pages yet."}
+            {!query.trim()
+              ? "No Pages yet."
+              : listsTables
+                ? "No matching Pages or tables."
+                : "No matching Pages."}
           </p>
         )
       )}

@@ -7,7 +7,9 @@
  * and no other request can come between them.
  *
  * - `meta`: title, seq (edits made), row_count, bytes (of cells), log_bytes,
- *   and `life`, the state in table-lifecycle.ts, which names the owner.
+ *   `life`, the state in table-lifecycle.ts, which names the owner, and
+ *   `listed`, what the catalog index last took of this table. Once the table is
+ *   gone it is "" until the index has dropped its rows, then absent.
  * - `columns`, `rows`: a row's cells are one JSON object by column id. An empty
  *   cell has no key. Both are ordered by fractional position.
  * - `log`: one entry per edit, its TableChange cut into `log_parts` since one
@@ -151,11 +153,13 @@ export class TableStore {
     });
   }
 
-  /** Delete everything the table holds. Its `life` stays. */
+  /** Delete everything the table holds. Its `life` stays, and that the catalog
+   * index is still to be told. */
   #wipe() {
     for (const name of ["rows", "columns", "log", "log_parts", "receipts", "places"])
       this.#sql.exec(`DELETE FROM ${name}`);
     this.#sql.exec("DELETE FROM meta WHERE key <> 'life'");
+    this.#set("listed", "");
   }
 
   #meta(key: string): SqlValue | undefined {
@@ -173,6 +177,14 @@ export class TableStore {
   }
   get title() {
     return String(this.#meta("title") ?? "");
+  }
+  /** What the catalog index holds of this table, as table-host.ts words it. */
+  get listed() {
+    return this.#meta("listed");
+  }
+  set listed(mark: SqlValue | undefined) {
+    if (mark === undefined) this.#sql.exec("DELETE FROM meta WHERE key = 'listed'");
+    else this.#set("listed", mark);
   }
   get rowCount() {
     return this.#number("row_count");
@@ -662,8 +674,9 @@ export class TableStore {
       const held = this.#meta(key);
       return typeof held === "string" ? Uint8Array.from(JSON.parse(held) as number[]) : undefined;
     },
-    put: async (key: string, value: Uint8Array) =>
-      this.#set(key, JSON.stringify(Array.from(value))),
+    put: async (key: string, value: Uint8Array) => {
+      if (this.exists()) this.#set(key, JSON.stringify(Array.from(value)));
+    },
   };
 
   /** A Page was permanently deleted. When it was the last one, the table goes
