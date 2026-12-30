@@ -49,6 +49,17 @@ test("a phase's duration is the time between its start and end", () => {
   assert.equal(timing.header(), "auth;dur=12.3");
 });
 
+test("a gateway total includes setup before the recorder was created", async () => {
+  const c = clock();
+  const started = c.now();
+  c.advance(7);
+  const timing = createTiming(c);
+  timing.start("gateway", started);
+  await timing.measure("gateway_auth", () => c.advance(11));
+  await timing.measure("gateway_dispatch", () => c.advance(23));
+  assert.equal(timing.header(), "gateway;dur=41, gateway_auth;dur=11, gateway_dispatch;dur=23");
+});
+
 test("overlapping runs count busy wall time, their number and the slowest one", () => {
   const c = clock();
   const timing = createTiming(c);
@@ -252,6 +263,81 @@ function assertTiming(value, expected, secrets) {
   for (const secret of secrets) assert.equal(value.includes(secret), false, secret);
 }
 
+test("Page and Project opens separate gateway waits from Page host phases for readers only", async (t) => {
+  const { w, send, create, tokens } = await timedWorld(t);
+  const { pageId } = await create("Private plan");
+  const project = await w.createProject("Private project");
+  const secrets = [
+    pageId,
+    project.project_id,
+    project.document_id,
+    w.owner,
+    tokens.owner,
+    "Private",
+    "/",
+  ];
+  for (const [query, expectedId, denial] of [
+    [`page=${pageId}`, pageId, 403],
+    [`project=${project.project_id}`, project.document_id, 404],
+  ]) {
+    const path = `/api/connect?${query}`;
+    const answer = await send(path, { method: "GET" });
+    assert.equal(answer.status, 200, answer.text);
+    assert.equal(JSON.parse(answer.text).page_id, expectedId);
+    const value = answer.headers.get("server-timing");
+    assertTiming(
+      value,
+      ["gateway", "gateway_auth", "gateway_dispatch", "page", "queue", "auth", "boot"],
+      secrets,
+    );
+    assert.equal(names(value).includes("gateway_project"), expectedId === project.document_id);
+    assert.equal(parseTiming(value).find(({ name }) => name === "auth").n, 1);
+    assert.equal(answer.headers.has("timing-allow-origin"), false);
+    for (const [who, status] of [
+      ["member", denial],
+      [null, 401],
+    ]) {
+      const refused = await send(path, {
+        method: "GET",
+        who,
+        headers: { "server-timing": "page;dur=1" },
+      });
+      assert.equal(refused.status, status, refused.text);
+      assert.equal(refused.headers.has("server-timing"), false);
+    }
+  }
+});
+
+test("gateway adds phases only to timed successes and never replaces a socket", async (t) => {
+  const { w, tokens } = await timedWorld(t);
+  const ask = (route, response) =>
+    worker.fetch(
+      new Request(`https://pages.invalid/api/${route}?page=${crypto.randomUUID()}`, {
+        headers: { authorization: `Bearer ${tokens.owner}`, upgrade: "websocket" },
+      }),
+      { ...w.env, PAGES: { getByName: () => ({ fetch: async () => response }) } },
+    );
+  const untimed = await ask("connect", Response.json({}));
+  assert.equal(untimed.headers.has("server-timing"), false);
+  const headers = { "server-timing": "page;dur=3, auth;dur=2" };
+  const refused = await ask("sync", new Response(null, { status: 409, headers }));
+  assert.equal(refused.headers.get("server-timing"), headers["server-timing"]);
+  for (const immutable of [false, true]) {
+    const upgrade = new Response(null, { headers });
+    Object.defineProperty(upgrade, "status", { value: 101 });
+    const socket = {};
+    upgrade.webSocket = socket;
+    const answer = await ask("sync", immutable ? immutableHeaders(upgrade) : upgrade);
+    assert.equal(answer, upgrade);
+    assert.equal(answer.status, 101);
+    assert.equal(answer.webSocket, socket);
+    const value = answer.headers.get("server-timing");
+    assert.ok(value.includes(headers["server-timing"]));
+    if (immutable) assert.equal(value, headers["server-timing"]);
+    else assertTiming(value, ["gateway", "gateway_auth", "gateway_dispatch"], [tokens.owner]);
+  }
+});
+
 test("the library's three calls and a card image read carry their phases", async (t) => {
   const { w, assets, tool, send, create } = await timedWorld(t);
   const own = await create("Quarterly plan");
@@ -366,6 +452,7 @@ test("PAGES_SERVER_TIMING=off sends no header, and the Catalog is never asked", 
   const { pageId } = await create("Plan");
   w.env.PAGES_SERVER_TIMING = "off";
   for (const answer of [
+    await send(`/api/connect?page=${pageId}`, { method: "GET" }),
     await tool("list_pages"),
     await tool("list_projects"),
     await tool("page_cards", { page_ids: [pageId] }),

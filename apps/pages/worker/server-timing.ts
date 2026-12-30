@@ -35,7 +35,7 @@ export type TimingEntry = {
   max?: number;
 };
 export type ServerTimingRecorder = {
-  start: (name: string) => () => void;
+  start: (name: string, began?: number) => () => void;
   measure: <T>(name: string, work: () => Promise<T> | T) => Promise<T>;
   count: (name: string, amount?: number) => void;
   merge: (
@@ -95,12 +95,12 @@ export function createTiming({
   };
 
   const timing: ServerTimingRecorder = {
-    /** Start one run of `name`; call the returned function when it ends.
+    /** Start one run of `name`, optionally from an earlier reading of this clock.
+     * Call the returned function when it ends.
      * Ending twice counts once. An invalid name records nothing. */
-    start(name) {
+    start(name, began = now()) {
       if (!METRIC_NAME.test(name)) return () => {};
       const metric = entry(name);
-      const began = now();
       if (metric.active === 0) metric.since = began;
       metric.active += 1;
       metric.n += 1;

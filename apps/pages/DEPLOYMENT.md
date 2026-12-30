@@ -1751,9 +1751,7 @@ See the [pinned runtime telemetry contract](https://github.com/denoland/celld/bl
 Answers to `POST /api/tools` and to card image reads
 (`GET /api/pages/<page_id>/card-image[/<file>]`), and signed-in answers to
 `GET /api/auth/session`, carry a `Server-Timing` header with each phase's duration in milliseconds, for a caller that
-authenticated. `GET /api/connect` and `GET /api/sync`, which a viewer waits for
-to open a Page, carry the Page host's own phases: `page` is its whole time, and
-the rest of the request is the gateway and the network. The browser shows it in the Network panel and in
+authenticated. The browser shows it in the Network panel and in
 `PerformanceResourceTiming.serverTiming`. Metrics named `cat_*` were measured
 inside the account's Catalog and returned to the gateway in an internal header
 the gateway removes. A phase that ran more than once has `desc="n=<runs>"`, its
@@ -1763,6 +1761,21 @@ hash or error text. It is never sent on `/mcp`, public routes or a refusal
 before authentication, and no `Timing-Allow-Origin` is sent.
 [worker/server-timing.ts](worker/server-timing.ts) defines the recorder and
 explains why a phase of pure CPU work reads as zero on Workers.
+
+On a successful `GET /api/connect` for a Page or Project, the gateway adds
+its phases only when the Page host returned timings for a reader. The same
+applies to a `GET /api/sync` upgrade when the runtime allows header writes.
+An immutable `101` keeps its socket and original headers.
+
+- `gateway` runs from Worker entry through the Page host's response headers.
+  It includes setup, `gateway_auth` (checking the caller), `gateway_project`
+  (Project reader check and content lookup, for Project opens only), and
+  `gateway_dispatch` (the final Page host round trip).
+- `gateway_dispatch` includes `page`, the host's own elapsed time. The gap
+  estimates time outside the host handler, not just network latency. `page`
+  already includes the host's `auth` and any `queue` wait. Don't add nested
+  durations. Browser time outside `gateway` can include connection setup and
+  response transfer.
 
 The D1 reads that may use a replica are also timed by the copy that answered:
 `d1_primary_<region>` or `d1_replica_<region>`, such as `d1_replica_weur` or

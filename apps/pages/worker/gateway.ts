@@ -180,6 +180,7 @@ import {
   createTiming,
   serverTimingEnabled,
   timingFor,
+  withOpenTiming,
   withServerTiming,
 } from "./server-timing.ts";
 import { listArguments, tagFromSegment } from "./rest-api.ts";
@@ -1462,6 +1463,7 @@ async function challengeAuthsuRefusal(
 
 export default {
   async fetch(request: Request, env: GatewayEnv, ctx: Context): Promise<Response> {
+    const started = performance.now();
     // celld answers a stub fetch to a saturated object itself, with a plain
     // 503; the gateway is the first code that can name it (host-busy.ts).
     try {
@@ -1512,7 +1514,7 @@ export default {
           await challengeAuthsuRefusal(
             request,
             secured,
-            await gateway.fetch(request, legibleEnv(secured), ctx),
+            await gateway.fetch(request, legibleEnv(secured), ctx, started),
           ),
         ),
       );
@@ -1540,7 +1542,7 @@ function privateHome(response: Response): Response {
 export const connectedAgentBounds = { graceMs: 150 };
 
 const gateway = {
-  async fetch(request: Request, env: GatewayEnv, ctx: Context): Promise<Response> {
+  async fetch(request: Request, env: GatewayEnv, ctx: Context, started: number): Promise<Response> {
     try {
       const url = new URL(request.url);
       // The test issuer is never mounted on a public hostname, even if a local
@@ -2287,21 +2289,42 @@ const gateway = {
       if (ADMISSION_ROUTES.includes(url.pathname)) {
         let identity;
         try {
-          identity = await authenticate(request, env);
-          const page = url.searchParams.get("page");
+          const timing =
+            request.method === "GET" &&
+            ["/api/connect", "/api/sync"].includes(url.pathname) &&
+            serverTimingEnabled(env)
+              ? createTiming()
+              : NO_TIMING;
+          // Include gateway setup, but keep this recorder separate from the host's auth.
+          timing.start("gateway", started);
+          identity = await timing.measure("gateway_auth", () => authenticate(request, env));
+          let page = url.searchParams.get("page");
           const project = url.searchParams.get("project");
           if (url.pathname === "/api/connect" && project !== null) {
             if (page !== null || !isProjectId(project)) throw new HttpError(400, "Invalid project");
+            const endProject = timing.start("gateway_project");
             await requireProjectReader(withOwnOrigin(request, env), env, project);
             const target = await resolveProjectContent(
               env,
               { project_id: project },
               request.signal,
             );
-            return await env.PAGES.getByName(requirePageIdArgument(target.page_id)).fetch(request);
-          }
-          if (!validPageId(page)) throw new HttpError(400, "Invalid page");
-          return await env.PAGES.getByName(page).fetch(request);
+            page = requirePageIdArgument(target.page_id);
+            endProject();
+          } else if (!validPageId(page)) throw new HttpError(400, "Invalid page");
+          const response = await timing.measure("gateway_dispatch", () =>
+            env.PAGES.getByName(page).fetch(request),
+          );
+          // Only the host can establish read access. Keep refusals and untimed opens untouched.
+          if (
+            timing === NO_TIMING ||
+            response.status !== (url.pathname === "/api/connect" ? 200 : 101)
+          )
+            return response;
+          const host = response.headers.get("server-timing");
+          if (!host) return response;
+          timing.merge(host);
+          return withOpenTiming(response, timing);
         } catch (error) {
           if (!isMap(error) || typeof error.status !== "number" || error.status >= 500)
             logFailure(error, "gateway");
