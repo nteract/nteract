@@ -1780,6 +1780,7 @@ export class Page {
     loadedPageValue(this.policy, "access policy").account(identity, true);
     if (pageState(this.metadata) !== "active" || this.recoveryBlocked)
       throw new HttpError(403, "Cannot update view state on this Page");
+    this.chargeStateRate(identity.principal, request.view_id ?? request.channel ?? "page");
     requireSupportedSchema(loadedPageValue(this.handle, "document handle").doc());
     // Recover any deferred pending `pages.state` journal intents before
     // preparing a browser state write so a smaller browser patch cannot
@@ -1802,7 +1803,6 @@ export class Page {
         throw error;
       }
     }
-    this.chargeStateRate(identity.principal, request.view_id ?? request.channel ?? "page");
     const viewRecord =
       request.view_id !== undefined
         ? readView(this.viewDoc(request.view_id), request.view_id)

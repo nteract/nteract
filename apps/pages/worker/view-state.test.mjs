@@ -506,7 +506,9 @@ test("pages.state boot capacity deferral preserves completed replays, blocks ove
   assert.equal(replayed.status, 200, JSON.stringify(replayed.body));
   assert.deepEqual(replayed.body, first.body);
 
-  // Browser state write cannot overtake the deferred state intent and fork seq.
+  // Browser state write cannot overtake the deferred state intent and fork seq,
+  // and repeated attempts are still charged against the state rate limiter
+  // before scanning the operation journal.
   const overtaken = await h.call(restarted, "/internal/view-state", {
     view_id: "scatter",
     patch: { threshold: 0.9 },
@@ -514,9 +516,34 @@ test("pages.state boot capacity deferral preserves completed replays, blocks ove
   assert.equal(overtaken.status, 409, JSON.stringify(overtaken.body));
   assert.equal(overtaken.body.code, "page_recovery_blocked");
 
-  // Once capacity returns, browser state write recovers the pending intent first (seq 1 -> 2 -> 3).
+  // Exhaust the per-view burst limiter (10) against the deferred state intent:
+  // the 11th attempt must be rejected with 429 without scanning the journal.
+  for (let i = 0; i < 9; i++) {
+    const blocked = await h.call(restarted, "/internal/view-state", {
+      view_id: "scatter",
+      patch: { threshold: 0.9 },
+    });
+    assert.equal(blocked.status, 409);
+  }
+  let listed = 0;
+  const origList = h.storage.list.bind(h.storage);
+  h.storage.list = async (...args) => {
+    listed++;
+    return origList(...args);
+  };
+  const throttled = await h.call(restarted, "/internal/view-state", {
+    view_id: "scatter",
+    patch: { threshold: 0.9 },
+  });
+  h.storage.list = origList;
+  assert.equal(throttled.status, 429, JSON.stringify(throttled.body));
+  assert.equal(listed, 0, "rate-limited request returns 429 before scanning the journal");
+
+  // Once capacity returns (on a fresh limiter/restart), browser state write
+  // recovers the pending intent first (seq 1 -> 2 -> 3).
   capped = false;
-  const recovered = await h.call(restarted, "/internal/view-state", {
+  const unthrottled = h.page();
+  const recovered = await h.call(unthrottled, "/internal/view-state", {
     view_id: "scatter",
     patch: { threshold: 0.9 },
   });
