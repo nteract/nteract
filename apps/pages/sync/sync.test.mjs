@@ -130,10 +130,32 @@ test("a browser reopens from its store and catches up with its saved sync state"
   try {
     const local = await again.repo.find(ha.url);
     assert.equal(local.doc().n, 20);
+    const received = [];
+    local.on("change", ({ doc, catchUp }) => received.push([doc.n, catchUp]));
     const link = reconnect(again, h);
     await until(() => local.doc().n === 99, { label: "catch up" });
     // A saved sync state means the host sends only the missing change.
     assert.ok(link.stats.bToA < 2000, `catch-up took ${link.stats.bToA} bytes`);
+    await hb.change((d) => (d.n = 100));
+    await until(() => local.doc().n === 100);
+    assert.deepEqual(received, [
+      [99, true],
+      [100, false],
+    ]);
+
+    link.client.close();
+    await until(() => !again.repo.connected);
+    await hb.change((d) => (d.n = 101));
+    await until(async () => (await h.document(id)).n === 101);
+    reconnect(again, h);
+    await until(() => local.doc().n === 101);
+    assert.deepEqual(received.at(-1), [101, true], "a new socket has its own frontier");
+
+    reconnect(again, h);
+    assert.equal((await again.repo.synchronizeTree(id)).outcome, "complete");
+    await hb.change((d) => (d.n = 102));
+    await until(() => local.doc().n === 102);
+    assert.deepEqual(received.at(-1), [102, false], "an unchanged handshake arms live edits");
   } finally {
     await again.repo.shutdown();
     await bob.repo.shutdown();

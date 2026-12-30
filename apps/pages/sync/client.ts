@@ -79,6 +79,27 @@ export type WireTransport = import("./wire.ts").WireTransport;
 export type ClientDocContent = Record<string, unknown>;
 export type ClientDoc = A.Doc<ClientDocContent>;
 
+type InboundSync = "opening" | { name: "catchingUp"; heads: string[] } | "live";
+
+// The first host frontier belongs to this document on this socket. Test it
+// against the replica BEFORE applying a frame: the frame that fills the gap
+// is history too. A no-op reply can establish the frontier without a change.
+function inboundSyncStep(
+  state: InboundSync,
+  event: "connect" | import("./wire.ts").SyncWireFrame,
+  doc: ClientDoc | null,
+): InboundSync {
+  if (event === "connect") return "opening";
+  if (state === "live") return state;
+  if (state === "opening") {
+    const heads = event.heads;
+    if (!event.has || !heads?.length || !heads.every((head) => /^[0-9a-f]{64}$/.test(head)))
+      return state;
+    state = { name: "catchingUp", heads };
+  }
+  return doc && A.hasHeads(doc, state.heads) ? "live" : state;
+}
+
 export type ClientPatchInfo = {
   before: ClientDoc;
   after: ClientDoc;
@@ -121,7 +142,13 @@ export type SyncTimer = {
 };
 
 export type ClientHandleEventMap = {
-  change: { handle: ClientHandle; doc: ClientDoc; patches: A.Patch[]; patchInfo: ClientPatchInfo };
+  change: {
+    handle: ClientHandle;
+    doc: ClientDoc;
+    patches: A.Patch[];
+    patchInfo: ClientPatchInfo;
+    catchUp?: boolean;
+  };
   "ephemeral-message": {
     handle: ClientHandle;
     senderId: string;
@@ -154,6 +181,7 @@ export type TreeState = {
   queue: Promise<unknown>;
   sync: {
     state: A.SyncState;
+    inbound: InboundSync;
     recovery: "ready" | "retrying" | "suspended" | "blocked";
     inflight: number | null;
     inflightLocalSeq: number | null;
@@ -673,6 +701,7 @@ export class SyncClient {
     this.#conn = conn;
     for (const tree of this.#trees.values()) {
       tree.sync.state = A.decodeSyncState(A.encodeSyncState(tree.sync.state));
+      tree.sync.inbound = inboundSyncStep(tree.sync.inbound, "connect", tree.doc);
       tree.refusedTerminal = false;
       tree.sync.recovery = dependencyRecoveryStep(tree.sync.recovery, "connect");
       tree.sync.inflight = null;
@@ -1061,6 +1090,7 @@ export class SyncClient {
       this.#opts.syncTimer.clear(tree.sync.timer);
       tree.sync.has = frame.has;
     }
+    tree.sync.inbound = inboundSyncStep(tree.sync.inbound, frame, tree.doc);
     if (frame.m) this.#receive(tree, frame.m);
     if ((reply || frame.m) && !isHeld(tree)) this.#kick(tree, tree.sync.again);
   }
@@ -1109,8 +1139,9 @@ export class SyncClient {
         after: next,
         source: "receiveSyncMessage",
       };
+      const catchUp = tree.sync.inbound !== "live";
       for (const handle of Array.from(tree.handles))
-        handle._emit("change", { handle, doc: next, patches, patchInfo: info });
+        handle._emit("change", { handle, doc: next, patches, patchInfo: info, catchUp });
     }
     if (coldSnapshot) {
       const snapshot = coldSnapshot;
@@ -1256,6 +1287,7 @@ export class SyncClient {
         queue: Promise.resolve(),
         sync: {
           state: A.initSyncState(),
+          inbound: "opening",
           recovery: "ready",
           inflight: null,
           inflightLocalSeq: null,

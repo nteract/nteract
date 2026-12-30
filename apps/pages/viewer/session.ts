@@ -595,7 +595,7 @@ export class PageSession {
   declare retiredDrafts?: Draft[];
   declare lifecycleListeners?: LifecycleListener[] | undefined;
   declare parkCountdown?: Subscription | undefined;
-  declare deferredBefore?: ClientDoc | null;
+  declare deferredBefore?: { doc: ClientDoc; catchUp: boolean } | null;
   declare cacheTail?: Promise<unknown>;
   declare presenceValue?: import("./wordgard-collaboration.ts").PeerSelectionPayload | null;
   declare trash?: unknown;
@@ -1685,8 +1685,11 @@ export class PageSession {
     this.updateCapabilities();
     this.resolveToolHints();
     const change = { ...event, remote: this.localDepth === 0 };
-    if (this.composing && change.remote) this.deferredBefore ??= event.patchInfo.before;
-    else this.notify(this.observers, change);
+    if (this.composing && change.remote) {
+      // The combined diff must not illuminate history when composition ends.
+      this.deferredBefore ??= { doc: event.patchInfo.before, catchUp: false };
+      this.deferredBefore.catchUp ||= !!event.catchUp;
+    } else this.notify(this.observers, change);
     if (change.remote) {
       this.catchUp.remote();
       this.queueSaved();
@@ -3234,13 +3237,14 @@ export class PageSession {
     return () => {
       this.composing = Math.max(0, this.composing - 1);
       if (!this.composing && this.deferredBefore) {
-        const before = this.deferredBefore,
-          after = present(this.doc, "Page document");
+        const { doc: before, catchUp } = this.deferredBefore;
+        const after = present(this.doc, "Page document");
         this.deferredBefore = null;
         const event: ChangeEvent = {
           doc: after,
           handle: present(this.handle, "Page handle"),
           remote: true,
+          catchUp,
           patches: A.diff(after, A.getHeads(before), A.getHeads(after)),
           patchInfo: { before, after, source: "change" },
         };
