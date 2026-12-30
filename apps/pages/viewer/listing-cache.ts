@@ -69,8 +69,8 @@ export type ListingCacheEntry = {
 export type LibraryDeviceCacheLike = Partial<
   Pick<LibraryDeviceCache, "readThumbnails" | "writeThumbnails">
 > & {
-  read: (principal: string) => Promise<unknown>;
-  write: (principal: string, items: readonly ListingCacheItem[]) => unknown;
+  read: (principal: string, home: boolean) => Promise<unknown>;
+  write: (principal: string, items: readonly ListingCacheItem[], looseCount?: number) => unknown;
   writeCards: (principal: string, entries: unknown) => unknown;
   forget: (pageId: string) => unknown;
   retitle: (pageId: string, title: string) => unknown;
@@ -86,6 +86,7 @@ export type ListingCacheScope = {
     answeredBy: unknown,
     revision: number | undefined,
     cards?: Record<string, unknown>,
+    looseCount?: number,
   ) => void;
   deviceView: typeof deviceView;
   device: {
@@ -245,12 +246,12 @@ export class ListingCache {
     principal: string | null | undefined,
     params: LibraryViewInput | null | undefined,
     items: readonly ListingCacheItem[],
-    { revision }: { revision?: number } = {},
+    { revision, looseCount }: { revision?: number; looseCount?: number } = {},
   ) {
     if (!principal || revision === undefined || revision !== this.#revision) return;
     const key = keyOf(principal, params);
     this.#entries.delete(key);
-    if (this.#device && deviceView(params)) void this.#device.write(principal, items);
+    if (this.#device && deviceView(params)) void this.#device.write(principal, items, looseCount);
     if (!Array.isArray(items) || items.length === 0) return;
     this.#entries.set(key, {
       principal,
@@ -343,23 +344,26 @@ export class ListingCache {
    *  the view it keeps. A device read happens only through a scope, so only
    *  for an account the session named.
    */
-  scope(principal: string | null | undefined): ListingCacheScope | null {
+  scope(principal: string | null | undefined, home = false): ListingCacheScope | null {
     if (!principal) return null;
     const device = this.#device;
     return {
       read: (params) => this.read(principal, params),
       revision: () => this.#revision,
       hasThumbnails: (theme) => this.#hasThumbnails(principal, theme),
-      write: (params, items, answeredBy, revision, cards) => {
+      write: (params, items, answeredBy, revision, cards, looseCount) => {
         if (revision !== this.#revision) return;
         if (answeredBy !== principal) this.#batch = undefined;
         else if (cards) this.#bind(principal, items, cards);
-        this.write(principal, params, answeredBy === principal ? items : [], { revision });
+        this.write(principal, params, answeredBy === principal ? items : [], {
+          revision,
+          looseCount,
+        });
       },
       deviceView,
       device: device
         ? {
-            read: () => device.read(principal),
+            read: () => device.read(principal, home),
             cards: (entries) => void device.writeCards(principal, entries),
           }
         : null,

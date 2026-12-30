@@ -27,6 +27,9 @@
 //   more than DEVICE_CARD_MAX_BYTES. A card names its image routes, so the
 //   browser's HTTP cache can serve the bytes; the bytes aren't stored here.
 //
+// A sibling projects/v1 record holds Home's owned Project summaries.
+// It ages from its own verified list_projects answer, independently of the
+// rows and loose_count. Shared Project names and roles never go to disk.
 // Streamed images bypass the HTTP cache. A separate thumbnails/v1 record
 // keeps up to five rasters per account for one day. They are never returned
 // by read() or used for a device paint. Only a new authorized listing can
@@ -53,6 +56,7 @@
 // Failure. Every operation resolves; none throws. A read that fails, stalls
 // or finds nothing leaves the library as it is without the cache (the
 // listing machine ignores a read that lands after the server's answer).
+import { isProjectId } from "../shared/routes.ts";
 import { FIRST_SCREEN_CARDS, THUMBNAIL_MAX_BYTES } from "../shared/card-stream.ts";
 import { Store } from "./store.ts";
 import {
@@ -99,9 +103,21 @@ export type DeviceRecord = {
   principal: string;
   saved_at: number;
   rows: DeviceRow[];
+  looseCount?: number;
   cards: Record<string, DeviceStoredCardEntry>;
 };
-export type ReadDeviceRecord = { rows: DeviceRow[]; cards: DeviceCardReadEntry[] };
+export type ReadDeviceRecord = {
+  rows: DeviceRow[];
+  cards: DeviceCardReadEntry[];
+  looseCount?: number;
+  projects?: DeviceProject[];
+};
+type DeviceProject = {
+  project_id: string;
+  title: string;
+  updated_at: string | null;
+  page_count?: number;
+};
 
 export const LIBRARY_DEVICE_DATABASE = "pages-library-cache";
 /** The record format. A new one reads nothing from the old. */
@@ -133,6 +149,8 @@ const decoder = new TextDecoder();
 export const deviceKey = (principal: string): string =>
   `${LIBRARY_DEVICE_PREFIX}v${LIBRARY_DEVICE_VERSION}/${encodeURIComponent(principal)}`;
 
+const projectsKey = (principal: string) =>
+  LIBRARY_DEVICE_PREFIX + "projects/v1/" + encodeURIComponent(principal);
 const THUMBNAILS = LIBRARY_DEVICE_PREFIX + "thumbnails/";
 const thumbnailKey = (principal: string) => THUMBNAILS + "v1/" + encodeURIComponent(principal);
 
@@ -143,6 +161,26 @@ const clip = (value: unknown, max: number): string => {
   const points = Array.from(value);
   return points.length > max ? points.slice(0, max).join("") : value;
 };
+
+const count = (n: unknown): number | undefined =>
+  typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+
+// A bounded presentation hint only. Never feed it into ProjectList or use
+// it to determine membership, creation rights, or the active Project.
+function summaries(input: unknown): DeviceProject[] {
+  if (!Array.isArray(input)) return [];
+  const projects = new Map<string, DeviceProject>();
+  for (const item of input.slice(0, 100)) {
+    if (!isProjectId(item?.project_id)) continue;
+    projects.set(item.project_id, {
+      project_id: item.project_id,
+      title: clip(item.title, DEVICE_TITLE_MAX),
+      updated_at: text(item.updated_at)?.slice(0, 40) ?? null,
+      page_count: count(item.page_count),
+    });
+  }
+  return [...projects.values()];
+}
 
 /**
  * The rows a record keeps for a first page of list_pages items.
@@ -237,7 +275,8 @@ export function readRecord(
     const card = storedCard(cardEntry.card);
     if (card) cards.push({ id, at: text(cardEntry.at), card });
   }
-  return { rows, cards };
+  const looseCount = count(record.looseCount);
+  return { rows, cards, ...(looseCount !== undefined && { looseCount }) };
 }
 
 /**
@@ -300,7 +339,12 @@ export function withoutPage(
 ): DeviceRecord | null {
   if (!record?.rows?.some((row) => row.page_id === pageId)) return null;
   const { [pageId]: _gone, ...cards } = record.cards ?? {};
-  return { ...record, rows: record.rows.filter((row) => row.page_id !== pageId), cards };
+  return {
+    ...record,
+    looseCount: undefined,
+    rows: record.rows.filter((row) => row.page_id !== pageId),
+    cards,
+  };
 }
 
 /**
@@ -365,16 +409,47 @@ export class LibraryDeviceCache {
    * `principal`'s rows and cards (readRecord), or null. A record past its
    *  age limit reads as nothing and is removed. Never rejects.
    */
-  async read(principal: string | null | undefined): Promise<ReadDeviceRecord | null> {
+  async read(principal: string | null | undefined, home = true): Promise<ReadDeviceRecord | null> {
     if (!principal) return null;
     try {
-      const value = decode(await this.#store.load(deviceKey(principal)));
+      const [bytes, projects] = await Promise.all([
+        this.#store.load(deviceKey(principal)),
+        home ? this.#readProjects(principal) : [],
+      ]);
+      const value = decode(bytes);
       if (value?.principal === principal && !recordFresh(value, this.#now()))
         void this.remove(principal);
-      return readRecord(value, principal, this.#now());
+      const page = readRecord(value, principal, this.#now());
+      return projects.length ? { ...(page ?? { rows: [], cards: [] }), projects } : page;
     } catch {
       return null;
     }
+  }
+
+  async #readProjects(principal: string): Promise<DeviceProject[]> {
+    const key = projectsKey(principal);
+    try {
+      const bytes = await this.#store.load(key);
+      if (!bytes) return [];
+      const record = JSON.parse(decoder.decode(bytes));
+      if (record?.principal !== principal) return [];
+      if (recordFresh(record, this.#now())) return summaries(record.projects);
+      await this.#store.remove(key);
+    } catch {}
+    return [];
+  }
+
+  async writeProjects(principal: string, projects: readonly { role?: unknown; owner?: unknown }[]) {
+    const key = projectsKey(principal);
+    try {
+      const owned = summaries(projects.filter((p) => p?.role === "owner" && p.owner === principal));
+      if (!owned.length) await this.#store.remove(key);
+      else
+        await this.#store.save(
+          key,
+          encoder.encode(JSON.stringify({ principal, saved_at: this.#now(), projects: owned })),
+        );
+    } catch {}
   }
 
   async readThumbnails(principal: string) {
@@ -457,12 +532,14 @@ export class LibraryDeviceCache {
   write(
     principal: string | null | undefined,
     items: readonly DeviceRowInput[] | null | undefined,
+    looseCount?: number,
   ): Promise<boolean> {
     if (!principal) return Promise.resolve(false);
     if (!Array.isArray(items) || items.length === 0) return this.remove(principal);
-    return this.#update(principal, (previous) =>
-      nextRecord(principal, items, previous, this.#now()),
-    );
+    return this.#update(principal, (previous) => ({
+      ...nextRecord(principal, items, previous, this.#now()),
+      looseCount: count(looseCount),
+    }));
   }
 
   /**

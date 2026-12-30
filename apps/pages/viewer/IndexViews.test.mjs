@@ -4717,6 +4717,76 @@ test("Home never draws rows another view left while its own first page loads", a
   await app.unmount();
 });
 
+for (const first of ["projects", "pages", "failure"]) {
+  test(`Home restores the mixed listing immediately and accepts ${first} first`, async () => {
+    const answer = deferred();
+    const cache = new ListingCache({
+      device: {
+        read: async () => ({
+          rows: CATALOG.filter((row) => !row.shared),
+          projects: PROJECTS,
+          looseCount: 87,
+        }),
+        write() {},
+        writeCards() {},
+      },
+    });
+    const props = homeProps({
+      cache,
+      tool: (name) => (name === "list_pages" ? answer.promise : Promise.resolve({ cards: {} })),
+      projects: [],
+      projectsStatus: "loading",
+    });
+    const app = await mount(createElement(Library, props));
+    const { host } = app;
+    assert.deepEqual(homeNames(host), ["Launch", "Loose notes", "Notes"]);
+    assert.equal(head(host).note, "2 Projects · 87 Loose Pages");
+    const pages = async () => {
+      await act(() =>
+        answer.resolve({
+          pages: CATALOG,
+          principal: props.principal,
+          loose_count: 88,
+          next_cursor: "more",
+        }),
+      );
+      await settle();
+    };
+    const projects = async () => {
+      await app.rerender(
+        createElement(Library, {
+          ...props,
+          projects: first === "failure" ? [] : [PROJECTS[0]],
+          projectsStatus: first === "failure" ? "failed" : "ready",
+        }),
+      );
+      await settle();
+    };
+    if (first === "pages") {
+      await pages();
+      assert.equal(head(host).note, "2 Projects · 88 Loose Pages");
+      await projects();
+    } else {
+      await projects();
+      assert.equal(
+        head(host).note,
+        first === "failure" ? "87 Loose Pages" : "1 Project · 87 Loose Pages",
+      );
+      await pages();
+    }
+    assert.deepEqual(
+      homeNames(host),
+      first === "failure" ? ["Loose notes"] : ["Launch", "Loose notes"],
+    );
+    assert.equal(
+      head(host).note,
+      first === "failure" ? "88 Loose Pages" : "1 Project · 88 Loose Pages",
+    );
+    assert.equal(!!host.querySelector('[role="alert"]'), first === "failure");
+    await app.unmount();
+  });
+}
+
 test("Home draws its loose Pages at once, and the Projects join when list_projects answers", async () => {
   const props = homeProps({ tool: catalogTool(), projects: [], projectsStatus: "loading" });
   const app = await mount(createElement(Library, props));

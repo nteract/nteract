@@ -350,7 +350,7 @@ export function Library({
     principal,
   };
   // One cache scope per mount: the account this library lists for.
-  const scope = useMemo(() => cache?.scope(principal) ?? null, []);
+  const scope = useMemo(() => cache?.scope(principal, home) ?? null, []);
   // The display this browser chose, or the default when it holds no choice
   // (display-mode.ts readDisplayMode).
   const [display, setDisplay] = useState(() => readDisplayMode(browser()));
@@ -788,13 +788,57 @@ export function Library({
     settledComplete.current = snapshot.state.cursor === null ? snapshot.state.params : null;
   else if (view.loading || view.failed) settledComplete.current = null;
   const complete = !!settledComplete.current && sameLibraryRequest(settledComplete.current, params);
-  const homeView = useMemo(
+  // Only the mixed Home list uses the device's owned Project summaries.
+  // Either request can finish first. Retain the other half until its own
+  // answer arrives, and never let a cached count override a live one.
+  const projectsPending = projectsStatus === "idle" || projectsStatus === "loading";
+  const homeProjects = projectsPending ? (snapshot.recalled?.projects ?? projects) : projects;
+  const homeTotal =
+    looseTotal ?? (snapshot.state.name === "revalidating" ? snapshot.recalled?.looseCount : null);
+  const liveHome = useMemo(
     () =>
       overview
-        ? homeEntries(rows, projects, { sort: chosen.sort, now, complete, looseTotal })
+        ? homeEntries(rows, homeProjects, {
+            sort: chosen.sort,
+            now,
+            complete,
+            looseTotal: homeTotal,
+          })
         : null,
-    [overview, rows, projects, chosen.sort, now, complete, looseTotal],
+    [overview, rows, homeProjects, chosen.sort, now, complete, homeTotal],
   );
+  // Hold the pressed layout through the click. The listing keeps accepting
+  // replies, including new activity that would move a different card under
+  // the pointer. Changing view or account always wins over a press.
+  const [press, setPress] = useState<{
+    pointer: number;
+    principal: typeof principal;
+    home: NonNullable<typeof liveHome>;
+  } | null>(null);
+  const homeView = liveHome && press && press.principal === principal ? press.home : liveHome;
+  useEffect(() => {
+    if (!press) return;
+    let frame: number | undefined;
+    const release = () => setPress(null);
+    const end = (event: PointerEvent) => {
+      if (event.pointerId !== press.pointer) return;
+      // The click follows pointerup. A drag or a release outside the link
+      // may produce no click at all.
+      if (event.type === "pointerup") frame = requestAnimationFrame(release);
+      else release();
+    };
+    window.addEventListener("pointerup", end, true);
+    window.addEventListener("pointercancel", end, true);
+    window.addEventListener("blur", release);
+    window.addEventListener("dragstart", release);
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      window.removeEventListener("pointerup", end, true);
+      window.removeEventListener("pointercancel", end, true);
+      window.removeEventListener("blur", release);
+      window.removeEventListener("dragstart", release);
+    };
+  }, [press]);
   // A `project` list_pages refused as one the account can't list. The
   // account's Projects may not yet include one created a moment ago.
   const unknownProject =
@@ -859,8 +903,7 @@ export function Library({
   // What an empty library says depends on whether the account has Projects:
   // the skeleton holds until list_projects answers, and a request that failed
   // offers another.
-  const projectsPending = projectsStatus === "idle" || projectsStatus === "loading";
-  const awaitingProjects = nothingYet && projectsPending;
+  const awaitingProjects = nothingYet && projectsPending && !(overview && homeProjects?.length);
   // Home needs the Projects for its entries, a listing for its heading and
   // creation role. Offer retry even when list_pages itself succeeded.
   const projectsFailed = (nothingYet || overview || inProject) && projectsStatus === "failed";
@@ -880,12 +923,11 @@ export function Library({
   // skeleton shows until the answer replaces them. Rows this browser kept for
   // Home itself arrive under revalidating, and do show.
   const homeRowsStale = overview && view.searching;
-  // Home draws what is known: the loose Pages among the rows at once, and
-  // the Projects when list_projects answers, which joins them to the list.
+  // With no saved Projects, loose Pages can still draw on their own.
   const homeReady =
     overview &&
     !homeRowsStale &&
-    (rows.length > 0 || (!view.loading && !view.failed && !!projects?.length));
+    (rows.length > 0 || (!view.loading && !view.failed && !!homeProjects?.length));
   const showHome = homeReady && !!homeView?.sections.length;
   // Rows loaded and none of them Home's: every Page so far is someone
   // else's, or in a Project that isn't known. While list_projects is out the
@@ -989,7 +1031,18 @@ export function Library({
       </main>
     );
   return (
-    <main className={`page-library index-view library-view${overview ? " library-home" : ""}`}>
+    <main
+      className={`page-library index-view library-view${overview ? " library-home" : ""}`}
+      onPointerDownCapture={(event) => {
+        if (
+          liveHome &&
+          event.isPrimary &&
+          event.target instanceof Element &&
+          event.target.closest(".home a")
+        )
+          setPress({ pointer: event.pointerId, principal, home: liveHome });
+      }}
+    >
       {overview ? (
         (() => {
           // The shell's header makes a Page on Home; without one, Home does.
