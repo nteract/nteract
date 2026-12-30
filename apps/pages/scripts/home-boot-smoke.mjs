@@ -3,7 +3,7 @@
 // session names an account, preloading Automerge's WASM at
 // fetchpriority="low"; signed out, it loads neither. /pages, /projects and /inbox
 // do the same. /trash loads neither until a Page opens. A direct Page load
-// preloads the WASM from theme.js at the default priority. Each WASM downloads
+// preloads the WASM from the inline bootstrap at the default priority. Each WASM downloads
 // once. Each load is a fresh browser context, so nothing comes from
 // the HTTP cache. Records request start times in report.json.
 import assert from "node:assert/strict";
@@ -137,8 +137,24 @@ try {
     ["wide", WIDE],
     ["narrow", NARROW],
   ]) {
-    const page = await fresh(storageState, viewport);
+    const theme = name === "wide" ? "dark" : "light";
+    const page = await fresh(storageState, viewport, {
+      colorScheme: theme === "dark" ? "light" : "dark",
+    });
+    await page.addInitScript((saved) => {
+      localStorage.setItem("nteract.pages.theme", saved);
+      new MutationObserver((_, observer) => {
+        if (!document.body) return;
+        window.themeBeforePaint = document.documentElement.dataset.theme;
+        observer.disconnect();
+      }).observe(document, { childList: true, subtree: true });
+    }, theme);
     await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
+    assert.equal(
+      await page.evaluate(() => window.themeBeforePaint),
+      theme,
+      "saved theme before body paint",
+    );
     await expect(page.locator(ROWS).first()).toBeVisible({ timeout: 30000 });
     const editorStart = await firstStart(page, editorChunk);
     await firstStart(page, wasm);
@@ -147,10 +163,16 @@ try {
     assert.equal(found[0].initiatorType, "link", "app.js preloaded it");
     assert.equal(await preloadPriority(page), "low", "Home asks for the WASM at low priority");
     const app = await appEntry(page);
-    const [session] = await entries(page, "/api/auth/session");
+    const sessions = await entries(page, "/api/auth/session");
+    assert.equal(sessions.length, 1, "the app reuses the bootstrap request");
+    const [session] = sessions;
+    const htmlEnd = await page.evaluate(
+      () => performance.getEntriesByType("navigation")[0].responseEnd,
+    );
     assert.ok(found[0].startTime >= session.responseEnd, "the WASM waits for the session");
     assert.ok(editorStart >= session.responseEnd, "and so does the editor");
     report.timings[`home_${name}`] = {
+      session_after_html: round(session.startTime - htmlEnd),
       app_response_end: round(app.responseEnd),
       editor_chunk_start: round(editorStart),
       wasm_start: round(found[0].startTime),
@@ -244,7 +266,7 @@ try {
     });
     const found = await entries(page, wasm);
     assert.equal(found.length, 1, "the WASM downloads once: the editor reuses the preload");
-    assert.equal(found[0].initiatorType, "link", "theme.js preloaded it");
+    assert.equal(found[0].initiatorType, "link", "the bootstrap preloaded it");
     assert.equal(await preloadPriority(page), null, "a Page keeps the default priority");
     const app = await appEntry(page);
     const theme = await page.evaluate(
@@ -254,11 +276,11 @@ try {
           .find((entry) => /\/theme-[A-Z2-7]{8}\.js$/.test(entry.name))
           ?.toJSON() ?? null,
     );
-    assert.ok(app && theme);
+    assert.ok(app);
+    assert.equal(theme, null, "the bootstrap must not need an external script");
     // The WASM starts beside app.js, not after it.
     assert.ok(found[0].startTime <= app.responseEnd, "the WASM starts before app.js finishes");
     report.timings[`page_${name}`] = {
-      theme_response_end: round(theme.responseEnd),
       app_start: round(app.startTime),
       app_response_end: round(app.responseEnd),
       wasm_start: round(found[0].startTime),

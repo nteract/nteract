@@ -69,7 +69,11 @@ export function outputFrameAssets(
       // Set this here even when the host's asset binding omits _headers.
       out.set(
         "content-security-policy",
-        viewerCsp(frameUrl, libraries, localPictureOrigin, cloudflareWebAnalytics),
+        viewerCsp(frameUrl, {
+          libraryOrigin: libraries,
+          localPictureOrigin,
+          cloudflareWebAnalytics,
+        }),
       );
       for (const key of ["etag", "last-modified", "content-length", "content-encoding"])
         out.delete(key);

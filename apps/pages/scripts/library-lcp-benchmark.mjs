@@ -8,6 +8,8 @@
 //                    access. Measure grid loads only (no click or editor).
 //   PAGES_LCP_PHONE  "1": 390×844 viewport instead of 1440×900
 //   PAGES_LCP_RUNS   loads to measure (default 5)
+//   PAGES_LCP_SESSION_DELAY_MS  extra latency at /api/auth/session only, to
+//                    model a remote sign-in check independently of static assets
 //   PAGES_LCP_PAGES  Pages in the library, each with a captured card image
 //                    (default 24)
 //   PAGES_LCP_HTTP   "2" (default): the proxy serves HTTP/2 over TLS, as the
@@ -101,7 +103,14 @@ const complete = (name) => {
 };
 
 let current = null;
-const proxy = await startEdgeProxy(origin, { http2: HTTP2, viewer: () => current?.dir ?? null });
+const sessionDelayMs = Number(process.env.PAGES_LCP_SESSION_DELAY_MS ?? 0);
+assert.ok(Number.isFinite(sessionDelayMs) && sessionDelayMs >= 0);
+report.sessionDelayMs = sessionDelayMs;
+const proxy = await startEdgeProxy(origin, {
+  http2: HTTP2,
+  viewer: () => current?.dir ?? null,
+  sessionDelayMs,
+});
 const browser = await chromium.launch({
   headless: true,
   args: proxyBrowserArgs(proxy.spki),
@@ -255,11 +264,10 @@ try {
     const html = await read("index.html");
     const app = html.match(/src="\/(app-[A-Z2-7]{8}\.js)"/)[1];
     const source = await read(app);
-    const theme = await read(html.match(/src="\/(theme-[A-Z2-7]{8}\.js)"/)[1]);
     const imports = [...source.matchAll(/import\("\.\/(chunks\/[A-Z2-7]{8}\.js)"\)/g)].map(
       (match) => match[1],
     );
-    const wasm = (html + source + theme).match(/\/automerge-[A-Z2-7]{8}\.wasm/)?.[0] ?? null;
+    const wasm = (html + source).match(/\/automerge-[A-Z2-7]{8}\.wasm/)?.[0] ?? null;
     assert.ok(imports.length && wasm, `${dir}: no editor chunk or WASM`);
     // The editor is the largest dynamic import; the other is the card image
     // shrink pass.
@@ -491,7 +499,12 @@ try {
             .filter((entry) => entry !== undefined);
           const shownEnds = shownEntries.map((entry) => entry.responseEnd);
           const lcp = window.__lcp.at(-1) ?? null;
+          const navigation = performance.getEntriesByType("navigation")[0];
+          const session = timing("/api/auth/session");
           return {
+            sessionAfterHtml: session ? session.start - navigation.responseEnd : null,
+            sessionStart: session?.start,
+            sessionEnd: session?.end,
             protocol: resources.find((entry) => entry.nextHopProtocol)?.nextHopProtocol ?? null,
             firstCard: window.__firstCard,
             firstLoaded: loads.length ? Math.min(...loads) : null,
@@ -565,6 +578,9 @@ try {
     return sorted.length ? Math.round(sorted[Math.floor(sorted.length / 2)]) : null;
   };
   const medians = (runs, clicks) => ({
+    sessionAfterHtml: median(runs.map((run) => run.sessionAfterHtml)),
+    sessionStart: median(runs.map((run) => run.sessionStart)),
+    sessionEnd: median(runs.map((run) => run.sessionEnd)),
     clickAt: median(clicks.map((click) => click.clickAt)),
     editorReadyAfterClick: median(clicks.map((click) => click.editorReady)),
     firstCard: median(runs.map((run) => run.firstCard)),
