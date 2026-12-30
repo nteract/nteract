@@ -10,7 +10,7 @@ enableStartupReload(document, () => window.location.reload());
 // Where the editor starts at boot it waits for Automerge's WASM: start that
 // download now, beside app.js. This blocking script
 // is the earliest code that sees the address (the shell is one static file
-// for every route, and the CSP admits no inline script).
+// for every route, and its CSP admits this exact bootstrap by hash).
 if (editorStart(readPageRoute(window.location.href)) === "boot") preloadWasm(window.document);
 // Leaves the session request, and on a Page route its connection discovery,
 // on window for the viewer to take (early-session.ts). They run while app.js

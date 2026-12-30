@@ -7,13 +7,11 @@
     <!-- scripts/build.mjs sets the title to PRODUCT_NAME (shared/product.ts) and the brand to the Pages mark and PRODUCT_NAME. -->
     <!-- scripts/build.mjs inlines the Pages mark (shared/brand-mark.ts) here. -->
     <link rel="icon" href="/favicon.png" />
-    <script src="/theme.js"></script>
+    <!-- viewer-bootstrap -->
     <link rel="stylesheet" href="/app.css" />
     <!-- scripts/build.mjs adds a modulepreload after app.css for each chunk
-         app.js imports, and replaces each source name on this page (theme.js,
-         app.css, app.js) with its content-hashed file. This one shell serves
-         every route, so it names no WASM: theme.js preloads Automerge's where
-         the editor starts at boot (viewer/wasm-preload.ts). -->
+         app.js imports. The inline bootstrap preloads Automerge's WASM only
+         where the editor starts at boot (viewer/wasm-preload.ts). -->
     <link rel="describedby" type="text/plain" href="/llms.txt" />
   </head>
   <body>

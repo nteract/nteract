@@ -14,7 +14,12 @@ import { startEdgeProxy } from "./edge-proxy.mjs";
 import { startLocalOutputFrame } from "./local-output-frame.mjs";
 import { localWorkerd, pagesReady } from "./local-workerd.mjs";
 import { selectSuite } from "./local-sharing-suites.mjs";
-import { digestHash, publicShellAssetDefine, viewerAsset } from "./viewer-chunks.mjs";
+import {
+  digestHash,
+  publicShellAssetDefine,
+  viewerAsset,
+  viewerBootstrapHash,
+} from "./viewer-chunks.mjs";
 import { WORKER_MODULES, checkerDefines, workerWasmPlugin } from "./worker-modules.mjs";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -223,6 +228,10 @@ try {
       for (const [from, to] of moved) text = text.replaceAll(from, to);
       return text;
     };
+    // Retargeting the WASM URL changes the inline script and its CSP hash.
+    const theme = hashed.find((file) => viewerAsset(`public/${file}`)?.name === "theme.js");
+    const script = await readFile(path.join(shell, theme), "utf8");
+    moved.set(viewerBootstrapHash(script), viewerBootstrapHash(retarget(script)));
     let embedded = false;
     for (const file of [...hashed, "index.html", "_headers"]) {
       const from = path.join(shell, file);

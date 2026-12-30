@@ -3843,10 +3843,14 @@ and content-hashed chunks under `/chunks/`:
   tab's chunk path falls through to HTML and import fails (editor, Mermaid, or
   Sift), the tab checks `/health` and shows the Reload banner.
 
-Every file `index.html` names carries a content hash too: `app-<hash>.js`,
-`app-<hash>.css` and `theme-<hash>.js`, plus `automerge-<hash>.wasm` from
-`theme.js` and `app.js`, `mermaid-<hash>.js` from the editor chunk and
-`sift-<hash>.wasm` from the Sift table chunk. The
+The viewer inlines its bootstrap before the stylesheet so theme selection and
+session discovery need no extra round trip. Both `_headers` and the Worker's
+deployment-specific CSP authorize the exact script bytes by SHA-256. Worker
+pages such as OAuth and `/connect` use the external `theme-<hash>.js` instead.
+
+The other assets carry content hashes too: `app-<hash>.js`, `app-<hash>.css`,
+`automerge-<hash>.wasm` from the bootstrap and `app.js`, `mermaid-<hash>.js`
+from the editor chunk and `sift-<hash>.wasm` from the Sift table chunk. The
 hash is the first 40 bits of the file's sha256 in base32. `_headers` serves
 each hashed file `public, max-age=31536000, immutable` by its exact path, so
 a return visit revalidates only `index.html`, which stays

@@ -196,7 +196,7 @@ for (const fails of [true, false])
               'public/chunks/CHARTAAA.js': {inputs: {'../viewer/view-chart.ts': {}}, imports: [], bytes: 14}
             }}};
           }
-          writeFileSync(options.outfile, 'fixture worker ' + (options.define?.__PAGES_LIBRARY_CATALOG__ ?? ''));
+          writeFileSync(options.outfile, 'fixture worker ' + options.define?.__PAGES_LIBRARY_CATALOG__ + ' ' + options.define?.__PAGES_BOOTSTRAP_SHA256__);
         }
       `,
         );
@@ -296,10 +296,19 @@ for (const fails of [true, false])
             ),
           );
           assert.ok(existsSync(path.join(fixture, "dist", catalog, "shout.js")));
-          // The Worker bundle carries the catalog's revision.
+          const html = readFileSync(path.join(fixture, "dist/public/index.html"), "utf8");
+          const inline = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+          assert.equal(inline, "fixture bundle");
+          const digest = createHash("sha256").update(inline).digest("base64");
+          const headers = readFileSync(path.join(fixture, "dist/public/_headers"), "utf8");
+          assert.equal(
+            headers.match(/script-src [^;]+/)[0],
+            `script-src 'self' 'wasm-unsafe-eval' 'sha256-${digest}'`,
+          );
+          // The Worker bundle carries both the catalog revision and the same CSP hash.
           assert.equal(
             readFileSync(path.join(fixture, "dist/index.js"), "utf8"),
-            `fixture worker "${"c".repeat(64)}"`,
+            `fixture worker "${"c".repeat(64)}" "${digest}"`,
           );
           // So does the viewer bundle, so every shell knows its host's
           // catalog whether or not the Worker rewrites its HTML.
@@ -463,11 +472,6 @@ test("the blocking theme asset applies preferences without loading the editor", 
   assert.equal(root.dataset.colorTheme, undefined);
   assert.equal(root.style.colorScheme, "dark");
   assert.deepEqual([...classes], ["dark"]);
-  const html = readFileSync(path.join(app, "viewer/index.html"), "utf8");
-  const script = '<script src="/theme.js"></script>';
-  assert.ok(html.includes(script));
-  assert.ok(html.indexOf(script) < html.indexOf('<link rel="stylesheet"'));
-  assert.ok(html.indexOf(script) < html.indexOf("</head>"));
 });
 
 test("Pages checks and executes the same workspace package sources", () => {
@@ -963,37 +967,46 @@ test("each shell asset ships under a name derived from its sha256", () => {
     assert.equal(viewerAsset(file), null, file);
 });
 
-test("index.html names every shell asset by its hashed file", () => {
+test("index.html inlines the exact bootstrap before styles and hashes the app URLs", () => {
   const source = readFileSync(path.join(app, "viewer/index.html"), "utf8");
   const assets = Object.fromEntries(
     VIEWER_ASSETS.map((name) => [name, hashedAssetPath(name, name)]),
   );
   const url = (name) => "/" + assets[name].slice("public/".length);
-  const html = withHashedAssets(withModulePreloads(source, ["public/chunks/SHARED23.js"]), assets);
+  const script = 'window.example = "$&";\n';
+  const html = withHashedAssets(
+    withModulePreloads(source, ["public/chunks/SHARED23.js"]),
+    assets,
+    script,
+  );
   for (const [name, attribute] of [
-    ["theme.js", "src"],
     ["app.css", "href"],
     ["app.js", "src"],
   ]) {
     assert.equal(html.split(`${attribute}="${url(name)}"`).length, 2, name);
     assert.equal(html.includes(`"/${name}"`), false, name);
   }
-  // theme.js preloads the WASM on routes that open a document; the shell
-  // serves every route.
-  assert.equal(html.includes(".wasm"), false);
+  assert.equal(html.includes('src="/theme'), false);
+  assert.equal(html.split(`<script>${script}</script>`).length, 2);
+  assert.ok(html.indexOf(script) < html.indexOf(url("app.css")));
+  assert.ok(html.indexOf(script) < html.indexOf("</head>"));
   // Mermaid loads from the editor chunk, never from index.html.
   assert.equal(html.includes("mermaid"), false);
   assert.ok(html.includes('<link rel="modulepreload" href="/chunks/SHARED23.js" />'));
-  assert.ok(html.indexOf(url("theme.js")) < html.indexOf(url("app.css")));
   assert.throws(
-    () => withHashedAssets(source, { ...assets, "app.js": "public/app.js" }),
+    () => withHashedAssets(source, { ...assets, "app.js": "public/app.js" }, script),
     /Expected a hashed app[.]js/,
   );
   assert.throws(
-    () => withHashedAssets(source, { ...assets, "app.css": assets["theme.js"] }),
+    () => withHashedAssets(source, { ...assets, "app.css": assets["theme.js"] }, script),
     /Expected a hashed app[.]css/,
   );
-  assert.throws(() => withHashedAssets(html, assets), /reference [/]theme[.]js exactly once/);
+  assert.throws(
+    () => withHashedAssets(source + "<!-- viewer-bootstrap -->", assets, script),
+    /one viewer-bootstrap/,
+  );
+  for (const unsafe of ["", "</ScRiPt>", "<!--", "\r\n"])
+    assert.throws(() => withHashedAssets(source, assets, unsafe), /not safe to inline/);
 });
 
 test("the inlined tab icon is a complete 32x32 PNG", () => {
@@ -1107,14 +1120,23 @@ test("_headers caches exactly the hashed files as immutable", () => {
 
 test("the Worker's own pages load the hashed theme and stylesheet", async () => {
   const files = VIEWER_ASSETS.map((name) => hashedAssetPath(name, name));
-  const define = shellAssetDefine(["public/index.html", ...files]);
+  const digest = createHash("sha256").update("theme.js").digest("base64");
+  const define = shellAssetDefine(["public/index.html", ...files], digest);
   const theme = files.find((file) => file.startsWith("public/theme-"));
   const styles = files.find((file) => file.startsWith("public/app-") && file.endsWith(".css"));
   assert.deepEqual(define, {
     __PAGES_THEME_SCRIPT__: JSON.stringify(theme.slice("public".length)),
     __PAGES_STYLESHEET__: JSON.stringify(styles.slice("public".length)),
+    __PAGES_BOOTSTRAP_SHA256__: JSON.stringify(digest),
   });
-  assert.throws(() => shellAssetDefine(files.filter((file) => file !== theme)), /one hashed theme/);
+  assert.throws(
+    () =>
+      shellAssetDefine(
+        files.filter((file) => file !== theme),
+        digest,
+      ),
+    /one hashed theme/,
+  );
   const result = await build({
     entryPoints: [path.join(app, "shared/shell-assets.ts")],
     bundle: true,
