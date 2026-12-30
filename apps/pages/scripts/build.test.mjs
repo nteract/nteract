@@ -22,6 +22,7 @@ import { AUTH_CRON, USAGE_CRON } from "../shared/schedule.ts";
 import { browserMermaidPlugin } from "./browser-mermaid.mjs";
 import {
   CRITICAL_PATH_CEILING,
+  SHELL_UTILITIES,
   IMMUTABLE,
   VIEWER_ASSETS,
   VIEWER_CHUNK,
@@ -814,7 +815,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   const utilities = preloads.find((file) => inputsOf([file]).includes("shared/machine.ts"));
   assert.ok(utilities);
   const grouped = inputsOf([utilities]);
-  assert.ok(grouped.includes("viewer/thumbnail.ts"));
+  for (const file of SHELL_UTILITIES) assert.ok(grouped.includes(file), file);
   assert.ok(!grouped.includes("shared/build-identity.ts"));
   assert.ok(!grouped.includes("viewer/IndexViews.tsx"));
   assert.equal(critical.files.includes(editor), false);

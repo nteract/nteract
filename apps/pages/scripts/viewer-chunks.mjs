@@ -148,6 +148,20 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
   };
 }
 
+export const SHELL_UTILITIES = [
+  "shared/machine.ts",
+  "shared/agent-avatars.ts",
+  "shared/render-report-limits.ts",
+  "viewer/card-raster.ts",
+  "viewer/figure-preview.ts",
+  "viewer/format-gate.ts",
+  "viewer/no-access.ts",
+  "viewer/page-list.ts",
+  "viewer/theme.ts",
+  "viewer/thumbnail.ts",
+  "viewer/trash-core.ts",
+];
+
 /** esbuild splits by the set of entry points that use each module. Give lazy
  * viewer entries the same already-loaded Home imports so small shared modules
  * travel together. Group stable utilities, not UI or the build id: changes to
@@ -156,29 +170,33 @@ export function viewerBuildOptions(app, dist, define = {}, urls = {}) {
  * @returns {import("esbuild").Plugin}
  */
 function sharedShellImports(app) {
-  const viewer = path.join(app, "viewer");
-  const shared = `
-    import "../shared/machine.ts";
-    import "../shared/agent-avatars.ts";
-    import "../shared/render-report-limits.ts";
-    import "./card-raster.ts";
-    import "./figure-preview.ts";
-    import "./format-gate.ts";
-    import "./no-access.ts";
-    import "./page-list.ts";
-    import "./theme.ts";
-    import "./thumbnail.ts";
-    import "./trash-core.ts";
-  `;
+  const viewer = path.resolve(app, "viewer");
+  const shared = SHELL_UTILITIES.map((file) => `import "../${file}";\n`).join("");
+  // Select by file, not by the first importer esbuild happens to resolve.
+  const entries = new Set([
+    "AccountDialogs.tsx",
+    "PagePicker.tsx",
+    "StateScreens.tsx",
+    "Inbox.tsx",
+    "NextWaiting.tsx",
+    "GetStarted.tsx",
+    "LibraryList.tsx",
+    "DialogSurface.tsx",
+    "page-editor.ts",
+    "body-search-chunk.ts",
+    "card-shell.ts",
+    "card-passes.ts",
+    "diagram-math.ts",
+    "sift-table.tsx",
+    "module-view.ts",
+    "view-chart.ts",
+    "module-csv.ts",
+  ]);
   return {
     name: "pages-shared-shell-imports",
     setup(build) {
-      build.onResolve({ filter: /^\.\/[^/]+\.tsx?$/ }, (args) => {
-        if (args.kind !== "dynamic-import" || args.resolveDir !== viewer) return;
-        return { path: path.resolve(viewer, args.path), pluginData: shared };
-      });
-      build.onLoad({ filter: /[/\\]viewer[/\\][^/\\]+\.tsx?$/ }, ({ path: file, pluginData }) => {
-        if (pluginData !== shared) return;
+      build.onLoad({ filter: /[/\\]viewer[/\\][^/\\]+\.tsx?$/ }, ({ path: file }) => {
+        if (path.dirname(file) !== viewer || !entries.has(path.basename(file))) return;
         return {
           contents: shared + readFileSync(file, "utf8"),
           loader: file.endsWith(".tsx") ? "tsx" : "ts",
