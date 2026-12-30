@@ -501,3 +501,57 @@ test("a grid that doesn't know its account draws no kept card", () => {
   cards.recall([{ id: id(1), at: null, card: CARD }]);
   assert.equal(cards.state(cardKeyOf({ id: id(1), contentUpdatedAt: null })).name, "idle");
 });
+
+test("Home remembers only owned Project summaries, separately from the Pages' age", async () => {
+  let now = Date.UTC(2026, 10, 1);
+  const device = fresh({ now: () => now });
+  const project = {
+    project_id: "prj_" + id(1),
+    role: "owner",
+    owner: "alice",
+    title: "Garden",
+    updated_at: "2026-10-31",
+    page_count: 9,
+    description: "Private",
+    document_id: id(4),
+  };
+  await device.writeProjects("alice", [
+    project,
+    { ...project, project_id: "prj_" + id(2), owner: "bob" },
+    { ...project, project_id: "prj_" + id(3), role: "editor" },
+    { ...project, project_id: "not-a-project" },
+  ]);
+  const summaries = [
+    { project_id: project.project_id, title: "Garden", updated_at: "2026-10-31", page_count: 9 },
+  ];
+  assert.deepEqual((await device.read("alice")).projects, summaries);
+  assert.equal(await device.read("bob"), null);
+  now += 50;
+  await device.write("alice", [owned(1)], 87);
+  const read = await device.read("alice");
+  assert.equal(read.looseCount, 87);
+  assert.deepEqual(read.projects, summaries);
+  now += DEVICE_RECORD_MAX_AGE_MS;
+  assert.equal((await device.read("alice")).projects, undefined);
+  assert.equal((await device.read("alice")).looseCount, 87);
+  await device.writeProjects("alice", [project]);
+  now++;
+  assert.deepEqual((await device.read("alice")).rows, []);
+  assert.deepEqual((await device.read("alice")).projects, summaries);
+  await device.writeProjects("alice", []);
+  assert.equal(await device.read("alice"), null);
+  await device.writeProjects("alice", [project]);
+  await device.clear();
+  assert.deepEqual(await device.keys(), []);
+});
+
+test("the verified default listing alone persists its loose count", async () => {
+  const device = fresh();
+  const scope = new ListingCache({ device }).scope("alice");
+  scope.write({}, [owned(1)], "alice", scope.revision(), undefined, 87);
+  assert.equal((await device.read("alice")).looseCount, 87);
+  scope.write({ query: "a" }, [owned(1)], "alice", scope.revision(), undefined, 1);
+  assert.equal((await device.read("alice")).looseCount, 87);
+  scope.write({}, [owned(1)], "bob", scope.revision(), undefined, 99);
+  assert.equal(await device.read("alice"), null);
+});

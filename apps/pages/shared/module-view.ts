@@ -127,6 +127,10 @@ export function compileModuleView(spec: unknown): ModuleCheck {
     check(isObject(spec), "A view needs a module.");
     const { imports = {}, models, persistence, ...root } = spec;
     const only = (value: Record<string, unknown>, where: string) => {
+      if (Object.hasOwn(value, "files") && Object.hasOwn(value, "data"))
+        throw Error(
+          `${where} has both files and data. Review both sets of sources and keep the intended bindings in data.`,
+        );
       const extra = Object.keys(value).find((key) => !MODEL_FIELDS.includes(key));
       check(extra === undefined, `${where} does not take ${String(extra).slice(0, 64)}.`);
     };

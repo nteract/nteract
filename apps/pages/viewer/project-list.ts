@@ -245,6 +245,7 @@ export class ProjectList {
   #newKey: () => string;
 
   #onOtherAccount: () => void;
+  #onVerified: (principal: string, projects: ProjectListSnapshot["projects"]) => void;
   // The request the machine's state names: { key, promise }.
 
   #flight: { key: string; promise: Promise<ProjectListAnswer> } | null = null;
@@ -255,6 +256,7 @@ export class ProjectList {
     call,
     newKey = () => crypto.randomUUID(),
     onOtherAccount = () => {},
+    onVerified = () => {},
   }: {
     call: (
       operation: "list_projects",
@@ -262,10 +264,12 @@ export class ProjectList {
     ) => Promise<ProjectListAnswer> | ProjectListAnswer;
     newKey?: () => string;
     onOtherAccount?: () => void;
+    onVerified?: (principal: string, projects: ProjectListSnapshot["projects"]) => void;
   }) {
     this.#call = call;
     this.#newKey = newKey;
     this.#onOtherAccount = onOtherAccount;
+    this.#onVerified = onVerified;
   }
 
   get state(): ProjectListState {
@@ -363,6 +367,8 @@ export class ProjectList {
         const projects = Array.isArray(this.#answer?.projects) ? this.#answer.projects : [];
         this.#answer = null;
         const principal = this.#state.name === "idle" ? null : this.#state.principal;
+        if (this.#state.name === "ready" && this.#state.verified)
+          this.#onVerified(this.#state.principal, projects);
         this.store.update(() => ({ principal, projects, status: "ready" }));
         return;
       }

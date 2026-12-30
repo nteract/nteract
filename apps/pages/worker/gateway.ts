@@ -1644,7 +1644,7 @@ const gateway = {
           return privateHome(
             new Response(null, {
               status: 302,
-              headers: { Location: "/api/auth/login?return_to=%2Fpages" },
+              headers: { Location: "/api/auth/login?return_to=%2F" },
             }),
           );
         // The viewer already opens the library at /. Serve the normal shell below.

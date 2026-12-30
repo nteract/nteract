@@ -1059,7 +1059,7 @@ Configure the issuer and its passkey UI as well:
    with a public metadata document, configure [outbound HTTPS](#outbound-requests).
 
 The optional Pages variable `PAGES_SIGNED_OUT_HOME=sign-in` sends guests who
-open `/` in a browser straight to sign-in, then to `/pages`. With an existing
+open `/` in a browser straight to sign-in, then back to `/`. With an existing
 session the library opens at `/` without a redirect. Leave the variable unset
 for the default home screen. A direct Page or Project link keeps its own sign-in destination.
 Closing the device's passkey prompt leaves the sign-in attempt with the

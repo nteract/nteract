@@ -1,0 +1,22 @@
+{
+  "name": "@nteract/authsu",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:size": "node scripts/check-size.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "dev": "node scripts/dev.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261115.1",
+    "@types/node": "22.20.0",
+    "esbuild": "0.28.0",
+    "typescript": "6.0.3",
+    "workerd": "1.20261217.1",
+    "wrangler": "4.151.1"
+  }
+}

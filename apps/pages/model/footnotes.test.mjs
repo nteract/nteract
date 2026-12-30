@@ -5,7 +5,7 @@ import { initializePage, createPageData, applyPageOperation, projectPage } from 
 import { footnoteDefinitions, referencedFootnotes, noteBody } from "./footnotes.ts";
 import { projectReadContent } from "./read-content.ts";
 import { pageMarkdown } from "./markdown-export.ts";
-import { FootnoteRef } from "./footnote-ref.ts";
+import { FootnoteRef, noteKey } from "./footnote-ref.ts";
 import { decode, encode } from "./wordgard-doc.ts";
 import { textPath } from "./richtext-format.ts";
 import { parseAgentMarkdown } from "./markdown-import.ts";
@@ -98,6 +98,18 @@ test("changing only a note body appears in the agent change feed", async () => {
   const id = crypto.randomUUID(),
     base = append(page(), id, "First", "Initial.");
   const after = edit(base, [{ op: "set_footnote", note_id: id, markdown: "Revised." }]);
+  assert.deepEqual(projectReadChanges(after, { since_heads: A.getHeads(base) }).changes, [
+    { scope: "footnote", change: "updated", note_id: id, markdown: "Revised." },
+  ]);
+});
+
+test("a replaced note body compares against the referenced text at the baseline", async () => {
+  const { projectReadChanges } = await import("./read-changes.ts");
+  const id = crypto.randomUUID();
+  const base = append(page(), id, "First", "Initial.");
+  const after = A.change(base, (draft) => {
+    draft[noteKey(id)].richText = "Revised.";
+  });
   assert.deepEqual(projectReadChanges(after, { since_heads: A.getHeads(base) }).changes, [
     { scope: "footnote", change: "updated", note_id: id, markdown: "Revised." },
   ]);

@@ -473,6 +473,48 @@ try {
   await pictureChecks(page, "light");
   await capture(page, "home-1280-light");
 
+  // With both network answers held, Home can already place the owned
+  // Projects and loose Pages together. A shared title waits for access.
+  let resume!: () => void;
+  const held = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route("**/api/tools", async (route) => {
+    if (["list_projects", "list_pages"].includes(route.request().postDataJSON()?.operation))
+      await held;
+    await route.continue();
+  });
+  try {
+    await page.reload();
+    await expect(home.locator(".home .home-project")).toHaveCount(PROJECTS.length);
+    await expect(home.locator(".home .index-card")).toHaveCount(LOOSE.length);
+    await expect(home.getByRole("heading", { level: 1 })).toHaveText(
+      `Home ${PROJECTS.length} Projects · ${LOOSE.length} Loose Pages`,
+    );
+    await expect(home).not.toContainText("Choir Parts");
+    const link = home.locator(".home-project-link").first();
+    const href = await link.getAttribute("href");
+    await link.hover();
+    await page.mouse.down();
+    const refreshed = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/tools") &&
+        response.request().postDataJSON()?.operation === "list_projects",
+    );
+    resume();
+    await (await refreshed).finished();
+    await expect(home.locator(".home")).toHaveAttribute("aria-busy", "false");
+    await expect(link).toHaveAttribute("href", href!);
+    await page.mouse.up();
+    await expect(page).toHaveURL(new URL(href!, origin).href);
+  } finally {
+    resume();
+    await page.unroute("**/api/tools");
+  }
+  await page.goto(origin);
+  await expect(entries.first()).toContainText("Choir Parts");
+  complete("Reload restores owned Projects and a fresh shared Project cannot steal a press");
+
   // The same entries as rows.
   await home.getByRole("button", { name: "List view", exact: true }).click();
   const rows = home.locator(".home li.index-row");

@@ -1,0 +1,49 @@
+/**
+ * Cloudflare Worker configuration for authsu.
+ * Resource names and IDs are placeholders until a deployment is provisioned.
+ */
+{
+  "name": "authsu",
+  "main": "./dist/index.js",
+  "no_bundle": true,
+  "compatibility_date": "2026-10-18",
+  "build": {
+    "command": "pnpm run build",
+  },
+  "observability": {
+    "enabled": true,
+  },
+  "upload_source_maps": true,
+  "vars": {
+    "API_ORIGIN": "https://auth.example.com",
+    "UI_ORIGIN": "https://example.com",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "authsu",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "PICTURES",
+      "bucket_name": "authsu-pictures",
+    },
+  ],
+  "images": {
+    "binding": "IMAGES",
+  },
+  "queues": {
+    "producers": [
+      {
+        "queue": "authsu-sync",
+        "binding": "SYNC_QUEUE",
+      },
+    ],
+  },
+  "triggers": {
+    "crons": ["*/10 * * * *"],
+  },
+}

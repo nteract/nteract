@@ -95,12 +95,17 @@ export type ListingStoredAnswer<T> = {
   pageCount?: number;
 };
 
-export type ListingRecalledRecord<T> = {
+type RecalledHome = Pick<
+  import("./library-device-cache.ts").ReadDeviceRecord,
+  "projects" | "looseCount"
+>;
+export type ListingRecalledRecord<T> = RecalledHome & {
   rows: readonly T[];
   cards?: unknown;
 };
 
 export type ListingSnapshot<T> = {
+  recalled?: RecalledHome;
   state: ListingState;
   items: readonly T[];
 };
@@ -113,6 +118,7 @@ export type ListingCacheLike<T> = {
     principal: string | null,
     revision: number | undefined,
     cards?: Record<string, unknown>,
+    looseCount?: number,
   ) => void;
   revision?: () => number;
   deviceView?: (params: ListingParams) => boolean;
@@ -372,7 +378,11 @@ export class Listing<T = Record<string, unknown>> {
       case "recall": {
         const record = this.#recalled.get(effect.key);
         this.#recalled.delete(effect.key);
-        this.store.update((current) => ({ ...current, items: record?.rows ?? [] }));
+        this.store.update((current) => ({
+          ...current,
+          items: record?.rows ?? [],
+          recalled: { projects: record?.projects, looseCount: record?.looseCount },
+        }));
         if (record) this.#onRecalled(record);
         return;
       }
@@ -390,6 +400,7 @@ export class Listing<T = Record<string, unknown>> {
             answer.principal,
             revision,
             shown.cards,
+            shown.looseCount,
           );
         }
         this.store.update((current) => ({
@@ -419,7 +430,11 @@ export class Listing<T = Record<string, unknown>> {
       .then(
         (raw) => {
           const record = raw as ListingRecalledRecord<T> | null | undefined;
-          if (connection !== this.#connection || !record?.rows?.length) return;
+          if (
+            connection !== this.#connection ||
+            (!record?.rows?.length && !record?.projects?.length)
+          )
+            return;
           this.#recalled.set(key, record);
           if (!this.#dispatch({ type: "device", key })) this.#recalled.delete(key);
         },

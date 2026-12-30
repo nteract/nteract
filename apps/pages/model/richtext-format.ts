@@ -7,6 +7,22 @@ export { safeUrl } from "./marks.ts";
 
 export const textPath = (id: string): ["blocks", string, "richText"] => ["blocks", id, "richText"];
 
+/** Path reads resolve the last map key against the live handle, even on a
+ * view. Resolve the text object and its contents at the same saved heads. */
+export function historicalText(view: A.Doc<unknown>, owner: object) {
+  const backend = A.getBackend(view);
+  const heads = A.getHeads(view);
+  const id = A.getObjectId(owner);
+  const text = id && backend.getWithType(id, "richText", heads);
+  if (!text || text[0] !== "text") throw Error("Historical rich text unavailable");
+  const objectId = text[1];
+  return {
+    objectId,
+    spans: backend.spans(objectId, heads),
+    cursorAt: (at: number) => backend.getCursor(objectId, at, heads),
+  };
+}
+
 /** Soft ceiling (UTF-16 units) for appending into an existing edge block.
  * Past this size, unanchored appends (agent and browser) start a new storage
  * block so per-block Automerge span reads, editor writes, and passage guards

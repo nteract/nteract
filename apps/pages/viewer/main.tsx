@@ -96,6 +96,7 @@ import {
   restorePage,
 } from "./trash-core.ts";
 import { listAllPages } from "./page-list.ts";
+import { libraryDevice } from "./library-device-cache.ts";
 import { listingCache, thumbnailView } from "./listing-cache.ts";
 import { readDisplayMode } from "./display-mode.ts";
 import { newPagePlace } from "./library-home.ts";
@@ -303,6 +304,7 @@ const accountHooks = { otherAccount: () => {}, generation: () => 0, recovering: 
 // The account's Projects, one list_projects walk shared by the library, the
 // Browse picker and Move to….
 const projectList = new ProjectList({
+  onVerified: (principal, projects) => void libraryDevice.writeProjects(principal, projects),
   call: tool,
   onOtherAccount: () => accountHooks.otherAccount(),
 });

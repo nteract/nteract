@@ -79,6 +79,8 @@ dev = [
     "nbformat>=5.0",
     "datasets>=2.0",
     "panel>=1.9,<2",
+    # markdown-it-py 4.4 calls LinkifyIt.pretest, removed in linkify-it-py 3.
+    "linkify-it-py<3",
     # yarl 1.24.x has been published without cp312 wheels or an sdist.
     "yarl<1.24.0",
 ]
