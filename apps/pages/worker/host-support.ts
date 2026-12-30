@@ -67,6 +67,9 @@ export const PAGE_LIMIT_KEY = "host/page-limit";
 /** The Page route that reports a Project content document's heads and
  * discussion to its owner's Catalog for delete_project. */
 export const CONTENT_IMPACT_PATH = "/internal/content-impact";
+/** The Page route that says which live tables go with a Page in Trash, for the
+ * browser's Empty Trash. It issues no token and writes nothing. */
+export const TRASHED_TABLES_PATH = "/internal/trashed-tables";
 /** Throw when a host answered with a server error: the step's outcome is
  * open, and the retry repeats it. */
 export async function requireAnswer(response: Response) {

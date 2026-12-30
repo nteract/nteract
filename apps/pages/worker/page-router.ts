@@ -32,6 +32,7 @@ import { MEMBER_FORMATS, pageDocuments, recordDocumentFormats } from "../model/d
 import { readTargets, writeTargets } from "../model/agent-presence.ts";
 import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
 import { agentFromProvenance } from "./client-provenance.ts";
+import { shownTables, tablesBinding } from "./page-tables.ts";
 import { PAGE_TABLE_PREFIX, tableActor, type PageTableAccess } from "./table-access.ts";
 import { validTableId } from "../shared/tables.ts";
 import { flushUsage } from "./usage-store.ts";
@@ -130,6 +131,7 @@ import { publicIdentity } from "./gateway.ts";
 import {
   ASSET_CHECKS,
   CONTENT_IMPACT_PATH,
+  TRASHED_TABLES_PATH,
   LIFECYCLE_OPERATIONS,
   RECORD_ROUTES,
   catalogAnswer,
@@ -198,6 +200,9 @@ function isReanchorPlan(
 }
 
 export interface PageRouterHost {
+  surveyTables(
+    mark?: import("./table-access.ts").LeavingMark,
+  ): Promise<import("./page-tables.ts").TableSurvey | null>;
   readonly ctx: DurableObjectState;
   env: HostEnv;
   readonly ready: Promise<void>;
@@ -703,6 +708,17 @@ export async function run(
         return response;
       }
     }
+    if (url.pathname === TRASHED_TABLES_PATH) {
+      if (pageRelation(host.metadata, identity.principal) !== "owner")
+        throw new HttpError(403, "Document access denied");
+      if (pageState(host.metadata) !== "trashed")
+        throw new HttpError(409, "This Page isn't in Trash", "page_not_in_trash");
+      const survey = await host.surveyTables();
+      return json({
+        page_id: loadedPageValue(host.metadata, "metadata").pageId,
+        ...(survey && { live_tables: shownTables(survey, 200) }),
+      });
+    }
     const deleted = host.deletedRefusal(identity, admissionRoute);
     if (deleted) throw deleted;
     if (url.pathname === CONTENT_IMPACT_PATH) {
@@ -716,6 +732,12 @@ export async function run(
         throw new HttpError(403, "Document access denied");
       if (pageState(host.metadata) !== "active")
         throw new HttpError(404, "Page not found", "page_not_found");
+      const { tables: mark } = await pageArguments(request);
+      const survey = await host.surveyTables(mark === "leave" || mark === "stay" ? mark : "look");
+      const tables = survey && {
+        live_tables: shownTables(survey),
+        content_tables: tablesBinding(survey),
+      };
       const revision = loadedPageValue(host.metadata, "metadata").lifecycleRevision ?? 0;
       if (host.formatRefusal())
         return json({
@@ -724,6 +746,7 @@ export async function run(
           heads: null,
           comment_heads: null,
           ...discussionOf(null, undefined),
+          ...tables,
         });
       await host.loadComments();
       const doc = pageDocument(loadedPageValue(host.handle, "document handle").doc());
@@ -734,6 +757,7 @@ export async function run(
         heads: A.getHeads(doc),
         comment_heads: comments ? A.getHeads(comments) : [],
         ...discussionOf(doc, comments),
+        ...tables,
       });
     }
     const state = pageState(host.metadata);

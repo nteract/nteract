@@ -129,6 +129,8 @@ export type LifecycleContext = {
   next?: PageHostRecord;
   receipt?: LifecycleReceipt;
   intent?: PageCreationIntent;
+  /** What a preview says of the live tables on the Page. */
+  tables?: import("./page-tables.ts").TableSurvey | null;
 };
 
 export type PageIdentity =

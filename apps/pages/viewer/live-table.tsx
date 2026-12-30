@@ -170,10 +170,37 @@ export function LiveTableView({
         <LiveTable table={projection.table} edits={held.edits} editable={editable} {...options} />
       </>
     );
+  if (projection.status === "deleted")
+    return (
+      <>
+        <p className="live-table-status" role="status">
+          This table was permanently deleted.
+          {pageEditable && !options.full && " You can remove it from this Page."}
+        </p>
+        <LostText edits={held.edits} />
+      </>
+    );
   return (
     <p className="live-table-status" role="status">
       {projection.status === "pending" ? "Loading table…" : projection.sentence}
     </p>
+  );
+}
+
+/** Text typed into a cell that was deleted before it was saved. */
+function LostText({ edits }: { edits: TableEdits }) {
+  const lost = useStore(edits.lost$);
+  if (!lost.length) return null;
+  return (
+    <div className="live-table-problem" role="alert">
+      <p>The cell you were editing was deleted, so this wasn&apos;t saved:</p>
+      {lost.map((text, index) => (
+        <blockquote key={index}>{text}</blockquote>
+      ))}
+      <button type="button" onClick={() => edits.dismissLost()}>
+        Dismiss
+      </button>
+    </div>
   );
 }
 
@@ -241,7 +268,6 @@ function LiveTable({
   full?: boolean;
 }) {
   const states = useStore(edits.cells$);
-  const lost = useStore(edits.lost$);
   const [active, setActive] = useState<Target | null>(null);
   const [query, setQuery] = useState(view.find ?? "");
   const [sort, setSort] = useState<Sort>(() => sortOf(view));
@@ -537,17 +563,7 @@ function LiveTable({
           </button>
         </p>
       )}
-      {lost.length > 0 && (
-        <div className="live-table-problem" role="alert">
-          <p>The cell you were editing was deleted, so this wasn&apos;t saved:</p>
-          {lost.map((text, index) => (
-            <blockquote key={index}>{text}</blockquote>
-          ))}
-          <button type="button" onClick={() => edits.dismissLost()}>
-            Dismiss
-          </button>
-        </div>
-      )}
+      <LostText edits={edits} />
       {problem && (
         <p className="live-table-problem" role="alert">
           {problem}{" "}

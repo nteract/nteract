@@ -8,6 +8,7 @@
     "waiting",
     "refused",
     "parked",
+    "deleted",
     "closed"
   ],
   "events": [
@@ -15,6 +16,7 @@
     "ready",
     "dropped",
     "refused",
+    "deleted",
     "timer",
     "wake",
     "close"
@@ -1010,6 +1012,240 @@
       },
       "event": {
         "type": "close"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": [],
+        "rejected": "closed"
+      }
+    },
+    {
+      "state": {
+        "name": "idle"
+      },
+      "event": {
+        "type": "deleted"
+      },
+      "expect": {
+        "state": {
+          "name": "idle"
+        },
+        "effects": [],
+        "rejected": "idle"
+      }
+    },
+    {
+      "state": {
+        "name": "connecting",
+        "attempt": 2
+      },
+      "event": {
+        "type": "deleted"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "live"
+      },
+      "event": {
+        "type": "deleted"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [
+          {
+            "type": "disconnect"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "waiting",
+        "attempt": 2
+      },
+      "event": {
+        "type": "deleted"
+      },
+      "expect": {
+        "state": {
+          "name": "waiting",
+          "attempt": 2
+        },
+        "effects": [],
+        "rejected": "waiting"
+      }
+    },
+    {
+      "state": {
+        "name": "refused"
+      },
+      "event": {
+        "type": "deleted"
+      },
+      "expect": {
+        "state": {
+          "name": "refused"
+        },
+        "effects": [],
+        "rejected": "refused"
+      }
+    },
+    {
+      "state": {
+        "name": "parked"
+      },
+      "event": {
+        "type": "deleted"
+      },
+      "expect": {
+        "state": {
+          "name": "parked"
+        },
+        "effects": [],
+        "rejected": "parked"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "open"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "ready"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "dropped"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "refused"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "deleted"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "timer",
+        "hidden": false
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "wake"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "close"
+      },
+      "expect": {
+        "state": {
+          "name": "closed"
+        },
+        "effects": []
+      }
+    },
+    {
+      "state": {
+        "name": "closed"
+      },
+      "event": {
+        "type": "deleted"
       },
       "expect": {
         "state": {

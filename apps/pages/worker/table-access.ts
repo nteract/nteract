@@ -27,6 +27,20 @@ export type PageTableAccess = {
 export const PAGE_TABLE_PREFIX = "host/table/";
 /** The table object's host-only route for a Page that is gone for good. */
 export const PAGE_GONE_PATH = "/internal/table/page-gone";
+/** The table object's host-only route for a Page whose permanent deletion is
+ * being previewed or confirmed (page-tables.ts). */
+export const PAGE_LEAVING_PATH = "/internal/table/leaving";
+/** `look` changes nothing. `leave` marks the Page as on its way out, and `stay`
+ * takes that back. */
+export type LeavingMark = "look" | "leave" | "stay";
+/** Whether the table is on the Page, and if so whether it goes with it. `pages`
+ * counts every Page it is on. */
+export type TableLeaving =
+  | { on: false }
+  | { on: true; goes: boolean; title: string; pages: number };
+/** How long a mark lasts when nothing takes it back. By then the Page has said it
+ * is gone, or its deletion failed. */
+export const TABLE_LEAVING_MS = 10 * 60_000;
 
 /** An authenticated caller as a table's history names them. */
 export function tableActor(identity: {

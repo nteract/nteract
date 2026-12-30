@@ -491,7 +491,7 @@ const PREVIEW_REFUSED: Record<Exclude<PreviewCheck, "valid">, ErrorLifecycleResp
   ),
   changed: refused(
     409,
-    "The Page changed after its preview; preview the permanent deletion again",
+    "The Page, or which live tables go with it, changed after its preview; preview the permanent deletion again",
     "purge_preview_invalid",
   ),
 };

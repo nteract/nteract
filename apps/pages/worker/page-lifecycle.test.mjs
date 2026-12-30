@@ -267,7 +267,11 @@ test("a purge of a Page with live tables adds the alarm and one delete a table, 
     h.f.env.TABLES = {
       getByName: (id) => ({
         fetch: async (request) => {
-          told.push([id, new URL(request.url).pathname, (await request.json()).page_id]);
+          const { pathname } = new URL(request.url);
+          const { page_id } = await request.json();
+          if (pathname === "/internal/table/leaving")
+            return Response.json({ on: true, goes: true, title: "T", pages: 1 });
+          told.push([id, pathname, page_id]);
           return Response.json({ ok: true });
         },
       }),

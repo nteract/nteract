@@ -13,7 +13,9 @@ import {
 import { store as localCatalogStore } from "./local-catalog.ts";
 import {
   MAX_PAGE_QUOTA,
+  TRASH_CHECK_PAGES,
   TRASH_REQUESTS,
+  checkTrashTables,
   confirmPurge,
   inTrash,
   listTrash,
@@ -22,7 +24,10 @@ import {
   purgeOneTrashedPage,
   purgeSummary,
   restorePage,
+  tableSummary,
+  trashTables,
 } from "./trash.ts";
+import { TRASH_CHECK_PAGES as WORKER_TRASH_CHECK_PAGES } from "../worker/table-tools.ts";
 
 const pageId = "33333333-3333-4333-8333-333333333333";
 function recorder() {
@@ -316,4 +321,117 @@ test("purgeOneTrashedPage sets archiveFailed when IndexedDB retirement rejects",
   } finally {
     localCatalogStore.run = originalRun;
   }
+});
+
+const goes = (...titles) => ({
+  deleted: titles.map((title) => ({ table_id: title, title })),
+  deleted_total: titles.length,
+  staying: [],
+  staying_total: 0,
+  unchecked_total: 0,
+});
+const stays = (title, pages) => ({
+  ...goes(),
+  staying: [{ table_id: title, title, pages }],
+  staying_total: 1,
+});
+
+test("a deletion's summary names the live tables that go and those that stay, within bounds", () => {
+  assert.deepEqual(tableSummary(undefined), []);
+  assert.deepEqual(
+    tableSummary({
+      ...stays("Kept", 2),
+      deleted_total: 1,
+      deleted: goes("Runs").deleted,
+      unchecked_total: 2,
+    }),
+    [
+      "1 live table will be deleted: “Runs”.",
+      "1 live table will stay on its other Pages: “Kept”.",
+      "2 live tables couldn't be checked, and may be deleted too.",
+    ],
+  );
+  const many = goes(...Array.from({ length: 50 }, (_, at) => `T${at}`));
+  const [line] = tableSummary({ ...many, deleted_total: 60 });
+  assert.match(line, /^60 live tables will be deleted: “T0”, .*“T7” and 52 more\.$/);
+  assert.match(
+    purgeSummary({ comment_count: 0, live_tables: goes("Runs") }).at(-1),
+    /will be deleted: “Runs”/,
+  );
+});
+
+test("a table on several trashed Pages goes when all of its Pages do", async () => {
+  const { summary, uncheckedPages } = trashTables([
+    { page_id: "a", live_tables: stays("Both", 2) },
+    { page_id: "b", live_tables: stays("Both", 2) },
+    { page_id: "c", live_tables: stays("Elsewhere", 2) },
+    { page_id: "d" },
+    { page_id: "e", unavailable: true },
+  ]);
+  assert.deepEqual(
+    [summary.deleted, summary.staying, uncheckedPages],
+    [
+      [{ table_id: "Both", title: "Both" }],
+      [{ table_id: "Elsewhere", title: "Elsewhere", pages: 2 }],
+      1,
+    ],
+  );
+  assert.equal(trashTables([{ page_id: "d" }]).summary, null);
+  // Every Page is asked about, in batches the Worker takes, and one that fails is counted.
+  assert.equal(TRASH_CHECK_PAGES, WORKER_TRASH_CHECK_PAGES);
+  const asked = [];
+  const checked = await checkTrashTables(
+    Array.from({ length: 60 }, (_, at) => `p${at}`),
+    async (ids) => {
+      asked.push(ids.length);
+      if (asked.length === 2) throw Error("offline");
+      return ids.map((page_id) => ({ page_id }));
+    },
+  );
+  assert.deepEqual([asked, checked.uncheckedPages], [[25, 25, 10], 25]);
+});
+
+test("emptying Trash leaves a Page that would take a table it didn't name", async () => {
+  const identity = { principal: crypto.randomUUID() };
+  const run = async (live_tables, answers) => {
+    const confirmed = [];
+    const tool = async (_operation, args) => {
+      if (args.action === "preview")
+        return { page_id: pageId, preview_token: "t", ...(live_tables && { live_tables }) };
+      confirmed.push(args.preview_token);
+      return { deleted: true, purged: true };
+    };
+    const outcome = await purgeOneTrashedPage(
+      tool,
+      identity,
+      pageId,
+      identity.principal,
+      trashTables(answers),
+    );
+    return [outcome.status, outcome.retryable, confirmed.length];
+  };
+  const DELETED = ["deleted", undefined, 1];
+  const LEFT = ["failed", false, 0];
+  const told = (live_tables) => [{ page_id: pageId, live_tables }];
+  assert.deepEqual(await run(undefined, told()), DELETED);
+  assert.deepEqual(await run(goes("Runs"), told(goes("Runs"))), DELETED);
+  assert.deepEqual(await run(goes("Runs"), told(stays("Runs", 2))), LEFT);
+  assert.deepEqual(
+    await run(goes("Runs"), [
+      ...told(stays("Runs", 2)),
+      { page_id: "b", live_tables: stays("Runs", 2) },
+    ]),
+    DELETED,
+  );
+  assert.deepEqual(await run(goes("Runs"), [{ page_id: pageId, unavailable: true }]), LEFT);
+  const blind = { ...goes(), unchecked_total: 1 };
+  assert.deepEqual(await run(blind, told(blind)), DELETED);
+  assert.deepEqual(await run(blind, told(goes())), LEFT);
+  // The dialog said one couldn't be checked, and here it is.
+  assert.deepEqual(await run(goes("Runs"), told(blind)), DELETED);
+  // A preview names fewer than the check did.
+  const many = goes(...Array.from({ length: 60 }, (_, at) => `T${at}`));
+  const short = { ...many, deleted: many.deleted.slice(0, 50) };
+  assert.deepEqual(await run(short, told(many)), DELETED);
+  assert.deepEqual(await run({ ...short, deleted_total: 61 }, told(many)), LEFT);
 });

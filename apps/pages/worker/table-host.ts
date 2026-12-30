@@ -14,10 +14,13 @@
  * share. The owner can also see every Page it is on, take it off any, and read
  * it when they can open none of them. Writing still takes a Page they can edit.
  *
- * Life. table-lifecycle.ts says which step comes next. Each Page a table is on
- * tells it when the Page is permanently deleted (`page-gone`), and the last one
- * takes the table with it. That request is answered from storage alone: the Page
- * is waiting, and its owner's Catalog may be waiting on the Page.
+ * Life. table-lifecycle.ts says which step comes next. The owner can delete the
+ * table, after a preview, whatever Pages it is on. Each Page a table is on tells
+ * it when the Page is permanently deleted (`page-gone`), and the last one takes
+ * the table with it. Before that the Page asks what its deletion would do
+ * (`leaving`), to name the table to whoever confirms. Both are answered from
+ * storage alone: the Page is waiting, and its owner's Catalog may be waiting on
+ * the Page.
  *
  * Writes. Access is settled first, since it waits on other objects. The write
  * itself is synchronous, so nothing comes between its check and its commit.
@@ -58,9 +61,16 @@ import { serialQueue } from "./serial-queue.ts";
 import { socketPair, socketUpgrade } from "./socket-upgrade.ts";
 import { StateRateLimiter } from "./state-rate-limiter.ts";
 import { withPagesSecrets } from "./sts-secrets.ts";
-import { PAGE_GONE_PATH, tableActor, type PageTableAccess } from "./table-access.ts";
-import type { TableLifeEvent } from "./table-lifecycle.ts";
+import {
+  PAGE_GONE_PATH,
+  PAGE_LEAVING_PATH,
+  tableActor,
+  type LeavingMark,
+  type PageTableAccess,
+} from "./table-access.ts";
+import type { TableDeletion, TableLifeEvent } from "./table-lifecycle.ts";
 import { TABLE_SLOT_PATH } from "./table-slots.ts";
+import { bindingOf, checkPreviewToken, issuePreviewToken } from "./trash.ts";
 import { TableStore, type Committed, type TableActor, type TableStorage } from "./table-store.ts";
 
 type Access = { actor: TableActor; canWrite: boolean; pages: Map<string, PageTableAccess> };
@@ -97,10 +107,18 @@ const missing = () =>
     "No live table with that table_id, or you don't have access to it.",
     "table_not_found",
   );
+const deleted = () =>
+  new HttpError(
+    410,
+    "This table was permanently deleted. It can't be brought back. Remove its block from any Page that still shows it.",
+    "table_deleted",
+  );
 const unavailable = (message = "This table is temporarily unavailable") =>
   Object.assign(new HttpError(503, message, "table_unavailable"), { retryable: true });
 const needsPageEdit = () =>
   new HttpError(403, "You need edit access to a Page to put a table on it", "table_read_only");
+const leavingMark = (mark: unknown): LeavingMark =>
+  mark === "leave" || mark === "stay" ? mark : "look";
 /** A table refusal with its status, code and details for the caller. */
 export function tableRefusal(error: unknown): unknown {
   if (!(error instanceof TableRefusal)) return error;
@@ -153,10 +171,19 @@ export class LiveTable {
         return json(await this.#place(request, body));
       case "/internal/table/places":
         return json(await this.#places(request, body));
+      case "/internal/table/delete":
+        return json(await this.#delete(request, body));
       case PAGE_GONE_PATH:
+      case PAGE_LEAVING_PATH:
         if (request.headers.has("authorization") || request.headers.has("cookie"))
           throw new HttpError(403, "Host only");
-        return json(await this.#pageGone(body.page_id));
+        if (!validPageId(body.page_id))
+          throw new HttpError(400, "Invalid page_id", "invalid_table");
+        return json(
+          url.pathname === PAGE_GONE_PATH
+            ? await this.#pageGone(body.page_id)
+            : this.store.leaving(body.page_id, Date.now(), leavingMark(body.mark)),
+        );
     }
     throw new HttpError(404, "Not found");
   }
@@ -197,7 +224,7 @@ export class LiveTable {
     request: Request,
     { hint, write = false }: { hint?: unknown; write?: boolean } = {},
   ): Promise<Access> {
-    if (!this.store.exists()) throw missing();
+    if (!this.store.exists()) throw await this.#absent(request, hint);
     const listed = this.store.places().map(({ page_id }) => page_id);
     const order = new Set(
       typeof hint === "string" && listed.includes(hint) ? [hint, ...listed] : listed,
@@ -227,7 +254,7 @@ export class LiveTable {
     }
     // The table may have been deleted while the Pages answered. From here to a
     // read or a write nothing waits.
-    if (!this.store.exists()) throw missing();
+    if (!this.store.exists()) throw access ? this.#lost() : missing();
     if (failure && (!access || (write && !access.canWrite))) throw failure;
     if (!access) throw missing();
     if (write && !access.canWrite)
@@ -238,6 +265,33 @@ export class LiveTable {
   get #owner(): string | undefined {
     const life = this.store.life();
     return "owner" in life ? life.owner : undefined;
+  }
+  /** The owner's deletion of the table, once there has been one. */
+  get #deletion(): TableDeletion | undefined {
+    const life = this.store.life();
+    return "deletion" in life ? life.deletion : undefined;
+  }
+
+  /** What to tell someone who could open the table a moment ago. */
+  #lost() {
+    return this.#deletion ? deleted() : missing();
+  }
+  /** Why there is no table here. Only its owner, and those who can open a Page
+   * it was on when it was deleted, are told that it was. */
+  async #absent(request: Request, hint: unknown): Promise<unknown> {
+    const deletion = this.#deletion;
+    if (!deletion) return missing();
+    const identity = await this.identify(request);
+    if (identity.principal === deletion.owner) return deleted();
+    let failure: unknown;
+    const pages = deletion.pages;
+    for (const pageId of new Set([...pages.filter((id) => id === hint), ...pages]))
+      try {
+        if (await this.#ask(request, pageId)) return deleted();
+      } catch (error) {
+        failure ??= error;
+      }
+    return failure ?? missing();
   }
 
   /** Refuse anyone but the owner, and a credential of theirs that may not
@@ -293,10 +347,10 @@ export class LiveTable {
       if (answered) return this.#answer(answered);
       throw new HttpError(409, "That table exists already", "nonce_conflict");
     }
-    if (life.name === "deleted")
+    if (life.name === "deleted" || (life.name === "releasing" && life.gone))
       throw new HttpError(
-        409,
-        "This table was permanently deleted with its last Page. Send a new nonce to make another.",
+        410,
+        "This table was permanently deleted. Send a new nonce to make another.",
         "table_deleted",
       );
     if (args.title === undefined || args.columns === undefined)
@@ -414,20 +468,116 @@ export class LiveTable {
   }
 
   /** A Page this table may be on was permanently deleted. */
-  async #pageGone(pageId: unknown) {
-    if (!validPageId(pageId)) throw new HttpError(400, "Invalid page_id", "invalid_table");
+  async #pageGone(pageId: string) {
     if (this.store.exists()) await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
-    const ended = this.store.pageGone(pageId);
-    this.#readmit();
-    if (ended) this.#release();
+    if (this.store.pageGone(pageId)) this.#ended();
+    else this.#readmit();
     return { ok: true };
+  }
+
+  /** The owner deletes the table for good, with everything in it. `preview` names
+   * it and gives a token, and `confirm` takes that token back. Any credential of
+   * theirs that may write can, as for a Page. An edit to the rows between the two
+   * doesn't matter, or a table that agents keep writing to could never be
+   * deleted. A new title or another Page does. */
+  async #delete(request: Request, args: Record<string, unknown>) {
+    const { action, preview_token: token } = args;
+    if (action !== "preview" && action !== "confirm")
+      throw new HttpError(400, "action must be preview or confirm", "invalid_table");
+    const identity = await this.identify(request);
+    const receipt =
+      action === "confirm" ? await this.#receipt(request, args, tableActor(identity)) : undefined;
+    /** The answer this same request got, if it is the one that deleted it. */
+    const answered = () => {
+      const deletion = this.#deletion;
+      if (!receipt || deletion?.key !== receipt.key) return undefined;
+      if (deletion.digest !== receipt.digest)
+        throw new HttpError(409, "This nonce was used for a different request", "nonce_conflict");
+      return { ok: true, table_id: this.tableId, deleted: true };
+    };
+    const before = answered();
+    if (before) return before;
+    if (!this.store.exists()) throw await this.#absent(request, undefined);
+    if (identity.principal !== this.#owner) {
+      await this.#access(request);
+      throw new HttpError(
+        403,
+        "Only this table's owner can delete it. Ask them.",
+        "table_delete_forbidden",
+      );
+    }
+    requireWrite(identity);
+    const { store } = this;
+    const facts = () =>
+      JSON.stringify({
+        table: this.tableId,
+        principal: identity.principal,
+        title: store.title,
+        pages: store
+          .places()
+          .map(({ page_id }) => page_id)
+          .sort(),
+      });
+    const shown = facts();
+    if (action === "preview") {
+      const about = {
+        table_id: this.tableId,
+        title: store.title,
+        row_count: store.rowCount,
+        page_count: store.places().length,
+      };
+      const issued = await issuePreviewToken(store.secrets, await bindingOf(shown));
+      if (!store.exists()) throw this.#lost();
+      return { ...about, ...issued };
+    }
+    if (!receipt) throw new HttpError(400, "nonce is required", "invalid_nonce");
+    if (typeof token !== "string")
+      throw new HttpError(
+        400,
+        "Call with action preview, then confirm with its unchanged preview_token",
+        "purge_preview_required",
+      );
+    const checked = await checkPreviewToken(store.secrets, await bindingOf(shown), token);
+    if (checked === "valid") await this.ctx.storage.setAlarm(Date.now() + RELEASE_MS);
+    // From here nothing waits. The same request may have landed meanwhile.
+    const since = answered();
+    if (since) return since;
+    if (!store.exists()) throw this.#lost();
+    if (checked !== "valid" || facts() !== shown)
+      throw new HttpError(
+        409,
+        checked === "expired"
+          ? "preview_token expired. Preview the deletion again."
+          : checked === "invalid"
+            ? "Invalid preview_token. Preview the deletion again."
+            : "This table's title or the Pages it is on changed after the preview. Preview the deletion again.",
+        "purge_preview_invalid",
+      );
+    store.remove({ owner: identity.principal, ...receipt });
+    this.#ended();
+    return { ok: true, table_id: this.tableId, deleted: true };
+  }
+
+  /** The table is gone: tell every open tab, and give the slot back. */
+  #ended() {
+    const now = Date.now();
+    for (const socket of this.ctx.getWebSockets()) {
+      const held = socket.deserializeAttachment() as Attachment | null;
+      try {
+        if (held && held.until > now) send(socket, { t: "deleted" });
+        socket.close(4410, "deleted");
+      } catch (error) {
+        logFailure(error, "table-deleted");
+      }
+    }
+    this.#release();
   }
 
   async #edit(request: Request, args: Record<string, unknown>) {
     const { actor } = await this.#access(request, { hint: args.page_id, write: true });
     const receipt = await this.#receipt(request, args, actor);
     // Working out the receipt waited, so the table is looked at again.
-    if (!this.store.exists()) throw missing();
+    if (!this.store.exists()) throw this.#lost();
     const answered = receipt && this.store.receipt(receipt);
     if (answered) return this.#answer(answered);
     if (this.#rate.charge(actor.principal, this.tableId))
@@ -506,9 +656,9 @@ export class LiveTable {
     )
       return done;
     await this.#requireOwner(request);
-    if (!this.store.exists()) throw missing();
+    if (!this.store.exists()) throw this.#lost();
     if (args.remove === true) {
-      this.store.unplace(on);
+      this.store.unplace(on, Date.now());
       this.#readmit();
       return done;
     }
@@ -522,7 +672,7 @@ export class LiveTable {
       throw error;
     }
     // Deleted, or the Page was, while it answered.
-    if (!check && !this.store.placed(on)) throw missing();
+    if (!check && !this.store.placed(on)) throw this.#lost();
     return done;
   }
 

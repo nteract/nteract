@@ -177,7 +177,13 @@ const fromBase64url = (value: string): Uint8Array<ArrayBuffer> =>
     char.charCodeAt(0),
   );
 
-async function previewKey(storage: PagesDurableObjectStorage): Promise<CryptoKey> {
+/** Where an object keeps the secret its previews are signed with. */
+export type PreviewSecrets = {
+  get(key: string): Promise<unknown>;
+  put(key: string, value: Uint8Array): Promise<unknown>;
+};
+
+async function previewKey(storage: PreviewSecrets): Promise<CryptoKey> {
   const stored = await storage.get("host/purge-preview-secret");
 
   let secret: Uint8Array<ArrayBuffer>;
@@ -196,12 +202,14 @@ async function previewKey(storage: PagesDurableObjectStorage): Promise<CryptoKey
 /**
  * Everything a preview describes. Any change to it invalidates the token.
  * `doc` is null for a Page whose documents the host doesn't open: nothing
- * can change them, so the record alone binds the preview.
+ * can change them, so the record alone binds the preview. `tables` is the live
+ * tables it names as deleted (page-tables.ts tablesBinding).
  */
 function previewBinding(
   metadata: TrashMetadata,
   doc: A.Doc<unknown> | null | undefined,
   principal: string,
+  tables: string | undefined,
 ): Promise<string> {
   return bindingOf({
     page: metadata.pageId,
@@ -210,6 +218,7 @@ function previewBinding(
     acl: metadata.acl ?? null,
     trashed_at: metadata.trash.trashed_at,
     revision: metadata.lifecycleRevision ?? 0,
+    ...(tables !== undefined && { tables }),
   });
 }
 
@@ -226,7 +235,7 @@ export async function bindingOf(facts: unknown): Promise<string> {
  * and valid for PURGE_PREVIEW_TTL_MS.
  */
 export async function issuePreviewToken(
-  storage: PagesDurableObjectStorage,
+  storage: PreviewSecrets,
   binding: string,
   now: number = Date.now(),
 ): Promise<{ preview_token: string; preview_expires_at: string }> {
@@ -246,9 +255,10 @@ export async function issuePurgePreview(
   metadata: TrashMetadata,
   doc: A.Doc<unknown> | null | undefined,
   principal: string,
+  tables?: string,
   now: number = Date.now(),
 ): Promise<{ preview_token: string; preview_expires_at: string }> {
-  return issuePreviewToken(storage, await previewBinding(metadata, doc, principal), now);
+  return issuePreviewToken(storage, await previewBinding(metadata, doc, principal, tables), now);
 }
 
 /**
@@ -261,9 +271,15 @@ export async function checkPurgePreview(
   doc: A.Doc<unknown> | null | undefined,
   principal: string,
   token: unknown,
+  tables?: string,
   now: number = Date.now(),
 ): Promise<PreviewTokenStatus> {
-  return checkPreviewToken(storage, await previewBinding(metadata, doc, principal), token, now);
+  return checkPreviewToken(
+    storage,
+    await previewBinding(metadata, doc, principal, tables),
+    token,
+    now,
+  );
 }
 
 /**
@@ -271,7 +287,7 @@ export async function checkPurgePreview(
  * `invalid` (malformed or forged), `expired`, or `changed`.
  */
 export async function checkPreviewToken(
-  storage: PagesDurableObjectStorage,
+  storage: PreviewSecrets,
   binding: string,
   token: unknown,
   now: number = Date.now(),

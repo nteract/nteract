@@ -1,3 +1,4 @@
+import type { LeavingMark } from "./table-access.ts";
 import type { DurableObjectState, DurableObjectStorage } from "@cloudflare/workers-types";
 import { titleLengthWarning } from "../model/title-length-warning.ts";
 import type { AuthenticatedPagesIdentity } from "./auth.ts";
@@ -649,10 +650,17 @@ export async function spaceDeletionRefusal(
   throw spaceNotFound();
 }
 
-/** What the owner's content document holds now: its heads and discussion. */
-export function contentImpact(host: CatalogSpacesHost, request: Request, documentId: string) {
+/** What the owner's content document holds now: its heads, its discussion and
+ * the live tables that go with it. `tables` marks those tables as it reads them
+ * (table-access.ts LeavingMark). */
+export function contentImpact(
+  host: CatalogSpacesHost,
+  request: Request,
+  documentId: string,
+  tables: LeavingMark = "look",
+) {
   return host.env.PAGES.getByName(documentId).fetch(
-    forwarded(request, CONTENT_IMPACT_PATH, { page_id: documentId }),
+    forwarded(request, CONTENT_IMPACT_PATH, { page_id: documentId, tables }),
   );
 }
 
@@ -665,7 +673,15 @@ export async function previewSpaceDeletion(
 ) {
   const content = await contentImpact(host, request, entry.document_id);
   if (!content.ok) return content;
-  const { revision, heads, comment_heads, comment_threads, comment_count } = await content.json();
+  const {
+    revision,
+    heads,
+    comment_heads,
+    comment_threads,
+    comment_count,
+    live_tables,
+    content_tables,
+  } = await content.json();
   const response = await host.env.PROJECTS.getByName(entry.space_id).fetch(
     forwarded(request, "/internal/space/delete", {
       space_id: entry.space_id,
@@ -673,6 +689,7 @@ export async function previewSpaceDeletion(
       content_revision: revision,
       heads,
       comment_heads,
+      content_tables,
     }),
   );
   if (!response.ok) return response;
@@ -682,6 +699,7 @@ export async function previewSpaceDeletion(
     ...space,
     comment_threads,
     comment_count,
+    ...(live_tables && { live_tables }),
     preview_token,
     preview_expires_at,
   });
@@ -719,6 +737,13 @@ export async function runSpaceDeletion(
   }
 }
 
+/** The content isn't being deleted after all, so its tables aren't leaving it. A
+ * mark that stays runs out by itself. */
+async function keepTables(host: CatalogSpacesHost, { request, intent }: DeletionRun) {
+  const answer = await contentImpact(host, request, intent.documentId, "stay").catch(() => null);
+  await answer?.body?.cancel();
+}
+
 export async function runDeletionEffect(
   host: CatalogSpacesHost,
   run: DeletionRun,
@@ -741,22 +766,24 @@ export async function runDeletionEffect(
       // Resumed after a crash, the Project may have gained a Page.
       if (await projectHoldsPages(storage, intent.spaceId))
         return { type: "closed", ok: false, refusal: "not_empty" };
-      const content = await contentImpact(host, request, intent.documentId);
+      const content = await contentImpact(host, request, intent.documentId, "leave");
       if (!content.ok) {
         await requireAnswer(content);
         run.reply = content;
         return { type: "closed", ok: false, refusal: "space" };
       }
-      const { revision, heads, comment_heads } = await content.json();
+      const { revision, heads, comment_heads, content_tables } = await content.json();
       const closed = await space({
         step: "close",
         content_revision: revision,
         heads,
         comment_heads,
+        content_tables,
         preview_token: intent.previewToken,
       });
       if (!closed.ok) {
         await requireAnswer(closed);
+        if (content_tables) await keepTables(host, run);
         run.reply = closed;
         return { type: "closed", ok: false, refusal: "space" };
       }
@@ -815,6 +842,7 @@ export async function runDeletionEffect(
     case "reopen_space": {
       const response = await space({ step: "reopen" });
       if (!response.ok) throw await refusalOf(response);
+      await keepTables(host, run);
       return { type: "reopened" };
     }
     case "purge_content":

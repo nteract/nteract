@@ -201,6 +201,7 @@ export const TABLE_ERROR_CODES: readonly string[] = Object.freeze([
   "table_share_forbidden",
   "table_last_place",
   "table_deleted",
+  "table_delete_forbidden",
   "table_quota_exceeded",
   "table_owner_quota_exceeded",
 ]);

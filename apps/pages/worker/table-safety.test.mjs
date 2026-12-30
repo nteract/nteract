@@ -227,7 +227,7 @@ test("an account has as many tables as Pages, counted apart, and concurrent make
   assert.equal(refused.status, 409);
   assert.equal(refused.body.code, "table_quota_exceeded");
   assert.deepEqual([refused.body.limit, refused.body.count], [3, 3]);
-  assert.match(refused.body.error, /permanently delete/i, "says what to do next");
+  assert.match(refused.body.error, /delete a table/i, "says what to do next");
   assert.equal(await w.slots(), 3);
   // Pages have their own room: one of three is used.
   await w.page("Another");

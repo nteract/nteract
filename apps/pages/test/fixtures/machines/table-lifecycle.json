@@ -16,6 +16,7 @@
     "unheld",
     "expired",
     "lastPageGone",
+    "ownerDeleted",
     "released"
   ],
   "unreachable": [],
@@ -26,6 +27,7 @@
     ],
     "releasing/released": [
       "gone",
+      "owner-deleted",
       "never-made",
       "another-claim"
     ]
@@ -136,6 +138,30 @@
       },
       "event": {
         "type": "lastPageGone"
+      },
+      "expect": {
+        "state": {
+          "name": "absent"
+        },
+        "effects": [],
+        "rejected": "absent"
+      }
+    },
+    {
+      "state": {
+        "name": "absent"
+      },
+      "event": {
+        "type": "ownerDeleted",
+        "deletion": {
+          "owner": "user:ada",
+          "key": "user:ada\u0000n",
+          "digest": "d",
+          "pages": [
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222"
+          ]
+        }
       },
       "expect": {
         "state": {
@@ -358,6 +384,36 @@
         "owner": "user:ada"
       },
       "event": {
+        "type": "ownerDeleted",
+        "deletion": {
+          "owner": "user:ada",
+          "key": "user:ada\u0000n",
+          "digest": "d",
+          "pages": [
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222"
+          ]
+        }
+      },
+      "expect": {
+        "state": {
+          "name": "creating",
+          "page_id": "11111111-1111-4111-8111-111111111111",
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "creating"
+      }
+    },
+    {
+      "state": {
+        "name": "creating",
+        "page_id": "11111111-1111-4111-8111-111111111111",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
         "type": "released",
         "claim": "c1"
       },
@@ -504,6 +560,50 @@
           "claim": "c1",
           "owner": "user:ada",
           "gone": true
+        },
+        "effects": [
+          {
+            "type": "wipe"
+          },
+          {
+            "type": "release"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "name": "live",
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "ownerDeleted",
+        "deletion": {
+          "owner": "user:ada",
+          "key": "user:ada\u0000n",
+          "digest": "d",
+          "pages": [
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222"
+          ]
+        }
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "claim": "c1",
+          "owner": "user:ada",
+          "gone": true,
+          "deletion": {
+            "owner": "user:ada",
+            "key": "user:ada\u0000n",
+            "digest": "d",
+            "pages": [
+              "11111111-1111-4111-8111-111111111111",
+              "22222222-2222-4222-8222-222222222222"
+            ]
+          }
         },
         "effects": [
           {
@@ -686,6 +786,36 @@
       }
     },
     {
+      "state": {
+        "name": "releasing",
+        "gone": true,
+        "claim": "c1",
+        "owner": "user:ada"
+      },
+      "event": {
+        "type": "ownerDeleted",
+        "deletion": {
+          "owner": "user:ada",
+          "key": "user:ada\u0000n",
+          "digest": "d",
+          "pages": [
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222"
+          ]
+        }
+      },
+      "expect": {
+        "state": {
+          "name": "releasing",
+          "gone": true,
+          "claim": "c1",
+          "owner": "user:ada"
+        },
+        "effects": [],
+        "rejected": "releasing"
+      }
+    },
+    {
       "case": "gone",
       "state": {
         "name": "releasing",
@@ -700,6 +830,43 @@
       "expect": {
         "state": {
           "name": "deleted"
+        },
+        "effects": []
+      }
+    },
+    {
+      "case": "owner-deleted",
+      "state": {
+        "name": "releasing",
+        "gone": true,
+        "claim": "c1",
+        "owner": "user:ada",
+        "deletion": {
+          "owner": "user:ada",
+          "key": "user:ada\u0000n",
+          "digest": "d",
+          "pages": [
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222"
+          ]
+        }
+      },
+      "event": {
+        "type": "released",
+        "claim": "c1"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted",
+          "deletion": {
+            "owner": "user:ada",
+            "key": "user:ada\u0000n",
+            "digest": "d",
+            "pages": [
+              "11111111-1111-4111-8111-111111111111",
+              "22222222-2222-4222-8222-222222222222"
+            ]
+          }
         },
         "effects": []
       }
@@ -845,6 +1012,30 @@
       },
       "event": {
         "type": "lastPageGone"
+      },
+      "expect": {
+        "state": {
+          "name": "deleted"
+        },
+        "effects": [],
+        "rejected": "deleted"
+      }
+    },
+    {
+      "state": {
+        "name": "deleted"
+      },
+      "event": {
+        "type": "ownerDeleted",
+        "deletion": {
+          "owner": "user:ada",
+          "key": "user:ada\u0000n",
+          "digest": "d",
+          "pages": [
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222"
+          ]
+        }
       },
       "expect": {
         "state": {

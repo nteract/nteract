@@ -1658,7 +1658,7 @@
         "effects": [],
         "response": {
           "status": 409,
-          "error": "The Page changed after its preview; preview the permanent deletion again",
+          "error": "The Page, or which live tables go with it, changed after its preview; preview the permanent deletion again",
           "code": "purge_preview_invalid",
           "beforeChange": true
         },
