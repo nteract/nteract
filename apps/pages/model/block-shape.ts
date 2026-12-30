@@ -1,22 +1,31 @@
 import * as A from "@automerge/automerge/slim";
 import { NOTE_ID } from "./footnote-ref.ts";
+import { schemaStampRefusal } from "./schema-features.ts";
 import { generateKeyBetween } from "fractional-indexing";
 
-export type BlockShapeRefusal = { code: typeof INVALID_BLOCK; message: string; block?: string };
+export type BlockShapeRefusal = {
+  code: typeof INVALID_BLOCK | typeof UNSUPPORTED_FEATURE;
+  message: string;
+  block?: string;
+};
 export type ChangeWrites = { blocks: boolean; touched: Set<string>; root: Set<string> };
 
-// The shape of a stored Page block: exactly `{ position, richText }`, with its
-// id as its key in `doc.blocks`. `position` is a raw-string fractional index
-// and `richText` is an Automerge text object. Registration checks every block
-// of a draft (worker/registration.ts) and validates the spans inside each
-// `richText` (`validateRich`). Plain sync admission checks the shape of the
-// blocks a peer's changes touch (blockChangeRefusal), not the spans: no
-// marker rule applies at admission, since every reader reads any text.
+// The shape of a stored Page document: root keys (`page_id`, `title`, `blocks`,
+// `schema`, `footnote:<uuid>`) and each block in `doc.blocks` (`{ position,
+// richText }`, keyed by id). `position` is a raw-string fractional index and
+// `richText` is an Automerge text object. Registration checks every block of a
+// draft (worker/registration.ts) and validates the spans inside each `richText`
+// (`validateRich`). Plain sync admission checks the root fields and blocks a
+// peer's changes touch (blockChangeRefusal), not the spans: no marker rule
+// applies at admission, since every reader reads any text.
 
+export const PAGE_ROOT_KEYS = Object.freeze(["blocks", "page_id", "schema", "title"]);
 export const BLOCK_KEYS = Object.freeze(["position", "richText"]);
 export const MAX_POSITION_LENGTH = 512;
-/** The refusal code for a change that leaves a block out of shape. */
+/** The refusal code for a change that leaves a Page root field or block out of shape. */
 export const INVALID_BLOCK = "invalid_block";
+/** The refusal code for a change that stamps a schema feature this host doesn't know. */
+export const UNSUPPORTED_FEATURE = "unsupported_feature";
 
 // fractional-indexing's default base-62 digits, after a head letter. Its
 // generator checks the head, the integer length and a trailing zero, not
@@ -160,16 +169,60 @@ export function noteShapeRefusal(backend: ReturnType<typeof A.getBackend>, keys:
 }
 
 /**
- * The block shape after a peer's `fresh` changes, judged on the blocks they
- * write. `after` is the admitted document with the changes
+ * Root-level admission for the keys `fresh` touched: only `blocks`, `title`,
+ * `schema`, `page_id`, and valid `footnote:<uuid>` keys may be written;
+ * `page_id` is immutable once set; `title` stays Automerge `text`; `schema`
+ * stays well-formed, monotonic, and within this host's known features.
+ */
+function rootShapeRefusal(
+  after: A.Doc<unknown>,
+  backend: ReturnType<typeof A.getBackend>,
+  root: Iterable<string>,
+  options?: { before?: A.Doc<unknown>; features?: readonly string[] },
+): BlockShapeRefusal | null {
+  for (const key of root) {
+    if (key.startsWith("footnote:")) continue;
+    if (!PAGE_ROOT_KEYS.includes(key))
+      return refusal(`A Page holds only title, blocks, schema, page_id, and footnotes, not ${key}`);
+    if (key === "page_id") {
+      if (options?.before && A.getBackend(options.before).getAll("_root", "page_id").length > 0)
+        return refusal("A Page's page_id cannot be changed");
+      const ids = backend.getAll("_root", "page_id");
+      if (!ids.length || ids.some(([type]) => type !== "text"))
+        return refusal("A Page's page_id must be text");
+    } else if (key === "title") {
+      // Title writers (`title-selection.ts`, `model/page.ts` `A.updateText`)
+      // require an Automerge `text` object; a raw string would break later edits.
+      const titles = backend.getAll("_root", "title");
+      if (!titles.length || titles.some(([type]) => type !== "text"))
+        return refusal("A Page's title must be text");
+    } else if (key === "schema") {
+      const stamp = schemaStampRefusal(after, {
+        before: options?.before,
+        known: options?.features,
+      });
+      if (stamp)
+        return {
+          code: stamp.kind === "unsupported" ? UNSUPPORTED_FEATURE : INVALID_BLOCK,
+          message: stamp.message,
+        };
+    }
+  }
+  return null;
+}
+
+/**
+ * The root and block shape after a peer's `fresh` changes, judged on the root
+ * keys and blocks they write. `after` is the admitted document with the changes
  * applied. Returns null, or `{ code, message, block? }`.
  *
  * Every value is judged, not only the one a reader sees: a value that loses a
  * concurrent conflict now can become visible later, when a peer that saw only
  * the winner deletes it, and that peer's change must not be the one refused.
- * So `blocks` must hold only maps, and every value stored at a touched block
- * id must be a map whose every `position` is a raw-string fractional index and
- * whose every `richText` is text.
+ * So root keys (`page_id`, `title`, `schema`, `footnote:<uuid>`) must stay in
+ * shape, `blocks` must hold only maps, and every value stored at a touched
+ * block id must be a map whose every `position` is a raw-string fractional
+ * index and whose every `richText` is text.
  *
  * A block holds no key other than those two. The spans inside `richText` are
  * not judged: a merge can leave text no marker opens, and every reader reads
@@ -179,9 +232,12 @@ export function noteShapeRefusal(backend: ReturnType<typeof A.getBackend>, keys:
 export function blockChangeRefusal(
   after: A.Doc<unknown>,
   fresh: readonly Uint8Array[],
+  options?: { before?: A.Doc<unknown>; features?: readonly string[] },
 ): BlockShapeRefusal | null {
   const backend = A.getBackend(after);
   const { blocks, touched, root } = touchedBlocks(backend, fresh);
+  const invalidRoot = rootShapeRefusal(after, backend, root, options);
+  if (invalidRoot) return invalidRoot;
   const invalidNote = noteShapeRefusal(backend, root);
   if (invalidNote) return invalidNote;
   if (!blocks) return null;

@@ -316,9 +316,9 @@ else replaces the screen with a Reload notice and leaves the Page unchanged.
   | Who | Rule |
   | --- | --- |
   | Writer (host tools, import, Wordgard binding, comments) | Adds a feature's id in the same Automerge change that first writes content needing it. Never removes an id. |
-  | Viewer | `unsupported = stamp − BUILD_FEATURES`. Non-empty opens the Page read-only with a Reload notice; sync continues. The notice's Reload writes any edits the host refused to this browser's store, then reloads without the host's receipt; if that write fails, it blocks and keeps the edits in the tab. |
+  | Viewer | `unsupported = stamp − BUILD_FEATURES` per document. A Page stamp gates both body and comments; a comments-only stamp gates only comments so Page editing stays open. Either shows the Reload notice; sync continues. The notice's Reload checkpoints pending edits (re-checkpointing if further Page edits land after an earlier comments-only checkpoint), then reloads without the host's receipt; if that write fails, it blocks and keeps the edits in the tab. |
   | Host, tools | Refuses tool writes and draft registration with `409 unsupported_schema_feature` and `unsupported_features`. Replays of recorded receipts still answer. |
-  | Host, sync | The viewer declares its build's features on `/api/sync` (`schema_features`; none means the baseline). SyncHost refuses a change from that connection while its build lacks a stamped id, and the matching `/api/saved` receipt answers `409 schema_unsupported`, which the viewer shows as the read-only notice. |
+  | Host, sync | The viewer declares its build's features on `/api/sync` (`schema_features`; none means the baseline). SyncHost refuses a change from that connection while its build lacks a stamped id (closing fatally for a Page stamp, or refusing non-fatally for a derived document's own stamp so the shared socket stays usable for Page edits), and the matching `/api/saved` receipt answers `409 schema_unsupported` (with `document: "comments"` when only comments are unsupported), which the viewer shows as the read-only notice. |
   | Agents | `read_page` returns `schema_features`, an empty array when unstamped. |
 
   Concurrent first stamps can conflict on `schema`; readers union every
@@ -2036,12 +2036,14 @@ change before storing it ([sync/comments.ts](sync/comments.ts),
   Non-conforming writes fail with `outdated_form`.
 
 A refused change is never stored or delivered, and every other connection
-stays up. When the sender broke a rule, its principal is blocked from
-authoring comments, durably (`host/comments-blocked/<principal>`), and only
-its connection closes. A missing dependency, an unreadable change, a checker
-error or a form only an earlier build writes (`outdated_form`: a stale tab
-that hasn't reloaded) refuses the frame without blocking anyone. An honest
-client never writes a refused change.
+stays up. When the sender broke an authority or shape rule, its principal is
+blocked from authoring comments, durably (`host/comments-blocked/<principal>`),
+and only its connection closes. A missing dependency, an unreadable change, a
+form only an earlier build writes (`outdated_form`: a stale tab that hasn't
+reloaded), an unknown well-formed schema feature from a newer build
+(`unsupported_feature`), or an honest concurrent edit whose merged body becomes
+empty or over the length cap (`merge_conflict`) refuses the frame without
+blocking anyone or closing the socket.
 
 Uploads need edit access. Asset storage has no per-Page aggregate byte or
 object quota yet, so comment access alone doesn't open it: commenters comment
@@ -3545,24 +3547,30 @@ stored:
    principal. A claim is written in the same `saveMany` as the history it
    covers, and no other document can claim the actor meanwhile.
 5. The schema-feature gate and the 16 MiB history bound. Then, for the Page
-   document, the block shape
-   ([model/block-shape.ts](model/block-shape.ts)). The blocks the changes
-   write come from their decoded ops and each object's `objInfo` path (at the
-   change's own heads when the object is hidden). Every value at such a block
-   id must be a map, and every value of its `position` a raw-string fractional
-   index of at most 512 base-62 characters and of its `richText` text, so a
-   value that loses a conflict is judged at the frame that brings it, not when
-   a later delete reveals it. `blocks` must stay a map. A block holds no key
-   but those two. Admission applies no marker rule to the text: a merge of
-   a delete and concurrent typing can leave content no marker opens
-   (unmarked text), and every reader reads it. Deleting and moving
-   blocks pass. A refusal is `invalid_block`, not fatal: the socket stays open, the
-   principal isn't blocked, and the browser stops offering the refused heads
-   until it synchronizes again. The cost follows the change, not the number of
-   blocks. Trusted host writes skip this check.
-   For the comments document, `admitCommentChanges`. A comment rule refusal
-   blocks the principal's comment writes (`host/comments-blocked/<principal>`)
-   and closes the socket.
+   document, root and block shape admission
+   ([model/block-shape.ts](model/block-shape.ts)). Touched root keys are
+   restricted to `blocks`, `title` (Automerge text), `page_id` (immutable once
+   set), `schema` (well-formed, monotonic, and naming only features this host
+   knows; unknown valid IDs refuse with `unsupported_feature`), and valid
+   `footnote:<uuid>` maps. The blocks the changes write come from their decoded
+   ops and each object's `objInfo` path (at the change's own heads when the
+   object is hidden). Every value at such a block id must be a map, and every
+   value of its `position` a raw-string fractional index of at most 512 base-62
+   characters and of its `richText` text, so a value that loses a conflict is
+   judged at the frame that brings it, not when a later delete reveals it.
+   `blocks` must stay a map. A block holds no key but those two. Admission
+   applies no marker rule to the text: a merge of a delete and concurrent
+   typing can leave content no marker opens (unmarked text), and every reader
+   reads it. Deleting and moving blocks pass. A refusal is `invalid_block` (or
+   `unsupported_feature`), not fatal: the socket stays open, the principal
+   isn't blocked, and the browser stops offering the refused heads until a
+   newer local edit or reconnect. The cost follows the change, not the number
+   of blocks. Trusted host writes skip this check.
+   For the comments document, `admitCommentChanges` (always checked against
+   the host's `BUILD_FEATURES`, not client-declared features). Authority and
+   shape violations block the principal's comment writes
+   (`host/comments-blocked/<principal>`) and close the socket; upgrade/merge
+   refusals (`outdated_form`, `unsupported_feature`, `merge_conflict`) do not.
 6. Persist, publish who wrote the changes (`actor-profiles`, ahead of the
    changes), reply, then fan out.
 

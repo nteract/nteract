@@ -40,6 +40,10 @@ export type SchemaGateEvent =
   | { type: "refused" }
   | { type: "edit" }
   | { type: "reload" };
+export type SchemaStampRefusal =
+  | { kind: "malformed"; message: string; features: string[] }
+  | { kind: "removed"; message: string; features: string[] }
+  | { kind: "unsupported"; message: string; features: string[] };
 export type StampableDoc = { schema?: { features?: string[] }; [key: string]: unknown };
 
 export const FEATURE_ID = /^[a-z][a-z0-9-]{0,63}$/;
@@ -49,7 +53,14 @@ export const FEATURE_ID = /^[a-z][a-z0-9-]{0,63}$/;
 export const MALFORMED_FEATURE = "!malformed";
 
 const isMap = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value) &&
+  !A.isImmutableString(value) &&
+  !A.isRawString(value) &&
+  !(value instanceof Date) &&
+  !(value instanceof Uint8Array) &&
+  !(value instanceof A.Counter);
 
 /**
  * The feature registry from features.json and marks.json. Throws when the
@@ -132,32 +143,81 @@ export function installFeatureRegistryForTests(registry: FeatureRegistry): () =>
 
 // Every concurrent value of `object[key]`: one when there is no conflict.
 
-function values(object: Record<string, unknown>, key: string): unknown[] {
+function values(
+  object: Record<string, unknown> | readonly unknown[],
+  key: string | number,
+): unknown[] {
   let conflicts;
   try {
-    conflicts = A.getConflicts(object, key);
+    conflicts = A.getConflicts(object as Record<string, unknown>, key as string);
   } catch {
     // Not an Automerge object: a plain projection has no conflicts.
   }
   if (conflicts) return Object.values(conflicts);
-  return object[key] === undefined ? [] : [object[key]];
+  const value = (object as Record<string | number, unknown>)[key];
+  return value === undefined ? [] : [value];
 }
 
 /**
  * The document's stamp as a sorted set of ids. Empty when unstamped.
+ * On an Automerge document, walks backend object IDs across every conflicting
+ * `schema` map, every conflicting `features` list, and every conflicting value
+ * at each list index so nested conflicts never hide a malformed or unknown ID.
  */
 export function documentFeatures(doc: unknown): string[] {
   if (!isMap(doc)) return [];
 
+  let backend: ReturnType<typeof A.getBackend> | undefined;
+  try {
+    backend = A.getBackend(doc as A.Doc<unknown>);
+  } catch {
+    // Plain JS object in unit tests or projections.
+  }
   const ids: Set<string> = new Set();
+  if (backend) {
+    // Pass `A.getHeads(doc)` for immutable documents and historical `A.view`
+    // snapshots (e.g. `footnotes.ts` / `schemaStampRefusal` `before` checks),
+    // but omit it inside an in-progress `A.change` transaction (`pendingOps() > 0`)
+    // where calling `A.getHeads(draft)` prematurely drops pending ops.
+    const heads = backend.pendingOps() > 0 ? undefined : A.getHeads(doc as A.Doc<unknown>);
+    for (const [kind, schemaObj] of backend.getAll("_root", "schema", heads)) {
+      if (kind !== "map") {
+        ids.add(MALFORMED_FEATURE);
+        continue;
+      }
+      for (const [listKind, listObj] of backend.getAll(schemaObj as A.ObjID, "features", heads)) {
+        if (listKind !== "list") {
+          ids.add(MALFORMED_FEATURE);
+          continue;
+        }
+        const length = backend.length(listObj as A.ObjID, heads);
+        for (let i = 0; i < length; i++) {
+          for (const [entryKind, entryVal] of backend.getAll(listObj as A.ObjID, i, heads)) {
+            if (entryKind === "str") ids.add(String(entryVal));
+            else if (entryKind === "text") ids.add(backend.text(entryVal as A.ObjID, heads));
+            else ids.add(MALFORMED_FEATURE);
+          }
+        }
+      }
+    }
+    return [...ids].sort();
+  }
+
   for (const schema of values(doc, "schema")) {
     if (!isMap(schema)) {
       ids.add(MALFORMED_FEATURE);
       continue;
     }
     for (const list of values(schema, "features")) {
-      if (!Array.isArray(list)) ids.add(MALFORMED_FEATURE);
-      else for (const id of list) ids.add(typeof id === "string" ? id : MALFORMED_FEATURE);
+      if (!Array.isArray(list)) {
+        ids.add(MALFORMED_FEATURE);
+        continue;
+      }
+      for (let i = 0; i < list.length; i++) {
+        for (const id of values(list, i)) {
+          ids.add(typeof id === "string" ? id : MALFORMED_FEATURE);
+        }
+      }
     }
   }
   return [...ids].sort();
@@ -180,6 +240,49 @@ export function unsupportedFeatures(
   build: Iterable<string> = BUILD_FEATURES,
 ): string[] {
   return missingFeatures(documentFeatures(doc), build);
+}
+
+/**
+ * Validate a document's resulting schema stamp after an incoming change
+ * touched `schema`. Every conflicting `schema` / `features` value is judged
+ * through `documentFeatures`:
+ * - A non-map `schema`, non-array `features`, non-string entry, or string not
+ *   matching `FEATURE_ID` is `malformed`.
+ * - Dropping any feature ID that `before` carried is `removed` (stamps only
+ *   grow).
+ * - Any well-formed feature ID absent from `known` (`BUILD_FEATURES` by
+ *   default) is `unsupported`.
+ */
+export function schemaStampRefusal(
+  after: unknown,
+  { before, known = BUILD_FEATURES }: { before?: unknown; known?: readonly string[] } = {},
+): SchemaStampRefusal | null {
+  const stamp = documentFeatures(after);
+  const invalid = stamp.filter((id) => id === MALFORMED_FEATURE || !FEATURE_ID.test(id));
+  if (invalid.length)
+    return {
+      kind: "malformed",
+      message: "A schema stamp must be { features: [...] } of valid feature IDs",
+      features: invalid,
+    };
+  if (before !== undefined) {
+    const prior = documentFeatures(before).filter((id) => id !== MALFORMED_FEATURE);
+    const removed = prior.filter((id) => !stamp.includes(id));
+    if (removed.length)
+      return {
+        kind: "removed",
+        message: "A schema stamp's features can't be removed",
+        features: removed,
+      };
+  }
+  const unknown = stamp.filter((id) => !known.includes(id));
+  if (unknown.length)
+    return {
+      kind: "unsupported",
+      message: "The schema stamp names an unknown feature",
+      features: unknown,
+    };
+  return null;
 }
 
 const MAX_DECLARED = 64;

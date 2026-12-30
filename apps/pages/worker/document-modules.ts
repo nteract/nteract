@@ -122,13 +122,14 @@ export const PAGE_MODULE = Object.freeze({
   writeAction: "page.write",
   hostMessages: true,
   /**
-   * The block shape the changes leave (model/block-shape.ts). A refusal is
-   * not fatal: an out-of-shape block is a client bug, so the socket stays
-   * open and the principal is not blocked. Host writes produce valid blocks
-   * and skip this check.
+   * Root and block shape admission (model/block-shape.ts): touched root keys
+   * (`blocks`, `title`, `schema`, `page_id`, `footnote:<uuid>`), monotonic
+   * host-known schema stamps, immutable `page_id`, text `title`, and block
+   * `{ position, richText }` shape. A refusal is not fatal: the socket stays
+   * open and the principal is not blocked. Host writes skip this check.
    */
-  admit(_conn, _doc, _live, fresh, preview) {
-    const refused = blockChangeRefusal(preview, fresh);
+  admit(_conn, _doc, live, fresh, preview) {
+    const refused = blockChangeRefusal(preview, fresh, { before: live });
     if (refused) throw new Refusal(refused.code, refused.message);
     return preview;
   },

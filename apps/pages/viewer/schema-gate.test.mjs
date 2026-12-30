@@ -16,6 +16,7 @@ import { SessionHost } from "./session-host.ts";
 import { ReloadGate } from "./build-freshness.ts";
 import { SAVE_TIMEOUT, SCHEMA_CHECKPOINT_FAILED } from "./reload-gate-machine.ts";
 import { decodeSnapshot, readLocalPage } from "./local-pages.ts";
+import { interpretAsDocumentId, treeIdForDocument } from "../shared/automerge-url.ts";
 
 const owner = {
   role: "owner",
@@ -439,6 +440,170 @@ test("reload, then refusal, then a checkpoint slower than the timeout: blocked; 
     },
   );
   assert.deepEqual(reloads, ["reload"]);
+});
+
+test("an unknown feature on the comments document holds only comments read-only, keeping Page edits open", (t) => {
+  const { session: s } = session(t, stamp(unstamped(), ["comments-doc"]), {
+    buildFeatures: ["comments-doc"],
+  });
+  assert.equal(s.canWrite, true);
+  assert.equal(s.canComment, true);
+  // Stamp the comments document with an unknown feature.
+  const commentsHandle = s.commentsHandle;
+  commentsHandle.change((draft) => {
+    draft.schema = { features: ["future-comments-feature"] };
+  });
+  s.receiveCommentsChange();
+  assert.equal(s.canWrite, true, "Page body remains editable");
+  assert.equal(s.canComment, false, "comments become read-only");
+  assert.deepEqual(s.pageSchemaGate, { editable: true, unsupported: [], refused: false });
+  assert.deepEqual(s.commentsSchemaGate, {
+    editable: false,
+    unsupported: ["future-comments-feature"],
+    refused: false,
+  });
+  assert.deepEqual(s.schemaGate, {
+    editable: false,
+    unsupported: ["future-comments-feature"],
+    refused: false,
+  });
+  assert.doesNotThrow(() => s.change((draft) => A.updateText(draft, ["title"], "Still editable")));
+  assert.throws(
+    () => s.comment({ action: "add", block_id: Object.keys(s.doc.blocks)[0], body: "Blocked" }),
+    /not available/,
+  );
+});
+
+test("observeRefusal routes a non-fatal comments schema_unsupported frame to commentsSchemaGate only", (t) => {
+  const { session: s } = session(t, stamp(unstamped(), ["comments-doc"]), {
+    buildFeatures: ["comments-doc"],
+  });
+  const commentsDocId = interpretAsDocumentId(new Uint8Array(32).fill(1));
+  const pageDocId = interpretAsDocumentId(new Uint8Array(32).fill(2));
+  s.commentsHandle.documentId = commentsDocId;
+  // A non-fatal schema_unsupported frame for another document does not latch commentsSchemaGate.
+  s.observeRefusal({
+    code: "schema_unsupported",
+    message: "Reload",
+    fatal: false,
+    doc: treeIdForDocument(pageDocId),
+    correlated: true,
+  });
+  assert.equal(s.canWrite, true);
+  assert.equal(s.canComment, true);
+  // A correlated non-fatal schema_unsupported frame for the comments doc latches only commentsSchemaGate.
+  s.observeRefusal({
+    code: "schema_unsupported",
+    message: "Reload",
+    fatal: false,
+    doc: treeIdForDocument(commentsDocId),
+    correlated: true,
+  });
+  assert.equal(s.canWrite, true, "Page editing stays open");
+  assert.equal(s.canComment, false, "comments gate latches read-only");
+  assert.equal(s.pageSchemaGate.editable, true);
+  assert.equal(s.commentsSchemaGate.refused, true);
+  assert.equal(s.schemaGate.editable, false);
+});
+
+test("a comments-only schema_unsupported receipt refusal keeps Page editing open and re-checkpoints after later Page edits", async (t) => {
+  const { session: s } = session(t, stamp(unstamped(), ["comments-doc"]), {
+    buildFeatures: ["comments-doc"],
+  });
+  s.identity = { principal: "dev" };
+  s.repo = { flush: async () => {} };
+  s.connection = { documentId: "doc" };
+  s.localPage = { pending: true };
+  let checkpoints = 0;
+  s.persistLocal = async () => {
+    checkpoints++;
+  };
+  s.requestWithRenewal = async () => {
+    throw Object.assign(Error("refused"), {
+      status: 409,
+      code: "schema_unsupported",
+      document: "comments",
+    });
+  };
+  s.scheduleReceiptRetry = () => {};
+  await s.saveReceipt();
+
+  assert.equal(s.canWrite, true, "Page remains editable after comments-only receipt refusal");
+  assert.equal(s.canComment, false, "comments become read-only");
+  assert.equal(s.schemaHold, "refused");
+
+  const host = new SessionHost();
+  const gate = new ReloadGate({ scheduler: new VirtualTimeScheduler() });
+  gate.watch(host);
+  host.install(s, host.generation, "dev");
+
+  // First reload writes checkpoint #1 (without acceptCheckpoints, stops to ask).
+  const first = await gate.reload({ reload: () => {} });
+  assert.equal(first.ok, false);
+  assert.equal(checkpoints, 1);
+  assert.equal(s.schemaHold, "written");
+
+  // User makes another Page edit while comments remain read-only.
+  s.change((draft) => A.updateText(draft, ["title"], "Edited after checkpoint"));
+  assert.equal(s.schemaHold, "refused", "newer Page edit invalidates the old checkpoint");
+
+  // Second reload must write a fresh checkpoint #2 before reloading.
+  let reloaded = false;
+  const second = await gate.reload({
+    reload: () => (reloaded = true),
+    acceptCheckpoints: true,
+  });
+  assert.deepEqual(second, { ok: true });
+  assert.equal(reloaded, true);
+  assert.equal(checkpoints, 2);
+});
+
+test("remote collaborator edits arriving during or after a schema checkpoint do not invalidate Reload", async (t) => {
+  const {
+    session: s,
+    receive,
+    doc,
+  } = session(t, stamp(unstamped(), ["comments-doc"]), {
+    buildFeatures: ["comments-doc"],
+  });
+  s.identity = { principal: "dev" };
+  s.repo = { flush: async () => {} };
+  s.connection = { documentId: "doc" };
+  s.localPage = { pending: true };
+  let checkpoints = 0;
+  let releaseCheckpoint;
+  s.persistLocal = () => {
+    checkpoints++;
+    return new Promise((resolve) => {
+      releaseCheckpoint = resolve;
+    });
+  };
+  s.stepSchema({ type: "refused" });
+  const host = new SessionHost();
+  const gate = new ReloadGate({ scheduler: new VirtualTimeScheduler() });
+  gate.watch(host);
+  host.install(s, host.generation, "dev");
+
+  // Start Reload; a remote edit arrives while the checkpoint is writing.
+  let reloaded = false;
+  const reloading = gate.reload({
+    reload: () => (reloaded = true),
+    acceptCheckpoints: true,
+  });
+  await Promise.resolve();
+  assert.equal(checkpoints, 1);
+  assert.equal(s.schemaHold, "writing");
+  receive(A.change(doc(), (draft) => A.updateText(draft, ["title"], "Remote edit during save")));
+  releaseCheckpoint();
+  const outcome = await reloading;
+  assert.deepEqual(outcome, { ok: true });
+  assert.equal(reloaded, true);
+  assert.equal(s.schemaHold, "written");
+
+  // Another remote edit arriving after the checkpoint completes keeps it valid.
+  receive(A.change(doc(), (draft) => A.updateText(draft, ["title"], "Remote edit after save")));
+  assert.equal(s.schemaHold, "written");
+  assert.equal(checkpoints, 1);
 });
 
 test("the schema checkpoint's IndexedDB transaction commits before the session reports written", async (t) => {

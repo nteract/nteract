@@ -1,20 +1,15 @@
-// The schema-feature gate against a running local Wordgard fixture.
+// The schema-feature gate against the local schema-features fixture Worker.
 //
-// A Node sync peer stamps one Page with a feature id no build knows, the way
-// a newer build would. The host then refuses that peer's next edit
-// (its build declared no features) and accepts one from a peer that declares
-// the feature. Tool writes get unsupported_schema_feature, read_page reports
-// the stamp, and the browser opens it read-only with the reload notice. A
-// current Page carries only the comments-doc stamp and stays editable; a build
-// from before the comments document is refused on it.
+// Verifies that sync admission refuses an unknown feature stamp (so a peer
+// cannot poison a Page into read-only on this build), that a host-seeded
+// future Page stamp makes tool writes return `unsupported_schema_feature` and
+// opens the browser read-only with the Reload notice, that a host-seeded
+// comments-only future stamp disables commenting while keeping Page editing
+// open, that strikethrough/horizontal-rule/math stamp their features, and
+// that registration refuses a draft holding a preserved block.
 //
-// Then the Markdown cutover: a strikethrough or horizontal rule write stamps
-// its feature, so a baseline build's edits are refused; agent writes
-// with math stamp the LaTeX feature; and a draft that holds a preserved block
-// from an older build is refused at registration and registers nothing.
-//
-//   PAGES_ORIGIN=http://localhost:9894 node scripts/schema-features-smoke.mjs
-import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
+//   node scripts/local-sharing-e2e.mjs --schema-features
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser, signIn } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import * as A from "@automerge/automerge";
@@ -74,16 +69,19 @@ async function syncPeer(cookie, pageId, declared) {
     headers,
   }).then((response) => response.json());
   assert.ok(discovery.documentId, JSON.stringify(discovery));
+  const refusals = [];
   const peer = await plainPeer({
     origin,
     pageId,
     cookie,
     discovery,
     features: declared,
+    onRefusal: (refusal) => refusals.push(refusal),
   });
   const handle = await peer.repo.find(discovery.documentId);
   return {
     handle,
+    refusals,
     async change(fn) {
       handle.change(fn);
       await peer.repo.flush();
@@ -109,14 +107,12 @@ const title = () => page.getByRole("textbox", { name: "Page title" });
 const notice = () => page.getByRole("alert").filter({ hasText: SCHEMA_UNSUPPORTED });
 
 try {
-  const context = await browser.newContext();
-  page = await context.newPage();
-  page.on("pageerror", (error) => report.errors.push(error.stack ?? error.message));
-  await page.goto(origin + "/api/auth/login");
-  await expect(page.locator(".account-actions")).toBeVisible({
-    timeout: 60_000,
+  page = await signIn(browser, origin, "schema@example.com", {
+    onError: (error) => report.errors.push(error.stack ?? error.message),
   });
-  const cookie = (await context.cookies(origin)).map((c) => `${c.name}=${c.value}`).join("; ");
+  const cookie = (await page.context().cookies(origin))
+    .map((c) => `${c.name}=${c.value}`)
+    .join("; ");
   checkpoint("local OIDC sign-in");
 
   stage = "a current Page is editable";
@@ -144,54 +140,43 @@ try {
   await older.close();
   checkpoint("an old tab can't write comments into the Page document");
 
-  stage = "a sync peer stamps an unknown feature";
-  const future = await create("Future " + Date.now(), "Words from a newer build.");
-  // A peer with this build's baseline may stamp a Page it can write.
-  const stale = await syncPeer(cookie, future, CURRENT);
-  const stamping = await stale.change((doc) => {
+  stage = "a sync peer cannot stamp an unknown feature onto a Page";
+  const future = await create("Future " + Date.now(), "Words from a current build.");
+  const beforeAttempt = await tool("read_page", {
+    page_id: future,
+    comments: "none",
+  });
+  assert.equal(beforeAttempt.status, 200);
+  const attacker = await syncPeer(cookie, future, [...CURRENT, FUTURE]);
+  attacker.handle.change((doc) => {
     doc.schema = { features: [...CURRENT, FUTURE] };
   });
-  assert.equal(stamping.status, 200, JSON.stringify(stamping.body));
-  const stampedRead = await tool("read_page", {
+  await eventually(
+    () => attacker.refusals.find((r) => r.correlated && r.code === "unsupported_feature") ?? false,
+    15_000,
+  );
+  await attacker.close();
+  const afterAttempt = await tool("read_page", {
     page_id: future,
     comments: "none",
   });
-  assert.equal(stampedRead.status, 200);
-  assert.deepEqual(stampedRead.body.schema_features, [...CURRENT, FUTURE]);
-  checkpoint("read_page reports the stamp");
+  assert.equal(afterAttempt.status, 200);
+  assert.deepEqual(afterAttempt.body.schema_features, CURRENT);
+  assert.equal(afterAttempt.body.revision, beforeAttempt.body.revision);
+  checkpoint("host admission refuses unknown feature stamps and leaves the Page editable");
 
-  stage = "the host refuses edits from a build without the feature";
-  const staleEdit = await stale.change((doc) => {
-    doc.staleEdit = "should not land";
-  });
-  assert.equal(staleEdit.status, 409, JSON.stringify(staleEdit.body));
-  assert.equal(staleEdit.body.code, "schema_unsupported");
-  // The receipt answers as soon as the heads are missing; give the refused
-  // edit time to reach the host before checking nothing landed.
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  await stale.close();
-  const afterStale = await tool("read_page", {
-    page_id: future,
-    comments: "none",
-  });
-  assert.deepEqual(afterStale.body.revision, stampedRead.body.revision);
-  checkpoint("a stale build's edit is refused and the Page is unchanged");
-
-  stage = "the host accepts edits from a build with the feature";
-  const fresh = await syncPeer(cookie, future, [...CURRENT, FUTURE]);
-  const freshEdit = await fresh.change((doc) => {
-    doc.freshEdit = "lands";
-  });
-  assert.equal(freshEdit.status, 200, JSON.stringify(freshEdit.body));
-  await fresh.close();
+  stage = "a host-seeded future Page stamp opens read-only with Reload notice";
+  const seeded = await fetch(
+    `${origin}/__e2e/stamp-schema?page=${future}&target=page&feature=${FUTURE}`,
+    { method: "POST" },
+  );
+  assert.equal(seeded.status, 200, await seeded.text());
   const futureRead = await tool("read_page", {
     page_id: future,
     comments: "none",
   });
-  assert.notDeepEqual(futureRead.body.revision, stampedRead.body.revision);
-  checkpoint("a current build's edit is accepted");
-
-  stage = "the host refuses writes it can't express";
+  assert.equal(futureRead.status, 200);
+  assert.deepEqual(futureRead.body.schema_features, [...CURRENT, FUTURE]);
   const refused = await tool("edit_page", {
     page_id: future,
     revision: futureRead.body.revision,
@@ -200,7 +185,7 @@ try {
       {
         op: "replace_match",
         node_id: futureRead.body.outline.entries[0].node_id,
-        match_text: "newer",
+        match_text: "current",
         replacement: "older",
       },
     ],
@@ -208,9 +193,6 @@ try {
   assert.equal(refused.status, 409, JSON.stringify(refused.body));
   assert.equal(refused.body.code, "unsupported_schema_feature");
   assert.deepEqual(refused.body.unsupported_features, [FUTURE]);
-  checkpoint("tool writes are refused with unsupported_schema_feature");
-
-  stage = "the viewer opens the stamped Page read-only";
   await page.goto(origin + "/p/" + future);
   await expect(content().first()).toBeVisible();
   await expect(notice()).toBeVisible();
@@ -221,26 +203,38 @@ try {
     page.getByRole("button", { name: "Comment on this block", exact: true }),
   ).toHaveCount(0);
   await page.screenshot({ path: output + "/read-only.png", fullPage: true });
-  // Typing reaches nothing: the Page's heads stay where the stamp left them.
   await content().first().click();
   await page.keyboard.type("local edit");
   await title().click({ force: true });
   await page.keyboard.type(" renamed");
   await page.waitForTimeout(1500);
-  const after = await tool("read_page", { page_id: future, comments: "none" });
-  assert.deepEqual(after.body.revision, futureRead.body.revision);
-  assert.equal(after.body.blocks[0].markdown, "Words from a newer build.");
-  checkpoint("the viewer shows the notice and writes nothing");
-
-  stage = "the notice's Reload reloads the tab";
+  const afterReadOnly = await tool("read_page", { page_id: future, comments: "none" });
+  assert.deepEqual(afterReadOnly.body.revision, futureRead.body.revision);
+  assert.equal(afterReadOnly.body.blocks[0].markdown, "Words from a current build.");
   await Promise.all([
     page.waitForEvent("load", { timeout: 30_000 }),
     notice().getByRole("button", { name: "Reload" }).click(),
   ]);
   await expect(content().first()).toBeVisible();
-  // This build still lacks the feature, so the Page opens read-only again.
   await expect(notice()).toBeVisible();
-  checkpoint("Reload goes ahead from a read-only Page");
+  checkpoint("host-seeded future Page opens read-only, blocks edits, and reloads cleanly");
+
+  stage = "a comments-only future stamp disables commenting while keeping Page editing open";
+  const commentsOnly = await create("Comments Gate " + Date.now(), "Body stays editable.");
+  const seededComments = await fetch(
+    `${origin}/__e2e/stamp-schema?page=${commentsOnly}&target=comments&feature=e2e-future-comment`,
+    { method: "POST" },
+  );
+  assert.equal(seededComments.status, 200, await seededComments.text());
+  await page.goto(origin + "/p/" + commentsOnly);
+  await expect(content().first()).toBeVisible();
+  await expect(notice()).toBeVisible();
+  await expect(title()).toBeEditable();
+  await expect(content().first()).toHaveAttribute("contenteditable", "true");
+  await expect(
+    page.getByRole("button", { name: "Comment on this block", exact: true }),
+  ).toHaveCount(0);
+  checkpoint("comments-only future stamp disables commenting while keeping Page body editable");
 
   stage = "strikethrough and rules stamp their features";
   const struck = await create("Struck " + Date.now(), "Old ~~plan~~.\n\n---\n\nNew plan.");
@@ -252,17 +246,35 @@ try {
   assert.equal(struckRead.body.blocks[0].markdown, "Old ~~plan~~.\n\n---\n\nNew plan.");
   const baselinePeer = await syncPeer(cookie, struck, CURRENT);
   const baselineEdit = await baselinePeer.change((doc) => {
-    doc.staleEdit = "should not land";
+    doc.title = "Should not land";
   });
   assert.equal(baselineEdit.status, 409, JSON.stringify(baselineEdit.body));
   assert.equal(baselineEdit.body.code, "schema_unsupported");
+  await new Promise((resolve) => setTimeout(resolve, 1500));
   await baselinePeer.close();
+  const afterStale = await tool("read_page", {
+    page_id: struck,
+    comments: "none",
+  });
+  assert.equal(afterStale.body.revision, struckRead.body.revision);
+  const currentPeer = await syncPeer(cookie, struck, [...CURRENT, "horizontal-rule", "strike"]);
+  const currentEdit = await currentPeer.change((doc) => {
+    doc.title = "Accepted current edit";
+  });
+  assert.equal(currentEdit.status, 200, JSON.stringify(currentEdit.body));
+  await currentPeer.close();
+  const afterCurrent = await tool("read_page", {
+    page_id: struck,
+    comments: "none",
+  });
+  assert.notEqual(afterCurrent.body.revision, struckRead.body.revision);
+  assert.equal(afterCurrent.body.title, "Accepted current edit");
   await page.goto(origin + "/p/" + struck);
   await expect(content().first().locator("s")).toHaveText("plan");
   await expect(content().first().locator("hr")).toHaveCount(1);
   await expect(notice()).toHaveCount(0);
   await expect(content().first()).toHaveAttribute("contenteditable", "true");
-  checkpoint("strike and horizontal-rule stamp; a baseline build's edit is refused");
+  checkpoint("strike and horizontal-rule stamp; baseline peer is refused and current peer lands");
 
   stage = "agent Markdown with math stamps its feature and round-trips";
   const formula = "Area: $\\pi r^2$ and `$kept$`. It costs $5 and $10.";
@@ -330,6 +342,7 @@ try {
 
   assert.deepEqual(report.errors, []);
   report.result = "pass";
+  report.cleaned = true;
 } catch (error) {
   report.result = "fail";
   report.stage = stage;

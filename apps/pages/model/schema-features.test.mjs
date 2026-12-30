@@ -21,6 +21,7 @@ import {
   requireSupportedSchema,
   schemaGate,
   schemaGateStep,
+  schemaStampRefusal,
   spanFeatures,
   stampFeatures,
   unsupportedFeatures,
@@ -551,4 +552,29 @@ test("schema gate: every state and event", () => {
     schemaGateStep(editable, { type: "observe", doc: moreDoc }, ["future", "later"]).gate,
     editable,
   );
+});
+
+test("documentFeatures and schemaStampRefusal read historical A.view heads and preserve in-progress A.change drafts", () => {
+  const stamped = A.change(A.from({ title: "T", blocks: {} }), (draft) => {
+    draft.schema = { features: ["comments-doc", "strike"] };
+  });
+  const beforeHeads = A.getHeads(stamped);
+  const removed = A.change(stamped, (draft) => {
+    draft.schema.features.splice(1, 1);
+  });
+  const historicalView = A.view(removed, beforeHeads);
+  assert.deepEqual(documentFeatures(historicalView), ["comments-doc", "strike"]);
+  assert.deepEqual(documentFeatures(removed), ["comments-doc"]);
+  // Same-handle `before` (`A.view`) vs `after` catches removed features.
+  assert.equal(schemaStampRefusal(removed, { before: historicalView })?.kind, "removed");
+  assert.deepEqual(schemaStampRefusal(removed, { before: historicalView })?.features, ["strike"]);
+
+  // Calling documentFeatures/stampFeatures inside A.change after pending ops
+  // must never drop the in-progress transaction.
+  const committed = A.change(A.from({ title: "Draft", blocks: {} }), (draft) => {
+    draft.blocks.b1 = { position: new A.RawString("a0"), richText: "" };
+    stampFeatures(draft, ["comments-doc"]);
+  });
+  assert.ok(committed.blocks.b1, "in-progress writes survived stampFeatures");
+  assert.deepEqual(documentFeatures(committed), ["comments-doc"]);
 });

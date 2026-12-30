@@ -20,7 +20,7 @@ import {
   take,
   timer,
 } from "rxjs";
-import { documentIdToBinary } from "../shared/automerge-url.ts";
+import { documentIdToBinary, treeIdForDocument } from "../shared/automerge-url.ts";
 import { SyncClient } from "../sync/client.ts";
 import { DocStore } from "../sync/doc-store.ts";
 import { IdbByteStore } from "../sync/idb-byte-store.ts";
@@ -132,6 +132,7 @@ function failureInfo(value: unknown) {
   return {
     message: typeof record.message === "string" ? record.message : String(value),
     code: typeof record.code === "string" ? record.code : undefined,
+    document: typeof record.document === "string" ? record.document : undefined,
     status: typeof record.status === "number" ? record.status : undefined,
     retryAfterMs: typeof record.retryAfterMs === "number" ? record.retryAfterMs : undefined,
     admission: admit && {
@@ -699,11 +700,13 @@ export class PageSession {
   // Reasons edits are held while the session keeps syncing: the reload gate's
   // "reload" and the build floor's "protocol". They are not lifecycle phases.
   editPauses = new Set<string>();
-  /** The schema gate (schemaGateStep in model/schema-features.ts):
-   * `editable: false` when the Page is stamped with a feature this build
-   * lacks, or the host refused this tab's edits for that reason. Content is
-   * then read-only while sync continues; access and Trash actions are
-   * unaffected. Stamps only grow, so it never reopens. */
+  /** Per-document schema gates (schemaGateStep in model/schema-features.ts):
+   * the Page's stamp gates both content and comments; the comments document's
+   * stamp gates only comments so an unsupported comments feature never locks
+   * out Page editing. `schemaGate` combines both for the reload notice and
+   * reload checkpoint hold. Stamps only grow, so neither gate reopens. */
+  pageSchemaGate = SCHEMA_GATE_INITIAL;
+  commentsSchemaGate = SCHEMA_GATE_INITIAL;
   schemaGate = SCHEMA_GATE_INITIAL;
   /** The format gate (format-gate.ts): `stopped` once the host refuses the
    * Page's stored document format. The Page can never save from this build,
@@ -1573,16 +1576,28 @@ export class PageSession {
    * undefined unless the schema gate holds edits the host won't accept;
    * otherwise `refused` until a checkpoint for the reload is written, then
    * `writing`, `written` or `failed`. */
+  /** Monotonic counter of local writes (`#write`: Page `change` or `comment`).
+   * Used to fence `schemaCheckpoint` so remote edits from collaborators never
+   * invalidate a local checkpoint or block Reload, while any subsequent local
+   * edit (e.g. Page edits under a comments-only schema hold) forces a fresh
+   * checkpoint before reload. */
+  localWriteEpoch = 0;
+  schemaCheckpointEpoch: number | null = null;
   get schemaHold() {
     if (this.schemaGate.editable || !this.recoveryPending) return undefined;
+    if (this.schemaCheckpoint === "written" && this.schemaCheckpointEpoch !== this.localWriteEpoch)
+      return "refused";
     return this.schemaCheckpoint ?? "refused";
   }
   /** Write every local edit to this browser's store so a reload can go ahead
-   * without the host's receipt. The schema gate keeps the replica read-only,
-   * so no later local edit can escape the checkpoint. */
+   * without the host's receipt. Fences completion against `localWriteEpoch` so
+   * a local Page edit landing during or after a comments-only checkpoint forces
+   * a fresh checkpoint before reload, while remote collaborator edits do not. */
   checkpointForSchema() {
     if (this.schemaCheckpoint === "writing") return this.schemaCheckpointing;
+    const captured = this.localWriteEpoch;
     this.schemaCheckpoint = "writing";
+    this.schemaCheckpointEpoch = null;
     this.emit();
     this.schemaCheckpointing = (async () => {
       let written = false;
@@ -1594,22 +1609,65 @@ export class PageSession {
         // Reported as failed below; the edits stay in this tab.
       }
       if (!this.alive) return;
-      this.schemaCheckpoint = written ? "written" : "failed";
+      if (written && this.localWriteEpoch === captured) {
+        this.schemaCheckpoint = "written";
+        this.schemaCheckpointEpoch = captured;
+      } else if (written) {
+        // A newer local edit landed while this checkpoint was writing.
+        this.schemaCheckpoint = undefined;
+        this.schemaCheckpointEpoch = null;
+      } else {
+        this.schemaCheckpoint = "failed";
+        this.schemaCheckpointEpoch = null;
+      }
       this.emit();
     })();
     return this.schemaCheckpointing;
   }
-  /** Both documents gate edits: the Page's stamp, and the comments
-   * document's stamp for the rich content comments carry. */
+  /** Observe each document into its own schema gate: the Page's stamp gates
+   * both body and comments, while the comments document's stamp gates only
+   * comments. */
   observeSchema() {
     this.stepSchema({ type: "observe", doc: this.doc });
-    if (this.commentsDoc) this.stepSchema({ type: "observe", doc: this.commentsDoc });
+    if (this.commentsDoc) this.stepCommentsSchema({ type: "observe", doc: this.commentsDoc });
+  }
+  #syncCombinedSchemaGate() {
+    const p = this.pageSchemaGate;
+    const c = this.commentsSchemaGate;
+    if (p.editable && c.editable) {
+      this.schemaGate = SCHEMA_GATE_INITIAL;
+      return;
+    }
+    if (c.editable) {
+      this.schemaGate = p;
+      return;
+    }
+    if (p.editable) {
+      this.schemaGate = c;
+      return;
+    }
+    const unsupported = [...new Set([...p.unsupported, ...c.unsupported])].sort();
+    this.schemaGate = Object.freeze({
+      editable: false,
+      unsupported: Object.freeze(unsupported),
+      refused: p.refused || c.refused,
+    });
   }
   stepSchema(event: Parameters<typeof schemaGateStep>[1]) {
-    const { gate } = schemaGateStep(this.schemaGate, event, this.buildFeatures);
-    if (gate === this.schemaGate) return;
-    const editable = this.schemaGate.editable;
-    this.schemaGate = gate;
+    const { gate } = schemaGateStep(this.pageSchemaGate, event, this.buildFeatures);
+    if (gate === this.pageSchemaGate) return;
+    const editable = this.pageSchemaGate.editable;
+    this.pageSchemaGate = gate;
+    this.#syncCombinedSchemaGate();
+    if (gate.editable !== editable) this.updateCapabilities();
+    this.emit();
+  }
+  stepCommentsSchema(event: Parameters<typeof schemaGateStep>[1]) {
+    const { gate } = schemaGateStep(this.commentsSchemaGate, event, this.buildFeatures);
+    if (gate === this.commentsSchemaGate) return;
+    const editable = this.commentsSchemaGate.editable;
+    this.commentsSchemaGate = gate;
+    this.#syncCombinedSchemaGate();
     if (gate.editable !== editable) this.updateCapabilities();
     this.emit();
   }
@@ -1711,17 +1769,17 @@ export class PageSession {
   }
   updateCapabilities() {
     const enabled = !this.accessDenied && !this.accessReloadRequired && !this.editsPaused;
-    // Content and comments are document writes; the schema gate holds both.
-    const content =
-      enabled &&
-      !!this.schemaGate.editable &&
-      formatGateStep(this.formatGate, { type: "edit" }).allowed === true;
-    this.canWrite = content && !!this.credentialCanWrite && !!this.access?.canWrite;
+    const formatAllowed = formatGateStep(this.formatGate, { type: "edit" }).allowed === true;
+    // The Page's schema stamp gates both content and comments; the comments
+    // document's own stamp gates only comments.
+    const pageContent = enabled && !!this.pageSchemaGate.editable && formatAllowed;
+    const commentsContent = pageContent && !!this.commentsSchemaGate.editable;
+    this.canWrite = pageContent && !!this.credentialCanWrite && !!this.access?.canWrite;
     // Comments are written to the comments document, so they wait until the
     // install adopts the handle (`commentsView` live, never during `installing`)
     // and the Page's stamp says comments moved.
     this.canComment =
-      content &&
+      commentsContent &&
       !!this.credentialCanWrite &&
       !!this.access?.canComment &&
       this.commentsOpen$.snapshot().name !== "installing" &&
@@ -2041,6 +2099,13 @@ export class PageSession {
   observeRefusal(evidence: SyncRefusalEvent) {
     if (!this.alive || this.hidden || !evidence.correlated) return;
     this.refusalEvidence = evidence;
+    if (
+      evidence.code === "schema_unsupported" &&
+      !evidence.fatal &&
+      this.commentsHandle?.documentId &&
+      evidence.doc === treeIdForDocument(this.commentsHandle.documentId)
+    )
+      this.stepCommentsSchema({ type: "refused" });
     this.emit();
   }
   /** Every copy of this Page the person can download, as one bundle: every
@@ -3199,6 +3264,12 @@ export class PageSession {
         // first stamps, in the same change.
         stampFeatures(doc);
       });
+      this.localWriteEpoch += 1;
+      if (this.schemaCheckpoint === "written") {
+        this.schemaCheckpoint = undefined;
+        this.schemaCheckpointEpoch = null;
+        this.emit();
+      }
       this.queueSaved({ edit: true });
       const receipt = this.receiptState;
       Promise.resolve(stored).catch((error) => {
@@ -4228,8 +4299,9 @@ export class PageSession {
         if (refusal) await this.applyRefusal(refusal);
         if (info.code === "schema_unsupported") {
           // Retrying can't help: these edits need a build with the feature.
-          // The schema notice explains it; no second banner.
-          this.stepSchema({ type: "refused" });
+          // Scope comments-only refusals to comments so Page editing stays open.
+          if (info.document === "comments") this.stepCommentsSchema({ type: "refused" });
+          else this.stepSchema({ type: "refused" });
           this.syncStatus({
             type: "stalled",
             revision: receipt,

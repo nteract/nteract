@@ -301,6 +301,9 @@ for (const code of [
   "history_capacity_then_accept",
   "malformed_change",
   "invalid_block",
+  "merge_conflict",
+  "schema_unsupported",
+  "unsupported_feature",
   "io",
   "closed",
   "missing_dependencies",
@@ -319,6 +322,9 @@ for (const code of [
         "history_capacity",
         "invalid_block",
         "malformed_change",
+        "merge_conflict",
+        "schema_unsupported",
+        "unsupported_feature",
       ].includes(policyCode);
       const { h, id, base, bytes, client, handle } = await fixture(t, {
         policy: {
@@ -577,3 +583,115 @@ for (const code of ["io", "history_capacity", "missing_dependencies"])
       assert.deepEqual(await h.durableHeads(id), A.getHeads(handle.doc()));
     },
   );
+
+test(
+  "a corrective local edit made while a terminal refusal is in flight is not suppressed",
+  { timeout: 5000 },
+  async (t) => {
+    let allow = false;
+    const { h, id, client, handle } = await fixture(t, {
+      policy: {
+        admit(_conn, _doc, _live, _fresh, preview) {
+          if (!allow) throw new Refusal("merge_conflict", "empty merge");
+          return preview;
+        },
+      },
+    });
+    const send = client.link.host.send;
+    const held = [];
+    client.link.host.send = (frame) => {
+      if (frame.t === "refused") held.push(frame);
+      else send(frame);
+    };
+    handle.change((d) => {
+      d.n = 1;
+    });
+    await until(() => held.length === 1);
+    // Make a newer corrective edit BEFORE the refusal frame reaches the client.
+    allow = true;
+    handle.change((d) => {
+      d.n = 2;
+    });
+    client.link.host.send = send;
+    send(held.shift());
+    await until(async () => (await h.document(id)).n === 2);
+    assert.deepEqual(await h.durableHeads(id), A.getHeads(handle.doc()));
+  },
+);
+
+test(
+  "a concurrent remote change arriving while a terminal refusal is in flight does not cause a duplicate refusal",
+  { timeout: 5000 },
+  async (t) => {
+    let refusals = 0;
+    const { h, id, client, handle } = await fixture(t, {
+      policy: {
+        admit(conn, _doc, _live, _fresh, preview) {
+          if (conn.principal === "account:a") {
+            refusals++;
+            throw new Refusal("invalid_block", "bad block");
+          }
+          return preview;
+        },
+      },
+    });
+    const send = client.link.host.send;
+    const held = [];
+    client.link.host.send = (frame) => {
+      if (frame.t === "refused") held.push(frame);
+      else send(frame);
+    };
+    handle.change((d) => {
+      d.n = 1;
+    });
+    await until(() => held.length === 1);
+    // A peer writes and syncs to client BEFORE the refusal frame reaches client.
+    const peer = await browser(h, { principal: "account:b" });
+    t.after(() => peer.repo.shutdown());
+    const other = await peer.repo.find(urlOf(id));
+    other.change((d) => {
+      d.peer = 1;
+    });
+    await until(() => handle.doc().peer === 1);
+    // Now deliver the held refusal; client must NOT resend its unchanged local edit.
+    client.link.host.send = send;
+    send(held.shift());
+    await delay(100);
+    assert.equal(refusals, 1, "remote change did not re-trigger the refused local edit");
+  },
+);
+
+test(
+  "redundant store() of already-known bytes during an in-flight terminal refusal does not re-trigger admission",
+  { timeout: 5000 },
+  async (t) => {
+    let refusals = 0;
+    const { id, base, client, handle } = await fixture(t, {
+      policy: {
+        admit(conn, _doc, _live, _fresh, preview) {
+          if (conn.principal === "account:a") {
+            refusals++;
+            throw new Refusal("invalid_block", "bad block");
+          }
+          return preview;
+        },
+      },
+    });
+    const send = client.link.host.send;
+    const held = [];
+    client.link.host.send = (frame) => {
+      if (frame.t === "refused") held.push(frame);
+      else send(frame);
+    };
+    handle.change((d) => {
+      d.n = 1;
+    });
+    await until(() => held.length === 1);
+    // Redundantly store already-known base bytes while refusal is in flight.
+    await client.backend.store(id, A.save(base));
+    client.link.host.send = send;
+    send(held.shift());
+    await delay(100);
+    assert.equal(refusals, 1, "no-op store did not cause a duplicate refusal");
+  },
+);

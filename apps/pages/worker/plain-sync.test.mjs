@@ -415,10 +415,12 @@ test("plain capacity refusal on restart preserves committed reads and the pendin
     { senderId: "b-capacity" },
   );
   t.after(() => browser.client.close());
+  const firstBlock = Object.keys(host.handle.doc().blocks)[0];
   const candidate = A.change(A.clone(host.handle.doc()), (d) => {
-    d.browser = true;
+    A.splice(d, ["blocks", firstBlock, "richText"], 1, 0, "b");
   });
   const changes = A.getChanges(host.handle.doc(), candidate);
+  const browserHeads = A.getHeads(candidate);
   A.free(candidate);
   // Scale byte accounting near the limit without allocating 16 MiB of history.
   // The real browser append consumes the space the journaled edit needed.
@@ -444,7 +446,7 @@ test("plain capacity refusal on restart preserves committed reads and the pendin
       (stored.snapshot?.bytes ?? 0) -
       stored.chunks.reduce((n, chunk) => n + chunk.bytes, 0);
     browser.client.send({ t: "sync", doc: tree, m: helloWith(changes), r: 1 });
-    await until(() => host.handle.doc().browser === true);
+    await until(() => A.hasHeads(host.handle.doc(), browserHeads));
   });
   const refusals = [];
   const admit = host.plain.host.policy.admitTrusted;
@@ -475,7 +477,7 @@ test("plain capacity refusal on restart preserves committed reads and the pendin
   assert.deepEqual(await headsOf(f, content.revision), committed);
   assert.equal(content.recovery.code, "page_recovery_blocked");
   assert.equal(content.recovery.pending, true);
-  assert.equal(restarted.handle.doc().browser, true);
+  assert.equal(A.hasHeads(restarted.handle.doc(), browserHeads), true);
   assert.deepEqual(await f.storage.get(key), pending);
   const edit = await tool(f, restarted, "edit_page", {
     ...args,
@@ -814,15 +816,15 @@ test("a browser syncs an automerge Page through connect, and its actor is attrib
     assert.equal(staleFrames.find((frame) => frame.t === "refused").code, "schema_unsupported");
     assert.equal(stale.client.closeCode, 4426);
     assert.equal(handle.doc().title, "Plain Page");
-    handle.change((d) => (d.fromBrowser = true));
-    await until(() => host.handle.doc().fromBrowser === true);
+    handle.change((d) => (d.title = "From Browser"));
+    await until(() => host.handle.doc().title === "From Browser");
     const actor = A.getActorId(handle.doc());
     assert.equal(host.plain.actorSnapshot().actorProfiles[actor]?.principal, identity.principal);
     // The host's actor-profiles message reaches the browser from the host's
     // sender id, naming the actor and the hash of the change just made.
     const hostMessages = [];
     handle.on("ephemeral-message", (e) => hostMessages.push(e));
-    handle.change((d) => (d.second = true));
+    handle.change((d) => (d.title = "Second Edit"));
     const hash = A.decodeChange(A.getLastLocalChange(handle.doc())).hash;
     await until(() =>
       hostMessages.some(
@@ -835,9 +837,9 @@ test("a browser syncs an automerge Page through connect, and its actor is attrib
     assert.equal(delta.message.actorProfiles[actor].principal, identity.principal);
     assert.deepEqual(Object.keys(host.profiles()).sort(), [HOST_SENDER_ID, "s-browser"].sort());
     // The host's edit reaches the browser.
-    await host.handle.change((d) => (d.fromHost = true));
+    await host.handle.change((d) => (d.title = "From Host"));
     await host.flush();
-    await until(() => handle.doc().fromHost === true);
+    await until(() => handle.doc().title === "From Host");
   } finally {
     await repo.shutdown();
   }
@@ -1080,9 +1082,9 @@ test("a second browser learns who wrote the first browser's change", async (t) =
     const hb = await b.repo.find(f.args.document_id);
     const seen = [];
     hb.on("ephemeral-message", (e) => seen.push(e));
-    ha.change((d) => (d.fromA = true));
+    ha.change((d) => (d.title = "From A"));
     const hash = A.decodeChange(A.getLastLocalChange(ha.doc())).hash;
-    await until(() => hb.doc().fromA === true);
+    await until(() => hb.doc().title === "From A");
     await until(() => seen.some((e) => e.message?.attestedChanges?.[hash]));
     const delta = seen.find((e) => e.message?.attestedChanges?.[hash]);
     assert.equal(delta.senderId, HOST_SENDER_ID);
@@ -1494,8 +1496,8 @@ test("a browser connection logs its sync-round latency when it closes", async (t
   try {
     const handle = await browser.repo.find(f.args.document_id);
     for (let n = 1; n <= 3; n++) {
-      handle.change((d) => (d.n = n));
-      await until(() => host.handle.doc().n === n);
+      handle.change((d) => (d.title = `Round ${n}`));
+      await until(() => host.handle.doc().title === `Round ${n}`);
     }
     assert.equal(lines.filter((line) => line.event === "page.sync_rounds").length, 0);
   } finally {
@@ -1682,8 +1684,8 @@ for (const audience of syncAudiences)
     // An editor's change is admitted.
     share("editor");
     const editor = await open("editor");
-    editor.handle.change((d) => (d.from_editor = true));
-    await until(() => host.handle.doc().from_editor === true);
+    editor.handle.change((d) => (d.title = "From Editor"));
+    await until(() => host.handle.doc().title === "From Editor");
     const closedByChange = async (connection) => {
       await until(() => connection.browser.link.client.closed);
       assert.equal(connection.browser.link.client.closeReason, "access_changed");
@@ -1697,15 +1699,18 @@ for (const audience of syncAudiences)
       share(role);
       if (role === "commenter") await closedByChange(editor);
       const reader = await open(role);
-      reader.handle.change((d) => (d[`from_${role}`] = true));
+      reader.handle.change((d) => (d.title = `From ${role}`));
+      const readerHeads = A.getHeads(reader.handle.doc());
       // The host's own later change reaches this browser, and the repo's sync
       // throttle has long passed before the host is checked.
-      await host.handle.change((d) => (d[`marker_${role}`] = true));
+      await host.handle.change((d) => (d.title = `Marker ${role}`));
+      const markerHeads = A.getHeads(host.handle.doc());
       await host.flush();
-      await until(() => reader.handle.doc()[`marker_${role}`] === true);
+      await until(() => A.hasHeads(reader.handle.doc(), markerHeads));
       await new Promise((resolve) => setTimeout(resolve, 250));
       await host.flush();
-      assert.equal(host.handle.doc()[`from_${role}`], undefined, role);
+      assert.equal(A.hasHeads(host.handle.doc(), readerHeads), false, role);
+      assert.equal(host.handle.doc().title, `Marker ${role}`, role);
       share(next);
       await closedByChange(reader);
     }

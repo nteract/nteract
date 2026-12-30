@@ -171,9 +171,19 @@ export function logAdmissionDenied(
 export function admissionErrorResponse(error: unknown, options?: AdmissionLogOptions): Response {
   const status = statusOf(error);
   const { code } = logAdmissionDenied(error, options);
-  const message = (error as AdmissionErrorLike | null | undefined)?.message;
+  const err = error as
+    | (AdmissionErrorLike & { details?: { document?: unknown } })
+    | null
+    | undefined;
+  const message = err?.message;
+  const document =
+    code === "schema_unsupported" && err?.details?.document === "comments" ? "comments" : undefined;
   return Response.json(
-    { error: status < 500 ? message : "Pages request failed", code },
+    {
+      error: status < 500 ? message : "Pages request failed",
+      code,
+      ...(document && { document }),
+    },
     { status, headers: { "cache-control": "no-store" } },
   );
 }

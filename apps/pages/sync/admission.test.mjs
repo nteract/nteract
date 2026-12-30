@@ -6,7 +6,7 @@ import { commentsGenesis } from "../model/comments-doc.ts";
 import { proseNewlineSpans } from "../model/richtext-test-support.mjs";
 import { commentAdmission } from "./comments.ts";
 import { Refusal, defaultPolicy } from "./host.ts";
-import { browser, host, idle, newId, raw, until, urlOf } from "./test-helpers.mjs";
+import { browser, host, idle, newId, raw, reconnect, until, urlOf } from "./test-helpers.mjs";
 
 const ALICE = "account:alice";
 const BOB = "account:bob";
@@ -298,4 +298,95 @@ test("the default policy refuses expired leases and gates writes by role", () =>
   assert.equal(defaultPolicy.denied({ expiresAt: 50 }, 10), null);
   assert.equal(defaultPolicy.canWrite({ role: "commenter" }, { kind: "page" }), false);
   assert.equal(defaultPolicy.canWrite({ role: "commenter" }, { kind: "comments" }), true);
+});
+
+test("a client declaring an unknown feature cannot stamp comments, and is not blocked during upgrades", async () => {
+  const { h, blocked, log } = await commentsHost();
+  const id = newId();
+  await h.seed(id, "comments", commentsGenesis("2b3c4d5e-ab47-48e4-a0e2-facc277a3efe"));
+  const bob = await browser(h, {
+    principal: BOB,
+    role: "commenter",
+    features: ["zz-future"],
+  });
+  try {
+    const hb = await bob.repo.find(urlOf(id));
+    const before = h.store.manifest(id).seq;
+    hb.change((d) => {
+      d.schema = { features: ["zz-future"] };
+    });
+    await until(() => log.some((e) => e.principal === BOB), { label: "unsupported refusal" });
+    assert.deepEqual(log.at(-1), { principal: BOB, code: "unsupported_feature" });
+    assert.equal(blocked.has(BOB), false, "newer-client upgrade stamp never blocks the account");
+    assert.equal(bob.link.client.closed, false, "socket stays open");
+    assert.equal(h.store.manifest(id).seq, before, "nothing stored");
+    assert.equal((await h.document(id)).schema, undefined);
+  } finally {
+    await bob.repo.shutdown();
+  }
+});
+
+test("two honest concurrent edits merging to an empty comment refuse without blocking, and a follow-up edit recovers", async () => {
+  const { h, blocked, log } = await commentsHost();
+  const id = newId();
+  await h.seed(id, "comments", commentsGenesis("3c4d5e6f-ab47-48e4-a0e2-facc277a3efe"));
+  const tab1 = await browser(h, { principal: BOB, role: "commenter" });
+  const tab2Refusals = [];
+  const tab2 = await browser(
+    h,
+    { principal: BOB, role: "commenter" },
+    { onRefusal: (refusal) => tab2Refusals.push(refusal) },
+  );
+  try {
+    const h1 = await tab1.repo.find(urlOf(id));
+    const h2 = await tab2.repo.find(urlOf(id));
+    let ids;
+    h1.change((d) => {
+      ids = applyComment(d, { block_id: "b1", body: "ab" }, who(BOB), null, {
+        page,
+        role: "commenter",
+      });
+    });
+    await until(() => h2.doc().threads?.[ids.thread_id]?.messages?.[ids.message_id], {
+      label: "both tabs see initial comment",
+    });
+    const textPath = ["threads", ids.thread_id, "messages", ids.message_id, "richText"];
+
+    // Tab 2 goes offline before Tab 1 edits, then edits concurrently.
+    tab2.link.client.close();
+    h1.change((d) => A.splice(d, textPath, 2, 1, "")); // keeps "a"
+    await until(
+      async () =>
+        (await h.document(id)).threads[ids.thread_id].messages[ids.message_id].richText ===
+        "\ufffca",
+      { label: "tab1 landed" },
+    );
+    h2.change((d) => A.splice(d, textPath, 1, 1, "")); // keeps "b"
+
+    // Tab 2 reconnects: merged body is empty -> non-blocking merge_conflict.
+    const reconnected = reconnect(tab2, h);
+    await until(() => tab2Refusals.some((e) => e.code === "merge_conflict"), {
+      label: "tab2 received merge_conflict refusal",
+    });
+    assert.ok(log.some((e) => e.principal === BOB && e.code === "merge_conflict"));
+    assert.equal(blocked.has(BOB), false, "honest concurrent merge never blocks the author");
+    assert.equal(reconnected.client.closed, false, "socket stays open");
+
+    // Tab 2 still receives Tab 1's history, then a follow-up edit lands cleanly.
+    await until(
+      () => h2.doc().threads[ids.thread_id].messages[ids.message_id].richText === "\ufffc",
+      { label: "tab2 received tab1 edit" },
+    );
+    h2.change((d) => A.splice(d, textPath, 1, 0, "fixed"));
+    await until(
+      async () =>
+        (await h.document(id)).threads[ids.thread_id].messages[ids.message_id].richText ===
+        "\ufffcfixed",
+      { label: "follow-up edit landed" },
+    );
+    assert.equal(blocked.has(BOB), false);
+  } finally {
+    await tab1.repo.shutdown();
+    await tab2.repo.shutdown();
+  }
 });

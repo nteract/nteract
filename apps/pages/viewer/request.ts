@@ -9,6 +9,7 @@ export const REQUEST_TIMEOUT_MS = 30_000;
 
 export type RequestError = Error & {
   code?: unknown;
+  document?: string;
   status?: number;
   httpStatus?: number;
   retryable?: boolean;
@@ -217,6 +218,7 @@ export async function request(
         throw Object.assign(Error(message), {
           status: response.status,
           code: record?.code,
+          ...(typeof record?.document === "string" && { document: record.document }),
           ...(record?.retryable === true && { retryable: true }),
           ...(retryAfterMs !== undefined && { retryAfterMs }),
         });

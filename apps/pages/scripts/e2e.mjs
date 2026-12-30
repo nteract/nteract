@@ -167,7 +167,7 @@ const SUITES = Object.freeze([
   },
   {
     name: "schema-features",
-    script: "scripts/schema-features-smoke.mjs",
+    harness: sharing("--schema-features"),
     timeout: 3 * minute,
   },
   { name: "task-lists", harness: sharing("--task-lists"), timeout: 3 * minute, weight: 19 },

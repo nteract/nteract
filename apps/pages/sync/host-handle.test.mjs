@@ -17,6 +17,7 @@ handleContract("HostRepo adapter", async (t) => {
   const seed = A.from({
     title: "Contract Page",
     blocks: { b: { position: new A.RawString("a0"), richText: "Text" } },
+    schema: { features: ["comments-doc"] },
     future: { keep: [1, 2] },
   });
   let plain = await plainHostFixture({
