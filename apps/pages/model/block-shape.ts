@@ -188,7 +188,7 @@ function rootShapeRefusal(
       if (options?.before && A.getBackend(options.before).getAll("_root", "page_id").length > 0)
         return refusal("A Page's page_id cannot be changed");
       const ids = backend.getAll("_root", "page_id");
-      if (!ids.length || ids.some(([type]) => type !== "text" && type !== "str"))
+      if (!ids.length || ids.some(([type]) => type !== "text"))
         return refusal("A Page's page_id must be text");
     } else if (key === "title") {
       // Title writers (`title-selection.ts`, `model/page.ts` `A.updateText`)

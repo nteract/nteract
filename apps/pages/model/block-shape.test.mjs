@@ -485,4 +485,16 @@ test("Page root admission validates root keys, title, page_id immutability, and 
     judge(legacy, (d) => (d.title = "Still editable")),
     null,
   );
+
+  // On a document initially missing page_id, only Automerge text is admitted
+  // (a RawString fails strict string equality checks like doc.page_id === id).
+  const noId = A.change(A.init({ actor: actor(1) }), { time: 0 }, (d) => {
+    d.title = "No ID";
+    d.blocks = {};
+  });
+  assert.equal(judge(noId, (d) => (d.page_id = new A.RawString("p")))?.code, INVALID_BLOCK);
+  assert.equal(
+    judge(noId, (d) => (d.page_id = "p")),
+    null,
+  );
 });

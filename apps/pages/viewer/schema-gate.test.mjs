@@ -558,6 +558,54 @@ test("a comments-only schema_unsupported receipt refusal keeps Page editing open
   assert.equal(checkpoints, 2);
 });
 
+test("remote collaborator edits arriving during or after a schema checkpoint do not invalidate Reload", async (t) => {
+  const {
+    session: s,
+    receive,
+    doc,
+  } = session(t, stamp(unstamped(), ["comments-doc"]), {
+    buildFeatures: ["comments-doc"],
+  });
+  s.identity = { principal: "dev" };
+  s.repo = { flush: async () => {} };
+  s.connection = { documentId: "doc" };
+  s.localPage = { pending: true };
+  let checkpoints = 0;
+  let releaseCheckpoint;
+  s.persistLocal = () => {
+    checkpoints++;
+    return new Promise((resolve) => {
+      releaseCheckpoint = resolve;
+    });
+  };
+  s.stepSchema({ type: "refused" });
+  const host = new SessionHost();
+  const gate = new ReloadGate({ scheduler: new VirtualTimeScheduler() });
+  gate.watch(host);
+  host.install(s, host.generation, "dev");
+
+  // Start Reload; a remote edit arrives while the checkpoint is writing.
+  let reloaded = false;
+  const reloading = gate.reload({
+    reload: () => (reloaded = true),
+    acceptCheckpoints: true,
+  });
+  await Promise.resolve();
+  assert.equal(checkpoints, 1);
+  assert.equal(s.schemaHold, "writing");
+  receive(A.change(doc(), (draft) => A.updateText(draft, ["title"], "Remote edit during save")));
+  releaseCheckpoint();
+  const outcome = await reloading;
+  assert.deepEqual(outcome, { ok: true });
+  assert.equal(reloaded, true);
+  assert.equal(s.schemaHold, "written");
+
+  // Another remote edit arriving after the checkpoint completes keeps it valid.
+  receive(A.change(doc(), (draft) => A.updateText(draft, ["title"], "Remote edit after save")));
+  assert.equal(s.schemaHold, "written");
+  assert.equal(checkpoints, 1);
+});
+
 test("the schema checkpoint's IndexedDB transaction commits before the session reports written", async (t) => {
   const { session: s, doc } = session(t, unstamped(), { buildFeatures: [] });
   const identity = { principal: "account:schema-idb" };

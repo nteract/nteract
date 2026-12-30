@@ -1,14 +1,15 @@
-// The schema-feature gate against a running local Wordgard fixture.
+// The schema-feature gate against the local schema-features fixture Worker.
 //
 // Verifies that sync admission refuses an unknown feature stamp (so a peer
-// cannot poison a Page into read-only on this build), that a build without
-// `comments-doc` is refused on a current Page, that strikethrough, horizontal
-// rules, and math stamp their features (refusing baseline peers with
-// `schema_unsupported` while admitting peers declaring those features), and
+// cannot poison a Page into read-only on this build), that a host-seeded
+// future Page stamp makes tool writes return `unsupported_schema_feature` and
+// opens the browser read-only with the Reload notice, that a host-seeded
+// comments-only future stamp disables commenting while keeping Page editing
+// open, that strikethrough/horizontal-rule/math stamp their features, and
 // that registration refuses a draft holding a preserved block.
 //
-//   PAGES_ORIGIN=http://localhost:9894 node scripts/schema-features-smoke.mjs
-import { smokeOutput, localSmokeOrigin, launchSmokeBrowser } from "./smoke-harness.ts";
+//   node scripts/local-sharing-e2e.mjs --schema-features
+import { smokeOutput, localSmokeOrigin, launchSmokeBrowser, signIn } from "./smoke-harness.ts";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import * as A from "@automerge/automerge";
@@ -106,14 +107,12 @@ const title = () => page.getByRole("textbox", { name: "Page title" });
 const notice = () => page.getByRole("alert").filter({ hasText: SCHEMA_UNSUPPORTED });
 
 try {
-  const context = await browser.newContext();
-  page = await context.newPage();
-  page.on("pageerror", (error) => report.errors.push(error.stack ?? error.message));
-  await page.goto(origin + "/api/auth/login");
-  await expect(page.locator(".account-actions")).toBeVisible({
-    timeout: 60_000,
+  page = await signIn(browser, origin, "schema@example.com", {
+    onError: (error) => report.errors.push(error.stack ?? error.message),
   });
-  const cookie = (await context.cookies(origin)).map((c) => `${c.name}=${c.value}`).join("; ");
+  const cookie = (await page.context().cookies(origin))
+    .map((c) => `${c.name}=${c.value}`)
+    .join("; ");
   checkpoint("local OIDC sign-in");
 
   stage = "a current Page is editable";
@@ -165,6 +164,77 @@ try {
   assert.deepEqual(afterAttempt.body.schema_features, CURRENT);
   assert.equal(afterAttempt.body.revision, beforeAttempt.body.revision);
   checkpoint("host admission refuses unknown feature stamps and leaves the Page editable");
+
+  stage = "a host-seeded future Page stamp opens read-only with Reload notice";
+  const seeded = await fetch(
+    `${origin}/__e2e/stamp-schema?page=${future}&target=page&feature=${FUTURE}`,
+    { method: "POST" },
+  );
+  assert.equal(seeded.status, 200, await seeded.text());
+  const futureRead = await tool("read_page", {
+    page_id: future,
+    comments: "none",
+  });
+  assert.equal(futureRead.status, 200);
+  assert.deepEqual(futureRead.body.schema_features, [...CURRENT, FUTURE]);
+  const refused = await tool("edit_page", {
+    page_id: future,
+    revision: futureRead.body.revision,
+    nonce: crypto.randomUUID(),
+    operations: [
+      {
+        op: "replace_match",
+        node_id: futureRead.body.outline.entries[0].node_id,
+        match_text: "current",
+        replacement: "older",
+      },
+    ],
+  });
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.code, "unsupported_schema_feature");
+  assert.deepEqual(refused.body.unsupported_features, [FUTURE]);
+  await page.goto(origin + "/p/" + future);
+  await expect(content().first()).toBeVisible();
+  await expect(notice()).toBeVisible();
+  await expect(notice().getByRole("button", { name: "Reload" })).toBeEnabled();
+  await expect(title()).not.toBeEditable();
+  await expect(content().first()).toHaveAttribute("contenteditable", "false");
+  await expect(
+    page.getByRole("button", { name: "Comment on this block", exact: true }),
+  ).toHaveCount(0);
+  await page.screenshot({ path: output + "/read-only.png", fullPage: true });
+  await content().first().click();
+  await page.keyboard.type("local edit");
+  await title().click({ force: true });
+  await page.keyboard.type(" renamed");
+  await page.waitForTimeout(1500);
+  const afterReadOnly = await tool("read_page", { page_id: future, comments: "none" });
+  assert.deepEqual(afterReadOnly.body.revision, futureRead.body.revision);
+  assert.equal(afterReadOnly.body.blocks[0].markdown, "Words from a current build.");
+  await Promise.all([
+    page.waitForEvent("load", { timeout: 30_000 }),
+    notice().getByRole("button", { name: "Reload" }).click(),
+  ]);
+  await expect(content().first()).toBeVisible();
+  await expect(notice()).toBeVisible();
+  checkpoint("host-seeded future Page opens read-only, blocks edits, and reloads cleanly");
+
+  stage = "a comments-only future stamp disables commenting while keeping Page editing open";
+  const commentsOnly = await create("Comments Gate " + Date.now(), "Body stays editable.");
+  const seededComments = await fetch(
+    `${origin}/__e2e/stamp-schema?page=${commentsOnly}&target=comments&feature=e2e-future-comment`,
+    { method: "POST" },
+  );
+  assert.equal(seededComments.status, 200, await seededComments.text());
+  await page.goto(origin + "/p/" + commentsOnly);
+  await expect(content().first()).toBeVisible();
+  await expect(notice()).toBeVisible();
+  await expect(title()).toBeEditable();
+  await expect(content().first()).toHaveAttribute("contenteditable", "true");
+  await expect(
+    page.getByRole("button", { name: "Comment on this block", exact: true }),
+  ).toHaveCount(0);
+  checkpoint("comments-only future stamp disables commenting while keeping Page body editable");
 
   stage = "strikethrough and rules stamp their features";
   const struck = await create("Struck " + Date.now(), "Old ~~plan~~.\n\n---\n\nNew plan.");
@@ -272,6 +342,7 @@ try {
 
   assert.deepEqual(report.errors, []);
   report.result = "pass";
+  report.cleaned = true;
 } catch (error) {
   report.result = "fail";
   report.stage = stage;
