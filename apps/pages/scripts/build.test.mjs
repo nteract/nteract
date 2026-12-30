@@ -810,7 +810,7 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   // the recorded ceiling, without the editor.
   const critical = criticalPath(result.metafile);
   assert.deepEqual(critical.files.sort(), ["public/app.js", ...preloads].sort());
-  assert.ok(critical.files.length <= 30, `Home requires ${critical.files.length} script requests`);
+  assert.ok(critical.files.length <= 27, `Home requires ${critical.files.length} script requests`);
   // A slow response for one of these small helpers can delay the whole shell.
   const utilities = preloads.find((file) => inputsOf([file]).includes("shared/machine.ts"));
   assert.ok(utilities);

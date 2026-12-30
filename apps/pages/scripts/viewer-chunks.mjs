@@ -164,7 +164,7 @@ export const SHELL_UTILITIES = [
 
 /** esbuild splits by the set of entry points that use each module. Give lazy
  * viewer entries the same already-loaded Home imports so small shared modules
- * travel together. Group stable utilities, not UI or the build id: changes to
+ * travel together. Keep React components and build identity out: changes to
  * this group invalidate the chunks importing it across releases.
  * @param {string} app
  * @returns {import("esbuild").Plugin}
@@ -198,7 +198,8 @@ function sharedShellImports(app) {
       build.onLoad({ filter: /[/\\]viewer[/\\][^/\\]+\.tsx?$/ }, ({ path: file }) => {
         if (path.dirname(file) !== viewer || !entries.has(path.basename(file))) return;
         return {
-          contents: shared + readFileSync(file, "utf8"),
+          // Leave source locations and leading directives intact.
+          contents: readFileSync(file, "utf8") + "\n" + shared,
           loader: file.endsWith(".tsx") ? "tsx" : "ts",
         };
       });
