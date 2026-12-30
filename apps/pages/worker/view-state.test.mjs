@@ -508,7 +508,10 @@ test("pages.state boot capacity deferral preserves completed replays, blocks ove
 
   // Browser state write cannot overtake the deferred state intent and fork seq,
   // and repeated attempts are still charged against the state rate limiter
-  // before scanning the operation journal.
+  // before scanning the operation journal. Freeze Date.now during the burst so
+  // slow CI runners never replenish a token mid-burst.
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
   const overtaken = await h.call(restarted, "/internal/view-state", {
     view_id: "scatter",
     patch: { threshold: 0.9 },
@@ -539,11 +542,12 @@ test("pages.state boot capacity deferral preserves completed replays, blocks ove
   assert.equal(throttled.status, 429, JSON.stringify(throttled.body));
   assert.equal(listed, 0, "rate-limited request returns 429 before scanning the journal");
 
-  // Once capacity returns (on a fresh limiter/restart), browser state write
-  // recovers the pending intent first (seq 1 -> 2 -> 3).
+  // Once capacity returns and one token replenishes (+250 ms), retrying on the
+  // same host recovers the pending intent inline before applying the browser
+  // write (seq 1 -> 2 -> 3).
   capped = false;
-  const unthrottled = h.page();
-  const recovered = await h.call(unthrottled, "/internal/view-state", {
+  clock += 250;
+  const recovered = await h.call(restarted, "/internal/view-state", {
     view_id: "scatter",
     patch: { threshold: 0.9 },
   });
