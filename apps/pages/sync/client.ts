@@ -139,6 +139,10 @@ export type TreeState = {
   persisted: boolean;
   failure: unknown;
   refusedTerminal: boolean;
+  /** Incremented only on local writes (`store`/`change`/`update`), never on
+   * incoming remote sync frames, so an in-flight terminal refusal isn't
+   * mistaken for a corrective local edit when a peer's change arrives. */
+  localWriteSeq: number;
   held: number;
   scheduledSync: number;
   scheduleSeq: number;
@@ -152,7 +156,7 @@ export type TreeState = {
     state: A.SyncState;
     recovery: "ready" | "retrying" | "suspended" | "blocked";
     inflight: number | null;
-    inflightHeads: string[] | null;
+    inflightLocalSeq: number | null;
     again: boolean;
     waiters: SyncWaiter[];
     has: boolean | undefined;
@@ -491,6 +495,7 @@ export class SyncClient {
 
     const tree = this.#tree(id);
     tree.refusedTerminal = false;
+    tree.localWriteSeq += 1;
     const before = tree.doc;
     const base = before ?? A.init();
     const beforeHeads = A.getHeads(base);
@@ -671,7 +676,7 @@ export class SyncClient {
       tree.refusedTerminal = false;
       tree.sync.recovery = dependencyRecoveryStep(tree.sync.recovery, "connect");
       tree.sync.inflight = null;
-      tree.sync.inflightHeads = null;
+      tree.sync.inflightLocalSeq = null;
       this.#opts.syncTimer.clear(tree.sync.timer);
     }
     transport.onMessage((frame) => {
@@ -682,7 +687,7 @@ export class SyncClient {
       this.#conn = null;
       for (const tree of this.#trees.values()) {
         tree.sync.inflight = null;
-        tree.sync.inflightHeads = null;
+        tree.sync.inflightLocalSeq = null;
         this.#opts.syncTimer.clear(tree.sync.timer);
         this.#finishRound(tree, "failed");
       }
@@ -799,6 +804,7 @@ export class SyncClient {
     }
     tree.doc = next;
     tree.refusedTerminal = false;
+    tree.localWriteSeq += 1;
     tree.held += 1;
 
     const info: ClientPatchInfo = patchInfo ?? { before, after: next, source: "change" };
@@ -863,6 +869,7 @@ export class SyncClient {
     const chunk = concat(added);
     tree.doc = next;
     tree.refusedTerminal = false;
+    tree.localWriteSeq += 1;
     tree.held += 1;
 
     const info: ClientPatchInfo = { before, after: next, source: "change" };
@@ -960,13 +967,13 @@ export class SyncClient {
     if (!m && !force) return this.#finishRound(tree, "complete");
     const r = ++this.#frame;
     tree.sync.inflight = r;
-    tree.sync.inflightHeads = tree.doc ? headsOf(tree) : null;
+    tree.sync.inflightLocalSeq = tree.localWriteSeq;
     tree.sync.again = false;
     this.#opts.syncTimer.clear(tree.sync.timer);
     tree.sync.timer = this.#opts.syncTimer.set(() => {
       if (tree.sync.inflight !== r) return;
       tree.sync.inflight = null;
-      tree.sync.inflightHeads = null;
+      tree.sync.inflightLocalSeq = null;
       tree.sync.state = A.decodeSyncState(A.encodeSyncState(tree.sync.state));
       this.#finishRound(tree, "failed");
     }, this.#opts.syncTimeoutMs);
@@ -1006,20 +1013,17 @@ export class SyncClient {
     if (frame.t === "refused") {
       const correlated = frame.r !== undefined && frame.r === tree.sync.inflight;
       const superseded = frame.r !== undefined && !correlated;
-      const sentHeads = correlated ? tree.sync.inflightHeads : null;
+      const sentLocalSeq = correlated ? tree.sync.inflightLocalSeq : null;
       if (correlated) {
         tree.sync.inflight = null;
-        tree.sync.inflightHeads = null;
+        tree.sync.inflightLocalSeq = null;
         this.#opts.syncTimer.clear(tree.sync.timer);
       }
       // If a newer local edit landed after the refused frame was sent, the
-      // terminal refusal applies only to the older frontier: don't latch
-      // `refusedTerminal` over the corrective edit.
-      const movedAhead =
-        correlated &&
-        sentHeads !== null &&
-        tree.doc !== null &&
-        !sameHeads(headsOf(tree), sentHeads);
+      // terminal refusal applies only to the older local write: don't latch
+      // `refusedTerminal` over the corrective edit. Incoming remote frames do
+      // not bump `localWriteSeq`, so concurrent peers don't trigger retries.
+      const movedAhead = correlated && sentLocalSeq !== null && tree.localWriteSeq !== sentLocalSeq;
       if (!superseded) tree.sync.state = A.decodeSyncState(A.encodeSyncState(tree.sync.state));
       if (!superseded)
         tree.refusedTerminal = movedAhead ? false : TERMINAL_REFUSALS.has(frame.code);
@@ -1053,7 +1057,7 @@ export class SyncClient {
     const reply = frame.r !== undefined && frame.r === tree.sync.inflight;
     if (reply) {
       tree.sync.inflight = null;
-      tree.sync.inflightHeads = null;
+      tree.sync.inflightLocalSeq = null;
       this.#opts.syncTimer.clear(tree.sync.timer);
       tree.sync.has = frame.has;
     }
@@ -1241,6 +1245,7 @@ export class SyncClient {
         persisted: false,
         failure: null,
         refusedTerminal: false,
+        localWriteSeq: 0,
         held: 0,
         scheduledSync: 0,
         scheduleSeq: 0,
@@ -1253,7 +1258,7 @@ export class SyncClient {
           state: A.initSyncState(),
           recovery: "ready",
           inflight: null,
-          inflightHeads: null,
+          inflightLocalSeq: null,
           again: false,
           waiters: [],
           has: undefined,

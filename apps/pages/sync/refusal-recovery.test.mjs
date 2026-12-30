@@ -618,3 +618,45 @@ test(
     assert.deepEqual(await h.durableHeads(id), A.getHeads(handle.doc()));
   },
 );
+
+test(
+  "a concurrent remote change arriving while a terminal refusal is in flight does not cause a duplicate refusal",
+  { timeout: 5000 },
+  async (t) => {
+    let refusals = 0;
+    const { h, id, client, handle } = await fixture(t, {
+      policy: {
+        admit(conn, _doc, _live, _fresh, preview) {
+          if (conn.principal === "account:a") {
+            refusals++;
+            throw new Refusal("invalid_block", "bad block");
+          }
+          return preview;
+        },
+      },
+    });
+    const send = client.link.host.send;
+    const held = [];
+    client.link.host.send = (frame) => {
+      if (frame.t === "refused") held.push(frame);
+      else send(frame);
+    };
+    handle.change((d) => {
+      d.n = 1;
+    });
+    await until(() => held.length === 1);
+    // A peer writes and syncs to client BEFORE the refusal frame reaches client.
+    const peer = await browser(h, { principal: "account:b" });
+    t.after(() => peer.repo.shutdown());
+    const other = await peer.repo.find(urlOf(id));
+    other.change((d) => {
+      d.peer = 1;
+    });
+    await until(() => handle.doc().peer === 1);
+    // Now deliver the held refusal; client must NOT resend its unchanged local edit.
+    client.link.host.send = send;
+    send(held.shift());
+    await delay(100);
+    assert.equal(refusals, 1, "remote change did not re-trigger the refused local edit");
+  },
+);

@@ -68,16 +68,19 @@ async function syncPeer(cookie, pageId, declared) {
     headers,
   }).then((response) => response.json());
   assert.ok(discovery.documentId, JSON.stringify(discovery));
+  const refusals = [];
   const peer = await plainPeer({
     origin,
     pageId,
     cookie,
     discovery,
     features: declared,
+    onRefusal: (refusal) => refusals.push(refusal),
   });
   const handle = await peer.repo.find(discovery.documentId);
   return {
     handle,
+    refusals,
     async change(fn) {
       handle.change(fn);
       await peer.repo.flush();
@@ -146,10 +149,13 @@ try {
   });
   assert.equal(beforeAttempt.status, 200);
   const attacker = await syncPeer(cookie, future, [...CURRENT, FUTURE]);
-  const stamping = await attacker.change((doc) => {
+  attacker.handle.change((doc) => {
     doc.schema = { features: [...CURRENT, FUTURE] };
   });
-  assert.equal(stamping.status, 409, JSON.stringify(stamping.body));
+  await eventually(
+    () => attacker.refusals.find((r) => r.correlated && r.code === "unsupported_feature") ?? false,
+    15_000,
+  );
   await attacker.close();
   const afterAttempt = await tool("read_page", {
     page_id: future,

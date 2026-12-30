@@ -160,14 +160,47 @@ function values(
 
 /**
  * The document's stamp as a sorted set of ids. Empty when unstamped.
- * Walks every conflicting `schema` value, every conflicting `features` list,
- * and every conflicting entry at each list index so a losing malformed or
- * unknown entry is never hidden behind a concurrent winner.
+ * On an Automerge document, walks backend object IDs across every conflicting
+ * `schema` map, every conflicting `features` list, and every conflicting value
+ * at each list index so nested conflicts never hide a malformed or unknown ID.
  */
 export function documentFeatures(doc: unknown): string[] {
   if (!isMap(doc)) return [];
 
+  let backend: ReturnType<typeof A.getBackend> | undefined;
+  try {
+    backend = A.getBackend(doc as A.Doc<unknown>);
+  } catch {
+    // Plain JS object in unit tests or projections.
+  }
   const ids: Set<string> = new Set();
+  if (backend) {
+    // Never call `A.getHeads(doc)` here: `documentFeatures` is called inside
+    // `A.change` callbacks (`stampFeatures`), where `A.getHeads(draft)`
+    // prematurely finalizes/drops the in-progress Automerge transaction.
+    for (const [kind, schemaObj] of backend.getAll("_root", "schema")) {
+      if (kind !== "map") {
+        ids.add(MALFORMED_FEATURE);
+        continue;
+      }
+      for (const [listKind, listObj] of backend.getAll(schemaObj as A.ObjID, "features")) {
+        if (listKind !== "list") {
+          ids.add(MALFORMED_FEATURE);
+          continue;
+        }
+        const length = backend.length(listObj as A.ObjID);
+        for (let i = 0; i < length; i++) {
+          for (const [entryKind, entryVal] of backend.getAll(listObj as A.ObjID, i)) {
+            if (entryKind === "str") ids.add(String(entryVal));
+            else if (entryKind === "text") ids.add(backend.text(entryVal as A.ObjID));
+            else ids.add(MALFORMED_FEATURE);
+          }
+        }
+      }
+    }
+    return [...ids].sort();
+  }
+
   for (const schema of values(doc, "schema")) {
     if (!isMap(schema)) {
       ids.add(MALFORMED_FEATURE);
@@ -222,32 +255,6 @@ export function schemaStampRefusal(
   after: unknown,
   { before, known = BUILD_FEATURES }: { before?: unknown; known?: readonly string[] } = {},
 ): SchemaStampRefusal | null {
-  // When `after` is an Automerge document, verify actual Automerge object types
-  // (`map` for `schema`, `list` for `features`) across every conflicting value.
-  let backend: ReturnType<typeof A.getBackend> | undefined;
-  try {
-    if (isMap(after)) backend = A.getBackend(after as A.Doc<unknown>);
-  } catch {
-    // Plain JS object in unit tests.
-  }
-  if (backend) {
-    for (const [kind, schemaObj] of backend.getAll("_root", "schema")) {
-      if (kind !== "map")
-        return {
-          kind: "malformed",
-          message: "A schema stamp must be { features: [...] } of valid feature IDs",
-          features: [MALFORMED_FEATURE],
-        };
-      for (const [listKind] of backend.getAll(schemaObj as A.ObjID, "features")) {
-        if (listKind !== "list")
-          return {
-            kind: "malformed",
-            message: "A schema stamp must be { features: [...] } of valid feature IDs",
-            features: [MALFORMED_FEATURE],
-          };
-      }
-    }
-  }
   const stamp = documentFeatures(after);
   const invalid = stamp.filter((id) => id === MALFORMED_FEATURE || !FEATURE_ID.test(id));
   if (invalid.length)

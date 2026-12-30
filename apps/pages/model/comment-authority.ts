@@ -596,17 +596,27 @@ function maximalHeads(
   changeDeps: ReadonlyMap<string, readonly string[]>,
 ): string[] {
   if (!hashes || hashes.size === 0) return [];
+  // Single linear traversal with a shared visited set: seed with every
+  // candidate's direct dependencies and mark any reachable candidate superseded.
   const superseded = new Set<string>();
+  const visited = new Set<string>();
+  const stack: string[] = [];
   for (const hash of hashes) {
-    const stack = [...(changeDeps.get(hash) ?? [])];
-    const visited = new Set<string>();
-    while (stack.length) {
-      const dep = stack.pop()!;
-      if (visited.has(dep)) continue;
-      visited.add(dep);
-      if (hashes.has(dep)) superseded.add(dep);
-      const next = changeDeps.get(dep);
-      if (next) stack.push(...next);
+    for (const dep of changeDeps.get(hash) ?? []) {
+      if (!visited.has(dep)) {
+        visited.add(dep);
+        stack.push(dep);
+      }
+    }
+  }
+  while (stack.length) {
+    const dep = stack.pop()!;
+    if (hashes.has(dep)) superseded.add(dep);
+    for (const next of changeDeps.get(dep) ?? []) {
+      if (!visited.has(next)) {
+        visited.add(next);
+        stack.push(next);
+      }
     }
   }
   return [...hashes].filter((hash) => !superseded.has(hash));

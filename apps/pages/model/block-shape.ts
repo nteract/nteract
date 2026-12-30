@@ -169,27 +169,10 @@ export function noteShapeRefusal(backend: ReturnType<typeof A.getBackend>, keys:
 }
 
 /**
- * The block shape after a peer's `fresh` changes, judged on the blocks they
- * write. `after` is the admitted document with the changes
- * applied. Returns null, or `{ code, message, block? }`.
- *
- * Every value is judged, not only the one a reader sees: a value that loses a
- * concurrent conflict now can become visible later, when a peer that saw only
- * the winner deletes it, and that peer's change must not be the one refused.
- * So `blocks` must hold only maps, and every value stored at a touched block
- * id must be a map whose every `position` is a raw-string fractional index and
- * whose every `richText` is text.
- *
- * A block holds no key other than those two. The spans inside `richText` are
- * not judged: a merge can leave text no marker opens, and every reader reads
- * it (decode in model/wordgard-doc.ts). Deleting and moving blocks are
- * allowed.
- */
-/**
  * Root-level admission for the keys `fresh` touched: only `blocks`, `title`,
  * `schema`, `page_id`, and valid `footnote:<uuid>` keys may be written;
- * `page_id` is immutable once set; `title` stays text/string; `schema` stays
- * well-formed, monotonic, and within this host's known features.
+ * `page_id` is immutable once set; `title` stays Automerge `text`; `schema`
+ * stays well-formed, monotonic, and within this host's known features.
  */
 function rootShapeRefusal(
   after: A.Doc<unknown>,
@@ -228,6 +211,24 @@ function rootShapeRefusal(
   return null;
 }
 
+/**
+ * The root and block shape after a peer's `fresh` changes, judged on the root
+ * keys and blocks they write. `after` is the admitted document with the changes
+ * applied. Returns null, or `{ code, message, block? }`.
+ *
+ * Every value is judged, not only the one a reader sees: a value that loses a
+ * concurrent conflict now can become visible later, when a peer that saw only
+ * the winner deletes it, and that peer's change must not be the one refused.
+ * So root keys (`page_id`, `title`, `schema`, `footnote:<uuid>`) must stay in
+ * shape, `blocks` must hold only maps, and every value stored at a touched
+ * block id must be a map whose every `position` is a raw-string fractional
+ * index and whose every `richText` is text.
+ *
+ * A block holds no key other than those two. The spans inside `richText` are
+ * not judged: a merge can leave text no marker opens, and every reader reads
+ * it (decode in model/wordgard-doc.ts). Deleting and moving blocks are
+ * allowed.
+ */
 export function blockChangeRefusal(
   after: A.Doc<unknown>,
   fresh: readonly Uint8Array[],

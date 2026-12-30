@@ -13,9 +13,10 @@ import { BUILD_FORMATS } from "../model/document-types.ts";
  *   cookie: string;
  *   discovery: { serverSenderId?: string; activity?: { epoch?: string } };
  *   features?: readonly string[];
+ *   onRefusal?: (refusal: import("../sync/client.ts").SyncRefusalEvent) => void;
  * }} options
  */
-export async function plainPeer({ origin, pageId, cookie, discovery, features = [] }) {
+export async function plainPeer({ origin, pageId, cookie, discovery, features = [], onRefusal }) {
   const address = new URL(`/api/sync?page=${encodeURIComponent(pageId)}&sync=automerge`, origin);
   address.searchParams.set("formats", BUILD_FORMATS);
   address.protocol = address.protocol === "https:" ? "wss:" : "ws:";
@@ -32,6 +33,7 @@ export async function plainPeer({ origin, pageId, cookie, discovery, features = 
   });
   const repo = await SyncClient.load({
     store: new DocStore(new MemoryByteStore()),
+    ...(onRefusal && { onRefusal }),
   });
   const transport = socketTransport(socket);
   repo.addConnection(transport, { hostId: discovery.serverSenderId });

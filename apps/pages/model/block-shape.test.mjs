@@ -444,7 +444,7 @@ test("Page root admission validates root keys, title, page_id immutability, and 
   }
 
   // A losing concurrent replacement at the same features list index is still judged.
-  const withTwo = A.change(base, { time: 0 }, (d) => {
+  const withTwo = A.change(A.clone(base, { actor: actor(1) }), { time: 0 }, (d) => {
     d.schema.features.push("strike");
   });
   const winner = A.change(A.clone(withTwo, { actor: actor(9) }), { time: 0 }, (d) => {
@@ -454,6 +454,24 @@ test("Page root admission validates root keys, title, page_id immutability, and 
     d.schema.features[1] = "from-the-future";
   });
   assert.equal(admit(winner, loser)?.code, UNSUPPORTED_FEATURE);
+
+  // Nested two-level conflict: two concurrent `features` lists where one list
+  // itself carries a losing unknown feature replacement at index 0.
+  const listA = A.change(A.clone(base, { actor: actor(3) }), { time: 0 }, (d) => {
+    d.schema.features = ["comments-doc", "strike"];
+  });
+  const listAWin = A.change(A.clone(listA, { actor: actor(8) }), { time: 0 }, (d) => {
+    d.schema.features[1] = "strike";
+  });
+  const listALose = A.change(A.clone(listA, { actor: actor(4) }), { time: 0 }, (d) => {
+    d.schema.features[1] = "from-the-future";
+  });
+  const listB = A.change(A.clone(base, { actor: actor(9) }), { time: 0 }, (d) => {
+    d.schema.features = ["comments-doc"];
+  });
+  const liveNested = A.merge(A.clone(listAWin), listB);
+  assert.equal(admit(liveNested, listALose)?.code, UNSUPPORTED_FEATURE);
+  A.free(liveNested);
 
   // Well-formed unknown feature ID gets unsupported_feature.
   const unknown = judge(base, (d) => d.schema.features.push("from-the-future"));

@@ -16,6 +16,7 @@ import { SessionHost } from "./session-host.ts";
 import { ReloadGate } from "./build-freshness.ts";
 import { SAVE_TIMEOUT, SCHEMA_CHECKPOINT_FAILED } from "./reload-gate-machine.ts";
 import { decodeSnapshot, readLocalPage } from "./local-pages.ts";
+import { interpretAsDocumentId, treeIdForDocument } from "../shared/automerge-url.ts";
 
 const owner = {
   role: "owner",
@@ -471,6 +472,38 @@ test("an unknown feature on the comments document holds only comments read-only,
     () => s.comment({ action: "add", block_id: Object.keys(s.doc.blocks)[0], body: "Blocked" }),
     /not available/,
   );
+});
+
+test("observeRefusal routes a non-fatal comments schema_unsupported frame to commentsSchemaGate only", (t) => {
+  const { session: s } = session(t, stamp(unstamped(), ["comments-doc"]), {
+    buildFeatures: ["comments-doc"],
+  });
+  const commentsDocId = interpretAsDocumentId(new Uint8Array(32).fill(1));
+  const pageDocId = interpretAsDocumentId(new Uint8Array(32).fill(2));
+  s.commentsHandle.documentId = commentsDocId;
+  // A non-fatal schema_unsupported frame for another document does not latch commentsSchemaGate.
+  s.observeRefusal({
+    code: "schema_unsupported",
+    message: "Reload",
+    fatal: false,
+    doc: treeIdForDocument(pageDocId),
+    correlated: true,
+  });
+  assert.equal(s.canWrite, true);
+  assert.equal(s.canComment, true);
+  // A correlated non-fatal schema_unsupported frame for the comments doc latches only commentsSchemaGate.
+  s.observeRefusal({
+    code: "schema_unsupported",
+    message: "Reload",
+    fatal: false,
+    doc: treeIdForDocument(commentsDocId),
+    correlated: true,
+  });
+  assert.equal(s.canWrite, true, "Page editing stays open");
+  assert.equal(s.canComment, false, "comments gate latches read-only");
+  assert.equal(s.pageSchemaGate.editable, true);
+  assert.equal(s.commentsSchemaGate.refused, true);
+  assert.equal(s.schemaGate.editable, false);
 });
 
 test("a comments-only schema_unsupported receipt refusal keeps Page editing open and re-checkpoints after later Page edits", async (t) => {
