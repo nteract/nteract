@@ -70,9 +70,17 @@ await writeFile(
       main: "index.js",
       no_bundle: true,
       compatibility_date: "2026-10-18",
+      d1_databases: [
+        {
+          binding: "DB",
+          database_name: "authsu",
+          database_id: "authsu-local",
+          migrations_dir: "../migrations",
+        },
+      ],
       vars: {
-        API_ORIGIN: "http://127.0.0.1:8787",
-        UI_ORIGIN: "http://127.0.0.1:3000",
+        API_ORIGIN: "http://localhost:8787",
+        UI_ORIGIN: "http://localhost:3000",
       },
     },
     null,

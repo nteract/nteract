@@ -1,0 +1,12 @@
+[package]
+name = "authsu-policy"
+description = "Zero-dependency, Verus-verifiable policy decisions and state machines for authsu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

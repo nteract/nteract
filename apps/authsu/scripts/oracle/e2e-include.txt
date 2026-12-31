@@ -1,0 +1,3 @@
+# Include rules for running <repo_root>/../authsu/e2e against the built Rust/WASM Worker.
+# One Go regexp per line (joined with | into -run); # starts a comment.
+^TestFirstRun

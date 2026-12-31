@@ -1,5 +1,10 @@
 [workspace]
 members = [
+    "crates/policy",
+    "crates/input",
+    "crates/http",
+    "crates/store",
+    "crates/auth",
     "crates/app",
     "crates/worker",
 ]
@@ -14,6 +19,14 @@ publish = false
 [workspace.dependencies]
 # Pinned to match the monorepo lockfile and cached wasm-pack binary.
 wasm-bindgen = "=0.2.118"
+wasm-bindgen-futures = "0.4"
+base64 = "0.22"
+js-sys = "0.3"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

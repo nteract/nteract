@@ -1,38 +1,133 @@
-//! Core authsu application logic.
+//! Feature handlers and async request composition root for `authsu`.
 //!
-//! Keep this crate free of platform bindings and runtime I/O so it stays fast
-//! to test on the host and straightforward to verify with Verus.
+//! ## Workspace crate DAG (enforced at compile time by Cargo)
+//!
+//! - `authsu-policy` — zero-dependency, Verus-verifiable policy decisions and state machines.
+//! - `authsu-input` — cohesive parse-don't-validate inbound value types and secret/config readers.
+//! - `authsu-http` — pure HTTP framing, CORS, prechecks, and structured `ApiError`.
+//! - `authsu-store` — all SQL statements, `RowDecoder`, `BatchExec` port, and `Store`.
+//! - `authsu-auth` — `RouteTable`, credential/access boundary, and `RequestContext`.
+//! - `authsu-app` — feature handlers (`health`, `firstrun`, ...) and [`handle_fetch`] composition root.
+//! - `authsu-worker` — thin `wasm-bindgen` / `wasm-bindgen-futures` shim.
 
-/// Pure HTTP response value returned by the application boundary.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Response {
-    /// HTTP status code.
-    pub status: u16,
-    /// `Content-Type` header value.
-    pub content_type: &'static str,
-    /// UTF-8 response body.
-    pub body: String,
-}
+pub mod firstrun;
+pub mod health;
 
-impl Response {
-    /// Construct a JSON response.
-    #[must_use]
-    pub fn json(status: u16, body: impl Into<String>) -> Self {
-        Self {
-            status,
-            content_type: "application/json; charset=utf-8",
-            body: body.into(),
+pub use authsu_auth as auth;
+pub use authsu_http as http;
+pub use authsu_input as input;
+pub use authsu_policy as policy;
+pub use authsu_store as store;
+
+use std::sync::OnceLock;
+
+use authsu_auth::{RequestBody, RequestContext, RouteSpec, RouteTable, RouteTableError};
+use authsu_http::cors::{self, CorsDecision, CorsPaths};
+use authsu_http::{ApiError, ErrorKind, RequestMeta, Response};
+use authsu_input::Env;
+use authsu_store::{BatchExec, Store};
+
+static ROUTES: OnceLock<Result<RouteTable<RouteId>, RouteTableError>> = OnceLock::new();
+static CORS_PATHS: CorsPaths = CorsPaths::EMPTY;
+
+macro_rules! define_routes {
+    ($( $id:ident => ($spec:expr, $handler:path) ),* $(,)?) => {
+        /// Compile-time route identifier for static, allocation-free dispatch.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum RouteId {
+            $(
+                #[doc = concat!("Route handled by `", stringify!($handler), "`.")]
+                $id,
+            )*
         }
-    }
+
+        const ROUTE_SPECS: &[RouteSpec<RouteId>] = &[
+            $( $spec.with_handle(RouteId::$id), )*
+        ];
+
+        async fn dispatch_route(
+            id: RouteId,
+            ctx: &RequestContext<'_>,
+        ) -> Result<Response, ApiError> {
+            match id {
+                $( RouteId::$id => $handler(ctx).await, )*
+            }
+        }
+    };
 }
 
-/// Handle an incoming HTTP request.
+define_routes! {
+    Health => (health::ROUTE, health::handle_health),
+    FirstRunStatus => (firstrun::ROUTE, firstrun::handle_status),
+}
+
+/// Build and validate the service's full route table.
+pub fn try_build_route_table() -> Result<RouteTable<RouteId>, RouteTableError> {
+    RouteTable::new(ROUTE_SPECS.iter().copied())
+}
+
+/// Return the cached route table or its construction error for this isolate.
+pub fn route_table() -> Result<&'static RouteTable<RouteId>, &'static RouteTableError> {
+    ROUTES.get_or_init(try_build_route_table).as_ref()
+}
+
+/// Build the service's CORS path configuration.
 #[must_use]
-pub fn handle_request(method: &str, path: &str) -> Response {
-    match (method, path) {
-        ("GET", "/health") => Response::json(200, r#"{"ok":true,"service":"authsu"}"#),
-        (_, "/health") => Response::json(405, r#"{"error":"method_not_allowed"}"#),
-        _ => Response::json(404, r#"{"error":"not_found"}"#),
+pub const fn cors_paths() -> CorsPaths {
+    CorsPaths::EMPTY
+}
+
+/// Handle a single incoming HTTP request asynchronously over platform ports.
+pub async fn handle_fetch(
+    req: &RequestMeta,
+    body: &dyn RequestBody,
+    db: &dyn BatchExec,
+    env: &dyn Env,
+) -> Response {
+    handle_fetch_with_routes(route_table(), &CORS_PATHS, req, body, db, env).await
+}
+
+/// Handle a single incoming HTTP request against an explicit route table and CORS config.
+pub async fn handle_fetch_with(
+    routes: &RouteTable<RouteId>,
+    paths: &CorsPaths,
+    req: &RequestMeta,
+    body: &dyn RequestBody,
+    db: &dyn BatchExec,
+    env: &dyn Env,
+) -> Response {
+    handle_fetch_with_routes(Ok(routes), paths, req, body, db, env).await
+}
+
+async fn handle_fetch_with_routes(
+    routes: Result<&RouteTable<RouteId>, &RouteTableError>,
+    paths: &CorsPaths,
+    req: &RequestMeta,
+    body: &dyn RequestBody,
+    db: &dyn BatchExec,
+    env: &dyn Env,
+) -> Response {
+    match cors::evaluate(req, paths, env) {
+        CorsDecision::ShortCircuit(response) => response,
+        CorsDecision::Continue(cors_headers) => {
+            let mut resp = match routes {
+                Ok(routes) => {
+                    let ctx = RequestContext {
+                        req,
+                        env,
+                        store: Store::new(db),
+                    };
+                    routes.dispatch(&ctx, body, dispatch_route).await
+                }
+                Err(error) => Response::from_error(
+                    req,
+                    &ApiError::new(ErrorKind::Internal, "invalid_route_table", "internal error")
+                        .with_cause(error.to_string()),
+                ),
+            };
+            cors::apply_headers(&mut resp, cors_headers);
+            resp
+        }
     }
 }
 
@@ -41,39 +136,78 @@ pub fn handle_scheduled(_cron: &str) {}
 
 #[cfg(test)]
 mod tests {
-    use super::{handle_request, handle_scheduled, Response};
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
 
-    #[test]
-    fn json_sets_status_content_type_and_body() {
-        let res = Response::json(200, r#"{"ok":true}"#);
-        assert_eq!(res.status, 200);
-        assert_eq!(res.content_type, "application/json; charset=utf-8");
-        assert_eq!(res.body, r#"{"ok":true}"#);
+    use authsu_auth::{BodyFuture, BodyReadError, RequestBody, RouteTableError};
+    use authsu_http::cors::CorsPaths;
+    use authsu_http::{Method, RequestMeta};
+    use authsu_input::{Env, VAR_UI_ORIGIN};
+    use authsu_store::{BatchExec, BatchFuture, Statement};
+
+    use super::handle_fetch_with_routes;
+
+    struct UnusedBody;
+
+    impl RequestBody for UnusedBody {
+        fn read<'a>(&'a self, _limit: usize) -> BodyFuture<'a> {
+            Box::pin(async { Err(BodyReadError::Failed("unexpected body read".into())) })
+        }
+    }
+
+    struct UnusedDb;
+
+    impl BatchExec for UnusedDb {
+        fn exec<'a>(&'a self, _statements: &'a [Statement]) -> BatchFuture<'a> {
+            Box::pin(async {
+                Err(authsu_store::BatchExecError::Protocol(
+                    "unexpected query".into(),
+                ))
+            })
+        }
+    }
+
+    struct UiEnv;
+
+    impl Env for UiEnv {
+        fn get(&self, name: &str) -> Option<String> {
+            (name == VAR_UI_ORIGIN).then(|| "https://app.susu.dev".to_owned())
+        }
     }
 
     #[test]
-    fn health_returns_ok() {
-        let res = handle_request("GET", "/health");
-        assert_eq!(res.status, 200);
-        assert_eq!(res.body, r#"{"ok":true,"service":"authsu"}"#);
-    }
-
-    #[test]
-    fn health_rejects_non_get() {
-        let res = handle_request("POST", "/health");
-        assert_eq!(res.status, 405);
-        assert_eq!(res.body, r#"{"error":"method_not_allowed"}"#);
-    }
-
-    #[test]
-    fn unknown_path_returns_not_found() {
-        let res = handle_request("GET", "/does-not-exist");
-        assert_eq!(res.status, 404);
-        assert_eq!(res.body, r#"{"error":"not_found"}"#);
-    }
-
-    #[test]
-    fn scheduled_is_a_noop_stub() {
-        handle_scheduled("*/10 * * * *");
+    fn invalid_route_table_returns_redacted_error_with_cors() -> Result<(), &'static str> {
+        let error = RouteTableError::DuplicateRoute {
+            method: Method::Get,
+            path: "/healthz",
+        };
+        let mut request = RequestMeta::get("/healthz");
+        request.origin = Some("https://app.susu.dev".to_owned());
+        let mut future = Box::pin(handle_fetch_with_routes(
+            Err(&error),
+            &CorsPaths::EMPTY,
+            &request,
+            &UnusedBody,
+            &UnusedDb,
+            &UiEnv,
+        ));
+        let Poll::Ready(response) = future
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        else {
+            return Err("request unexpectedly suspended");
+        };
+        assert_eq!(response.status, 500);
+        assert_eq!(
+            response.body,
+            br#"{"error":{"code":"internal","message":"internal error"}}"#
+        );
+        assert_eq!(
+            response.header("Access-Control-Allow-Origin"),
+            Some("https://app.susu.dev")
+        );
+        assert_eq!(response.log_events[0].code, "invalid_route_table");
+        assert!(response.log_events[0].detail.contains("declared twice"));
+        Ok(())
     }
 }

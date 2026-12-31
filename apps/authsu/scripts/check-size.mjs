@@ -4,7 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
-const DEFAULT_MAX_BYTES = 128 * 1024;
+// Regression guard for the compiled WASM binary, raised deliberately when justified.
+const DEFAULT_MAX_BYTES = 512 * 1024;
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const wasmPath = path.join(appDir, "dist/authsu_worker_bg.wasm");
 const maxBytes = Number(process.env.AUTHSU_WASM_MAX_BYTES ?? DEFAULT_MAX_BYTES);

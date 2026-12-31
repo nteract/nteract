@@ -1,0 +1,18 @@
+[package]
+name = "authsu-store"
+description = "SQL statements, typed row decoding, and D1/SQLite error classification for authsu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+authsu-policy = { path = "../policy" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+rusqlite = { workspace = true }
+
+[lints]
+workspace = true
