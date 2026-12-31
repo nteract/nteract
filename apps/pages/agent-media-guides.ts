@@ -210,7 +210,7 @@ ${edit("derive-daily-001", [
 Steps run in this order, each optional: where; group_by and every with aggregate; select; sort; first or last.
 
 - where: every condition must hold. op is ${FILTER_OPS.map((op) => `\`${op}\``).join(", ")}; \`in\` takes values, \`null\` and \`not_null\` take neither, the rest take value. Compare dates to an ISO date or time.
-- group_by: a list of columns. every: \`{column, step}\` with step ${DERIVE_STEPS.join(", ")}, in UTC. Each step from the first to the last gets a row in each group. A step with no rows has count 0 and null for the rest.
+- group_by: a list of columns. every: \`{column, step}\` with step ${DERIVE_STEPS.join(", ")}, in UTC. Each step from the first to the last gets a row in each group. A step with no rows is null in every aggregate, count included: a gap, not a zero.
 - aggregate: a list of \`{fn, column, as}\`, fn ${DERIVE_AGGREGATES.join(", ")}. A boolean column counts as 1 and 0, so its mean is a rate.
 - select: the columns to keep, without grouping. sort: a list of \`{column, order}\`, order asc or desc.
 

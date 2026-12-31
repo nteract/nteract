@@ -324,9 +324,9 @@ function take(column: Column, rows: ArrayLike<number>): Vector {
 
 /**
  * One row per group. With `every`, one row per step from the first step any
- * kept row falls in to the last, in each group: a step with no rows has a
- * count of 0 and null for every other aggregate, so a day nobody measured
- * stays visible. Rows are in step order, then in the order groups first
+ * kept row falls in to the last, in each group: a step with no rows is null in
+ * every aggregate, counts included, so a day nobody measured is a gap and
+ * never a zero. Rows are in step order, then in the order groups first
  * appear. A row with no date falls in no step and is left out.
  */
 function grouped(table: Table, rows: Uint32Array, definition: DeriveDefinition): Table {
@@ -419,9 +419,12 @@ function aggregated(
 ): Vector {
   const counts = new Int32Array(length);
   if (!column || fn === "count") {
-    for (let at = 0; at < rows.length; at++)
+    const valid = new Uint8Array(length);
+    for (let at = 0; at < rows.length; at++) {
+      valid[cells[at]] = 1;
       if (!column || present(column, rows[at])) counts[cells[at]]++;
-    return fixed(new Int32(), counts);
+    }
+    return fixed(new Int32(), counts, valid);
   }
   const { kind, name, type, values } = column;
   if (fn === "min" || fn === "max") {

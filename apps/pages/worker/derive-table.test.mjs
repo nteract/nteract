@@ -106,7 +106,7 @@ test("kept rows keep their exact column types, and select orders the columns", (
   );
 });
 
-test("a day with no rows is a row with a count of zero and no other value", () => {
+test("a day with no rows is a row with no values, and a count is never a zero for it", () => {
   const daily = rows({
     every: { column: "at", step: "day" },
     aggregate: [
@@ -127,7 +127,7 @@ test("a day with no rows is a row with a count of zero and no other value", () =
     [
       ["2026-11-01", 2, 0.5, 30, 4],
       ["2026-11-02", 1, 0, 30, null],
-      ["2026-11-03", 0, null, null, null],
+      ["2026-11-03", null, null, null, null],
       ["2026-11-04", 2, 1, 90, 2.5],
     ],
   );
@@ -158,6 +158,28 @@ test("groups and steps combine, in step order then first-seen order", () => {
     ],
   );
   assert.equal(rows({ group_by: ["model"], aggregate: [{ fn: "count" }], last: 1 }).length, 1);
+});
+
+test("a month of five-minute rows sums by day, with a gap for each day that has none", () => {
+  const start = Date.UTC(2026, 9, 28);
+  const samples = Array.from({ length: 32 * 288 }, (_, i) => i).filter(
+    (i) => ![9, 20].includes(Math.floor(i / 288)),
+  );
+  const input = parquetFromTable({
+    at: times(samples.map((i) => new Date(start + i * 300_000).toISOString())),
+    n: makeVector(Int32Array.from(samples, (i) => i % 7)),
+  });
+  const daily = rows(
+    { every: { column: "at", step: "day" }, aggregate: [{ fn: "sum", column: "n", as: "n" }] },
+    input,
+  );
+  const expected = Array.from({ length: 32 }, () => null);
+  for (const i of samples) expected[Math.floor(i / 288)] += i % 7;
+  assert.deepEqual(
+    daily.map(({ n }) => (n === null ? null : Number(n))),
+    expected,
+  );
+  assert.equal(new Date(daily[0].at).getTime(), start);
 });
 
 test("weeks start on Monday and months on the first, before 1970 too", () => {
