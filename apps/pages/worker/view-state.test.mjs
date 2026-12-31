@@ -468,6 +468,9 @@ test("browser patches only scan the journal after an interrupted state write on 
   lists.resetCalls();
   assert.equal((await write(h.host, 0.4)).body.state_seq, 4);
   assert.equal(scans(), 1);
+  const retry = await edit(0.3, "interrupted");
+  assert.equal(retry.status, 200, JSON.stringify(retry.body));
+  assert.equal(h.host.stateDoc().seq, 4, "retry replays the receipt without another edit");
   assert.equal((await write(h.host, 0.5)).body.state_seq, 5);
   assert.equal(scans(), 1);
 
