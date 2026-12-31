@@ -1,6 +1,6 @@
 import { SUGGESTED_PAGE_TITLE } from "./shared/page-title.ts";
 import type { ImageManifest } from "./model/read-content.ts";
-import { pagePath, pageThreadUrl, readPageRoute } from "./shared/routes.ts";
+import { pagePath, pageThreadUrl, projectPath, readPageRoute } from "./shared/routes.ts";
 import { hasNonce } from "./model/nonce.ts";
 import { pagesPublicOrigin } from "./shared/public-origin.ts";
 import {
@@ -67,6 +67,7 @@ export type ToolAnnotations = {
 };
 export type McpToolDescriptor = {
   name: string;
+  title: string;
   description: string;
   inputSchema: {
     type: "object";
@@ -343,6 +344,29 @@ const accessRevision = { ...integer, description: "From get_access." };
 const accessPrincipal = { ...string, description: "From access read; never guess." };
 const accessRole = clearable(["viewer", "commenter", "editor"]);
 
+/** Human-readable titles for MCP clients (2025-06-18+, 2026-07-28, ChatGPT). */
+const TOOL_TITLES: Readonly<Record<string, string>> = Object.freeze({
+  get_access: "Get access",
+  manage_access: "Manage access",
+  list_pages: "List Pages",
+  search_pages: "Search Pages",
+  create_page: "Create Page",
+  read_page: "Read Page",
+  read_asset: "Read asset",
+  read_page_changes: "Read Page changes",
+  list_page_comments: "List comments",
+  create_page_asset_upload: "Upload asset",
+  edit_page: "Edit Page",
+  manage_page_comment: "Manage comments",
+  list_projects: "List Projects",
+  manage_project: "Manage Project",
+  delete_project: "Delete Project",
+  delete_page: "Trash Page",
+  restore_page: "Restore Page",
+  move_page: "Move Page",
+  purge_page: "Permanently delete Page",
+});
+
 const tool = (
   name: string,
   description: string,
@@ -353,11 +377,14 @@ const tool = (
 ): McpToolDescriptor => {
   if (!annotations || HINTS.some((hint) => typeof annotations[hint] !== "boolean"))
     throw Error(`${name} must declare ${HINTS.join(", ")}`);
+  const title = TOOL_TITLES[name];
+  if (!title) throw Error(`${name} must declare a title in TOOL_TITLES`);
   const content = PROJECT_CONTENT_TOOLS.has(name);
   if (content && (properties["page_id"] !== page || properties["project_id"] !== undefined))
     throw Error(`${name} takes page_id, and project_id only as the content selector`);
   return {
     name,
+    title,
     description,
     inputSchema: {
       type: "object",
@@ -730,6 +757,7 @@ const CACHE_HINTS = Object.freeze({
   "server/discover": { ttlMs: 60_000, cacheScope: "private" as const },
   "tools/list": { ttlMs: 60_000, cacheScope: "private" as const },
   "resources/list": { ttlMs: 0, cacheScope: "private" as const },
+  "resources/templates/list": { ttlMs: 60_000, cacheScope: "private" as const },
   "resources/read": { ttlMs: 0, cacheScope: "private" as const },
 });
 
@@ -1116,6 +1144,7 @@ export async function handleMcp(
   // deployment configuration identifies the public browser/resource origin.
   const origin = pagesPublicOrigin(env);
   let oversizedChangeRequestId = false;
+  let headerMismatch = false;
   const tooLarge = () =>
     securityHeaders(
       Response.json(
@@ -1144,6 +1173,10 @@ export async function handleMcp(
         await response.body?.cancel();
         return tooLarge();
       }
+      if (headerMismatch && response.status === 200)
+        return securityHeaders(
+          new Response(response.body, { status: 400, headers: response.headers }),
+        );
       return securityHeaders(response);
     } finally {
       await handler.close();
@@ -1485,11 +1518,51 @@ export async function handleMcp(
         ...(typeof next_cursor === "string" && { nextCursor: next_cursor }),
       };
     });
+    server.setRequestHandler("resources/templates/list", async () => ({
+      resourceTemplates: [
+        {
+          uriTemplate: `${origin}/p/{page_id}`,
+          name: "Page",
+          title: "Page",
+          description: "A Page document as JSON.",
+          mimeType: "application/json",
+        },
+        {
+          uriTemplate: `${origin}/project/{project_id}`,
+          name: "Project",
+          title: "Project",
+          description: "A Project content document as JSON.",
+          mimeType: "application/json",
+        },
+      ],
+    }));
     server.setRequestHandler("resources/read", async ({ params }, ctx) => {
       const url = new URL(params.uri);
       const route = readPageRoute(url.href);
-      // A Page's resource uri is its bare link; a tool result's url, which may
-      // add the title's slug, reads the same Page.
+      // A Page or Project resource uri is its bare link; a tool result's url,
+      // which may add the title's slug, reads the same document.
+      if (url.origin === origin && route.kind === "project") {
+        if (
+          url.href !== origin + route.path &&
+          url.href !== origin + projectPath(route.projectId, route.slug)
+        )
+          throw Error("Unknown Project resource");
+        const result = await invoke(
+          "read_page",
+          { project_id: route.projectId },
+          withClient({ kind: "resource" }, ctx),
+        );
+        if (!result.ok) throw Error("Project access denied");
+        return {
+          contents: [
+            {
+              uri: params.uri,
+              mimeType: "application/json",
+              text: await result.text(),
+            },
+          ],
+        };
+      }
       if (
         url.origin !== origin ||
         route.kind !== "page" ||
@@ -1518,9 +1591,8 @@ export async function handleMcp(
     return server;
   }
 
-  /** The `events/*` methods (worker/mcp-events.ts). The SDK's own Events
-   * extension answers only 2026-07-28 clients and keeps deliveries in process
-   * memory, so these run on the plain request handlers instead. */
+  /** Plain request handlers serve both the ChatGPT draft and the official
+   * extension. The Catalog owns the leases and delivery queue across restarts. */
   function serveEvents(
     server: Server,
     modern: boolean,
@@ -1534,17 +1606,48 @@ export async function handleMcp(
     }));
     for (const [method, operation] of Object.entries(EVENT_METHODS))
       server.setRequestHandler(method, { params: ANY_PARAMS }, async (params, ctx) => {
-        const named = request.headers.get("Mcp-Name");
-        // The beta asks for this header. A client that leaves it out is still
-        // served, because ChatGPT's draft never mentions it.
-        if (modern && named !== null && headerText(named) !== params["name"])
-          throw new ProtocolError(HEADER_MISMATCH, "Mcp-Name does not match params.name");
         const envelope: Record<string, unknown> = ctx.mcpReq.envelope ?? {};
         const capabilities = envelope[CLIENT_CAPABILITIES_META_KEY] as
           | { extensions?: Record<string, unknown> }
           | undefined;
         const dialect: EventsDialect =
           modern && capabilities?.extensions?.[EVENTS_EXTENSION_ID] ? "beta" : "draft";
+        if (modern) {
+          const bodyName = typeof params["name"] === "string" ? params["name"] : undefined;
+          const named = request.headers.get("Mcp-Name");
+          let mismatch: { header: string; body: string } | null = null;
+          if (named === null) {
+            // SEP-3415 requires Mcp-Name on events/{poll,subscribe,unsubscribe}.
+            // ChatGPT's draft never mentions it, so draft clients may omit it.
+            if (dialect === "beta" && bodyName !== undefined) {
+              mismatch = {
+                header: "(missing)",
+                body: `the body carries params.name="${bodyName}" but the required Mcp-Name header is absent`,
+              };
+            }
+          } else {
+            const decoded = decodeHeaderText(named);
+            if (decoded === undefined) {
+              mismatch = {
+                header: named.trim(),
+                body: "the Mcp-Name header carries an invalid Base64 sentinel value",
+              };
+            } else if (bodyName !== undefined && decoded !== bodyName) {
+              mismatch = {
+                header: named.trim(),
+                body: `the body carries params.name="${bodyName}" but the Mcp-Name header names "${decoded}"`,
+              };
+            }
+          }
+          if (mismatch) {
+            headerMismatch = true;
+            throw new ProtocolError(
+              HEADER_MISMATCH,
+              `Bad Request: the request headers and body disagree: ${mismatch.body}`,
+              { mismatch },
+            );
+          }
+        }
         const response = await invoke(
           operation,
           { dialect, params },
@@ -1587,14 +1690,18 @@ const ANY_PARAMS: StandardSchemaV1<Record<string, unknown>> = {
 };
 
 /** A header value, out of the transport's `=?base64?…?=` form when it is in
- * it. */
-function headerText(value: string): string {
-  const encoded = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/.exec(value.trim())?.[1];
-  if (encoded === undefined) return value.trim();
+ * it, or `undefined` when it carries a malformed Base64 sentinel. */
+function decodeHeaderText(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith("=?base64?")) return trimmed;
+  const encoded = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/.exec(trimmed)?.[1];
+  if (encoded === undefined || encoded.length % 4 !== 0) return undefined;
   try {
-    return new TextDecoder().decode(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)));
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)),
+    );
   } catch {
-    return value;
+    return undefined;
   }
 }
 

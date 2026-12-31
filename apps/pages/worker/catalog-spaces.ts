@@ -87,6 +87,7 @@ export interface CatalogSpacesHost {
   readonly storage: ReturnType<typeof countedStorage<DurableObjectStorage>>;
   projectReads: ReturnType<typeof projectReads>;
   scans: ReturnType<typeof locationScanMemo>;
+  events(options: { cleanup: true }): { projectGone(projectId: string): Promise<void> } | null;
   locationShape(): Promise<unknown>;
   requirePageRoom(limit: number): Promise<void>;
   indexInBackground(principal: string, items: OwnedIndexItem[], marks: PageIndexMark[]): void;
@@ -858,6 +859,9 @@ export async function runDeletionEffect(
         await storage.put(key, intent);
       }
     case "forget_catalog": {
+      // The content is permanently gone. Unlike hide_project, this step
+      // cannot roll back, and a retry can safely end the subscriptions again.
+      await host.events({ cleanup: true })?.projectGone(intent.spaceId);
       const now = new Date().toISOString();
       const current = { state: "deleted", revision: (intent.contentRevision ?? 0) + 1 };
       const item = await lifecycleIndexItem(storage, intent.documentId, current, now);

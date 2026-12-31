@@ -339,16 +339,34 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
       allowed,
     );
   }
-  /** One MCP Events call, as ChatGPT makes it. */
-  async function events(token, method, params) {
+  /** The draft and the 2026-07-28 extension on the same MCP endpoint. */
+  async function events(token, method, params, beta = false) {
+    const version = "2026-07-28";
+    const meta = {
+      "io.modelcontextprotocol/protocolVersion": version,
+      "io.modelcontextprotocol/clientInfo": { name: "Pages OAuth E2E", version: "1" },
+      "io.modelcontextprotocol/clientCapabilities": {
+        extensions: { "io.modelcontextprotocol/events": {} },
+      },
+    };
     const response = await localFetch(endpoint, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
+        ...(beta && {
+          "MCP-Protocol-Version": version,
+          "Mcp-Method": method,
+          "Mcp-Name": params.name,
+        }),
       },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method,
+        params: beta ? { ...params, _meta: meta } : params,
+      }),
     });
     const { result, error } = await response.json();
     assert.equal(error, undefined, `${method}: ${JSON.stringify(error)}`);
@@ -366,15 +384,15 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
   });
   const webhooks = async () => (await localFetch(origin + "/e2e/webhooks")).json();
   /** The owner comments in the browser. */
-  async function personComments(body) {
+  async function personComments(body, address = { page_id: pageId }) {
     const read = await sessionApi(owner, "/api/tools", {
       operation: "read_page",
-      arguments: { page_id: pageId },
+      arguments: address,
     });
     const added = await sessionApi(owner, "/api/tools", {
       operation: "manage_page_comment",
       arguments: {
-        page_id: pageId,
+        ...address,
         action: "add",
         node_id: read.body.outline.entries[0].node_id,
         body,
@@ -384,12 +402,18 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     });
     assert.equal(added.status, 200, JSON.stringify(added.body));
   }
-  /** The signed webhook for a comment, once it arrives. */
-  async function webhookFor(text) {
+  /** Wait for a signed draft comment or beta control envelope. */
+  async function webhookFor(text, subscriptionId) {
     for (let tries = 0; tries < 60; tries++) {
       for (const { body, headers } of await webhooks()) {
         const event = JSON.parse(body);
-        if (event.data?.text !== text) continue;
+        if (subscriptionId) {
+          if (headers["X-MCP-Subscription-Id"] !== subscriptionId || event.type !== text) continue;
+          assert.ok(headers["webhook-id"].startsWith(`msg_${text}_`));
+        } else {
+          if (event.data?.text !== text) continue;
+          assert.equal(headers["webhook-id"], event.eventId);
+        }
         const signed = createHmac("sha256", Buffer.from(webhookSecret.slice(6), "base64"))
           .update(`${headers["webhook-id"]}.${headers["webhook-timestamp"]}.${body}`)
           .digest("base64");
@@ -398,7 +422,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
       }
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    throw new Error(`No webhook arrived for the comment "${text}"`);
+    throw new Error(`No webhook arrived for "${text}"`);
   }
   async function access(action) {
     const current = await sessionApi(owner, `/api/access?page=${pageId}`);
@@ -608,6 +632,39 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
     assert.deepEqual(
       (await events(ownerToken(), "events/list", {})).events.map(({ name }) => name),
       ["comment.created", "page.updated"],
+    );
+    const { project_id } = await call(ownerClient, "manage_project", {
+      action: "create",
+      title: "Events fixture",
+      nonce: crypto.randomUUID(),
+    });
+    assert.ok(project_id);
+    const betaSubscription = {
+      name: "comment.created",
+      arguments: { project_id },
+      delivery: {
+        ...subscription().delivery,
+        url: "https://receiver.example.com/e2e/reject-event",
+      },
+    };
+    const beta = await events(ownerToken(), "events/subscribe", betaSubscription, true);
+    await personComments("Project question", { project_id });
+    const gap = await webhookFor("gap", beta.id);
+    assert.match(gap.cursor, /^e1-/);
+    const { preview_token } = await call(ownerClient, "delete_project", {
+      project_id,
+      action: "preview",
+    });
+    await call(ownerClient, "delete_project", {
+      project_id,
+      action: "confirm",
+      preview_token,
+      nonce: crypto.randomUUID(),
+    });
+    const ended = await webhookFor("terminated", beta.id);
+    assert.equal(ended.error.code, -32024);
+    complete(
+      "A beta Project subscriber receives signed gap and termination notices through the workerd alarm",
     );
     const { cursor } = await events(ownerToken(), "events/poll", { name: "comment.created" });
     await events(ownerToken(), "events/subscribe", subscription());

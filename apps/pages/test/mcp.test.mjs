@@ -64,10 +64,15 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // does not edit this line. Raise it only as a decision about what agents pay.
 // Connections a person granted sharing carry two more tools and pay for them.
 const TOOL_CATALOG_BUDGET = 20_500;
-const SHARING_CATALOG_BUDGET = 21_500;
+// Includes human-readable tool `title` fields (MCP 2025-06-18+/2026-07-28).
+const SHARING_CATALOG_BUDGET = 22_000;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {
+  for (const descriptor of listedTools({ PAGES_RENDER_LINKS: "true" }, opted)) {
+    assert.equal(typeof descriptor.title, "string", `${descriptor.name} title`);
+    assert.ok(descriptor.title.trim().length > 0, `${descriptor.name} non-empty title`);
+  }
   for (const [label, config] of [
     ["default (search on)", {}],
     ["search off", { PAGES_SEARCH_INDEX: "false" }],

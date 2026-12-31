@@ -911,38 +911,62 @@ export function inboxArrivals(
   {
     after,
     pageId = null,
+    pageIds = null,
     people,
     limit,
-  }: { after: number; pageId?: string | null; people: boolean; limit: number },
+  }: {
+    after: number;
+    pageId?: string | null;
+    pageIds?: readonly string[] | null;
+    people: boolean;
+    limit: number;
+  },
 ): InboxArrival[] {
-  return storage.sql
-    .exec<StoredThread & { last_agent: number }>(
-      `SELECT t.*, p.title, p.source FROM comment_inbox_threads t
-      JOIN comment_inbox_pages p ON p.page_id = t.page_id
-      WHERE t.activity_seq > ? AND (? IS NULL OR t.page_id = ?) AND (? = 0 OR t.last_agent = 0)
-      ORDER BY t.activity_seq LIMIT ?`,
-      after,
-      pageId,
-      pageId,
-      people ? 1 : 0,
-      limit,
-    )
-    .toArray()
-    .map((row) => ({
-      activity_seq: row.activity_seq,
-      page_id: row.page_id,
-      title: row.title,
-      source: row.source,
-      thread_id: row.thread_id,
-      status: row.status,
-      quote: row.quote,
-      message_count: row.message_count,
-      message_id: row.last_message_id,
-      created_at: row.last_created_at,
-      author: validAuthor(JSON.parse(row.last_author)),
-      by_agent: Boolean(row.last_agent),
-      preview: row.last_preview,
-    }));
+  if (pageIds !== null && pageIds.length === 0) return [];
+  const rows =
+    pageIds !== null
+      ? storage.sql
+          .exec<StoredThread & { last_agent: number }>(
+            `SELECT t.*, p.title, p.source FROM comment_inbox_threads t
+            JOIN comment_inbox_pages p ON p.page_id = t.page_id
+            WHERE t.activity_seq > ?
+              AND t.page_id IN (SELECT value FROM json_each(?))
+              AND (? = 0 OR t.last_agent = 0)
+            ORDER BY t.activity_seq LIMIT ?`,
+            after,
+            JSON.stringify(pageIds),
+            people ? 1 : 0,
+            limit,
+          )
+          .toArray()
+      : storage.sql
+          .exec<StoredThread & { last_agent: number }>(
+            `SELECT t.*, p.title, p.source FROM comment_inbox_threads t
+            JOIN comment_inbox_pages p ON p.page_id = t.page_id
+            WHERE t.activity_seq > ? AND (? IS NULL OR t.page_id = ?) AND (? = 0 OR t.last_agent = 0)
+            ORDER BY t.activity_seq LIMIT ?`,
+            after,
+            pageId,
+            pageId,
+            people ? 1 : 0,
+            limit,
+          )
+          .toArray();
+  return rows.map((row) => ({
+    activity_seq: row.activity_seq,
+    page_id: row.page_id,
+    title: row.title,
+    source: row.source,
+    thread_id: row.thread_id,
+    status: row.status,
+    quote: row.quote,
+    message_count: row.message_count,
+    message_id: row.last_message_id,
+    created_at: row.last_created_at,
+    author: validAuthor(JSON.parse(row.last_author)),
+    by_agent: Boolean(row.last_agent),
+    preview: row.last_preview,
+  }));
 }
 
 /**

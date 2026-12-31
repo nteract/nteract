@@ -5,9 +5,9 @@
  * and mcp-event-store.ts holds the state.
  *
  * How an event leaves. A Page host tells the Catalog of a comment or a content
- * change (the comment inbox push, the content activity report). In the same
- * synchronous step the Catalog turns it into one stored message per matching
- * subscription (publish) and arms its alarm. Only the alarm sends (deliver),
+ * change (the comment inbox push, the content activity report). The Catalog
+ * queues matching messages, recording a retry before it consults Project
+ * membership (publish). Only the alarm sends queued messages (deliver),
  * so a message has one path whether it goes out at once, is retried, or
  * outlives the object that queued it.
  *
@@ -17,7 +17,7 @@
  * title. Poll has a caller, so it confirms the Page and carries both.
  *
  * When a subscription ends. At `expiresAt`, at `events/unsubscribe`, or before
- * the next message once the OAuth grant it was made under is revoked. Any
+ * the next message once its Project is deleted or its OAuth grant revoked. Any
  * other credential cannot be checked later, so its lease is short.
  */
 import { pageThreadUrl, pageUrl } from "../shared/routes.ts";
@@ -37,6 +37,8 @@ import {
 import { eventWebhooksEnabled, type EventsEnv } from "./mcp-events-gate.ts";
 import {
   callbackVerified,
+  advanceDelivery,
+  deferPublication,
   deleteSubscription,
   dueDeliveries,
   enqueue,
@@ -46,15 +48,14 @@ import {
   forgetPage,
   liveSubscriptions,
   migrateEvents,
-  moveDelivery,
   nextDue,
   pageArrivals,
   pagePosition,
   postpone,
   readSubscription,
-  recordOutcome,
   recordPageUpdate,
   rememberCallback,
+  terminate,
   watermark,
   writeSubscription,
   type Delivery,
@@ -110,6 +111,7 @@ export const eventBounds = {
 const MAX_ANSWER_BYTES = 4096;
 
 export type EventsAccess = "ok" | "denied" | "unavailable";
+type ProjectSnapshot = { pages: Set<string>; current: () => boolean };
 export type EventsHostOptions = {
   storage: EventsStorage;
   env: EventsEnv;
@@ -118,6 +120,8 @@ export type EventsHostOptions = {
   /** Arm the object's alarm for `at` (ms). */
   arm: (at: number) => Promise<void>;
   grantActive: (grantId: string) => Promise<boolean>;
+  /** Active Page IDs belonging to an owned Project, or null if not owned. */
+  projectPages?: (projectId: string) => Promise<ProjectSnapshot | null>;
   send: SendWebhook;
   now?: () => number;
   onError?: (error: unknown) => void;
@@ -176,11 +180,12 @@ export class EventsHost {
 
   /** Whether the account uses events, without creating anything. */
   get active(): boolean {
-    return (this.#exists ||= eventsExist(this.storage));
+    if (!this.#exists && eventsExist(this.storage)) this.#open();
+    return this.#exists;
   }
 
   #open() {
-    if (!this.active) migrateEvents(this.storage);
+    if (!this.#exists) migrateEvents(this.storage);
     this.#exists = true;
   }
 
@@ -221,34 +226,56 @@ export class EventsHost {
     args: EventArguments,
     after: number,
     limit: number,
+    projectPages: readonly string[] | null = null,
   ): { owned: boolean; event: (withText: boolean) => EventRecord }[] {
     const pageId = args.page_id ?? null;
     if (name === PAGE_UPDATED)
-      return pageArrivals(this.storage, { after, pageId, limit }).map((row) => ({
-        owned: true,
-        event: () => ({
-          position: row.position,
-          key: JSON.stringify(["page", row.page_id, row.updated_at]),
-          page_id: row.page_id,
-          timestamp: row.updated_at,
-          data: {
+      return pageArrivals(this.storage, { after, pageId, pageIds: projectPages, limit }).map(
+        (row) => ({
+          owned: true,
+          event: () => ({
+            position: row.position,
+            key: JSON.stringify(["page", row.page_id, row.updated_at]),
             page_id: row.page_id,
-            page_title: row.title,
-            url: pageUrl(this.options.origin(), row),
-            updated_at: row.updated_at,
-          },
+            timestamp: row.updated_at,
+            data: {
+              page_id: row.page_id,
+              page_title: row.title,
+              url: pageUrl(this.options.origin(), row),
+              updated_at: row.updated_at,
+            },
+          }),
         }),
-      }));
+      );
     if (!commentInboxExists(this.storage)) return [];
     return inboxArrivals(this.storage, {
       after,
       pageId,
+      pageIds: projectPages,
       people: args.from !== "anyone",
       limit,
     }).map((row) => ({
       owned: row.source === "owned",
       event: (withText) => this.#comment(row, withText),
     }));
+  }
+
+  /** A cold location scan may overlap a move. Read again rather than using
+   * a stale set to advance a cursor. Callers check the stamp again after
+   * their last await, immediately before consuming the snapshot. */
+  async #projectPages(projectId: string): Promise<ProjectSnapshot | null> {
+    for (let pass = 0; pass < 3; pass++) {
+      const snapshot = await this.options.projectPages?.(projectId);
+      if (!snapshot) return null;
+      if (snapshot.current()) return snapshot;
+    }
+    throw Error("Project membership changed during lookup");
+  }
+
+  #members(snapshot: ProjectSnapshot | null) {
+    if (!snapshot) return null;
+    if (!snapshot.current()) throw Error("Project membership changed during lookup");
+    return [...snapshot.pages];
   }
 
   async #occurrence(name: EventName, event: EventRecord): Promise<Occurrence> {
@@ -260,14 +287,26 @@ export class EventsHost {
     };
   }
 
-  /** Refuse a subscription to a Page the caller can't watch. */
-  async #authorize(caller: EventsCaller, name: EventName, args: EventArguments) {
-    if (args.page_id === undefined || (await caller.owns(args.page_id, name))) return;
+  /** Refuse a subscription to a Page or Project the caller can't watch.
+   * Returns the owned Project's active Page IDs when filtering by project_id. */
+  async #authorize(
+    caller: EventsCaller,
+    name: EventName,
+    args: EventArguments,
+  ): Promise<ProjectSnapshot | null> {
+    if (args.project_id !== undefined) {
+      const pages = await this.#projectPages(args.project_id);
+      if (pages === null)
+        throw new EventsRefusal("forbidden", `${name} covers only Projects you own`);
+      return pages;
+    }
+    if (args.page_id === undefined || (await caller.owns(args.page_id, name))) return null;
     if (name === PAGE_UPDATED)
       throw new EventsRefusal("forbidden", `${name} covers only Pages you own`);
     const access = await caller.confirm(args.page_id);
     if (access === "unavailable") throw Error("The Page host did not answer");
     if (access !== "ok") throw new EventsRefusal("forbidden", "You can't open this Page");
+    return null;
   }
 
   /**
@@ -286,7 +325,7 @@ export class EventsHost {
       eventBounds.pollMax,
     );
     this.#open();
-    await this.#authorize(caller, name, args);
+    const projectPages = this.#members(await this.#authorize(caller, name, args));
     const answer = (position: number, rest: object = {}) => ({
       events: [] as Occurrence[],
       cursor: encodeCursor(position),
@@ -299,7 +338,7 @@ export class EventsHost {
     if (cursor === null) return answer(position);
     // A position this account never reached: its storage started over.
     if (cursor > position) return answer(position, { truncated: true });
-    const rows = this.#arrivals(name, args, cursor, limit + 1);
+    const rows = this.#arrivals(name, args, cursor, limit + 1, projectPages);
     const batch = rows.slice(0, limit).map((row) => ({ ...row, ...row.event(true) }));
     const pages = [...new Set(batch.map((row) => row.page_id))];
     const access = new Map(
@@ -352,7 +391,7 @@ export class EventsHost {
     this.#requireCallback(url);
     if (!secret) throw new EventsRefusal("invalid_params", "delivery.secret is required");
     this.#open();
-    await this.#authorize(caller, name, args);
+    const initial = await this.#authorize(caller, name, args);
     const id = await webhookSubscriptionId(caller.principal, input);
     expire(this.storage, this.now());
     if (
@@ -364,6 +403,12 @@ export class EventsHost {
         max: eventBounds.subscriptions,
       });
     if (!callbackVerified(this.storage, url, this.now())) await this.#challenge(id, url, secret);
+
+    // Verification is external I/O. A Page may have moved in either
+    // direction, or the Project itself may have disappeared meanwhile.
+    const projectPages = this.#members(
+      initial && !initial.current() ? await this.#authorize(caller, name, args) : initial,
+    );
 
     // From here to the end nothing awaits but the alarm, so a refresh, an
     // unsubscribe and a new event never interleave with the change.
@@ -396,14 +441,23 @@ export class EventsHost {
       // A live subscription keeps its place whatever cursor the client sends.
       position: held?.position ?? (cursor === null || lost ? position : cursor),
       skipped: false,
+      publishAt: null,
+      ended: false,
       lastDeliveryAt: held?.lastDeliveryAt ?? null,
       lastError: held?.lastError ?? null,
       failedSince: held?.failedSince ?? null,
     };
-    writeSubscription(this.storage, subscription);
-    const oldest = !held && input.maxAgeMs !== undefined ? now - input.maxAgeMs : null;
-    this.#publishTo(subscription, oldest);
-    const stored = readSubscription(this.storage, id, now) ?? subscription;
+    // Consume the previous gap and install the replay atomically. Even a
+    // failed replay must not retire the pending gap or advance its cursor.
+    const stored = this.storage.transactionSync(() => {
+      writeSubscription(this.storage, subscription);
+      const oldest = !held && input.maxAgeMs !== undefined ? now - input.maxAgeMs : null;
+      this.#publishTo(subscription, oldest, projectPages);
+      const replayed = readSubscription(this.storage, id, now) ?? subscription;
+      // This response reports replay truncation; no control is due for it.
+      if (replayed.skipped) writeSubscription(this.storage, { ...replayed, skipped: false });
+      return replayed;
+    });
     const result = {
       id,
       refreshBefore,
@@ -422,8 +476,6 @@ export class EventsHost {
           },
         }),
     };
-    // The answer tells the client of the gap, so the next one is a new gap.
-    if (stored.skipped) writeSubscription(this.storage, { ...stored, skipped: false });
     await this.#arm();
     return result;
   }
@@ -433,7 +485,10 @@ export class EventsHost {
   async unsubscribe(caller: EventsCaller, params: unknown) {
     const input = this.#parse(params, "unsubscribe");
     const id = await webhookSubscriptionId(caller.principal, input);
-    const ended = this.active && deleteSubscription(this.storage, id);
+    const ended =
+      this.active &&
+      readSubscription(this.storage, id, this.now()) &&
+      deleteSubscription(this.storage, id);
     if (!ended && caller.beta)
       throw new EventsRefusal("not_found", "No such subscription", { kind: "subscription" });
     return {};
@@ -518,12 +573,17 @@ export class EventsHost {
 
   /** Queue what arrived since a subscription's position. `oldest` (ms) drops
    * a new subscription's replay of anything before it. */
-  #publishTo(subscription: Subscription, oldest: number | null = null) {
+  #publishTo(
+    subscription: Subscription,
+    oldest: number | null = null,
+    projectPages: readonly string[] | null = null,
+  ) {
     const rows = this.#arrivals(
       subscription.name,
       subscription.arguments,
       subscription.position,
       eventBounds.replay + 1,
+      projectPages,
     );
     const over = rows.length > eventBounds.replay;
     const events = rows.slice(0, eventBounds.replay).map((row) => row.event(row.owned));
@@ -536,7 +596,6 @@ export class EventsHost {
       now: this.now(),
       messageId: () => random("msg_"),
     });
-    return kept.length;
   }
 
   /** Queue what is new for every subscription to `name`, and arm the alarm.
@@ -545,13 +604,61 @@ export class EventsHost {
   async publish(name: EventName): Promise<void> {
     try {
       if (!this.active || !eventWebhooksEnabled(this.options.env)) return;
-      let queued = 0;
-      for (const subscription of liveSubscriptions(this.storage, this.now(), name))
-        queued += this.#publishTo(subscription);
-      if (queued) await this.#arm();
+      const subscriptions = liveSubscriptions(this.storage, this.now(), name);
+      if (!subscriptions.length) return;
+      const projects: Subscription[] = [];
+      for (const subscription of subscriptions) {
+        if (subscription.arguments.project_id === undefined) this.#publishTo(subscription);
+        else projects.push(subscription);
+      }
+      if (projects.length) await this.#publishProjects(projects);
+      await this.#arm();
     } catch (error) {
       this.options.onError?.(error);
     }
+  }
+
+  /** Persist the fallback before looking up membership. Each Project makes
+   * progress independently. A refresh, concurrent publication or deletion
+   * may have consumed the work by the time the lookup returns. */
+  async #publishProjects(subscriptions: Subscription[]) {
+    const projects = new Map<string, string[]>();
+    const retryAt = this.now() + eventBounds.recheckMs;
+    for (const { id, arguments: args } of subscriptions) {
+      if (args.project_id === undefined) continue;
+      deferPublication(this.storage, id, retryAt);
+      const ids = projects.get(args.project_id) ?? [];
+      ids.push(id);
+      projects.set(args.project_id, ids);
+    }
+    await this.#arm();
+    await boundedMap([...projects], eventBounds.concurrency, async ([projectId, ids]) => {
+      try {
+        const snapshot = await this.#projectPages(projectId);
+        // A pending deletion can roll back. Only projectGone ends the lease.
+        if (!snapshot) return;
+        const pages = this.#members(snapshot);
+        for (const id of ids) {
+          const current = readSubscription(this.storage, id, this.now());
+          if (current && current.publishAt !== null) this.#publishTo(current, null, pages);
+        }
+      } catch (error) {
+        this.options.onError?.(error);
+      }
+    });
+  }
+
+  /** Called by the irreversible step of Catalog Project deletion. Do not
+   * hold the Catalog queue open for callback I/O. */
+  async projectGone(projectId: string) {
+    if (!this.active) return;
+    const now = this.now();
+    const notify = eventWebhooksEnabled(this.options.env);
+    for (const subscription of liveSubscriptions(this.storage, now)) {
+      if (subscription.arguments.project_id === projectId)
+        terminate(this.storage, subscription, now, notify);
+    }
+    if (notify) await this.#arm();
   }
 
   /** The account's Page changed content (content-activity.ts). */
@@ -580,26 +687,28 @@ export class EventsHost {
     if (at !== null) await this.options.arm(Math.max(at, this.now()));
   }
 
-  /**
-   * From the object's alarm: send what is due, then arm for what is next. A
-   * grant that ended takes its subscriptions with it before anything is sent.
-   */
+  /** Publication retries, ordinary messages and control envelopes all have
+   * stored deadlines. Every re-arm sees the same outstanding work. */
   async deliver(): Promise<void> {
     if (!this.active) return;
     try {
-      expire(this.storage, this.now());
+      const now = this.now();
+      expire(this.storage, now);
+      const pending = liveSubscriptions(this.storage, now).filter(
+        ({ publishAt }) => publishAt !== null && publishAt <= now,
+      );
       if (eventWebhooksEnabled(this.options.env)) {
-        const subscriptions = await this.#admitted();
+        if (pending.length) await this.#publishProjects(pending);
         const due = dueDeliveries(this.storage, this.now(), eventBounds.batch);
+        const subscriptions = await this.#admitted(due);
         await boundedMap(due, eventBounds.concurrency, (delivery) => {
           const subscription = subscriptions.get(delivery.subscriptionId);
-          return subscription ? this.#attempt(subscription, delivery) : undefined;
+          if (!subscription || subscription.ended !== (delivery.kind === "terminated")) return;
+          return this.#attempt(subscription, delivery);
         });
       } else {
-        // Webhooks are off. Nothing is sent, and what waits is kept for as long
-        // as its lease, in case they come back.
-        const now = this.now();
-        for (const { id } of liveSubscriptions(this.storage, now))
+        for (const { id } of pending) deferPublication(this.storage, id, now + eventBounds.offMs);
+        for (const { id } of liveSubscriptions(this.storage, now, undefined, true))
           postpone(this.storage, id, now, now + eventBounds.offMs);
       }
     } catch (error) {
@@ -610,15 +719,17 @@ export class EventsHost {
     await this.#arm();
   }
 
-  /** The subscriptions with a message due whose grant still stands. */
-  async #admitted(): Promise<Map<string, Subscription>> {
-    const now = this.now();
-    const due = new Set(
-      dueDeliveries(this.storage, now, eventBounds.batch).map((row) => row.subscriptionId),
+  /** Check the grant before sending an event or gap. A final termination
+   * notice contains no event data and exists precisely because access ended. */
+  async #admitted(due: Delivery[]): Promise<Map<string, Subscription>> {
+    const wanted = new Set(due.map(({ subscriptionId }) => subscriptionId));
+    const subscriptions = liveSubscriptions(this.storage, this.now(), undefined, true).filter(
+      ({ id }) => wanted.has(id),
     );
-    const subscriptions = liveSubscriptions(this.storage, now).filter(({ id }) => due.has(id));
     const grants = [
-      ...new Set(subscriptions.flatMap(({ grantId }) => (grantId === null ? [] : [grantId]))),
+      ...new Set(
+        subscriptions.flatMap(({ grantId, ended }) => (ended || grantId === null ? [] : [grantId])),
+      ),
     ];
     const standing = new Map(
       await boundedMap(
@@ -635,31 +746,18 @@ export class EventsHost {
       ),
     );
     const admitted = new Map<string, Subscription>();
-    for (const subscription of subscriptions) {
-      const stands = subscription.grantId === null || standing.get(subscription.grantId);
-      if (stands) admitted.set(subscription.id, subscription);
-      else if (stands === null)
-        postpone(this.storage, subscription.id, now, now + eventBounds.recheckMs);
-      else await this.#terminate(subscription);
+    const now = this.now();
+    // Never apply the answer for an old grant to a refreshed subscription.
+    for (const row of liveSubscriptions(this.storage, now, undefined, true)) {
+      if (!wanted.has(row.id)) continue;
+      const active = row.ended || row.grantId === null || standing.get(row.grantId);
+      if (active) admitted.set(row.id, row);
+      else if (active === false) terminate(this.storage, row, now);
+      // An unavailable grant and a new grant we haven't checked yet both
+      // need a fresh probe, not an immediate alarm loop or a delivery.
+      else postpone(this.storage, row.id, now, now + eventBounds.recheckMs);
     }
     return admitted;
-  }
-
-  /** End a subscription whose access is gone. A beta endpoint is told once;
-   * the draft has no such message. */
-  async #terminate(subscription: Subscription) {
-    if (!deleteSubscription(this.storage, subscription.id) || !subscription.beta) return;
-    await this.options.send(
-      subscription.url,
-      await this.#sign(
-        subscription,
-        random("msg_terminated_"),
-        JSON.stringify({
-          type: "terminated",
-          error: { code: -32024, message: "Forbidden", data: { reason: "Access revoked" } },
-        }),
-      ),
-    );
   }
 
   #sign(subscription: Subscription, messageId: string, body: string) {
@@ -678,27 +776,29 @@ export class EventsHost {
 
   async #attempt(subscription: Subscription, delivery: Delivery) {
     const { messageId } = delivery;
-    const claimed = webhookDeliveryMachine.step(delivery.state, { type: "due", now: this.now() });
-    if (claimed.rejected || !moveDelivery(this.storage, messageId, delivery.state, claimed.state))
+    const at = this.now();
+    // A later lane of a batch may have waited on several other endpoints.
+    if (at >= subscription.expiresAt) return;
+    const claimed = webhookDeliveryMachine.step(delivery.state, { type: "due", now: at });
+    if (
+      claimed.rejected ||
+      !advanceDelivery(this.storage, delivery, delivery.state, claimed.state, at, "timeout") ||
+      claimed.state.name !== "sending"
+    )
       return;
-    if (claimed.state.name !== "sending") {
-      // The last attempt was lost with the object that made it.
-      recordOutcome(this.storage, subscription.id, {
-        failure: "timeout",
-        abandoned: true,
-        now: this.now(),
+    let body: string;
+    let webhookId = messageId;
+    if (delivery.kind === "event") {
+      const occurrence = await this.#occurrence(subscription.name, delivery.event);
+      body = JSON.stringify({
+        ...occurrence,
+        cursor: encodeCursor(watermark(this.storage.sql, subscription, delivery.event.position)),
       });
-      return;
-    }
-    const occurrence = await this.#occurrence(subscription.name, delivery.event);
-    const body = JSON.stringify({
-      ...occurrence,
-      cursor: encodeCursor(watermark(this.storage.sql, subscription, delivery.event.position)),
-    });
-    const answer = await this.options.send(
-      subscription.url,
-      await this.#sign(subscription, subscription.beta ? messageId : occurrence.eventId, body),
-    );
+      if (!subscription.beta) webhookId = occurrence.eventId;
+    } else body = delivery.body;
+    const signed = await this.#sign(subscription, webhookId, body);
+    if (this.now() >= subscription.expiresAt) return;
+    const answer = await this.options.send(subscription.url, signed);
     const now = this.now();
     const settled = webhookDeliveryMachine.step(
       claimed.state,
@@ -706,20 +806,12 @@ export class EventsHost {
         ? { type: "failed", now }
         : { type: "answered", now, status: answer.status },
     );
-    // Unsubscribed meanwhile: the message went with its subscription.
-    if (!moveDelivery(this.storage, messageId, claimed.state, settled.state)) return;
-    // A 410 is the receiver's choice about one message. It says nothing about
-    // the subscription, so its status stays as it was.
-    if ("status" in answer && answer.status === 410) return;
-    recordOutcome(this.storage, subscription.id, {
-      failure:
-        settled.state.name === "accepted"
+    const failure =
+      "failure" in answer
+        ? answer.failure
+        : answer.status === 410 || settled.state.name === "accepted"
           ? null
-          : "failure" in answer
-            ? answer.failure
-            : failureOf(answer.status),
-      abandoned: settled.state.name === "abandoned",
-      now,
-    });
+          : failureOf(answer.status);
+    advanceDelivery(this.storage, delivery, claimed.state, settled.state, now, failure);
   }
 }

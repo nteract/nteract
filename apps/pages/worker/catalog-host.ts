@@ -256,7 +256,11 @@ export class Catalog {
     return (this.counted ??= countedStorage(this.ctx.storage, {
       ctx: this.ctx,
       onWrite: (keys) => {
-        const settled = this.scans.writing(keys);
+        // Events uses the location stamp to fence both Page placement and
+        // the Project's space/ record. Invalidate it from issue to settlement,
+        // including while a reversible deletion hides or reopens a Project.
+        const spaceWrite = keys !== ALL_KEYS && keys.some((key) => key.startsWith("space/"));
+        const settled = this.scans.writing(spaceWrite ? ALL_KEYS : keys);
         if (keys !== ALL_KEYS)
           for (const key of keys)
             if (key.startsWith("host/deleted/"))
@@ -1757,17 +1761,32 @@ export class Catalog {
     );
   }
 
-  /** MCP Events for this account (mcp-events.ts), or null while it is off or
-   * this object has no SQLite storage. It creates no table until the account
-   * polls or subscribes. */
-  events(): EventsHost | null {
-    if (!mcpEventsEnabled(this.env) || !this.ctx.storage.sql) return null;
+  /** MCP Events for this account (mcp-events.ts). A Project deletion must
+   * clean up existing subscriptions even with the gate off. No table is
+   * created until the account polls or subscribes. */
+  events({ cleanup = false } = {}): EventsHost | null {
+    if ((!cleanup && !mcpEventsEnabled(this.env)) || !this.ctx.storage.sql) return null;
     return (this.eventsHost ??= new EventsHost({
       storage: this.ctx.storage,
       env: this.env,
       origin: () => pagesPublicOrigin(this.env as { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string }),
       arm: (at) => this.alarmClock.want("events", at),
       grantActive: (grantId) => oauthGrantActive(this.env, grantId),
+      projectPages: async (projectId) => {
+        // Take the token before reading space/ so it covers that read too.
+        const { scan, token } = await this.scans.read(this.storage);
+        const record = await this.storage.get<CatalogSpaceEntry>(`space/${projectId}`);
+        if (!record || record.pending || record.deletion || record.space_id !== projectId)
+          return null;
+        const { entries } = scan;
+        const pages = new Set<string>();
+        if (typeof record.document_id === "string") pages.add(record.document_id);
+        for (const entry of entries.values()) {
+          if (entry.state === "active" && projectOf(entries, entry.page_id) === projectId)
+            pages.add(entry.page_id);
+        }
+        return { pages, current: () => Boolean(this.scans.stamp(token)) };
+      },
       send: sendWebhook,
       onError: (error) => logFailure(error, "mcp-events"),
     }));

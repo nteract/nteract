@@ -3,7 +3,8 @@ import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { eventBounds, EventsHost } from "./mcp-events.ts";
-import { eventsExist, PENDING_MAX } from "./mcp-event-store.ts";
+import { eventsExist, MCP_EVENT_MIGRATIONS, PENDING_MAX } from "./mcp-event-store.ts";
+import { migrateObjectSchema } from "./object-sql-schema.ts";
 import { applyInboxPush, applyInboxRemoval, migrateCommentInbox } from "./user-comment-inbox.ts";
 import { WEBHOOK_ATTEMPTS, WEBHOOK_RETRY_DELAYS_MS } from "./webhook-delivery-machine.ts";
 
@@ -41,6 +42,7 @@ function world(t, { config = env } = {}) {
   };
   const grants = { active: async () => true };
   const owned = new Set([PAGE, SECOND]);
+  const projects = new Map();
   const access = new Map([[SHARED, "ok"]]);
   const make = () =>
     new EventsHost({
@@ -49,6 +51,10 @@ function world(t, { config = env } = {}) {
       origin: () => "https://pages.example",
       arm: async (at) => void (alarm.at = at),
       grantActive: (id) => grants.active(id),
+      projectPages: async (id) => {
+        const pages = projects.get(id);
+        return pages ? { pages, current: () => projects.get(id) === pages } : null;
+      },
       now: () => clock.now,
       onError: (error) => errors.push(error),
       send: async (url, message, options) => {
@@ -57,7 +63,19 @@ function world(t, { config = env } = {}) {
         return await endpoint.reply(call, options);
       },
     });
-  const w = { host: make(), storage, clock, alarm, errors, sent, endpoint, grants, owned, access };
+  const w = {
+    host: make(),
+    storage,
+    clock,
+    alarm,
+    errors,
+    sent,
+    endpoint,
+    grants,
+    owned,
+    projects,
+    access,
+  };
   w.restart = () => (w.host = make());
   w.caller = (extra = {}) => ({
     principal: ME,
@@ -142,6 +160,49 @@ test("an account that never uses events gets no table", async (t) => {
   await w.host.deliver();
   w.host.pageGone(PAGE, { deleted: true });
   assert.equal(eventsExist(w.storage), false);
+  assert.deepEqual(w.errors, []);
+});
+
+test("a cold delivery alarm upgrades the original queue without losing its lease or cursor", async (t) => {
+  const w = world(t);
+  migrateObjectSchema(w.storage, {
+    table: "mcp_event_schema",
+    migrations: MCP_EVENT_MIGRATIONS.slice(0, 1),
+  });
+  w.storage.sql.exec(
+    `INSERT INTO mcp_event_subscriptions
+    (id,name,arguments,url,secret,beta,created_at,expires_at,position,skipped)
+    VALUES ('sub_old','comment.created','{}',?,?,0,?,?,1,1)`,
+    URL_A,
+    SECRET,
+    w.clock.now,
+    w.clock.now + 60_000,
+  );
+  const event = {
+    position: 1,
+    key: "first",
+    page_id: PAGE,
+    timestamp: new Date(w.clock.now).toISOString(),
+    data: { message_id: "m1" },
+  };
+  w.storage.sql.exec(
+    `INSERT INTO mcp_event_deliveries
+    (message_id,subscription_id,position,page_id,event,state,attempt,due_at)
+    VALUES ('msg_old','sub_old',1,?,?,'waiting',0,?)`,
+    PAGE,
+    JSON.stringify(event),
+    w.clock.now,
+  );
+  w.restart();
+  await w.host.deliver();
+  assert.deepEqual(
+    w.events().map(({ body }) => [body.data.message_id, body.cursor]),
+    [["m1", "e1-1"]],
+  );
+  assert.deepEqual(
+    w.storage.rows("SELECT skipped, ended, publish_at FROM mcp_event_subscriptions"),
+    [{ skipped: 1, ended: 0, publish_at: null }],
+  );
   assert.deepEqual(w.errors, []);
 });
 
@@ -493,6 +554,43 @@ test("a grant check with no answer waits without using an attempt", async (t) =>
   assert.equal(w.events().length, 1);
 });
 
+test("a refresh during admission rechecks the new grant without spending an attempt", async (t) => {
+  const w = world(t);
+  await w.subscribe();
+  await w.comment(PAGE, "t1", "m1");
+  const checked = [];
+  w.grants.active = async (id) => {
+    checked.push(id);
+    if (id === "grant-1") {
+      await w.subscribe({}, { grantId: "grant-2" });
+      return false;
+    }
+    return true;
+  };
+  await w.run();
+  assert.equal(w.alarm.at, w.clock.now + eventBounds.recheckMs);
+  assert.deepEqual(w.storage.rows("SELECT attempt FROM mcp_event_deliveries"), [{ attempt: 0 }]);
+  await w.run(eventBounds.recheckMs);
+  assert.deepEqual(checked, ["grant-1", "grant-2"]);
+  assert.equal(w.events().length, 1);
+});
+
+test("a final control cannot extend the callback's lease", async (t) => {
+  const w = world(t);
+  await w.subscribe({ ttlMs: eventBounds.minLeaseMs }, { beta: true });
+  w.clock.now += eventBounds.minLeaseMs - 1000;
+  w.grants.active = async () => false;
+  w.endpoint.reply = () => ({ status: 503 });
+  await w.comment(PAGE, "t1", "m1");
+  await w.run(WEBHOOK_RETRY_DELAYS_MS[0]);
+  assert.deepEqual(
+    w.sent.map(({ body }) => body.type),
+    ["verification", "terminated"],
+  );
+  assert.deepEqual(w.storage.rows("SELECT id FROM mcp_event_subscriptions"), []);
+  assert.deepEqual(w.storage.rows("SELECT message_id FROM mcp_event_deliveries"), []);
+});
+
 test("a subscription ends with its lease, and its secret goes with it", async (t) => {
   const w = world(t);
   const { refreshBefore } = await w.subscribe({ ttlMs: null }, { grantId: null });
@@ -614,4 +712,341 @@ test("turning webhooks off holds what was waiting until they are back", async (t
   Object.assign(config, env);
   await w.run(eventBounds.offMs);
   assert.equal(w.events().length, 1);
+});
+
+test("project_id filters comment.created and page.updated to owned Project Pages, and terminates if deleted", async (t) => {
+  const PROJECT = "prj_00000001-0000-4000-8000-000000000000";
+  const OTHER_PROJECT = "prj_00000002-0000-4000-8000-000000000000";
+  const w = world(t);
+  w.projects.set(PROJECT, new Set([PAGE]));
+
+  // Reject invalid project_id, both page_id+project_id, and unowned project_id.
+  await refuses(w.subscribe({ arguments: { project_id: "not-a-project" } }), "invalid_params");
+  await refuses(
+    w.subscribe({ arguments: { page_id: PAGE, project_id: PROJECT } }),
+    "invalid_params",
+  );
+  await refuses(w.subscribe({ arguments: { project_id: OTHER_PROJECT } }), "forbidden");
+
+  // Poll filters cleanly to PROJECT's pages even when other pages have newer/earlier activity.
+  const start = await w.host.poll(w.caller(), {
+    name: "comment.created",
+    arguments: { project_id: PROJECT },
+    cursor: null,
+  });
+  await w.comment(SECOND, "t-other", "m-other");
+  await w.comment(PAGE, "t-proj", "m-proj");
+  const polled = await w.host.poll(w.caller(), {
+    name: "comment.created",
+    arguments: { project_id: PROJECT },
+    cursor: start.cursor,
+  });
+  assert.deepEqual(
+    polled.events.map((e) => e.data.page_id),
+    [PAGE],
+  );
+
+  // Webhook subscription delivers only matching Project events for both event types.
+  await w.subscribe(
+    { name: "comment.created", arguments: { project_id: PROJECT } },
+    { beta: true },
+  );
+  await w.subscribe({ name: "page.updated", arguments: { project_id: PROJECT } }, { beta: true });
+  await w.comment(SECOND, "t-other-2", "m-other-2");
+  await w.comment(PAGE, "t-proj-2", "m-proj-2");
+  await w.host.pageUpdated({
+    pageId: SECOND,
+    title: "Outside",
+    updatedAt: "2026-12-24T12:02:00.000Z",
+  });
+  await w.host.pageUpdated({
+    pageId: PAGE,
+    title: "Inside",
+    updatedAt: "2026-12-24T12:03:00.000Z",
+  });
+  await w.run();
+  assert.deepEqual(
+    w
+      .events()
+      .map(({ body }) => [body.name, body.data.page_id])
+      .sort(),
+    [
+      ["comment.created", PAGE],
+      ["page.updated", PAGE],
+    ],
+  );
+
+  // Neither subscription needs another publication to learn of the deletion.
+  w.projects.delete(PROJECT);
+  await w.host.projectGone(PROJECT);
+  await w.host.projectGone(PROJECT);
+  w.restart();
+  await w.run();
+  const ended = w.sent.filter(({ body }) => body.type === "terminated");
+  assert.equal(ended.length, 2);
+  assert.equal(new Set(ended.map(({ headers }) => headers["X-MCP-Subscription-Id"])).size, 2);
+  for (const call of ended) assert.ok(verifies(call, SECRET));
+  assert.deepEqual(w.storage.rows("SELECT id FROM mcp_event_subscriptions"), []);
+});
+
+test("a Project lookup failure defers only its own publication, across restart", async (t) => {
+  const project_id = "prj_00000001-0000-4000-8000-000000000000";
+  const w = world(t);
+  w.projects.set(project_id, new Set([PAGE]));
+  await w.subscribe({ arguments: { project_id } }, { beta: true });
+  await w.subscribe({ arguments: { page_id: SECOND } });
+  const get = t.mock.method(w.projects, "get", () => {
+    throw Error("unavailable");
+  });
+  await w.comment(PAGE, "t1", "deferred");
+  await w.comment(SECOND, "t2", "immediate");
+  await w.run();
+  const messages = () => w.events().map(({ body }) => body.data.message_id);
+  assert.deepEqual(messages(), ["immediate"]);
+  assert.equal(w.alarm.at, w.clock.now + eventBounds.recheckMs);
+  get.mock.restore();
+  w.restart();
+  await w.run(eventBounds.recheckMs);
+  assert.deepEqual(messages(), ["immediate", "deferred"]);
+  assert.ok(!w.sent.some(({ body }) => body.type === "terminated"));
+});
+
+test("beta webhook subscribers receive a signed gap envelope on overflow or abandonment; draft never does", async (t) => {
+  const beta = world(t);
+  await beta.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
+  beta.endpoint.reply = () => ({ status: 503 });
+  await beta.comment(PAGE, "t1", "m1");
+  // Exhaust all 5 attempts so m1 is abandoned and skipped flips to 1.
+  let gapSent = false;
+  beta.endpoint.reply = ({ body }) => {
+    if (body.type === "gap") {
+      gapSent = true;
+      return { status: 204 };
+    }
+    return { status: 503 };
+  };
+  await beta.run(10 * 60_000);
+  assert.equal(gapSent, true, "beta receives signed gap envelope");
+  const gapCall = beta.sent.find(({ body }) => body.type === "gap");
+  assert.match(gapCall.headers["webhook-id"], /^msg_gap_/);
+  assert.equal(verifies(gapCall, SECRET), true);
+  assert.match(gapCall.body.cursor, /^e1-/);
+  // Gap was acknowledged (204), so the next refresh does not re-report truncated.
+  assert.equal(
+    (await beta.subscribe({ arguments: { page_id: PAGE } }, { beta: true })).truncated,
+    false,
+  );
+
+  // A transiently failing control uses the same bounded, durable retry as an event.
+  const failedGap = world(t);
+  await failedGap.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
+  failedGap.endpoint.reply = ({ body }) => ({ status: body.type === "gap" ? 503 : 413 });
+  await failedGap.comment(PAGE, "t1", "m1");
+  await failedGap.run();
+  failedGap.restart();
+  await failedGap.run(10 * 60_000);
+  const attempts = failedGap.sent.filter(({ body }) => body.type === "gap");
+  assert.equal(attempts.length, WEBHOOK_ATTEMPTS);
+  assert.equal(new Set(attempts.map(({ headers }) => headers["webhook-id"])).size, 1);
+  assert.equal(
+    new Set(attempts.map(({ headers }) => headers["webhook-timestamp"])).size,
+    WEBHOOK_ATTEMPTS,
+  );
+  for (const call of attempts) assert.ok(verifies(call, SECRET));
+  const refreshed = await failedGap.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
+  assert.equal(refreshed.truncated, true);
+
+  // Draft (ChatGPT) never receives gap control envelopes; it learns via truncated on refresh.
+  const draft = world(t);
+  await draft.subscribe({ arguments: { page_id: PAGE } }, { beta: false });
+  draft.endpoint.reply = () => ({ status: 503 });
+  await draft.comment(PAGE, "t1", "m1");
+  await draft.run(10 * 60_000);
+  assert.equal(
+    draft.sent.some(({ body }) => body.type === "gap"),
+    false,
+    "draft never receives gap envelope",
+  );
+  assert.equal(
+    (await draft.subscribe({ arguments: { page_id: PAGE } }, { beta: false })).truncated,
+    true,
+  );
+});
+
+test("a gap settlement cannot acknowledge or postpone a newer overflow across refresh", async (t) => {
+  for (const status of [204, 503]) {
+    const w = world(t);
+    const refresh = () => w.subscribe({}, { beta: true });
+    await refresh();
+    await w.comment(PAGE, "t", "first");
+    w.endpoint.reply = ({ body }) => ({ status: body.type === "gap" ? status : 413 });
+    await w.host.deliver(); // abandon the event
+    let injected = false;
+    w.endpoint.reply = async ({ body }) => {
+      assert.equal(body.type, "gap");
+      injected = true;
+      assert.equal((await refresh()).truncated, true);
+      for (let n = 0; n <= PENDING_MAX; n++) await w.comment(PAGE, "t", String(n));
+      w.host.pageGone(PAGE, { deleted: true }); // only the new gap is due
+      return { status };
+    };
+    await w.host.deliver();
+    assert.equal(injected, true);
+    assert.equal(w.alarm.at, w.clock.now);
+    assert.equal((await refresh()).truncated, true);
+    assert.equal((await refresh()).truncated, false);
+  }
+});
+
+test("grant revocation replaces a pending gap with a retryable final notice, never another event", async (t) => {
+  const w = world(t);
+  await w.subscribe({}, { beta: true });
+  w.endpoint.reply = ({ body }) => ({ status: body.type === "terminated" ? 503 : 413 });
+  await w.comment(PAGE, "t", "m1");
+  await w.host.deliver();
+  w.grants.active = async () => false;
+  await w.run();
+  await w.comment(PAGE, "t", "m2");
+  w.restart();
+  w.endpoint.reply = () => ({ status: 204 });
+  await w.run(WEBHOOK_RETRY_DELAYS_MS[0]);
+  assert.deepEqual(
+    w.sent.map(({ body }) => body.type ?? body.data.message_id),
+    ["verification", "m1", "terminated", "terminated"],
+  );
+  assert.equal(w.sent[2].headers["webhook-id"], w.sent[3].headers["webhook-id"]);
+  assert.deepEqual(w.storage.rows("SELECT id FROM mcp_event_subscriptions"), []);
+});
+
+test("an unrelated subscribe cannot replace a gap-only grant recheck", async (t) => {
+  const w = world(t);
+  await w.subscribe({}, { beta: true });
+  await w.comment(PAGE, "t", "m");
+  w.endpoint.reply = ({ body }) => ({ status: body.type === "gap" ? 204 : 413 });
+  await w.host.deliver();
+  let checks = 0;
+  w.grants.active = async () => {
+    if (++checks === 1) throw Error("unavailable");
+    return true;
+  };
+  await w.host.deliver();
+  assert.equal(w.alarm.at, w.clock.now + eventBounds.recheckMs);
+  await w.subscribe({ arguments: { page_id: SECOND } }, { beta: true });
+  assert.equal(w.alarm.at, w.clock.now + eventBounds.recheckMs);
+  w.restart();
+  await w.run(eventBounds.recheckMs);
+  assert.equal(checks, 2);
+  assert.equal(w.sent.filter(({ body }) => body.type === "gap").length, 1);
+});
+
+test("concurrent publish and unsubscribe while projectPages resolves produces no duplicate or orphaned deliveries", async (t) => {
+  const PROJECT = "prj_00000003-0000-4000-8000-000000000000";
+  const PROJECT_PAGE_2 = "00000004-0000-4000-8000-000000000000";
+  const storage = sqliteObject(t);
+  migrateCommentInbox(storage);
+  const clock = { now: Date.parse("2026-12-24T12:00:00Z") };
+  const alarm = { at: null };
+  const sent = [];
+  let releaseProjectLookup;
+  let holdNextProjectLookup = false;
+  const host = new EventsHost({
+    storage,
+    env,
+    origin: () => "https://pages.example",
+    arm: async (at) => void (alarm.at = at),
+    grantActive: async () => true,
+    projectPages: async (id) => {
+      if (holdNextProjectLookup) {
+        holdNextProjectLookup = false;
+        await new Promise((resolve) => (releaseProjectLookup = resolve));
+      }
+      return id === PROJECT
+        ? { pages: new Set([PAGE, PROJECT_PAGE_2]), current: () => true }
+        : null;
+    },
+    now: () => clock.now,
+    send: async (url, message) => {
+      const body = JSON.parse(message.body);
+      sent.push(body);
+      return body.type === "verification"
+        ? { status: 200, text: JSON.stringify({ challenge: body.challenge }) }
+        : { status: 200 };
+    },
+  });
+  const caller = {
+    principal: ME,
+    grantId: "grant-1",
+    beta: true,
+    owns: async () => true,
+    confirm: async () => "ok",
+  };
+  await host.subscribe(caller, {
+    name: "comment.created",
+    arguments: { project_id: PROJECT },
+    delivery: { mode: "webhook", url: URL_A, secret: SECRET },
+  });
+  await host.subscribe(caller, {
+    name: "comment.created",
+    arguments: { page_id: SECOND },
+    delivery: { mode: "webhook", url: "https://receiver.example.com/hooks/b", secret: SECRET },
+  });
+
+  // Push two Project comments; hold the first publish's projectPages lookup while a second
+  // publish completes AND the second subscription unsubscribes.
+  const push = (pageId, threadId, messageId, rev) =>
+    applyInboxPush(
+      storage,
+      {
+        page_id: pageId,
+        title: "Doc",
+        acl_revision: 1,
+        lifecycle_revision: 1,
+        revision: rev,
+        truncated: false,
+        threads: [
+          {
+            thread_id: threadId,
+            status: "open",
+            quote: "q",
+            opening: "o",
+            message_count: 1,
+            participating: true,
+            actors: [person],
+            last: {
+              message_id: messageId,
+              created_at: new Date(clock.now).toISOString(),
+              author: person,
+              preview: messageId,
+            },
+          },
+        ],
+      },
+      { source: "owned" },
+    );
+
+  push(PAGE, "t1", "m1", 1);
+  holdNextProjectLookup = true;
+  const firstPublish = host.publish("comment.created");
+  push(PROJECT_PAGE_2, "t2", "m2", 2);
+  push(SECOND, "t3", "m3", 3);
+  await host.publish("comment.created");
+  await host.unsubscribe(caller, {
+    name: "comment.created",
+    arguments: { page_id: SECOND },
+    delivery: { url: "https://receiver.example.com/hooks/b" },
+  });
+  releaseProjectLookup();
+  await firstPublish;
+
+  const deliveries = storage.sql
+    .exec("SELECT subscription_id, position FROM mcp_event_deliveries ORDER BY position")
+    .toArray();
+  // Only the live Project subscription has deliveries, and m1/m2 are each queued once (no duplicates).
+  const liveIds = storage.sql
+    .exec("SELECT id FROM mcp_event_subscriptions")
+    .toArray()
+    .map((r) => r.id);
+  assert.equal(liveIds.length, 1);
+  assert.equal(deliveries.length, 2);
+  assert.ok(deliveries.every((d) => d.subscription_id === liveIds[0]));
 });
