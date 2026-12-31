@@ -14,7 +14,7 @@ import { migrateObjectSchema } from "./object-sql-schema.ts";
 import type { InboxStorage, Sql } from "./user-comment-inbox.ts";
 import type { WebhookFailure } from "./webhook-transport.ts";
 import type { WebhookDeliveryState } from "./webhook-delivery-machine.ts";
-import type { EventArguments, EventName } from "./mcp-event-types.ts";
+import { encodeCursor, type EventArguments, type EventName } from "./mcp-event-types.ts";
 
 export type EventsStorage = InboxStorage;
 
@@ -41,9 +41,8 @@ export type Subscription = {
   expiresAt: number;
   position: number;
   skipped: boolean;
-  /** Monotonic skip generation (> 0 when skipped). Used to avoid clearing a
-   * newer skip when an earlier `gap` envelope is acknowledged. */
-  skippedGen: number;
+  publishAt: number | null;
+  ended: boolean;
   lastDeliveryAt: number | null;
   lastError: WebhookFailure | null;
   failedSince: number | null;
@@ -51,9 +50,8 @@ export type Subscription = {
 export type Delivery = {
   messageId: string;
   subscriptionId: string;
-  event: EventRecord;
   state: Extract<WebhookDeliveryState, { name: "waiting" | "sending" }>;
-};
+} & ({ kind: "event"; event: EventRecord } | { kind: "gap" | "terminated"; body: string });
 type SubscriptionRow = {
   id: string;
   name: string;
@@ -68,11 +66,14 @@ type SubscriptionRow = {
   expires_at: number;
   position: number;
   skipped: number;
+  publish_at: number | null;
+  ended: number;
   last_delivery_at: number | null;
   last_error: string | null;
   failed_since: number | null;
 };
 type DeliveryRow = {
+  kind: Delivery["kind"];
   message_id: string;
   subscription_id: string;
   position: number;
@@ -84,7 +85,7 @@ type DeliveryRow = {
 };
 
 /** The most messages one subscription holds undelivered. Past it the oldest
- * go, and the subscriber learns of the gap at its next refresh. */
+ * go, reported via a beta gap or on the next refresh. */
 export const PENDING_MAX = 500;
 
 export const MCP_EVENT_MIGRATIONS = Object.freeze([
@@ -109,9 +110,9 @@ export const MCP_EVENT_MIGRATIONS = Object.freeze([
         position INTEGER NOT NULL
       )`,
       `CREATE INDEX IF NOT EXISTS mcp_event_pages_position ON mcp_event_pages (position)`,
-      // Normative: live webhook subscriptions. The client supplies the
-      // signing secret, so a row is a credential; it goes when the
-      // subscription ends or expires. `position` is the last arrival turned
+      // Normative: webhook subscriptions. A row holds the client's signing
+      // secret until delivery (including any final notice) ends or the lease
+      // expires, whichever comes first. `position` is the last arrival turned
       // into messages. `skipped` says messages were dropped or abandoned
       // since the client was last told.
       `CREATE TABLE IF NOT EXISTS mcp_event_subscriptions (
@@ -153,6 +154,19 @@ export const MCP_EVENT_MIGRATIONS = Object.freeze([
         url TEXT PRIMARY KEY,
         verified_until INTEGER NOT NULL
       )`,
+    ]),
+  }),
+  Object.freeze({
+    version: 2,
+    name: "mcp_event_controls",
+    statements: Object.freeze([
+      // Normative: a Project lookup still owes this subscription a publication.
+      "ALTER TABLE mcp_event_subscriptions ADD COLUMN publish_at INTEGER",
+      // An ended beta subscription retains signing material only for the final notice.
+      "ALTER TABLE mcp_event_subscriptions ADD COLUMN ended INTEGER NOT NULL DEFAULT 0",
+      // Control messages share the delivery machine and its durable retry clock,
+      // but are neither Page arrivals nor part of the cursor or queue limit.
+      "ALTER TABLE mcp_event_deliveries ADD COLUMN kind TEXT NOT NULL DEFAULT 'event'",
     ]),
   }),
 ]);
@@ -273,7 +287,8 @@ const subscriptionOf = (row: SubscriptionRow): Subscription => ({
   expiresAt: row.expires_at,
   position: row.position,
   skipped: Boolean(row.skipped),
-  skippedGen: row.skipped,
+  publishAt: row.publish_at,
+  ended: Boolean(row.ended),
   lastDeliveryAt: row.last_delivery_at,
   lastError: row.last_error as WebhookFailure | null,
   failedSince: row.failed_since,
@@ -286,7 +301,7 @@ export const readSubscription = (
 ): Subscription | null => {
   const row = storage.sql
     .exec<SubscriptionRow>(
-      "SELECT * FROM mcp_event_subscriptions WHERE id = ? AND expires_at > ?",
+      "SELECT * FROM mcp_event_subscriptions WHERE id = ? AND expires_at > ? AND ended = 0",
       id,
       now,
     )
@@ -298,38 +313,74 @@ export const liveSubscriptions = (
   storage: EventsStorage,
   now: number,
   name?: EventName,
+  includeEnded = false,
 ): Subscription[] =>
   storage.sql
     .exec<SubscriptionRow>(
       `SELECT * FROM mcp_event_subscriptions
-      WHERE expires_at > ? AND (? IS NULL OR name = ?) ORDER BY created_at, id`,
+      WHERE expires_at > ? AND (? = 1 OR ended = 0) AND (? IS NULL OR name = ?) ORDER BY created_at, id`,
       now,
+      includeEnded ? 1 : 0,
       name ?? null,
       name ?? null,
     )
     .toArray()
     .map(subscriptionOf);
 
-/** Live beta subscriptions that owe the endpoint a `gap` control envelope. */
-export const skippedBetaSubscriptions = (storage: EventsStorage, now: number): Subscription[] =>
-  storage.sql
-    .exec<SubscriptionRow>(
-      `SELECT * FROM mcp_event_subscriptions
-      WHERE expires_at > ? AND beta = 1 AND skipped > 0 ORDER BY created_at, id`,
-      now,
-    )
-    .toArray()
-    .map(subscriptionOf);
-
-/** Clear `skipped` only when no newer skip landed since `expectedGen`. */
-export const clearSkipped = (storage: EventsStorage, id: string, expectedGen: number) =>
+/** A control's message id is its generation. Replacing the row invalidates
+ * every in-flight result for the old notice, even across a refresh or a
+ * delete and re-subscribe under the same deterministic subscription id. */
+function queueControl(
+  storage: EventsStorage,
+  id: string,
+  now: number,
+  body: { type: "gap"; cursor: string } | { type: "terminated"; error: object },
+) {
   storage.sql.exec(
-    "UPDATE mcp_event_subscriptions SET skipped = 0 WHERE id = ? AND skipped = ?",
+    `INSERT INTO mcp_event_deliveries
+      (message_id, subscription_id, position, page_id, event, state, attempt, due_at, kind)
+    VALUES (?, ?, 0, '', ?, 'waiting', 0, ?, ?)`,
+    `msg_${body.type}_${crypto.randomUUID().replaceAll("-", "")}`,
     id,
-    expectedGen,
+    JSON.stringify(body),
+    now,
+    body.type,
   );
+}
+
+/** The caller is inside the transaction that dropped a message. */
+function skipped(storage: EventsStorage, id: string, now: number) {
+  const row = readSubscription(storage, id, now);
+  if (!row) return;
+  storage.sql.exec("UPDATE mcp_event_subscriptions SET skipped = 1 WHERE id = ?", id);
+  if (!row.beta) return;
+  storage.sql.exec(
+    "DELETE FROM mcp_event_deliveries WHERE subscription_id = ? AND kind = 'gap'",
+    id,
+  );
+  queueControl(storage, id, now, {
+    type: "gap",
+    cursor: encodeCursor(watermark(storage.sql, row)),
+  });
+}
+
+/** Unavailable membership is not a deletion. Keep the cursor where it is
+ * and make the next alarm retry publication, not just delivery. */
+export function deferPublication(storage: EventsStorage, id: string, at: number) {
+  storage.sql.exec(
+    "UPDATE mcp_event_subscriptions SET publish_at = ? WHERE id = ? AND ended = 0",
+    at,
+    id,
+  );
+}
 
 export function writeSubscription(storage: EventsStorage, subscription: Subscription) {
+  // Refresh reports any previous gap in its response, retiring the old
+  // notice. A fresh grant may replace a terminated subscription too.
+  storage.sql.exec(
+    "DELETE FROM mcp_event_deliveries WHERE subscription_id = ? AND kind != 'event'",
+    subscription.id,
+  );
   storage.sql.exec(
     `INSERT OR REPLACE INTO mcp_event_subscriptions (id, name, arguments, url, secret,
       previous_secret, previous_secret_until, beta, grant_id, created_at, expires_at,
@@ -347,11 +398,37 @@ export function writeSubscription(storage: EventsStorage, subscription: Subscrip
     subscription.createdAt,
     subscription.expiresAt,
     subscription.position,
-    subscription.skipped ? Math.max(1, subscription.skippedGen) : 0,
+    subscription.skipped ? 1 : 0,
     subscription.lastDeliveryAt,
     subscription.lastError,
     subscription.failedSince,
   );
+}
+
+/** End immediately. Only beta needs a final signed control. A repeated
+ * deletion cannot enqueue it again: ended rows aren't live subscriptions. */
+export function terminate(
+  storage: EventsStorage,
+  subscription: Subscription,
+  now: number,
+  notify = true,
+) {
+  if (!subscription.beta || !notify) {
+    deleteSubscription(storage, subscription.id);
+    return;
+  }
+  storage.transactionSync(() => {
+    const { id } = subscription;
+    storage.sql.exec(
+      "UPDATE mcp_event_subscriptions SET ended = 1, publish_at = NULL WHERE id = ?",
+      id,
+    );
+    storage.sql.exec("DELETE FROM mcp_event_deliveries WHERE subscription_id = ?", id);
+    queueControl(storage, id, now, {
+      type: "terminated",
+      error: { code: -32024, message: "Forbidden", data: { reason: "Access revoked" } },
+    });
+  });
 }
 
 /** End one subscription with its messages. Returns whether it was there. */
@@ -396,7 +473,7 @@ export function enqueue(
     subscriptionId,
     events,
     position,
-    skipped,
+    skipped: truncated,
     now,
     messageId,
   }: {
@@ -432,7 +509,7 @@ export function enqueue(
           .exec(
             `DELETE FROM mcp_event_deliveries WHERE message_id IN (
               SELECT message_id FROM mcp_event_deliveries WHERE subscription_id = ?
-              ORDER BY position DESC, message_id LIMIT -1 OFFSET ?
+              AND kind = 'event' ORDER BY position DESC, message_id LIMIT -1 OFFSET ?
             ) RETURNING message_id`,
             subscriptionId,
             PENDING_MAX,
@@ -440,20 +517,20 @@ export function enqueue(
           .toArray().length
       : 0;
     sql.exec(
-      `UPDATE mcp_event_subscriptions
-      SET position = ?, skipped = CASE WHEN ? THEN skipped + 1 ELSE skipped END
-      WHERE id = ?`,
+      "UPDATE mcp_event_subscriptions SET position = ?, publish_at = NULL WHERE id = ?",
       position,
-      skipped || dropped ? 1 : 0,
       subscriptionId,
     );
+    if (truncated || dropped) skipped(storage, subscriptionId, now);
   });
 }
 
 const deliveryOf = (row: DeliveryRow): Delivery => ({
   messageId: row.message_id,
   subscriptionId: row.subscription_id,
-  event: JSON.parse(row.event) as EventRecord,
+  ...(row.kind === "event"
+    ? { kind: row.kind, event: JSON.parse(row.event) as EventRecord }
+    : { kind: row.kind, body: row.event }),
   state: { name: row.state, attempt: row.attempt, dueAt: row.due_at },
 });
 
@@ -472,7 +549,7 @@ export const dueDeliveries = (storage: EventsStorage, now: number, limit: number
  * the attempt the change follows: a message that moved on since, or went with
  * its subscription, is left alone. Returns whether the change was made.
  */
-export function moveDelivery(
+function moveDelivery(
   storage: EventsStorage,
   messageId: string,
   from: Delivery["state"],
@@ -516,29 +593,49 @@ export const postpone = (storage: EventsStorage, subscriptionId: string, now: nu
     now,
   );
 
-/** Record how the last attempt went, for `deliveryStatus`. */
-export function recordOutcome(
+/** Claim or settle a message and record the consequences together. A late
+ * result for a control that's been replaced or refreshed loses the same
+ * compare-and-set as a late delivery for an unsubscribed endpoint. */
+export function advanceDelivery(
   storage: EventsStorage,
-  id: string,
-  { failure, abandoned, now }: { failure: WebhookFailure | null; abandoned: boolean; now: number },
-) {
-  if (failure === null)
-    storage.sql.exec(
-      `UPDATE mcp_event_subscriptions
-      SET last_delivery_at = ?, last_error = NULL, failed_since = NULL WHERE id = ?`,
-      now,
-      id,
-    );
-  else
-    storage.sql.exec(
-      `UPDATE mcp_event_subscriptions
-      SET last_error = ?, skipped = CASE WHEN ? THEN skipped + 1 ELSE skipped END,
-        failed_since = coalesce(failed_since, ?) WHERE id = ?`,
-      failure,
-      abandoned ? 1 : 0,
-      now,
-      id,
-    );
+  delivery: Delivery,
+  from: Delivery["state"],
+  next: WebhookDeliveryState,
+  now: number,
+  failure: WebhookFailure | null,
+): boolean {
+  const id = delivery.subscriptionId;
+  return storage.transactionSync(() => {
+    if (!moveDelivery(storage, delivery.messageId, from, next)) return false;
+    if (next.name === "sending") return true;
+    const done = next.name === "accepted" || next.name === "abandoned";
+    if (delivery.kind === "terminated") {
+      if (done) deleteSubscription(storage, id);
+    } else if (delivery.kind === "gap") {
+      // Exhaustion leaves skipped set for refresh. Controls never mask the
+      // last event's delivery status and never generate a gap of their own.
+      if (next.name === "accepted")
+        storage.sql.exec("UPDATE mcp_event_subscriptions SET skipped = 0 WHERE id = ?", id);
+    } else if (next.name === "accepted") {
+      storage.sql.exec(
+        `UPDATE mcp_event_subscriptions
+        SET last_delivery_at = ?, last_error = NULL, failed_since = NULL WHERE id = ?`,
+        now,
+        id,
+      );
+    } else if (failure !== null) {
+      // A receiver's 410 intentionally discards this message without a gap.
+      storage.sql.exec(
+        `UPDATE mcp_event_subscriptions SET last_error = ?,
+          failed_since = coalesce(failed_since, ?) WHERE id = ?`,
+        failure,
+        now,
+        id,
+      );
+      if (next.name === "abandoned") skipped(storage, id, now);
+    }
+    return true;
+  });
 }
 
 /**
@@ -554,7 +651,7 @@ export function watermark(
   const { oldest } = sql
     .exec<{ oldest: number | null }>(
       `SELECT min(position) AS oldest FROM mcp_event_deliveries
-      WHERE subscription_id = ? AND (? IS NULL OR position < ?)`,
+      WHERE subscription_id = ? AND kind = 'event' AND (? IS NULL OR position < ?)`,
       subscription.id,
       sending,
       sending,
@@ -564,12 +661,13 @@ export function watermark(
 }
 
 /** When the alarm is next needed: the first message due, or the first
- * subscription to expire. */
+ * publication retry or subscription expiry. */
 export function nextDue(storage: EventsStorage): number | null {
   const { at } = storage.sql
     .exec<{ at: number | null }>(
       `SELECT min(at) AS at FROM (
         SELECT min(due_at) AS at FROM mcp_event_deliveries
+        UNION ALL SELECT min(publish_at) FROM mcp_event_subscriptions
         UNION ALL SELECT min(expires_at) FROM mcp_event_subscriptions
       )`,
     )

@@ -599,9 +599,10 @@ Every link Pages hands out for a Page whose title it has carries the slug
 (`pageLinkPath`, `pageUrl`): library and Project rows, breadcrumbs, the Browse
 picker, Trash, and the `url` field of tool and REST results. A result built
 without the title, such as an edit receipt, links to `/p/<page_id>`; nothing
-reads a title just to build a link. MCP resource URIs stay `/p/<page_id>`, and
-`resources/read` also takes the slugged form. While a Page is open, the address
-follows its title in place, rename included (`history.replaceState` about a
+reads a title just to build a link. MCP resource templates are `/p/{page_id}` and
+`/project/{project_id}`. `resources/read` takes either the bare URI or the
+slugged link and reads the Page or Project content document. While a Page is
+open, the address follows its title in place, rename included (`history.replaceState` about a
 second after the last title change, keeping the fragment and history state;
 [viewer/address-slug.ts](viewer/address-slug.ts)). A title with no slug
 leaves the address as it is. Both "Copy link" actions (the document menu and
@@ -4066,9 +4067,15 @@ Pages serves both. A client that declares `io.modelcontextprotocol/events` in a
 2026-07-28 request's capabilities gets `beta`; every other client gets `draft`.
 [mcp-event-types.ts](worker/mcp-event-types.ts) lists the differences. The
 draft key, `capabilities.events`, is advertised in every protocol revision, and
-`capabilities.extensions` only in 2026-07-28. The MCP SDK's own Events
-extension is not used: it answers only the second kind of client, and it keeps
-deliveries in process memory, which a Worker loses.
+`capabilities.extensions` only in 2026-07-28. A beta client should declare the
+extension on every request: the protocol revision alone cannot distinguish
+it from ChatGPT. ChatGPT uses webhooks, not poll or control envelopes.
+
+A Project filter selects active Pages in an owned Project at lookup time,
+plus the Project content document for comments. Replay rechecks the selection
+if Pages move while the callback answers its challenge. A failed lookup
+leaves the cursor in place and schedules a retry. Deleting a Project ends both
+subscriptions when deletion becomes irreversible, not while it can roll back.
 
 ### Delivery
 
@@ -4078,8 +4085,9 @@ Everything runs in the account's Catalog
 account first polls or subscribes.
 
 1. A Page host reports a comment or a content change to the Catalog.
-2. In the same step the Catalog stores one message per matching subscription
-   and arms its alarm. The alarm is shared with the search backfill
+2. The Catalog stores one message per matching subscription and arms its
+   alarm. Project membership checks have a durable retry deadline. The alarm
+   is shared with the search backfill
    ([catalog-alarm.ts](worker/catalog-alarm.ts)).
 3. The alarm sends. A message is a
    [state machine](worker/webhook-delivery-machine.ts): up to five attempts over
@@ -4087,10 +4095,15 @@ account first polls or subscribes.
    `webhook-id`. `410` and `413` are final.
 
 A cursor is a position in one event type's arrival order. The one a client gets
-never passes a message still on its way. When messages were abandoned, dropped
-past 500 waiting, or older than a replay covers, a `beta` webhook subscriber is
-sent a signed `gap` control envelope (clearing the flag on `2xx`), and otherwise
-the next refresh says `truncated: true` once.
+never passes a message still on its way. The subscribe response
+reports a replay ceiling or age cutoff with `truncated: true`. Between
+refreshes, an abandoned event or overflow past 500 waiting messages queues
+a signed `gap` for a beta subscriber. Acknowledging it clears only that gap.
+Any unacknowledged gap, including for a draft subscriber, is reported once
+on refresh. A beta subscriber also receives a signed `terminated` notice
+when its Project is deleted or its grant is revoked. Both controls use the
+same bounded retry schedule as events and do not advance the cursor. No
+callback, even a final notice, is retried past the granted lease.
 
 ### Limits and safety
 
@@ -4111,7 +4124,8 @@ the next refresh says `truncated: true` once.
   credential, which cannot be checked later. The shortest is five minutes. A
   request for no expiry gets the longest.
 - **Bounds.** 50 subscriptions per account. The signing secret is the client's;
-  it is stored in the Catalog until the subscription ends, and a replaced one
+  the Catalog retains it for delivery (including a pending final notice) at
+  most until lease expiry, and a replaced one
   signs beside the new one for ten minutes.
 - **Scope.** `pages:read` is enough: a subscription hands its owner what the
   credential can already read.

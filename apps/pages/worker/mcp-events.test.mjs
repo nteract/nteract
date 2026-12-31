@@ -3,7 +3,8 @@ import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { eventBounds, EventsHost } from "./mcp-events.ts";
-import { eventsExist, PENDING_MAX } from "./mcp-event-store.ts";
+import { eventsExist, MCP_EVENT_MIGRATIONS, PENDING_MAX } from "./mcp-event-store.ts";
+import { migrateObjectSchema } from "./object-sql-schema.ts";
 import { applyInboxPush, applyInboxRemoval, migrateCommentInbox } from "./user-comment-inbox.ts";
 import { WEBHOOK_ATTEMPTS, WEBHOOK_RETRY_DELAYS_MS } from "./webhook-delivery-machine.ts";
 
@@ -50,7 +51,10 @@ function world(t, { config = env } = {}) {
       origin: () => "https://pages.example",
       arm: async (at) => void (alarm.at = at),
       grantActive: (id) => grants.active(id),
-      projectPages: async (id) => projects.get(id) ?? null,
+      projectPages: async (id) => {
+        const pages = projects.get(id);
+        return pages ? { pages, current: () => projects.get(id) === pages } : null;
+      },
       now: () => clock.now,
       onError: (error) => errors.push(error),
       send: async (url, message, options) => {
@@ -156,6 +160,49 @@ test("an account that never uses events gets no table", async (t) => {
   await w.host.deliver();
   w.host.pageGone(PAGE, { deleted: true });
   assert.equal(eventsExist(w.storage), false);
+  assert.deepEqual(w.errors, []);
+});
+
+test("a cold delivery alarm upgrades the original queue without losing its lease or cursor", async (t) => {
+  const w = world(t);
+  migrateObjectSchema(w.storage, {
+    table: "mcp_event_schema",
+    migrations: MCP_EVENT_MIGRATIONS.slice(0, 1),
+  });
+  w.storage.sql.exec(
+    `INSERT INTO mcp_event_subscriptions
+    (id,name,arguments,url,secret,beta,created_at,expires_at,position,skipped)
+    VALUES ('sub_old','comment.created','{}',?,?,0,?,?,1,1)`,
+    URL_A,
+    SECRET,
+    w.clock.now,
+    w.clock.now + 60_000,
+  );
+  const event = {
+    position: 1,
+    key: "first",
+    page_id: PAGE,
+    timestamp: new Date(w.clock.now).toISOString(),
+    data: { message_id: "m1" },
+  };
+  w.storage.sql.exec(
+    `INSERT INTO mcp_event_deliveries
+    (message_id,subscription_id,position,page_id,event,state,attempt,due_at)
+    VALUES ('msg_old','sub_old',1,?,?,'waiting',0,?)`,
+    PAGE,
+    JSON.stringify(event),
+    w.clock.now,
+  );
+  w.restart();
+  await w.host.deliver();
+  assert.deepEqual(
+    w.events().map(({ body }) => [body.data.message_id, body.cursor]),
+    [["m1", "e1-1"]],
+  );
+  assert.deepEqual(
+    w.storage.rows("SELECT skipped, ended, publish_at FROM mcp_event_subscriptions"),
+    [{ skipped: 1, ended: 0, publish_at: null }],
+  );
   assert.deepEqual(w.errors, []);
 });
 
@@ -507,6 +554,43 @@ test("a grant check with no answer waits without using an attempt", async (t) =>
   assert.equal(w.events().length, 1);
 });
 
+test("a refresh during admission rechecks the new grant without spending an attempt", async (t) => {
+  const w = world(t);
+  await w.subscribe();
+  await w.comment(PAGE, "t1", "m1");
+  const checked = [];
+  w.grants.active = async (id) => {
+    checked.push(id);
+    if (id === "grant-1") {
+      await w.subscribe({}, { grantId: "grant-2" });
+      return false;
+    }
+    return true;
+  };
+  await w.run();
+  assert.equal(w.alarm.at, w.clock.now + eventBounds.recheckMs);
+  assert.deepEqual(w.storage.rows("SELECT attempt FROM mcp_event_deliveries"), [{ attempt: 0 }]);
+  await w.run(eventBounds.recheckMs);
+  assert.deepEqual(checked, ["grant-1", "grant-2"]);
+  assert.equal(w.events().length, 1);
+});
+
+test("a final control cannot extend the callback's lease", async (t) => {
+  const w = world(t);
+  await w.subscribe({ ttlMs: eventBounds.minLeaseMs }, { beta: true });
+  w.clock.now += eventBounds.minLeaseMs - 1000;
+  w.grants.active = async () => false;
+  w.endpoint.reply = () => ({ status: 503 });
+  await w.comment(PAGE, "t1", "m1");
+  await w.run(WEBHOOK_RETRY_DELAYS_MS[0]);
+  assert.deepEqual(
+    w.sent.map(({ body }) => body.type),
+    ["verification", "terminated"],
+  );
+  assert.deepEqual(w.storage.rows("SELECT id FROM mcp_event_subscriptions"), []);
+  assert.deepEqual(w.storage.rows("SELECT message_id FROM mcp_event_deliveries"), []);
+});
+
 test("a subscription ends with its lease, and its secret goes with it", async (t) => {
   const w = world(t);
   const { refreshBefore } = await w.subscribe({ ttlMs: null }, { grantId: null });
@@ -692,10 +776,39 @@ test("project_id filters comment.created and page.updated to owned Project Pages
     ],
   );
 
-  // Deleting the Project terminates the beta subscription on the next publish.
+  // Neither subscription needs another publication to learn of the deletion.
   w.projects.delete(PROJECT);
-  await w.comment(SECOND, "t-other-3", "m-other-3");
-  assert.ok(w.sent.some(({ body }) => body.type === "terminated"));
+  await w.host.projectGone(PROJECT);
+  await w.host.projectGone(PROJECT);
+  w.restart();
+  await w.run();
+  const ended = w.sent.filter(({ body }) => body.type === "terminated");
+  assert.equal(ended.length, 2);
+  assert.equal(new Set(ended.map(({ headers }) => headers["X-MCP-Subscription-Id"])).size, 2);
+  for (const call of ended) assert.ok(verifies(call, SECRET));
+  assert.deepEqual(w.storage.rows("SELECT id FROM mcp_event_subscriptions"), []);
+});
+
+test("a Project lookup failure defers only its own publication, across restart", async (t) => {
+  const project_id = "prj_00000001-0000-4000-8000-000000000000";
+  const w = world(t);
+  w.projects.set(project_id, new Set([PAGE]));
+  await w.subscribe({ arguments: { project_id } }, { beta: true });
+  await w.subscribe({ arguments: { page_id: SECOND } });
+  const get = t.mock.method(w.projects, "get", () => {
+    throw Error("unavailable");
+  });
+  await w.comment(PAGE, "t1", "deferred");
+  await w.comment(SECOND, "t2", "immediate");
+  await w.run();
+  const messages = () => w.events().map(({ body }) => body.data.message_id);
+  assert.deepEqual(messages(), ["immediate"]);
+  assert.equal(w.alarm.at, w.clock.now + eventBounds.recheckMs);
+  get.mock.restore();
+  w.restart();
+  await w.run(eventBounds.recheckMs);
+  assert.deepEqual(messages(), ["immediate", "deferred"]);
+  assert.ok(!w.sent.some(({ body }) => body.type === "terminated"));
 });
 
 test("beta webhook subscribers receive a signed gap envelope on overflow or abandonment; draft never does", async (t) => {
@@ -724,20 +837,22 @@ test("beta webhook subscribers receive a signed gap envelope on overflow or aban
     false,
   );
 
-  // When the gap envelope itself fails, skipped remains set so refresh reports truncated: true
-  // and deliveryStatus records the failure without resending gap on every batch wake.
+  // A transiently failing control uses the same bounded, durable retry as an event.
   const failedGap = world(t);
   await failedGap.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
-  failedGap.endpoint.reply = () => ({ status: 503 });
+  failedGap.endpoint.reply = ({ body }) => ({ status: body.type === "gap" ? 503 : 413 });
   await failedGap.comment(PAGE, "t1", "m1");
-  await failedGap.run(10 * 60_000);
-  assert.equal(failedGap.sent.filter(({ body }) => body.type === "gap").length, 1);
-  // A subsequent normal delivery batch does not resend the same failed gap generation.
-  failedGap.endpoint.reply = ({ body }) =>
-    body.type === "gap" ? { status: 503 } : { status: 204 };
-  await failedGap.comment(PAGE, "t2", "m2");
   await failedGap.run();
-  assert.equal(failedGap.sent.filter(({ body }) => body.type === "gap").length, 1);
+  failedGap.restart();
+  await failedGap.run(10 * 60_000);
+  const attempts = failedGap.sent.filter(({ body }) => body.type === "gap");
+  assert.equal(attempts.length, WEBHOOK_ATTEMPTS);
+  assert.equal(new Set(attempts.map(({ headers }) => headers["webhook-id"])).size, 1);
+  assert.equal(
+    new Set(attempts.map(({ headers }) => headers["webhook-timestamp"])).size,
+    WEBHOOK_ATTEMPTS,
+  );
+  for (const call of attempts) assert.ok(verifies(call, SECRET));
   const refreshed = await failedGap.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
   assert.equal(refreshed.truncated, true);
 
@@ -758,49 +873,70 @@ test("beta webhook subscribers receive a signed gap envelope on overflow or aban
   );
 });
 
-test("gap acknowledgement does not clear a newer skip, and inconclusive grants re-arm for gaps", async (t) => {
-  // 1. Concurrent skip during in-flight gap send is preserved (skippedGen guard).
-  const w = world(t);
-  await w.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
-  w.endpoint.reply = () => ({ status: 503 });
-  await w.comment(PAGE, "t1", "m1");
-  let midGapInjected = false;
-  w.endpoint.reply = async ({ body }) => {
-    if (body.type === "gap" && !midGapInjected) {
-      midGapInjected = true;
-      // Simulate a newer skip landing while this gap HTTP request is in flight.
-      w.storage.sql.exec("UPDATE mcp_event_subscriptions SET skipped = skipped + 1");
-      return { status: 204 };
-    }
-    return { status: 503 };
-  };
-  await w.run(10 * 60_000);
-  assert.equal(midGapInjected, true);
-  assert.equal(
-    (await w.subscribe({ arguments: { page_id: PAGE } }, { beta: true })).truncated,
-    true,
-    "newer skip was not cleared by ack of earlier gap",
-  );
+test("a gap settlement cannot acknowledge or postpone a newer overflow across refresh", async (t) => {
+  for (const status of [204, 503]) {
+    const w = world(t);
+    const refresh = () => w.subscribe({}, { beta: true });
+    await refresh();
+    await w.comment(PAGE, "t", "first");
+    w.endpoint.reply = ({ body }) => ({ status: body.type === "gap" ? status : 413 });
+    await w.host.deliver(); // abandon the event
+    let injected = false;
+    w.endpoint.reply = async ({ body }) => {
+      assert.equal(body.type, "gap");
+      injected = true;
+      assert.equal((await refresh()).truncated, true);
+      for (let n = 0; n <= PENDING_MAX; n++) await w.comment(PAGE, "t", String(n));
+      w.host.pageGone(PAGE, { deleted: true }); // only the new gap is due
+      return { status };
+    };
+    await w.host.deliver();
+    assert.equal(injected, true);
+    assert.equal(w.alarm.at, w.clock.now);
+    assert.equal((await refresh()).truncated, true);
+    assert.equal((await refresh()).truncated, false);
+  }
+});
 
-  // 2. Inconclusive grant check on a skipped beta subscription with 0 pending deliveries still re-arms.
-  const deferred = world(t);
-  await deferred.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
-  deferred.storage.sql.exec("UPDATE mcp_event_subscriptions SET skipped = 1");
-  let grantChecks = 0;
-  deferred.grants.active = async () => {
-    grantChecks++;
-    if (grantChecks === 1) throw new Error("D1 unavailable");
+test("grant revocation replaces a pending gap with a retryable final notice, never another event", async (t) => {
+  const w = world(t);
+  await w.subscribe({}, { beta: true });
+  w.endpoint.reply = ({ body }) => ({ status: body.type === "terminated" ? 503 : 413 });
+  await w.comment(PAGE, "t", "m1");
+  await w.host.deliver();
+  w.grants.active = async () => false;
+  await w.run();
+  await w.comment(PAGE, "t", "m2");
+  w.restart();
+  w.endpoint.reply = () => ({ status: 204 });
+  await w.run(WEBHOOK_RETRY_DELAYS_MS[0]);
+  assert.deepEqual(
+    w.sent.map(({ body }) => body.type ?? body.data.message_id),
+    ["verification", "m1", "terminated", "terminated"],
+  );
+  assert.equal(w.sent[2].headers["webhook-id"], w.sent[3].headers["webhook-id"]);
+  assert.deepEqual(w.storage.rows("SELECT id FROM mcp_event_subscriptions"), []);
+});
+
+test("an unrelated subscribe cannot replace a gap-only grant recheck", async (t) => {
+  const w = world(t);
+  await w.subscribe({}, { beta: true });
+  await w.comment(PAGE, "t", "m");
+  w.endpoint.reply = ({ body }) => ({ status: body.type === "gap" ? 204 : 413 });
+  await w.host.deliver();
+  let checks = 0;
+  w.grants.active = async () => {
+    if (++checks === 1) throw Error("unavailable");
     return true;
   };
-  await deferred.host.deliver();
-  assert.equal(deferred.sent.filter(({ body }) => body.type === "gap").length, 0);
-  assert.equal(
-    deferred.alarm.at,
-    deferred.clock.now + eventBounds.recheckMs,
-    "re-arms at recheckMs when grant check is inconclusive",
-  );
-  await deferred.run(eventBounds.recheckMs);
-  assert.equal(deferred.sent.filter(({ body }) => body.type === "gap").length, 1);
+  await w.host.deliver();
+  assert.equal(w.alarm.at, w.clock.now + eventBounds.recheckMs);
+  await w.subscribe({ arguments: { page_id: SECOND } }, { beta: true });
+  assert.equal(w.alarm.at, w.clock.now + eventBounds.recheckMs);
+  w.restart();
+  await w.run(eventBounds.recheckMs);
+  assert.equal(checks, 2);
+  assert.equal(w.sent.filter(({ body }) => body.type === "gap").length, 1);
 });
 
 test("concurrent publish and unsubscribe while projectPages resolves produces no duplicate or orphaned deliveries", async (t) => {
@@ -824,7 +960,9 @@ test("concurrent publish and unsubscribe while projectPages resolves produces no
         holdNextProjectLookup = false;
         await new Promise((resolve) => (releaseProjectLookup = resolve));
       }
-      return id === PROJECT ? new Set([PAGE, PROJECT_PAGE_2]) : null;
+      return id === PROJECT
+        ? { pages: new Set([PAGE, PROJECT_PAGE_2]), current: () => true }
+        : null;
     },
     now: () => clock.now,
     send: async (url, message) => {

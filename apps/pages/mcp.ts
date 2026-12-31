@@ -1591,9 +1591,8 @@ export async function handleMcp(
     return server;
   }
 
-  /** The `events/*` methods (worker/mcp-events.ts). The SDK's own Events
-   * extension answers only 2026-07-28 clients and keeps deliveries in process
-   * memory, so these run on the plain request handlers instead. */
+  /** Plain request handlers serve both the ChatGPT draft and the official
+   * extension. The Catalog owns the leases and delivery queue across restarts. */
   function serveEvents(
     server: Server,
     modern: boolean,
