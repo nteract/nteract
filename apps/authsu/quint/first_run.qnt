@@ -422,6 +422,27 @@ module first_run {
           lastResponse == RespStoreError({ status: Http503, code: ErrCheckFailed })
       | _ => false
     }
+  observation obsSkippedOk200 =
+    match lastAction {
+      | ActFinishReRead(_) => lastResponse == RespOk
+      | _                  => false
+    }
+  observation obsSkippedAccepted409 =
+    match lastAction {
+      | ActFinishReRead(_) => lastResponse == RespConflict(ConflictAccepted)
+      | _                  => false
+    }
+  observation obsSkippedBlocked409 =
+    match lastAction {
+      | ActFinishReRead(_) => lastResponse == RespConflict(ConflictBlocked)
+      | _                  => false
+    }
+  observation obsReadBothInvites =
+    match lastAction {
+      | ActFinishRead(_) =>
+          not(db.hasUsers) and db.hasFirstRunInvitation and db.hasOtherInvitation
+      | _ => false
+    }
   observation obsBothInvitationsExist =
     not(db.hasUsers) and db.hasFirstRunInvitation and db.hasOtherInvitation
   observation obsConcurrentPromoteWaiters =
@@ -433,8 +454,6 @@ module first_run {
     lastResponse == RespStoreError({ status: Http503, code: ErrCheckFailed })
   observation obsStoreDefective500 =
     lastResponse == RespStoreError({ status: Http500, code: ErrInternalRedacted })
-  observation obsMethodNotAllowed405 =
-    lastResponse == RespMethodNotAllowed("POST")
 
 
   // ===========================================================================
@@ -676,10 +695,6 @@ module first_run {
       nondet rid = REQ_IDS.oneOf()
       nondet fault = Set(FaultUnavailable, FaultDefective).oneOf()
       failFirstRunStep(rid, fault)
-    },
-    {
-      nondet method = Set(MethodGet, MethodPut, MethodDelete, MethodHead, MethodPatch, MethodOptions).oneOf()
-      nonPostMethodRefused(method)
     },
     {
       nondet nextSec = ALL_SECRETS.oneOf()

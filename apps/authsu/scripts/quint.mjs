@@ -6,8 +6,6 @@ import { fileURLToPath } from "node:url";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const quintDir = path.join(appDir, "quint");
-const maxSteps = String(process.env.QUINT_MAX_STEPS ?? "50");
-const maxSamples = String(process.env.QUINT_MAX_SAMPLES ?? "10000");
 
 /**
  * Recursively collect all `.qnt` files under `dir`, sorted deterministically.
@@ -68,22 +66,20 @@ for (const file of relFiles) {
   runQuint(["typecheck", file]);
 }
 
-// 2. Simulate every spec (uses the last top-level module so parameterized specs
-//    that end with a concrete `*Instance` module work automatically)
+// 2. Exhaustively verify every spec via Veil (uses the last top-level module so
+//    parameterized specs that end with a concrete `*Instance` module work automatically)
 for (const file of specFiles) {
   const modules = await findModules(path.join(appDir, file));
   const mainModule = modules[modules.length - 1];
   runQuint([
-    "run",
+    "verify",
     file,
     "--main",
     mainModule,
-    "--max-steps",
-    maxSteps,
-    "--max-samples",
-    maxSamples,
+    "--backend",
+    "veil",
     "--verbosity",
-    "1",
+    "2",
   ]);
 }
 

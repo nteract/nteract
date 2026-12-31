@@ -2,14 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  copyFileSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
@@ -155,7 +148,7 @@ function makeGatedDb(realDb, gate) {
       }
       gate.releaseFault = null;
       while (gate.releaseFault === null) {
-        await new Promise((r) => setTimeout(r, 1));
+        await new Promise((r) => setTimeout(r, 0));
       }
       const fault = gate.releaseFault;
       gate.releaseFault = null;
@@ -189,11 +182,11 @@ export default {
         return new Response("missing req", { status: 400 });
       }
       while (!gates.has(rid)) {
-        await new Promise((r) => setTimeout(r, 1));
+        await new Promise((r) => setTimeout(r, 0));
       }
       const gate = gates.get(rid);
       while (gate.status === "starting") {
-        await new Promise((r) => setTimeout(r, 1));
+        await new Promise((r) => setTimeout(r, 0));
       }
       return Response.json({ status: gate.status });
     }
@@ -209,7 +202,7 @@ export default {
       gate.status = "running";
       gate.releaseFault = fault;
       while (settled === null) {
-        await new Promise((r) => setTimeout(r, 1));
+        await new Promise((r) => setTimeout(r, 0));
       }
       return Response.json({ state: settled });
     }
@@ -299,6 +292,8 @@ function encodeEnvOverrides(overrides) {
  * @typedef {{
  *   origin: string,
  *   openDb: () => DatabaseSync,
+ *   db: DatabaseSync,
+ *   tables: string[],
  *   request: (pathname: string, opts?: {
  *     method?: string,
  *     headers?: Record<string, string>,
@@ -394,92 +389,92 @@ export async function withWorkerd(opts, fn) {
 
     const dbPath = findD1SqliteFile(projectDir);
     const openDb = () => {
-      const db = new DatabaseSync(dbPath);
-      db.exec("PRAGMA foreign_keys = ON;");
-      return db;
+      const conn = new DatabaseSync(dbPath);
+      conn.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+      return conn;
     };
 
     const db = openDb();
     try {
       db.exec(schemaSql);
+      const tables = listUserTables(db);
+      /** @type {WorkerdContext["request"]} */
+      const request = (pathname, reqOpts = {}) => {
+        /** @type {Record<string, string>} */
+        const headers = { ...reqOpts.headers };
+        if (reqOpts.env) {
+          if (!harness) {
+            throw new Error("Per-request env overrides require withWorkerd({ harness: true })");
+          }
+          headers[HEADER_ENV_OVERRIDE] = encodeEnvOverrides(reqOpts.env);
+        }
+        if (reqOpts.dbFault) {
+          if (!harness) {
+            throw new Error("Per-request dbFault injection requires withWorkerd({ harness: true })");
+          }
+          headers[HEADER_DB_FAULT] = reqOpts.dbFault;
+        }
+        if (reqOpts.reqId) {
+          if (!harness) {
+            throw new Error("Gated reqId concurrency requires withWorkerd({ harness: true })");
+          }
+          headers[HEADER_REQ_ID] = reqOpts.reqId;
+        }
+        return fetch(`${origin}${pathname}`, {
+          method: reqOpts.method ?? "GET",
+          headers,
+          body: reqOpts.body ?? null,
+        });
+      };
+
+      /** @type {WorkerdContext["setEnv"]} */
+      const setEnv = async (overrides) => {
+        if (!harness) {
+          throw new Error("setEnv requires withWorkerd({ harness: true })");
+        }
+        const res = await fetch(`${origin}/__quint/env`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(overrides),
+        });
+        if (!res.ok) {
+          throw new Error(`setEnv failed: ${res.status} ${await res.text()}`);
+        }
+      };
+
+      /** @type {WorkerdContext["awaitGate"]} */
+      const awaitGate = async (reqId) => {
+        if (!harness) {
+          throw new Error("awaitGate requires withWorkerd({ harness: true })");
+        }
+        const res = await fetch(`${origin}/__quint/await?req=${encodeURIComponent(reqId)}`, {
+          method: "POST",
+        });
+        if (!res.ok) {
+          throw new Error(`awaitGate(${reqId}) failed: ${res.status} ${await res.text()}`);
+        }
+        return /** @type {Promise<{ status: "parked" | "done" }>} */ (res.json());
+      };
+
+      /** @type {WorkerdContext["stepGate"]} */
+      const stepGate = async (reqId, fault = "none") => {
+        if (!harness) {
+          throw new Error("stepGate requires withWorkerd({ harness: true })");
+        }
+        const res = await fetch(
+          `${origin}/__quint/step?req=${encodeURIComponent(reqId)}&fault=${encodeURIComponent(fault)}`,
+          { method: "POST" },
+        );
+        if (!res.ok) {
+          throw new Error(`stepGate(${reqId}, ${fault}) failed: ${res.status} ${await res.text()}`);
+        }
+        return /** @type {Promise<{ state: "parked" | "done" }>} */ (res.json());
+      };
+
+      await fn({ origin, openDb, db, tables, request, setEnv, awaitGate, stepGate });
     } finally {
       db.close();
     }
-
-    /** @type {WorkerdContext["request"]} */
-    const request = (pathname, reqOpts = {}) => {
-      /** @type {Record<string, string>} */
-      const headers = { ...reqOpts.headers };
-      if (reqOpts.env) {
-        if (!harness) {
-          throw new Error("Per-request env overrides require withWorkerd({ harness: true })");
-        }
-        headers[HEADER_ENV_OVERRIDE] = encodeEnvOverrides(reqOpts.env);
-      }
-      if (reqOpts.dbFault) {
-        if (!harness) {
-          throw new Error("Per-request dbFault injection requires withWorkerd({ harness: true })");
-        }
-        headers[HEADER_DB_FAULT] = reqOpts.dbFault;
-      }
-      if (reqOpts.reqId) {
-        if (!harness) {
-          throw new Error("Gated reqId concurrency requires withWorkerd({ harness: true })");
-        }
-        headers[HEADER_REQ_ID] = reqOpts.reqId;
-      }
-      return fetch(`${origin}${pathname}`, {
-        method: reqOpts.method ?? "GET",
-        headers,
-        body: reqOpts.body ?? null,
-      });
-    };
-
-    /** @type {WorkerdContext["setEnv"]} */
-    const setEnv = async (overrides) => {
-      if (!harness) {
-        throw new Error("setEnv requires withWorkerd({ harness: true })");
-      }
-      const res = await fetch(`${origin}/__quint/env`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(overrides),
-      });
-      if (!res.ok) {
-        throw new Error(`setEnv failed: ${res.status} ${await res.text()}`);
-      }
-    };
-
-    /** @type {WorkerdContext["awaitGate"]} */
-    const awaitGate = async (reqId) => {
-      if (!harness) {
-        throw new Error("awaitGate requires withWorkerd({ harness: true })");
-      }
-      const res = await fetch(`${origin}/__quint/await?req=${encodeURIComponent(reqId)}`, {
-        method: "POST",
-      });
-      if (!res.ok) {
-        throw new Error(`awaitGate(${reqId}) failed: ${res.status} ${await res.text()}`);
-      }
-      return /** @type {Promise<{ status: "parked" | "done" }>} */ (res.json());
-    };
-
-    /** @type {WorkerdContext["stepGate"]} */
-    const stepGate = async (reqId, fault = "none") => {
-      if (!harness) {
-        throw new Error("stepGate requires withWorkerd({ harness: true })");
-      }
-      const res = await fetch(
-        `${origin}/__quint/step?req=${encodeURIComponent(reqId)}&fault=${encodeURIComponent(fault)}`,
-        { method: "POST" },
-      );
-      if (!res.ok) {
-        throw new Error(`stepGate(${reqId}, ${fault}) failed: ${res.status} ${await res.text()}`);
-      }
-      return /** @type {Promise<{ state: "parked" | "done" }>} */ (res.json());
-    };
-
-    await fn({ origin, openDb, request, setEnv, awaitGate, stepGate });
   } finally {
     child.kill("SIGTERM");
     await new Promise((resolve) => child.once("exit", resolve));
@@ -502,17 +497,60 @@ export function listUserTables(db) {
   return rows.map((r) => r.name);
 }
 
+/** @type {WeakMap<DatabaseSync, string[]>} */
+const cachedTablesByDb = new WeakMap();
+
+/** @type {WeakMap<DatabaseSync, Map<string, import("node:sqlite").StatementSync>>} */
+const cachedSelectAllByDb = new WeakMap();
+
+/**
+ * Return cached user tables for a persistent `DatabaseSync` handle.
+ * @param {DatabaseSync} db
+ * @returns {string[]}
+ */
+function getCachedUserTables(db) {
+  let tables = cachedTablesByDb.get(db);
+  if (!tables) {
+    tables = listUserTables(db);
+    cachedTablesByDb.set(db, tables);
+  }
+  return tables;
+}
+
+/**
+ * @param {DatabaseSync} db
+ * @param {string} table
+ * @returns {import("node:sqlite").StatementSync}
+ */
+function getSelectAllStmt(db, table) {
+  let byTable = cachedSelectAllByDb.get(db);
+  if (!byTable) {
+    byTable = new Map();
+    cachedSelectAllByDb.set(db, byTable);
+  }
+  let stmt = byTable.get(table);
+  if (!stmt) {
+    stmt = db.prepare(`SELECT * FROM "${table}"`);
+    byTable.set(table, stmt);
+  }
+  return stmt;
+}
+
 /**
  * Clear every user table so a trace starts from an empty migrated D1 schema.
- * @param {() => DatabaseSync} openDb
+ * Accepts either a persistent `DatabaseSync` handle or an `openDb` factory.
+ * @param {DatabaseSync | (() => DatabaseSync)} dbOrOpen
+ * @param {string[] | undefined} [tables]
  */
-export function wipeAllTables(openDb) {
-  const db = openDb();
+export function wipeAllTables(dbOrOpen, tables) {
+  const ownsDb = typeof dbOrOpen === "function";
+  const db = ownsDb ? dbOrOpen() : dbOrOpen;
   try {
+    const names = tables ?? (ownsDb ? listUserTables(db) : getCachedUserTables(db));
     db.exec("PRAGMA foreign_keys = OFF;");
     db.exec("BEGIN;");
     try {
-      for (const table of listUserTables(db)) {
+      for (const table of names) {
         db.exec(`DELETE FROM "${table}";`);
       }
       db.exec("COMMIT;");
@@ -523,36 +561,50 @@ export function wipeAllTables(openDb) {
       db.exec("PRAGMA foreign_keys = ON;");
     }
   } finally {
-    db.close();
+    if (ownsDb) {
+      db.close();
+    }
   }
 }
 
 /**
+ * @param {unknown} value
+ * @returns {string}
+ */
+function serializeRow(value) {
+  return JSON.stringify(value, (_k, v) => {
+    if (typeof v === "bigint") return v.toString();
+    if (v instanceof Uint8Array) return Array.from(v);
+    return v;
+  });
+}
+
+/**
  * Snapshot all user table rows (or a specified subset) so tests can verify
- * whether an HTTP request actually mutated D1.
+ * whether an HTTP request actually mutated D1. Accepts either a persistent
+ * `DatabaseSync` handle (reusing cached table list and prepared statements)
+ * or an `openDb` factory.
  *
- * @param {() => DatabaseSync} openDb
+ * @param {DatabaseSync | (() => DatabaseSync)} dbOrOpen
  * @param {string[] | undefined} [tables]
  * @returns {string}
  */
-export function snapshotDb(openDb, tables) {
-  const db = openDb();
+export function snapshotDb(dbOrOpen, tables) {
+  const ownsDb = typeof dbOrOpen === "function";
+  const db = ownsDb ? dbOrOpen() : dbOrOpen;
   try {
-    const names = tables ?? listUserTables(db);
+    const names = tables ?? (ownsDb ? listUserTables(db) : getCachedUserTables(db));
     /** @type {Record<string, string[]>} */
     const snap = {};
-    const serialize = (/** @type {unknown} */ value) =>
-      JSON.stringify(value, (_k, v) => {
-        if (typeof v === "bigint") return v.toString();
-        if (v instanceof Uint8Array) return Array.from(v);
-        return v;
-      });
     for (const table of names) {
-      snap[table] = db.prepare(`SELECT * FROM "${table}"`).all().map(serialize).sort();
+      const stmt = ownsDb ? db.prepare(`SELECT * FROM "${table}"`) : getSelectAllStmt(db, table);
+      snap[table] = stmt.all().map(serializeRow).sort();
     }
     return JSON.stringify(snap);
   } finally {
-    db.close();
+    if (ownsDb) {
+      db.close();
+    }
   }
 }
 

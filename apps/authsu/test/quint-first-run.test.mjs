@@ -1,6 +1,7 @@
 // @ts-check
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -46,7 +47,6 @@ const REQUIRED_ACTIONS = [
   "finishFirstRunPromote",
   "finishFirstRunReRead",
   "failFirstRunStep",
-  "nonPostMethodRefused",
   "setSecretConfig",
   "seedOtherInvitation",
   "redeemPromotedFirstRunInvitation",
@@ -61,7 +61,6 @@ const REQUIRED_OUTCOMES = [
   "RespMisconfigured",
   "RespConflict:ConflictAccepted",
   "RespConflict:ConflictBlocked",
-  "RespMethodNotAllowed",
   "RespStoreError:ErrCheckFailed",
   "RespStoreError:ErrInternalRedacted",
 ];
@@ -110,45 +109,72 @@ function outcomeKey(resp) {
  */
 
 /**
- * Read the actual `first_run.qnt` DB projection from the local D1 SQLite file.
- * @param {import("./workerd-harness.mjs").WorkerdContext["openDb"]} openDb
+ * Prepare the `first_run.qnt` DB projection and mutation statements once per
+ * shard's persistent SQLite handle.
+ * @param {import("node:sqlite").DatabaseSync} db
+ */
+function prepareDbStatements(db) {
+  return {
+    countUsers: db.prepare("SELECT count(*) AS c FROM users"),
+    countInvitations: db.prepare("SELECT count(*) AS c FROM invitations"),
+    countOtherInvitations: db.prepare(
+      "SELECT count(*) AS c FROM invitations WHERE type <> 'first_run'",
+    ),
+    selectFirstRunRows: db.prepare(
+      `SELECT i.id, i.type, i.num_invites, i.uses, s.hash, s.created_at, s.expires_at, s.revoked_at
+       FROM invitations i
+       JOIN secrets s ON s.id = i.id AND s.kind = i.kind
+       WHERE i.type = 'first_run'
+       ORDER BY i.id`,
+    ),
+    insertSecret: db.prepare(
+      "INSERT INTO secrets (id, kind, hash, expires_at, created_at) VALUES (?, 'invitation', ?, 2000000000, 1700000000)",
+    ),
+    insertOtherInvitation: db.prepare(
+      "INSERT INTO invitations (id, kind, type, label, num_invites) VALUES (?, 'invitation', 'member', '', 1)",
+    ),
+    redeemFirstRun: db.prepare(
+      "UPDATE invitations SET uses = uses + 1 WHERE type = 'first_run' AND uses < num_invites",
+    ),
+    insertFirstOrg: db.prepare(
+      "INSERT INTO orgs (id, kind, name, created_by, expires_at, created_at) VALUES (?, 'standard', 'First Org', ?, NULL, 1700000000)",
+    ),
+    insertAdminUser: db.prepare(
+      "INSERT INTO users (id, user_handle, role, org_id, org_kind, created_at) VALUES (?, ?, 'admin', ?, 'standard', 1700000000)",
+    ),
+    registerOther: db.prepare(
+      "UPDATE invitations SET uses = uses + 1 WHERE type <> 'first_run' AND uses < num_invites",
+    ),
+    insertOtherOrg: db.prepare(
+      "INSERT INTO orgs (id, kind, name, created_by, expires_at, created_at) VALUES (?, 'standard', 'Other Org', ?, NULL, 1700000000)",
+    ),
+    insertMemberUser: db.prepare(
+      "INSERT INTO users (id, user_handle, role, org_id, org_kind, created_at) VALUES (?, ?, 'member', ?, 'standard', 1700000000)",
+    ),
+    sweepInvitations: db.prepare("DELETE FROM invitations"),
+    sweepInvitationSecrets: db.prepare("DELETE FROM secrets WHERE kind = 'invitation'"),
+  };
+}
+
+/**
+ * Read the actual `first_run.qnt` DB projection from the shard's cached statements.
+ * @param {ReturnType<typeof prepareDbStatements>} stmts
  * @returns {ObservedDbState}
  */
-function readObservedDb(openDb) {
-  const db = openDb();
-  try {
-    const userCount = Number(
-      /** @type {{ c: number }} */ (db.prepare("SELECT count(*) AS c FROM users").get()).c,
-    );
-    const invCount = Number(
-      /** @type {{ c: number }} */ (db.prepare("SELECT count(*) AS c FROM invitations").get()).c,
-    );
-    const otherCount = Number(
-      /** @type {{ c: number }} */ (
-        db.prepare("SELECT count(*) AS c FROM invitations WHERE type <> 'first_run'").get()
-      ).c,
-    );
-    const firstRunRows = /** @type {ObservedDbState["firstRunRows"]} */ (
-      db
-        .prepare(
-          `SELECT i.id, i.type, i.num_invites, i.uses, s.hash, s.created_at, s.expires_at, s.revoked_at
-           FROM invitations i
-           JOIN secrets s ON s.id = i.id AND s.kind = i.kind
-           WHERE i.type = 'first_run'
-           ORDER BY i.id`,
-        )
-        .all()
-    );
-    return {
-      hasUsers: userCount > 0,
-      hasInvitations: invCount > 0,
-      hasOtherInvitation: otherCount > 0,
-      hasFirstRunInvitation: firstRunRows.length > 0,
-      firstRunRows,
-    };
-  } finally {
-    db.close();
-  }
+function readObservedDb(stmts) {
+  const userCount = Number(/** @type {{ c: number }} */ (stmts.countUsers.get()).c);
+  const invCount = Number(/** @type {{ c: number }} */ (stmts.countInvitations.get()).c);
+  const otherCount = Number(/** @type {{ c: number }} */ (stmts.countOtherInvitations.get()).c);
+  const firstRunRows = /** @type {ObservedDbState["firstRunRows"]} */ (
+    stmts.selectFirstRunRows.all()
+  );
+  return {
+    hasUsers: userCount > 0,
+    hasInvitations: invCount > 0,
+    hasOtherInvitation: otherCount > 0,
+    hasFirstRunInvitation: firstRunRows.length > 0,
+    firstRunRows,
+  };
 }
 
 /**
@@ -252,8 +278,13 @@ function assertDbMatches(actual, expectedDb) {
       expectedFirstRun
     );
   const row = actual.firstRunRows[0];
-  assert.equal(row.type, "first_run", "promoted invitation must have type='first_run'");
-  assert.equal(inv.role.tag, "RoleAdmin", "spec expects RoleAdmin on promoted invitation");
+  const expectedType = inv.role.tag === "RoleAdmin" ? "first_run" : undefined;
+  assert.ok(expectedType, `unsupported promoted invitation role: ${inv.role.tag}`);
+  assert.equal(
+    row.type,
+    expectedType,
+    `promoted invitation type mismatch for role ${inv.role.tag}`,
+  );
   assert.equal(row.num_invites, Number(inv.numInvites), "invitations.num_invites mismatch");
   assert.equal(row.uses, Number(inv.uses), "invitations.uses mismatch");
   assert.equal(
@@ -397,7 +428,8 @@ async function readAndCheckResponse(res, secretKey) {
  * @returns {import("./quint-connect/index.mjs").TraceDriver}
  */
 function makeFirstRunDriver(ctx) {
-  const { openDb } = ctx;
+  const { db, tables } = ctx;
+  const stmts = prepareDbStatements(db);
   let activeSecretKey = "unset";
   let nextId = 1;
   let actualPromotionCount = 0;
@@ -419,12 +451,12 @@ function makeFirstRunDriver(ctx) {
   return {
     async init(state) {
       await abortInFlight();
-      wipeAllTables(openDb);
+      wipeAllTables(db, tables);
       nextId = 1;
       actualPromotionCount = 0;
       activeSecretKey = secretKeyFromVariant(state.secretConfig);
       await ctx.setEnv({ FIRST_RUN_SECRET: SECRET_VALUES[activeSecretKey] });
-      assertDbMatches(readObservedDb(openDb), /** @type {Record<string, unknown>} */ (state.db));
+      assertDbMatches(readObservedDb(stmts), /** @type {Record<string, unknown>} */ (state.db));
       assert.equal(actualPromotionCount, Number(state.promotionCount));
     },
 
@@ -441,7 +473,7 @@ function makeFirstRunDriver(ctx) {
           inFlight.set(rid, promise);
           const arrived = await ctx.awaitGate(rid);
           assert.equal(arrived.status, "parked", `expected ${rid} to park at batch #1`);
-          assertDbMatches(readObservedDb(openDb), expectedDb);
+          assertDbMatches(readObservedDb(stmts), expectedDb);
           return;
         }
         case "finishFirstRunRead":
@@ -450,9 +482,9 @@ function makeFirstRunDriver(ctx) {
           const rid = String(requirePick(picks, "rid"));
           const promise = inFlight.get(rid);
           assert.ok(promise, `no in-flight request for ${rid}`);
-          const before = snapshotDb(openDb);
+          const before = snapshotDb(db, tables);
           const stepRes = await ctx.stepGate(rid, "none");
-          const after = snapshotDb(openDb);
+          const after = snapshotDb(db, tables);
           const dbMutated = before !== after;
           assert.equal(
             dbMutated,
@@ -480,7 +512,7 @@ function makeFirstRunDriver(ctx) {
             Number(state.promotionCount),
             "promotionCount mismatch",
           );
-          assertDbMatches(readObservedDb(openDb), expectedDb);
+          assertDbMatches(readObservedDb(stmts), expectedDb);
           return;
         }
         case "failFirstRunStep": {
@@ -488,49 +520,40 @@ function makeFirstRunDriver(ctx) {
           const fault = faultFromVariant(requirePick(picks, "fault"));
           const promise = inFlight.get(rid);
           assert.ok(promise, `no in-flight request for ${rid}`);
-          const before = snapshotDb(openDb);
+          const before = snapshotDb(db, tables);
           const stepRes = await ctx.stepGate(rid, fault);
-          const after = snapshotDb(openDb);
+          const after = snapshotDb(db, tables);
           assert.equal(before, after, "store error must not mutate D1");
           assert.equal(stepRes.state, "done", `expected faulted ${rid} to finish`);
           inFlight.delete(rid);
           const res = await readAndCheckResponse(await promise, activeSecretKey);
           assertResponseMatches(res, expectedResp);
-          assertDbMatches(readObservedDb(openDb), expectedDb);
+          assertDbMatches(readObservedDb(stmts), expectedDb);
           return;
         }
         case "nonPostMethodRefused": {
           const method = httpMethodFromVariant(requirePick(picks, "method"));
           assert.notEqual(method, "POST", "nonPostMethodRefused must not pick POST");
-          const before = snapshotDb(openDb);
+          const before = snapshotDb(db, tables);
           const rawRes = await ctx.request("/api/first-run", { method });
           const res = await readAndCheckResponse(rawRes, activeSecretKey);
-          const after = snapshotDb(openDb);
+          const after = snapshotDb(db, tables);
           assert.equal(before, after, "non-POST refusal must not mutate D1");
           assertResponseMatches(res, expectedResp);
-          assertDbMatches(readObservedDb(openDb), expectedDb);
+          assertDbMatches(readObservedDb(stmts), expectedDb);
           return;
         }
         case "setSecretConfig": {
           activeSecretKey = secretKeyFromVariant(requirePick(picks, "nextSec"));
           await ctx.setEnv({ FIRST_RUN_SECRET: SECRET_VALUES[activeSecretKey] });
-          assertDbMatches(readObservedDb(openDb), expectedDb);
+          assertDbMatches(readObservedDb(stmts), expectedDb);
           return;
         }
         case "seedOtherInvitation": {
           const id = testUuid(nextId++);
-          const db = openDb();
-          try {
-            db.prepare(
-              "INSERT INTO secrets (id, kind, hash, expires_at, created_at) VALUES (?, 'invitation', ?, 2000000000, 1700000000)",
-            ).run(id, sha256(`other-invite-${id}`));
-            db.prepare(
-              "INSERT INTO invitations (id, kind, type, label, num_invites) VALUES (?, 'invitation', 'member', '', 1)",
-            ).run(id);
-          } finally {
-            db.close();
-          }
-          assertDbMatches(readObservedDb(openDb), expectedDb);
+          stmts.insertSecret.run(id, sha256(`other-invite-${id}`));
+          stmts.insertOtherInvitation.run(id);
+          assertDbMatches(readObservedDb(stmts), expectedDb);
           return;
         }
         case "redeemPromotedFirstRunInvitation": {
@@ -538,24 +561,11 @@ function makeFirstRunDriver(ctx) {
           const userId = testUuid(nextId++);
           const handle = Buffer.alloc(16, nextId & 0xff);
           handle.writeUInt32BE(nextId, 0);
-          const db = openDb();
-          try {
-            const updated = db
-              .prepare(
-                "UPDATE invitations SET uses = uses + 1 WHERE type = 'first_run' AND uses < num_invites",
-              )
-              .run();
-            assert.equal(updated.changes, 1, "expected 1 redeemable first_run invitation in D1");
-            db.prepare(
-              "INSERT INTO orgs (id, kind, name, created_by, expires_at, created_at) VALUES (?, 'standard', 'First Org', ?, NULL, 1700000000)",
-            ).run(orgId, userId);
-            db.prepare(
-              "INSERT INTO users (id, user_handle, role, org_id, org_kind, created_at) VALUES (?, ?, 'admin', ?, 'standard', 1700000000)",
-            ).run(userId, handle, orgId);
-          } finally {
-            db.close();
-          }
-          assertDbMatches(readObservedDb(openDb), expectedDb);
+          const updated = stmts.redeemFirstRun.run();
+          assert.equal(updated.changes, 1, "expected 1 redeemable first_run invitation in D1");
+          stmts.insertFirstOrg.run(orgId, userId);
+          stmts.insertAdminUser.run(userId, handle, orgId);
+          assertDbMatches(readObservedDb(stmts), expectedDb);
           return;
         }
         case "registerUserFromOtherInvitation": {
@@ -563,45 +573,27 @@ function makeFirstRunDriver(ctx) {
           const userId = testUuid(nextId++);
           const handle = Buffer.alloc(16, nextId & 0xff);
           handle.writeUInt32BE(nextId, 0);
-          const db = openDb();
-          try {
-            const updated = db
-              .prepare(
-                "UPDATE invitations SET uses = uses + 1 WHERE type <> 'first_run' AND uses < num_invites",
-              )
-              .run();
-            assert.equal(
-              updated.changes,
-              1,
-              "expected 1 redeemable non-first_run invitation in D1",
-            );
-            db.prepare(
-              "INSERT INTO orgs (id, kind, name, created_by, expires_at, created_at) VALUES (?, 'standard', 'Other Org', ?, NULL, 1700000000)",
-            ).run(orgId, userId);
-            db.prepare(
-              "INSERT INTO users (id, user_handle, role, org_id, org_kind, created_at) VALUES (?, ?, 'member', ?, 'standard', 1700000000)",
-            ).run(userId, handle, orgId);
-          } finally {
-            db.close();
-          }
-          assertDbMatches(readObservedDb(openDb), expectedDb);
+          const updated = stmts.registerOther.run();
+          assert.equal(
+            updated.changes,
+            1,
+            "expected 1 redeemable non-first_run invitation in D1",
+          );
+          stmts.insertOtherOrg.run(orgId, userId);
+          stmts.insertMemberUser.run(userId, handle, orgId);
+          assertDbMatches(readObservedDb(stmts), expectedDb);
           return;
         }
         case "sweepInvitationsAfterSetup": {
-          const db = openDb();
-          try {
-            db.exec("DELETE FROM invitations;");
-            db.exec("DELETE FROM secrets WHERE kind = 'invitation';");
-          } finally {
-            db.close();
-          }
-          assertDbMatches(readObservedDb(openDb), expectedDb);
+          stmts.sweepInvitations.run();
+          stmts.sweepInvitationSecrets.run();
+          assertDbMatches(readObservedDb(stmts), expectedDb);
           return;
         }
         case "wipeDatabase": {
-          wipeAllTables(openDb);
+          wipeAllTables(db, tables);
           actualPromotionCount = 0;
-          assertDbMatches(readObservedDb(openDb), expectedDb);
+          assertDbMatches(readObservedDb(stmts), expectedDb);
           return;
         }
         default:
@@ -623,44 +615,61 @@ test("POST /api/first-run (Quint: quint/first_run.qnt)", async (t) => {
   assert.ok(traces.length > 0, "expected at least one Quint ITF trace");
   const seed = process.env.QUINT_SEED ?? "0x2a";
   const summary = summarizeTraces(traces);
+  const shardCount = Math.min(
+    traces.length,
+    Math.max(1, Number(process.env.QUINT_SHARDS ?? Math.min(availableParallelism(), 4))),
+  );
+  /** @type {import("./quint-connect/index.mjs").LoadedTrace[][]} */
+  const shards = Array.from({ length: shardCount }, () => []);
+  for (let i = 0; i < traces.length; i++) {
+    shards[i % shardCount].push(traces[i]);
+  }
   const observedResponses = new Set();
 
-  await withWorkerd({ harness: true }, async (ctx) => {
-    const driver = makeFirstRunDriver(ctx);
-    /** @type {import("./quint-connect/index.mjs").TraceDriver} */
-    const recordingDriver = {
-      init: (state) => driver.init(state),
-      async step(stepCtx) {
-        await driver.step(stepCtx);
-        const key = outcomeKey(stepCtx.state.lastResponse);
-        if (key) {
-          observedResponses.add(key);
+  await Promise.all(
+    shards.map(async (shard) => {
+      const shardResponses = new Set();
+      await withWorkerd({ harness: true }, async (ctx) => {
+        const driver = makeFirstRunDriver(ctx);
+        /** @type {import("./quint-connect/index.mjs").TraceDriver} */
+        const recordingDriver = {
+          init: (state) => driver.init(state),
+          async step(stepCtx) {
+            await driver.step(stepCtx);
+            const key = outcomeKey(stepCtx.state.lastResponse);
+            if (key) {
+              shardResponses.add(key);
+            }
+          },
+        };
+        for (const loaded of shard) {
+          try {
+            await replayTrace(loaded, recordingDriver);
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            throw new Error(`[seed=${seed}] ${detail}`, { cause: err });
+          }
         }
-      },
-    };
-    for (const loaded of traces) {
-      try {
-        await replayTrace(loaded, recordingDriver);
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
-        throw new Error(`[seed=${seed}] ${detail}`, { cause: err });
+        // Release any request left parked at the end of the final trace.
+        await driver.init(
+          /** @type {Record<string, unknown>} */ ({
+            db: {
+              hasUsers: false,
+              hasInvitations: false,
+              hasOtherInvitation: false,
+              hasFirstRunInvitation: false,
+              firstRunInvitation: { tag: "None" },
+            },
+            secretConfig: { tag: "SecretUnset" },
+            promotionCount: 0n,
+          }),
+        );
+      });
+      for (const outcome of shardResponses) {
+        observedResponses.add(outcome);
       }
-    }
-    // Release any request left parked at the end of the final trace.
-    await driver.init(
-      /** @type {Record<string, unknown>} */ ({
-        db: {
-          hasUsers: false,
-          hasInvitations: false,
-          hasOtherInvitation: false,
-          hasFirstRunInvitation: false,
-          firstRunInvitation: { tag: "None" },
-        },
-        secretConfig: { tag: "SecretUnset" },
-        promotionCount: 0n,
-      }),
-    );
-  });
+    }),
+  );
 
   for (const action of REQUIRED_ACTIONS) {
     assert.ok(
@@ -680,7 +689,9 @@ test("POST /api/first-run (Quint: quint/first_run.qnt)", async (t) => {
     .map(([name, count]) => `${name}=${count}`)
     .join(", ");
   const outcomes = [...observedResponses].sort().join(", ");
-  t.diagnostic(`replayed ${summary.traceCount} traces (${summary.stepCount} steps, seed=${seed})`);
+  t.diagnostic(
+    `replayed ${summary.traceCount} traces (${summary.stepCount} steps, seed=${seed}, shards=${shardCount})`,
+  );
   t.diagnostic(`actions: ${actions}`);
   t.diagnostic(`outcomes: ${outcomes}`);
 });

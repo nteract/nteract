@@ -734,8 +734,24 @@ fn assert_db_matches(actual: &ObservedDb, expected: &Value) -> Result<(), String
             }
             let inv = opt.get("value").ok_or("missing firstRunInvitation value")?;
             let row = &actual.first_run_rows[0];
-            if row.inv_type != INVITATION_FIRST_RUN {
-                return Err(format!("unexpected invitation type: {}", row.inv_type));
+            let role_tag = inv
+                .get("role")
+                .and_then(|r| r.get("tag"))
+                .and_then(Value::as_str)
+                .ok_or("missing role")?;
+            let expected_inv_type = match role_tag {
+                "RoleAdmin" => INVITATION_FIRST_RUN,
+                other => {
+                    return Err(format!(
+                        "unsupported promoted invitation role for schema type mapping: {other}"
+                    ));
+                }
+            };
+            if row.inv_type != expected_inv_type {
+                return Err(format!(
+                    "invitation type mismatch: actual={}, expected={expected_inv_type} (for role {role_tag})",
+                    row.inv_type
+                ));
             }
             let want_num = parse_bigint(inv.get("numInvites").ok_or("missing numInvites")?)?;
             let want_uses = parse_bigint(inv.get("uses").ok_or("missing uses")?)?;
@@ -998,6 +1014,34 @@ fn deterministic_batchexec_concurrency_interleavings() -> TestResult {
 }
 
 #[test]
+fn non_post_methods_refused_counter_case() -> TestResult {
+    let env = DriverEnv::new();
+    let driver = ConcurrencyDriver::new(&env)?;
+    env.set_secret(Some(SECRET_TOK_A));
+    let before = snapshot_db(&driver.conn)?;
+
+    for method in ["GET", "PUT", "DELETE", "HEAD", "PATCH", "OPTIONS"] {
+        let resp = driver.send_non_post(method)?;
+        assert_eq!(resp.status, 405, "expected 405 for {method}");
+        assert_eq!(
+            resp.header("Allow"),
+            Some("POST"),
+            "expected Allow: POST for {method}"
+        );
+        assert_eq!(
+            resp.header("Cache-Control"),
+            Some("no-store"),
+            "expected Cache-Control: no-store for {method}"
+        );
+        assert_secret_not_leaked(&resp, Some(SECRET_TOK_A))?;
+    }
+
+    assert_eq!(snapshot_db(&driver.conn)?, before);
+    assert_eq!(driver.promotion_count, 0);
+    Ok(())
+}
+
+#[test]
 fn quint_mbt_concurrent_first_run_replay() -> TestResult {
     let app_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -1234,7 +1278,6 @@ fn quint_mbt_concurrent_first_run_replay() -> TestResult {
             "finishFirstRunPromote",
             "finishFirstRunReRead",
             "failFirstRunStep",
-            "nonPostMethodRefused",
             "setSecretConfig",
             "seedOtherInvitation",
             "redeemPromotedFirstRunInvitation",
@@ -1252,7 +1295,6 @@ fn quint_mbt_concurrent_first_run_replay() -> TestResult {
             "RespMisconfigured",
             "RespConflict:ConflictAccepted",
             "RespConflict:ConflictBlocked",
-            "RespMethodNotAllowed",
             "RespStoreError:ErrCheckFailed",
             "RespStoreError:ErrInternalRedacted",
         ] {

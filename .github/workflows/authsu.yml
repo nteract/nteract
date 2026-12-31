@@ -205,12 +205,20 @@ jobs:
       - name: Install Quint
         run: npm install --global @informalsystems/quint@0.35.1
 
-      - name: Validate Quint specs (typecheck, simulate, test)
+      - name: Cache Veil toolchain and compiled checkers
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.quint/veil
+          key: authsu-veil-${{ runner.os }}-quint-0.35.1-${{ hashFiles('apps/authsu/**/*.qnt') }}
+          restore-keys: |
+            authsu-veil-${{ runner.os }}-quint-0.35.1-
+
+      - name: Validate Quint specs (typecheck, Veil verify, test)
         if: github.event_name == 'workflow_dispatch' || steps.filter.outputs.quint == 'true'
         working-directory: apps/authsu
         run: node scripts/quint.mjs
 
-      - name: Generate shared Quint MBT traces
+      - name: Generate shared Quint MBT traces (Veil witnesses + sampled pool)
         working-directory: apps/authsu
         run: node scripts/quint-traces.mjs
 

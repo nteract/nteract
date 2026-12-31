@@ -33,12 +33,17 @@ const minPerScenario = Number(process.env.QUINT_MIN_PER_SCENARIO ?? "5");
 const outDir = path.resolve(
   process.env.QUINT_TRACES_OUT ?? path.join(appDir, "target/quint-traces/first_run"),
 );
-
-/** @type {{ name: string, match: (states: Record<string, unknown>[]) => boolean }[]} */
+/**
+ * Each entry names an `observation` in `quint/first_run.qnt` (synthesized via
+ * Veil to guarantee >= 1 witness trace) and a predicate used to round out up to
+ * `minPerScenario` diverse traces from the seeded `quint run --mbt` pool.
+ * @type {{ name: string, match: (states: Record<string, unknown>[]) => boolean }[]}
+ */
 const RARE_SCENARIOS = [
   {
     name: "obsAlreadyPending200",
-    match: (states) => states.some((s) => asObj(s.lastResponse)?.tag === "RespOk"),
+    match: (states) =>
+      states.some((s) => asObj(s.lastResponse)?.tag === "RespOk"),
   },
   {
     name: "obsSkippedToReRead",
@@ -57,6 +62,35 @@ const RARE_SCENARIOS = [
         const resp = asObj(s.lastResponse);
         const val = asObj(resp?.value);
         return resp?.tag === "RespStoreError" && asObj(val?.code)?.tag === "ErrCheckFailed";
+      }),
+  },
+  {
+    name: "obsSkippedOk200",
+    match: (states) =>
+      states.some(
+        (s) =>
+          s["mbt::actionTaken"] === "finishFirstRunReRead" &&
+          asObj(s.lastResponse)?.tag === "RespOk",
+      ),
+  },
+  {
+    name: "obsSkippedAccepted409",
+    match: (states) =>
+      states.some((s) => {
+        if (s["mbt::actionTaken"] !== "finishFirstRunReRead") return false;
+        const resp = asObj(s.lastResponse);
+        const val = asObj(resp?.value);
+        return resp?.tag === "RespConflict" && val?.tag === "ConflictAccepted";
+      }),
+  },
+  {
+    name: "obsSkippedBlocked409",
+    match: (states) =>
+      states.some((s) => {
+        if (s["mbt::actionTaken"] !== "finishFirstRunReRead") return false;
+        const resp = asObj(s.lastResponse);
+        const val = asObj(resp?.value);
+        return resp?.tag === "RespConflict" && val?.tag === "ConflictBlocked";
       }),
   },
   {
@@ -87,13 +121,16 @@ const RARE_SCENARIOS = [
       }),
   },
   {
-    name: "skippedBlocked409",
+    name: "obsReadBothInvites",
     match: (states) =>
       states.some((s) => {
-        if (s["mbt::actionTaken"] !== "finishFirstRunReRead") return false;
-        const resp = asObj(s.lastResponse);
-        const val = asObj(resp?.value);
-        return resp?.tag === "RespConflict" && val?.tag === "ConflictBlocked";
+        if (s["mbt::actionTaken"] !== "finishFirstRunRead") return false;
+        const db = asObj(s.db);
+        return (
+          db?.hasUsers === false &&
+          db?.hasFirstRunInvitation === true &&
+          db?.hasOtherInvitation === true
+        );
       }),
   },
 ];
@@ -188,6 +225,8 @@ if (existsSync(stampPath) && readFileSync(stampPath, "utf8").trim() === cacheKey
 
 const tempDir = mkdtempSync(path.join(os.tmpdir(), "authsu-quint-gen-"));
 try {
+  // 1. Generate seeded random MBT traces and select baseTraces + rare scenarios
+  //    up to minPerScenario for broad interleaving diversity.
   execFileSync(
     "quint",
     [
@@ -215,7 +254,7 @@ try {
     },
   );
 
-  const generated = listItfFiles(tempDir);
+  const generated = listItfFiles(tempDir).filter((name) => name.startsWith("case_"));
   if (generated.length === 0) {
     throw new Error("quint run generated no .itf.json trace files");
   }
@@ -244,6 +283,53 @@ try {
     }
   }
 
+  // 2. For any rare scenario still at 0 hits, synthesize a guaranteed shortest
+  //    MBT witness via Veil. Running Veil only for gaps avoids thrashing Veil's
+  //    small (~4-entry, ~116 MiB each) compiled-checker LRU cache.
+  const sampledCount = selected.size;
+  let veilCount = 0;
+  for (const scenario of RARE_SCENARIOS) {
+    if ((scenarioCounts.get(scenario.name) ?? 0) > 0) continue;
+    const fileName = `veil_${scenario.name}.itf.json`;
+    const witnessPath = path.join(tempDir, fileName);
+    execFileSync(
+      "quint",
+      [
+        "verify",
+        SPEC_REL,
+        "--main",
+        MAIN_MODULE,
+        "--backend",
+        "veil",
+        "--observation",
+        scenario.name,
+        "--mbt",
+        "--verbosity",
+        "0",
+        "--out-itf",
+        witnessPath,
+      ],
+      {
+        cwd: appDir,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    if (!existsSync(witnessPath)) {
+      throw new Error(`quint-traces: Veil did not emit witness trace for ${scenario.name}`);
+    }
+    const parsed = /** @type {{ states: Record<string, unknown>[] }} */ (
+      JSON.parse(readFileSync(witnessPath, "utf8"))
+    );
+    const states = Array.isArray(parsed.states) ? parsed.states : [];
+    selected.add(fileName);
+    veilCount += 1;
+    for (const s of RARE_SCENARIOS) {
+      if (s.match(states)) {
+        scenarioCounts.set(s.name, (scenarioCounts.get(s.name) ?? 0) + 1);
+      }
+    }
+  }
+
   // Wipe before copying so stale traces from earlier runs cannot linger.
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -255,7 +341,7 @@ try {
     .map(([name, count]) => `${name}=${count}`)
     .join(", ");
   console.log(
-    `quint-traces: generated ${ordered.length}/${generated.length} traces (seed=${seed}, key=${cacheKey.slice(0, 12)}, ${Date.now() - t0}ms)`,
+    `quint-traces: generated ${ordered.length} traces (${veilCount} veil + ${sampledCount}/${generated.length} sampled, seed=${seed}, key=${cacheKey.slice(0, 12)}, ${Date.now() - t0}ms)`,
   );
   console.log(`quint-traces: scenarios: ${summary}`);
 
@@ -265,7 +351,7 @@ try {
   // Skip writing the stamp when validation fails so a bad run cannot look cached.
   if (missingScenarios.length > 0) {
     throw new Error(
-      `quint-traces: scenario(s) had 0 hits across ${generated.length} traces (seed=${seed}): ${missingScenarios.join(", ")}`,
+      `quint-traces: scenario(s) had 0 hits across ${ordered.length} traces (seed=${seed}): ${missingScenarios.join(", ")}`,
     );
   }
   writeFileSync(stampPath, `${cacheKey}\n`, "utf8");
