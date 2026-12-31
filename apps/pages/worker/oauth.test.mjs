@@ -12,7 +12,7 @@ import {
   secretHash,
   serverSessionContext,
   serverSessionId,
-  SERVER_SESSION_COOKIE,
+  serverSessionCookieName,
 } from "@nteract/session";
 import worker from "./index.ts";
 import { authenticate } from "./auth.ts";
@@ -147,7 +147,7 @@ async function session(
   )
     .bind(id, context, JSON.stringify(app), sealed, expiresAt, now + 7200, now + 86400)
     .run();
-  return { id, cookie: `${SERVER_SESSION_COOKIE}=${token}` };
+  return { id, cookie: `${serverSessionCookieName(env)}=${token}` };
 }
 async function authorization(env, overrides = {}) {
   return new URLSearchParams({

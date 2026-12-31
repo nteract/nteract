@@ -159,7 +159,7 @@ export async function insertServerSession(
       now + SERVER_SESSION_ABSOLUTE_SECONDS,
     )
     .run();
-  return serverSessionCookie(sessionToken);
+  return serverSessionCookie(env, sessionToken);
 }
 
 /**

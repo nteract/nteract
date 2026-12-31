@@ -180,7 +180,7 @@ import {
   createCloudAppSessionCookie,
   readCloudAppSession,
   type CloudAppSession,
-  SERVER_SESSION_COOKIE,
+  serverSessionCookieName,
   serverOidcEnabled,
 } from "@nteract/session";
 import { authenticateHostSessionRequest, hostSessionHealth } from "./host-session.ts";
@@ -953,7 +953,7 @@ function rejectUntrustedWebSocketOrigin(request: Request, env: Env): Response | 
     return json({ error: "websocket origin is not allowed" }, 403);
   }
   if (!origin) {
-    if (!requiresWebSocketOrigin(request)) {
+    if (!requiresWebSocketOrigin(request, env)) {
       return null;
     }
     return json({ error: "websocket origin is required" }, 403);
@@ -964,8 +964,8 @@ function rejectUntrustedWebSocketOrigin(request: Request, env: Env): Response | 
   return null;
 }
 
-function requiresWebSocketOrigin(request: Request): boolean {
-  return hasCredentialWebSocketSubprotocol(request) || hasAppSessionCookie(request);
+function requiresWebSocketOrigin(request: Request, env: Env): boolean {
+  return hasCredentialWebSocketSubprotocol(request) || hasAppSessionCookie(request, env);
 }
 
 function rejectUntrustedMutationOrigin(request: Request, env: Env): Response | null {
@@ -1093,7 +1093,7 @@ function hasCredentialWebSocketSubprotocol(request: Request): boolean {
     );
 }
 
-function hasAppSessionCookie(request: Request): boolean {
+function hasAppSessionCookie(request: Request, env: Env): boolean {
   const cookie = request.headers.get("Cookie");
   if (!cookie) {
     return false;
@@ -1101,7 +1101,7 @@ function hasAppSessionCookie(request: Request): boolean {
   return cookie
     .split(";")
     .some((part) =>
-      [NOTEBOOK_CLOUD_APP_SESSION_COOKIE_NAME, SERVER_SESSION_COOKIE].some((name) =>
+      [NOTEBOOK_CLOUD_APP_SESSION_COOKIE_NAME, serverSessionCookieName(env)].some((name) =>
         part.trim().startsWith(`${name}=`),
       ),
     );

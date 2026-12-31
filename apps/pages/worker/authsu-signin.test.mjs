@@ -3,7 +3,7 @@ import { CookieJar } from "jsdom";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { openServerSecret, readServerAppSession, SERVER_SESSION_COOKIE } from "@nteract/session";
+import { openServerSecret, readServerAppSession, serverSessionCookieName } from "@nteract/session";
 import { world } from "./projects-fixture.mjs";
 import { nodeAddresses } from "../model/addresses.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
@@ -131,6 +131,12 @@ const setCookie = (response, name) =>
     .getSetCookie()
     .find((value) => value.startsWith(`${name}=`))
     ?.split(";", 1)[0];
+/** The session cookie, whichever port this fixture's name for it carries. */
+const sessionCookieOf = (response) =>
+  response.headers
+    .getSetCookie()
+    .find((value) => /^__Host-nteract_cloud_server_session(_\d+)?=/.test(value))
+    ?.split(";", 1)[0];
 const reasons = (lines) =>
   lines.map((line) => JSON.parse(line)).filter((event) => event.action === "sign_in.failed");
 const rows = (env) => env.DB.sqlite.prepare("SELECT * FROM authsu_login_transactions").all();
@@ -169,7 +175,7 @@ async function throughAuthsu(authorize) {
 }
 const callback = (f, address, cookie) => handleAuthsuSignIn(f.request(address, { cookie }), f.env);
 async function sessionOf(f, response) {
-  const cookie = setCookie(response, SERVER_SESSION_COOKIE);
+  const cookie = sessionCookieOf(response);
   if (!cookie) return null;
   return readServerAppSession(f.env, f.request("/", { cookie }), Math.floor(Date.now() / 1000));
 }
@@ -252,13 +258,13 @@ test("a callback that reaches another browser signs nobody in and ends that sign
     const refused = await callback(f, address, cookie);
     assert.equal(refused.status, 400);
     assert.equal(reasons(f.lines)[0].reason, "binding_mismatch");
-    assert.equal(setCookie(refused, SERVER_SESSION_COOKIE), undefined);
+    assert.equal(sessionCookieOf(refused), undefined);
     assert.equal(refused.headers.get("referrer-policy"), "no-referrer");
     // The address that browser was left holding is no use to the one that
     // started the sign-in.
     const carriedBack = await callback(f, address, started.cookie);
     assert.equal(carriedBack.status, 400);
-    assert.equal(setCookie(carriedBack, SERVER_SESSION_COOKIE), undefined);
+    assert.equal(sessionCookieOf(carriedBack), undefined);
   }
   assert.equal(f.authsu.exchanges().length, 0);
 });
@@ -274,11 +280,7 @@ test("a callback is taken once, by one of two requests that carry it", async (t)
   assert.deepEqual(answers.map((answer) => answer.status).sort(), [303, 400]);
   assert.equal(f.authsu.exchanges().length, 1);
   const done = answers.find((answer) => answer.status === 303);
-  const again = await callback(
-    f,
-    address,
-    `${started.cookie}; ${setCookie(done, SERVER_SESSION_COOKIE)}`,
-  );
+  const again = await callback(f, address, `${started.cookie}; ${sessionCookieOf(done)}`);
   assert.equal(again.status, 303);
   assert.equal(again.headers.get("location"), "/");
   assert.equal(f.authsu.exchanges().length, 1);
@@ -329,7 +331,7 @@ test("three overlapping first and subsequent visits each keep their own login co
   assert.equal(f.authsu.exchanges().length, 3);
   assert.deepEqual(
     jar.getCookiesSync(site).map((cookie) => cookie.key),
-    [SERVER_SESSION_COOKIE],
+    [serverSessionCookieName(f.env)],
   );
 });
 
@@ -344,7 +346,7 @@ test("a superseded authsu callback leaves the newer browser session untouched", 
   const done = await callback(f, newerCallback, `${older.cookie}; ${newer.cookie}`);
   assert.equal(done.status, 303);
   assert.equal(done.headers.get("location"), "/p/newer");
-  const sessionCookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const sessionCookie = sessionCookieOf(done);
   const sessionRequest = f.request("/", { cookie: sessionCookie });
   const now = Math.floor(Date.now() / 1000);
   const session = await readServerAppSession(f.env, sessionRequest, now);
@@ -354,7 +356,7 @@ test("a superseded authsu callback leaves the newer browser session untouched", 
   assert.equal(stale.status, 400);
   assert.equal(reasons(f.lines).at(-1).reason, "code_refused");
   assert.match(await stale.text(), /Try again/);
-  assert.equal(setCookie(stale, SERVER_SESSION_COOKIE), undefined);
+  assert.equal(sessionCookieOf(stale), undefined);
   const olderCookieName = older.cookie.split("=")[0];
   assert.deepEqual(stale.headers.getSetCookie(), [
     `${olderCookieName}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
@@ -471,7 +473,7 @@ test("an authsu that refuses, fails or answers badly ends the sign-in without a 
     f.authsu.respond(answer);
     const failed = await callback(f, address, started.cookie);
     assert.equal(failed.status, status, reason);
-    assert.equal(setCookie(failed, SERVER_SESSION_COOKIE), undefined);
+    assert.equal(sessionCookieOf(failed), undefined);
     assert.equal(reasons(f.lines)[0].reason, reason);
     assert.match(await failed.text(), /href="\/api\/auth\/login\?return_to=%2Fp%2Fabc"/);
     assert.deepEqual(rows(f.env), []);
@@ -526,7 +528,7 @@ test("an ID token that fails any check signs nobody in", async (t) => {
     f.authsu.claims(rewrite);
     const failed = await callback(f, address, started.cookie);
     assert.equal(failed.status, 403, name);
-    assert.equal(setCookie(failed, SERVER_SESSION_COOKIE), undefined, name);
+    assert.equal(sessionCookieOf(failed), undefined, name);
     assert.equal(reasons(f.lines)[0].reason, "id_token_invalid", name);
   }
   // A token signed by another key is refused too.
@@ -551,7 +553,7 @@ test("the session renews with the refresh token, which rotates once only", async
   const f = await fixture(t);
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
-  const cookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const cookie = sessionCookieOf(done);
   // Make the proof due, then check the session as the gateway does.
   f.env.DB.sqlite
     .prepare("UPDATE oidc_server_sessions SET access_expires_at = ?")
@@ -572,7 +574,7 @@ test("each renewal spends the token the last one returned", async (t) => {
   const f = await fixture(t);
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
-  const cookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const cookie = sessionCookieOf(done);
   const due = () =>
     f.env.DB.sqlite
       .prepare("UPDATE oidc_server_sessions SET access_expires_at = ?, retry_after = 0")
@@ -594,7 +596,7 @@ test("a session ends at its next renewal once authsu ends the grant", async (t) 
   const f = await fixture(t);
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
-  const cookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const cookie = sessionCookieOf(done);
   f.authsu.revoke(person.id);
   f.env.DB.sqlite
     .prepare("UPDATE oidc_server_sessions SET access_expires_at = ?")
@@ -655,7 +657,7 @@ test("a renewal keeps the name and profile picture authsu gave at sign-in", asyn
     },
     Date.now(),
   );
-  const cookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const cookie = sessionCookieOf(done);
   f.env.DB.sqlite
     .prepare("UPDATE oidc_server_sessions SET access_expires_at = ?, retry_after = 0")
     .run(Math.floor(Date.now() / 1000) + 5);
@@ -937,7 +939,7 @@ test("the OAuth authorize route is disabled under authsu while session status re
   const f = await fixture(t);
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
-  const cookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const cookie = sessionCookieOf(done);
   f.env.DB.sqlite
     .prepare("UPDATE oidc_server_sessions SET access_expires_at = ?, retry_after = 0")
     .run(Math.floor(Date.now() / 1000) + 5);
@@ -969,7 +971,7 @@ test("an unavailable token endpoint during a renewal doesn't end the session", a
   const f = await fixture(t);
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
-  const cookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const cookie = sessionCookieOf(done);
   f.env.DB.sqlite
     .prepare("UPDATE oidc_server_sessions SET access_expires_at = ?, retry_after = 0")
     .run(Math.floor(Date.now() / 1000) - 1);
@@ -1015,7 +1017,7 @@ async function signInWithOrg(f, account = withOrg) {
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
   assert.equal(done.status, 303);
-  return setCookie(done, SERVER_SESSION_COOKIE);
+  return sessionCookieOf(done);
 }
 const dueForRenewal = (f) =>
   f.env.DB.sqlite
@@ -1400,10 +1402,7 @@ test("a malformed oid claim is ignored, not trusted", async (t) => {
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
   assert.equal(done.status, 303);
-  const identity = await authenticate(
-    f.request("/", { cookie: setCookie(done, SERVER_SESSION_COOKIE) }),
-    f.env,
-  );
+  const identity = await authenticate(f.request("/", { cookie: sessionCookieOf(done) }), f.env);
   assert.equal(identity.organizations, undefined);
 });
 
@@ -1419,7 +1418,7 @@ test("organization evidence that can't be stored fails the sign-in with no sessi
   };
   const done = await callback(f, address, started.cookie);
   assert.equal(done.status, 503);
-  assert.equal(setCookie(done, SERVER_SESSION_COOKIE), undefined);
+  assert.equal(sessionCookieOf(done), undefined);
 });
 
 test("a person's evidence ends with the evidence window, and a lease never outlives its credential", async (t) => {
@@ -1465,13 +1464,13 @@ test("private home starts sign-in for guests and opens Pages for a returning ses
   const started = await begin(f, { returnTo: "/" });
   const completed = await callback(f, await throughAuthsu(started.authorize), started.cookie);
   assert.equal(completed.headers.get("location"), "/");
-  const returning = await visit(setCookie(completed, SERVER_SESSION_COOKIE));
+  const returning = await visit(sessionCookieOf(completed));
   assert.equal(returning.status, 200);
   assert.equal(returning.headers.get("location"), null);
   assert.match(await returning.text(), /Library shell/);
   assert.equal(returning.headers.get("cache-control"), "private, no-store");
   assert.match(returning.headers.get("vary"), /Cookie/);
-  assert.equal((await visit(`${SERVER_SESSION_COOKIE}=invalid`)).status, 302);
+  assert.equal((await visit(`${serverSessionCookieName(env)}=invalid`)).status, 302);
 });
 
 function browserRoutes(f, w) {
@@ -1657,7 +1656,7 @@ test("failed authsu callbacks clear their per-state login cookie once observed o
   const sessionFailRes = await callback(f, sessionFailAddress, sessionFail.cookie);
   f.env.DB.prepare = origPrepare;
   assert.equal(sessionFailRes.status, 503);
-  assert.equal(setCookie(sessionFailRes, SERVER_SESSION_COOKIE), undefined);
+  assert.equal(sessionCookieOf(sessionFailRes), undefined);
   clearsCookie(sessionFailRes, sessionFail.cookie);
 });
 
@@ -2067,7 +2066,7 @@ test("cancelling keeps each shared destination and consumes only its own transac
     );
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal(response.headers.get("referrer-policy"), "no-referrer");
-    assert.equal(setCookie(response, SERVER_SESSION_COOKIE), undefined);
+    assert.equal(sessionCookieOf(response), undefined);
     assert.match(response.headers.getSetCookie().join(";"), /Max-Age=0/i);
     assert.equal(rows(f.env).length, destinations.length - index - 1);
     assert.equal((await callback(f, denial(entry), cookie)).status, 400);
@@ -2152,7 +2151,7 @@ test("authsu sign-in propagates optional pages_page_limit through sessions and r
   const started = await begin(f);
   const done = await callback(f, await throughAuthsu(started.authorize), started.cookie);
   assert.equal(done.status, 303);
-  const sessionCookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const sessionCookie = sessionCookieOf(done);
   const session = await readServerAppSession(
     f.env,
     f.request("/", { cookie: sessionCookie }),
@@ -2183,7 +2182,7 @@ test("authsu sign-in propagates optional pages_page_limit through sessions and r
   assert.equal(done2.status, 303);
   const session2 = await readServerAppSession(
     f2.env,
-    f2.request("/", { cookie: setCookie(done2, SERVER_SESSION_COOKIE) }),
+    f2.request("/", { cookie: sessionCookieOf(done2) }),
     Math.floor(Date.now() / 1000),
   );
   assert.equal("entitledPageLimit" in session2, false);

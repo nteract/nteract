@@ -39,8 +39,8 @@ import {
   completeServerOidcLogin,
   deleteServerOidcSession,
   loadServerSession,
-  SERVER_SESSION_COOKIE,
   serverOidcSessionStatus,
+  serverSessionCookieName,
 } from "@nteract/session";
 import { sessionKeysFailure } from "./session-keys.ts";
 import { PagesSecretsError, withPagesSecrets } from "./sts-secrets.ts";
@@ -398,10 +398,11 @@ function openAfterSignIn(
   response: Response,
   ctx: Context,
 ): Response {
+  const name = serverSessionCookieName(env);
   const cookie = response.headers
     .getSetCookie()
     .map((value) => value.split(";", 1)[0])
-    .find((value) => value.startsWith(`${SERVER_SESSION_COOKIE}=`));
+    .find((value) => value.startsWith(`${name}=`));
   // A refused sign-in may clear the cookie, which leaves it empty.
   if (!cookie || cookie.endsWith("=") || !env.CATALOGS) return response;
   const session = rememberedServerAppSession(

@@ -22,6 +22,7 @@ import {
   serverOidcEnabled,
   serverSessionContext,
   serverSessionCookie,
+  serverSessionCookieName,
   serverSessionId,
   serverSessionIds,
   serverSessionLookup,
@@ -259,10 +260,45 @@ describe("server session store setup", () => {
 
   it("writes a host-only cookie that lasts the idle window by default", () => {
     assert.equal(
-      serverSessionCookie("token"),
+      serverSessionCookie({}, "token"),
       `${SERVER_SESSION_COOKIE}=token; Path=/; Max-Age=${SERVER_SESSION_IDLE_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
     );
-    assert.match(serverSessionCookie("", 0), /Max-Age=0;/);
+    assert.match(serverSessionCookie({}, "", 0), /Max-Age=0;/);
+  });
+
+  it("adds the port to the name on a local server only", () => {
+    const name = (origin: string | undefined, localOidc: string | undefined) =>
+      serverSessionCookieName({
+        NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+        NOTEBOOK_CLOUD_LOCAL_OIDC: localOidc,
+      });
+    for (const host of ["localhost", "127.0.0.1", "[::1]"])
+      assert.equal(name(`http://${host}:9934`, "true"), `${SERVER_SESSION_COOKIE}_9934`);
+    assert.equal(name("http://localhost", "true"), `${SERVER_SESSION_COOKIE}_80`);
+
+    // The deployed name is live in browsers: a rename signs everyone out.
+    assert.equal(SERVER_SESSION_COOKIE, "__Host-nteract_cloud_server_session");
+    for (const [origin, localOidc] of [
+      [ORIGIN, undefined],
+      [ORIGIN, "true"],
+      [`${ORIGIN}:8443`, "true"],
+      ["https://localhost:9934", "true"],
+      ["http://notebooks.example.test:9934", "true"],
+      ["http://localhost.example.test:9934", "true"],
+      ["http://localhost:9934", undefined],
+      ["http://localhost:9934", "false"],
+      ["not a url", undefined],
+      [undefined, "true"],
+      [undefined, undefined],
+    ] as const)
+      assert.equal(name(origin, localOidc), SERVER_SESSION_COOKIE, `${origin} ${localOidc}`);
+  });
+
+  it("ignores the request's host when it names the cookie", async () => {
+    const { env } = setup();
+    const deployed = { ...env, NOTEBOOK_CLOUD_LOCAL_OIDC: "true" };
+    const { token } = await insertSession(deployed, NOW);
+    assert.ok(await loadServerSession(deployed, request(token, "http://localhost:9934"), NOW));
   });
 });
 
