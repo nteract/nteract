@@ -1156,10 +1156,11 @@ Anyone who can edit a table can show it on any Page they can edit. That Page's r
 the person when the Page has readers the table doesn't. If you reach a table only
 through such a Page, send its \`page_id\` with the \`table_id\`.
 
-To stop showing it, delete its dataframe or view there with \`edit_page\` \`delete_node\`. Once
-the last one is gone, the answer lists the table in \`unshared_tables\`. The table
-stays where it belongs, and \`read_table\` with the \`project_id\` or \`page_id\`
-still lists it.
+To stop showing it, delete its dataframe or view there with \`edit_page\`
+\`delete_node\`. That Page's readers lose it once nothing on the Page reads it. When
+no stored view reads it either, the answer lists the table in \`unshared_tables\`.
+The table stays where it belongs, and \`read_table\` with the \`project_id\` or
+\`page_id\` still lists it.
 
 An account can own as many live tables as Pages, counted apart. At the limit a
 create is refused with \`table_quota_exceeded\` (or
