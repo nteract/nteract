@@ -138,6 +138,20 @@ the port, so a local server puts its port in the name of its session cookie
 `localhost`, each server also starts its own output frame on `127.0.0.1`, so
 iframe views load on all of them. `PAGES_HOST=127.0.0.1` starts no local frame.
 
+Some browsers, such as the one built into the Claude desktop app, keep a
+sandboxed frame from reaching this machine. Views there fail with "Failed to
+fetch dynamically imported module". Load the view libraries from an HTTPS
+origin instead:
+
+```sh
+PAGES_LIBRARY_ORIGIN=https://draft.quill.pub pnpm run dev
+```
+
+That origin must already serve the same catalog, whose path is a hash of its
+content (`dist/public/catalog/<hash>/`). A branch that changes the view
+libraries has a new hash, so its views don't load this way until that catalog
+is published.
+
 `PAGES_HOST=127.0.0.1` serves the same server as `http://127.0.0.1:9894`. Use
 it to connect a native MCP client that listens on `localhost` for its OAuth
 callback, such as Claude Code. Pages refuses a callback on its own hostname,
