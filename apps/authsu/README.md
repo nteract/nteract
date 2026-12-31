@@ -12,8 +12,8 @@ separately from Pages.
 - `worker/` — thin Cloudflare Worker entrypoint that initializes the compiled
   WASM module synchronously via `initSync` and delegates `fetch` and `scheduled`.
 - `specs/` — formal verification specs (`specs/verus/` and `specs/quint/`).
-- `migrations/` — D1 migrations.
-- `scripts/` — build, size-check, and local dev scripts.
+- `migrations/` — D1 migrations (see [MIGRATION.md](MIGRATION.md) for Go-to-Rust cutover).
+- `scripts/` — build, size-check, local dev, and SQL oracle scripts (`scripts/oracle/`).
 - `test/` — `workerd` smoke tests.
 
 ## Commands
@@ -27,6 +27,7 @@ Run from `apps/authsu/`:
 | `pnpm run typecheck` | Typecheck `worker/`, `scripts/`, and `test/` against the generated `wasm-bindgen` types |
 | `pnpm test` | Boot the built Worker in pinned `workerd` and run smoke tests |
 | `pnpm run dev` | Run the built Worker locally on `workerd` |
+| `pnpm run oracle:sql diff-schema` | Compare `migrations/` against the Go authsu oracle (`$AUTHSU_ORACLE_DIR` or `<repo_root>/../authsu`) |
 | `cargo test --workspace` | Run host unit tests for all Rust crates |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint all Rust crates |
 | `cargo fmt --check` | Check Rust formatting |

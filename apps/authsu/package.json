@@ -9,7 +9,8 @@
     "build:size": "node scripts/check-size.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.mjs",
-    "dev": "node scripts/dev.mjs"
+    "dev": "node scripts/dev.mjs",
+    "oracle:sql": "node scripts/oracle/sql.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261115.1",
