@@ -271,16 +271,30 @@ async fn probe_ipykernel_async_with_timeout(
     let run_probe = || async move {
         let mut command = tokio::process::Command::new(python_path);
         command.args(["-c", IPYKERNEL_PROBE_SCRIPT]);
-        tokio::time::timeout(timeout, command.output_owned()).await
+        command.output_owned().await
     };
+    probe_ipykernel_with_retry(python_path, timeout, run_probe).await
+}
 
+/// Own the timeout/retry policy independently from subprocess startup so that
+/// a timeout before the OS schedules the interpreter still counts as an attempt.
+#[cfg(feature = "runtime")]
+async fn probe_ipykernel_with_retry<F, Fut>(
+    python_path: &std::path::Path,
+    timeout: std::time::Duration,
+    mut run_probe: F,
+) -> Result<IpykernelProbe, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<std::process::Output>>,
+{
     // First imports in a newly linked environment can be slow (e.g. cold
     // Conda site-packages under filesystem pressure). Retry only an actual
     // timeout, once, with the same budget; an import error or invalid output
     // is already a diagnostic and must not be retried. The first timed-out
     // output_owned future is dropped and its process tree fenced before the
     // second attempt starts. Cancelling either attempt still owns the tree.
-    let output = match run_probe().await {
+    let output = match tokio::time::timeout(timeout, run_probe()).await {
         Ok(output) => output,
         Err(_) => {
             log::warn!(
@@ -288,9 +302,11 @@ async fn probe_ipykernel_async_with_timeout(
                 python_path,
                 timeout,
             );
-            run_probe().await.map_err(|_| {
-                format!("interpreter probe timed out after {timeout:?} on both attempts")
-            })?
+            tokio::time::timeout(timeout, run_probe())
+                .await
+                .map_err(|_| {
+                    format!("interpreter probe timed out after {timeout:?} on both attempts")
+                })?
         }
     }
     .map_err(|e| e.to_string())?;
@@ -581,6 +597,35 @@ mod site_packages_has_ipykernel_tests {
         );
     }
 
+    #[cfg(feature = "runtime")]
+    #[tokio::test]
+    async fn timeout_policy_invokes_exactly_two_attempts() {
+        use std::time::Duration;
+
+        // Count invocation before an attempt can be scheduled, rather
+        // than relying on a subprocess marker that may never be written
+        // if startup itself times out.
+        let attempts = std::cell::Cell::new(0);
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            probe_ipykernel_with_retry(
+                std::path::Path::new("unused-test-interpreter"),
+                Duration::from_millis(1),
+                || {
+                    attempts.set(attempts.get() + 1);
+                    std::future::pending::<std::io::Result<std::process::Output>>()
+                },
+            ),
+        )
+        .await
+        .expect("retry policy must stop after two deadlines");
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(
+            result.unwrap_err(),
+            "interpreter probe timed out after 1ms on both attempts",
+        );
+    }
+
     #[cfg(all(unix, feature = "runtime"))]
     mod async_probe_retry_tests {
         use super::*;
@@ -588,6 +633,10 @@ mod site_packages_has_ipykernel_tests {
         use std::time::Duration;
 
         const PURELIB: &str = "/nteract-probe-test/lib/python3.15/site-packages";
+        // A loaded test host can take a noticeable amount of time to schedule
+        // even a fresh shell. Keep the test deadline well below the real probe
+        // budget but long enough for the fixtures to write their markers.
+        const TEST_TIMEOUT: Duration = Duration::from_secs(3);
 
         fn interpreter(tmp: &TempDir, body: &str) -> std::path::PathBuf {
             let path = tmp.path().join("python");
@@ -621,7 +670,7 @@ mod site_packages_has_ipykernel_tests {
                 &format!(
                     r#"if [ "$(wc -l < "$0.attempts")" -eq 1 ]; then
     echo "$$" > "$0.first-pid"
-    sleep 2
+    sleep 5
     touch "$0.late-mutation"
 elif kill -0 "$(cat "$0.first-pid")" 2>/dev/null; then
     echo 'first interpreter still running' >&2
@@ -631,7 +680,7 @@ printf '%s\n' '{{"purelib":"{PURELIB}","import_ok":true,"error":null}}'"#
                 ),
             );
 
-            let diagnostic = diagnose(&path, Duration::from_secs(1)).await;
+            let diagnostic = diagnose(&path, TEST_TIMEOUT).await;
             assert_eq!(
                 diagnostic,
                 IpykernelDiagnostic::Present {
@@ -640,7 +689,7 @@ printf '%s\n' '{{"purelib":"{PURELIB}","import_ok":true,"error":null}}'"#
                 },
             );
             assert_eq!(attempts(&tmp), 2);
-            tokio::time::sleep(Duration::from_millis(1200)).await;
+            tokio::time::sleep(Duration::from_millis(2200)).await;
             assert!(!tmp.path().join("python.late-mutation").exists());
         }
 
@@ -648,21 +697,22 @@ printf '%s\n' '{{"purelib":"{PURELIB}","import_ok":true,"error":null}}'"#
         async fn two_timeouts_are_bounded_and_report_probe_failure_not_missing() {
             let tmp = TempDir::new().unwrap();
             let path = interpreter(&tmp, "sleep 60");
-            let diagnostic = tokio::time::timeout(
-                Duration::from_secs(15),
-                diagnose(&path, Duration::from_secs(1)),
-            )
-            .await
-            .expect("probe must stop after its two bounded attempts");
+            let diagnostic =
+                tokio::time::timeout(Duration::from_secs(20), diagnose(&path, TEST_TIMEOUT))
+                    .await
+                    .expect("probe must stop after its two bounded attempts");
 
-            assert_eq!(attempts(&tmp), 2);
             assert_eq!(
                 diagnostic,
                 IpykernelDiagnostic::InterpreterProbeFailed {
                     python_path: path,
-                    message: "interpreter probe timed out after 1s on both attempts".to_string(),
+                    message: "interpreter probe timed out after 3s on both attempts".to_string(),
                 },
             );
+            // Startup itself can time out before the subprocess writes its
+            // marker. The final diagnostic and outer deadline establish that
+            // both deadlines expired and there was no unbounded retry.
+            assert!(attempts(&tmp) <= 2);
         }
 
         #[tokio::test]
@@ -739,8 +789,8 @@ printf '%s\n' '{{"purelib":"{PURELIB}","import_ok":true,"error":null}}'"#
         #[tokio::test]
         async fn cancelling_the_retry_prevents_late_interpreter_mutation() {
             let tmp = TempDir::new().unwrap();
-            let path = interpreter(&tmp, "sleep 3\ntouch \"$0.late-mutation\"");
-            let task = tokio::spawn(async move { diagnose(&path, Duration::from_secs(2)).await });
+            let path = interpreter(&tmp, "sleep 5\ntouch \"$0.late-mutation\"");
+            let task = tokio::spawn(async move { diagnose(&path, TEST_TIMEOUT).await });
 
             tokio::time::timeout(Duration::from_secs(10), async {
                 while attempts(&tmp) < 2 {
@@ -751,7 +801,7 @@ printf '%s\n' '{{"purelib":"{PURELIB}","import_ok":true,"error":null}}'"#
             .expect("second attempt must start");
             task.abort();
             assert!(task.await.unwrap_err().is_cancelled());
-            tokio::time::sleep(Duration::from_millis(3300)).await;
+            tokio::time::sleep(Duration::from_millis(5200)).await;
             assert!(!tmp.path().join("python.late-mutation").exists());
         }
     }
