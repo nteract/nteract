@@ -1482,6 +1482,23 @@ pub(crate) enum CapturedEnvRuntime {
     Conda,
 }
 
+impl CapturedEnvRuntime {
+    /// A field retained raw by the metadata parser is not an absent field.
+    /// Automatic capture, reopen and eviction must not replace it with a
+    /// typed default or claim a persistent environment under an assumed ID.
+    fn has_untyped_capture_metadata(self, snapshot: &NotebookMetadataSnapshot) -> bool {
+        // Explicit assignments win over `extra` on serialization. A live
+        // snapshot read from disk/CRDT never has both forms, but preserve
+        // that precedence for a snapshot being explicitly repaired.
+        let (section, missing) = match self {
+            Self::Uv => ("uv", snapshot.runt.uv.is_none()),
+            Self::Conda => ("conda", snapshot.runt.conda.is_none()),
+        };
+        (missing && snapshot.runt.extra.contains_key(section))
+            || (snapshot.runt.env_id.is_none() && snapshot.runt.extra.contains_key("env_id"))
+    }
+}
+
 /// Write captured user-level deps and env_id into the notebook's metadata
 /// if not already set.
 ///
@@ -1497,6 +1514,7 @@ pub(crate) enum CapturedEnvRuntime {
 /// - `dependencies` on `metadata.runt.uv` or `metadata.runt.conda` is
 ///   overwritten only if empty (the brand-new notebook case). Existing
 ///   non-empty deps are left alone so user-edited lists aren't clobbered.
+/// - An unreadable raw section or env_id blocks automatic capture entirely.
 ///
 /// Uses a document-owned transaction so metadata writes keep one stable
 /// runtimed actor and still inherit Automerge recovery handling.
@@ -1530,6 +1548,9 @@ pub(crate) async fn capture_env_into_metadata(
         |doc| {
             let mut changed = false;
             let mut snap = doc.get_metadata_snapshot().unwrap_or_default();
+            if runtime.has_untyped_capture_metadata(&snap) {
+                return Ok(false);
+            }
 
             if snap.runt.env_id.is_none() {
                 snap.runt.env_id = Some(env_id.to_string());
@@ -1645,7 +1666,8 @@ pub(crate) fn effective_user_deps_from_launched(
 /// Write the post-hot-sync dep list back to `metadata.runt.{uv,conda}.
 /// dependencies` if it drifted from what the kernel actually has
 /// installed. Called at eviction time so the saved `.ipynb` reflects
-/// every package the user hot-installed during the session.
+/// every package the user hot-installed during the session. Unreadable raw
+/// capture metadata is left untouched; explicit typed repairs remain possible.
 ///
 /// Returns `true` if metadata was updated (caller should persist the
 /// notebook to disk before the room is torn down).
@@ -1672,6 +1694,9 @@ pub(crate) async fn flush_launched_deps_to_metadata(
         |doc| {
             let mut changed = false;
             let mut snap = doc.get_metadata_snapshot().unwrap_or_default();
+            if runtime.has_untyped_capture_metadata(&snap) {
+                return Ok(false);
+            }
             match runtime {
                 CapturedEnvRuntime::Uv => {
                     let uv = snap.runt.uv.get_or_insert_with(|| {
@@ -1768,7 +1793,8 @@ impl CapturedEnv {
 }
 
 /// Pull the captured env shape (full dep spec + env_id) out of a metadata
-/// snapshot. Returns `None` if no env_id is set.
+/// snapshot. Returns `None` if no env_id is set or if the selected
+/// runtime section or env_id is unreadable raw metadata.
 ///
 /// Extracts every field that feeds into `compute_unified_env_hash`:
 /// - UV: `dependencies`, `requires-python`, `prerelease`
@@ -1782,6 +1808,9 @@ pub(crate) fn captured_env_for_runtime(
     runtime: CapturedEnvRuntime,
 ) -> Option<CapturedEnv> {
     let snap = snapshot?;
+    if runtime.has_untyped_capture_metadata(snap) {
+        return None;
+    }
     let env_id = snap.runt.env_id.as_ref()?.clone();
     match runtime {
         CapturedEnvRuntime::Uv => {
@@ -2349,6 +2378,28 @@ pub(crate) async fn acquire_prewarmed_env_with_capture(
         return Ok(None);
     };
 
+    // We cannot describe a reusable binding from unreadable metadata.
+    // Run in the leased pool env without assigning it a capture ID. Check
+    // both the launch snapshot and the live document after the pool wait;
+    // the capture transaction also guards against edits during the claim.
+    let skip_capture = metadata_snapshot
+        .is_some_and(|snap| runtime.has_untyped_capture_metadata(snap))
+        || room
+            .doc
+            .read()
+            .await
+            .get_metadata_snapshot()
+            .as_ref()
+            .is_some_and(|snap| runtime.has_untyped_capture_metadata(snap));
+    if skip_capture {
+        {
+            let mut ep = room.runtime_agent_env_path.write().await;
+            *ep = Some(env.venv_path.clone());
+        }
+        guard.release().await;
+        return Ok(Some(env));
+    }
+
     let env_id = metadata_snapshot
         .and_then(|s| s.runt.env_id.clone())
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -2379,6 +2430,12 @@ pub(crate) async fn acquire_prewarmed_env_with_capture(
                     let claimed_path = claimed.venv_path.clone();
                     env.venv_path = claimed_path.clone();
                     env.python_path = claimed.python_path;
+                    // The live document can reject capture after the async
+                    // claim. Keep the running path owned even in that case.
+                    {
+                        let mut ep = room.runtime_agent_env_path.write().await;
+                        *ep = Some(claimed_path.clone());
+                    }
                     let _wrote = capture_env_into_metadata(
                         room,
                         CapturedEnvRuntime::Uv,
@@ -2430,6 +2487,12 @@ pub(crate) async fn acquire_prewarmed_env_with_capture(
                     let claimed_path = claimed.env_path.clone();
                     env.venv_path = claimed_path.clone();
                     env.python_path = claimed.python_path;
+                    // The live document can reject capture after the async
+                    // claim. Keep the running path owned even in that case.
+                    {
+                        let mut ep = room.runtime_agent_env_path.write().await;
+                        *ep = Some(claimed_path.clone());
+                    }
                     let _wrote = capture_env_into_metadata(
                         room,
                         CapturedEnvRuntime::Conda,
