@@ -37,7 +37,7 @@ import {
   publishedProjection,
   synced,
 } from "./wordgard-projection-state.ts";
-import { MARK_NAMES, markExpand } from "../model/marks.ts";
+import { markExpand } from "../model/marks.ts";
 import { updateSpansExactly } from "../model/richtext-format.ts";
 import { stampMarks, stampSpans } from "../model/schema-features.ts";
 
@@ -138,6 +138,58 @@ export const wordgardCodeNewlines = [
       : null,
   ),
 ];
+
+/**
+ * Value equality for Automerge mark values (primitives, Dates, Uint8Arrays).
+ */
+function sameMarkValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+  if (a instanceof Uint8Array && b instanceof Uint8Array)
+    return a.byteLength === b.byteLength && a.every((byte, i) => byte === b[i]);
+  return false;
+}
+
+/**
+ * Whether `marks` already cover every offset of `[start, end)` with `name` set
+ * to `value`, with no gaps and no conflicting overlapping values. When true
+ * right after `A.splice`, Automerge already inherited the mark on the newly
+ * inserted text, so calling `A.mark` again would append two redundant mark ops
+ * per keystroke and make subsequent `A.marks()` scans quadratically slower.
+ * Note: `A.Mark` exposes only `{ name, value, start, end }`, not the covering
+ * op's `expand` mode, so skipping assumes stored marks use the registry's
+ * expand rule.
+ */
+function rangeCoveredByMark(
+  marks: readonly A.Mark[],
+  name: string,
+  value: A.MarkValue,
+  start: number,
+  end: number,
+): boolean {
+  if (end <= start) return true;
+  let full = false;
+  let spans: A.Mark[] | undefined;
+  for (const mark of marks) {
+    if (mark.name !== name || mark.end <= start || mark.start >= end) continue;
+    if (!sameMarkValue(mark.value, value)) return false;
+    if (mark.start <= start && mark.end >= end) {
+      full = true;
+    } else if (!full) {
+      (spans ??= []).push(mark);
+    }
+  }
+  if (full) return true;
+  if (!spans || spans.length <= 1) return false;
+  spans.sort((left, right) => left.start - right.start);
+  let covered = start;
+  for (const mark of spans) {
+    if (mark.start > covered) return false;
+    if (mark.end > covered) covered = mark.end;
+    if (covered >= end) return true;
+  }
+  return false;
+}
 
 // A readable mark replaces a stored value of the same name this build can't
 // read (PagesForeignMarks): applying bold over a stored `strong: "yes"`
@@ -967,20 +1019,34 @@ export function createWordgardBinding(
             const nativeAt: (posB: number) => number = spliced
               ? (posB) => spliced.wgToAm[posB]
               : shiftedAt;
+            const hasInsertedText = replacements.some((range) =>
+              range.inserted.some((token) => isTextToken(token) && String(token.param).length > 0),
+            );
+            const splicedMarks = hasInsertedText ? A.marks(d, path) : [];
             for (const range of replacements) {
               let pos = nativeAt(range.fromB);
               for (const token of range.inserted) {
                 if (!isTextToken(token)) continue;
                 const length = String(token.param).length;
+                if (length <= 0) continue;
                 const desired = toMarks(token.marks) as Record<string, A.MarkValue>;
-                const present = A.marks(d, path)
+                const present = splicedMarks
                   .filter((mark) => mark.start < pos + length && mark.end > pos)
                   .map((mark) => mark.name);
-                const names = new Set([...MARK_NAMES, ...Object.keys(desired), ...present]);
+                const names = new Set([...Object.keys(desired), ...present]);
                 for (const name of names) {
                   const markRange = { start: pos, end: pos + length, expand: markExpand(name) };
                   if (desired[name] !== undefined) {
-                    A.mark(d, path, markRange, name, desired[name]);
+                    // Skip redundant A.mark() when Automerge already inherited
+                    // the exact mark value across [pos, pos + length]: re-marking
+                    // every character in an expanding span adds two redundant mark
+                    // ops per character, making repeated mark scans increasingly
+                    // expensive. Note: under a concurrent unmark of the enclosing
+                    // span, inherited typing follows that unmark rather than
+                    // re-applying the mark on the newly typed character.
+                    if (!rangeCoveredByMark(splicedMarks, name, desired[name], pos, pos + length)) {
+                      A.mark(d, path, markRange, name, desired[name]);
+                    }
                     written.add(name);
                   } else if (present.includes(name)) A.unmark(d, path, markRange, name);
                 }
