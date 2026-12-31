@@ -2357,8 +2357,12 @@ journal makes deletion retries and recovery durable like source updates.
 A `set_source` with `derive` makes a source the host computes from another
 source on the same Page
 ([model/derived-source.ts](model/derived-source.ts)). The definition is data
-with fixed steps: `where`, `group_by` and `every` with `aggregate`, `select`,
+with fixed steps: `where`, `aggregate` with `group_by` and `every`, `select`,
 `sort`, then `first` or `last`. It holds no expression, URL or clock.
+`every.last` keeps the latest steps in every group, counted back from the
+latest one with rows after `where`. `aggregate` alone gives one row: over no
+rows its counts are 0 and the rest is null. With both `group_by` and `every`,
+`first` and `last` need a sort that starts with an aggregate.
 
 The host computes it in the write's `prepare` step
 ([worker/derived-sources.ts](worker/derived-sources.ts),

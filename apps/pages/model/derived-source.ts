@@ -7,8 +7,9 @@
 //
 //   where      keep rows that pass every condition
 //   group_by, every, aggregate
-//              one row per group, or per step of time in each group
-//   select     keep these columns, in this order (without grouping)
+//              one row per group, or per step of time in each group; one row
+//              in all when neither is given
+//   select     keep these columns, in this order (without aggregate)
 //   sort       order the rows
 //   first, last
 //              keep that many rows from one end
@@ -16,7 +17,8 @@
 // There is no expression, function call, file name or URL in it, so the most
 // a definition can do is read its one input. The result depends on the input's
 // bytes and the definition alone: no clock, so "the last 30 days" is written
-// as `every` day with `last: 30`.
+// as `every: { step: "day", last: 30 }`, counted back from the latest day in
+// the data.
 //
 // The input is an uploaded source, never another derived one. That keeps a
 // cycle impossible and bounds the work one source write can cause to
@@ -58,7 +60,9 @@ export type DeriveDefinition = {
   from: string;
   where?: DeriveFilter[];
   group_by?: string[];
-  every?: { column: string; step: DeriveStep };
+  /** `last` keeps that many steps, ending at the latest one in the data, in
+   * every group. */
+  every?: { column: string; step: DeriveStep; last?: number };
   aggregate?: { fn: DeriveAggregate; column?: string; as: string }[];
   select?: string[];
   sort?: { column: string; order: "asc" | "desc" }[];
@@ -207,10 +211,11 @@ export function checkDerive(value: unknown): DeriveDefinition {
       "derive.group_by",
     );
   if (raw.every !== undefined) {
-    const every = fields(raw.every, "derive.every", ["column", "step"]);
+    const every = fields(raw.every, "derive.every", ["column", "step", "last"]);
     definition.every = {
       column: column(every.column, "derive.every.column"),
       step: oneOf(every.step, "derive.every.step", DERIVE_STEPS),
+      ...(every.last !== undefined && { last: rowCount(every.last, "derive.every.last") }),
     };
   }
   if (raw.aggregate !== undefined)
@@ -229,24 +234,20 @@ export function checkDerive(value: unknown): DeriveDefinition {
         };
       },
     );
-  const grouped = !!(definition.group_by || definition.every);
-  if (grouped !== !!definition.aggregate)
-    refuse(
-      grouped
-        ? "derive.group_by and derive.every need derive.aggregate"
-        : "derive.aggregate needs derive.group_by or derive.every",
-    );
-  if (grouped)
+  if ((definition.group_by || definition.every) && !definition.aggregate)
+    refuse("derive.group_by and derive.every need derive.aggregate");
+  if (definition.aggregate)
     distinct(
       [
         ...(definition.every ? [definition.every.column] : []),
         ...(definition.group_by ?? []),
-        ...(definition.aggregate ?? []).map((item) => item.as),
+        ...definition.aggregate.map((item) => item.as),
       ],
       "The derived result",
     );
   if (raw.select !== undefined) {
-    if (grouped) refuse("derive.select goes without grouping; aggregate already names the columns");
+    if (definition.aggregate)
+      refuse("derive.select goes without derive.aggregate, which already names the columns");
     definition.select = distinct(
       list(raw.select, "derive.select", MAX_ITEMS.select).map((name, index) =>
         column(name, `derive.select[${index}]`),
@@ -267,6 +268,18 @@ export function checkDerive(value: unknown): DeriveDefinition {
     refuse("derive takes first or last, not both");
   if (raw.first !== undefined) definition.first = rowCount(raw.first, "derive.first");
   if (raw.last !== undefined) definition.last = rowCount(raw.last, "derive.last");
+  // One end of a result with several groups per step is a count of rows, not
+  // of steps. It means something only when an aggregate ranks the rows.
+  const cut = raw.first !== undefined ? "first" : raw.last !== undefined ? "last" : undefined;
+  if (
+    cut &&
+    definition.every &&
+    definition.group_by &&
+    !definition.aggregate?.some((item) => item.as === definition.sort?.[0].column)
+  )
+    refuse(
+      `derive.${cut} counts rows across all groups, not steps. For the latest steps in every group, use derive.every.last. To rank the rows, sort by an aggregate first.`,
+    );
   if (new TextEncoder().encode(JSON.stringify(definition)).length > MAX_DERIVE_BYTES)
     refuse(`derive holds at most ${MAX_DERIVE_BYTES} bytes as JSON`);
   return definition;

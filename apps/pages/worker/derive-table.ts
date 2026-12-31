@@ -281,7 +281,8 @@ const STEPS: Readonly<Record<DeriveStep, Steps>> = {
       const date = new Date(ms);
       return date.getUTCFullYear() * 12 + date.getUTCMonth();
     },
-    start: (step) => Date.UTC(Math.floor(step / 12), ((step % 12) + 12) % 12, 1),
+    // Date.UTC reads the years 0 to 99 as 1900 to 1999.
+    start: (step) => new Date(0).setUTCFullYear(Math.floor(step / 12), ((step % 12) + 12) % 12, 1),
   },
 };
 
@@ -364,6 +365,10 @@ function take(column: Column, rows: ArrayLike<number>): Vector {
  * every aggregate, counts included, so a day nobody measured is a gap and
  * never a zero. Rows are in step order, then in the order groups first
  * appear. A row with no date falls in no step and is left out.
+ *
+ * `every.last` drops the rows before its steps first, so a group with none in
+ * them has no rows in the result. With neither `every` nor `group_by` there is
+ * always one row: over no kept rows its counts are 0 and the rest is null.
  */
 function grouped(table: Table, rows: Uint32Array, definition: DeriveDefinition): Table {
   const { every, group_by = [], aggregate = [] } = definition;
@@ -386,8 +391,15 @@ function grouped(table: Table, rows: Uint32Array, definition: DeriveDefinition):
       return of(ms);
     });
     if (kept.length) {
-      low = steps.reduce((a, b) => Math.min(a, b));
-      span = steps.reduce((a, b) => Math.max(a, b)) - low + 1;
+      const all = steps;
+      const high = all.reduce((a, b) => Math.max(a, b));
+      const first = all.reduce((a, b) => Math.min(a, b));
+      low = every.last === undefined ? first : Math.max(first, high - every.last + 1);
+      if (low > first) {
+        kept = kept.filter((_, at) => all[at] >= low);
+        steps = all.filter((step) => step >= low);
+      }
+      span = high - low + 1;
     }
   }
   const seen = new Map<string, number>();
@@ -407,8 +419,9 @@ function grouped(table: Table, rows: Uint32Array, definition: DeriveDefinition):
     }
     groupOf[at] = group;
   }
-  const groups = firstRows.length;
-  const length = groups * (kept.length ? span : 0);
+  const whole = !every && !keys.length;
+  const groups = whole ? 1 : firstRows.length;
+  const length = groups * span;
   const width = keys.length + aggregate.length + (every ? 1 : 0);
   if (length > MAX_DERIVED_ROWS || length * width > MAX_GROUPED_CELLS)
     stop(
@@ -441,21 +454,24 @@ function grouped(table: Table, rows: Uint32Array, definition: DeriveDefinition):
       column = loaded.get(name) ?? readColumn(table, name);
       loaded.set(name, column);
     }
-    columns[as] = aggregated(fn, column, kept, cells, length);
+    columns[as] = aggregated(fn, column, kept, cells, length, whole);
   }
   return new Table(columns);
 }
 
+/** `column`'s `fn` in each cell. A cell with no rows is null, except that
+ * `whole` counts it as 0. */
 function aggregated(
   fn: string,
   column: Column | undefined,
   rows: Uint32Array,
   cells: Uint32Array,
   length: number,
+  whole: boolean,
 ): Vector {
   const counts = new Int32Array(length);
   if (!column || fn === "count") {
-    const valid = new Uint8Array(length);
+    const valid = new Uint8Array(length).fill(whole ? 1 : 0);
     for (let at = 0; at < rows.length; at++) {
       valid[cells[at]] = 1;
       if (!column || present(column, rows[at])) counts[cells[at]]++;

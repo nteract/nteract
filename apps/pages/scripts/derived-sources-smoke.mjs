@@ -178,12 +178,29 @@ try {
     },
     {
       op: "set_source",
+      source_id: "recent-by-result",
+      derive: {
+        from: "runs",
+        every: { column: "at", step: "day", last: 7 },
+        group_by: ["pass"],
+        aggregate: [{ fn: "count", as: "runs" }],
+      },
+    },
+    {
+      op: "set_source",
+      source_id: "overall",
+      derive: { from: "runs", aggregate: [{ fn: "mean", column: "pass", as: "pass_rate" }] },
+    },
+    {
+      op: "set_source",
       source_id: "latest",
       derive: { from: "runs", sort: [{ column: "at", order: "desc" }], first: 5 },
     },
   ]);
   for (const [source_id, rows] of [
     ["by-result", 2],
+    ["recent-by-result", 14],
+    ["overall", 1],
     ["latest", 5],
   ]) {
     const { source } = await call("read_page", { page_id: pageId, source_id });

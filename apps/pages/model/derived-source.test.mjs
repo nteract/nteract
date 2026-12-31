@@ -38,12 +38,19 @@ test("anything a definition doesn't declare is refused by name", () => {
     [{ from: "runs", where: [{ column: "a", op: "eq", value: NaN }] }, /value must be a string/],
     [{ from: "runs", where: [{ column: "a", op: "eq", value: {} }] }, /value must be a string/],
     [{ from: "runs", group_by: ["a"] }, /need derive.aggregate/],
-    [{ from: "runs", aggregate: count }, /needs derive.group_by or derive.every/],
+    [{ from: "runs", aggregate: count, select: ["count"] }, /without derive.aggregate/],
     [{ from: "runs", group_by: ["a", "a"], aggregate: count }, /names a twice/],
     [{ from: "runs", group_by: ["count"], aggregate: count }, /names count twice/],
     [{ from: "runs", group_by: ["a"], aggregate: [{ fn: "sum" }] }, /sum needs a column/],
-    [{ from: "runs", group_by: ["a"], aggregate: count, select: ["a"] }, /without grouping/],
+    [
+      { from: "runs", group_by: ["a"], aggregate: count, select: ["a"] },
+      /without derive.aggregate/,
+    ],
     [{ from: "runs", every: { column: "a", step: "year" }, aggregate: count }, /step must be/],
+    [
+      { from: "runs", every: { column: "a", step: "day", last: 0 }, aggregate: count },
+      /derive.every.last must be a whole number/,
+    ],
     [{ from: "runs", select: ["__proto__"] }, /must name a column/],
     [{ from: "runs", first: 1, last: 1 }, /first or last, not both/],
     [{ from: "runs", last: 0 }, /whole number from 1/],
@@ -58,6 +65,36 @@ test("anything a definition doesn't declare is refused by name", () => {
       (error) => error instanceof DeriveInvalid && message.test(error.message),
       JSON.stringify(definition),
     );
+});
+
+test("first and last across several groups per step need a rank", () => {
+  const daily = {
+    from: "runs",
+    every: { column: "at", step: "day" },
+    group_by: ["model"],
+    aggregate: count,
+  };
+  const sort = (...columns) => columns.map((column) => ({ column, order: "desc" }));
+  for (const cut of [
+    { last: 30 },
+    { first: 30 },
+    { last: 30, sort: sort("at") },
+    { last: 30, sort: sort("model", "count") },
+  ])
+    assert.throws(
+      () => checkDerive({ ...daily, ...cut }),
+      /counts rows across all groups.*use derive.every.last.*sort by an aggregate/,
+    );
+  const every = { ...daily.every, last: 30 };
+  assert.deepEqual(checkDerive({ ...daily, every }).every, every);
+  for (const fine of [
+    { ...daily, first: 5, sort: sort("count", "at") },
+    { ...daily, every, first: 5, sort: sort("count") },
+    { ...daily, group_by: undefined, last: 30 },
+    { ...daily, every: undefined, first: 3 },
+    { from: "runs", aggregate: count },
+  ])
+    assert.ok(checkDerive(fine));
 });
 
 test("a stored definition this build can't read stays derived, with a problem", () => {

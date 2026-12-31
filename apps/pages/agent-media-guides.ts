@@ -198,23 +198,23 @@ ${edit("derive-daily-001", [
     derive: {
       from: "runs",
       where: [{ column: "model", op: "eq", value: "Sol" }],
-      every: { column: "started_at", step: "day" },
+      every: { column: "started_at", step: "day", last: 30 },
       aggregate: [
         { fn: "mean", column: "pass", as: "pass_rate" },
         { fn: "count", as: "runs" },
       ],
-      last: 30,
     },
   },
 ])}
-Steps run in this order, each optional: where; group_by and every with aggregate; select; sort; first or last.
+Steps run in this order, each optional: where; aggregate, with group_by and every; select; sort; first or last.
 
 - where: every condition must hold. op is ${FILTER_OPS.map((op) => `\`${op}\``).join(", ")}; \`in\` takes values, \`null\` and \`not_null\` take neither, the rest take value. Compare dates to an ISO date or time.
-- group_by: a list of columns. every: \`{column, step}\` with step ${DERIVE_STEPS.join(", ")}, in UTC. Each step from the first to the last gets a row in each group. A step with no rows is null in every aggregate, count included: a gap, not a zero.
-- aggregate: a list of \`{fn, column, as}\`, fn ${DERIVE_AGGREGATES.join(", ")}. A boolean column counts as 1 and 0, so its mean is a rate.
-- select: the columns to keep, without grouping. sort: a list of \`{column, order}\`, order asc or desc.
+- group_by: a list of columns. every: \`{column, step, last}\` with step ${DERIVE_STEPS.join(", ")}, in UTC. last is optional: 30 keeps the latest 30 steps in every group, counted back from the latest one with rows after where, and leaves out a group with no rows in them. Each step from the first to the last gets a row in each group. A step with no rows is null in every aggregate, count included: a gap, not a zero.
+- aggregate: a list of \`{fn, column, as}\`, fn ${DERIVE_AGGREGATES.join(", ")}. A boolean column counts as 1 and 0, so its mean is a rate. Without group_by or every the result is one row, for one overall number; with no rows to count, count is 0 and the rest is null.
+- select: the columns to keep, without aggregate. sort: a list of \`{column, order}\`, order asc or desc.
+- first or last: how many rows to keep from one end of the whole result. With both group_by and every, sort by an aggregate first.
 
-There is no relative date. With every and no group_by, last: 30 is the latest 30 days. With group_by it is 30 rows across all groups, so derive every day and show the latest ones in the view. The input is an uploaded Parquet source on the same Page, not CSV and not another derived source. Up to ${MAX_DERIVED_PER_SOURCE} sources can derive from one input.
+There is no relative date; use every.last for "the latest 30 days". The input is an uploaded Parquet source on the same Page, not CSV and not another derived source. Up to ${MAX_DERIVED_PER_SOURCE} sources can derive from one input.
 
 A write that changes an input returns \`derived\` on that edit: each recomputed source with its new source_revision. If the new input gives no result, such as a missing column, the write still lands and that entry carries a \`problem\`. Tables and views then say why instead of showing old rows, until the input or the definition is fixed. read_page with source_id returns the definition as derive.
 

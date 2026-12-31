@@ -172,6 +172,59 @@ test("groups and steps combine, in step order then first-seen order", () => {
   assert.equal(rows({ group_by: ["model"], aggregate: [{ fn: "count" }], last: 1 }).length, 1);
 });
 
+test("every.last keeps the latest steps in every group, gaps included", () => {
+  const latest = (last, more) =>
+    rows({
+      every: { column: "at", step: "day", last },
+      group_by: ["model"],
+      aggregate: [{ fn: "count", as: "runs" }],
+      ...more,
+    }).map(({ at, model, runs }) => [new Date(at).getUTCDate(), model, runs]);
+  // 3 November opens the window with no rows, and Luna has none in it.
+  assert.deepEqual(latest(2), [
+    [3, "Sol", null],
+    [3, null, null],
+    [4, "Sol", 1],
+    [4, null, 1],
+  ]);
+  assert.equal(latest(4).length, 4 * 3);
+  // It never reaches back before the first step.
+  assert.deepEqual(latest(99), latest(4));
+  // where runs first, so the window ends at the latest kept row.
+  assert.deepEqual(latest(1, { where: [{ column: "at", op: "lt", value: "2026-11-02" }] }), [
+    [1, "Sol", 1],
+    [1, "Luna", 1],
+  ]);
+  // Without groups it equals the last rows of the whole result.
+  const daily = { aggregate: [{ fn: "count", as: "runs" }] };
+  assert.deepEqual(
+    rows({ ...daily, every: { column: "at", step: "day", last: 2 } }),
+    rows({ ...daily, every: { column: "at", step: "day" }, last: 2 }),
+  );
+  // Ranked by an aggregate, first counts rows across the groups.
+  assert.deepEqual(latest(4, { sort: [{ column: "runs", order: "desc" }], first: 1 }), [
+    [1, "Sol", 1],
+  ]);
+});
+
+test("aggregate alone is one row, over no rows too", () => {
+  const overall = (where) =>
+    rows({
+      where,
+      aggregate: [
+        { fn: "count", as: "runs" },
+        { fn: "count", column: "cost", as: "priced" },
+        { fn: "mean", column: "pass", as: "pass_rate" },
+        { fn: "sum", column: "tokens", as: "tokens" },
+        { fn: "max", column: "model", as: "model" },
+      ],
+    });
+  assert.deepEqual(overall(), [{ runs: 5, priced: 4, pass_rate: 0.6, tokens: 150n, model: "Sol" }]);
+  assert.deepEqual(overall([{ column: "model", op: "eq", value: "Mars" }]), [
+    { runs: 0, priced: 0, pass_rate: null, tokens: null, model: null },
+  ]);
+});
+
 test("a month of five-minute rows sums by day, with a gap for each day that has none", () => {
   const start = Date.UTC(2026, 9, 28);
   const samples = Array.from({ length: 32 * 288 }, (_, i) => i).filter(
@@ -206,6 +259,13 @@ test("weeks start on Monday and months on the first, before 1970 too", () => {
     ).map((row) => new Date(row.at).toISOString().slice(0, 10));
   assert.deepEqual(starts("week", 2), ["1969-12-22", "1969-12-29"]);
   assert.deepEqual(starts("month", 2), ["1969-12-01", "1970-01-01"]);
+  // A placeholder date in year 1 keeps its own month.
+  const year1 = parquetFromTable({ at: times(["0001-02-03T00:00:00Z"]) });
+  const [first] = rows(
+    { every: { column: "at", step: "month" }, aggregate: [{ fn: "count" }] },
+    year1,
+  );
+  assert.equal(new Date(first.at).toISOString().slice(0, 10), "0001-02-01");
   // A cell no calendar holds stops the result rather than landing in a step.
   const wild = parquetFromTable({
     at: makeVector(
@@ -314,6 +374,9 @@ test("a result over the limits stops before it is built, and memory is given bac
   );
   assert.equal(problem.code, "result_too_large");
   assert.match(problem.message, new RegExp(String(MAX_GROUPED_CELLS)));
+  // One old row can't push a short window over the limit.
+  const hours = { every: { column: "at", step: "hour", last: 24 }, aggregate: [{ fn: "count" }] };
+  assert.equal(rows(hours, input).length, 24);
   const wide = parquetFromTable(
     new Table(
       Object.fromEntries(
