@@ -199,6 +199,10 @@ export class TableStore {
     if (mark === undefined) this.#sql.exec("DELETE FROM meta WHERE key = 'listed'");
     else this.#set("listed", mark);
   }
+  /** Bytes of cells. */
+  get bytes() {
+    return this.#number("bytes");
+  }
   get rowCount() {
     return this.#number("row_count");
   }
@@ -218,6 +222,14 @@ export class TableStore {
   *rows(): Generator<TableRow> {
     for (const row of this.#sql.exec("SELECT id, position, cells FROM rows ORDER BY position, id"))
       yield { id: String(row.id), position: String(row.position), cells: parseCells(row.cells) };
+  }
+
+  /** Every row in display order as `[id, cells]` JSON, joined by commas. */
+  rowsJson(): string {
+    const rows: string[] = [];
+    for (const { id, cells } of this.#sql.exec("SELECT id, cells FROM rows ORDER BY position, id"))
+      rows.push(`[${JSON.stringify(id)},${cells}]`);
+    return rows.join(",");
   }
 
   /** Make the empty tables. Safe to repeat. */

@@ -30,6 +30,8 @@ export const PAGE_GONE_PATH = "/internal/table/page-gone";
 /** The table object's host-only route for a Page whose permanent deletion is
  * being previewed or confirmed (page-tables.ts). */
 export const PAGE_LEAVING_PATH = "/internal/table/leaving";
+/** The table object's route for every row, which only the gateway calls. */
+export const TABLE_ROWS_PATH = "/internal/table/rows";
 /** `look` changes nothing. `leave` marks the Page as on its way out, and `stay`
  * takes that back. */
 export type LeavingMark = "look" | "leave" | "stay";

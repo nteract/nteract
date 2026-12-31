@@ -17,6 +17,13 @@ import {
   type ProjectContentEnv,
 } from "./project-content.ts";
 import { requirePageIdArgument } from "./spaces.ts";
+import { TABLE_ROWS_PATH } from "./table-access.ts";
+import {
+  COLUMNAR_FORMATS,
+  encodeTable,
+  type ColumnarFormat,
+  type WholeTable,
+} from "./table-columnar.ts";
 import { readResponseJson, untilAborted } from "./tool-deadline.ts";
 
 export const TABLE_OPERATIONS: readonly string[] = Object.freeze([
@@ -24,7 +31,10 @@ export const TABLE_OPERATIONS: readonly string[] = Object.freeze([
   "edit_table",
   "delete_table",
 ]);
-export type TableEnv = ProjectContentEnv & { TABLES?: NamedDurableObjectNamespace };
+export type TableEnv = ProjectContentEnv & {
+  TABLES?: NamedDurableObjectNamespace;
+  NOTEBOOK_CLOUD_PUBLIC_ORIGIN?: string;
+};
 type Args = Record<string, unknown>;
 /** The caller's own Page limit, which is their table limit too (page-quota.ts).
  * It is asked for only when a table is made. */
@@ -264,16 +274,57 @@ async function trashedTables(request: Request, env: TableEnv, pageIds: unknown) 
   return json({ pages });
 }
 
+/** The whole table in columns. The tag names the last edit, so a reader that
+ * polls is told nothing changed without the table being encoded again. */
+async function wholeTable(
+  request: Request,
+  env: TableEnv,
+  tableId: string,
+  format: ColumnarFormat,
+): Promise<Response> {
+  if (request.method !== "GET") throw new HttpError(405, "Use GET");
+  await authenticate(request, env);
+  const tags = request.headers.get("if-none-match") ?? "";
+  const known = [...tags.matchAll(/"(\d+)-(\w+)"/g)].flatMap(([, seq, of]) =>
+    of === format ? [Number(seq)] : [],
+  );
+  const internal = forwarded(request, TABLE_ROWS_PATH, { known });
+  // A browser sends no Origin with a GET, and the table's object takes a POST.
+  // authenticate has refused another site's request by now.
+  if (!internal.headers.has("origin"))
+    internal.headers.set("origin", new URL(env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN || request.url).origin);
+  const answer = await tableObject(env, tableId).fetch(internal);
+  if (!answer.ok) return answer;
+  const table = (await answer.json()) as { seq: number } & Partial<WholeTable>;
+  const headers = {
+    ETag: `"${table.seq}-${format}"`,
+    "Cache-Control": "private, no-cache",
+    Vary: "Authorization, Cookie",
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (!table.rows) return new Response(null, { status: 304, headers });
+  return new Response((await encodeTable(table as WholeTable, format)) as BodyInit, {
+    headers: {
+      ...headers,
+      "Content-Type": COLUMNAR_FORMATS[format],
+      "Content-Disposition": `attachment; filename="${tableId}.${format}"`,
+    },
+  });
+}
+
 /** The browser's routes, or undefined for a path that isn't one:
  * `POST /api/tables` makes a table on `page_id`; `POST /api/tables/<id>` edits
  * it; `/read`, `/place`, `/places` and `/delete` go with it; `GET …/live` is the feed.
- * `POST /api/tables/trash` is Empty Trash's check. */
+ * `POST /api/tables/trash` is Empty Trash's check.
+ * `GET /api/tables/<id>/rows.parquet` and `/rows.arrow` are the whole table. */
 export async function tableRoute(
   request: Request,
   env: TableEnv,
   pathname: string,
   limit: (identity: Awaited<ReturnType<typeof authenticate>>) => Promise<number>,
 ): Promise<Response | undefined> {
+  const whole = /^\/api\/tables\/([^/]+)\/rows\.(parquet|arrow)$/.exec(pathname);
+  if (whole) return wholeTable(request, env, whole[1], whole[2] as ColumnarFormat);
   const match = /^\/api\/tables(?:\/([^/]+)(?:\/(live|read|place|places|delete))?)?$/.exec(
     pathname,
   );

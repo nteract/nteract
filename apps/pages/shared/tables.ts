@@ -32,6 +32,9 @@ export const TABLE_LIMITS = Object.freeze({
   rowBytes: 1_000_000,
   /** Bytes of cells in the whole table. Every open tab holds all of them. */
   bytes: 16 * 1024 * 1024,
+  /** Bytes of cells in a table that can be read whole as Parquet or Arrow. The
+   * Worker holds the rows and their encoding at once, in 128 MB. */
+  wholeBytes: 8 * 1024 * 1024,
   /** UTF-16 code units in a text, URL or date cell, and in a markdown cell. */
   text: 4_096,
   markdown: 32_768,
@@ -193,6 +196,7 @@ export const TABLE_ERROR_CODES: readonly string[] = Object.freeze([
   "table_read_only",
   "table_changed",
   "table_full",
+  "table_too_large",
   "table_rate_limited",
   "table_unavailable",
   "table_change_not_found",

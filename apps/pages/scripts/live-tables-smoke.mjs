@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
+import { tableFromIPC } from "apache-arrow";
 import { purgeTrashedFixture } from "./purge-fixture.mjs";
 import {
   api,
@@ -445,6 +446,31 @@ try {
     "Undid change to “Tuned prompt”",
   );
   complete("the table's own page says where it is and undoes an agent's edit");
+
+  // The whole table, encoded by the Worker's own WASM.
+  const whole = await owner.evaluate(async (id) => {
+    const read = async (format, headers = {}) => {
+      const answer = await fetch(`/api/tables/${id}/rows.${format}`, {
+        headers,
+        cache: "no-store",
+      });
+      const bytes = new Uint8Array(await answer.arrayBuffer());
+      return {
+        status: answer.status,
+        etag: answer.headers.get("etag"),
+        start: String.fromCharCode(...bytes.slice(0, 4)),
+        bytes: Array.from(bytes),
+      };
+    };
+    const [parquet, arrow] = [await read("parquet"), await read("arrow")];
+    return { parquet, arrow, again: await read("arrow", { "If-None-Match": arrow.etag }) };
+  }, tableId);
+  assert.deepEqual([whole.parquet.status, whole.parquet.start], [200, "PAR1"]);
+  const encoded = tableFromIPC(new Uint8Array(whole.arrow.bytes));
+  assert.ok(encoded.numRows > 0, "the Arrow table has rows");
+  assert.equal(encoded.schema.fields[0].name, "row_id");
+  assert.equal(whole.again.status, 304);
+  complete("the whole table reads as Parquet and as Arrow, and says when it hasn't changed");
 
   // Taking it off a Page ends that Page's share; the table is still the owner's.
   const removed = await api(owner, `/api/tables/${tableId}/place`, { on: secondId, remove: true });

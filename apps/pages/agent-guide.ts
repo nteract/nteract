@@ -425,7 +425,7 @@ ${part.authErrorItems}
 - dataset_not_found (404): missing asset_id on this Page or asset_from source.
 - source_not_readable (403), not_a_dataset (415, Parquet only), dataset_too_large (413, >5 MiB), too_many_copies (400, max 8/batch).
 - Sources & views: invalid_source (400; JSON >1 MiB can 413), source_not_found (404), stale_source (409, returns current \`source_revision\`), modified_source (409, local edits; pass \`replace_modified: true\` to replace), invalid_view, unknown_source, unknown_source_revision, view_limit (400), view_not_found (404), stale_view (409), unknown_view (400), view_unavailable (503, retryable:true), document_conflict (409).
-- Live tables: invalid_table, invalid_cell, unknown_column (400), table_not_found, row_not_found, table_change_not_found (404), cell_changed, table_changed, column_type_mismatch, table_full, table_last_place (409), table_deleted (410), table_quota_exceeded (409, \`limit\` and \`count\`), table_owner_quota_exceeded (409, \`limit\`), table_read_only, table_share_forbidden, table_delete_forbidden (403), table_rate_limited (429, retry after \`retry_after_ms\`), table_unavailable (503, retry). See /llms/tables.txt.
+- Live tables: invalid_table, invalid_cell, unknown_column (400), table_not_found, row_not_found, table_change_not_found (404), cell_changed, table_changed, column_type_mismatch, table_full, table_last_place (409), table_deleted (410), table_too_large (413, read it in parts), table_quota_exceeded (409, \`limit\` and \`count\`), table_owner_quota_exceeded (409, \`limit\`), table_read_only, table_share_forbidden, table_delete_forbidden (403), table_rate_limited (429, retry after \`retry_after_ms\`), table_unavailable (503, retry). See /llms/tables.txt.
 - Uploads: unsupported_file_download_host (400), invalid_file_download_url (400; see \`/llms/assets-and-sources.txt\`), unsupported_media_type (415), request_canceled (408), upload_capability_expired (401), upload_capability_invalid (401), upload_mismatch (400).
 - Reads: invalid_read_selector, invalid_change_selector, read_target_not_found, ambiguous_section, comment_not_found, read_revision_changed, read_budget_exceeded, changes_budget_exceeded, read_metadata_budget_exceeded, mcp_request_id_too_large (413), search_unavailable (404, search off), search_scope_unavailable (404, Project not owned).
 - Sharing: company_email_proof_required (403), organization_proof_required (403), member_search_unavailable (404/503), member_not_found (404), link_audience_set (409).
@@ -1193,6 +1193,13 @@ With a \`table_id\`, it needs no Page:
 Every \`where\` condition must hold. \`search\` finds words in any cell. An empty
 cell is left out of \`cells\`. When \`next_offset\` is present, send it as
 \`offset\` for more; rows can shift between reads if the table changes.
+
+For a whole table in a data frame, \`GET /api/tables/<table_id>/rows.parquet\`
+or \`/rows.arrow\` (an Arrow IPC stream) with the same credential, as
+\`Authorization: Bearer\`. Columns have their names, after a \`row_id\` column. A
+name used twice gets a number (\`score_2\`). Send the \`ETag\` back as
+\`If-None-Match\` to get \`304\` until the table changes. Over
+${TABLE_LIMITS.wholeBytes / 2 ** 20} MiB of cells it answers \`table_too_large\`: page through \`read_table\`.
 
 \`read_page\` shows a placed table as \`[Live table: <table_id>]\`. Its rows are
 not in the Page's text, search or \`read_page_changes\`.

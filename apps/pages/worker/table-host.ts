@@ -39,6 +39,7 @@
  */
 import type { DurableObjectState, WebSocket as WorkerSocket } from "@cloudflare/workers-types";
 import {
+  TABLE_LIMITS,
   TABLE_MUTATION_FIELDS,
   TABLE_QUERY_FIELDS,
   TableRefusal,
@@ -71,6 +72,7 @@ import { withPagesSecrets } from "./sts-secrets.ts";
 import {
   PAGE_GONE_PATH,
   PAGE_LEAVING_PATH,
+  TABLE_ROWS_PATH,
   tableActor,
   type LeavingMark,
   type PageTableAccess,
@@ -180,6 +182,8 @@ export class LiveTable {
         return json(await this.#edit(request, body));
       case "/internal/table/read":
         return json(await this.#read(request, body));
+      case TABLE_ROWS_PATH:
+        return this.#rows(request, body);
       case "/internal/table/place":
         return json(await this.#place(request, body));
       case "/internal/table/places":
@@ -705,6 +709,25 @@ export class LiveTable {
       rows: counts,
       ...(kept !== undefined && { kept }),
     };
+  }
+
+  /** Every row, for the gateway to encode (table-columnar.ts). The cells are
+   * stored as JSON, so they go out as they are. A caller who holds the last edit
+   * already, by its `known` seq, gets no rows. */
+  async #rows(request: Request, { known }: Record<string, unknown>) {
+    await this.#access(request, { need: "read" });
+    const { store } = this;
+    if (Array.isArray(known) && known.includes(store.seq)) return json({ seq: store.seq });
+    if (store.bytes > TABLE_LIMITS.wholeBytes)
+      throw new HttpError(
+        413,
+        `This table is over ${TABLE_LIMITS.wholeBytes / 2 ** 20} MiB, too large to read whole. Read it in parts with read_table.`,
+        "table_too_large",
+      );
+    const about = { seq: store.seq, title: store.title, columns: store.columns() };
+    return new Response(`${JSON.stringify(about).slice(0, -1)},"rows":[${store.rowsJson()}]}`, {
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
   }
 
   async #read(request: Request, args: Record<string, unknown>) {

@@ -3055,6 +3055,25 @@ the table's object: 120 at once and then 5 a second for each person, and 240 and
 20 for the table. Past it an edit gets `429 table_rate_limited` with
 `retry_after_ms`.
 
+### Whole tables
+
+`GET /api/tables/<table_id>/rows.parquet` and `/rows.arrow` return every row, in
+display order, to anyone who can read the table: ZSTD Parquet, or an Arrow IPC
+stream. The gateway asks the table's object for its rows and encodes them with
+Sift's WASM ([table-columnar.ts](worker/table-columnar.ts)), so a large download
+doesn't hold up edits.
+
+- `row_id` comes first, then each column under its name. A repeated name, or one
+  that is `row_id`, gets a number: `score`, `score_2`.
+- `number` is Float64 and `checkbox` is Boolean. `text`, `markdown`, `url` and
+  `tag` are strings. An empty cell is null.
+- `date` is Date32, or a UTC timestamp in milliseconds when any cell in the column
+  has a time. A time without a zone is read as UTC.
+- The `ETag` names the last edit. `If-None-Match` with it answers `304`, and no
+  rows are read or encoded.
+- A table with over 8 MiB of cells answers `413 table_too_large`. The Worker holds
+  the rows and their encoding at once, within its 128 MB.
+
 ### Table writes
 
 People and agents send the same request, and `prepareTableMutation` checks it for
