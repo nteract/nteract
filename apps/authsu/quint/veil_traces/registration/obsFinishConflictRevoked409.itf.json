@@ -1,0 +1,1805 @@
+{
+  "vars": [
+    "activeInvUses",
+    "sweptUses",
+    "userCount",
+    "lastDbMutated",
+    "clock",
+    "configState",
+    "nextInvId",
+    "nextHandle",
+    "nextUserId",
+    "issuedChallenges",
+    "lastAction",
+    "db",
+    "requests",
+    "lastResponse",
+    "mbt::actionTaken",
+    "mbt::nondetPicks"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "activeInvUses": {
+        "#bigint": "0"
+      },
+      "sweptUses": {
+        "#bigint": "0"
+      },
+      "userCount": {
+        "#bigint": "0"
+      },
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "0"
+      },
+      "configState": {
+        "tag": "ConfigOk",
+        "value": {
+          "#tup": []
+        }
+      },
+      "nextInvId": {
+        "#bigint": "1"
+      },
+      "nextHandle": {
+        "#bigint": "1"
+      },
+      "nextUserId": {
+        "#bigint": "1"
+      },
+      "issuedChallenges": {
+        "#map": []
+      },
+      "lastAction": {
+        "tag": "ActNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "db": {
+        "invitations": {
+          "#map": [
+            [
+              "tok_1",
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ],
+            [
+              "tok_2",
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "orgs": {
+          "#map": []
+        },
+        "users": {
+          "#map": []
+        },
+        "orgAdmins": {
+          "#set": []
+        },
+        "credentials": {
+          "#map": []
+        },
+        "auditEvents": {
+          "#map": []
+        },
+        "profilePending": {
+          "#set": []
+        },
+        "sessions": {
+          "#set": []
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "init",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "h": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "kp": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "oid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "orgRole": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "spec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "activeInvUses": {
+        "#bigint": "0"
+      },
+      "sweptUses": {
+        "#bigint": "0"
+      },
+      "userCount": {
+        "#bigint": "0"
+      },
+      "lastDbMutated": true,
+      "clock": {
+        "#bigint": "0"
+      },
+      "configState": {
+        "tag": "ConfigOk",
+        "value": {
+          "#tup": []
+        }
+      },
+      "nextInvId": {
+        "#bigint": "2"
+      },
+      "nextHandle": {
+        "#bigint": "1"
+      },
+      "nextUserId": {
+        "#bigint": "1"
+      },
+      "issuedChallenges": {
+        "#map": []
+      },
+      "lastAction": {
+        "tag": "ActStep",
+        "value": {
+          "#tup": []
+        }
+      },
+      "db": {
+        "invitations": {
+          "#map": [
+            [
+              "tok_1",
+              {
+                "tag": "Some",
+                "value": {
+                  "id": {
+                    "#bigint": "1"
+                  },
+                  "invType": {
+                    "tag": "InvFirstRun",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "numInvites": {
+                    "#bigint": "1"
+                  },
+                  "uses": {
+                    "#bigint": "0"
+                  },
+                  "expiresAt": {
+                    "#bigint": "2"
+                  },
+                  "revokedAt": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "boundOrg": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  }
+                }
+              }
+            ],
+            [
+              "tok_2",
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "orgs": {
+          "#map": []
+        },
+        "users": {
+          "#map": []
+        },
+        "orgAdmins": {
+          "#set": []
+        },
+        "credentials": {
+          "#map": []
+        },
+        "auditEvents": {
+          "#map": []
+        },
+        "profilePending": {
+          "#set": []
+        },
+        "sessions": {
+          "#set": []
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "createInvitation",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "h": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "kp": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "oid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "orgRole": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "spec": {
+          "tag": "Some",
+          "value": {
+            "invType": {
+              "tag": "InvFirstRun",
+              "value": {
+                "#tup": []
+              }
+            },
+            "numInvites": {
+              "#bigint": "1"
+            }
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "activeInvUses": {
+        "#bigint": "0"
+      },
+      "sweptUses": {
+        "#bigint": "0"
+      },
+      "userCount": {
+        "#bigint": "0"
+      },
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "0"
+      },
+      "configState": {
+        "tag": "ConfigOk",
+        "value": {
+          "#tup": []
+        }
+      },
+      "nextInvId": {
+        "#bigint": "2"
+      },
+      "nextHandle": {
+        "#bigint": "1"
+      },
+      "nextUserId": {
+        "#bigint": "1"
+      },
+      "issuedChallenges": {
+        "#map": []
+      },
+      "lastAction": {
+        "tag": "ActStep",
+        "value": {
+          "#tup": []
+        }
+      },
+      "db": {
+        "invitations": {
+          "#map": [
+            [
+              "tok_1",
+              {
+                "tag": "Some",
+                "value": {
+                  "id": {
+                    "#bigint": "1"
+                  },
+                  "invType": {
+                    "tag": "InvFirstRun",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "numInvites": {
+                    "#bigint": "1"
+                  },
+                  "uses": {
+                    "#bigint": "0"
+                  },
+                  "expiresAt": {
+                    "#bigint": "2"
+                  },
+                  "revokedAt": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "boundOrg": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  }
+                }
+              }
+            ],
+            [
+              "tok_2",
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "orgs": {
+          "#map": []
+        },
+        "users": {
+          "#map": []
+        },
+        "orgAdmins": {
+          "#set": []
+        },
+        "credentials": {
+          "#map": []
+        },
+        "auditEvents": {
+          "#map": []
+        },
+        "profilePending": {
+          "#set": []
+        },
+        "sessions": {
+          "#set": []
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseBeginAwaitRead",
+              "value": {
+                "ad": {
+                  "token": "tok_1",
+                  "name": "Alice",
+                  "email": "alice@example.com",
+                  "orgName": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "startBegin",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "h": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "kp": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "oid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "orgRole": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "Some",
+          "value": "r1"
+        },
+        "spec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "activeInvUses": {
+        "#bigint": "0"
+      },
+      "sweptUses": {
+        "#bigint": "0"
+      },
+      "userCount": {
+        "#bigint": "0"
+      },
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "0"
+      },
+      "configState": {
+        "tag": "ConfigOk",
+        "value": {
+          "#tup": []
+        }
+      },
+      "nextInvId": {
+        "#bigint": "2"
+      },
+      "nextHandle": {
+        "#bigint": "2"
+      },
+      "nextUserId": {
+        "#bigint": "1"
+      },
+      "issuedChallenges": {
+        "#map": [
+          [
+            {
+              "#bigint": "1"
+            },
+            {
+              "handle": {
+                "#bigint": "1"
+              },
+              "ad": {
+                "token": "tok_1",
+                "name": "Alice",
+                "email": "alice@example.com",
+                "orgName": {
+                  "tag": "None",
+                  "value": {
+                    "#tup": []
+                  }
+                }
+              },
+              "expires": {
+                "#bigint": "1"
+              },
+              "signed": true
+            }
+          ]
+        ]
+      },
+      "lastAction": {
+        "tag": "ActBeginOk",
+        "value": {
+          "#tup": []
+        }
+      },
+      "db": {
+        "invitations": {
+          "#map": [
+            [
+              "tok_1",
+              {
+                "tag": "Some",
+                "value": {
+                  "id": {
+                    "#bigint": "1"
+                  },
+                  "invType": {
+                    "tag": "InvFirstRun",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "numInvites": {
+                    "#bigint": "1"
+                  },
+                  "uses": {
+                    "#bigint": "0"
+                  },
+                  "expiresAt": {
+                    "#bigint": "2"
+                  },
+                  "revokedAt": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "boundOrg": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  }
+                }
+              }
+            ],
+            [
+              "tok_2",
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "orgs": {
+          "#map": []
+        },
+        "users": {
+          "#map": []
+        },
+        "orgAdmins": {
+          "#set": []
+        },
+        "credentials": {
+          "#map": []
+        },
+        "auditEvents": {
+          "#map": []
+        },
+        "profilePending": {
+          "#set": []
+        },
+        "sessions": {
+          "#set": []
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespBeginOk",
+        "value": {
+          "handle": {
+            "#bigint": "1"
+          },
+          "ad": {
+            "token": "tok_1",
+            "name": "Alice",
+            "email": "alice@example.com",
+            "orgName": {
+              "tag": "None",
+              "value": {
+                "#tup": []
+              }
+            }
+          },
+          "expires": {
+            "#bigint": "1"
+          },
+          "signed": true
+        }
+      },
+      "mbt::actionTaken": "finishBeginRead",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "h": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "kp": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "oid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "orgRole": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "Some",
+          "value": "r1"
+        },
+        "spec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "activeInvUses": {
+        "#bigint": "0"
+      },
+      "sweptUses": {
+        "#bigint": "0"
+      },
+      "userCount": {
+        "#bigint": "0"
+      },
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "0"
+      },
+      "configState": {
+        "tag": "ConfigOk",
+        "value": {
+          "#tup": []
+        }
+      },
+      "nextInvId": {
+        "#bigint": "2"
+      },
+      "nextHandle": {
+        "#bigint": "2"
+      },
+      "nextUserId": {
+        "#bigint": "1"
+      },
+      "issuedChallenges": {
+        "#map": [
+          [
+            {
+              "#bigint": "1"
+            },
+            {
+              "handle": {
+                "#bigint": "1"
+              },
+              "ad": {
+                "token": "tok_1",
+                "name": "Alice",
+                "email": "alice@example.com",
+                "orgName": {
+                  "tag": "None",
+                  "value": {
+                    "#tup": []
+                  }
+                }
+              },
+              "expires": {
+                "#bigint": "1"
+              },
+              "signed": true
+            }
+          ]
+        ]
+      },
+      "lastAction": {
+        "tag": "ActStep",
+        "value": {
+          "#tup": []
+        }
+      },
+      "db": {
+        "invitations": {
+          "#map": [
+            [
+              "tok_1",
+              {
+                "tag": "Some",
+                "value": {
+                  "id": {
+                    "#bigint": "1"
+                  },
+                  "invType": {
+                    "tag": "InvFirstRun",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "numInvites": {
+                    "#bigint": "1"
+                  },
+                  "uses": {
+                    "#bigint": "0"
+                  },
+                  "expiresAt": {
+                    "#bigint": "2"
+                  },
+                  "revokedAt": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "boundOrg": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  }
+                }
+              }
+            ],
+            [
+              "tok_2",
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "orgs": {
+          "#map": []
+        },
+        "users": {
+          "#map": []
+        },
+        "orgAdmins": {
+          "#set": []
+        },
+        "credentials": {
+          "#map": []
+        },
+        "auditEvents": {
+          "#map": []
+        },
+        "profilePending": {
+          "#set": []
+        },
+        "sessions": {
+          "#set": []
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseFinishAwaitRead",
+              "value": {
+                "ad": {
+                  "token": "tok_1",
+                  "name": "Alice",
+                  "email": "alice@example.com",
+                  "orgName": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  }
+                },
+                "handle": {
+                  "#bigint": "1"
+                },
+                "credId": {
+                  "#bigint": "100"
+                },
+                "pubKey": {
+                  "#bigint": "200"
+                }
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "startFinish",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "h": {
+          "tag": "Some",
+          "value": {
+            "#bigint": "1"
+          }
+        },
+        "kp": {
+          "tag": "Some",
+          "value": {
+            "credId": {
+              "#bigint": "100"
+            },
+            "pubKey": {
+              "#bigint": "200"
+            }
+          }
+        },
+        "oid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "orgRole": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "Some",
+          "value": "r1"
+        },
+        "spec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 5
+      },
+      "activeInvUses": {
+        "#bigint": "0"
+      },
+      "sweptUses": {
+        "#bigint": "0"
+      },
+      "userCount": {
+        "#bigint": "0"
+      },
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "0"
+      },
+      "configState": {
+        "tag": "ConfigOk",
+        "value": {
+          "#tup": []
+        }
+      },
+      "nextInvId": {
+        "#bigint": "2"
+      },
+      "nextHandle": {
+        "#bigint": "2"
+      },
+      "nextUserId": {
+        "#bigint": "1"
+      },
+      "issuedChallenges": {
+        "#map": [
+          [
+            {
+              "#bigint": "1"
+            },
+            {
+              "handle": {
+                "#bigint": "1"
+              },
+              "ad": {
+                "token": "tok_1",
+                "name": "Alice",
+                "email": "alice@example.com",
+                "orgName": {
+                  "tag": "None",
+                  "value": {
+                    "#tup": []
+                  }
+                }
+              },
+              "expires": {
+                "#bigint": "1"
+              },
+              "signed": true
+            }
+          ]
+        ]
+      },
+      "lastAction": {
+        "tag": "ActStep",
+        "value": {
+          "#tup": []
+        }
+      },
+      "db": {
+        "invitations": {
+          "#map": [
+            [
+              "tok_1",
+              {
+                "tag": "Some",
+                "value": {
+                  "id": {
+                    "#bigint": "1"
+                  },
+                  "invType": {
+                    "tag": "InvFirstRun",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "numInvites": {
+                    "#bigint": "1"
+                  },
+                  "uses": {
+                    "#bigint": "0"
+                  },
+                  "expiresAt": {
+                    "#bigint": "2"
+                  },
+                  "revokedAt": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "boundOrg": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  }
+                }
+              }
+            ],
+            [
+              "tok_2",
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "orgs": {
+          "#map": []
+        },
+        "users": {
+          "#map": []
+        },
+        "orgAdmins": {
+          "#set": []
+        },
+        "credentials": {
+          "#map": []
+        },
+        "auditEvents": {
+          "#map": []
+        },
+        "profilePending": {
+          "#set": []
+        },
+        "sessions": {
+          "#set": []
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseFinishAwaitWrite",
+              "value": {
+                "ad": {
+                  "token": "tok_1",
+                  "name": "Alice",
+                  "email": "alice@example.com",
+                  "orgName": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  }
+                },
+                "handle": {
+                  "#bigint": "1"
+                },
+                "credId": {
+                  "#bigint": "100"
+                },
+                "pubKey": {
+                  "#bigint": "200"
+                },
+                "invType": {
+                  "tag": "InvFirstRun",
+                  "value": {
+                    "#tup": []
+                  }
+                },
+                "role": {
+                  "tag": "RoleAdmin",
+                  "value": {
+                    "#tup": []
+                  }
+                }
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "finishFinishRead",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "h": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "kp": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "oid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "orgRole": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "Some",
+          "value": "r1"
+        },
+        "spec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 6
+      },
+      "activeInvUses": {
+        "#bigint": "0"
+      },
+      "sweptUses": {
+        "#bigint": "0"
+      },
+      "userCount": {
+        "#bigint": "0"
+      },
+      "lastDbMutated": true,
+      "clock": {
+        "#bigint": "0"
+      },
+      "configState": {
+        "tag": "ConfigOk",
+        "value": {
+          "#tup": []
+        }
+      },
+      "nextInvId": {
+        "#bigint": "2"
+      },
+      "nextHandle": {
+        "#bigint": "2"
+      },
+      "nextUserId": {
+        "#bigint": "1"
+      },
+      "issuedChallenges": {
+        "#map": [
+          [
+            {
+              "#bigint": "1"
+            },
+            {
+              "handle": {
+                "#bigint": "1"
+              },
+              "ad": {
+                "token": "tok_1",
+                "name": "Alice",
+                "email": "alice@example.com",
+                "orgName": {
+                  "tag": "None",
+                  "value": {
+                    "#tup": []
+                  }
+                }
+              },
+              "expires": {
+                "#bigint": "1"
+              },
+              "signed": true
+            }
+          ]
+        ]
+      },
+      "lastAction": {
+        "tag": "ActStep",
+        "value": {
+          "#tup": []
+        }
+      },
+      "db": {
+        "invitations": {
+          "#map": [
+            [
+              "tok_1",
+              {
+                "tag": "Some",
+                "value": {
+                  "id": {
+                    "#bigint": "1"
+                  },
+                  "invType": {
+                    "tag": "InvFirstRun",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "numInvites": {
+                    "#bigint": "1"
+                  },
+                  "uses": {
+                    "#bigint": "0"
+                  },
+                  "expiresAt": {
+                    "#bigint": "2"
+                  },
+                  "revokedAt": {
+                    "tag": "Some",
+                    "value": {
+                      "#bigint": "0"
+                    }
+                  },
+                  "boundOrg": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  }
+                }
+              }
+            ],
+            [
+              "tok_2",
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "orgs": {
+          "#map": []
+        },
+        "users": {
+          "#map": []
+        },
+        "orgAdmins": {
+          "#set": []
+        },
+        "credentials": {
+          "#map": []
+        },
+        "auditEvents": {
+          "#map": []
+        },
+        "profilePending": {
+          "#set": []
+        },
+        "sessions": {
+          "#set": []
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseFinishAwaitWrite",
+              "value": {
+                "ad": {
+                  "token": "tok_1",
+                  "name": "Alice",
+                  "email": "alice@example.com",
+                  "orgName": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  }
+                },
+                "handle": {
+                  "#bigint": "1"
+                },
+                "credId": {
+                  "#bigint": "100"
+                },
+                "pubKey": {
+                  "#bigint": "200"
+                },
+                "invType": {
+                  "tag": "InvFirstRun",
+                  "value": {
+                    "#tup": []
+                  }
+                },
+                "role": {
+                  "tag": "RoleAdmin",
+                  "value": {
+                    "#tup": []
+                  }
+                }
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "revokeInvitation",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "Some",
+          "value": {
+            "#bigint": "0"
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "h": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "kp": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "oid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "orgRole": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "spec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 7
+      },
+      "activeInvUses": {
+        "#bigint": "0"
+      },
+      "sweptUses": {
+        "#bigint": "0"
+      },
+      "userCount": {
+        "#bigint": "0"
+      },
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "0"
+      },
+      "configState": {
+        "tag": "ConfigOk",
+        "value": {
+          "#tup": []
+        }
+      },
+      "nextInvId": {
+        "#bigint": "2"
+      },
+      "nextHandle": {
+        "#bigint": "2"
+      },
+      "nextUserId": {
+        "#bigint": "1"
+      },
+      "issuedChallenges": {
+        "#map": [
+          [
+            {
+              "#bigint": "1"
+            },
+            {
+              "handle": {
+                "#bigint": "1"
+              },
+              "ad": {
+                "token": "tok_1",
+                "name": "Alice",
+                "email": "alice@example.com",
+                "orgName": {
+                  "tag": "None",
+                  "value": {
+                    "#tup": []
+                  }
+                }
+              },
+              "expires": {
+                "#bigint": "1"
+              },
+              "signed": true
+            }
+          ]
+        ]
+      },
+      "lastAction": {
+        "tag": "ActFinishWriteConflict",
+        "value": {
+          "tag": "ConflictRevoked",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "db": {
+        "invitations": {
+          "#map": [
+            [
+              "tok_1",
+              {
+                "tag": "Some",
+                "value": {
+                  "id": {
+                    "#bigint": "1"
+                  },
+                  "invType": {
+                    "tag": "InvFirstRun",
+                    "value": {
+                      "#tup": []
+                    }
+                  },
+                  "numInvites": {
+                    "#bigint": "1"
+                  },
+                  "uses": {
+                    "#bigint": "0"
+                  },
+                  "expiresAt": {
+                    "#bigint": "2"
+                  },
+                  "revokedAt": {
+                    "tag": "Some",
+                    "value": {
+                      "#bigint": "0"
+                    }
+                  },
+                  "boundOrg": {
+                    "tag": "None",
+                    "value": {
+                      "#tup": []
+                    }
+                  }
+                }
+              }
+            ],
+            [
+              "tok_2",
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "orgs": {
+          "#map": []
+        },
+        "users": {
+          "#map": []
+        },
+        "orgAdmins": {
+          "#set": []
+        },
+        "credentials": {
+          "#map": []
+        },
+        "auditEvents": {
+          "#map": []
+        },
+        "profilePending": {
+          "#set": []
+        },
+        "sessions": {
+          "#set": []
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespErr",
+        "value": {
+          "status": {
+            "#bigint": "409"
+          },
+          "code": {
+            "tag": "ErrAcceptFailed",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "mbt::actionTaken": "finishFinishWrite",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "h": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "kp": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "oid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "orgRole": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "Some",
+          "value": "r1"
+        },
+        "spec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    }
+  ]
+}

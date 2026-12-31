@@ -1,0 +1,127 @@
+{
+  "spec": "quint/registration.qnt",
+  "main": "registration",
+  "quint_version": "0.35.1",
+  "generated_at": "2026-12-31T21:23:08.181Z",
+  "verify": {
+    "passed": true,
+    "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+    "quint_version": "0.35.1"
+  },
+  "traces": {
+    "obsAdminPersonalDefaultOrg201.itf.json": {
+      "itf_sha256": "e6b30dde999c71bed17900bbb7898dc545a7ae2912b4235b1a28d3593994e6fc",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:10:55.531Z"
+    },
+    "obsBeginDenied403.itf.json": {
+      "itf_sha256": "c16b4eb1ddf3f8e24f4783fc61b96b7acd9f1b45b964a0fc0d4263987188abfb",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:06:02.859Z"
+    },
+    "obsBeginOk200.itf.json": {
+      "itf_sha256": "87363450942ebb1cc941313a6d147c9ff6fc2fec1858515f7c6058aa6921d33d",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:05:04.714Z"
+    },
+    "obsFailReadUnavailable503.itf.json": {
+      "itf_sha256": "014dd9320474b8c2d38e28bff47205e826de6e0770fc08f07568f0ca170855d9",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:21:12.086Z"
+    },
+    "obsFailWriteUnavailable503.itf.json": {
+      "itf_sha256": "8a1ac358a7522b9a6deaa26aca28e4ebebcbcd2e6d880be0fcfa9aa29126f14a",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:22:10.255Z"
+    },
+    "obsFinishConflictExhausted409.itf.json": {
+      "itf_sha256": "c7c540d0471eca74038e7eee859c828b3366955f32e54784866cf0557bd00b17",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:16:21.667Z"
+    },
+    "obsFinishConflictExpired409.itf.json": {
+      "itf_sha256": "d0781e21a2ac8922d1fec75636b780870852a0753188565e999b5f0ef7192696",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:18:17.461Z"
+    },
+    "obsFinishConflictKeyCollision409.itf.json": {
+      "itf_sha256": "14b12ce4239ff96e54a3d4cf4a240b40df9bf2a579b80c4c953e503986e2b198",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:20:14.194Z"
+    },
+    "obsFinishConflictRevoked409.itf.json": {
+      "itf_sha256": "8a80f990168c6548b73e401f8627cfce3d3689a7ad6f12ca2ea19646c523bdbd",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:17:19.514Z"
+    },
+    "obsFinishConflictSwept409.itf.json": {
+      "itf_sha256": "462b2f97e30cb8629b8271d4dea38c2980008dbb2f0f22e8a0a360baf9e180a9",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:19:15.186Z"
+    },
+    "obsFinishExpiredChallenge400.itf.json": {
+      "itf_sha256": "5d10f4d642f3d855cc4eee1891a342893269329edd7d23fb4ee1714e9959fcaf",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:07:59.243Z"
+    },
+    "obsFinishReadDenied403.itf.json": {
+      "itf_sha256": "812b7a1b27fd42ce68e5c6f7e72818806264b5a8f53d65faa97ca458613f449b",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:07:01.290Z"
+    },
+    "obsFirstRunAfterExistingUser201.itf.json": {
+      "itf_sha256": "aa8592d62ac4a199ec1d3c4577dbf8c9062d8d152d968ce8cda0af461d9b5607",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:09:57.291Z"
+    },
+    "obsFirstRunRedeemed201.itf.json": {
+      "itf_sha256": "bb0531a136d64fd2506a4e725b2bcd21fbdcbf9ed54835aca5127c41898b8243",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:08:57.608Z"
+    },
+    "obsFutureRevokeStillRedeemed201.itf.json": {
+      "itf_sha256": "120daa927ceee6ba14a93de7401500659b857fd04dc06ab84e283aa6b8b82fb4",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:15:23.166Z"
+    },
+    "obsMemberPersonalCustomOrg201.itf.json": {
+      "itf_sha256": "0ef87519eed83744a18e2d75689825b8d9b54a669ac312c17de74e11a1e1add2",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:11:53.963Z"
+    },
+    "obsOrgBoundAdminJoined201.itf.json": {
+      "itf_sha256": "13d7084cd96b1e12b72ecf221c99710959da1ffa656c55d013aef359d9194c6e",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:13:50.978Z"
+    },
+    "obsOrgBoundMemberJoined201.itf.json": {
+      "itf_sha256": "f5fd8589576d0d45032be704bbc46b7428af66568c0a1ed0fbb58754b90028a9",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:12:52.503Z"
+    },
+    "obsStoreDefective500.itf.json": {
+      "itf_sha256": "e268bff47621c4ec7737787da1c5b8368774ec7dbf6c95a999bf6c6ae06d0d08",
+      "spec_sha256": "cc6b6c71d676764180376b018fa2295bee28fa806b25145797149e861f7b9a5a",
+      "quint_version": "0.35.1",
+      "generated_at": "2026-12-31T21:23:08.181Z"
+    }
+  }
+}
