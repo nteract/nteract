@@ -10448,6 +10448,134 @@ async fn capture_writes_deps_and_env_id_for_fresh_uv_notebook() {
     );
 }
 
+// Exercise the daemon's automatic launch capture and eviction flush, not
+// only the initial file-to-document round trip. Use explicit file checkpoints
+// to cover the post-launch save without a real environment build or network.
+#[tokio::test]
+async fn untyped_capture_metadata_survives_capture_flush_and_second_save() {
+    let cases = [
+        (
+            CapturedEnvRuntime::Uv,
+            serde_json::json!({"uv": {"dependencies": ["metadata-loss-pkg"], "requires-python": 3}}),
+        ),
+        (
+            CapturedEnvRuntime::Conda,
+            serde_json::json!({"conda": {"dependencies": ["metadata-loss-pkg"], "python": 3}}),
+        ),
+        (
+            CapturedEnvRuntime::Uv,
+            serde_json::json!({"env_id": 42, "uv": {"dependencies": []}}),
+        ),
+        (
+            CapturedEnvRuntime::Conda,
+            serde_json::json!({"env_id": {"future": "id"}, "conda": {"dependencies": [], "channels": []}}),
+        ),
+    ];
+    for (runtime, runt) in cases {
+        for defaults in [vec![], vec!["pandas".to_string()]] {
+            let (room, tmp) = test_room_for_capture().await;
+            let original = serde_json::json!({
+                "kernelspec": {"name": "python3", "language": "python", "display_name": "Python 3"},
+                "jupytext": {"paired_paths": [["nb.py", "py:percent"]]},
+                "runt": runt,
+            });
+            let snapshot = NotebookMetadataSnapshot::from_metadata_value(&original);
+            room.doc
+                .write()
+                .await
+                .set_metadata_snapshot(&snapshot)
+                .unwrap();
+            let first_path = tmp.path().join("first.ipynb");
+            save_notebook_to_disk(&room, Some(first_path.to_str().unwrap()))
+                .await
+                .unwrap();
+            let first: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(first_path).unwrap()).unwrap();
+            let heads = room.doc.write().await.get_heads();
+
+            // An unreadable selected section/ID is not an empty one. Do
+            // not synthesize typed defaults, an env ID, or a CRDT change.
+            assert!(!capture_env_into_metadata(&room, runtime, &defaults, "new-id").await);
+            let launched = match runtime {
+                CapturedEnvRuntime::Uv => LaunchedEnvConfig {
+                    uv_deps: Some(defaults.clone()),
+                    ..Default::default()
+                },
+                CapturedEnvRuntime::Conda => LaunchedEnvConfig {
+                    conda_deps: Some(defaults.clone()),
+                    ..Default::default()
+                },
+            };
+            assert!(!flush_launched_deps_to_metadata(&room, &launched, runtime).await);
+            {
+                let mut doc = room.doc.write().await;
+                assert_eq!(doc.get_heads(), heads, "{runtime:?}, {defaults:?}");
+                assert_eq!(doc.get_metadata_snapshot().as_ref(), Some(&snapshot));
+            }
+            let second_path = tmp.path().join("second.ipynb");
+            save_notebook_to_disk(&room, Some(second_path.to_str().unwrap()))
+                .await
+                .unwrap();
+            let second: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(second_path).unwrap()).unwrap();
+            assert_eq!(
+                second["metadata"], first["metadata"],
+                "{runtime:?}, {defaults:?}"
+            );
+            for (key, value) in runt.as_object().unwrap() {
+                assert_eq!(&second["metadata"]["runt"][key], value);
+            }
+        }
+    }
+}
+
+#[test]
+fn captured_env_for_runtime_does_not_infer_empty_deps_from_untyped_section() {
+    let mut snap = NotebookMetadataSnapshot::from_metadata_value(&serde_json::json!({"runt": {
+        "env_id": "old-id",
+        "uv": {"requires-python": 3},
+        "conda": {"channels": "future-shape"},
+    }}));
+    assert!(captured_env_for_runtime(Some(&snap), CapturedEnvRuntime::Uv).is_none());
+    assert!(captured_env_for_runtime(Some(&snap), CapturedEnvRuntime::Conda).is_none());
+    // A deliberate typed repair takes precedence over raw (even before
+    // serialization), unlike automatic capture of a missing typed section.
+    snap.add_uv_dependency("corrected-uv");
+    assert_eq!(
+        captured_env_for_runtime(Some(&snap), CapturedEnvRuntime::Uv)
+            .unwrap()
+            .dependencies(),
+        &["corrected-uv".to_string()]
+    );
+    snap.add_conda_dependency("corrected-conda");
+    assert_eq!(
+        captured_env_for_runtime(Some(&snap), CapturedEnvRuntime::Conda)
+            .unwrap()
+            .dependencies(),
+        &["corrected-conda".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn capture_keeps_untyped_metadata_for_other_runtime() {
+    let (room, _tmp) = test_room_for_capture().await;
+    let snapshot = NotebookMetadataSnapshot::from_metadata_value(&serde_json::json!({"runt": {
+        "conda": {"channels": "future-shape"},
+    }}));
+    room.doc
+        .write()
+        .await
+        .set_metadata_snapshot(&snapshot)
+        .unwrap();
+    assert!(
+        capture_env_into_metadata(&room, CapturedEnvRuntime::Uv, &["numpy".into()], "new-id").await
+    );
+    let updated = room.doc.read().await.get_metadata_snapshot().unwrap();
+    assert_eq!(updated.runt.extra["conda"], snapshot.runt.extra["conda"]);
+    assert_eq!(updated.runt.env_id.as_deref(), Some("new-id"));
+    assert_eq!(updated.runt.uv.unwrap().dependencies, ["numpy"]);
+}
+
 #[tokio::test]
 async fn local_environment_apply_capture_advances_only_its_own_dependency_fence() {
     let (_tmp, room) = gate_test_room();
