@@ -21,7 +21,6 @@ import {
   makeVector,
   tableFromIPC,
   tableToIPC,
-  vectorFromArray,
   type Vector,
 } from "apache-arrow";
 import {
@@ -301,15 +300,52 @@ function fixed(type: DataType, data: ArrayLike<Raw>, valid?: Uint8Array): Vector
   );
 }
 
+// Text and booleans are laid out here, as Arrow buffers. Arrow's own builders
+// (`vectorFromArray` among them) compile a function from a string, which a
+// Worker refuses.
+function strings(rows: ArrayLike<number>, column: Column): Vector {
+  const { values } = column;
+  const length = rows.length;
+  const encoder = new TextEncoder();
+  const cells: (Uint8Array | null)[] = [];
+  const valid = new Uint8Array(length);
+  const valueOffsets = new Int32Array(length + 1);
+  for (let at = 0; at < length; at++) {
+    const row = rows[at];
+    const cell = row < 0 || !present(column, row) ? null : encoder.encode(String(values[row]));
+    cells.push(cell);
+    valid[at] = cell ? 1 : 0;
+    valueOffsets[at + 1] = valueOffsets[at] + (cell?.length ?? 0);
+  }
+  const data = new Uint8Array(valueOffsets[length]);
+  for (let at = 0; at < length; at++) {
+    const cell = cells[at];
+    if (cell) data.set(cell, valueOffsets[at]);
+  }
+  return makeVector(makeData({ type: new Utf8(), length, valueOffsets, data, ...bitmap(valid) }));
+}
+
+function booleans(rows: ArrayLike<number>, column: Column): Vector {
+  const { values } = column;
+  const length = rows.length;
+  const valid = new Uint8Array(length);
+  const set = new Uint8Array(length);
+  for (let at = 0; at < length; at++) {
+    const row = rows[at];
+    if (row < 0 || !present(column, row)) continue;
+    valid[at] = 1;
+    if (values[row]) set[at] = 1;
+  }
+  const data = bitmap(set).nullBitmap;
+  return makeVector(makeData({ type: new Bool(), length, data, ...bitmap(valid) }));
+}
+
 /** `column`'s cells at `rows`, in its own type; -1 gives a null. */
 function take(column: Column, rows: ArrayLike<number>): Vector {
   const { kind, type, values } = column;
   const length = rows.length;
-  if (kind === "string" || kind === "boolean")
-    return vectorFromArray(
-      Array.from(rows, (row) => (row < 0 || !present(column, row) ? null : values[row])),
-      kind === "string" ? new Utf8() : new Bool(),
-    ) as Vector;
+  if (kind === "string") return strings(rows, column);
+  if (kind === "boolean") return booleans(rows, column);
   const Values = (values as unknown as { constructor: new (length: number) => Raw[] }).constructor;
   const data = new Values(length);
   const valid = new Uint8Array(length);

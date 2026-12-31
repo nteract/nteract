@@ -214,7 +214,7 @@ Steps run in this order, each optional: where; group_by and every with aggregate
 - aggregate: a list of \`{fn, column, as}\`, fn ${DERIVE_AGGREGATES.join(", ")}. A boolean column counts as 1 and 0, so its mean is a rate.
 - select: the columns to keep, without grouping. sort: a list of \`{column, order}\`, order asc or desc.
 
-There is no relative date: use every with last for the latest days. The input is an uploaded Parquet source on the same Page, not CSV and not another derived source. Up to ${MAX_DERIVED_PER_SOURCE} sources can derive from one input.
+There is no relative date. With every and no group_by, last: 30 is the latest 30 days. With group_by it is 30 rows across all groups, so derive every day and show the latest ones in the view. The input is an uploaded Parquet source on the same Page, not CSV and not another derived source. Up to ${MAX_DERIVED_PER_SOURCE} sources can derive from one input.
 
 A write that changes an input returns \`derived\` on that edit: each recomputed source with its new source_revision. If the new input gives no result, such as a missing column, the write still lands and that entry carries a \`problem\`. Tables and views then say why instead of showing old rows, until the input or the definition is fixed. read_page with source_id returns the definition as derive.
 

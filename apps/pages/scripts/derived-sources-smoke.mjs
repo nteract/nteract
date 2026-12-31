@@ -169,6 +169,28 @@ try {
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${output}/drawn-phone.png` });
 
+  // Text and boolean cells, as group keys and as kept rows.
+  await edit([
+    {
+      op: "set_source",
+      source_id: "by-result",
+      derive: { from: "runs", group_by: ["pass"], aggregate: [{ fn: "count", as: "runs" }] },
+    },
+    {
+      op: "set_source",
+      source_id: "latest",
+      derive: { from: "runs", sort: [{ column: "at", order: "desc" }], first: 5 },
+    },
+  ]);
+  for (const [source_id, rows] of [
+    ["by-result", 2],
+    ["latest", 5],
+  ]) {
+    const { source } = await call("read_page", { page_id: pageId, source_id });
+    assert.equal(source.derive.problem, undefined);
+    assert.equal(source.summary.rows, rows, source_id);
+  }
+
   // The browser drew from the results alone.
   assert.ok(fetched.size >= 2, "the results were downloaded");
   for (const input of inputs) assert.equal(fetched.has(input), false, "an input was downloaded");

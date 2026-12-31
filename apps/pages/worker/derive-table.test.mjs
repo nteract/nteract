@@ -15,7 +15,7 @@ import {
 import { parquet_to_ipc_bounded } from "@nteract/sift/wasm";
 import * as sift from "#sift-wasm";
 import { checkDerive } from "../model/derived-source.ts";
-import { MAX_GROUPED_CELLS, deriveTables } from "./derive-table.ts";
+import { MAX_GROUPED_CELLS, deriveTables as derivedTables } from "./derive-table.ts";
 import { parquetFromTable } from "../test/parquet-fixture.mjs";
 
 const times = (list) =>
@@ -53,6 +53,18 @@ const runs = () =>
   });
 const read = (bytes) => tableFromIPC(parquet_to_ipc_bounded(bytes, 250_000, 256, 2 ** 26));
 const rowsOf = (table) => table.toArray().map((row) => ({ ...row.toJSON() }));
+/** The engine as a Worker runs it: compiling code from a string is refused. */
+const deriveTables = (...args) => {
+  const compile = globalThis.Function;
+  globalThis.Function = function () {
+    throw new EvalError("Code generation from strings disallowed for this context");
+  };
+  try {
+    return derivedTables(...args);
+  } finally {
+    globalThis.Function = compile;
+  }
+};
 const derive = (definition, input = runs()) =>
   deriveTables(sift, input, [checkDerive({ from: "runs", ...definition })])[0];
 const rows = (definition, input) => {
@@ -267,6 +279,27 @@ test("a definition the input can't satisfy names the column, and leaves the othe
   ]);
   assert.equal(bad.problem.code, "missing_column");
   assert.ok(good.bytes);
+});
+
+test("text and boolean cells keep their exact values, nulls and lengths", () => {
+  const model = ["", "naïve", null, "日本", "🛰️ Sol", "a", "", null, "z"];
+  const pass = [true, null, false, true, true, null, false, true, true];
+  const input = parquetFromTable({
+    n: makeVector(Int32Array.from(model.keys())),
+    model: vectorFromArray(model, new Utf8()),
+    pass: vectorFromArray(pass, new Bool()),
+  });
+  assert.deepEqual(
+    rows({ sort: [{ column: "n", order: "desc" }] }, input),
+    model.map((_, n) => ({ n, model: model[n], pass: pass[n] })).reverse(),
+  );
+  const grouped = rows(
+    { group_by: ["model", "pass"], aggregate: [{ fn: "count", as: "n" }] },
+    input,
+  );
+  assert.equal(grouped.length, 9);
+  assert.ok(grouped.some((row) => row.model === null && row.pass === false));
+  assert.deepEqual(rows({ where: [{ column: "n", op: "gt", value: 99 }] }, input), []);
 });
 
 test("a result over the limits stops before it is built, and memory is given back", () => {
