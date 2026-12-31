@@ -725,7 +725,10 @@ test("check-view.mjs runs an @nteract/view component with createRender, useData,
   const data = {
     results: csv("results.csv", "cost,score,active\n1,0.4,true\n2,0.9,false\n"),
     activity: parquet,
-    metrics: csv("metrics.csv", "label,value\nAlpha,42\nBeta,18\nBad,\n"),
+    metrics: csv(
+      "metrics.csv",
+      "label,value\nAlpha,42\nBeta,18\nLoss,-4\nBlank,\nBad,notanumber\n",
+    ),
   };
   assert.equal(examples.length, Object.keys(data).length);
   for (const [i, [alias, file]] of Object.entries(data).entries()) {

@@ -130,7 +130,7 @@ test("a Page author can discover the same catalog setup through MCP and the publ
     // What a view can import, and what set_view does when it can't.
     assert.ok(
       guide.includes(
-        `A view can import the names in [Hosted view libraries](${site}/llms/libraries.txt), a name bound in \`imports\`, \`data/<alias>\` for a file bound in \`data\`, or an https: URL.`,
+        `A view can import the names in [Hosted view libraries](${site}/llms/libraries.txt), a name bound in \`imports\`, or an https: URL.`,
       ),
     );
     assert.ok(!guide.includes("This host offers no libraries."));
@@ -402,14 +402,14 @@ const RENDER_GUIDE_FACTS = [
   "check-view.mjs is the check before upload; a render link is the check after.",
   "Each set_view receipt carries preview: { url, expires_at, hint }",
   '"render":"link"',
-  "opens once and lasts at most ten minutes",
+  "opens once (that browser can then reload it) and lasts at most ten minutes",
+  "add theme=dark or theme=light to the query, before the #, and reload",
   "don't paste it into a Page, a comment or a log",
   "Project content gets no link.",
   "data-render-state on the root element reads settled or failed",
   "script#pages-render-report",
   "{ kind, id, state, message, height }",
   "the report's document.height",
-  "theme=dark",
 ];
 
 /** Every guide and the MCP server instructions a deployment with `settings`
