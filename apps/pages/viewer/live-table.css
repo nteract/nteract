@@ -305,7 +305,7 @@
   overflow-wrap: anywhere;
 }
 /* A column's or row's menu, in the top layer so the scroller can't clip it. */
-.live-table .live-table-menu {
+:is(.live-table, .live-table-page-bar) .live-table-menu {
   position: fixed;
   inset: auto;
   margin: 0;
@@ -323,21 +323,26 @@
   letter-spacing: 0;
   text-align: left;
 }
-.live-table .live-table-menu button {
+:is(.live-table, .live-table-page-bar) .live-table-menu button {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   width: 100%;
   padding: 6px 8px;
+  border: 0;
   border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
   text-align: left;
+  cursor: pointer;
 }
-.live-table .live-table-menu button:is(:hover, :focus-visible) {
+:is(.live-table, .live-table-page-bar) .live-table-menu button:is(:hover, :focus-visible) {
   background: var(--accent);
   outline: 0;
 }
-.live-table .live-table-menu hr {
+:is(.live-table, .live-table-page-bar) .live-table-menu hr {
   margin: 4px 0;
   border: 0;
   border-top: 1px solid var(--border);
@@ -510,7 +515,7 @@
   .live-table input.live-table-name {
     font-size: 16px;
   }
-  .live-table .live-table-menu button {
+  :is(.live-table, .live-table-page-bar) .live-table-menu button {
     min-height: 40px;
   }
   .live-table-search {
@@ -594,8 +599,6 @@
 }
 .live-table-places li {
   display: flex;
-  align-items: center;
-  gap: 2px;
   min-width: 0;
 }
 .live-table-places a {
@@ -605,30 +608,16 @@
   white-space: nowrap;
   color: var(--foreground);
 }
-.live-table-places button {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 0;
-  padding: 0;
-  background: none;
-  color: inherit;
-  cursor: pointer;
-}
 .live-table-history-toggle {
   display: flex;
   align-items: center;
   gap: 6px;
   margin-left: auto;
 }
-.live-table-delete {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.live-table-delete:hover {
-  color: var(--destructive);
+.live-table-page-menu {
+  display: grid;
+  place-items: center;
+  min-width: 32px;
 }
 .live-table-page-body {
   display: flex;

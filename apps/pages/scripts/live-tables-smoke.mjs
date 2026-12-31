@@ -447,7 +447,9 @@ try {
   complete("the table's own page says where it is and undoes an agent's edit");
 
   // Taking it off a Page ends that Page's share; the table is still the owner's.
-  await owner.getByRole("button", { name: "Stop sharing with Failures only" }).click();
+  const removed = await api(owner, `/api/tables/${tableId}/place`, { on: secondId, remove: true });
+  assert.equal(removed.status, 200, JSON.stringify(removed.body));
+  await owner.reload();
   await expect(places.getByRole("link")).toHaveText(["Evals this week"]);
   await other.reload();
   await expect(table(other).first()).toContainText("isn't shared with this Page", {
@@ -588,7 +590,8 @@ try {
   complete("a reload draws the same table");
 
   await owner.goto(`${origin}/t/${tableId}`);
-  await owner.getByRole("button", { name: "Delete table" }).click({ timeout: 30000 });
+  await owner.getByRole("button", { name: "Table options" }).click({ timeout: 30000 });
+  await owner.getByRole("menuitem", { name: "Delete table" }).click();
   const dialog = owner.getByRole("alertdialog", { name: /Delete .*Eval runs/ });
   await expect(dialog).toContainText("1,687 rows");
   await expect(dialog).toContainText("2 Pages");

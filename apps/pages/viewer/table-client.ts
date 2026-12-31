@@ -69,9 +69,9 @@ export async function saveTable(
   }
 }
 
-/** Share a table with a Page's people, or stop. */
-export const placeTable = (tableId: string, pageId: string, remove = false) =>
-  post(`/${tableId}/place`, { on: pageId, ...(remove && { remove }) });
+/** Share a table with a Page's people. */
+export const placeTable = (tableId: string, pageId: string) =>
+  post(`/${tableId}/place`, { on: pageId });
 
 export const tablePlaces = (tableId: string) =>
   post(`/${tableId}/places`, {}) as Promise<TablePlaces>;

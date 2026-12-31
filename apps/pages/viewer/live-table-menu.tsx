@@ -1,4 +1,4 @@
-// A live table's column and row menus: a button and a native popover, which
+// A live table's column, row and whole-table menus: a button and a native popover, which
 // the browser puts in the top layer (so the table's scroller can't clip it),
 // closes on Escape or a press outside, and returns focus from.
 import { Check } from "lucide-react";

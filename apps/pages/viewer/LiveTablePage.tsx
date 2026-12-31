@@ -3,20 +3,19 @@
  * size of the window, with the Pages it is on and what has been changed. It
  * loads with the editor chunk, which holds the grid.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, History, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, History, MoreHorizontal, X } from "lucide-react";
 import { pageLinkPath, projectLinkPath } from "../shared/routes.ts";
 import { DeleteTableDialog } from "./DeleteTableDialog.tsx";
+import { Menu, MenuItem } from "./live-table-menu.tsx";
 import { LiveTableView } from "./live-table.tsx";
 import { timeCell } from "./relative-time.ts";
 import { Store, useStore } from "./store.ts";
 import {
-  placeTable,
   tableHistory,
   tablePlaces,
   undoTableEdit,
   type TableHistoryEntry,
-  type TablePlace,
   type TablePlaces,
 } from "./table-client.ts";
 import { changeSummary, count } from "./table-change-summary.ts";
@@ -85,7 +84,7 @@ export function LiveTablePage({
             <History size={15} aria-hidden="true" /> History
           </button>
         )}
-        {held && seq > 0 && <DeleteTable tableId={tableId} held={held} title={title ?? ""} />}
+        {held && seq > 0 && <TableMenu tableId={tableId} held={held} title={title ?? ""} />}
       </div>
       <div className="live-table-page-body">
         {/* The grid takes its look from the document styles, as PagePreview does. */}
@@ -118,68 +117,51 @@ export function LiveTablePage({
   );
 }
 
-/** The owner's way to delete the table for good. The feed says when it is gone. */
-function DeleteTable({
-  tableId,
-  held,
-  title,
-}: {
-  tableId: string;
-  held: HeldTable;
-  title: string;
-}) {
+/** What the owner can do to the whole table. The feed says when it is deleted. */
+function TableMenu({ tableId, held, title }: { tableId: string; held: HeldTable; title: string }) {
   const { canShare } = useStore(held.access$);
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
+  const [deleting, setDeleting] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
   if (!canShare) return null;
   return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        className="subtle-button live-table-delete"
-        onClick={() => setOpen(true)}
+    <div ref={menu}>
+      <Menu
+        label="Table options"
+        className="subtle-button live-table-page-menu"
+        icon={<MoreHorizontal size={16} aria-hidden="true" />}
       >
-        <Trash2 size={15} aria-hidden="true" /> Delete table
-      </button>
-      {open && (
+        <MenuItem onSelect={() => setDeleting(true)}>Delete table</MenuItem>
+      </Menu>
+      {deleting && (
         <DeleteTableDialog
           tableId={tableId}
           title={title}
-          returnFocus={() => button.current}
+          returnFocus={() => menu.current?.querySelector("button")}
           onClose={() => {
-            setOpen(false);
+            setDeleting(false);
             held.wake();
           }}
         />
       )}
-    </>
+    </div>
   );
 }
 
 /** The Pages this table is on. Each one's people can open the table. Its owner
- * sees them all, and can take it off any but the last. */
+ * sees them all. */
 function Places({ tableId, held }: { tableId: string; held: HeldTable }) {
   const { canShare } = useStore(held.access$);
   const [places, setPlaces] = useState<TablePlaces | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const load = useCallback(
-    () =>
-      tablePlaces(tableId).then(setPlaces, () => {
+  useEffect(() => {
+    let current = true;
+    tablePlaces(tableId).then(
+      (next) => current && setPlaces(next),
+      () => {
         // The grid says so when the table can't be reached.
-      }),
-    [tableId],
-  );
-  useEffect(() => void load(), [load, canShare]);
-  const remove = async (place: TablePlace) => {
-    setProblem(null);
-    try {
-      await placeTable(tableId, place.page_id, true);
-      await load();
-    } catch (error) {
-      setProblem((error as Error).message);
-    }
-  };
+      },
+    );
+    return () => void (current = false);
+  }, [tableId, canShare]);
   if (!places) return null;
   return (
     <div className="live-table-places">
@@ -204,16 +186,6 @@ function Places({ tableId, held }: { tableId: string; held: HeldTable }) {
                   {title}
                 </a>
               )}
-              {places.can_share && places.places.length > 1 && (
-                <button
-                  type="button"
-                  aria-label={`Stop sharing with ${title}`}
-                  title={`Stop sharing with ${title}`}
-                  onClick={() => void remove(place)}
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              )}
             </li>
           );
         })}
@@ -223,7 +195,6 @@ function Places({ tableId, held }: { tableId: string; held: HeldTable }) {
           </li>
         )}
       </ul>
-      {problem && <span role="alert">{problem}</span>}
     </div>
   );
 }

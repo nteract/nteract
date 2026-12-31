@@ -2968,8 +2968,9 @@ nobody else, whoever holds another place.
 - A node that names a table which isn't on that Page, as after a paste or a copy,
   shares nothing. Someone who can open the table by other means sees it there
   with a notice.
-- Removing a node leaves the table on the Page's list. The table's own page takes
-  it off, and closes every open socket so each is admitted again.
+- Removing a node leaves the table on the Page's list. The owner takes it off with
+  `/api/tables/<id>/place` and `remove: true`, which closes every open socket so
+  each is admitted again. No control in the browser does this.
 - A table always has a Page. Taking it off its last one is refused with
   `409 table_last_place`.
 - A caller with no access is told what a caller naming no table is told:
