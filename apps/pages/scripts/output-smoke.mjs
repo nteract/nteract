@@ -95,14 +95,14 @@ const baseStyle = await readFile(
   new URL(import.meta.resolve("@nteract/output-frame/styles.css")),
   "utf8",
 );
-const plotlyExample = mediaGuide("/llms/views.txt", "https://pages.example").match(
+const plotlyExample = mediaGuide("/llms/libraries.txt", "https://pages.example").match(
   /```js\n(import Plotly [\s\S]*?)\n```/,
 );
-assert.ok(plotlyExample, "The views guide must contain its runnable Plotly example.");
+assert.ok(plotlyExample, "The libraries guide must contain its runnable Plotly example.");
 const comparison = [
-  ...mediaGuide("/llms/views.txt", "https://pages.example").matchAll(/```js\n([\s\S]*?)\n```/g),
+  ...mediaGuide("/llms/figures.txt", "https://pages.example").matchAll(/```js\n([\s\S]*?)\n```/g),
 ].find(([, code]) => code.includes("export function Compare"));
-assert.ok(comparison, "The views guide must contain its data-bound comparison.");
+assert.ok(comparison, "The figures guide must contain its data-bound comparison.");
 const trace = [
   ...mediaGuide("/llms/figures.txt", "https://pages.example").matchAll(/```js\n([\s\S]*?)\n```/g),
 ].find(([, code]) => code.includes('from "d3"'));

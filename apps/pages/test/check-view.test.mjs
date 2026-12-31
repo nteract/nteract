@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import worker from "../worker/index.ts";
 import { CHECK_VIEW_PATH } from "../agent-check-view.ts";
+import { parquetFixture } from "./parquet-fixture.mjs";
 
 const execFileAsync = promisify(execFile);
 const origin = "https://pages.example";
@@ -229,7 +230,7 @@ test("check-view.mjs catches ReferenceError, broken DOM selector, bad imports, C
   assert.match(r7.stderr, /Export render/);
 });
 
-test("check-view.mjs warns on leaked rAF/listeners and supports --anywidget mode", async (t) => {
+test("check-view.mjs warns on leaked rAF/listeners and binds --bytes as a DataView", async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "pages-check-view-warn-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const checker = path.join(dir, "check-view.mjs");
@@ -265,6 +266,7 @@ test("check-view.mjs warns on leaked rAF/listeners and supports --anywidget mode
          btn.addEventListener("click", () => { model.set("count", model.get("count") + 1); model.save_changes(); }, { signal });
          update();
          btn.click();
+         model.send({ type: "ignored" });
          if (btn.textContent !== "Count: 1") throw new Error("Model update failed");
          el.append(btn);
          return () => { model.off("change:count", update); btn.remove(); };
@@ -273,10 +275,9 @@ test("check-view.mjs warns on leaked rAF/listeners and supports --anywidget mode
   );
   const rWidget = await runChecker(checker, [
     widget,
-    "--anywidget",
     "--state",
     '{"count":0}',
-    "--data",
+    "--bytes",
     `clip=${path.join(dir, "clip.wav")}`,
     "--json",
   ]);
@@ -709,20 +710,30 @@ test("check-view.mjs runs an @nteract/view component with createRender, useData,
     /useData\(alias\) requires a binding name string/,
   );
 
-  // Both D3 recipes published in /llms/views.txt run cleanly through check-view.mjs with CSV data.
+  // Every module /llms/views.txt publishes runs through check-view.mjs.
   const { mediaGuide } = await import("../agent-media-guides.ts");
-  const viewsDoc = mediaGuide("/llms/views.txt", "https://example.test");
-  const d3Section = viewsDoc.slice(viewsDoc.indexOf("## Custom visuals with D3"));
-  const d3Blocks = [...d3Section.matchAll(/```js\n([\s\S]*?)\n```/g)].slice(0, 2);
-  assert.equal(d3Blocks.length, 2, "expected both JSX+D3 and imperative D3 recipes");
-  const metricsCsv = path.join(dir, "metrics.csv");
-  writeFileSync(metricsCsv, "label,value\nAlpha,42\nBeta,18\nBad,notanumber\n");
-  for (const [i, [, code]] of d3Blocks.entries()) {
-    const p = path.join(dir, `guide-d3-${i}.js`);
-    writeFileSync(p, code);
-    const res = await runChecker(checker, [p, "--data", `metrics=${metricsCsv}`, "--json"]);
-    assert.equal(res.code, 0, `guide-d3-${i}.js failed: ${res.stderr}${res.stdout}`);
-    assert.equal(JSON.parse(res.stdout).ok, true, `guide-d3-${i}.js ok`);
+  const examples = [
+    ...mediaGuide("/llms/views.txt", "https://example.test").matchAll(/```js\n([\s\S]*?)\n```/g),
+  ];
+  const parquet = path.join(dir, "activity.parquet");
+  writeFileSync(parquet, parquetFixture({ days: 3 }));
+  const csv = (name, text) => {
+    const file = path.join(dir, name);
+    writeFileSync(file, text);
+    return file;
+  };
+  const data = {
+    results: csv("results.csv", "cost,score,active\n1,0.4,true\n2,0.9,false\n"),
+    activity: parquet,
+    metrics: csv("metrics.csv", "label,value\nAlpha,42\nBeta,18\nBad,\n"),
+  };
+  assert.equal(examples.length, Object.keys(data).length);
+  for (const [i, [alias, file]] of Object.entries(data).entries()) {
+    const entry = path.join(dir, `guide-${alias}.js`);
+    writeFileSync(entry, examples[i][1]);
+    const res = await runChecker(checker, [entry, "--data", `${alias}=${file}`, "--json"]);
+    assert.equal(res.code, 0, `${alias} failed: ${res.stderr}${res.stdout}`);
+    assert.deepEqual(JSON.parse(res.stdout).warnings, [], alias);
   }
 });
 

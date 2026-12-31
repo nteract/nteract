@@ -996,7 +996,7 @@ ${part.datasetReaderParagraph}
   to ${INLINE_SOURCE_BATCH_MAX_BYTES / 1024} KiB of text in all, counted as JSON
   with its escapes, in a \`set_source\`-only \`edit_page\` batch
   (\`{"op": "set_source", "source_id": "settings", "text": "{\\"limit\\": 10}", "media_type": "application/json"}\`);
-  JSON sources are for views (Vega-Lite, AnyWidget, or module views) and the
+  JSON sources are for views and the
   Sources pane—dataframes render only Parquet and CSV.
   Larger files, Parquet, and binaries upload via \`create_page_asset_upload\`
   and pass \`asset_id\`. Full rules:

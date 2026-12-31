@@ -127,15 +127,14 @@ test("a Page author can discover the same catalog setup through MCP and the publ
     assert.equal(fields.view_type, undefined, "the fields name the format");
     assert.ok(guide.includes('"activity-controls"'));
     assert.ok(guide.includes(`${site}/llms/libraries.txt`));
-    assert.ok(guide.includes("view.catalog_revision"));
     // What a view can import, and what set_view does when it can't.
     assert.ok(
       guide.includes(
-        `A view's modules can import the names in [Hosted view libraries](${site}/llms/libraries.txt), a name bound in imports, data/<alias> for a file bound in data, or an https: URL.`,
+        `A view can import the names in [Hosted view libraries](${site}/llms/libraries.txt), a name bound in \`imports\`, \`data/<alias>\` for a file bound in \`data\`, or an https: URL.`,
       ),
     );
     assert.ok(!guide.includes("This host offers no libraries."));
-    assert.ok(guide.includes("refuses the view with invalid_view when a static import can't load"));
+    assert.ok(guide.includes("set_view refuses a view whose static import can't load"));
     const librariesText = await (
       await worker.fetch(new Request(site + "/llms/libraries.txt"), config)
     ).text();
@@ -238,37 +237,19 @@ test("published tool examples pass current source and view validators", () => {
   assert.ok(sources > 0 && inline >= 3 && views >= 3 && placements >= 3);
 });
 
-test("the views guide teaches files asked with await, the table, and change listeners", () => {
+test("the views guide teaches one model: hooks, files and change listeners", () => {
   const guide = mediaGuide("/llms/views.txt", origin);
   for (const sentence of [
-    "Each name in data is a key on the model, and model.get(name) is a file: ask it with await for .parquet(), .csv(), .json(), .text() or .arrayBuffer().",
-    ".csv() gives an array of row objects with a columns list of the names",
-    "A table has numRows, schema.fields, getChild(name).toArray() and toArray(), and Plot takes it directly.",
-    "Listen for change:<name> to redraw in place; otherwise the view starts again with the new data.",
-    "Forgetting await passes a promise to Plot, which then draws nothing.",
-    ".parquet() rejects for a file that is not Parquet; .csv() reads a file of any type as CSV and rejects one that does not parse, saying why.",
-    "a 64-bit integer column is numbers when every value is a safe integer (within ±(2^53 − 1)), otherwise BigInt.",
-    ".arrayBuffer(), .text() and .json() read the whole file: at most 5 MiB, read once per file, and at most 32 MiB across one view's files.",
-    '`await model.get("activity").slice(0, 4).arrayBuffer()` reads those four bytes',
-    "after a change its calls fail as aborted",
-    "To show part of a table, filter it in the view",
-    "reaches the mounted view as a change event and keeps its local state when the view listens for that change",
-    "A title change relabels the view in place.",
-  ])
-    assert.ok(guide.includes(sentence), sentence);
-  assert.ok(guide.indexOf("model.get") < guide.indexOf("## Read part of a file"));
-  assert.doesNotMatch(guide, /code or input changes remount/);
-  // Every host has the libraries: the example draws the table with Plot.
-  for (const sentence of [
-    'const table = await model.get("activity").parquet();\n  el.append(Plot.barY(table, { x: "day", y: "people" }).plot());',
+    "a bare `export default function App()` fails",
+    "`data` binds sources to model keys and `state` gives other keys initial JSON values.",
+    "a view that doesn't listen starts again when its data changes",
+    "await `.parquet()`, `.csv()`, `.json()`, `.text()` or `.arrayBuffer()`",
+    "at most 5 MiB each and 32 MiB per view",
     'model.on("change:activity", draw);\n  await draw();',
-    'For plain rows, read (await model.get("activity").parquet()).toArray()',
-    "A view runs on it while this host serves it, and otherwise on the host's current libraries, so every stored view can import the names listed there.",
+    "New data reaches the mounted view in place; new code, imports, styles or state start it again.",
   ])
     assert.ok(guide.includes(sentence), sentence);
-  assert.doesNotMatch(guide, /loadTableFile/);
-  assert.doesNotMatch(guide, /read\(offset/, "the guide teaches slice, not read");
-  assert.doesNotMatch(guide, /offers no libraries|self-contained entry|no longer on this host/);
+  assert.doesNotMatch(guide, /loadTableFile|createRoot|view_type/);
   const module = tools.find(({ name }) => name === "edit_page").inputSchema.properties.operations
     .items.properties.module;
   assert.match(module.description, /render\(\{model, el, signal, host\}\)/);
@@ -277,27 +258,27 @@ test("the views guide teaches files asked with await, the table, and change list
 test("the views guide describes the frame, request rules and placement between passages", () => {
   const guide = mediaGuide("/llms/views.txt", origin);
   for (const sentence of [
-    "render receives { model, el, signal, host }",
-    `The tokens are ${OUTPUT_STYLE_VARIABLES.join(", ")}.`,
-    "Figure supplies additional CSS colors inside its own subtree",
-    "host.onContextChange(listener) calls the listener after each switch",
-    "Each view is its own document, and one edit_page request writes one document",
-    "give insert_node the node_id of the paragraph, heading, list or other top-level node it follows",
-    "existing content stays intact so comment threads stay where they are",
-    "An image's id is refused with wrong_address_kind; name the paragraph that holds it.",
-    "Omit after_node_id to append after the Page's last node, or pass null to put the view before its first.",
-    "There is no eval: eval and new Function throw. WebAssembly compiles.",
-    "A server sees Origin: null",
-    "up to 100000 px",
-    "No tool returns that message to you",
+    "render({ model, el, signal, host })",
+    `The CSS variables are ${OUTPUT_STYLE_VARIABLES.join(", ")}.`,
+    "Each kind of document takes its own request",
+    "give insert_node the node_id of the top-level node it follows",
+    "Omit after_node_id to append, or pass null for the start of the Page",
+    "No eval or new Function.",
+    "CORS that allows Origin: null",
+    "no tool returns it to you",
   ])
     assert.ok(guide.includes(sentence), sentence);
   // Every token the frame receives is named, and nothing it doesn't.
   for (const name of guide.match(/--[a-z][a-z-]*(?=[,.])/g) ?? [])
-    assert.ok(OUTPUT_STYLE_VARIABLES.includes(name) || name === "--plot-background", name);
-  assert.doesNotMatch(guide, /Pages supplies a model, the DOM element and an AbortSignal/);
-  // Placing between passages no longer splits a block.
-  assert.doesNotMatch(guide, /split it in one batch|comment threads on it are detached/);
+    assert.ok(OUTPUT_STYLE_VARIABLES.includes(name), name);
+});
+
+// An agent reads the whole guide before its first view, so its length is a
+// cost every view pays. Raise the budget only as a decision about that cost.
+test("the views guide fits its budget", () => {
+  const guide = mediaGuide("/llms/views.txt", origin, { renderLinks: true });
+  const words = guide.split(/\s+/).length;
+  assert.ok(words <= 2_000, `/llms/views.txt is ${words} words, over its budget of 2000.`);
 });
 
 test("every guide that describes data uploads says which format to choose, Parquet first", () => {
@@ -317,8 +298,9 @@ test("every guide that describes data uploads says which format to choose, Parqu
   const main = agentSubGuide("/llms/images-and-datasets.txt", {
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
   });
-  for (const [name, text] of Object.entries({ views, assets, main }))
+  for (const [name, text] of Object.entries({ assets, main }))
     assert.ok(text.includes(DATA_FORMAT_ADVICE), name);
+  assert.match(views, /Prefer Parquet over CSV[^\n]*\/llms\/assets-and-sources\.txt/);
   const reference = readFileSync(new URL("../REFERENCE.md", import.meta.url), "utf8").replace(
     /\s+/g,
     " ",
@@ -370,10 +352,6 @@ test("edit_page and the guides state the inline text form, its types and its cap
     assets,
     /Use an upload, below, for Parquet, images, audio, binary data and text over the limit\./,
   );
-  // Reuse can bind a copied module earlier. New code must still be written before binding it.
-  const create = views.split("## Create a JavaScript view")[1];
-  const write = create.indexOf('"text":"import * as Plot');
-  assert.ok(write >= 0 && write < create.indexOf('"op":"set_view"'));
   // The main guide's inline example is a valid operation whose text an upload
   // of the same bytes would store.
   const [line] = main.match(/\{"op": "set_source"[^\n]*"text"[^\n]*\}/) ?? [];
@@ -406,8 +384,9 @@ test("guides and MCP tool descriptions steer charts and mockups to views and gen
   const main = agentSubGuide("/llms/images-and-datasets.txt", {
     NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
   });
-  for (const [name, text] of Object.entries({ views, assets, main }))
+  for (const [name, text] of Object.entries({ assets, main }))
     assert.ok(text.includes(VISUAL_CHOICE_ADVICE), name);
+  assert.match(views, /Prefer a view or Mermaid over an image/);
   const uploadDesc = tools.find(({ name }) => name === "create_page_asset_upload").description;
   assert.match(uploadDesc, /Prefer a view \(\/llms\/views\.txt\) or Mermaid over images/);
   const darkAssetDesc = tools.find(({ name }) => name === "edit_page").inputSchema.properties
@@ -416,37 +395,20 @@ test("guides and MCP tool descriptions steer charts and mockups to views and gen
   const editDesc = tools.find(({ name }) => name === "edit_page").description;
   for (const snippet of ["set_source:", "set_view:", "insert_node:"])
     assert.ok(editDesc.includes(snippet), snippet);
-  assert.ok(
-    views.includes(
-      'Plot.plot({\n    marks: [Plot.barY(rows, { x: "day", y: "people", tip: true })],\n    style: "--plot-background: var(--card); color: var(--card-foreground)",\n  })',
-    ),
-  );
 });
 
 const RENDER_GUIDE_FACTS = [
   "## See what a view draws",
-  "check-view.mjs is the check before upload. A render link is the check after",
-  "When you create or update a Page view with edit_page set_view, the receipt carries preview: { url, expires_at, hint } by default—no extra argument and no follow-up read_page call.",
-  "Save the view, open preview.url, fix and re-save if needed (each save returns a fresh preview.url), then place it with insert_node.",
-  "A Page link draws the whole Page: prose, math, tables, diagrams and every view placed on it. Ask read_page for one:",
+  "check-view.mjs is the check before upload; a render link is the check after.",
+  "Each set_view receipt carries preview: { url, expires_at, hint }",
   '"render":"link"',
-  'The answer is { kind: "render_link", page_id, url, expires_at, hint }. Add view_id to draw that one saved view instead.',
-  "With render, read_page takes page_id and an optional view_id, nothing else: project_id is refused, and so is any other read argument",
-  "A view_id the Page doesn't hold is refused as view_not_found.",
-  "render is opt-in: a read_page call mints a link only when it passes render. Only set_view and read_page with render mint links. Ordinary reads carry no link, and Project content addressed by project_id gets none.",
-  "The link is read-only and needs no sign-in.",
-  "It lasts at most ten minutes, less if your credential expires sooner; expires_at is when it ends.",
-  "It opens once: the browser that opens it keeps a session for reloads, and a second browser can't use it",
-  "or call read_page with render again.",
-  "The url carries a token in its fragment. Don't paste it into a Page, a comment or a log.",
-  "Wait until data-render-state on the root element reads settled or failed.",
+  "opens once and lasts at most ten minutes",
+  "don't paste it into a Page, a comment or a log",
+  "Project content gets no link.",
+  "data-render-state on the root element reads settled or failed",
   "script#pages-render-report",
-  "document: { width, height }",
-  "Each widget is { kind, id, state, message, height }",
-  "- blocked: the view can't be shown, and message says why: a view node names an id no saved view has, the view document can't be read or isn't available, the chart check refuses the spec, or the Page is past its view limit.",
-  "For failed and blocked, message is the error or status sentence the widget shows in place of its content, trimmed and cut to 200 characters.",
-  "set the viewport height to the report's document.height",
-  "view=<view_id>",
+  "{ kind, id, state, message, height }",
+  "the report's document.height",
   "theme=dark",
 ];
 
@@ -503,11 +465,6 @@ test("with render links on, the views guide says how to see a render, and the gu
   for (const state of ["drawn", "failed", "blocked", "waiting"])
     assert.match(views, new RegExp(`^- ${state}: `, "m"), state);
   assert.ok(views.indexOf("## Dry-run locally") < views.indexOf("## See what a view draws"));
-  assert.ok(
-    views.includes(
-      "After saving the view, the set_view receipt carries a preview link that shows what it draws, described in See what a view draws below.",
-    ),
-  );
   const pointer = `[See what a view draws](${origin}/llms/views.txt)`;
   for (const path of ["/llms/anywidget.txt", "/llms/vega-lite.txt"])
     assert.ok(served[path].includes(pointer), path);
@@ -555,28 +512,8 @@ test("views and components guides steer toward charting libraries and shipped co
   const views = mediaGuide("/llms/views.txt", origin);
   const components = mediaGuide("/llms/components.txt", origin);
   assert.match(views, /## Choose a charting library/);
-  assert.match(views, /Custom SVG is useful for explanatory diagrams/);
   assert.doesNotMatch(views, /\bNetworkFrame\b/);
-  assert.ok(views.includes("SankeyDiagram") && views.includes("ForceDirectedGraph"));
-  // Keep both Choose a charting library and Interactive controls inside the
-  // first 10 KB of /llms/views.txt so single-read agents see both without paging.
-  const controlsStart = views.indexOf("## Interactive controls");
-  const createStart = views.indexOf("## Create a JavaScript view");
-  assert.ok(
-    controlsStart > 0 && controlsStart < createStart,
-    "Interactive controls precedes Create a JavaScript view",
-  );
-  assert.ok(
-    createStart < 10_000,
-    `Interactive controls ends at char ${createStart}, past the 10 KB single-read window`,
-  );
-  assert.match(
-    views.slice(controlsStart, createStart),
-    /export default \{ render: createRender\(/,
-    "Interactive controls example is a complete mountable view entry",
-  );
   assert.ok(views.includes('from "@nteract/view"'), "views.txt teaches @nteract/view");
-  assert.doesNotMatch(views, /view_type anywidget|anywidget buffer/);
   const anywidget = mediaGuide("/llms/anywidget.txt", origin);
   assert.doesNotMatch(anywidget, /buffer_paths|outer data field is not accepted|send\(\) throws/);
   assert.match(anywidget, /as: "bytes"/);
@@ -594,14 +531,13 @@ test("views and components guides steer toward charting libraries and shipped co
     assert.ok(views.includes(`\`${lib}\``), `/llms/views.txt missing ${lib}`);
     assert.ok(standardImports.includes(lib), `${lib} not in standardImports`);
   }
+  assert.match(components, /pill bubbles/);
+  for (const path of ["tabs", "toggle-group", "switch"])
+    assert.ok(components.includes(`@/components/ui/${path}`), path);
   for (const [label, guide] of [
     ["views.txt", views],
     ["components.txt", components],
   ]) {
-    assert.match(guide, /pill bubbles/, `${label} warns against pill bubbles`);
-    assert.ok(guide.includes("@/components/ui/tabs"), `${label} shows Tabs`);
-    assert.ok(guide.includes("@/components/ui/toggle-group"), `${label} shows ToggleGroup`);
-    assert.ok(guide.includes("@/components/ui/switch"), `${label} shows Switch`);
     for (const [, code] of guide.matchAll(/```js\n([\s\S]*?)\n```/g)) {
       assert.doesNotMatch(code, /h\((Tabs|TabsTrigger|ToggleGroup)\b/);
       for (const [, spec] of code.matchAll(/from\s+"([^"]+)"/g)) {
@@ -653,19 +589,12 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
   assert.match(examples[0][1], /var\(--figure-accent\)/);
   assert.match(guide, /source_from/);
   assert.match(guide, /import { Compare } from "team-figures"/);
-  const firstRead = mediaGuide("/llms/views.txt", origin).slice(0, 10000);
-  const component = examples[0][1].slice(
-    examples[0][1].indexOf("export function Compare"),
-    examples[0][1].indexOf("export default { render:"),
-  );
-  assert.ok(firstRead.includes(component));
-  for (const text of [guide, firstRead]) {
-    const intro = text.slice(0, text.indexOf(component));
-    assert.match(intro, /values needed to check the claim without hovering/);
-    assert.match(intro, /units and denominators/);
-    assert.match(intro, /Slider.*threshold/);
-    assert.match(intro, /FigureControls.*underline by default/);
-  }
+  const component = examples[0][1];
+  const intro = guide.slice(0, guide.indexOf(component));
+  assert.match(intro, /values needed to check the claim without hovering/);
+  assert.match(intro, /units and denominators/);
+  assert.match(intro, /Slider.*threshold/);
+  assert.match(intro, /FigureControls.*underline by default/);
   assert.match(component, /FigureReadout/);
   assert.doesNotMatch(component, /h\("table"|h\(FigureControls/);
   for (const [, code] of examples) {
@@ -676,14 +605,11 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
   }
 });
 
-test("the first views guide read shows how to copy, bind and place a Project renderer", () => {
-  const firstRead = mediaGuide("/llms/views.txt", origin).slice(0, 10_000);
-  assert.match(firstRead, /project_sources/);
-  const recipe = firstRead.match(/```jsonl\n([\s\S]*?)\n```/);
+test("the figures guide shows how to copy, bind and place a Project renderer", () => {
+  const guide = mediaGuide("/llms/figures.txt", origin);
+  const recipe = guide.match(/```jsonl\n([\s\S]*?)\n```/);
   assert.ok(recipe);
-  const comparison = firstRead.indexOf("export function Compare");
-  assert.ok(comparison >= 0 && comparison < recipe.index);
-  assert.ok(mediaGuide("/llms/figures.txt", origin).includes(recipe[0]));
+  assert.ok(guide.indexOf("export function Compare") < recipe.index);
   const ops = recipe[1]
     .replace("<project_id>", "prj_11111111-1111-4111-8111-111111111111")
     .split("\n")
@@ -703,7 +629,7 @@ test("the first views guide read shows how to copy, bind and place a Project ren
   assert.equal(place.attrs.view_id, bind.view_id);
 });
 
-test("first 3800 chars of /llms/views.txt are self-contained with balanced fences", () => {
+test("first 3800 chars of /llms/views.txt hold the whole Quick start", () => {
   const views = mediaGuide("/llms/views.txt", origin);
   const first = views.slice(0, 3800);
   for (const token of [
@@ -714,10 +640,6 @@ test("first 3800 chars of /llms/views.txt are self-contained with balanced fence
     '"op":"insert_node"',
     '"source_from"',
     "project_sources",
-    "semiotic/network",
-    "semiotic/xy",
-    "semiotic/ordinal",
-    "SankeyDiagram",
   ]) {
     assert.ok(first.includes(token), `Missing ${token} in first 3800 chars of views.txt`);
   }
@@ -745,11 +667,7 @@ test("first 3800 chars of /llms/views.txt are self-contained with balanced fence
   }
   // useModelState takes only a key (no unsupported defaultValue argument).
   assert.doesNotMatch(views, /useModelState\([^)]*,/);
-  // Both declarative JSX+D3 and imperative d3.select(el) recipes are present.
-  assert.match(views, /## Custom visuals with D3/);
   assert.match(views, /function RankedBars\(\)/);
-  assert.match(views, /select\(el\)\.append\("svg"\)/);
-  assert.match(mediaGuide("/llms/figures.txt", origin), /## Custom SVG with D3/);
 });
 
 test("the anywidget guide says what save_changes persists and why send does nothing", () => {

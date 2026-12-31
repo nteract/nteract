@@ -1,7 +1,7 @@
 // @ts-check
 // Starts a loopback output-frame HTTP server (output/worker.ts) on
 // 127.0.0.1:0 with localFrameCsp(pageOrigin), so local dev and E2E suites
-// render interactive Vega-Lite, module, and anywidget views across origins
+// render interactive Vega-Lite and JavaScript views across origins
 // without touching the network.
 import { createServer } from "node:http";
 import { localFrameCsp } from "./local-frame-csp.mjs";

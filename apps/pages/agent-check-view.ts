@@ -8,7 +8,7 @@ export const CHECK_VIEW_PATH = "/llms/check-view.mjs";
 
 /**
  * Returns the standalone Node ESM script that agents download from
- * `/llms/check-view.mjs` to dry-run a Pages module or anywidget view locally
+ * `/llms/check-view.mjs` to dry-run a Pages JavaScript view locally
  * without a browser. Standard library names and host CSS variables are
  * interpolated from this build so the runner stays aligned with the host.
  */
@@ -668,7 +668,7 @@ export function checkViewScript() {
 //   node check-view.mjs <entry.js> [options]
 //     --data <alias>=<path>    Bind a local file as model.get(alias) and "data/<alias>" (repeatable)
 //     --import <name>=<path>   Bind a local JS file as bare import "<name>" (repeatable)
-//     --anywidget              Pass --data values as DataViews and require a default AFM export
+//     --bytes <alias>=<path>   Bind a local file as a DataView, like as: "bytes" (repeatable)
 //     --state <json>           Initial model state JSON object
 //     --theme <light|dark>     Starting theme (default: light; switches to opposite during check)
 //     --frames <n>             Animation frames to step after mount (default: 1)
@@ -690,7 +690,7 @@ const HELP = \`Usage: node check-view.mjs <entry.js> [options]
 Options:
   --data <alias>=<path>    Bind a local file as model.get(alias) and "data/<alias>"
   --import <name>=<path>   Bind a local JS file as bare import "<name>"
-  --anywidget              Pass --data values as DataViews and require a default AFM export
+  --bytes <alias>=<path>   Bind a local file as a DataView, like as: "bytes"
   --state <json>           Initial model state JSON object
   --theme <light|dark>     Initial theme (default: light)
   --frames <n>             requestAnimationFrame steps to tick (default: 1)
@@ -705,7 +705,7 @@ function parseArgs(argv) {
     entry: null,
     data: new Map(),
     imports: new Map(),
-    anywidget: false,
+    bytes: new Map(),
     state: {},
     theme: "light",
     frames: 1,
@@ -718,13 +718,11 @@ function parseArgs(argv) {
     if (arg === "-h" || arg === "--help") {
       process.stdout.write(HELP);
       process.exit(0);
-    } else if (arg === "--anywidget") {
-      opts.anywidget = true;
     } else if (arg === "--allow-network") {
       opts.allowNetwork = true;
     } else if (arg === "--json") {
       opts.json = true;
-    } else if (arg === "--data" || arg === "--import") {
+    } else if (arg === "--data" || arg === "--bytes" || arg === "--import") {
       const pair = argv[++i];
       const eq = pair ? pair.indexOf("=") : -1;
       if (!pair || eq <= 0 || eq === pair.length - 1)
@@ -732,6 +730,7 @@ function parseArgs(argv) {
       const name = pair.slice(0, eq);
       const target = path.resolve(pair.slice(eq + 1));
       if (arg === "--data") opts.data.set(name, target);
+      else if (arg === "--bytes") opts.bytes.set(name, target);
       else opts.imports.set(name, target);
     } else if (arg === "--state") {
       const raw = argv[++i];
@@ -1091,6 +1090,7 @@ function createFileObject(alias, filePath, signal) {
 function createLocalModel(initial, signal) {
   const values = new Map(Object.entries(initial));
   const listeners = new Map();
+  let warnedSend = false;
   const model = {
     get: (key) => values.get(key),
     set(key, value) {
@@ -1114,7 +1114,9 @@ function createLocalModel(initial, signal) {
     },
     save_changes() {},
     send() {
-      throw new Error("This anywidget host has no backend for custom messages.");
+      if (warnedSend) return;
+      warnedSend = true;
+      console.warn("model.send() has no backend in this view, so its messages go nowhere.");
     },
   };
   signal.addEventListener("abort", () => listeners.clear(), { once: true });
@@ -1822,7 +1824,6 @@ async function main() {
   const report = {
     ok: false,
     entry: opts.entry,
-    mode: opts.anywidget ? "anywidget" : "module",
     framesStepped: 0,
     themeSwitched: false,
     cleanedUp: false,
@@ -1834,7 +1835,7 @@ async function main() {
   for (const [label, filePath] of [
     ["entry", opts.entry],
     ...[...opts.imports.entries()].map(([k, v]) => [\`import "\${k}"\`, v]),
-    ...[...opts.data.entries()].map(([k, v]) => [\`data "\${k}"\`, v]),
+    ...[...opts.data.entries(), ...opts.bytes.entries()].map(([k, v]) => [\`data "\${k}"\`, v]),
   ]) {
     try {
       if (!statSync(filePath).isFile()) throw new Error("not a file");
@@ -1911,14 +1912,13 @@ async function main() {
   const dataRegistry = new Map();
   const initialState = { ...opts.state };
   for (const [alias, filePath] of opts.data.entries()) {
-    if (opts.anywidget) {
-      const bytes = new Uint8Array(readFileSync(filePath));
-      initialState[alias] = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    } else {
-      const fileObj = createFileObject(alias, filePath, signal);
-      dataRegistry.set(alias, fileObj);
-      initialState[alias] = fileObj;
-    }
+    const fileObj = createFileObject(alias, filePath, signal);
+    dataRegistry.set(alias, fileObj);
+    initialState[alias] = fileObj;
+  }
+  for (const [alias, filePath] of opts.bytes.entries()) {
+    const bytes = new Uint8Array(readFileSync(filePath));
+    initialState[alias] = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
   globalThis[DATA_SYMBOL] = dataRegistry;
   globalThis[WARNINGS_SYMBOL] = report.warnings;
@@ -1968,7 +1968,7 @@ async function main() {
     } else {
       widget = exported.default;
     }
-  } else if (!opts.anywidget && typeof exported.render === "function") {
+  } else if (typeof exported.render === "function") {
     widget = { initialize: exported.initialize, render: exported.render };
   }
   if (isReactEl(widget)) {
@@ -1979,9 +1979,7 @@ async function main() {
     (typeof widget.initialize !== "function" && typeof widget.render !== "function")
   ) {
     throw new Error(
-      opts.anywidget
-        ? "The AFM default export needs initialize or render."
-        : "Export render({ model, el, signal, host }) or a default AFM object.",
+      "Export render({ model, el, signal, host }) or a default AFM object.",
     );
   }
 
@@ -2054,7 +2052,7 @@ function emit(report, asJson) {
   }
   if (report.ok) {
     console.log(
-      \`OK \${path.basename(report.entry)} (\${report.mode}): mounted, \${report.framesStepped} frame(s), theme switched, cleaned up.\`,
+      \`OK \${path.basename(report.entry)}: mounted, \${report.framesStepped} frame(s), theme switched, cleaned up.\`,
     );
   } else {
     for (const err of report.errors) console.error(\`ERROR: \${err}\`);

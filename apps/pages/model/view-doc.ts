@@ -212,11 +212,6 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
   if (!Object.hasOwn(fields, "media_type")) {
     // `module` makes a JavaScript view and `spec` a Vega-Lite chart. A
     // `view_type` may say which, and must agree.
-    if (view_type === "anywidget")
-      fail(
-        "invalid_view",
-        'A widget is a JavaScript view: send its fields beside view_id, as {"module":{"source_id":"widget"},"state":{"count":0}}, with no view_type or spec. Bind each buffer as data, {"clip":{"source_id":"clip","as":"bytes"}}.',
-      );
     if (view_type !== undefined && !["module", "vega-lite"].includes(view_type as string))
       fail("invalid_view", "view_type is module or vega-lite; omit it.");
     const isModule = fields.module !== undefined;
