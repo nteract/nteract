@@ -7,7 +7,7 @@ import { test } from "node:test";
 import {
   NOTEBOOK_CLOUD_IDENTITY_PROOF_MAX_AGE_SECONDS,
   secretHash,
-  SERVER_SESSION_COOKIE,
+  serverSessionCookieName,
 } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
@@ -27,6 +27,11 @@ import { inviteEmail, MAX_INVITE_EMAIL_LENGTH } from "./invite-email.ts";
 import { claimInvitation, invitationMatches, proposeSharingMutation } from "./sharing.ts";
 
 const origin = "http://127.0.0.1:9477";
+// The cookie name a local server at this origin uses.
+const SESSION_COOKIE = serverSessionCookieName({
+  NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+  NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+});
 const audience = "pages-test";
 const secret = "kilo-exchange-fixture-secret-0123456789";
 const namespace = "user:kilo";
@@ -91,7 +96,7 @@ async function browserSignIn(env, kilo, account) {
     env,
   );
   assert.equal(back.status, 303);
-  return setCookie(back, SERVER_SESSION_COOKIE);
+  return setCookie(back, SESSION_COOKIE);
 }
 const browserIdentity = async (env, kilo, account) =>
   authenticate(request("/whoami", { cookie: await browserSignIn(env, kilo, account) }), env);
@@ -500,7 +505,7 @@ test("an answer over the body limit is refused whatever field makes it large", a
     env,
   );
   assert.equal(back.status, 502);
-  assert.equal(setCookie(back, SERVER_SESSION_COOKIE), undefined);
+  assert.equal(setCookie(back, SESSION_COOKIE), undefined);
   await assert.rejects(tokenIdentity(env, kilo, huge), {
     status: 503,
     code: "sign_in_unavailable",

@@ -15,11 +15,11 @@ import {
   revokeServerSession,
   sealServerSecret,
   secretHash,
-  SERVER_SESSION_COOKIE,
   SERVER_SESSION_IDLE_SECONDS,
   serializeServerSession,
   serverSessionContext,
   serverSessionCookie,
+  serverSessionCookieName,
   touchServerSession,
   type ServerSessionEnvironment,
   type ServerSessionRow,
@@ -868,17 +868,18 @@ export async function serverOidcSessionStatus(
       response.headers.append(
         "Set-Cookie",
         serverSessionCookie(
-          cookieValue(request, SERVER_SESSION_COOKIE)!,
+          env,
+          cookieValue(request, serverSessionCookieName(env))!,
           Math.max(0, row.idle_expires_at - current),
         ),
       );
-    else response.headers.append("Set-Cookie", serverSessionCookie("", 0));
+    else response.headers.append("Set-Cookie", serverSessionCookie(env, "", 0));
     return response;
   } catch (error) {
     if (error instanceof ServerOidcIdentityRejected)
       return privateResponse(JSON.stringify({ error: error.message }), 403, {
         "Content-Type": "application/json",
-        "Set-Cookie": serverSessionCookie("", 0),
+        "Set-Cookie": serverSessionCookie(env, "", 0),
       });
     logFailure("auth.server_session.failed", "session_renewal", error, options.log);
     return privateResponse(
@@ -1187,6 +1188,6 @@ export async function deleteServerOidcSession(request: Request, env: Env): Promi
   await revokeServerSession(env, request);
   return privateResponse(JSON.stringify({ ok: true }), 200, {
     "Content-Type": "application/json",
-    "Set-Cookie": serverSessionCookie("", 0),
+    "Set-Cookie": serverSessionCookie(env, "", 0),
   });
 }

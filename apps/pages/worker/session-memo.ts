@@ -38,7 +38,7 @@
 import {
   cookieValue,
   readServerAppSession,
-  SERVER_SESSION_COOKIE,
+  serverSessionCookieName,
   serverSessionContext,
   serverSessionIds,
 } from "@nteract/session";
@@ -80,9 +80,9 @@ async function memoKey(
   env: PagesEnv,
   request: Request,
 ): Promise<{ key: string; ids: readonly string[] } | null> {
-  const token = cookieValue(request, SERVER_SESSION_COOKIE);
-  if (!token || !TOKEN.test(token)) return null;
   const sessionEnv = env as unknown as ServerSessionEnvironment;
+  const token = cookieValue(request, serverSessionCookieName(sessionEnv));
+  if (!token || !TOKEN.test(token)) return null;
   const configuredOrigin =
     typeof env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN === "string"
       ? env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN.trim()

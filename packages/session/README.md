@@ -22,7 +22,10 @@ keyring, the server session store, and the app session a request carries.
 
 The package depends only on `@nteract/identity` and uses Web Crypto, so it runs
 in Workers, Node and celld. Table, column, cookie and variable names are live
-in deployed databases and browsers; changing one is a migration.
+in deployed databases and browsers; changing one is a migration. Name the
+session cookie with `serverSessionCookieName(env)`: it is
+`SERVER_SESSION_COOKIE` on every deployment, and adds the port on a local
+development server.
 
 The token exchange and refresh flow that drives the store, including the
 renewal that calls a `ServerSessionProvider`, lives in

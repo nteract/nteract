@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { secretHash, SERVER_SESSION_COOKIE } from "@nteract/session";
+import { secretHash, serverSessionCookieName } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import { forgetServerAppSession } from "./session-memo.ts";
@@ -23,6 +23,11 @@ import { exchangeAuthorizationCode, issueAuthorizationCode } from "./oauth-store
 import { invitationMatches } from "./sharing.ts";
 
 const origin = "http://127.0.0.1:9477";
+// The cookie name a local server at this origin uses.
+const SESSION_COOKIE = serverSessionCookieName({
+  NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+  NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+});
 const audience = "pages-test";
 const secret = "kilo-exchange-fixture-secret-0123456789";
 // Distinctive, so a log line that carried one would be found.
@@ -80,7 +85,7 @@ async function browserSignIn(env, kilo, account) {
     env,
   );
   assert.equal(done.status, 303);
-  return setCookie(done, SERVER_SESSION_COOKIE);
+  return setCookie(done, SESSION_COOKIE);
 }
 
 /** A Pages OAuth access token whose consent snapshot names `account`. */
@@ -742,7 +747,7 @@ test("a browser sign-in whose evidence write fails gets a retryable failure page
     env,
   );
   assert.equal(failed.status, 503);
-  assert.equal(setCookie(failed, SERVER_SESSION_COOKIE), undefined);
+  assert.equal(setCookie(failed, SESSION_COOKIE), undefined);
   assert.match(await failed.text(), /Try again/);
   const cookie = await browserSignIn(env, kilo, account);
   const identity = await authenticate(request("/whoami", { cookie }), env);

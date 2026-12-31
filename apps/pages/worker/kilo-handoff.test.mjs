@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
   readServerAppSession,
-  SERVER_SESSION_COOKIE,
+  serverSessionCookieName,
   ServerSessionGrantRejected,
 } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
@@ -19,6 +19,11 @@ import { world } from "./projects-fixture.mjs";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 
 const origin = "http://127.0.0.1:9477";
+// The cookie name a local server at this origin uses.
+const SESSION_COOKIE = serverSessionCookieName({
+  NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+  NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+});
 const audience = "pages-test";
 const secret = "kilo-exchange-fixture-secret-0123456789";
 const user = { id: "person:one", email: "person@example.test", name: "Example Person" };
@@ -116,7 +121,7 @@ async function throughKilo(enter) {
 }
 const callback = (env, address, cookie) => handleKiloSignIn(request(address, { cookie }), env);
 async function sessionOf(env, response) {
-  const cookie = setCookie(response, SERVER_SESSION_COOKIE);
+  const cookie = setCookie(response, SESSION_COOKIE);
   if (!cookie) return null;
   return readServerAppSession(env, request("/", { cookie }), Math.floor(Date.now() / 1000));
 }
@@ -125,7 +130,7 @@ test("a new isolate checks both sign-in schemas at once, and times the session a
   const { env } = await fixture(t);
   const started = await begin(env);
   const done = await callback(env, await throughKilo(started.enter), started.cookie);
-  const cookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const cookie = setCookie(done, SESSION_COOKIE);
   const events = [];
   // A new binding object is a new isolate to the schema checks.
   const { sqlite } = env.DB;
@@ -254,7 +259,7 @@ test("scoped callbacks return 503 when STS minting stalls, dispose late results,
 
     const response = await pending;
     assert.equal(response.status, 503);
-    assert.equal(setCookie(response, SERVER_SESSION_COOKIE), undefined);
+    assert.equal(setCookie(response, SESSION_COOKIE), undefined);
     assert.equal(reasons(lines)[0].reason, "kilo_unavailable");
     assert.match(await response.text(), /href="\/api\/auth\/login\?return_to=%2Fp%2Fabc"/);
     assert.equal(rows(env).length, 1);
@@ -470,7 +475,7 @@ test("a callback that reaches another browser signs nobody in and ends that sign
     const refused = await callback(env, address, cookie);
     assert.equal(refused.status, 400);
     assert.equal(reasons(lines)[0].reason, "binding_mismatch");
-    assert.equal(setCookie(refused, SERVER_SESSION_COOKIE), undefined);
+    assert.equal(setCookie(refused, SESSION_COOKIE), undefined);
     assert.equal(refused.headers.get("referrer-policy"), "no-referrer");
     assert.equal(refused.headers.get("cache-control"), "no-store");
     assert.equal((await refused.text()).includes(new URL(address).searchParams.get("code")), false);
@@ -478,7 +483,7 @@ test("a callback that reaches another browser signs nobody in and ends that sign
     // started the sign-in.
     const carriedBack = await callback(env, address, started.cookie);
     assert.equal(carriedBack.status, 400);
-    assert.equal(setCookie(carriedBack, SERVER_SESSION_COOKIE), undefined);
+    assert.equal(setCookie(carriedBack, SESSION_COOKIE), undefined);
   }
   assert.equal(kilo.exchanges().length, 0);
 });
@@ -498,11 +503,11 @@ test("a callback is taken once, by one of two requests that carry it", async (t)
   const again = await callback(
     env,
     address,
-    `${started.cookie}; ${setCookie(done, SERVER_SESSION_COOKIE)}`,
+    `${started.cookie}; ${setCookie(done, SESSION_COOKIE)}`,
   );
   assert.equal(again.status, 303);
   assert.equal(again.headers.get("location"), "/");
-  assert.equal(setCookie(again, SERVER_SESSION_COOKIE), undefined);
+  assert.equal(setCookie(again, SESSION_COOKIE), undefined);
   assert.equal(kilo.exchanges().length, 1);
 });
 
@@ -615,7 +620,7 @@ test("a Kilo that refuses, fails or answers badly ends the sign-in without a ses
     kilo.respond(answer);
     const failed = await callback(env, address, started.cookie);
     assert.equal(failed.status, status, reason);
-    assert.equal(setCookie(failed, SERVER_SESSION_COOKIE), undefined);
+    assert.equal(setCookie(failed, SESSION_COOKIE), undefined);
     assert.equal(reasons(lines)[0].reason, reason);
     assert.match(await failed.text(), /href="\/api\/auth\/login\?return_to=%2Fp%2Fabc"/);
     // Nothing is kept to resume from.
@@ -633,7 +638,7 @@ test("a code from one sign-in can't finish another", async (t) => {
   forged.searchParams.set("code", new URL(address).searchParams.get("code"));
   const refused = await callback(env, forged.href, theirs.cookie);
   assert.equal(refused.status, 400);
-  assert.equal(setCookie(refused, SERVER_SESSION_COOKIE), undefined);
+  assert.equal(setCookie(refused, SESSION_COOKIE), undefined);
   assert.equal(kilo.exchanges().at(-1).state, forged.searchParams.get("state"));
   // The sign-in the code belongs to still finishes.
   assert.equal((await callback(env, address, started.cookie)).status, 303);
@@ -645,7 +650,7 @@ test("an account Kilo has blocked is not signed in", async (t) => {
   const started = await begin(env);
   const refused = await callback(env, await throughKilo(started.enter), started.cookie);
   assert.equal(refused.status, 403);
-  assert.equal(setCookie(refused, SERVER_SESSION_COOKIE), undefined);
+  assert.equal(setCookie(refused, SESSION_COOKIE), undefined);
   assert.equal(reasons(lines)[0].reason, "exchange_refused_account");
 });
 
@@ -654,7 +659,7 @@ test("a deployment whose secret Kilo doesn't accept signs nobody in", async (t) 
   const started = await begin(env);
   const failed = await callback(env, await throughKilo(started.enter), started.cookie);
   assert.equal(failed.status, 503);
-  assert.equal(setCookie(failed, SERVER_SESSION_COOKIE), undefined);
+  assert.equal(setCookie(failed, SESSION_COOKIE), undefined);
 });
 
 test("sign-in starts only from this site with GET, and callback rejects unsupported methods", async (t) => {
@@ -918,7 +923,7 @@ test("OAuth consent ends a lapsing Kilo session and asks for sign-in, without th
   const signedIn = await callback(env, await throughKilo(started.enter), started.cookie);
   const cookie = signedIn.headers
     .getSetCookie()
-    .find((value) => value.startsWith(`${SERVER_SESSION_COOKIE}=`))
+    .find((value) => value.startsWith(`${SESSION_COOKIE}=`))
     .split(";", 1)[0];
   const now = Math.floor(Date.now() / 1000);
   env.DB.sqlite.prepare("UPDATE oidc_server_sessions SET access_expires_at = ?").run(now + 30);
@@ -955,7 +960,7 @@ test("Kilo sign-in threads image_url into session accountMenu.picture and D1 cac
     const started = await begin(env);
     const signedIn = await callback(env, await throughKilo(started.enter), started.cookie);
     assert.equal(signedIn.status, 303);
-    return setCookie(signedIn, SERVER_SESSION_COOKIE);
+    return setCookie(signedIn, SESSION_COOKIE);
   };
 
   // Sign-in with image_url persists avatarUrl in session + accountMenu.picture + D1 cache + pages_profiles.
@@ -1024,7 +1029,7 @@ test("Kilo comment-author-pictures serves cached pictures only for visible comme
     pageEnv,
   );
   assert.equal(signedIn.status, 303);
-  const cookie = setCookie(signedIn, SERVER_SESSION_COOKIE);
+  const cookie = setCookie(signedIn, serverSessionCookieName(pageEnv));
   const browserHeaders = {
     cookie,
     origin: pagesOrigin,
@@ -1098,7 +1103,7 @@ test("Kilo browser handoff preserves optional page_limit on the server session a
   assert.equal(done.status, 303);
   const session = await sessionOf(env, done);
   assert.equal(session?.entitledPageLimit, 1200);
-  const sessionCookie = setCookie(done, SERVER_SESSION_COOKIE);
+  const sessionCookie = setCookie(done, SESSION_COOKIE);
   const identity = await authenticate(request("/whoami", { cookie: sessionCookie }), env);
   assert.equal(identity.entitledPageLimit, 1200);
 });

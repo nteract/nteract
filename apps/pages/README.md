@@ -131,6 +131,13 @@ that dev and the browser E2E run Pages on; without the filter it installs
 the whole workspace. Rebuild and restart dev after source changes. Dev
 serves `http://localhost:9894`; `PAGES_PORT` picks another port.
 
+Several servers, such as one per worktree, can run at once. Give each its own
+`PAGES_PORT`, and one browser stays signed in to all of them. Cookies ignore
+the port, so a local server puts its port in the name of its session cookie
+(`serverSessionCookieName` in `@nteract/session`). On the default host,
+`localhost`, each server also starts its own output frame on `127.0.0.1`, so
+iframe views load on all of them. `PAGES_HOST=127.0.0.1` starts no local frame.
+
 `PAGES_HOST=127.0.0.1` serves the same server as `http://127.0.0.1:9894`. Use
 it to connect a native MCP client that listens on `localhost` for its OAuth
 callback, such as Claude Code. Pages refuses a callback on its own hostname,
