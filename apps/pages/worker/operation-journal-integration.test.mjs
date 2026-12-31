@@ -443,6 +443,19 @@ test("an edit_page writing invalid Mermaid emits mermaid_syntax_error in the rec
   assert.deepEqual(await documentMutation(f.context(args, "edit_page")), receipt);
 });
 
+test("an edit_page writing a view's read line as text says so in the receipt and replays it", async (t) => {
+  const f = richMutationFixture(t);
+  const args = {
+    nonce: "placeholder-text-receipt",
+    revision: await f.revision(),
+    operations: [{ op: "insert_markdown", markdown: "Chart:\n\n[View: daily]" }],
+  };
+  const receipt = await documentMutation(f.context(args, "edit_page"));
+  const warning = receipt.warnings?.find(({ code }) => code === "placeholder_text");
+  assert.equal(warning?.node_id, receipt.result.edits[0].nodes[1]);
+  assert.deepEqual(await documentMutation(f.context(args, "edit_page")), receipt);
+});
+
 test("old receipts without warnings are replayed unchanged despite a currently duplicate heading", async (t) => {
   const f = richMutationFixture(t);
   const [first, last] = nodeAddresses(f.handle.doc(), f.blockId);

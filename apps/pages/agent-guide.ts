@@ -1270,7 +1270,7 @@ node_id, heading and match_kind. The heading may be a bounded preview
 describe its revision, even on retries after later edits. A warning means the
 write succeeded; it is not a reason to repeat it. edit_page receipts use the
 same list for marks_dropped (see Operations). create_page and Markdown edits
-use it for list_numbers_reset and mermaid_syntax_error. set_view and set_source
+use it for list_numbers_reset, mermaid_syntax_error and placeholder_text. set_view and set_source
 use it for a view import that can't load (see /llms/views.txt).
 
 The detector checks only the first nonempty top-level body node. It compares

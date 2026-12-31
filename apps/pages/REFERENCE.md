@@ -202,6 +202,13 @@ lists (`lists_truncated`). It covers `create_page`, `insert_markdown` and
 `replace_nodes`. The editor resets a typed start to 1 too
 (`wordgardListStarts`), with no warning.
 
+A read shows a placed view as `[View: <view_id>]` and a source-bound dataframe
+as `[Dataframe: <title>; source: <source_id>]`. Written as Markdown, either line
+is plain text. `create_page` and `edit_page` receipts carry a `placeholder_text`
+warning ([placeholder-warning.ts](model/placeholder-warning.ts)) for each
+top-level paragraph the write left as only such a line, up to 16. It gives the
+paragraph's `node_id` and the operations that put the node in its place.
+
 The interface keeps navigation and account actions outside the document, with
 contextual formatting, a searchable Pages list, and System/Light/Dark appearance
 using nteract's shared tokens. Theme preferences are browser-local. **Copy as
