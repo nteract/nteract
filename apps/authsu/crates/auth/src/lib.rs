@@ -47,12 +47,34 @@ pub enum Credential {
     None,
 }
 
+/// Failure returned by a [`Clock`] port when reading wall-clock time fails.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("clock error: {0}")]
+pub struct ClockError(pub String);
+
+/// Reads the current wall-clock time as Unix seconds.
+///
+/// Implemented by `authsu-worker` over JS `Date.now()` and by host tests over
+/// deterministic fake clocks.
+pub trait Clock {
+    /// Current Unix timestamp in seconds.
+    fn now_unix(&self) -> Result<i64, ClockError>;
+}
+
+/// Map a [`ClockError`] into a redacted HTTP 500 [`ApiError`].
+#[must_use]
+pub fn map_clock_error(err: ClockError) -> ApiError {
+    ApiError::new(ErrorKind::Internal, "clock_failed", "internal error").with_cause(err.0)
+}
+
 /// Request context passed to every matched route handler.
 pub struct RequestContext<'a> {
     /// HTTP request metadata; route prechecks enforce applicable limits.
     pub req: &'a RequestMeta,
     /// Lazy deployment environment reader.
     pub env: &'a dyn Env,
+    /// Wall-clock Unix-seconds port.
+    pub clock: &'a dyn Clock,
     /// Typed async database store.
     pub store: Store<'a>,
 }

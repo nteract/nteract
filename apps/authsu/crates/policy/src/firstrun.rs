@@ -1,4 +1,4 @@
-//! Pure decision logic for first-run bootstrap status.
+//! Pure decision logic for first-run bootstrap (`POST /api/first-run`).
 
 use core::fmt;
 
@@ -16,12 +16,8 @@ pub struct FirstRunState {
 /// Publicly reported state of first-run bootstrap setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirstRunStatus {
-    /// No valid `FIRST_RUN_SECRET` is configured and no accounts or invitations exist.
-    MissingSecret,
     /// A valid secret is configured or a first-run invitation exists; no account exists yet.
     InvitationPending,
-    /// At least one user account exists; bootstrap is permanently closed.
-    InvitationAccepted,
 }
 
 impl FirstRunStatus {
@@ -29,9 +25,7 @@ impl FirstRunStatus {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::MissingSecret => "missing_secret",
             Self::InvitationPending => "invitation_pending",
-            Self::InvitationAccepted => "invitation_accepted",
         }
     }
 }
@@ -42,16 +36,28 @@ impl fmt::Display for FirstRunStatus {
     }
 }
 
-/// Pure decision produced from a [`FirstRunState`] snapshot and secret validity.
+/// Pure decision produced from a [`FirstRunState`] snapshot and secret validity
+/// for `POST /api/first-run`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirstRunDecision {
-    /// Respond `200 OK` with the given status.
-    Status(FirstRunStatus),
-    /// Respond `409 Conflict` (`first_run_blocked`).
+    /// Atomically promote `FIRST_RUN_SECRET` into a single-use admin invitation
+    /// and respond `201 Created` (`{"status":"invitation_pending"}`).
+    Promote,
+    /// A `first_run` invitation already exists with no users; respond `200 OK`
+    /// (`{"status":"invitation_pending"}`) with no write.
+    AlreadyPending,
+    /// At least one user account exists; respond `409 Conflict`
+    /// (`invitation_accepted`) with no write.
+    Consumed,
+    /// Another invitation exists with no users and no `first_run` invitation;
+    /// respond `409 Conflict` (`first_run_blocked`) with no write.
     Blocked,
+    /// No accounts or invitations exist and `FIRST_RUN_SECRET` is unset or
+    /// malformed; respond `500 Internal Server Error` (`missing_secret`) with no write.
+    MissingSecret,
 }
 
-/// Whether `FIRST_RUN_SECRET` must be consulted to decide status for `state`.
+/// Whether `FIRST_RUN_SECRET` must be consulted to decide `POST /api/first-run` for `state`.
 ///
 /// Once an account or any invitation exists, the secret is never consulted.
 #[must_use]
@@ -59,19 +65,19 @@ pub const fn needs_secret_check(state: FirstRunState) -> bool {
     !state.has_users && !state.has_invitations && !state.has_first_run_invitation
 }
 
-/// Pure decision function for first-run status.
+/// Pure decision function for `POST /api/first-run`.
 ///
 /// When [`needs_secret_check`] returns `false`, `has_valid_secret` has no
 /// effect on the returned [`FirstRunDecision`].
 #[must_use]
-pub const fn decide_status(state: FirstRunState, has_valid_secret: bool) -> FirstRunDecision {
+pub const fn decide_first_run(state: FirstRunState, has_valid_secret: bool) -> FirstRunDecision {
     match (state, has_valid_secret) {
         (
             FirstRunState {
                 has_users: true, ..
             },
             _,
-        ) => FirstRunDecision::Status(FirstRunStatus::InvitationAccepted),
+        ) => FirstRunDecision::Consumed,
         (
             FirstRunState {
                 has_users: false,
@@ -79,7 +85,7 @@ pub const fn decide_status(state: FirstRunState, has_valid_secret: bool) -> Firs
                 ..
             },
             _,
-        ) => FirstRunDecision::Status(FirstRunStatus::InvitationPending),
+        ) => FirstRunDecision::AlreadyPending,
         (
             FirstRunState {
                 has_users: false,
@@ -95,7 +101,7 @@ pub const fn decide_status(state: FirstRunState, has_valid_secret: bool) -> Firs
                 has_invitations: false,
             },
             true,
-        ) => FirstRunDecision::Status(FirstRunStatus::InvitationPending),
+        ) => FirstRunDecision::Promote,
         (
             FirstRunState {
                 has_users: false,
@@ -103,30 +109,25 @@ pub const fn decide_status(state: FirstRunState, has_valid_secret: bool) -> Firs
                 has_invitations: false,
             },
             false,
-        ) => FirstRunDecision::Status(FirstRunStatus::MissingSecret),
+        ) => FirstRunDecision::MissingSecret,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        decide_status, needs_secret_check, FirstRunDecision, FirstRunState, FirstRunStatus,
+        decide_first_run, needs_secret_check, FirstRunDecision, FirstRunState, FirstRunStatus,
     };
 
     #[test]
     fn status_wire_strings() {
-        assert_eq!(FirstRunStatus::MissingSecret.as_str(), "missing_secret");
         assert_eq!(
             FirstRunStatus::InvitationPending.as_str(),
             "invitation_pending"
         );
         assert_eq!(
-            FirstRunStatus::InvitationAccepted.as_str(),
-            "invitation_accepted"
-        );
-        assert_eq!(
-            FirstRunStatus::MissingSecret.to_string(),
-            FirstRunStatus::MissingSecret.as_str()
+            FirstRunStatus::InvitationPending.to_string(),
+            FirstRunStatus::InvitationPending.as_str()
         );
     }
 
@@ -141,7 +142,10 @@ mod tests {
                         has_first_run_invitation,
                     };
                     if !needs_secret_check(state) {
-                        assert_eq!(decide_status(state, false), decide_status(state, true));
+                        assert_eq!(
+                            decide_first_run(state, false),
+                            decide_first_run(state, true)
+                        );
                     }
                 }
             }
@@ -159,8 +163,8 @@ mod tests {
                         has_first_run_invitation,
                     };
                     assert_eq!(
-                        decide_status(state, has_secret),
-                        FirstRunDecision::Status(FirstRunStatus::InvitationAccepted)
+                        decide_first_run(state, has_secret),
+                        FirstRunDecision::Consumed
                     );
                 }
             }
@@ -168,18 +172,15 @@ mod tests {
     }
 
     #[test]
-    fn decide_status_truth_table_without_users() {
+    fn decide_first_run_truth_table_without_users() {
         // Empty DB: depends on secret validity.
         let empty = FirstRunState::default();
         assert!(needs_secret_check(empty));
         assert_eq!(
-            decide_status(empty, false),
-            FirstRunDecision::Status(FirstRunStatus::MissingSecret)
+            decide_first_run(empty, false),
+            FirstRunDecision::MissingSecret
         );
-        assert_eq!(
-            decide_status(empty, true),
-            FirstRunDecision::Status(FirstRunStatus::InvitationPending)
-        );
+        assert_eq!(decide_first_run(empty, true), FirstRunDecision::Promote);
 
         // Non-first-run invitations only: blocked regardless of secret.
         let non_first_run = FirstRunState {
@@ -189,15 +190,15 @@ mod tests {
         };
         assert!(!needs_secret_check(non_first_run));
         assert_eq!(
-            decide_status(non_first_run, false),
+            decide_first_run(non_first_run, false),
             FirstRunDecision::Blocked
         );
         assert_eq!(
-            decide_status(non_first_run, true),
+            decide_first_run(non_first_run, true),
             FirstRunDecision::Blocked
         );
 
-        // First-run invitation present: pending regardless of secret or other invitations.
+        // First-run invitation present: already pending regardless of secret or other invitations.
         for has_invitations in [false, true] {
             let state = FirstRunState {
                 has_users: false,
@@ -206,12 +207,12 @@ mod tests {
             };
             assert!(!needs_secret_check(state));
             assert_eq!(
-                decide_status(state, false),
-                FirstRunDecision::Status(FirstRunStatus::InvitationPending)
+                decide_first_run(state, false),
+                FirstRunDecision::AlreadyPending
             );
             assert_eq!(
-                decide_status(state, true),
-                FirstRunDecision::Status(FirstRunStatus::InvitationPending)
+                decide_first_run(state, true),
+                FirstRunDecision::AlreadyPending
             );
         }
     }

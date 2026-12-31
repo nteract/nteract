@@ -13,6 +13,9 @@ use authsu_input::InputError;
 pub enum ErrorKind {
     /// 500 Internal Server Error. Client responses are always redacted.
     Internal,
+    /// 500 Internal Server Error caused by deployment misconfiguration.
+    /// The fixed `code` and `message` are returned verbatim to clients.
+    Misconfigured,
     /// 400 Bad Request.
     BadRequest,
     /// 401 Unauthorized.
@@ -40,7 +43,7 @@ impl ErrorKind {
     #[must_use]
     pub const fn status(self) -> u16 {
         match self {
-            Self::Internal => 500,
+            Self::Internal | Self::Misconfigured => 500,
             Self::BadRequest => 400,
             Self::Unauthorized => 401,
             Self::Forbidden => 403,

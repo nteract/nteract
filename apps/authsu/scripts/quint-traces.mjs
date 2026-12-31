@@ -1,0 +1,274 @@
+// @ts-check
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const scriptPath = fileURLToPath(import.meta.url);
+const appDir = path.resolve(path.dirname(scriptPath), "..");
+const quintDir = path.join(appDir, "quint");
+
+const SPEC_REL = "quint/first_run.qnt";
+const MAIN_MODULE = "first_run";
+const STAMP_FILE = ".cache-key";
+
+const seed = process.env.QUINT_SEED ?? "0x2a";
+const maxSteps = Number(process.env.QUINT_MAX_STEPS ?? "40");
+const maxSamples = Number(process.env.QUINT_MAX_SAMPLES ?? "500");
+const nTraces = Number(process.env.QUINT_N_TRACES ?? String(maxSamples));
+const baseTraces = Number(process.env.QUINT_BASE_TRACES ?? "100");
+const minPerScenario = Number(process.env.QUINT_MIN_PER_SCENARIO ?? "5");
+
+const outDir = path.resolve(
+  process.env.QUINT_TRACES_OUT ?? path.join(appDir, "target/quint-traces/first_run"),
+);
+
+/** @type {{ name: string, match: (states: Record<string, unknown>[]) => boolean }[]} */
+const RARE_SCENARIOS = [
+  {
+    name: "obsAlreadyPending200",
+    match: (states) => states.some((s) => asObj(s.lastResponse)?.tag === "RespOk"),
+  },
+  {
+    name: "obsSkippedToReRead",
+    match: (states) =>
+      states.some(
+        (s) =>
+          s["mbt::actionTaken"] === "finishFirstRunPromote" &&
+          asObj(s.lastResponse)?.tag === "RespNone",
+      ),
+  },
+  {
+    name: "obsSkippedEmpty503",
+    match: (states) =>
+      states.some((s) => {
+        if (s["mbt::actionTaken"] !== "finishFirstRunReRead") return false;
+        const resp = asObj(s.lastResponse);
+        const val = asObj(resp?.value);
+        return resp?.tag === "RespStoreError" && asObj(val?.code)?.tag === "ErrCheckFailed";
+      }),
+  },
+  {
+    name: "obsConcurrentPromoteWaiters",
+    match: (states) =>
+      states.some((s) => {
+        const reqs = asObj(s.requests);
+        const map = Array.isArray(reqs?.["#map"]) ? reqs["#map"] : [];
+        let waiting = 0;
+        for (const entry of map) {
+          if (Array.isArray(entry) && asObj(entry[1])?.tag === "PhaseAwaitPromote") {
+            waiting += 1;
+          }
+        }
+        return waiting >= 2;
+      }),
+  },
+  {
+    name: "obsBothInvitationsExist",
+    match: (states) =>
+      states.some((s) => {
+        const db = asObj(s.db);
+        return (
+          db?.hasUsers === false &&
+          db?.hasFirstRunInvitation === true &&
+          db?.hasOtherInvitation === true
+        );
+      }),
+  },
+  {
+    name: "skippedBlocked409",
+    match: (states) =>
+      states.some((s) => {
+        if (s["mbt::actionTaken"] !== "finishFirstRunReRead") return false;
+        const resp = asObj(s.lastResponse);
+        const val = asObj(resp?.value);
+        return resp?.tag === "RespConflict" && val?.tag === "ConflictBlocked";
+      }),
+  },
+];
+
+/**
+ * @param {unknown} v
+ * @returns {Record<string, unknown> | undefined}
+ */
+function asObj(v) {
+  return v && typeof v === "object" && !Array.isArray(v)
+    ? /** @type {Record<string, unknown>} */ (v)
+    : undefined;
+}
+
+/**
+ * Recursively collect all `.qnt` files under `dir`, sorted deterministically.
+ * @param {string} dir
+ * @returns {string[]}
+ */
+function findQuintFiles(dir) {
+  /** @type {string[]} */
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...findQuintFiles(full));
+    } else if (entry.isFile() && entry.name.endsWith(".qnt")) {
+      out.push(full);
+    }
+  }
+  return out.sort();
+}
+
+/**
+ * @returns {string}
+ */
+function readQuintVersion() {
+  return execFileSync("quint", ["--version"], { encoding: "utf8" }).trim();
+}
+
+/**
+ * Compute a content hash covering everything that affects generated trace bytes.
+ * @param {string} quintVersion
+ * @returns {string}
+ */
+function computeCacheKey(quintVersion) {
+  const hash = createHash("sha256");
+  hash.update(`quint:${quintVersion}\n`);
+  hash.update(`spec:${SPEC_REL}\n`);
+  hash.update(`main:${MAIN_MODULE}\n`);
+  hash.update(`seed:${seed}\n`);
+  hash.update(`maxSteps:${maxSteps}\n`);
+  hash.update(`maxSamples:${maxSamples}\n`);
+  hash.update(`nTraces:${nTraces}\n`);
+  hash.update(`baseTraces:${baseTraces}\n`);
+  hash.update(`minPerScenario:${minPerScenario}\n`);
+  hash.update(`script:\n`);
+  hash.update(readFileSync(scriptPath));
+  for (const file of findQuintFiles(quintDir)) {
+    const rel = path.relative(appDir, file);
+    hash.update(`\nfile:${rel}\n`);
+    hash.update(readFileSync(file));
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * @param {string} dir
+ * @returns {string[]}
+ */
+function listItfFiles(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".itf.json"))
+    .sort();
+}
+
+const t0 = Date.now();
+const quintVersion = readQuintVersion();
+const cacheKey = computeCacheKey(quintVersion);
+const stampPath = path.join(outDir, STAMP_FILE);
+
+if (existsSync(stampPath) && readFileSync(stampPath, "utf8").trim() === cacheKey) {
+  const cached = listItfFiles(outDir);
+  if (cached.length > 0) {
+    console.log(
+      `quint-traces: cache hit (${cached.length} traces, seed=${seed}, key=${cacheKey.slice(0, 12)}, ${Date.now() - t0}ms)`,
+    );
+    process.exit(0);
+  }
+}
+
+const tempDir = mkdtempSync(path.join(os.tmpdir(), "authsu-quint-gen-"));
+try {
+  execFileSync(
+    "quint",
+    [
+      "run",
+      SPEC_REL,
+      "--main",
+      MAIN_MODULE,
+      "--mbt",
+      "--seed",
+      seed,
+      "--max-steps",
+      String(maxSteps),
+      "--max-samples",
+      String(maxSamples),
+      "--n-traces",
+      String(nTraces),
+      "--verbosity",
+      "0",
+      "--out-itf",
+      path.join(tempDir, "case_{seq}.itf.json"),
+    ],
+    {
+      cwd: appDir,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+
+  const generated = listItfFiles(tempDir);
+  if (generated.length === 0) {
+    throw new Error("quint run generated no .itf.json trace files");
+  }
+
+  /** @type {Set<string>} */
+  const selected = new Set();
+  /** @type {Map<string, number>} */
+  const scenarioCounts = new Map(RARE_SCENARIOS.map((s) => [s.name, 0]));
+
+  for (let i = 0; i < generated.length; i++) {
+    const name = generated[i];
+    const parsed = /** @type {{ states: Record<string, unknown>[] }} */ (
+      JSON.parse(readFileSync(path.join(tempDir, name), "utf8"))
+    );
+    const states = Array.isArray(parsed.states) ? parsed.states : [];
+
+    const matching = RARE_SCENARIOS.filter((scenario) => scenario.match(states));
+    const needed =
+      i < baseTraces ||
+      matching.some((scenario) => (scenarioCounts.get(scenario.name) ?? 0) < minPerScenario);
+    if (needed) {
+      selected.add(name);
+      for (const scenario of matching) {
+        scenarioCounts.set(scenario.name, (scenarioCounts.get(scenario.name) ?? 0) + 1);
+      }
+    }
+  }
+
+  // Wipe before copying so stale traces from earlier runs cannot linger.
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+  const ordered = [...selected].sort();
+  for (const name of ordered) {
+    copyFileSync(path.join(tempDir, name), path.join(outDir, name));
+  }
+  const summary = [...scenarioCounts.entries()]
+    .map(([name, count]) => `${name}=${count}`)
+    .join(", ");
+  console.log(
+    `quint-traces: generated ${ordered.length}/${generated.length} traces (seed=${seed}, key=${cacheKey.slice(0, 12)}, ${Date.now() - t0}ms)`,
+  );
+  console.log(`quint-traces: scenarios: ${summary}`);
+
+  const missingScenarios = [...scenarioCounts.entries()]
+    .filter(([, count]) => count === 0)
+    .map(([name]) => name);
+  // Skip writing the stamp when validation fails so a bad run cannot look cached.
+  if (missingScenarios.length > 0) {
+    throw new Error(
+      `quint-traces: scenario(s) had 0 hits across ${generated.length} traces (seed=${seed}): ${missingScenarios.join(", ")}`,
+    );
+  }
+  writeFileSync(stampPath, `${cacheKey}\n`, "utf8");
+} finally {
+  rmSync(tempDir, { recursive: true, force: true });
+}

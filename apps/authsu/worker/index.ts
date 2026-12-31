@@ -152,6 +152,7 @@ export default {
       (statementsJson: string) => executeBatchJson(env.DB, statementsJson),
       readEnv(env),
       (limit: number) => readBodyWithin(request, limit),
+      () => Math.floor(Date.now() / 1000),
     );
     try {
       const logEvents = JSON.parse(res.logEventsJson()) as LogEvent[];

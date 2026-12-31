@@ -21,7 +21,7 @@ pub use authsu_store as store;
 
 use std::sync::OnceLock;
 
-use authsu_auth::{RequestBody, RequestContext, RouteSpec, RouteTable, RouteTableError};
+use authsu_auth::{Clock, RequestBody, RequestContext, RouteSpec, RouteTable, RouteTableError};
 use authsu_http::cors::{self, CorsDecision, CorsPaths};
 use authsu_http::{ApiError, ErrorKind, RequestMeta, Response};
 use authsu_input::Env;
@@ -58,7 +58,7 @@ macro_rules! define_routes {
 
 define_routes! {
     Health => (health::ROUTE, health::handle_health),
-    FirstRunStatus => (firstrun::ROUTE, firstrun::handle_status),
+    FirstRun => (firstrun::ROUTE, firstrun::handle_post),
 }
 
 /// Build and validate the service's full route table.
@@ -83,8 +83,9 @@ pub async fn handle_fetch(
     body: &dyn RequestBody,
     db: &dyn BatchExec,
     env: &dyn Env,
+    clock: &dyn Clock,
 ) -> Response {
-    handle_fetch_with_routes(route_table(), &CORS_PATHS, req, body, db, env).await
+    handle_fetch_with_routes(route_table(), &CORS_PATHS, req, body, db, env, clock).await
 }
 
 /// Handle a single incoming HTTP request against an explicit route table and CORS config.
@@ -95,8 +96,9 @@ pub async fn handle_fetch_with(
     body: &dyn RequestBody,
     db: &dyn BatchExec,
     env: &dyn Env,
+    clock: &dyn Clock,
 ) -> Response {
-    handle_fetch_with_routes(Ok(routes), paths, req, body, db, env).await
+    handle_fetch_with_routes(Ok(routes), paths, req, body, db, env, clock).await
 }
 
 async fn handle_fetch_with_routes(
@@ -106,6 +108,7 @@ async fn handle_fetch_with_routes(
     body: &dyn RequestBody,
     db: &dyn BatchExec,
     env: &dyn Env,
+    clock: &dyn Clock,
 ) -> Response {
     match cors::evaluate(req, paths, env) {
         CorsDecision::ShortCircuit(response) => response,
@@ -115,6 +118,7 @@ async fn handle_fetch_with_routes(
                     let ctx = RequestContext {
                         req,
                         env,
+                        clock,
                         store: Store::new(db),
                     };
                     routes.dispatch(&ctx, body, dispatch_route).await
@@ -139,7 +143,7 @@ mod tests {
     use std::future::Future;
     use std::task::{Context, Poll, Waker};
 
-    use authsu_auth::{BodyFuture, BodyReadError, RequestBody, RouteTableError};
+    use authsu_auth::{BodyFuture, BodyReadError, Clock, ClockError, RequestBody, RouteTableError};
     use authsu_http::cors::CorsPaths;
     use authsu_http::{Method, RequestMeta};
     use authsu_input::{Env, VAR_UI_ORIGIN};
@@ -175,6 +179,14 @@ mod tests {
         }
     }
 
+    struct UnusedClock;
+
+    impl Clock for UnusedClock {
+        fn now_unix(&self) -> Result<i64, ClockError> {
+            Err(ClockError("unexpected clock read".into()))
+        }
+    }
+
     #[test]
     fn invalid_route_table_returns_redacted_error_with_cors() -> Result<(), &'static str> {
         let error = RouteTableError::DuplicateRoute {
@@ -190,6 +202,7 @@ mod tests {
             &UnusedBody,
             &UnusedDb,
             &UiEnv,
+            &UnusedClock,
         ));
         let Poll::Ready(response) = future
             .as_mut()

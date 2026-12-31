@@ -17,8 +17,9 @@ use thiserror::Error;
 
 pub use authsu_policy::firstrun::FirstRunState;
 pub use firstrun::{
-    decode_first_run_state, first_run_state_statement, CODE_FIRST_RUN_CHECK_FAILED,
-    CODE_FIRST_RUN_CHECK_REJECTED, INVITATION_FIRST_RUN,
+    decode_first_run_state, decode_promote_first_run, first_run_state_statement,
+    promote_first_run_statements, PromoteFirstRunOutcome, CODE_FIRST_RUN_CHECK_FAILED,
+    CODE_FIRST_RUN_CHECK_REJECTED, FIRST_RUN_INVITATION_TTL_SECS, INVITATION_FIRST_RUN,
 };
 
 /// Failure returned by a [`BatchExec`] port implementation.
