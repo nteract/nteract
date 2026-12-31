@@ -3001,6 +3001,13 @@ table, checked by `placeInsertedTables` before the edit as for `insert_node`.
 A picture of such a view isn't kept (`capture-figure.ts`), since it would be stale
 at the next edit. A render link has no table feed, so it can't draw one.
 
+### Many people on one table
+
+Everyone who opens a table at one version gets the same frames, so the object builds
+them once and keeps them up to 4 MiB (`#wholeTable`). A change is serialized once and
+sent to every socket. A tab that comes back, or renews its lease, names the `seq` it
+holds and gets only what it missed.
+
 ### A Project's tables
 
 `list_pages` with a `project_id`, outside Trash, gives each Page that has some a

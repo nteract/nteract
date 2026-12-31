@@ -114,6 +114,9 @@ const PLACES_NAMED = 50;
 /** Rows in one frame of a first load, and the bytes that end one early. */
 const FRAME_ROWS = 500;
 const FRAME_CHARS = 256 * 1024;
+/** The most a table keeps of the frames it opens with. A larger one builds them
+ * for each tab: many tables can share one isolate's memory. */
+const WHOLE_KEPT_CHARS = 4 * 1024 * 1024;
 
 const only = (args: Record<string, unknown>, names: readonly string[]) =>
   Object.fromEntries(
@@ -149,6 +152,7 @@ export class LiveTable {
   env: HostEnv;
   readonly store: TableStore;
   readonly #rate = new StateRateLimiter(TABLE_RATES);
+  #whole: { seq: number; frames: string[] } | undefined;
   /** Creates and the alarm, one at a time. `page-gone` never waits here. */
   readonly #queue: ReturnType<typeof serialQueue>;
   /** The report to the catalog index that is running, if one is. */
@@ -871,29 +875,40 @@ export class LiveTable {
       resumed: !!since,
     });
     if (since) send(socket, { t: "missed", seq: store.seq, change: since });
-    else {
-      send(socket, { t: "table", title: store.title, columns: store.columns() });
-      let rows: Extract<TableFrame, { t: "rows" }>["rows"] = [];
-      let chars = 0;
-      const flush = () => {
-        if (rows.length) send(socket, { t: "rows", rows });
-        rows = [];
-        chars = 0;
-      };
-      for (const { id, position, cells } of store.rows()) {
-        rows.push([id, position, cells]);
-        for (const value of Object.values(cells)) chars += String(value).length + 16;
-        if (rows.length >= FRAME_ROWS || chars >= FRAME_CHARS) flush();
-      }
-      flush();
-    }
+    else for (const frame of this.#wholeTable()) socket.send(frame);
     send(socket, { t: "ready", seq: store.seq });
     return socketUpgrade(client);
   }
 
+  /** The frames that send the table whole. Everyone who opens it at one `seq` gets
+   * the same ones, so a small enough set is kept for the next. */
+  #wholeTable(): string[] {
+    const { store } = this;
+    if (this.#whole?.seq === store.seq) return this.#whole.frames;
+    const frames = [frameText({ t: "table", title: store.title, columns: store.columns() })];
+    let rows: Extract<TableFrame, { t: "rows" }>["rows"] = [];
+    let chars = 0;
+    const flush = () => {
+      if (rows.length) frames.push(frameText({ t: "rows", rows }));
+      rows = [];
+      chars = 0;
+    };
+    for (const { id, position, cells } of store.rows()) {
+      rows.push([id, position, cells]);
+      for (const value of Object.values(cells)) chars += String(value).length + 16;
+      if (rows.length >= FRAME_ROWS || chars >= FRAME_CHARS) flush();
+    }
+    flush();
+    const size = frames.reduce((sum, { length }) => sum + length, 0);
+    this.#whole = size <= WHOLE_KEPT_CHARS ? { seq: store.seq, frames } : undefined;
+    return frames;
+  }
+
   #broadcast({ seq, forward }: Committed) {
     if (!forward) return;
-    const frame = JSON.stringify({ t: "change", seq, change: forward } satisfies TableFrame);
+    // Those frames are of the version before.
+    this.#whole = undefined;
+    const frame = frameText({ t: "change", seq, change: forward });
     const now = Date.now();
     for (const socket of this.ctx.getWebSockets()) {
       const held = socket.deserializeAttachment() as Attachment | null;
@@ -928,4 +943,5 @@ export class LiveTable {
   }
 }
 
-const send = (socket: WorkerSocket, frame: TableFrame) => socket.send(JSON.stringify(frame));
+const frameText = (frame: TableFrame) => JSON.stringify(frame);
+const send = (socket: WorkerSocket, frame: TableFrame) => socket.send(frameText(frame));
