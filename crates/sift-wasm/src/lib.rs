@@ -13,6 +13,7 @@ use wasm_bindgen::JsValue;
 
 mod alloc_cap;
 mod column_stats;
+mod derive;
 mod footer_thrift;
 mod parquet_file;
 mod store;
@@ -20,6 +21,7 @@ mod store;
 mod test_footers;
 mod writer;
 
+pub use derive::derive_parquet;
 pub use writer::{
     write_parquet_from_sqlite, write_parquet_ipc, write_parquet_ipc_row_groups, SqliteDeclared,
 };

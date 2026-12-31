@@ -11,6 +11,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod arrow_utils;
+pub mod derive;
 pub mod filter;
 pub mod parquet_features;
 pub mod parquet_summary;
