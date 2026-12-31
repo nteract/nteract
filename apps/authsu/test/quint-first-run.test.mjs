@@ -574,11 +574,7 @@ function makeFirstRunDriver(ctx) {
           const handle = Buffer.alloc(16, nextId & 0xff);
           handle.writeUInt32BE(nextId, 0);
           const updated = stmts.registerOther.run();
-          assert.equal(
-            updated.changes,
-            1,
-            "expected 1 redeemable non-first_run invitation in D1",
-          );
+          assert.equal(updated.changes, 1, "expected 1 redeemable non-first_run invitation in D1");
           stmts.insertOtherOrg.run(orgId, userId);
           stmts.insertMemberUser.run(userId, handle, orgId);
           assertDbMatches(readObservedDb(stmts), expectedDb);

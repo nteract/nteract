@@ -2,7 +2,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
@@ -410,7 +417,9 @@ export async function withWorkerd(opts, fn) {
         }
         if (reqOpts.dbFault) {
           if (!harness) {
-            throw new Error("Per-request dbFault injection requires withWorkerd({ harness: true })");
+            throw new Error(
+              "Per-request dbFault injection requires withWorkerd({ harness: true })",
+            );
           }
           headers[HEADER_DB_FAULT] = reqOpts.dbFault;
         }

@@ -31,9 +31,15 @@ const nTraces = Number(process.env.QUINT_N_TRACES ?? String(maxSamples));
 const baseTraces = Number(process.env.QUINT_BASE_TRACES ?? "100");
 const minPerScenario = Number(process.env.QUINT_MIN_PER_SCENARIO ?? "5");
 
-const outDir = path.resolve(
-  process.env.QUINT_TRACES_OUT ?? path.join(appDir, "target/quint-traces/first_run"),
-);
+const rawOutDir = process.env.QUINT_TRACES_OUT;
+if (rawOutDir !== undefined && rawOutDir.trim() === "") {
+  throw new Error("QUINT_TRACES_OUT must not be empty");
+}
+const outDir = path.resolve(rawOutDir ?? path.join(appDir, "target/quint-traces/first_run"));
+const unsafeOutDirs = new Set([path.parse(outDir).root, appDir, quintDir, VEIL_TRACES_DIR]);
+if (unsafeOutDirs.has(outDir)) {
+  throw new Error(`Refusing unsafe QUINT_TRACES_OUT directory: ${outDir}`);
+}
 /**
  * Each entry names an `observation` in `quint/first_run.qnt` (loaded from the
  * committed Veil witnesses in `quint/veil_traces/first_run/` to guarantee >= 1
@@ -44,8 +50,7 @@ const outDir = path.resolve(
 const RARE_SCENARIOS = [
   {
     name: "obsAlreadyPending200",
-    match: (states) =>
-      states.some((s) => asObj(s.lastResponse)?.tag === "RespOk"),
+    match: (states) => states.some((s) => asObj(s.lastResponse)?.tag === "RespOk"),
   },
   {
     name: "obsSkippedToReRead",
@@ -191,6 +196,9 @@ function computeCacheKey(quintVersion) {
   hash.update(`minPerScenario:${minPerScenario}\n`);
   hash.update(`script:\n`);
   hash.update(readFileSync(scriptPath));
+  const veilScriptPath = path.join(appDir, "scripts", "quint-veil.mjs");
+  hash.update(`\nquint-veil:\n`);
+  hash.update(readFileSync(veilScriptPath));
   for (const file of findQuintFiles(quintDir)) {
     const rel = path.relative(appDir, file);
     hash.update(`\nfile:${rel}\n`);
@@ -242,6 +250,16 @@ try {
   const selected = new Set();
   /** @type {Map<string, number>} */
   const scenarioCounts = new Map(RARE_SCENARIOS.map((s) => [s.name, 0]));
+
+  // 0. Validate committed Veil witness metadata and hashes before copying.
+  execFileSync(
+    process.execPath,
+    [path.join(appDir, "scripts", "quint-veil.mjs"), "--check", MAIN_MODULE],
+    {
+      cwd: appDir,
+      stdio: "inherit",
+    },
+  );
 
   // 1. Copy committed Veil witness traces as veil_<obs>.itf.json and count
   //    every matching rare scenario (zero Lean/Veil invocation).
@@ -325,30 +343,30 @@ try {
     }
   }
 
-  // Wipe before copying so stale traces from earlier runs cannot linger.
-  rmSync(outDir, { recursive: true, force: true });
-  mkdirSync(outDir, { recursive: true });
   const ordered = [...selected].sort();
-  for (const name of ordered) {
-    copyFileSync(path.join(tempDir, name), path.join(outDir, name));
-  }
   const summary = [...scenarioCounts.entries()]
     .map(([name, count]) => `${name}=${count}`)
     .join(", ");
-  console.log(
-    `quint-traces: generated ${ordered.length} traces (${veilCount} veil + ${sampledCount}/${generated.length} sampled, seed=${seed}, key=${cacheKey.slice(0, 12)}, ${Date.now() - t0}ms)`,
-  );
-  console.log(`quint-traces: scenarios: ${summary}`);
-
   const missingScenarios = [...scenarioCounts.entries()]
     .filter(([, count]) => count === 0)
     .map(([name]) => name);
-  // Skip writing the stamp when validation fails so a bad run cannot look cached.
+  // Validate before wiping outDir so a bad run cannot destroy a previously cached set.
   if (missingScenarios.length > 0) {
     throw new Error(
       `quint-traces: scenario(s) had 0 hits across ${ordered.length} traces (seed=${seed}): ${missingScenarios.join(", ")}`,
     );
   }
+
+  // Wipe before copying so stale traces from earlier runs cannot linger.
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+  for (const name of ordered) {
+    copyFileSync(path.join(tempDir, name), path.join(outDir, name));
+  }
+  console.log(
+    `quint-traces: generated ${ordered.length} traces (${veilCount} veil + ${sampledCount}/${generated.length} sampled, seed=${seed}, key=${cacheKey.slice(0, 12)}, ${Date.now() - t0}ms)`,
+  );
+  console.log(`quint-traces: scenarios: ${summary}`);
   writeFileSync(stampPath, `${cacheKey}\n`, "utf8");
 } finally {
   rmSync(tempDir, { recursive: true, force: true });

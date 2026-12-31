@@ -9,7 +9,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -24,6 +23,7 @@ const veilTracesRoot = path.join(quintDir, "veil_traces");
  * @typedef {{
  *   itf_sha256: string,
  *   spec_sha256: string,
+ *   quint_version: string,
  *   generated_at: string,
  * }} TraceMetadata
  *
@@ -31,11 +31,11 @@ const veilTracesRoot = path.join(quintDir, "veil_traces");
  *   spec: string,
  *   main: string,
  *   quint_version: string,
- *   veil_version: string | null,
  *   generated_at: string,
  *   verify: {
  *     passed: boolean,
  *     spec_sha256: string,
+ *     quint_version: string,
  *   },
  *   traces: Record<string, TraceMetadata>,
  * }} SpecMetadata
@@ -124,7 +124,9 @@ function findSpecFiles(dir) {
  * @returns {string}
  */
 function stripComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/\/\/[^\n]*/g, "");
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+    .replace(/\/\/[^\n]*/g, "");
 }
 
 /**
@@ -140,7 +142,9 @@ function extractMainModule(filePath, src) {
     modules.push(match[1]);
   }
   if (modules.length === 0) {
-    throw new Error(`No top-level Quint module found in ${toPosix(path.relative(appDir, filePath))}`);
+    throw new Error(
+      `No top-level Quint module found in ${toPosix(path.relative(appDir, filePath))}`,
+    );
   }
   return modules[modules.length - 1];
 }
@@ -246,52 +250,6 @@ function readQuintVersion() {
 }
 
 /**
- * Read Veil build identifier from `~/.quint/veil/workspace-*\/`.
- * Prefers `.quint-built`; falls back to `lake-manifest.json` `veil` package rev;
- * returns `null` when unavailable.
- * @returns {string | null}
- */
-function readVeilVersion() {
-  const veilRoot = path.join(os.homedir(), ".quint", "veil");
-  if (!existsSync(veilRoot)) return null;
-
-  /** @type {{ name: string, full: string, mtimeMs: number }[]} */
-  const workspaces = [];
-  for (const entry of readdirSync(veilRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !entry.name.startsWith("workspace-")) continue;
-    const full = path.join(veilRoot, entry.name);
-    workspaces.push({ name: entry.name, full, mtimeMs: statSync(full).mtimeMs });
-  }
-  if (workspaces.length === 0) return null;
-
-  // Prefer the most recently modified workspace, breaking ties deterministically by name.
-  workspaces.sort((a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name));
-
-  for (const ws of workspaces) {
-    const builtPath = path.join(ws.full, ".quint-built");
-    if (existsSync(builtPath)) {
-      const val = readFileSync(builtPath, "utf8").trim();
-      if (val.length > 0) return val;
-    }
-    const manifestPath = path.join(ws.full, "lake-manifest.json");
-    if (existsSync(manifestPath)) {
-      try {
-        const manifest = /** @type {{ packages?: { name?: string, rev?: string }[] }} */ (
-          JSON.parse(readFileSync(manifestPath, "utf8"))
-        );
-        const veilPkg = manifest.packages?.find((p) => p.name === "veil");
-        if (veilPkg?.rev && veilPkg.rev.trim().length > 0) {
-          return veilPkg.rev.trim();
-        }
-      } catch {
-        // Ignore malformed manifest and fall through.
-      }
-    }
-  }
-  return null;
-}
-
-/**
  * Normalize an ITF JSON string by stripping volatile `#meta.timestamp` and
  * `#meta.description` fields. Leaves all other fields intact.
  * @param {string} rawText
@@ -334,16 +292,6 @@ function writeFileAtomic(destPath, contents) {
 }
 
 /**
- * Return `true` if `recorded` and `current` Veil versions both exist and differ.
- * @param {string | null} current
- * @param {string | null} recorded
- * @returns {boolean}
- */
-function isVeilVersionMismatch(current, recorded) {
-  return current !== null && recorded !== null && current !== recorded;
-}
-
-/**
  * Validate and narrow a parsed `metadata.json` object.
  * @param {unknown} raw
  * @returns {SpecMetadata | null}
@@ -354,7 +302,6 @@ function parseMetadataObject(raw) {
   if (typeof obj.spec !== "string") return null;
   if (typeof obj.main !== "string") return null;
   if (typeof obj.quint_version !== "string") return null;
-  if (obj.veil_version !== null && typeof obj.veil_version !== "string") return null;
   if (typeof obj.generated_at !== "string") return null;
 
   const verify = obj.verify;
@@ -362,6 +309,7 @@ function parseMetadataObject(raw) {
   const verifyObj = /** @type {Record<string, unknown>} */ (verify);
   if (typeof verifyObj.passed !== "boolean") return null;
   if (typeof verifyObj.spec_sha256 !== "string") return null;
+  if (typeof verifyObj.quint_version !== "string") return null;
 
   const traces = obj.traces;
   if (!traces || typeof traces !== "object" || Array.isArray(traces)) return null;
@@ -372,10 +320,12 @@ function parseMetadataObject(raw) {
     const entry = /** @type {Record<string, unknown>} */ (val);
     if (typeof entry.itf_sha256 !== "string") return null;
     if (typeof entry.spec_sha256 !== "string") return null;
+    if (typeof entry.quint_version !== "string") return null;
     if (typeof entry.generated_at !== "string") return null;
     validatedTraces[key] = {
       itf_sha256: entry.itf_sha256,
       spec_sha256: entry.spec_sha256,
+      quint_version: entry.quint_version,
       generated_at: entry.generated_at,
     };
   }
@@ -384,11 +334,11 @@ function parseMetadataObject(raw) {
     spec: obj.spec,
     main: obj.main,
     quint_version: obj.quint_version,
-    veil_version: obj.veil_version,
     generated_at: obj.generated_at,
     verify: {
       passed: verifyObj.passed,
       spec_sha256: verifyObj.spec_sha256,
+      quint_version: verifyObj.quint_version,
     },
     traces: validatedTraces,
   };
@@ -406,7 +356,11 @@ function readMetadata(metadataPath) {
     const raw = JSON.parse(readFileSync(metadataPath, "utf8"));
     const data = parseMetadataObject(raw);
     if (!data) {
-      return { exists: true, data: null, error: "metadata.json is malformed or missing required fields" };
+      return {
+        exists: true,
+        data: null,
+        error: "metadata.json is malformed or missing required fields",
+      };
     }
     return { exists: true, data, error: null };
   } catch (err) {
@@ -445,11 +399,11 @@ function serializeMetadata(meta) {
     spec: meta.spec,
     main: meta.main,
     quint_version: meta.quint_version,
-    veil_version: meta.veil_version,
     generated_at: meta.generated_at,
     verify: {
       passed: meta.verify.passed,
       spec_sha256: meta.verify.spec_sha256,
+      quint_version: meta.verify.quint_version,
     },
     traces: sortedTraces,
   };
@@ -473,10 +427,9 @@ function serializeMetadata(meta) {
  * Validate a spec's committed `veil_traces/<spec_name>/` artifacts without invoking Veil.
  * @param {SpecInfo} spec
  * @param {string} quintVersion
- * @param {string | null} veilVersion
  * @returns {string[]}
  */
-function checkSpec(spec, quintVersion, veilVersion) {
+function checkSpec(spec, quintVersion) {
   /** @type {string[]} */
   const errors = [];
   const prefix = `quint/veil_traces/${spec.specName}`;
@@ -488,19 +441,18 @@ function checkSpec(spec, quintVersion, veilVersion) {
   }
 
   if (meta.spec !== spec.relPath) {
-    errors.push(`${prefix}/metadata.json: spec mismatch (recorded '${meta.spec}', expected '${spec.relPath}')`);
+    errors.push(
+      `${prefix}/metadata.json: spec mismatch (recorded '${meta.spec}', expected '${spec.relPath}')`,
+    );
   }
   if (meta.main !== spec.main) {
-    errors.push(`${prefix}/metadata.json: main mismatch (recorded '${meta.main}', expected '${spec.main}')`);
+    errors.push(
+      `${prefix}/metadata.json: main mismatch (recorded '${meta.main}', expected '${spec.main}')`,
+    );
   }
   if (meta.quint_version !== quintVersion) {
     errors.push(
       `${prefix}/metadata.json: quint_version mismatch (recorded '${meta.quint_version}', current '${quintVersion}')`,
-    );
-  }
-  if (isVeilVersionMismatch(veilVersion, meta.veil_version)) {
-    errors.push(
-      `${prefix}/metadata.json: veil_version mismatch (recorded '${meta.veil_version}', current '${veilVersion}')`,
     );
   }
   if (meta.verify.passed !== true) {
@@ -511,6 +463,11 @@ function checkSpec(spec, quintVersion, veilVersion) {
       `${prefix}/metadata.json: verify.spec_sha256 mismatch (recorded ${meta.verify.spec_sha256.slice(0, 12)}, current ${spec.specSha256.slice(0, 12)})`,
     );
   }
+  if (meta.verify.quint_version !== quintVersion) {
+    errors.push(
+      `${prefix}/metadata.json: verify.quint_version mismatch (recorded '${meta.verify.quint_version}', current '${quintVersion}')`,
+    );
+  }
 
   const declaredFiles = new Set(spec.observations.map((obs) => `${obs}.itf.json`));
   const diskFiles = listItfFiles(spec.outDir);
@@ -519,7 +476,9 @@ function checkSpec(spec, quintVersion, veilVersion) {
 
   for (const file of [...declaredFiles].sort()) {
     if (!Object.prototype.hasOwnProperty.call(meta.traces, file)) {
-      errors.push(`${prefix}/metadata.json: missing trace entry for declared observation '${file}'`);
+      errors.push(
+        `${prefix}/metadata.json: missing trace entry for declared observation '${file}'`,
+      );
     }
     if (!diskFileSet.has(file)) {
       errors.push(`${prefix}/${file}: missing trace file for declared observation`);
@@ -528,7 +487,9 @@ function checkSpec(spec, quintVersion, veilVersion) {
 
   for (const key of traceKeys) {
     if (!declaredFiles.has(key)) {
-      errors.push(`${prefix}/metadata.json: extra trace entry '${key}' is not a declared observation`);
+      errors.push(
+        `${prefix}/metadata.json: extra trace entry '${key}' is not a declared observation`,
+      );
     }
   }
 
@@ -544,6 +505,11 @@ function checkSpec(spec, quintVersion, veilVersion) {
     if (entry.spec_sha256 !== spec.specSha256) {
       errors.push(
         `${prefix}/metadata.json: trace '${file}' spec_sha256 mismatch (recorded ${entry.spec_sha256.slice(0, 12)}, current ${spec.specSha256.slice(0, 12)})`,
+      );
+    }
+    if (entry.quint_version !== quintVersion) {
+      errors.push(
+        `${prefix}/metadata.json: trace '${file}' quint_version mismatch (recorded '${entry.quint_version}', current '${quintVersion}')`,
       );
     }
     const filePath = path.join(spec.outDir, file);
@@ -570,22 +536,17 @@ function checkSpec(spec, quintVersion, veilVersion) {
  * Generate or refresh committed Veil artifacts for a single spec.
  * @param {SpecInfo} spec
  * @param {string} quintVersion
- * @param {string | null} veilVersion
  * @param {{ force: boolean, observation: string | null }} opts
  */
-function generateSpec(spec, quintVersion, veilVersion, opts) {
+function generateSpec(spec, quintVersion, opts) {
   const { data: existing } = readMetadata(spec.metadataPath);
-  const toolingChanged =
-    existing !== null &&
-    (existing.quint_version !== quintVersion ||
-      isVeilVersionMismatch(veilVersion, existing.veil_version));
 
   const verifyStale =
     opts.force ||
     existing === null ||
     existing.verify.passed !== true ||
     existing.verify.spec_sha256 !== spec.specSha256 ||
-    toolingChanged;
+    existing.verify.quint_version !== quintVersion;
 
   /** @type {Set<string>} */
   const declaredObsSet = new Set(spec.observations);
@@ -593,9 +554,7 @@ function generateSpec(spec, quintVersion, veilVersion, opts) {
   const declaredFiles = new Set(spec.observations.map((obs) => `${obs}.itf.json`));
 
   if (opts.observation !== null && !declaredObsSet.has(opts.observation)) {
-    throw new Error(
-      `Observation '${opts.observation}' is not declared in ${spec.relPath}`,
-    );
+    throw new Error(`Observation '${opts.observation}' is not declared in ${spec.relPath}`);
   }
 
   /** @type {string[]} */
@@ -613,10 +572,10 @@ function generateSpec(spec, quintVersion, veilVersion, opts) {
     const entry = existing?.traces[fileName];
     let isStale =
       opts.force ||
-      toolingChanged ||
       !entry ||
       !existsSync(filePath) ||
-      entry.spec_sha256 !== spec.specSha256;
+      entry.spec_sha256 !== spec.specSha256 ||
+      entry.quint_version !== quintVersion;
 
     if (!isStale && entry) {
       try {
@@ -639,11 +598,16 @@ function generateSpec(spec, quintVersion, veilVersion, opts) {
       ? Object.keys(existing.traces).filter((k) => !declaredFiles.has(k))
       : [];
   const extraDiskFiles =
-    opts.observation === null
-      ? listItfFiles(spec.outDir).filter((f) => !declaredFiles.has(f))
-      : [];
+    opts.observation === null ? listItfFiles(spec.outDir).filter((f) => !declaredFiles.has(f)) : [];
+  const topLevelVersionStale = existing !== null && existing.quint_version !== quintVersion;
 
-  if (!verifyStale && staleObservations.length === 0 && extraTraceKeys.length === 0 && extraDiskFiles.length === 0) {
+  if (
+    !verifyStale &&
+    staleObservations.length === 0 &&
+    extraTraceKeys.length === 0 &&
+    extraDiskFiles.length === 0 &&
+    !topLevelVersionStale
+  ) {
     console.log(
       `quint-veil: ${spec.relPath} is up to date (${spec.observations.length} observations, sha=${spec.specSha256.slice(0, 12)})`,
     );
@@ -656,7 +620,6 @@ function generateSpec(spec, quintVersion, veilVersion, opts) {
         spec: spec.relPath,
         main: spec.main,
         quint_version: existing.quint_version,
-        veil_version: existing.veil_version,
         generated_at: existing.generated_at,
         verify: { ...existing.verify },
         traces: { ...existing.traces },
@@ -665,34 +628,66 @@ function generateSpec(spec, quintVersion, veilVersion, opts) {
         spec: spec.relPath,
         main: spec.main,
         quint_version: quintVersion,
-        veil_version: veilVersion,
         generated_at: new Date().toISOString(),
-        verify: { passed: false, spec_sha256: "" },
+        verify: { passed: false, spec_sha256: "", quint_version: "" },
         traces: {},
       };
 
-  let regeneratedSomething = false;
+  /**
+   * @param {boolean} bumpGeneratedAt
+   */
+  function persistMetadata(bumpGeneratedAt) {
+    const allCurrent =
+      nextMeta.verify.passed === true &&
+      nextMeta.verify.spec_sha256 === spec.specSha256 &&
+      nextMeta.verify.quint_version === quintVersion &&
+      spec.observations.every((obs) => {
+        const entry = nextMeta.traces[`${obs}.itf.json`];
+        return (
+          entry !== undefined &&
+          entry.spec_sha256 === spec.specSha256 &&
+          entry.quint_version === quintVersion
+        );
+      });
+    if (allCurrent) {
+      nextMeta.quint_version = quintVersion;
+    }
+    if (bumpGeneratedAt || existing === null) {
+      nextMeta.generated_at = new Date().toISOString();
+    }
+    const serialized = serializeMetadata(nextMeta);
+    const currentText = existsSync(spec.metadataPath)
+      ? readFileSync(spec.metadataPath, "utf8")
+      : null;
+    if (currentText !== serialized) {
+      writeFileAtomic(spec.metadataPath, serialized);
+    }
+  }
 
   // 1. Run exhaustive Veil verification if stale. Abort before updating metadata.json on failure.
   if (verifyStale) {
     const tVerify = Date.now();
-    console.log(`=== quint verify ${spec.relPath} --main ${spec.main} --backend veil --verbosity 2 ===`);
+    console.log(
+      `=== quint verify ${spec.relPath} --main ${spec.main} --backend veil --verbosity 2 ===`,
+    );
     execFileSync(
       "quint",
       ["verify", spec.relPath, "--main", spec.main, "--backend", "veil", "--verbosity", "2"],
       { cwd: appDir, stdio: "inherit" },
     );
-    console.log(`quint-veil: verified ${spec.relPath} in ${((Date.now() - tVerify) / 1000).toFixed(1)}s`);
+    console.log(
+      `quint-veil: verified ${spec.relPath} in ${((Date.now() - tVerify) / 1000).toFixed(1)}s`,
+    );
     nextMeta.verify = {
       passed: true,
       spec_sha256: spec.specSha256,
+      quint_version: quintVersion,
     };
-    nextMeta.quint_version = quintVersion;
-    nextMeta.veil_version = veilVersion;
-    regeneratedSomething = true;
+    persistMetadata(true);
   }
 
-  // 2. Synthesize stale observations into temp files, normalize, hash, and atomically write.
+  // 2. Synthesize stale observations into temp files, normalize, hash, atomically write,
+  //    and checkpoint metadata.json after each trace so interruptions keep progress.
   if (staleObservations.length > 0) {
     mkdirSync(spec.outDir, { recursive: true });
     const tempDir = mkdtempSync(path.join(os.tmpdir(), `authsu-quint-veil-${spec.specName}-`));
@@ -726,13 +721,17 @@ function generateSpec(spec, quintVersion, veilVersion, opts) {
             { cwd: appDir, stdio: ["ignore", "pipe", "pipe"] },
           );
         } catch (err) {
-          const procErr = /** @type {{ stdout?: Buffer | string, stderr?: Buffer | string }} */ (err);
+          const procErr = /** @type {{ stdout?: Buffer | string, stderr?: Buffer | string }} */ (
+            err
+          );
           if (procErr.stdout) process.stderr.write(procErr.stdout);
           if (procErr.stderr) process.stderr.write(procErr.stderr);
           throw err;
         }
         if (!existsSync(tempOut)) {
-          throw new Error(`Veil did not emit witness trace for ${spec.relPath} observation '${obs}'`);
+          throw new Error(
+            `Veil did not emit witness trace for ${spec.relPath} observation '${obs}'`,
+          );
         }
         const normalized = normalizeItfText(readFileSync(tempOut, "utf8"));
         const itfSha = sha256Hex(normalized);
@@ -740,17 +739,18 @@ function generateSpec(spec, quintVersion, veilVersion, opts) {
         nextMeta.traces[fileName] = {
           itf_sha256: itfSha,
           spec_sha256: spec.specSha256,
+          quint_version: quintVersion,
           generated_at: new Date().toISOString(),
         };
+        persistMetadata(true);
         const elapsed = ((Date.now() - tObs) / 1000).toFixed(1);
-        console.log(`quint-veil: [${idx + 1}/${staleObservations.length}] wrote ${fileName} (sha=${itfSha.slice(0, 12)}, ${elapsed}s)`);
-        regeneratedSomething = true;
+        console.log(
+          `quint-veil: [${idx + 1}/${staleObservations.length}] wrote ${fileName} (sha=${itfSha.slice(0, 12)}, ${elapsed}s)`,
+        );
       }
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
-    nextMeta.quint_version = quintVersion;
-    nextMeta.veil_version = veilVersion;
   }
 
   // 3. Prune obsolete files/entries unless running a single --observation.
@@ -765,21 +765,16 @@ function generateSpec(spec, quintVersion, veilVersion, opts) {
     }
   }
 
-  // 4. Write updated metadata.json; only bump top-level generated_at when verify or a trace changed.
-  if (regeneratedSomething || existing === null) {
-    nextMeta.generated_at = new Date().toISOString();
-  }
-  const serialized = serializeMetadata(nextMeta);
-  const currentText = existsSync(spec.metadataPath) ? readFileSync(spec.metadataPath, "utf8") : null;
-  if (currentText !== serialized) {
-    writeFileAtomic(spec.metadataPath, serialized);
-  }
+  // 4. Persist any remaining metadata update (e.g. pruning or top-level quint_version promotion).
+  persistMetadata(false);
 }
 
 const opts = parseArgs(process.argv.slice(2));
 const specPaths = findSpecFiles(quintDir);
 if (specPaths.length === 0) {
-  throw new Error(`No non-test .qnt spec files found under ${toPosix(path.relative(appDir, quintDir))}`);
+  throw new Error(
+    `No non-test .qnt spec files found under ${toPosix(path.relative(appDir, quintDir))}`,
+  );
 }
 
 /** @type {SpecInfo[]} */
@@ -827,41 +822,44 @@ if (selectedSpecs.length === 0) {
 }
 
 const quintVersion = readQuintVersion();
-const veilVersion = readVeilVersion();
 
 if (opts.check) {
   /** @type {string[]} */
   const allErrors = [];
   for (const spec of selectedSpecs) {
-    allErrors.push(...checkSpec(spec, quintVersion, veilVersion));
+    allErrors.push(...checkSpec(spec, quintVersion));
   }
   if (allErrors.length > 0) {
     console.error("quint-veil --check failed:");
     for (const err of allErrors) {
       console.error(`  - ${err}`);
     }
-    console.error("Run `pnpm run quint:veil` from apps/authsu/ to regenerate committed Veil witnesses.");
+    console.error(
+      "Run `pnpm run quint:veil` from apps/authsu/ to regenerate committed Veil witnesses.",
+    );
     process.exit(1);
   }
   const totalObs = selectedSpecs.reduce((sum, s) => sum + s.observations.length, 0);
   console.log(
-    `quint-veil --check: OK (${selectedSpecs.length} spec(s), ${totalObs} observations, quint=${quintVersion}, veil=${veilVersion ?? "unavailable"})`,
+    `quint-veil --check: OK (${selectedSpecs.length} spec(s), ${totalObs} observations, quint=${quintVersion})`,
   );
   process.exit(0);
 }
 
 if (opts.observation !== null) {
-  const matching = selectedSpecs.filter((s) => s.observations.includes(/** @type {string} */ (opts.observation)));
+  const matching = selectedSpecs.filter((s) =>
+    s.observations.includes(/** @type {string} */ (opts.observation)),
+  );
   if (matching.length === 0) {
     throw new Error(
       `Observation '${opts.observation}' not found in selected spec(s): ${selectedSpecs.map((s) => s.specName).join(", ")}`,
     );
   }
   for (const spec of matching) {
-    generateSpec(spec, quintVersion, veilVersion, opts);
+    generateSpec(spec, quintVersion, opts);
   }
 } else {
   for (const spec of selectedSpecs) {
-    generateSpec(spec, quintVersion, veilVersion, opts);
+    generateSpec(spec, quintVersion, opts);
   }
 }
