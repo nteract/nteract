@@ -59,7 +59,7 @@ test("a placed view shows its table to the Page's readers, until it is taken off
 });
 
 test("only someone who can edit a table can give a view of it to other people", async (t) => {
-  const { w, home, table, change } = await world(t);
+  const { w, home, second, table, change } = await world(t);
   const own = await w.page("The member's own", "member");
   const unseen = await change("member", own, chart(table));
   assert.deepEqual([unseen.status, unseen.body.code], [404, "table_not_found"]);
@@ -73,8 +73,14 @@ test("only someone who can edit a table can give a view of it to other people", 
   };
   assert.equal((await change("member", own, frame)).status, 403);
   await w.role(home, "editor");
-  assert.equal((await change("member", own, chart(table))).status, 200);
-  assert.equal((await change("member", own, frame)).status, 200);
+  // On a Page of the table's root, and on no other.
+  for (const operation of [chart(table), frame]) {
+    const { status, body } = await change("member", own, operation);
+    assert.deepEqual([status, body.code], [403, "table_outside_project"]);
+  }
+  await w.role(second, "editor");
+  assert.equal((await change("member", second, chart(table))).status, 200);
+  assert.equal((await change("member", second, frame)).status, 200);
 });
 
 test("a dataframe shows its table, and deleting it takes the table off", async (t) => {

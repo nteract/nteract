@@ -158,6 +158,10 @@ test("a table's frame links to the table for whoever can open it, and offers to 
   answer = () => Promise.resolve();
   await click();
   assert.deepEqual([asked, share.disabled], [[ID, ID], false]);
+  answer = () =>
+    Promise.reject(Object.assign(Error("Another Project's."), { code: "table_outside_project" }));
+  await click();
+  assert.equal(share.hidden, true, "where the table can't be shown, it isn't offered again");
   bar.disconnect();
   access$.update((now) => ({ ...now, placed: true }));
   assert.equal(bar.note.hidden, false, "a frame off the Page follows nothing");

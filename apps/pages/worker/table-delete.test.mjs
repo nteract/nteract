@@ -21,33 +21,14 @@ const limitTo = async (w, principal, limit) => {
   resetPageQuotaCache(w.db);
 };
 const EMPTY = { rows: 0, columns: 0, log: 0, log_parts: 0, receipts: 0, places: 0 };
-/** The member's Page, with the world's owner as `role` on it. */
-const theirs = async (w, title, role = "editor") => {
-  const id = await w.page(title, "member");
-  const revision = { at: 0 };
-  const as = async (value) => {
-    const set = await w.call("member", "manage_page_access", {
-      page_id: id,
-      action: "set_role",
-      principal: w.owner,
-      role: value,
-      expected_revision: revision.at++,
-      nonce: w.key(),
-    });
-    assert.equal(set.status, 200, text(set.body));
-  };
-  await as(role);
-  return { id, as };
-};
-
 test("only the owner deletes a table, by the tool or the browser's route", async (t) => {
   const w = await tableWorld(t);
   const shared = await w.page("Shared");
   await w.role(shared, "editor");
   const table = await w.makeOk("member", shared);
-  // The member made it, edits it, and owns another Page it is on.
-  const other = await theirs(w, "Theirs");
-  assert.equal((await w.insert("owner", other.id, table)).status, 200);
+  // The member made it and edits it.
+  const other = await w.page("Other");
+  assert.equal((await w.insert("owner", other, table)).status, 200);
   const preview = await w.call("owner", "delete_table", { table_id: table, action: "preview" });
   assert.equal(preview.status, 200, text(preview.body));
   const { title, row_count, page_count, preview_token } = preview.body;
@@ -63,12 +44,8 @@ test("only the owner deletes a table, by the tool or the browser's route", async
   await every("member", [403, "table_delete_forbidden"]);
   await w.role(shared, "viewer");
   await every("member", [403, "table_delete_forbidden"]);
-  // Off both Pages, they are told what anyone is told of no table at all.
+  // Off its Page, they are told what anyone is told of no table at all.
   await w.role(shared, "none");
-  assert.equal(
-    (await w.api("owner", `/${table}/place`, { on: other.id, remove: true })).status,
-    200,
-  );
   await every("member", [404, "table_not_found"]);
   const none = await w.call("member", "delete_table", {
     table_id: `tbl_${"0".repeat(32)}`,
@@ -82,12 +59,11 @@ test("only the owner deletes a table, by the tool or the browser's route", async
 test("an owner's deletion takes everything, wherever the table is, and frees one slot", async (t) => {
   const w = await tableWorld(t);
   const [first, open] = [await w.page("First"), await w.page("Open")];
-  const other = await theirs(w, "Secret plans");
+  const other = await w.page("Other");
   const kept = await w.makeOk("owner", first);
   const table = await w.makeOk("owner", first);
-  assert.equal((await w.insert("owner", other.id, table)).status, 200);
-  // Neither closed Page nor one in Trash is in the way.
-  await other.as("none");
+  assert.equal((await w.insert("owner", other, table)).status, 200);
+  // A Page in Trash isn't in the way.
   await w.trash(first);
   await limitTo(w, w.owner, 0);
   assert.equal((await w.make("owner", open)).body.code, "table_quota_exceeded");
@@ -423,19 +399,16 @@ test("a preview names a bounded number of tables and counts the rest, within its
   assert.ok(Date.now() - started < 1_000);
 });
 
-test("purging a Page names only tables its owner could read there", async (t) => {
+test("purging a Page names no table that was taken off it", async (t) => {
   const w = await tableWorld(t);
   const mine = await w.page("Mine");
   const table = await w.makeOk("owner", mine, { title: "Payroll" });
-  const other = await theirs(w, "Theirs");
-  assert.equal((await w.insert("owner", other.id, table)).status, 200);
-  assert.equal(
-    (await w.api("owner", `/${table}/place`, { on: other.id, remove: true })).status,
-    200,
-  );
-  await w.trash(other.id, "member");
-  const { tables } = await w.doomed(other.id, "member");
-  assert.equal(tables, undefined, "it was taken off their Page");
+  const other = await w.page("Other");
+  assert.equal((await w.insert("owner", other, table)).status, 200);
+  assert.equal((await w.api("owner", `/${table}/place`, { on: other, remove: true })).status, 200);
+  await w.trash(other);
+  const { tables } = await w.doomed(other);
+  assert.equal(tables, undefined);
   for (const path of [PAGE_LEAVING_PATH, PAGE_GONE_PATH]) {
     const { status } = await w.env.TABLES.getByName(table).fetch(
       new Request(`https://pages.internal${path}`, {
@@ -451,10 +424,8 @@ test("purging a Page names only tables its owner could read there", async (t) =>
 test("deleting a Project names the tables that belong to it, and is refused when they change", async (t) => {
   const w = await tableWorld(t);
   const project = await w.createProject("Lab");
-  const other = await w.page("Other");
   const make = (title) => w.makeOk("owner", undefined, { project_id: project.project_id, title });
   const [table, extra] = [await make("Runs"), await make("Extra")];
-  assert.equal((await w.insert("owner", other, table)).status, 200);
   const run = (args) =>
     w.call("owner", "delete_project", { project_id: project.project_id, ...args });
   const confirm = (token) => run({ action: "confirm", preview_token: token, nonce: w.key() });

@@ -8,46 +8,29 @@ import { TABLE_LEASE_MS } from "../shared/table-frames.ts";
 import { sockets, tableWorld } from "./table-fixture.mjs";
 
 const text = (value) => JSON.stringify(value);
-/** The member's Page, with the world's owner as `role` on it. */
-const theirs = async (w, title, role = "editor") => {
-  const id = await w.page(title, "member");
-  let revision = 0;
-  const as = async (value) => {
-    const set = await w.call("member", "manage_page_access", {
-      page_id: id,
-      action: "set_role",
-      principal: w.owner,
-      role: value,
-      expected_revision: revision++,
-      nonce: w.key(),
-    });
-    assert.equal(set.status, 200, text(set.body));
-  };
-  await as(role);
-  return { id, as };
-};
-
-test("whoever can edit a table can show it on a Page they can edit, and a reader can't", async (t) => {
+test("whoever can edit a table can show it on a Page of its root they can edit, and a reader can't", async (t) => {
   const w = await tableWorld(t);
-  const shared = await w.page("Shared");
+  const [shared, second] = [await w.page("Shared"), await w.page("Second")];
   const table = await w.makeOk("owner", shared);
-  const own = await w.page("The member's own", "member");
+  await w.role(second, "editor");
   await w.role(shared, "viewer");
-  const inserted = await w.insert("member", own, table);
+  const inserted = await w.insert("member", second, table);
   assert.deepEqual([inserted.status, inserted.body.code], [403, "table_read_only"]);
-  const placed = await w.api("member", `/${table}/place`, { on: own });
+  const placed = await w.api("member", `/${table}/place`, { on: second });
   assert.deepEqual([placed.status, placed.body.code], [403, "table_read_only"]);
   // A create names its own table, never one that exists.
-  const aimed = await w.edit("member", table, { page_id: own, title: "Mine" });
+  const aimed = await w.edit("member", table, { page_id: second, title: "Mine" });
   assert.notEqual(aimed.status, 200);
   // An editor's agent may, with a key that can't manage sharing.
   await w.role(shared, "editor");
-  assert.equal((await w.insert("member", own, table, false)).status, 200);
+  assert.equal((await w.insert("member", second, table, false)).status, 200);
   await w.role(shared, "none");
   assert.equal((await w.read("member", table)).status, 404);
   assert.equal((await w.edit("member", table, { title: "Mine" })).status, 404);
-  // Their Page still shows it, to read.
-  assert.equal((await w.read("member", table, { page_id: own })).body.can_write, false);
+  // The owner still shares the second Page with them, to read the table there.
+  assert.equal((await w.read("member", table, { page_id: second })).body.can_write, false);
+  await w.role(second, "none");
+  assert.equal((await w.read("member", table, { page_id: second })).status, 404);
 });
 
 test("another Page shows a table live and read-only, for as long as it has a node for it", async (t) => {
@@ -194,14 +177,14 @@ test("delete_node takes the table off that Page once its last node is gone", asy
   assert.equal((await w.read("owner", table)).status, 200);
 });
 
-test("the owner sees and removes every Page that shows it, one they can't open included", async (t) => {
+test("the owner sees and removes every Page that shows it, and others learn only how many", async (t) => {
   const w = await tableWorld(t);
   const first = await w.page("Mine");
   await w.role(first, "viewer");
   const table = await w.makeOk("owner", first);
-  const other = await theirs(w, "Secret plans");
-  assert.equal((await w.insert("owner", other.id, table)).status, 200);
-  await other.as("none");
+  const other = await w.page("Other");
+  await w.role(other, "editor");
+  assert.equal((await w.insert("owner", other, table)).status, 200);
   const hidden = await w.page("Hidden");
   assert.equal((await w.insert("owner", hidden, table)).status, 200);
 
@@ -211,24 +194,23 @@ test("the owner sees and removes every Page that shows it, one they can't open i
     listed.body.places.map(({ page_id, title, home }) => [page_id, title, home]),
     [
       [first, "Mine", true],
-      [other.id, null, undefined],
+      [other, "Other", undefined],
       [hidden, "Hidden", undefined],
     ],
   );
-  assert.doesNotMatch(text(listed.body), /Secret plans/);
   // Anyone else learns only that there are Pages they can't open.
   const seen = await w.api("member", `/${table}/places`);
   assert.deepEqual(
     [seen.body.owner, seen.body.places.map(({ page_id }) => page_id), seen.body.hidden],
-    [false, [first, other.id], 1],
+    [false, [first, other], 1],
   );
   // Stopping it takes edit access to the Page or to the table.
   const off = (who, on) => w.api(who, `/${table}/place`, { on, remove: true });
   assert.equal((await off("member", hidden)).body.code, "table_read_only");
   assert.equal((await off("owner", hidden)).status, 200);
-  assert.equal((await off("owner", other.id)).status, 200);
+  assert.equal((await off("owner", other)).status, 200);
   await w.role(first, "none");
-  assert.equal((await w.read("member", table, { page_id: other.id })).status, 404);
+  assert.equal((await w.read("member", table, { page_id: other })).status, 404);
 });
 
 test("a table an editor makes is the Page owner's, and the editor's removal ends their access", async (t) => {

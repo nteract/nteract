@@ -148,6 +148,7 @@ export const TABLE_ERROR_CODES: readonly string[] = Object.freeze([
   "cell_changed",
   "column_type_mismatch",
   "table_read_only",
+  "table_outside_project",
   "table_full",
   "table_too_large",
   "table_rate_limited",

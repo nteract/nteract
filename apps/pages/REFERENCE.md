@@ -2946,23 +2946,37 @@ in, or its own Page when that is in no Project. The home's people are the table'
 The table's object keeps no access list. It asks the home's host at
 `/internal/table-access`, with the caller's own credentials, on every request.
 
-Any other Page can show the table. Its readers see it there, live and read-only.
-The object records which Pages those are, and asks one only when the request names
-it (`page_id`, or `page` on the feed). So a request asks two hosts at most, however
-many Pages show the table.
+A table never leaves its **root**: the Project its home is in, or its owner's Pages
+in no Project when its home is one of those. Another Page in that root can show the
+table, and its readers see it there, live and read-only. A Page outside it can't,
+whoever asks, the owner included. So someone removed from a Project, or from the
+organization it is shared with, has no Page of their own that still shows its
+tables.
+
+The object records which Pages show the table, and asks one only when the request
+names it (`page_id`, or `page` on the feed). So a request asks two Page hosts at
+most, however many Pages show the table.
 
 | | Home reader | Home editor | Reader or editor of a Page that shows it | Owner of the home |
 | --- | --- | --- | --- | --- |
 | Read rows and history | Yes | Yes | Yes, by naming that Page | Yes |
 | Edit and undo | No | Yes | No | Yes |
 | Open `/t/<table_id>` | Yes | Yes | No | Yes |
-| Show it on another Page they can edit | No | Yes | No | Yes |
+| Show it on another Page of its root they can edit | No | Yes | No | Yes |
 | Delete it | No | No | No | Yes |
 
 - `#homeFor` in [table-host.ts](worker/table-host.ts) picks the home when the table
   is made, and it never changes. The owner's Catalog says which Project the Page is
   in. Someone who can edit the Page and not its Project makes a table whose home is
   the Page.
+- `#inRoot` compares the two Pages' places in the owner's Catalog
+  (`/internal/location`), which has only that account's Pages. It is asked when the
+  table is put on a Page, and again when someone reads the table through that Page.
+  An answer is used for five seconds. A Page moved out of the root stops showing the
+  table to new reads then, and to open tabs when their lease ends. Moved back, it
+  shows the table again. A Catalog that can't answer lets nobody in through that
+  Page, and the home's people go on.
+- Showing a table outside its root is refused with `403 table_outside_project`.
 - Showing a table takes edit access to it and to the Page. It holds for
   `insert_node`, `set_view`, "Show it to them" and `/api/tables/<id>/place`. An `edit_page` that
   would show a table its caller can't edit is refused whole.
@@ -3020,8 +3034,8 @@ of its Pages, so a table that no Page shows isn't in this list. `read_table` wit
 the `project_id` names every table that belongs to the Project.
 
 The names come from the D1 table `pages_catalog_page_tables`
-([table-index.ts](worker/table-index.ts)), a projection of each table's title and
-`places`. The table's object reports a change after its answer. When D1 didn't
+([table-index.ts](worker/table-index.ts)), a projection of each table's title, home
+and `places`. Only tables whose home is in the listed Project are named. The table's object reports a change after its answer. When D1 didn't
 take it, the object's alarm sends it again a minute later. A table made before this projection, or
 under another `PAGES_CATALOG_INDEX` label, is listed once it is next used. Rows
 are read only for Pages the listing has checked the caller can open. `tables` is
@@ -5181,6 +5195,7 @@ the point of refusal:
 | `400 replace_match_too_large` | `replace_match` change exceeds diff budget with no unique-word split point |
 | `400 invalid_comment_selector` | Comment action on missing thread, message, or block (`thread_ids` batch adds `not_found_thread_ids`) |
 | `409 table_quota_exceeded` / `409 table_owner_quota_exceeded` | The account that would own a new live table is at its limit; carries `limit`, and `count` for the owner (see [Table limits](#table-limits)) |
+| `403 table_outside_project` | A live table was put on a Page outside the Project, or the loose Pages, it belongs to |
 | `429 table_rate_limited` | Too many edits, or too many rows written, to one live table; `retryable: true` with `retry_after_ms` |
 | `409 page_quota_exceeded` / `409 trash_capacity` | Account or Trash at capacity; both carry `limit` and `count` (see [Page quotas](#page-quotas)) |
 | `503 page_busy` | Page hit celld's per-cell request limit or Cloudflare overload (`retryable: true`, `retry_after_ms`) |

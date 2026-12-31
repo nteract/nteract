@@ -5,9 +5,15 @@
  *
  * Access. A table belongs to one Page, its home: the content of the Project it was
  * made in, or a Page in no Project. It keeps no access list. The home's host is
- * asked what the caller may do, with their own credentials, on each request. Any
- * other Page that shows the table lets its readers see it, never change it, and is
- * asked only when a request names it.
+ * asked what the caller may do, with their own credentials, on each request.
+ * Another Page that shows the table lets its readers see it, never change it, and
+ * is asked only when a request names it.
+ *
+ * Root. A table never leaves the Project its home is in, or its owner's Pages in no
+ * Project when its home is one of those. A Page outside that root can't show it,
+ * whoever asks, the owner included. The owner's Catalog says where a Page is. It is
+ * asked when the table is put on a Page and again when someone reads it there, so a
+ * Page that is moved out stops showing it.
  *
  * Owner. A table's owner is the owner of its home, recorded once and never
  * changed. The owner can also see every Page that shows it, and delete it.
@@ -108,6 +114,12 @@ const TABLE_RATES = Object.freeze({
   pageBurst: 240,
 });
 
+/** How long an answer about where a Page is may be used again. Everyone who opens
+ * the table on one Page then costs its owner's Catalog one request. */
+const ROOT_MS = 5_000;
+/** The root of a Page in no Project. */
+const LOOSE = "loose";
+
 /** Pages one listing of a table's Pages names. The rest are counted. */
 const PLACES_NAMED = 50;
 
@@ -138,6 +150,14 @@ const unavailable = (message = "This table is temporarily unavailable") =>
   Object.assign(new HttpError(503, message, "table_unavailable"), { retryable: true });
 const needsPageEdit = () =>
   new HttpError(403, "You need edit access to a Page to put a table on it", "table_read_only");
+const outside = (inProject: boolean) =>
+  new HttpError(
+    403,
+    inProject
+      ? "This table belongs to a Project, and only Pages in that Project can show it. Make a table in this Page's Project instead."
+      : "This table belongs to a Page in no Project, and only its owner's other Pages in no Project can show it. Make a table on this Page instead.",
+    "table_outside_project",
+  );
 /** A table refusal with its status, code and details for the caller. */
 export function tableRefusal(error: unknown): unknown {
   if (!(error instanceof TableRefusal)) return error;
@@ -156,6 +176,8 @@ export class LiveTable {
   #whole: { seq: number; frames: string[] } | undefined;
   /** Creates and the alarm, one at a time. `page-gone` never waits here. */
   readonly #queue: ReturnType<typeof serialQueue>;
+  /** Where Pages were when last asked, by page_id (`#rootOf`). */
+  readonly #roots = new Map<string, { until: number; root: Promise<string | null> }>();
   /** The report to the catalog index that is running, if one is. */
   #listing: Promise<void> | undefined;
 
@@ -251,6 +273,7 @@ export class LiveTable {
           ? await reportTablePlaces(this.env, this.ctx, {
               tableId: this.tableId,
               title: this.store.title,
+              home: this.store.homeProject ?? this.store.home,
               pageIds,
             })
           : await deleteTableIndex(this.env, this.ctx, this.tableId);
@@ -296,9 +319,48 @@ export class LiveTable {
     return null;
   }
 
+  /** The root a Page is in: its Project's id, or LOOSE. Null for a Page that isn't
+   * the table owner's, which their Catalog doesn't have. */
+  async #locate(pageId: string): Promise<string | null> {
+    const response = await this.env.CATALOGS.getByName(String(this.#owner)).fetch(
+      new Request("https://pages.internal/internal/location", {
+        method: "POST",
+        body: JSON.stringify({ page_id: pageId }),
+      }),
+    );
+    const location: unknown = await response.json().catch(() => undefined);
+    if (response.status === 404) return null;
+    if (!response.ok || !isMap(location)) throw unavailable();
+    // A Page whose place can't be worked out is in no root.
+    if (location.complete !== true) return null;
+    return typeof location.space_id === "string" ? location.space_id : LOOSE;
+  }
+  #rootOf(pageId: string): Promise<string | null> {
+    const now = Date.now();
+    const held = this.#roots.get(pageId);
+    if (held && held.until > now) return held.root;
+    for (const [id, { until }] of this.#roots) if (until <= now) this.#roots.delete(id);
+    const root = this.#locate(pageId);
+    const entry = { until: now + ROOT_MS, root };
+    this.#roots.set(pageId, entry);
+    root.catch(() => {
+      if (this.#roots.get(pageId) === entry) this.#roots.delete(pageId);
+    });
+    return root;
+  }
+  /** Whether `pageId` is in the table's root, and so may show it. */
+  async #inRoot(pageId: string): Promise<boolean> {
+    const { home, homeProject } = this.store;
+    const [root, page] = await Promise.all([
+      homeProject ?? this.#rootOf(home),
+      this.#rootOf(pageId),
+    ]);
+    return page !== null && page === root;
+  }
+
   /** What the caller may do. The table belongs to one Page, its home, and has that
-   * Page's people. Any other Page that shows it lets its readers see it, and only
-   * the one they name (`hint`) is asked. */
+   * Page's people. Another Page in its root that shows it lets its readers see it,
+   * and only the one they name (`hint`) is asked. */
   async #access(
     request: Request,
     { hint, need }: { hint?: unknown; need: "read" | "write" },
@@ -307,13 +369,18 @@ export class LiveTable {
     const { home: homeId } = this.store;
     const shown = hint !== homeId && this.store.isOn(hint);
     let failure: unknown;
-    const ask = (pageId: string) =>
-      this.#ask(request, pageId).catch((error) => {
+    const settle = <T>(answer: Promise<T>) =>
+      answer.catch((error) => {
         if (error instanceof HttpError && error.status === 401) throw error;
         failure ??= error;
         return null;
       });
-    const [home, via] = await Promise.all([ask(homeId), shown ? ask(hint as string) : null]);
+    const [home, page, inRoot] = await Promise.all([
+      settle(this.#ask(request, homeId)),
+      shown ? settle(this.#ask(request, hint as string)) : null,
+      shown ? settle(this.#inRoot(hint as string)) : null,
+    ]);
+    const via = inRoot ? page : null;
     let access: Access | undefined;
     if (home) access = { actor: home.actor, canWrite: home.can_write, home, via };
     else if (via?.shows) access = { actor: via.actor, canWrite: false, home, via };
@@ -777,8 +844,8 @@ export class LiveTable {
     return { ...about, ...store.query(only(args, TABLE_QUERY_FIELDS) as TableQuery) };
   }
 
-  /** Show the table on a Page, or stop. Showing it takes edit access to both, and
-   * stopping takes edit access to either. `check` answers as showing it would, and
+  /** Show the table on a Page of its root, or stop. Showing it takes edit access to
+   * both, and stopping takes edit access to either. `check` answers as showing it would, and
    * changes nothing. */
   async #place(request: Request, args: Record<string, unknown>) {
     const { on } = args;
@@ -801,8 +868,12 @@ export class LiveTable {
         "You can see this table but not change it, so you can't show it on another Page. Ask someone who can edit it.",
         "table_read_only",
       );
+    // Before its root, or this would say where a Page they can't open is.
+    if (!(via ?? (await this.#ask(request, on)))?.can_write) throw needsPageEdit();
+    this.#roots.clear();
+    if (!(await this.#inRoot(on)))
+      throw outside(!!this.store.homeProject || (await this.#rootOf(this.store.home)) !== LOOSE);
     if (args.check !== true) await this.#show(request, on);
-    else if (!(via ?? (await this.#ask(request, on)))?.can_write) throw needsPageEdit();
     return done;
   }
 
@@ -870,8 +941,8 @@ export class LiveTable {
       can_write: access.canWrite,
       owner,
       can_open: !!access.home || owner,
-      // Of a Page they can't open, anyone else is told nothing.
-      placed: !hint || hint === store.home || (owner ? store.isOn(hint) : !!access.via),
+      // Of a Page they can't open, or one outside the root, it isn't.
+      placed: !hint || hint === store.home || !!access.via,
       resumed: !!since,
     });
     if (since) send(socket, { t: "missed", seq: store.seq, change: since });

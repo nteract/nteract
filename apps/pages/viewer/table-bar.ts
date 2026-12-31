@@ -5,6 +5,7 @@
  */
 import type { Subscription } from "rxjs";
 import { tablePath } from "../shared/routes.ts";
+import type { RequestError } from "./request.ts";
 import { diagramIcon } from "./diagram-icons.ts";
 import type { TableAccess } from "./table-feed.ts";
 import type { LiveTableSources } from "./table-source.ts";
@@ -41,7 +42,11 @@ export function tableBar({
     share.disabled = true;
     tables
       .place(tableId)
-      .catch((error: Error) => (said.textContent = `${error.message} `))
+      .catch((error: RequestError) => {
+        said.textContent = `${error.message} `;
+        // No second try changes which Project this Page is in.
+        share.hidden = error.code === "table_outside_project";
+      })
       .finally(() => (share.disabled = false));
   });
   let following: Subscription | undefined;

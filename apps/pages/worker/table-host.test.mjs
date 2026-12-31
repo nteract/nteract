@@ -43,7 +43,12 @@ function world(t, pages) {
         },
       }),
     },
-    CATALOGS: { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) },
+    // Every Page is ada's, in no Project.
+    CATALOGS: {
+      getByName: () => ({
+        fetch: async () => Response.json({ ok: true, complete: true, space_id: null }),
+      }),
+    },
     TABLES: {
       getByName: (id) => {
         let host = tables.get(id);

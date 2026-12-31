@@ -13,6 +13,9 @@ const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const RUNS = `tbl_${"1".repeat(32)}`;
 const PAPERS = `tbl_${"2".repeat(32)}`;
 const at = (hour) => `2026-12-08T${String(hour).padStart(2, "0")}:00:00.000Z`;
+/** The Project every Page here is in. */
+const LAB = "prj_00000000-0000-4000-8000-000000000001";
+const inLab = (home) => home === LAB;
 const ROWS = "SELECT page_id, table_id, title FROM pages_catalog_page_tables ORDER BY 1, 2";
 
 async function catalog(t) {
@@ -20,11 +23,11 @@ async function catalog(t) {
   await migrateCatalogIndex(db);
   const env = { DB: db, PAGES_CATALOG_INDEX: "1" };
   const report = (tableId, title, pages, now) =>
-    reportTablePlaces(env, ctx, { tableId, title, pageIds: pages.map(id), now });
+    reportTablePlaces(env, ctx, { tableId, title, home: LAB, pageIds: pages.map(id), now });
   /** `[page number, titles]` for each Page a listing of `pages` gives tables. */
   const listed = async (...pages) => {
     const rows = pages.map((n) => ({ n, page_id: id(n) }));
-    await attachTables({ env, ctx }, rows);
+    await attachTables({ env, ctx }, inLab, rows);
     return rows.flatMap(({ n, tables }) => (tables ? [[n, tables.map((x) => x.title)]] : []));
   };
   return { db, env, report, listed };
@@ -39,7 +42,7 @@ test("a table is on each of its Pages, and only the Pages asked about carry it",
     [2, ["Runs"]],
   ]);
   const [row] = [{ page_id: id(2) }];
-  await attachTables({ env, ctx }, [row]);
+  await attachTables({ env, ctx }, inLab, [row]);
   assert.deepEqual(row.tables, [{ table_id: RUNS, title: "Runs" }]);
 });
 
@@ -89,7 +92,7 @@ test("without the index, or with a broken one, nothing fails", async (t) => {
   await report(RUNS, "Runs", [1]);
   const off = { ...env, PAGES_CATALOG_INDEX: undefined };
   const rows = [{ page_id: id(1) }];
-  await attachTables({ env: off, ctx }, rows);
+  await attachTables({ env: off, ctx }, inLab, rows);
   assert.deepEqual(rows, [{ page_id: id(1) }]);
   assert.equal(await deleteTableIndex(off, ctx, RUNS), false);
   db.sqlite.exec("DROP TABLE pages_catalog_page_tables");

@@ -8,9 +8,9 @@
 // (catalog-index.ts `tombstoneStatements`). A cleared table fills again as each
 // live table is next used under a new PAGES_CATALOG_INDEX label.
 //
-// A row grants nothing. `attachTables` reads rows only for Pages a listing has
-// already checked the caller can open, and whoever can open a Page can read the
-// tables on it.
+// A row grants nothing. `attachTables` reads rows only for Pages of one Project
+// that a listing has already checked the caller can open, and only for tables whose
+// home is in that Project, since no other Page can show them (table-host.ts).
 import { logFailure } from "./auth.ts";
 import {
   catalogIndexDatabase,
@@ -51,9 +51,17 @@ export function reportTablePlaces(
   {
     tableId,
     title,
+    home,
     pageIds,
     now = new Date().toISOString(),
-  }: { tableId: string; title: string; pageIds: readonly string[]; now?: string },
+  }: {
+    tableId: string;
+    title: string;
+    /** The Project it belongs to, or the Page. */
+    home: string;
+    pageIds: readonly string[];
+    now?: string;
+  },
 ): Promise<boolean> {
   if (!pageIds.length) return deleteTableIndex(env, ctx, tableId);
   const pages = JSON.stringify(pageIds);
@@ -67,15 +75,15 @@ export function reportTablePlaces(
       .bind(tableId, now, pages),
     db
       .prepare(
-        `INSERT INTO pages_catalog_page_tables (page_id, table_id, title, updated_at)
-        SELECT place.value, ?1, ?2, ?3 FROM json_each(?4) AS place
+        `INSERT INTO pages_catalog_page_tables (page_id, table_id, title, home, updated_at)
+        SELECT place.value, ?1, ?2, ?5, ?3 FROM json_each(?4) AS place
         WHERE NOT EXISTS
           (SELECT 1 FROM pages_catalog_pages WHERE page_id = place.value AND state = 'deleted')
         ON CONFLICT (page_id, table_id) DO UPDATE SET
-          title = excluded.title, updated_at = excluded.updated_at
+          title = excluded.title, home = excluded.home, updated_at = excluded.updated_at
         WHERE excluded.updated_at >= pages_catalog_page_tables.updated_at`,
       )
-      .bind(tableId, title, now, pages),
+      .bind(tableId, title, now, pages, home),
   ]);
 }
 
@@ -90,11 +98,14 @@ export function deleteTableIndex(
   ]);
 }
 
-/** Set `tables` on each listed Page that has some, by title. `pages` must
- * already be checked against the caller's access. Best effort: a listing never
- * fails for want of table names. */
+/** Set `tables` on each of a Project's listed Pages that has some, by title. `pages`
+ * must already be checked against the caller's access. `inProject` says whether a
+ * table's home, a Project's id or a Page's, is that Project or in it, from the
+ * locations the listing read. Best effort: a listing never fails for want of table
+ * names. */
 export async function attachTables(
   host: { env: CatalogEnv; ctx: RequestContext },
+  inProject: (home: string) => boolean,
   pages: { page_id: string; tables?: ListedTable[] }[],
 ): Promise<void> {
   if (!pages.length || catalogIndexEpoch(host.env) === null) return;
@@ -103,7 +114,7 @@ export async function attachTables(
       const db = await catalogIndexDatabase(host.env, host.ctx);
       return db
         .prepare(
-          `SELECT page_id, table_id, title FROM pages_catalog_page_tables
+          `SELECT page_id, table_id, title, home FROM pages_catalog_page_tables
           WHERE page_id IN (SELECT value FROM json_each(?))
           ORDER BY title COLLATE NOCASE, table_id`,
         )
@@ -112,7 +123,9 @@ export async function attachTables(
     };
     const { results = [] } = await withTimeout(read(), catalogIndexTimeouts.read);
     const listed = new Map<string, ListedTable[]>();
-    for (const { page_id, table_id, title } of results as ({ page_id: string } & ListedTable)[]) {
+    type Row = { page_id: string; home: string } & ListedTable;
+    for (const { page_id, table_id, title, home } of results as Row[]) {
+      if (!inProject(home)) continue;
       const tables = listed.get(page_id);
       if (tables) tables.push({ table_id, title });
       else listed.set(page_id, [{ table_id, title }]);

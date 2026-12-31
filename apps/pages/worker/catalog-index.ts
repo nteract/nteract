@@ -588,6 +588,8 @@ export const CATALOG_MIGRATIONS = Object.freeze([
         page_id TEXT NOT NULL,
         table_id TEXT NOT NULL,
         title TEXT NOT NULL,
+        -- The Project the table belongs to, or the Page when it belongs to one.
+        home TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (page_id, table_id)
       )`,
