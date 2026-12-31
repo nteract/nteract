@@ -167,6 +167,10 @@ export class EventsHost {
   /** When this object sent its last challenges. One object serves the
    * account, so losing the count with the object only resets a minute. */
   #challenges: number[] = [];
+  /** Subscriptions whose `gap` send already failed for a given `skippedGen`,
+   * so we do not resend a gap on every batch wake; refresh still reports
+   * `truncated: true`, and any newer skip bumps `skippedGen`. */
+  #gapFailed = new Map<string, number>();
   #exists = false;
 
   constructor(options: EventsHostOptions) {
@@ -421,11 +425,13 @@ export class EventsHost {
       // A live subscription keeps its place whatever cursor the client sends.
       position: held?.position ?? (cursor === null || lost ? position : cursor),
       skipped: false,
+      skippedGen: 0,
       lastDeliveryAt: held?.lastDeliveryAt ?? null,
       lastError: held?.lastError ?? null,
       failedSince: held?.failedSince ?? null,
     };
     writeSubscription(this.storage, subscription);
+    this.#gapFailed.delete(id);
     const oldest = !held && input.maxAgeMs !== undefined ? now - input.maxAgeMs : null;
     this.#publishTo(subscription, oldest, projectPages);
     const stored = readSubscription(this.storage, id, now) ?? subscription;
@@ -448,7 +454,8 @@ export class EventsHost {
         }),
     };
     // The answer tells the client of the gap, so the next one is a new gap.
-    if (stored.skipped) writeSubscription(this.storage, { ...stored, skipped: false });
+    if (stored.skipped)
+      writeSubscription(this.storage, { ...stored, skipped: false, skippedGen: 0 });
     await this.#arm();
     return result;
   }
@@ -459,6 +466,7 @@ export class EventsHost {
     const input = this.#parse(params, "unsubscribe");
     const id = await webhookSubscriptionId(caller.principal, input);
     const ended = this.active && deleteSubscription(this.storage, id);
+    this.#gapFailed.delete(id);
     if (!ended && caller.beta)
       throw new EventsRefusal("not_found", "No such subscription", { kind: "subscription" });
     return {};
@@ -575,24 +583,61 @@ export class EventsHost {
   async publish(name: EventName): Promise<void> {
     try {
       if (!this.active || !eventWebhooksEnabled(this.options.env)) return;
-      let queued = 0;
+      // Resolve every referenced Project before mutating subscriptions so the
+      // enqueue/delete pass runs synchronously over fresh snapshots with no
+      // interleaving `await`s.
       const projects = new Map<string, readonly string[] | null>();
-      for (const subscription of liveSubscriptions(this.storage, this.now(), name)) {
+      let subscriptions: Subscription[] = [];
+      let awaited = false;
+      for (let pass = 0; pass < 3; pass++) {
+        subscriptions = liveSubscriptions(this.storage, this.now(), name);
+        awaited = false;
+        const missing = [
+          ...new Set(
+            subscriptions.flatMap((sub) => {
+              const id = sub.arguments.project_id;
+              return id !== undefined && !projects.has(id) ? [id] : [];
+            }),
+          ),
+        ];
+        if (missing.length === 0) break;
+        const resolved = await boundedMap(
+          missing,
+          eventBounds.concurrency,
+          async (projectId): Promise<[string, readonly string[] | null]> => [
+            projectId,
+            await this.#projectPages(projectId),
+          ],
+        );
+        for (const [projectId, pages] of resolved) projects.set(projectId, pages);
+        awaited = true;
+      }
+      if (awaited) subscriptions = liveSubscriptions(this.storage, this.now(), name);
+
+      let queued = 0;
+      const terminated: Subscription[] = [];
+      for (const subscription of subscriptions) {
         let projectPages: readonly string[] | null = null;
         if (subscription.arguments.project_id !== undefined) {
           const projectId = subscription.arguments.project_id;
-          if (!projects.has(projectId))
-            projects.set(projectId, await this.#projectPages(projectId));
+          if (!projects.has(projectId)) continue;
           projectPages = projects.get(projectId) ?? null;
           if (projectPages === null) {
-            await this.#terminate(subscription);
+            if (deleteSubscription(this.storage, subscription.id)) {
+              this.#gapFailed.delete(subscription.id);
+              if (subscription.beta) terminated.push(subscription);
+            }
             continue;
           }
         }
         queued += this.#publishTo(subscription, null, projectPages);
       }
-      if (queued || skippedBetaSubscriptions(this.storage, this.now()).length > 0)
-        await this.#arm();
+      const needsGap = skippedBetaSubscriptions(this.storage, this.now()).some(
+        (row) => this.#gapFailed.get(row.id) !== row.skippedGen,
+      );
+      if (queued || needsGap) await this.#arm(needsGap ? this.now() : null);
+      if (terminated.length > 0)
+        await boundedMap(terminated, eventBounds.concurrency, (sub) => this.#sendTerminated(sub));
     } catch (error) {
       this.options.onError?.(error);
     }
@@ -619,8 +664,9 @@ export class EventsHost {
     }
   }
 
-  async #arm() {
-    const at = nextDue(this.storage);
+  async #arm(soonest: number | null = null) {
+    const due = nextDue(this.storage);
+    const at = due === null ? soonest : soonest === null ? due : Math.min(due, soonest);
     if (at !== null) await this.options.arm(Math.max(at, this.now()));
   }
 
@@ -630,23 +676,27 @@ export class EventsHost {
    */
   async deliver(): Promise<void> {
     if (!this.active) return;
+    let recheckAt: number | null = null;
     try {
       expire(this.storage, this.now());
       if (eventWebhooksEnabled(this.options.env)) {
         const due = dueDeliveries(this.storage, this.now(), eventBounds.batch);
-        const skippedBefore = skippedBetaSubscriptions(this.storage, this.now());
-        const subscriptions = await this.#admitted([
+        const skippedBefore = skippedBetaSubscriptions(this.storage, this.now()).filter(
+          (row) => this.#gapFailed.get(row.id) !== row.skippedGen,
+        );
+        const { admitted: subscriptions, recheck } = await this.#admitted([
           ...due.map((row) => row.subscriptionId),
           ...skippedBefore.map((row) => row.id),
         ]);
+        if (recheck) recheckAt = this.now() + eventBounds.recheckMs;
         await boundedMap(due, eventBounds.concurrency, (delivery) => {
           const subscription = subscriptions.get(delivery.subscriptionId);
           return subscription ? this.#attempt(subscription, delivery) : undefined;
         });
         // Notify beta subscribers of any gap (queue overflow or abandoned
         // delivery) without waiting for their next refresh.
-        const gapped = skippedBetaSubscriptions(this.storage, this.now()).filter((row) =>
-          subscriptions.has(row.id),
+        const gapped = skippedBetaSubscriptions(this.storage, this.now()).filter(
+          (row) => subscriptions.has(row.id) && this.#gapFailed.get(row.id) !== row.skippedGen,
         );
         await boundedMap(gapped, eventBounds.concurrency, (subscription) =>
           this.#sendGap(subscription),
@@ -663,11 +713,14 @@ export class EventsHost {
       await this.options.arm(this.now() + eventBounds.recheckMs);
       return;
     }
-    await this.#arm();
+    await this.#arm(recheckAt);
   }
 
-  /** The subscriptions among `ids` whose grant still stands. */
-  async #admitted(ids: readonly string[]): Promise<Map<string, Subscription>> {
+  /** The subscriptions among `ids` whose grant still stands, and whether any
+   * grant check was inconclusive and needs a retry alarm. */
+  async #admitted(
+    ids: readonly string[],
+  ): Promise<{ admitted: Map<string, Subscription>; recheck: boolean }> {
     const now = this.now();
     const wanted = new Set(ids);
     const subscriptions = liveSubscriptions(this.storage, now).filter(({ id }) => wanted.has(id));
@@ -689,20 +742,28 @@ export class EventsHost {
       ),
     );
     const admitted = new Map<string, Subscription>();
+    const terminated: Subscription[] = [];
+    let recheck = false;
     for (const subscription of subscriptions) {
       const stands = subscription.grantId === null || standing.get(subscription.grantId);
       if (stands) admitted.set(subscription.id, subscription);
-      else if (stands === null)
+      else if (stands === null) {
         postpone(this.storage, subscription.id, now, now + eventBounds.recheckMs);
-      else await this.#terminate(subscription);
+        recheck = true;
+      } else if (deleteSubscription(this.storage, subscription.id)) {
+        this.#gapFailed.delete(subscription.id);
+        if (subscription.beta) terminated.push(subscription);
+      }
     }
-    return admitted;
+    if (terminated.length > 0)
+      await boundedMap(terminated, eventBounds.concurrency, (sub) => this.#sendTerminated(sub));
+    return { admitted, recheck };
   }
 
-  /** End a subscription whose access is gone. A beta endpoint is told once;
-   * the draft has no such message. */
-  async #terminate(subscription: Subscription) {
-    if (!deleteSubscription(this.storage, subscription.id) || !subscription.beta) return;
+  /** Tell a beta endpoint once that its subscription ended; the draft has no
+   * such message. Callers must delete the subscription synchronously first. */
+  async #sendTerminated(subscription: Subscription) {
+    if (!subscription.beta) return;
     await this.options.send(
       subscription.url,
       await this.#sign(
@@ -717,17 +778,26 @@ export class EventsHost {
   }
 
   /** Tell a beta webhook subscriber that events were skipped between
-   * refreshes. On a 2xx acknowledgement the gap is cleared; on failure it
-   * stays set so the next refresh still reports `truncated: true`. */
+   * refreshes. On a 2xx acknowledgement the gap is cleared (unless a newer
+   * skip landed while the send was in flight); on failure it stays set so the
+   * next refresh still reports `truncated: true`. */
   async #sendGap(subscription: Subscription) {
-    if (!subscription.beta) return;
-    const cursor = encodeCursor(watermark(this.storage.sql, subscription));
+    const current = readSubscription(this.storage, subscription.id, this.now());
+    if (!current || !current.beta || current.skippedGen === 0) return;
+    const cursor = encodeCursor(watermark(this.storage.sql, current));
     const answer = await this.options.send(
-      subscription.url,
-      await this.#sign(subscription, random("msg_gap_"), JSON.stringify({ type: "gap", cursor })),
+      current.url,
+      await this.#sign(current, random("msg_gap_"), JSON.stringify({ type: "gap", cursor })),
     );
-    if (!("failure" in answer) && answer.status >= 200 && answer.status <= 299)
-      clearSkipped(this.storage, subscription.id);
+    if (!("failure" in answer) && answer.status >= 200 && answer.status <= 299) {
+      this.#gapFailed.delete(current.id);
+      clearSkipped(this.storage, current.id, current.skippedGen);
+      recordOutcome(this.storage, current.id, { failure: null, abandoned: false, now: this.now() });
+      return;
+    }
+    this.#gapFailed.set(current.id, current.skippedGen);
+    const failure = "failure" in answer ? answer.failure : failureOf(answer.status);
+    recordOutcome(this.storage, current.id, { failure, abandoned: false, now: this.now() });
   }
 
   #sign(subscription: Subscription, messageId: string, body: string) {

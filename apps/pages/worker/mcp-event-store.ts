@@ -41,6 +41,9 @@ export type Subscription = {
   expiresAt: number;
   position: number;
   skipped: boolean;
+  /** Monotonic skip generation (> 0 when skipped). Used to avoid clearing a
+   * newer skip when an earlier `gap` envelope is acknowledged. */
+  skippedGen: number;
   lastDeliveryAt: number | null;
   lastError: WebhookFailure | null;
   failedSince: number | null;
@@ -270,6 +273,7 @@ const subscriptionOf = (row: SubscriptionRow): Subscription => ({
   expiresAt: row.expires_at,
   position: row.position,
   skipped: Boolean(row.skipped),
+  skippedGen: row.skipped,
   lastDeliveryAt: row.last_delivery_at,
   lastError: row.last_error as WebhookFailure | null,
   failedSince: row.failed_since,
@@ -311,14 +315,19 @@ export const skippedBetaSubscriptions = (storage: EventsStorage, now: number): S
   storage.sql
     .exec<SubscriptionRow>(
       `SELECT * FROM mcp_event_subscriptions
-      WHERE expires_at > ? AND beta = 1 AND skipped = 1 ORDER BY created_at, id`,
+      WHERE expires_at > ? AND beta = 1 AND skipped > 0 ORDER BY created_at, id`,
       now,
     )
     .toArray()
     .map(subscriptionOf);
 
-export const clearSkipped = (storage: EventsStorage, id: string) =>
-  storage.sql.exec("UPDATE mcp_event_subscriptions SET skipped = 0 WHERE id = ?", id);
+/** Clear `skipped` only when no newer skip landed since `expectedGen`. */
+export const clearSkipped = (storage: EventsStorage, id: string, expectedGen: number) =>
+  storage.sql.exec(
+    "UPDATE mcp_event_subscriptions SET skipped = 0 WHERE id = ? AND skipped = ?",
+    id,
+    expectedGen,
+  );
 
 export function writeSubscription(storage: EventsStorage, subscription: Subscription) {
   storage.sql.exec(
@@ -338,7 +347,7 @@ export function writeSubscription(storage: EventsStorage, subscription: Subscrip
     subscription.createdAt,
     subscription.expiresAt,
     subscription.position,
-    subscription.skipped ? 1 : 0,
+    subscription.skipped ? Math.max(1, subscription.skippedGen) : 0,
     subscription.lastDeliveryAt,
     subscription.lastError,
     subscription.failedSince,
@@ -401,6 +410,11 @@ export function enqueue(
 ) {
   const { sql } = storage;
   storage.transactionSync(() => {
+    if (
+      sql.exec("SELECT 1 FROM mcp_event_subscriptions WHERE id = ?", subscriptionId).toArray()
+        .length === 0
+    )
+      return;
     for (const event of events)
       sql.exec(
         `INSERT INTO mcp_event_deliveries
@@ -426,7 +440,9 @@ export function enqueue(
           .toArray().length
       : 0;
     sql.exec(
-      "UPDATE mcp_event_subscriptions SET position = ?, skipped = max(skipped, ?) WHERE id = ?",
+      `UPDATE mcp_event_subscriptions
+      SET position = ?, skipped = CASE WHEN ? THEN skipped + 1 ELSE skipped END
+      WHERE id = ?`,
       position,
       skipped || dropped ? 1 : 0,
       subscriptionId,
@@ -515,7 +531,8 @@ export function recordOutcome(
     );
   else
     storage.sql.exec(
-      `UPDATE mcp_event_subscriptions SET last_error = ?, skipped = max(skipped, ?),
+      `UPDATE mcp_event_subscriptions
+      SET last_error = ?, skipped = CASE WHEN ? THEN skipped + 1 ELSE skipped END,
         failed_since = coalesce(failed_since, ?) WHERE id = ?`,
       failure,
       abandoned ? 1 : 0,

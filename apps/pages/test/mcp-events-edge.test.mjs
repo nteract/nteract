@@ -219,15 +219,37 @@ test("a host failure is an internal error that repeats nothing the host said", a
 
 test("Mcp-Name is required for beta clients and optional for draft clients", async () => {
   const invoke = async () => Response.json({});
-  const poll = (era, headers) =>
-    rpc(era, "events/poll", { name: "page.updated" }, { invoke, headers });
-  // Beta (io.modelcontextprotocol/events): required per SEP-3415.
-  assert.equal((await poll("beta", { "Mcp-Name": undefined })).error.code, -32020);
+  const poll = (era, headers, params = { name: "page.updated" }) =>
+    rpc(era, "events/poll", params, { invoke, headers });
+  // Beta (io.modelcontextprotocol/events): required per SEP-3415 with HTTP 400 + mismatch data.
+  const missing = await poll("beta", { "Mcp-Name": undefined });
+  assert.equal(missing.status, 400);
+  assert.equal(missing.error.code, -32020);
+  assert.equal(missing.error.data.mismatch.header, "(missing)");
   assert.ok((await poll("beta", { "Mcp-Name": "page.updated" })).result);
   assert.ok((await poll("beta", { "Mcp-Name": `=?base64?${btoa("page.updated")}?=` })).result);
-  assert.equal((await poll("beta", { "Mcp-Name": "comment.created" })).error.code, -32020);
-  // Modern draft (e.g. ChatGPT over 2026-07-28): omitted allowed, mismatch rejected.
+  const badBase64 = await poll("beta", { "Mcp-Name": "=?base64?!!!?=" });
+  assert.equal(badBase64.status, 400);
+  assert.equal(badBase64.error.code, -32020);
+  const mismatched = await poll("beta", { "Mcp-Name": "comment.created" });
+  assert.equal(mismatched.status, 400);
+  assert.equal(mismatched.error.code, -32020);
+  assert.equal(mismatched.error.data.mismatch.header, "comment.created");
+  // When params.name is absent, Mcp-Name is not required so the host can return not_found (-32023).
+  const noName = await rpc(
+    "beta",
+    "events/poll",
+    {},
+    {
+      headers: { "Mcp-Name": undefined },
+      invoke: async () => refusalResponse(new EventsRefusal("not_found", "Unknown event")),
+    },
+  );
+  assert.equal(noName.error.code, -32023);
+  // Modern draft (e.g. ChatGPT over 2026-07-28): omitted allowed, mismatch rejected with HTTP 400.
   assert.ok((await poll("modern")).result);
   assert.ok((await poll("modern", { "Mcp-Name": "page.updated" })).result);
-  assert.equal((await poll("modern", { "Mcp-Name": "comment.created" })).error.code, -32020);
+  const draftMismatch = await poll("modern", { "Mcp-Name": "comment.created" });
+  assert.equal(draftMismatch.status, 400);
+  assert.equal(draftMismatch.error.code, -32020);
 });

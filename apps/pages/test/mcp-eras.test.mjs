@@ -627,6 +627,11 @@ test("resources/templates/list advertises Page and Project URI templates and res
     calls.push({ operation, args, options });
     return Response.json({ project_id: args.project_id, title: "Launch" });
   };
+  const readBare = await exchange(modern("resources/read", { uri: projectUri }), invoke);
+  assert.equal(readBare.status, 200);
+  assert.equal(readBare.body.result.contents[0].uri, projectUri);
+  assert.equal(JSON.parse(readBare.body.result.contents[0].text).project_id, projectId);
+
   const read = await exchange(modern("resources/read", { uri: `${projectUri}/Launch` }), invoke);
   assert.equal(read.status, 200);
   assert.equal(read.body.result.contents[0].uri, `${projectUri}/Launch`);
@@ -637,5 +642,29 @@ test("resources/templates/list advertises Page and Project URI templates and res
       args: { project_id: projectId },
       options: { kind: "resource", client: clientInfo },
     },
+    {
+      operation: "read_page",
+      args: { project_id: projectId },
+      options: { kind: "resource", client: clientInfo },
+    },
   ]);
+
+  // Malformed or cross-origin Project URIs are rejected without invoking the host.
+  for (const badUri of [
+    `${projectUri}/`,
+    `${projectUri}?foo=1`,
+    `${projectUri}#section`,
+    `${projectUri}/view`,
+    `https://other.example/project/${projectId}`,
+    "https://pages.example/project/not-a-uuid",
+  ]) {
+    const rejected = await exchange(modern("resources/read", { uri: badUri }), async () =>
+      assert.fail(`must not invoke host for ${badUri}`),
+    );
+    assert.ok(rejected.body.error, `rejects ${badUri}`);
+  }
+  const denied = await exchange(modern("resources/read", { uri: projectUri }), async () =>
+    Response.json({ code: "forbidden" }, { status: 403 }),
+  );
+  assert.match(denied.body.error.message, /Project access denied/);
 });

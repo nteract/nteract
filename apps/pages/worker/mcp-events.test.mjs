@@ -724,17 +724,22 @@ test("beta webhook subscribers receive a signed gap envelope on overflow or aban
     false,
   );
 
-  // When the gap envelope itself fails, skipped remains set so refresh reports truncated: true.
+  // When the gap envelope itself fails, skipped remains set so refresh reports truncated: true
+  // and deliveryStatus records the failure without resending gap on every batch wake.
   const failedGap = world(t);
   await failedGap.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
   failedGap.endpoint.reply = () => ({ status: 503 });
   await failedGap.comment(PAGE, "t1", "m1");
   await failedGap.run(10 * 60_000);
-  assert.ok(failedGap.sent.some(({ body }) => body.type === "gap"));
-  assert.equal(
-    (await failedGap.subscribe({ arguments: { page_id: PAGE } }, { beta: true })).truncated,
-    true,
-  );
+  assert.equal(failedGap.sent.filter(({ body }) => body.type === "gap").length, 1);
+  // A subsequent normal delivery batch does not resend the same failed gap generation.
+  failedGap.endpoint.reply = ({ body }) =>
+    body.type === "gap" ? { status: 503 } : { status: 204 };
+  await failedGap.comment(PAGE, "t2", "m2");
+  await failedGap.run();
+  assert.equal(failedGap.sent.filter(({ body }) => body.type === "gap").length, 1);
+  const refreshed = await failedGap.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
+  assert.equal(refreshed.truncated, true);
 
   // Draft (ChatGPT) never receives gap control envelopes; it learns via truncated on refresh.
   const draft = world(t);
@@ -751,4 +756,159 @@ test("beta webhook subscribers receive a signed gap envelope on overflow or aban
     (await draft.subscribe({ arguments: { page_id: PAGE } }, { beta: false })).truncated,
     true,
   );
+});
+
+test("gap acknowledgement does not clear a newer skip, and inconclusive grants re-arm for gaps", async (t) => {
+  // 1. Concurrent skip during in-flight gap send is preserved (skippedGen guard).
+  const w = world(t);
+  await w.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
+  w.endpoint.reply = () => ({ status: 503 });
+  await w.comment(PAGE, "t1", "m1");
+  let midGapInjected = false;
+  w.endpoint.reply = async ({ body }) => {
+    if (body.type === "gap" && !midGapInjected) {
+      midGapInjected = true;
+      // Simulate a newer skip landing while this gap HTTP request is in flight.
+      w.storage.sql.exec("UPDATE mcp_event_subscriptions SET skipped = skipped + 1");
+      return { status: 204 };
+    }
+    return { status: 503 };
+  };
+  await w.run(10 * 60_000);
+  assert.equal(midGapInjected, true);
+  assert.equal(
+    (await w.subscribe({ arguments: { page_id: PAGE } }, { beta: true })).truncated,
+    true,
+    "newer skip was not cleared by ack of earlier gap",
+  );
+
+  // 2. Inconclusive grant check on a skipped beta subscription with 0 pending deliveries still re-arms.
+  const deferred = world(t);
+  await deferred.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
+  deferred.storage.sql.exec("UPDATE mcp_event_subscriptions SET skipped = 1");
+  let grantChecks = 0;
+  deferred.grants.active = async () => {
+    grantChecks++;
+    if (grantChecks === 1) throw new Error("D1 unavailable");
+    return true;
+  };
+  await deferred.host.deliver();
+  assert.equal(deferred.sent.filter(({ body }) => body.type === "gap").length, 0);
+  assert.equal(
+    deferred.alarm.at,
+    deferred.clock.now + eventBounds.recheckMs,
+    "re-arms at recheckMs when grant check is inconclusive",
+  );
+  await deferred.run(eventBounds.recheckMs);
+  assert.equal(deferred.sent.filter(({ body }) => body.type === "gap").length, 1);
+});
+
+test("concurrent publish and unsubscribe while projectPages resolves produces no duplicate or orphaned deliveries", async (t) => {
+  const PROJECT = "prj_00000003-0000-4000-8000-000000000000";
+  const PROJECT_PAGE_2 = "00000004-0000-4000-8000-000000000000";
+  const storage = sqliteObject(t);
+  migrateCommentInbox(storage);
+  const clock = { now: Date.parse("2026-12-24T12:00:00Z") };
+  const alarm = { at: null };
+  const sent = [];
+  let releaseProjectLookup;
+  let holdNextProjectLookup = false;
+  const host = new EventsHost({
+    storage,
+    env,
+    origin: () => "https://pages.example",
+    arm: async (at) => void (alarm.at = at),
+    grantActive: async () => true,
+    projectPages: async (id) => {
+      if (holdNextProjectLookup) {
+        holdNextProjectLookup = false;
+        await new Promise((resolve) => (releaseProjectLookup = resolve));
+      }
+      return id === PROJECT ? new Set([PAGE, PROJECT_PAGE_2]) : null;
+    },
+    now: () => clock.now,
+    send: async (url, message) => {
+      const body = JSON.parse(message.body);
+      sent.push(body);
+      return body.type === "verification"
+        ? { status: 200, text: JSON.stringify({ challenge: body.challenge }) }
+        : { status: 200 };
+    },
+  });
+  const caller = {
+    principal: ME,
+    grantId: "grant-1",
+    beta: true,
+    owns: async () => true,
+    confirm: async () => "ok",
+  };
+  await host.subscribe(caller, {
+    name: "comment.created",
+    arguments: { project_id: PROJECT },
+    delivery: { mode: "webhook", url: URL_A, secret: SECRET },
+  });
+  await host.subscribe(caller, {
+    name: "comment.created",
+    arguments: { page_id: SECOND },
+    delivery: { mode: "webhook", url: "https://receiver.example.com/hooks/b", secret: SECRET },
+  });
+
+  // Push two Project comments; hold the first publish's projectPages lookup while a second
+  // publish completes AND the second subscription unsubscribes.
+  const push = (pageId, threadId, messageId, rev) =>
+    applyInboxPush(
+      storage,
+      {
+        page_id: pageId,
+        title: "Doc",
+        acl_revision: 1,
+        lifecycle_revision: 1,
+        revision: rev,
+        truncated: false,
+        threads: [
+          {
+            thread_id: threadId,
+            status: "open",
+            quote: "q",
+            opening: "o",
+            message_count: 1,
+            participating: true,
+            actors: [person],
+            last: {
+              message_id: messageId,
+              created_at: new Date(clock.now).toISOString(),
+              author: person,
+              preview: messageId,
+            },
+          },
+        ],
+      },
+      { source: "owned" },
+    );
+
+  push(PAGE, "t1", "m1", 1);
+  holdNextProjectLookup = true;
+  const firstPublish = host.publish("comment.created");
+  push(PROJECT_PAGE_2, "t2", "m2", 2);
+  push(SECOND, "t3", "m3", 3);
+  await host.publish("comment.created");
+  await host.unsubscribe(caller, {
+    name: "comment.created",
+    arguments: { page_id: SECOND },
+    delivery: { url: "https://receiver.example.com/hooks/b" },
+  });
+  releaseProjectLookup();
+  await firstPublish;
+
+  const deliveries = storage.sql
+    .exec("SELECT subscription_id, position FROM mcp_event_deliveries ORDER BY position")
+    .toArray();
+  // Only the live Project subscription has deliveries, and m1/m2 are each queued once (no duplicates).
+  const liveIds = storage.sql
+    .exec("SELECT id FROM mcp_event_subscriptions")
+    .toArray()
+    .map((r) => r.id);
+  assert.equal(liveIds.length, 1);
+  assert.equal(deliveries.length, 2);
+  assert.ok(deliveries.every((d) => d.subscription_id === liveIds[0]));
 });

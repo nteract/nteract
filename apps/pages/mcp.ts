@@ -1144,6 +1144,7 @@ export async function handleMcp(
   // deployment configuration identifies the public browser/resource origin.
   const origin = pagesPublicOrigin(env);
   let oversizedChangeRequestId = false;
+  let headerMismatch = false;
   const tooLarge = () =>
     securityHeaders(
       Response.json(
@@ -1172,6 +1173,10 @@ export async function handleMcp(
         await response.body?.cancel();
         return tooLarge();
       }
+      if (headerMismatch && response.status === 200)
+        return securityHeaders(
+          new Response(response.body, { status: 400, headers: response.headers }),
+        );
       return securityHeaders(response);
     } finally {
       await handler.close();
@@ -1541,13 +1546,13 @@ export async function handleMcp(
           url.href !== origin + route.path &&
           url.href !== origin + projectPath(route.projectId, route.slug)
         )
-          throw Error("Unknown Page resource");
+          throw Error("Unknown Project resource");
         const result = await invoke(
           "read_page",
           { project_id: route.projectId },
           withClient({ kind: "resource" }, ctx),
         );
-        if (!result.ok) throw Error("Page access denied");
+        if (!result.ok) throw Error("Project access denied");
         return {
           contents: [
             {
@@ -1608,19 +1613,42 @@ export async function handleMcp(
           | undefined;
         const dialect: EventsDialect =
           modern && capabilities?.extensions?.[EVENTS_EXTENSION_ID] ? "beta" : "draft";
-        const named = request.headers.get("Mcp-Name");
-        // SEP-3415 requires Mcp-Name on events/{poll,subscribe,unsubscribe}.
-        // ChatGPT's draft never mentions it, so draft clients may omit it.
-        if (
-          modern &&
-          (dialect === "beta"
-            ? named === null || headerText(named) !== params["name"]
-            : named !== null && headerText(named) !== params["name"])
-        )
-          throw new ProtocolError(
-            HEADER_MISMATCH,
-            named === null ? "Mcp-Name header is required" : "Mcp-Name does not match params.name",
-          );
+        if (modern) {
+          const bodyName = typeof params["name"] === "string" ? params["name"] : undefined;
+          const named = request.headers.get("Mcp-Name");
+          let mismatch: { header: string; body: string } | null = null;
+          if (named === null) {
+            // SEP-3415 requires Mcp-Name on events/{poll,subscribe,unsubscribe}.
+            // ChatGPT's draft never mentions it, so draft clients may omit it.
+            if (dialect === "beta" && bodyName !== undefined) {
+              mismatch = {
+                header: "(missing)",
+                body: `the body carries params.name="${bodyName}" but the required Mcp-Name header is absent`,
+              };
+            }
+          } else {
+            const decoded = decodeHeaderText(named);
+            if (decoded === undefined) {
+              mismatch = {
+                header: named.trim(),
+                body: "the Mcp-Name header carries an invalid Base64 sentinel value",
+              };
+            } else if (bodyName !== undefined && decoded !== bodyName) {
+              mismatch = {
+                header: named.trim(),
+                body: `the body carries params.name="${bodyName}" but the Mcp-Name header names "${decoded}"`,
+              };
+            }
+          }
+          if (mismatch) {
+            headerMismatch = true;
+            throw new ProtocolError(
+              HEADER_MISMATCH,
+              `Bad Request: the request headers and body disagree: ${mismatch.body}`,
+              { mismatch },
+            );
+          }
+        }
         const response = await invoke(
           operation,
           { dialect, params },
@@ -1663,14 +1691,18 @@ const ANY_PARAMS: StandardSchemaV1<Record<string, unknown>> = {
 };
 
 /** A header value, out of the transport's `=?base64?…?=` form when it is in
- * it. */
-function headerText(value: string): string {
-  const encoded = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/.exec(value.trim())?.[1];
-  if (encoded === undefined) return value.trim();
+ * it, or `undefined` when it carries a malformed Base64 sentinel. */
+function decodeHeaderText(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith("=?base64?")) return trimmed;
+  const encoded = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/.exec(trimmed)?.[1];
+  if (encoded === undefined || encoded.length % 4 !== 0) return undefined;
   try {
-    return new TextDecoder().decode(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)));
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)),
+    );
   } catch {
-    return value;
+    return undefined;
   }
 }
 
