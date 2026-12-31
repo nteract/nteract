@@ -305,9 +305,10 @@ impl NotebookMetadataSnapshot {
     /// `RuntMetadata::extra`.
     ///
     /// After parsing, runs one legacy fallback: if `runt.uv` or
-    /// `runt.conda` is unset but a top-level `uv` or `conda` exists (old
+    /// `runt.conda` is absent but a top-level `uv` or `conda` exists (old
     /// pre-`runt.*` notebooks), fold them into `runt` and remove from
-    /// extras so save doesn't emit them at both depths.
+    /// extras. A raw, unreadable nested section is not absent: retain
+    /// it and its legacy sibling rather than silently repairing it.
     pub fn from_metadata_value(metadata: &serde_json::Value) -> Self {
         let Some(fields) = metadata.as_object() else {
             return Self::default();
@@ -331,19 +332,24 @@ impl NotebookMetadataSnapshot {
         };
 
         // Legacy fallback: older notebooks stored uv/conda at the top
-        // level (not inside runt). Fold them into runt.* if typed runt
-        // didn't already carry them. Always strip from extras so save
-        // doesn't emit them at both depths.
-        let legacy_uv = snapshot.extras.remove("uv");
-        let legacy_conda = snapshot.extras.remove("conda");
-        if snapshot.runt.uv.is_none() {
-            if let Some(raw_uv) = legacy_uv {
-                snapshot.runt.uv = serde_json::from_value(raw_uv).ok();
+        // level (not inside runt). Fold them into runt.* only if absent.
+        // In particular, a raw nested section wins over a typed legacy
+        // sibling; promoting the sibling would discard the raw value,
+        // and would make inert metadata active for dependency approval.
+        if !snapshot.runt.extra.contains_key("uv") {
+            let legacy_uv = snapshot.extras.remove("uv");
+            if snapshot.runt.uv.is_none() {
+                if let Some(raw_uv) = legacy_uv {
+                    snapshot.runt.uv = serde_json::from_value(raw_uv).ok();
+                }
             }
         }
-        if snapshot.runt.conda.is_none() {
-            if let Some(raw_conda) = legacy_conda {
-                snapshot.runt.conda = serde_json::from_value(raw_conda).ok();
+        if !snapshot.runt.extra.contains_key("conda") {
+            let legacy_conda = snapshot.extras.remove("conda");
+            if snapshot.runt.conda.is_none() {
+                if let Some(raw_conda) = legacy_conda {
+                    snapshot.runt.conda = serde_json::from_value(raw_conda).ok();
+                }
             }
         }
 
@@ -529,6 +535,9 @@ impl NotebookMetadataSnapshot {
     pub fn clear_uv_section(&mut self) {
         self.runt.uv = None;
         self.runt.extra.remove("uv");
+        // An unreadable nested section may have retained a legacy sibling.
+        // Explicit clear must not revive that sibling on reopening the file.
+        self.extras.remove("uv");
     }
 
     /// Set UV requires-python constraint, preserving deps.
@@ -598,6 +607,7 @@ impl NotebookMetadataSnapshot {
     pub fn clear_conda_section(&mut self) {
         self.runt.conda = None;
         self.runt.extra.remove("conda");
+        self.extras.remove("conda");
     }
 
     /// Set Conda channels, preserving deps and python.
@@ -2176,6 +2186,58 @@ mod from_metadata_value_tests {
             "runt.uv must win over legacy top-level uv"
         );
         assert!(!snap.extras.contains_key("uv"));
+    }
+
+    #[test]
+    fn untyped_nested_sections_are_not_replaced_by_legacy_dependencies() {
+        let v = json!({
+            "runt": {
+                "schema_version": "1",
+                "uv": {"requires-python": 3},
+                "conda": {"python": ["future"]},
+            },
+            "uv": {"dependencies": ["legacy-uv"]},
+            "conda": {"dependencies": ["legacy-conda"]},
+        });
+        let snap = NotebookMetadataSnapshot::from_metadata_value(&v);
+        assert!(snap.runt.uv.is_none());
+        assert!(snap.runt.conda.is_none());
+        assert_eq!(snap.dependency_fingerprint(), "{}");
+        // Retain both the nested raw values and their legacy siblings.
+        assert_eq!(serde_json::to_value(&snap).unwrap(), v);
+    }
+
+    #[test]
+    fn explicit_clear_and_repair_of_untyped_sections_do_not_revive_legacy_dependencies() {
+        let v = json!({
+            "runt": {
+                "schema_version": "1",
+                "uv": {"requires-python": 3},
+                "conda": {"python": ["future"]},
+            },
+            "uv": {"dependencies": ["legacy-uv"]},
+            "conda": {"dependencies": ["legacy-conda"]},
+        });
+        let mut snap = NotebookMetadataSnapshot::from_metadata_value(&v);
+        snap.clear_uv_section();
+        snap.clear_conda_section();
+        let cleared = serde_json::to_value(&snap).unwrap();
+        assert!(cleared.get("uv").is_none());
+        assert!(cleared.get("conda").is_none());
+        let reopened = NotebookMetadataSnapshot::from_metadata_value(&cleared);
+        assert!(reopened.runt.uv.is_none());
+        assert!(reopened.runt.conda.is_none());
+
+        let mut snap = NotebookMetadataSnapshot::from_metadata_value(&v);
+        snap.add_uv_dependency("corrected-uv");
+        snap.add_conda_dependency("corrected-conda");
+        // Explicit typing still wins over raw and legacy metadata.
+        let repaired = serde_json::to_value(&snap).unwrap();
+        let reopened = NotebookMetadataSnapshot::from_metadata_value(&repaired);
+        assert_eq!(reopened.uv_dependencies(), ["corrected-uv"]);
+        assert_eq!(reopened.conda_dependencies(), ["corrected-conda"]);
+        assert!(!reopened.extras.contains_key("uv"));
+        assert!(!reopened.extras.contains_key("conda"));
     }
 
     #[test]

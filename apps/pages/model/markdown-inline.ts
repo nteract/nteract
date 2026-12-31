@@ -115,6 +115,7 @@ export function parseInlineMarkdown(source: string): InlineRun[] {
         } else if (
           token.type === "pages_inline_math" ||
           token.type === "pages_icon" ||
+          token.type === "pages_component" ||
           token.type === "hardbreak"
         ) {
           flush();

@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
   readServerAppSession,
-  SERVER_SESSION_COOKIE,
+  serverSessionCookieName,
   ServerSessionGrantRejected,
 } from "@nteract/session";
 import { authenticate } from "./auth.ts";
@@ -14,6 +14,11 @@ import { decodeEncodedWords, tailscaleSignIn } from "./tailscale-config.ts";
 import { handleTailscaleSignIn, tailscaleSessionProvider } from "./tailscale-signin.ts";
 
 const origin = "http://127.0.0.1:9478";
+// The cookie name a local server at this origin uses.
+const SESSION_COOKIE = serverSessionCookieName({
+  NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+  NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+});
 const person = "person@example.test";
 const relative = "relative@example.test";
 
@@ -81,7 +86,7 @@ const request = (path, { method = "GET", cookie, login, name, headers = {} } = {
 const sessionCookie = (response) =>
   response.headers
     .getSetCookie()
-    .find((value) => value.startsWith(`${SERVER_SESSION_COOKIE}=`))
+    .find((value) => value.startsWith(`${SESSION_COOKIE}=`))
     ?.split(";", 1)[0];
 const now = () => Math.floor(Date.now() / 1000);
 const refusals = (lines) =>

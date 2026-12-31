@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SERVER_SESSION_COOKIE } from "@nteract/session";
+import { serverSessionCookieName } from "@nteract/session";
 import { cbor } from "../shared/cbor.ts";
 import { newCommentsDoc } from "../model/comments-test-support.mjs";
 import worker from "./index.ts";
@@ -34,7 +34,7 @@ async function signInKilo(w, account) {
     w.env,
   );
   assert.equal(signedIn.status, 303);
-  const cookie = setCookie(signedIn, SERVER_SESSION_COOKIE);
+  const cookie = setCookie(signedIn, serverSessionCookieName(w.env));
   return {
     cookie,
     headers: {

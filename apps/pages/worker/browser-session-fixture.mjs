@@ -5,9 +5,9 @@ import {
   createServerAppSession,
   oidcDatabase,
   randomSecret,
-  SERVER_SESSION_COOKIE,
   sealServerSecret,
   serverSessionContext,
+  serverSessionCookieName,
   serverSessionId,
 } from "@nteract/session";
 
@@ -64,5 +64,5 @@ export async function browserSession(env, principal, { origin, displayName = pri
       now + 300,
     )
     .run();
-  return { cookie: `${SERVER_SESSION_COOKIE}=${token}`, origin };
+  return { cookie: `${serverSessionCookieName(env)}=${token}`, origin };
 }

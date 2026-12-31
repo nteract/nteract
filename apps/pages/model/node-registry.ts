@@ -197,6 +197,12 @@ export const NODE_TYPES = Object.freeze([
       color: { type: "enum", values: ICON_COLORS },
     }),
   }),
+  entry("component", {
+    kind: "embed",
+    feature: "components",
+    label: "an inline component",
+    attrs: Object.freeze({ name: { type: "string", required: true } }),
+  }),
   entry("display-math", {
     kind: "text-container",
     feature: "latex-math",

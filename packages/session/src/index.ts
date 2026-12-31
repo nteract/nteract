@@ -36,6 +36,7 @@ export {
   serverSessionContext,
   serializeServerSession,
   serverSessionCookie,
+  serverSessionCookieName,
   serverSessionId,
   serverSessionIds,
   serverSessionLookup,

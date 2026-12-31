@@ -101,7 +101,10 @@ async function signOutEverywhere(request: Request, env: PagesEnv): Promise<Respo
   }
   await logAuthEvent({ action: "sign_out", principal, credential: "oidc", scope: "all" });
   const response = json({ ok: true, sessions, agents });
-  response.headers.set("set-cookie", serverSessionCookie("", 0));
+  response.headers.set(
+    "set-cookie",
+    serverSessionCookie(env as unknown as ServerSessionEnvironment, "", 0),
+  );
   return response;
 }
 

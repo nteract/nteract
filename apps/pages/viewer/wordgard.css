@@ -2027,6 +2027,39 @@ wg-content sup[data-footnote-id]::after {
   text-decoration: line-through;
 }
 
+/* Trusted inline components (wordgard-components.ts). A sparkline's box is
+ * fixed, so its data arriving moves nothing. */
+.pages-component-figure {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+.pages-component-figure[data-component="Sparkline"] {
+  width: 5em;
+  height: 1em;
+  vertical-align: -0.12em;
+}
+.pages-component-figure[data-component="Stat"][data-state="waiting"] {
+  width: 2.5em;
+  height: 0.8em;
+}
+.pages-component-figure[data-state="waiting"] {
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
+.wordgard-document .pages-component-figure[data-state="unavailable"] {
+  width: auto;
+  padding-inline: 0.25em;
+  color: var(--muted-foreground);
+  text-align: center;
+  cursor: help;
+}
+.pages-component-figure > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
 /* Inline Lucide icons & swappable list item markers */
 .pages-icon {
   display: inline-flex;
@@ -2048,26 +2081,32 @@ wg-content sup[data-footnote-id]::after {
   margin-inline-end: 0.2em;
 }
 .pages-icon[data-pages-icon-color="muted"],
+.pages-component[data-pages-icon-color="muted"],
 .wordgard-icon-item[data-list-icon-color="muted"] > .wordgard-icon-marker {
   color: var(--muted-foreground);
 }
 .pages-icon[data-pages-icon-color="success"],
+.pages-component[data-pages-icon-color="success"],
 .wordgard-icon-item[data-list-icon-color="success"] > .wordgard-icon-marker {
   color: var(--success);
 }
 .pages-icon[data-pages-icon-color="warning"],
+.pages-component[data-pages-icon-color="warning"],
 .wordgard-icon-item[data-list-icon-color="warning"] > .wordgard-icon-marker {
   color: var(--warning);
 }
 .pages-icon[data-pages-icon-color="destructive"],
+.pages-component[data-pages-icon-color="destructive"],
 .wordgard-icon-item[data-list-icon-color="destructive"] > .wordgard-icon-marker {
   color: var(--destructive);
 }
 .pages-icon[data-pages-icon-color="info"],
+.pages-component[data-pages-icon-color="info"],
 .wordgard-icon-item[data-list-icon-color="info"] > .wordgard-icon-marker {
   color: var(--sev-info, var(--info));
 }
 .pages-icon[data-pages-icon-color="accent"],
+.pages-component[data-pages-icon-color="accent"],
 .wordgard-icon-item[data-list-icon-color="accent"] > .wordgard-icon-marker {
   color: var(--primary);
 }

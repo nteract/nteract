@@ -1,3 +1,4 @@
+import { isLoopbackHostname } from "@nteract/identity";
 import type { SessionDatabase, SessionDatabaseValue } from "./session-database.ts";
 import type { CloudAppSession } from "./app-session.ts";
 import {
@@ -15,6 +16,7 @@ export interface ServerSessionEnvironment {
   NOTEBOOK_CLOUD_APP_SESSION_SECRET?: string;
   NOTEBOOK_CLOUD_APP_SESSION_KEYS?: string;
   NOTEBOOK_CLOUD_PUBLIC_ORIGIN?: string;
+  NOTEBOOK_CLOUD_LOCAL_OIDC?: string;
   NOTEBOOK_CLOUD_OIDC_ISSUER?: string;
   NOTEBOOK_CLOUD_OIDC_CLIENT_ID?: string;
   PAGES_AUTHSU_URL?: string;
@@ -22,6 +24,8 @@ export interface ServerSessionEnvironment {
   PAGES_AUTHSU_PRINCIPAL_NAMESPACE?: string;
 }
 
+/** The session cookie's name on every deployment. Read and write the cookie
+ * under `serverSessionCookieName(env)`, which a local server extends. */
 export const SERVER_SESSION_COOKIE = "__Host-nteract_cloud_server_session";
 export const SERVER_SESSION_IDLE_SECONDS = 6 * 60 * 60;
 export const SERVER_SESSION_ABSOLUTE_SECONDS = 7 * 24 * 60 * 60;
@@ -218,7 +222,7 @@ export async function serverSessionLookup(
   env: ServerSessionEnvironment,
   request: Request,
 ): Promise<ServerSessionLookup | null> {
-  const token = cookieValue(request, SERVER_SESSION_COOKIE);
+  const token = cookieValue(request, serverSessionCookieName(env));
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const keys = requiredKeyring(env).keys;
   const entries = await Promise.all(
@@ -344,7 +348,7 @@ export async function revokeServerSession(
   env: ServerSessionEnvironment,
   request: Request,
 ): Promise<void> {
-  const token = cookieValue(request, SERVER_SESSION_COOKIE);
+  const token = cookieValue(request, serverSessionCookieName(env));
   if (!token) return;
   const db = await oidcDatabase(env);
   const ids = await serverSessionIds(env, token);
@@ -393,8 +397,29 @@ export async function revokeServerSessionsFor(
   return typeof changes === "number" ? changes : 0;
 }
 
-export function serverSessionCookie(token: string, maxAge = SERVER_SESSION_IDLE_SECONDS): string {
-  return `${SERVER_SESSION_COOKIE}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+/**
+ * The name this server's session cookie has. Cookies ignore the port, so on a
+ * local development server the name carries it: servers on one loopback host
+ * would otherwise overwrite and clear each other's session. Local means the
+ * local OIDC issuer is on and the configured public origin is plain HTTP on a
+ * loopback name. The request never decides, and every other server uses
+ * `SERVER_SESSION_COOKIE` itself.
+ */
+export function serverSessionCookieName(env: ServerSessionEnvironment): string {
+  const origin = env.NOTEBOOK_CLOUD_PUBLIC_ORIGIN?.trim();
+  if (env.NOTEBOOK_CLOUD_LOCAL_OIDC !== "true" || !origin) return SERVER_SESSION_COOKIE;
+  const url = new URL(origin);
+  return url.protocol === "http:" && isLoopbackHostname(url.hostname)
+    ? `${SERVER_SESSION_COOKIE}_${url.port || "80"}`
+    : SERVER_SESSION_COOKIE;
+}
+
+export function serverSessionCookie(
+  env: ServerSessionEnvironment,
+  token: string,
+  maxAge = SERVER_SESSION_IDLE_SECONDS,
+): string {
+  return `${serverSessionCookieName(env)}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 }
 
 export function cookieValue(request: Request, name: string): string | null {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SERVER_SESSION_COOKIE } from "@nteract/session";
+import { serverSessionCookieName } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import worker from "./index.ts";
@@ -429,6 +429,11 @@ test("the newest exchange's credential is kept, a newer exchange without one cle
 // --- Browser sign-in and the search route ----------------------------------
 
 const origin = "http://127.0.0.1:9479";
+// The cookie name a local server at this origin uses.
+const SESSION_COOKIE = serverSessionCookieName({
+  NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+  NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+});
 const audience = "pages-member-test";
 const secret = "kilo-exchange-fixture-secret-0123456789";
 
@@ -487,7 +492,7 @@ async function signedIn(t, { memberSearch = true, capabilities } = {}) {
   assert.equal(done.status, 303);
   const cookie = done.headers
     .getSetCookie()
-    .find((value) => value.startsWith(`${SERVER_SESSION_COOKIE}=`))
+    .find((value) => value.startsWith(`${SESSION_COOKIE}=`))
     .split(";", 1)[0];
   const search = async (body, headers = {}) => {
     const response = await worker.fetch(
