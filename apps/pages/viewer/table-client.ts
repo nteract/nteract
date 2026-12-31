@@ -21,8 +21,10 @@ export type TablePlace = {
   /** Null for a Page this person can't open. Only the table's owner is told of one. */
   title: string | null;
   project_id: string | null;
+  /** The Page the table belongs to: a Project's own content, or a Page. */
+  home?: boolean;
 };
-export type TablePlaces = { can_share: boolean; places: TablePlace[]; hidden: number };
+export type TablePlaces = { owner: boolean; places: TablePlace[]; hidden: number };
 
 const post = (path: string, body: unknown, keepalive = false) => {
   const text = JSON.stringify(body);
@@ -69,7 +71,7 @@ export async function saveTable(
   }
 }
 
-/** Share a table with a Page's people. */
+/** Show a table to a Page's readers. */
 export const placeTable = (tableId: string, pageId: string) =>
   post(`/${tableId}/place`, { on: pageId });
 

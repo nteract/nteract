@@ -109,6 +109,11 @@ export class TableReplicas {
     return entry;
   }
 
+  /** Whether the Page has shown this person a table. */
+  get any(): boolean {
+    return [...this.#tables.values()].some(({ feed }) => feed.state === "live");
+  }
+
   /** Whether any table holds a value that exists only in this tab. */
   get unsaved(): boolean {
     return [...this.#tables.values()].some(({ edits }) => edits.unsaved);

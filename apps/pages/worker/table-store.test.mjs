@@ -24,7 +24,7 @@ function made(t, rows = [], storage = sqliteObject(t)) {
   let first;
   store.step({ type: "held" }, () => {
     first = store.open(
-      PAGE,
+      { page_id: PAGE },
       { title: "Evals", columns, upsert_rows: rows },
       by({ receipt: { key: `k${++nonces}`, digest: "d" } }),
     );

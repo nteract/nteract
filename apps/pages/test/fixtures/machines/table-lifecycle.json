@@ -15,7 +15,7 @@
     "held",
     "unheld",
     "expired",
-    "lastPageGone",
+    "homeGone",
     "ownerDeleted",
     "released"
   ],
@@ -137,7 +137,7 @@
         "name": "absent"
       },
       "event": {
-        "type": "lastPageGone"
+        "type": "homeGone"
       },
       "expect": {
         "state": {
@@ -360,7 +360,7 @@
         "owner": "user:ada"
       },
       "event": {
-        "type": "lastPageGone"
+        "type": "homeGone"
       },
       "expect": {
         "state": {
@@ -552,7 +552,7 @@
         "owner": "user:ada"
       },
       "event": {
-        "type": "lastPageGone"
+        "type": "homeGone"
       },
       "expect": {
         "state": {
@@ -772,7 +772,7 @@
         "owner": "user:ada"
       },
       "event": {
-        "type": "lastPageGone"
+        "type": "homeGone"
       },
       "expect": {
         "state": {
@@ -1011,7 +1011,7 @@
         "name": "deleted"
       },
       "event": {
-        "type": "lastPageGone"
+        "type": "homeGone"
       },
       "expect": {
         "state": {

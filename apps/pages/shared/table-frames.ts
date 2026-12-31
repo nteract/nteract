@@ -17,8 +17,11 @@ export type TableFrame =
       t: "hello";
       seq: number;
       can_write: boolean;
-      /** Whether this person may put the table on another Page. */
-      can_share: boolean;
+      /** Whether the table is this person's, so they may delete it. */
+      owner: boolean;
+      /** Whether they can open the table itself, and not only see it on this Page. */
+      can_open: boolean;
+      /** Whether the table is on the Page this tab named. */
       placed: boolean;
       resumed: boolean;
     }

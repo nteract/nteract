@@ -34,6 +34,7 @@ function world(t, pages) {
             page_id: id,
             title: `Page ${id[0]}`,
             can_write: may === "write",
+            shows: true,
             owner: "ada",
             project_id: null,
             project_content: false,
@@ -148,120 +149,62 @@ test("making a table takes edit access to the Page", async (t) => {
   assert.ok([...w.tables.values()].every(({ store }) => !store.exists()));
 });
 
-test("placing shares the table, and takes its owner and edit access to the Page", async (t) => {
+test("showing a table on a Page takes edit access to both", async (t) => {
   const w = world(t, {
-    [A]: { ada: "write", rob: "read" },
-    [B]: { ada: "write", eve: "read", rob: "write" },
-    [C]: { ada: "read" },
+    [A]: { ada: "write", bob: "write", rob: "read" },
+    [B]: { ada: "read", bob: "write", rob: "write", eve: "read" },
   });
   const table_id = await w.make("ada", A);
-  // Rob isn't the owner, so can't hand it to the people of B.
-  assert.equal((await w.insert("rob", B, table_id)).status, 403);
-  assert.equal((await w.insert("ada", C, table_id)).status, 403);
-  assert.equal((await w.tool("eve", "read_table", { table_id })).code, "table_not_found");
-  assert.equal(await w.insert("ada", B, table_id, { check: true }), undefined);
+  const here = { table_id, page_id: B };
+  assert.equal((await w.insert("rob", B, table_id)).status, 403, "he only reads the table");
+  assert.equal((await w.insert("ada", B, table_id)).status, 403, "she only reads the Page");
+  assert.equal(await w.insert("bob", B, table_id, { check: true }), undefined);
   assert.equal(
-    (await w.tool("eve", "read_table", { table_id })).code,
+    (await w.tool("eve", "read_table", here)).code,
     "table_not_found",
-    "a check shares nothing",
+    "a check shows nothing",
   );
-  assert.equal(await w.insert("ada", B, table_id), undefined);
-  assert.equal((await w.tool("eve", "read_table", { table_id })).status, 200);
+  assert.equal(await w.insert("bob", B, table_id), undefined);
+  assert.equal((await w.tool("eve", "read_table", here)).status, 200);
   assert.equal(
-    (await w.tool("rob", "edit_table", { table_id, title: "Rob's" })).status,
-    200,
-    "an editor of either Page edits the table",
+    (await w.tool("rob", "edit_table", { ...here, title: "x" })).code,
+    "table_read_only",
   );
-  const places = await w.tables.get(table_id).fetch(
-    new Request("https://t/internal/table/places", {
-      method: "POST",
-      headers: { authorization: "eve" },
-      body: "{}",
-    }),
-  );
-  const { places: seen, hidden } = await places.json();
-  assert.deepEqual([seen.map(({ page_id }) => page_id), hidden], [[B], 1], "A isn't named to Eve");
 });
 
-test("read_table needs only the readable hint, but a browser checks for write access", async (t) => {
-  const w = world(t, { [A]: { ada: "write", rob: "write" }, [B]: { ada: "write", rob: "read" } });
-  const table_id = await w.make("ada", A);
-  await w.insert("ada", B, table_id);
-  w.asked.length = 0;
-  const read = await w.tool("rob", "read_table", { table_id, page_id: B });
-  assert.equal(read.rows.length, 1);
-  assert.deepEqual(w.asked, [B]);
-  assert.notEqual(read.can_write, false);
-
-  w.asked.length = 0;
-  const browser = await w.tables.get(table_id).fetch(
-    new Request("https://t/internal/table/read", {
-      method: "POST",
-      headers: { authorization: "rob" },
-      body: JSON.stringify({ page_id: B }),
-    }),
-  );
-  assert.equal((await browser.json()).can_write, true);
-  assert.deepEqual(w.asked, [B, A]);
-});
-
-test("a read without a hint doesn't wait for a slow Page after another grants access", async (t) => {
-  const pages = { [A]: { ada: "write" }, [B]: { ada: "write", rob: "read" } };
-  const w = world(t, pages);
-  const table_id = await w.make("ada", A);
-  await w.insert("ada", B, table_id);
-  const slow = Promise.withResolvers();
-  pages[A] = slow.promise;
-  w.asked.length = 0;
-  const result = await w.tool("rob", "read_table", { table_id });
-  slow.resolve("down");
-  assert.equal(result.status, 200);
-  assert.deepEqual(w.asked.sort(), [A, B]);
-});
-
-test("fallback asks in parallel, tolerates outages but never ignores a 401", async (t) => {
-  const pages = {
-    [A]: { ada: "write", rob: "read" },
-    [B]: { ada: "write" },
-    [C]: { ada: "write", rob: "write" },
-  };
-  const w = world(t, pages);
+test("a request asks the table's home and the Page it names, and no other", async (t) => {
+  const everyone = { ada: "write", rob: "read" };
+  const w = world(t, { [A]: { ada: "write" }, [B]: everyone, [C]: everyone });
   const table_id = await w.make("ada", A);
   for (const id of [B, C]) assert.equal(await w.insert("ada", id, table_id), undefined);
-  const edit = () => w.tool("rob", "edit_table", { table_id, page_id: A, title: "Updated" });
-  const b = Promise.withResolvers();
-  const c = Promise.withResolvers();
-  pages[B] = b.promise;
-  pages[C] = c.promise;
   w.asked.length = 0;
-  const pending = edit();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(w.asked[0], A);
-  assert.deepEqual(w.asked.slice(1).sort(), [B, C]);
-  b.resolve(Response.json({}, { status: 429 }));
-  c.resolve({ rob: "write" });
-  assert.equal((await pending).status, 200);
-
-  pages[B] = Response.json({ code: "auth", error: "Sign in" }, { status: 401 });
-  const refused = await w.tool("rob", "edit_table", { table_id, page_id: A, title: "Refused" });
-  assert.equal(refused.status, 401);
-  assert.equal(w.tables.get(table_id).store.title, "Updated");
+  const read = await w.tool("rob", "read_table", { table_id, page_id: B });
+  assert.deepEqual([read.rows.length, read.can_write], [1, false]);
+  assert.deepEqual(w.asked.sort(), [A, B]);
+  w.asked.length = 0;
+  assert.equal((await w.tool("rob", "read_table", { table_id })).code, "table_not_found");
+  assert.ok(w.asked.every((id) => id === A));
 });
 
-test("a Page that can't answer matters only when no other does", async (t) => {
+test("a Page that can't answer matters only when the other doesn't settle it", async (t) => {
   const pages = { [A]: { ada: "write" }, [B]: { ada: "write", eve: "read" } };
   const w = world(t, pages);
   const table_id = await w.make("ada", A);
   await w.insert("ada", B, table_id);
+  const eve = { table_id, page_id: B };
   pages[A] = "down";
-  assert.equal((await w.tool("ada", "edit_table", { table_id, title: "x" })).status, 200);
-  assert.equal((await w.tool("eve", "read_table", { table_id })).status, 200);
+  assert.equal((await w.tool("eve", "read_table", eve)).status, 200);
   assert.equal(
-    (await w.tool("eve", "edit_table", { table_id, title: "x" })).code,
+    (await w.tool("eve", "edit_table", { ...eve, title: "x" })).code,
     "table_unavailable",
     "she may be an editor of the Page that is down",
   );
   assert.equal((await w.tool("zed", "read_table", { table_id })).code, "table_unavailable");
+  pages[A] = Response.json({ code: "auth", error: "Sign in" }, { status: 401 });
+  assert.equal((await w.tool("eve", "read_table", eve)).status, 401, "a 401 is never ignored");
+  pages[A] = { ada: "write" };
+  pages[B] = "down";
+  assert.equal((await w.tool("ada", "edit_table", { ...eve, title: "x" })).status, 200);
 });
 
 test("a create sent again finds the first table, and an id can't be aimed at", async (t) => {
@@ -321,14 +264,14 @@ test("a tab gets the table and each change, and nothing once its lease is over",
   const rob = await open("rob", `?page=${A}`);
   assert.deepEqual(kinds(rob), ["hello", "table", "rows", "ready"]);
   assert.deepEqual(
-    [rob.sent[0].can_write, rob.sent[0].can_share, rob.sent[0].placed],
-    [false, false, true],
+    [rob.sent[0].can_write, rob.sent[0].owner, rob.sent[0].can_open, rob.sent[0].placed],
+    [false, false, true, true],
   );
   const unplaced = await open("ada", `?page=${B}`);
   assert.deepEqual(
-    [unplaced.sent[0].placed, unplaced.sent[0].can_share],
+    [unplaced.sent[0].placed, unplaced.sent[0].owner],
     [false, true],
-    "a pasted node says it isn't shared there",
+    "a pasted node says the Page doesn't show it",
   );
   await w.tool("ada", "edit_table", { table_id, title: "Two" });
   assert.deepEqual(rob.sent.at(-1), { t: "change", seq: 2, change: { title: "Two" } });

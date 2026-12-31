@@ -16,8 +16,8 @@
  *   SQLite value holds at most 2 MB. The oldest entries go once the log passes
  *   LOG_LIMITS, so history never makes a table read-only.
  * - `receipts`: the answer to each nonce'd write, for a retry.
- * - `places`: the Pages the table is on. One with `held` 0 is being put there
- *   and gives nobody access.
+ * - `places`: the table's home and the Pages that show it. One with `held` 0 is
+ *   being put there and gives nobody access. `home` in `meta` says which is which.
  */
 import {
   TABLE_LIMITS,
@@ -44,10 +44,11 @@ import {
   type TableChange,
 } from "../shared/table-changes.ts";
 import { migrateObjectSchema } from "./object-sql-schema.ts";
-import { TABLE_LEAVING_MS, type LeavingMark, type TableLeaving } from "./table-access.ts";
+import type { TableLeaving } from "./table-access.ts";
 import {
   tableLifecycle,
   type TableDeletion,
+  type TableHome,
   type TableLife,
   type TableLifeEvent,
 } from "./table-lifecycle.ts";
@@ -100,7 +101,7 @@ export const LOG_LIMITS = Object.freeze({ entries: 5_000, bytes: 32 * 1024 * 102
  * log entry is at most this many bytes, so listing it stays cheap. */
 const NAMED = Object.freeze({ rows: 3, bytes: 64 * 1024, name: 80 });
 const RECEIPT_LIMIT = 1_000;
-/** How long an unfinished place keeps its room among TABLE_LIMITS.places. */
+/** When an unfinished place is dropped. */
 const HOLD_MS = 5 * 60_000;
 /** UTF-16 units in one stored part of a log entry: at most 3 bytes each. */
 const PART = 500_000;
@@ -123,7 +124,7 @@ const MIGRATIONS = [
       "CREATE TABLE log (seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, counts TEXT NOT NULL, undoes INTEGER, bytes INTEGER NOT NULL)",
       "CREATE TABLE log_parts (seq INTEGER NOT NULL, part INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (seq, part)) WITHOUT ROWID",
       "CREATE TABLE receipts (key TEXT PRIMARY KEY, digest TEXT NOT NULL, answer TEXT NOT NULL, seq INTEGER NOT NULL)",
-      "CREATE TABLE places (page_id TEXT PRIMARY KEY, at INTEGER NOT NULL, held INTEGER NOT NULL, leaving INTEGER) WITHOUT ROWID",
+      "CREATE TABLE places (page_id TEXT PRIMARY KEY, at INTEGER NOT NULL, held INTEGER NOT NULL) WITHOUT ROWID",
     ],
   },
 ];
@@ -253,13 +254,15 @@ export class TableStore {
     }
   }
 
-  /** Write the table on `pageId` with its first edit. */
+  /** Write the table with its first edit. It belongs to `home`. */
   open(
-    pageId: string,
+    home: TableHome,
     edit: unknown,
     by: { actor: TableActor; at: number; receipt: { key: string; digest: string } },
   ): Committed {
-    this.#sql.exec("INSERT INTO places (page_id, at, held) VALUES (?, ?, 1)", pageId, by.at);
+    this.#set("home", home.page_id);
+    this.#set("home_project", home.project_id ?? null);
+    this.#sql.exec("INSERT INTO places (page_id, at, held) VALUES (?, ?, 1)", home.page_id, by.at);
     return this.commit(edit, by);
   }
 
@@ -638,7 +641,17 @@ export class TableStore {
       }));
   }
 
-  /** The Pages the table is on, oldest first. */
+  /** The Page the table belongs to: a Project's own content, or a Page. Its
+   * people are the table's. A table with none recorded has its first Page. */
+  get home(): string {
+    return String(this.#meta("home") ?? this.places()[0]?.page_id ?? "");
+  }
+  /** The Project whose content that Page is, or null. */
+  get homeProject(): string | null {
+    const project = this.#meta("home_project");
+    return project ? String(project) : null;
+  }
+  /** Its home and the Pages that show it, oldest first. */
   places(): TablePlaceRow[] {
     return this.#sql
       .exec("SELECT page_id, at FROM places WHERE held = 1 ORDER BY at, page_id")
@@ -649,25 +662,14 @@ export class TableStore {
     return this.places().some(({ page_id }) => page_id === pageId);
   }
 
-  /** Start putting the table on a Page. `check` only finds out whether there is
-   * room. It isn't on the Page until `placed`. */
-  hold(pageId: string, at: number, check = false) {
+  /** Start showing the table on a Page. It isn't on it until `placed`. */
+  hold(pageId: string, at: number) {
     this.#sql.exec("DELETE FROM places WHERE held = 0 AND at < ?", at - HOLD_MS);
-    const { count } = this.#sql
-      .exec("SELECT count(*) AS count FROM places WHERE page_id <> ?", pageId)
-      .one();
-    if (Number(count) >= TABLE_LIMITS.places)
-      throw new TableRefusal(
-        400,
-        "invalid_table",
-        `A table can be on at most ${TABLE_LIMITS.places} Pages.`,
-      );
-    if (!check)
-      this.#sql.exec(
-        "INSERT INTO places (page_id, at, held) VALUES (?, ?, 0) ON CONFLICT (page_id) DO NOTHING",
-        pageId,
-        at,
-      );
+    this.#sql.exec(
+      "INSERT INTO places (page_id, at, held) VALUES (?, ?, 0) ON CONFLICT (page_id) DO NOTHING",
+      pageId,
+      at,
+    );
   }
   /** The Page recorded the table. False when the hold is gone, as when the Page
    * was deleted meanwhile. */
@@ -679,53 +681,23 @@ export class TableStore {
   unhold(pageId: string) {
     this.#sql.exec("DELETE FROM places WHERE page_id = ? AND held = 0", pageId);
   }
-  /** Take the table off a Page. Never its last one, so nothing leaves a table
-   * where nobody can open it. A Page being permanently deleted doesn't count. */
-  unplace(pageId: string, at: number) {
-    if (!this.isOn(pageId)) return;
-    if (!this.#staysWithout(pageId, at))
-      throw new TableRefusal(
-        409,
-        "table_last_place",
-        "This is the only Page the table is on. Put it on another Page first, or delete the table.",
-      );
-    this.#sql.exec("DELETE FROM places WHERE page_id = ?", pageId);
-  }
-  /** Whether the table is on a Page besides `pageId` that isn't on its way out. */
-  #staysWithout(pageId: string, at: number): boolean {
-    const { count } = this.#sql
-      .exec(
-        "SELECT count(*) AS count FROM places WHERE held = 1 AND page_id <> ? AND (leaving IS NULL OR leaving < ?)",
-        pageId,
-        at - TABLE_LEAVING_MS,
-      )
-      .one();
-    return Number(count) > 0;
+  /** Stop showing the table on a Page. It never leaves its home. */
+  unplace(pageId: string) {
+    if (pageId !== this.home) this.#sql.exec("DELETE FROM places WHERE page_id = ?", pageId);
   }
 
-  /** What permanently deleting `pageId` would do to the table. `leave` also marks
-   * that Page as on its way out, so another Page deleted before this one has said
-   * it is gone is told that the table goes with it. `stay` takes the mark back. */
-  leaving(pageId: string, at: number, mark: LeavingMark): TableLeaving {
+  /** What permanently deleting `pageId` would do to the table. */
+  leaving(pageId: string): TableLeaving {
     if (!this.exists() || !this.isOn(pageId)) return { on: false };
-    if (mark !== "look")
-      this.#sql.exec(
-        "UPDATE places SET leaving = ? WHERE page_id = ?",
-        mark === "leave" ? at : null,
-        pageId,
-      );
-    return {
-      on: true,
-      goes: !this.#staysWithout(pageId, at),
-      title: this.title,
-      pages: this.places().length,
-    };
+    return { on: true, goes: pageId === this.home, title: this.title };
   }
 
   /** The owner deletes the table. The Pages it was on are kept with the
    * tombstone, and nothing else is. */
   remove(by: Omit<TableDeletion, "pages">) {
-    const pages = this.places().map(({ page_id }) => page_id);
+    const { home } = this;
+    const others = this.places().flatMap(({ page_id }) => (page_id === home ? [] : [page_id]));
+    const pages = [home, ...others];
     return this.step({ type: "ownerDeleted", deletion: { ...by, pages } });
   }
 
@@ -741,16 +713,17 @@ export class TableStore {
     },
   };
 
-  /** A Page was permanently deleted. When it was the last one, the table goes
+  /** A Page was permanently deleted. When it was the table's home, the table goes
    * with it, in the same transaction. */
   pageGone(pageId: string) {
     return this.#storage.transactionSync(() => {
       const life = this.life();
       if (life.name === "creating")
-        return life.page_id === pageId ? this.step({ type: "lastPageGone" }) : undefined;
+        return life.page_id === pageId ? this.step({ type: "homeGone" }) : undefined;
       if (life.name !== "live") return undefined;
+      if (pageId === this.home) return this.step({ type: "homeGone" });
       this.#sql.exec("DELETE FROM places WHERE page_id = ?", pageId);
-      return this.places().length ? undefined : this.step({ type: "lastPageGone" });
+      return undefined;
     });
   }
 

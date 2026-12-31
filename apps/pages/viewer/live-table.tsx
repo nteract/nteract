@@ -164,14 +164,14 @@ export function LiveTableView({
   if (projection.status === "ready")
     return (
       <>
-        {!access.placed && (
-          <NotShared
-            {...options}
-            canShare={pageEditable && access.canShare}
-            onShared={() => held.wake()}
-          />
-        )}
-        <LiveTable table={projection.table} edits={held.edits} editable={editable} {...options} />
+        {!access.placed && editable && <NotShown {...options} onShown={() => held.wake()} />}
+        <LiveTable
+          table={projection.table}
+          edits={held.edits}
+          editable={editable}
+          canOpen={access.canOpen}
+          {...options}
+        />
       </>
     );
   if (projection.status === "deleted")
@@ -208,40 +208,34 @@ function LostText({ edits }: { edits: TableEdits }) {
   );
 }
 
-/** The table is on this Page and not shared with it, as after a paste. The
- * person sees it by their own access; other readers of the Page may not. */
-function NotShared({
+/** The Page has a node for a table it doesn't show to its readers, as after a paste.
+ * Someone who can edit both sees it by their own access, and can show it here. */
+function NotShown({
   tableId,
   pageId,
-  canShare,
-  onShared,
+  onShown,
 }: {
   tableId: string;
   pageId: string;
-  canShare: boolean;
-  onShared: () => void;
+  onShown: () => void;
 }) {
-  const [state, setState] = useState<"idle" | "sharing" | string>("idle");
-  const share = async () => {
-    setState("sharing");
+  const [state, setState] = useState<"idle" | "sending" | string>("idle");
+  const show = async () => {
+    setState("sending");
     try {
       await placeTable(tableId, pageId);
-      onShared();
+      onShown();
     } catch (error) {
       setState((error as Error).message);
     }
   };
   return (
     <p className="live-table live-table-problem" role="status">
-      This table isn&apos;t shared with this Page, so other people here may not see it.{" "}
-      {canShare ? (
-        <button type="button" disabled={state === "sharing"} onClick={() => void share()}>
-          Share with this Page
-        </button>
-      ) : (
-        "Only the table's owner can share it."
-      )}
-      {state !== "idle" && state !== "sharing" && ` ${state}`}
+      People who can only open this Page can&apos;t see this table yet.{" "}
+      <button type="button" disabled={state === "sending"} onClick={() => void show()}>
+        Show it to them
+      </button>
+      {state !== "idle" && state !== "sending" && ` ${state}`}
     </p>
   );
 }
@@ -264,11 +258,13 @@ function LiveTable({
   editable,
   view = NO_VIEW,
   onSaveView,
+  canOpen,
   full = false,
 }: Omit<LiveTableOptions, "held" | "editable$"> & {
   table: TableSnapshot;
   edits: TableEdits;
   editable: boolean;
+  canOpen: boolean;
   full?: boolean;
 }) {
   const states = useStore(edits.cells$);
@@ -523,7 +519,7 @@ function LiveTable({
             <LayoutList size={15} aria-hidden="true" />
           </button>
         </div>
-        {!full && (
+        {!full && canOpen && (
           <a
             className="live-table-open"
             href={tablePath(tableId)}

@@ -895,8 +895,8 @@ export class Page {
     return pageTables.oweTables(this);
   }
 
-  surveyTables(mark?: import("./table-access.ts").LeavingMark) {
-    return pageTables.surveyTables(this, mark);
+  surveyTables() {
+    return pageTables.surveyTables(this);
   }
   releaseTables(budgetMs?: number) {
     return pageTables.releaseTables(this, budgetMs);

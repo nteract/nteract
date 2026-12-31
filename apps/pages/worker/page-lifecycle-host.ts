@@ -31,7 +31,6 @@ import { catalogIndexEpoch } from "./catalog-index.ts";
 import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
 import type { DatasetSummaries } from "./dataset-summary.ts";
 import { shownTables, tableReleaseBounds, tablesBinding, type TableSurvey } from "./page-tables.ts";
-import type { LeavingMark } from "./table-access.ts";
 import { holdUntilSettled } from "./request-hold.ts";
 import type { PageActivity } from "./page-activity.ts";
 import {
@@ -130,7 +129,7 @@ export interface PageLifecycleHost {
   purgeConvertedRecords(): Promise<unknown>;
   oweTables(): Promise<unknown>;
   releaseTables(budgetMs?: number): Promise<unknown>;
-  surveyTables(mark?: LeavingMark): Promise<TableSurvey | null>;
+  surveyTables(): Promise<TableSurvey | null>;
   documentIds(): string[];
   loadDocument(): Promise<unknown>;
   watchContent(): Promise<unknown>;
@@ -295,9 +294,7 @@ export async function lifecycle(
     state.name === "trashed" &&
     !isSuperseded(state, event)
   ) {
-    // Marked in the tables as they answer, so a Page deleted at the same time
-    // counts a table this one is leaving as its own to delete.
-    tables = await host.surveyTables("leave");
+    tables = await host.surveyTables();
     state = lifecycleState(host);
   }
   if (
@@ -333,8 +330,6 @@ export async function lifecycle(
       event.preview = "changed";
     state = lifecycleState(host);
   }
-  if (tables && !(event.type === "purgeConfirm" && event.preview === "valid"))
-    holdUntilSettled(host.ctx, host.surveyTables("stay"));
   // No await from the head guard to the policy-visible record.
   if (event.type === "trash") {
     const unopened = Boolean(host.formatRefusal());

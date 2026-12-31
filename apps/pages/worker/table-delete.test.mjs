@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { migrateQuotaRules, resetPageQuotaCache } from "./page-quota.ts";
 import { tableSurveyBounds } from "./page-tables.ts";
 import { sockets, tableWorld } from "./table-fixture.mjs";
-import { PAGE_GONE_PATH, PAGE_LEAVING_PATH, TABLE_LEAVING_MS } from "./table-access.ts";
+import { PAGE_GONE_PATH, PAGE_LEAVING_PATH } from "./table-access.ts";
 
 const text = (value) => JSON.stringify(value);
 const names = (list) => list.map(({ title }) => title);
@@ -333,11 +333,11 @@ test("a purge preview names the tables that go, and says which stay", async (t) 
   const make = (title) => w.makeOk("owner", on, { title });
   const [goes, stays, left, removed] = [
     await make("Goes"),
-    await make("Stays"),
-    await make("Left"),
+    await w.makeOk("owner", other, { title: "Stays" }),
+    await w.makeOk("owner", other, { title: "Left" }),
     await make("Removed"),
   ];
-  for (const id of [stays, left]) assert.equal((await w.insert("owner", other, id)).status, 200);
+  for (const id of [stays, left]) assert.equal((await w.insert("owner", on, id)).status, 200);
   assert.equal((await w.api("owner", `/${left}/place`, { on, remove: true })).status, 200);
   assert.equal((await w.remove("owner", removed)).status, 200);
   await w.trash(on);
@@ -345,7 +345,7 @@ test("a purge preview names the tables that go, and says which stay", async (t) 
   assert.deepEqual(tables, {
     deleted: [{ table_id: goes, title: "Goes" }],
     deleted_total: 1,
-    staying: [{ table_id: stays, title: "Stays", pages: 2 }],
+    staying: [{ table_id: stays, title: "Stays" }],
     staying_total: 1,
     unchecked_total: 0,
   });
@@ -363,74 +363,21 @@ test("a purge preview names the tables that go, and says which stay", async (t) 
 
 test("a purge is refused when the tables that go have changed since the preview", async (t) => {
   const w = await tableWorld(t);
-  const [on, other] = [await w.page("On"), await w.page("Other")];
-  const table = await w.makeOk("owner", on);
-  assert.equal((await w.insert("owner", other, table)).status, 200);
+  const on = await w.page("On");
+  const [table, other] = [await w.makeOk("owner", on), await w.makeOk("owner", on)];
   await w.trash(on);
   const before = await w.doomed(on);
-  assert.deepEqual([before.tables.deleted_total, before.tables.staying_total], [0, 1]);
-  await w.trash(other);
-  const refused = async (token) => {
-    const { status, body } = await w.confirm(on, token);
-    assert.deepEqual([status, body.code], [409, "purge_preview_invalid"], text(body));
-    await w.settle();
-    assert.equal((await w.read("owner", table)).status, 200);
-  };
-  assert.equal((await w.purge(other)).status, 200);
+  assert.equal(before.tables.deleted_total, 2);
+  assert.equal((await w.remove("owner", other)).status, 200);
   await w.settle();
-  await refused(before.token);
+  const { status, body } = await w.confirm(on, before.token);
+  assert.deepEqual([status, body.code], [409, "purge_preview_invalid"], text(body));
+  assert.equal((await w.read("owner", table)).status, 200);
   const now = await w.doomed(on);
   assert.equal(now.tables.deleted_total, 1);
   assert.equal((await w.confirm(on, now.token)).status, 200);
   await w.settle();
   assert.equal(await w.slots(), 0);
-});
-
-test("two Pages purged at once can't each say the other keeps the table", async (t) => {
-  const w = await tableWorld(t);
-  const [on, other] = [await w.page("On"), await w.page("Other")];
-  const table = await w.makeOk("owner", on);
-  assert.equal((await w.insert("owner", other, table)).status, 200);
-  await w.trash(on);
-  await w.trash(other);
-  const [first, second] = [await w.doomed(on), await w.doomed(other)];
-  assert.deepEqual([first.tables.staying_total, second.tables.staying_total], [1, 1]);
-  // The table can't be told of the first purge yet.
-  w.tableFaults.set(PAGE_GONE_PATH, "before");
-  assert.equal((await w.confirm(on, first.token)).status, 200);
-  const held = await w.confirm(other, second.token);
-  assert.equal(held.body.code, "purge_preview_invalid", text(held.body));
-  const now = await w.doomed(other);
-  assert.equal(now.tables.deleted_total, 1);
-  assert.equal(
-    (await w.api("owner", `/${table}/place`, { on: other, remove: true })).body.code,
-    "table_last_place",
-  );
-  assert.equal((await w.read("owner", table)).status, 200);
-});
-
-test("a purge that is refused, or fails for good, doesn't leave its Page marked", async (t) => {
-  const w = await tableWorld(t);
-  const [on, other] = [await w.page("On"), await w.page("Other")];
-  const table = await w.makeOk("owner", on);
-  assert.equal((await w.insert("owner", other, table)).status, 200);
-  await w.trash(on);
-  await w.trash(other);
-  assert.equal((await w.confirm(on, "pp1.a.b")).body.code, "purge_preview_invalid");
-  await w.settle();
-  assert.equal((await w.doomed(other)).tables.staying_total, 1);
-  // One that was never taken back runs out.
-  const mark = (page_id) =>
-    w.env.TABLES.getByName(table).fetch(
-      new Request(`https://pages.internal${PAGE_LEAVING_PATH}`, {
-        method: "POST",
-        body: text({ page_id, mark: "leave" }),
-      }),
-    );
-  await mark(on);
-  assert.equal((await w.doomed(other)).tables.deleted_total, 1);
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + TABLE_LEAVING_MS + 1 });
-  assert.equal((await w.doomed(other)).tables.staying_total, 1);
 });
 
 test("a table that can't be asked is counted, and answers for itself before the purge", async (t) => {
@@ -463,7 +410,7 @@ test("a preview names a bounded number of tables and counts the rest, within its
   const get = w.env.TABLES.getByName;
   t.after(() => (w.env.TABLES.getByName = get));
   w.env.TABLES.getByName = () => ({
-    fetch: async () => Response.json({ on: true, goes: true, title: "T", pages: 1 }),
+    fetch: async () => Response.json({ on: true, goes: true, title: "T" }),
   });
   const { tables } = await w.doomed(on);
   assert.deepEqual([tables.deleted.length, tables.deleted_total], [50, 60]);
@@ -501,19 +448,20 @@ test("purging a Page names only tables its owner could read there", async (t) =>
   }
 });
 
-test("deleting a Project names the tables its content takes, and is refused when they change", async (t) => {
+test("deleting a Project names the tables that belong to it, and is refused when they change", async (t) => {
   const w = await tableWorld(t);
   const project = await w.createProject("Lab");
   const other = await w.page("Other");
-  const table = await w.makeOk("owner", undefined, { project_id: project.project_id });
+  const make = (title) => w.makeOk("owner", undefined, { project_id: project.project_id, title });
+  const [table, extra] = [await make("Runs"), await make("Extra")];
   assert.equal((await w.insert("owner", other, table)).status, 200);
   const run = (args) =>
     w.call("owner", "delete_project", { project_id: project.project_id, ...args });
   const confirm = (token) => run({ action: "confirm", preview_token: token, nonce: w.key() });
   const before = await run({ action: "preview" });
   assert.equal(before.status, 200, text(before.body));
-  assert.deepEqual(names(before.body.live_tables.staying), ["Runs"]);
-  assert.equal((await w.api("owner", `/${table}/place`, { on: other, remove: true })).status, 200);
+  assert.deepEqual(names(before.body.live_tables.deleted).sort(), ["Extra", "Runs"]);
+  assert.equal((await w.remove("owner", extra)).status, 200);
   const refused = await confirm(before.body.preview_token);
   assert.equal(refused.body.code, "purge_preview_invalid", text(refused.body));
   assert.equal((await w.read("owner", table)).status, 200);
@@ -542,30 +490,12 @@ test("Empty Trash can ask about many Pages, as their owner only, and writes noth
   assert.equal(status, 200, text(body));
   assert.deepEqual(
     body.pages.map(
-      ({ live_tables: tables }) => tables && [tables.staying[0].pages, tables.deleted],
+      ({ live_tables: tables }) => tables && [names(tables.deleted), names(tables.staying)],
     ),
-    [[2, []], [2, []], undefined, undefined],
+    [[["Runs"], []], [[], ["Runs"]], undefined, undefined],
   );
   assert.deepEqual(await keys(plain), before);
   const asked = await w.api("member", "/trash", { page_ids });
   assert.doesNotMatch(text(asked.body), /Runs|live_tables/);
   assert.equal((await w.api("owner", "/trash", { page_ids: Array(26).fill(on) })).status, 400);
-});
-
-test("a refused delete_project confirm clears leaving marks on tables that also sit on another Page", async (t) => {
-  const w = await tableWorld(t);
-  const project = await w.createProject("Lab");
-  const other = await w.page("Other");
-  const table = await w.makeOk("owner", undefined, { project_id: project.project_id });
-  assert.equal((await w.insert("owner", other, table)).status, 200);
-  const refused = await w.call("owner", "delete_project", {
-    project_id: project.project_id,
-    action: "confirm",
-    preview_token: "pp1.bad.token",
-    nonce: w.key(),
-  });
-  assert.equal(refused.status, 409, text(refused.body));
-  // Clearing the mark means `other` is not blocked by `table_last_place`.
-  const unplaced = await w.api("owner", `/${table}/place`, { on: other, remove: true });
-  assert.equal(unplaced.status, 200, text(unplaced.body));
 });

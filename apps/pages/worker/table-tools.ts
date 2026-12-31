@@ -68,6 +68,10 @@ export async function newTableId(principal: string, nonce: unknown): Promise<str
     .join("")}`;
 }
 
+/** Tables read_table names for one Page: that many it shows, and that many more
+ * that belong to it. */
+const LISTED_TABLES = 50;
+
 /** The Page a call names, by page_id or by a Project whose content it is. */
 async function namedPage(request: Request, env: TableEnv, args: Args, signal: AbortSignal) {
   if (args.page_id === undefined && args.project_id === undefined) return undefined;
@@ -123,8 +127,7 @@ export async function tableTool(
     // Last, so an argument by that name can't stand in for it.
     return call(made, "/internal/table/create", { ...args, page_limit: await limit() });
   }
-  if (tableId !== undefined)
-    return call(tableId, "/internal/table/read", { ...args, stopOnRead: true });
+  if (tableId !== undefined) return call(tableId, "/internal/table/read", args);
   if (!pageId)
     throw new HttpError(400, "Pass a table_id, or a page_id to list its tables", "invalid_table");
   if (TABLE_QUERY_FIELDS.some((name) => args[name] !== undefined) || args.history !== undefined)
@@ -138,21 +141,33 @@ export async function tableTool(
   );
   if (!listed.ok) return listed;
   const found = await readResponseJson(listed, signal);
-  const ids = isMap(found) && Array.isArray(found.table_ids) ? found.table_ids : [];
-  const tables = await Promise.all(
-    ids.slice(0, 20).map(async (id) => {
-      const answer = await call(id, "/internal/table/read", { describe: true, stopOnRead: true });
-      const body = await readResponseJson(answer, signal);
-      if (answer.ok && isMap(body)) return body;
-      const gone = isMap(body) && body.code === "table_deleted";
-      return { table_id: id, ...(gone ? { deleted: true } : { unavailable: true }) };
-    }),
-  );
+  const idsOf = (key: string) =>
+    isMap(found) && Array.isArray(found[key]) ? (found[key] as unknown[]) : [];
+  const placed = new Set(idsOf("table_ids"));
+  const describe = async (id: unknown) => {
+    const answer = await call(id, "/internal/table/read", { describe: true });
+    const body = await readResponseJson(answer, signal);
+    if (answer.ok && isMap(body)) return body;
+    const gone = isMap(body) && body.code === "table_deleted";
+    return { table_id: id, ...(gone ? { deleted: true } : { unavailable: true }) };
+  };
+  // A table that belongs here is listed with or without a node. Any other the
+  // Page was told of has been taken off it.
+  const [shown, others] = await Promise.all([
+    Promise.all([...placed].slice(0, LISTED_TABLES).map(describe)),
+    Promise.all(
+      idsOf("known_ids")
+        .filter((id) => !placed.has(id))
+        .slice(0, LISTED_TABLES)
+        .map(describe),
+    ),
+  ]);
+  const tables = [...shown, ...others.filter((table) => "belongs_here" in table)];
   return json({ page_id: pageId, tables });
 }
 
 /** Put each table an edit_page inserts on the Page, so the people who read the
- * Page can read it. Only the table's owner may, unless it is there already. Called with `check` before the edit, which refuses a table
+ * Page can see it. It takes edit access to the table, unless it is there already. Called with `check` before the edit, which refuses a table
  * that couldn't be put there, and without it once the edit has landed, so a
  * refused edit shares nothing. Answers the first refusal, or undefined. */
 export async function placeInsertedTables(
@@ -186,23 +201,22 @@ export async function placeInsertedTables(
 /** Take each table whose last node an edit_page's delete_node removed off the
  * Page, as inserting the node put it there. `result` is the edit's receipt, so
  * the same nonce again finishes what a lost request left. A table the Page
- * shows again by then stays.
+ * shows again by then stays, and so does one on the Page it belongs to.
  *
- * Answers what to add to the receipt: `unshared_tables`, and `still_shared` with
- * the code of each refusal, since a table stays on its only Page and only its
- * owner may take it off. Answers a Response when it couldn't be settled. */
+ * Answers the ids of the tables taken off, or a Response when it couldn't be
+ * settled. */
 export async function unplaceDeletedTables(
   request: Request,
   env: TableEnv,
   pageId: string,
   result: unknown,
   signal: AbortSignal,
-): Promise<Response | { unshared_tables?: string[]; still_shared?: Args[] }> {
+): Promise<Response | string[]> {
   const edits = isMap(result) && Array.isArray(result.edits) ? result.edits : [];
   const deleted = new Set(
     edits.flatMap((edit) => (isMap(edit) && Array.isArray(edit.table_ids) ? edit.table_ids : [])),
   );
-  if (!deleted.size) return {};
+  if (!deleted.size) return [];
   const listed = await untilAborted(
     env.PAGES.getByName(pageId).fetch(
       forwarded(request, "/internal/tool", {
@@ -217,25 +231,20 @@ export async function unplaceDeletedTables(
   const shown = await readResponseJson(listed, signal);
   for (const id of isMap(shown) && Array.isArray(shown.table_ids) ? shown.table_ids : [])
     deleted.delete(id);
-  const unshared: string[] = [];
-  const kept: Args[] = [];
+  const removed: string[] = [];
   for (const id of deleted) {
     const answer = await untilAborted(
       tableObject(env, id).fetch(
-        forwarded(request, "/internal/table/place", { page_id: pageId, on: pageId, remove: true }),
+        forwarded(request, "/internal/table/place", { on: pageId, remove: true }),
         { signal },
       ),
       signal,
     );
     if (answer.status >= 500 || answer.status === 429) return answer;
     const body = await readResponseJson(answer, signal);
-    if (answer.ok) unshared.push(String(id));
-    else kept.push({ table_id: id, code: isMap(body) ? body.code : undefined });
+    if (answer.ok && isMap(body) && !body.home) removed.push(String(id));
   }
-  return {
-    ...(unshared.length && { unshared_tables: unshared }),
-    ...(kept.length && { still_shared: kept }),
-  };
+  return removed;
 }
 
 const BROWSER_PATHS: Readonly<Record<string, string>> = Object.freeze({
@@ -288,7 +297,8 @@ async function wholeTable(
   const known = [...tags.matchAll(/"(\d+)-(\w+)"/g)].flatMap(([, seq, of]) =>
     of === format ? [Number(seq)] : [],
   );
-  const internal = forwarded(request, TABLE_ROWS_PATH, { known });
+  const page_id = new URL(request.url).searchParams.get("page_id") ?? undefined;
+  const internal = forwarded(request, TABLE_ROWS_PATH, { known, page_id });
   // A browser sends no Origin with a GET, and the table's object takes a POST.
   // authenticate has refused another site's request by now.
   if (!internal.headers.has("origin"))

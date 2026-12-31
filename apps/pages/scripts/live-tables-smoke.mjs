@@ -333,14 +333,12 @@ try {
   await expect(addRow).toBeVisible({ timeout: 20000 });
   await type(alice, "row_2", "status", "queued");
   await expect(cell(owner, "row_2", "status")).toHaveText("queued");
-  // An editor can't take the table to a Page of their own.
-  const own = await tool(alice, "create_page", { title: "Alice's", nonce: crypto.randomUUID() });
-  const taken = await api(alice, `/api/tables/${tableId}/place`, { on: own.body.page_id });
-  assert.deepEqual([taken.status, taken.body.code], [403, "table_share_forbidden"]);
   await access({ action: "set_role", principal, role: "viewer" });
   await expect(addRow).toHaveCount(0, { timeout: 20000 });
-  await alice.close();
-  delete people.alice;
+  // A reader can't show the table on a Page of their own.
+  const own = await tool(alice, "create_page", { title: "Alice's", nonce: crypto.randomUUID() });
+  const taken = await api(alice, `/api/tables/${tableId}/place`, { on: own.body.page_id });
+  assert.deepEqual([taken.status, taken.body.code], [403, "table_read_only"]);
   complete("a reader can't edit, and the controls follow their access");
 
   // The same table on a second Page, shown its own way, and on its own page.
@@ -391,8 +389,32 @@ try {
   await expect(cell(other, "row_1", "name")).toHaveText("Baseline v2");
   await type(other, "row_1", "name", "Baseline");
   await expect(cell(owner, "row_1", "name")).toHaveText("Baseline");
-  await expect(table(other).getByText("isn't shared with this Page")).toHaveCount(0);
+  await expect(table(other).getByText("can't see this table yet")).toHaveCount(0);
   complete("one table on two Pages is one table, with an order of its own on each");
+
+  // Someone invited to the second Page alone sees the table there, live, to read.
+  await access({ action: "set_role", principal, role: "none" });
+  const acl = await tool(owner, "get_page_access", { page_id: secondId });
+  const invited = await tool(owner, "manage_page_access", {
+    page_id: secondId,
+    action: "set_role",
+    principal,
+    role: "editor",
+    expected_revision: acl.body.access?.revision ?? 0,
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(invited.status, 200, JSON.stringify(invited.body));
+  await alice.goto(`${origin}/p/${secondId}`);
+  await expect(cell(alice, "row_1", "name")).toHaveText("Baseline", { timeout: 30000 });
+  await expect(table(alice).getByRole("button", { name: /Add row|New row/ })).toHaveCount(0);
+  await expect(table(alice).getByRole("link", { name: "Open table" })).toHaveCount(0);
+  await type(owner, "row_1", "name", "Baseline v3");
+  await expect(cell(alice, "row_1", "name")).toHaveText("Baseline v3");
+  await type(owner, "row_1", "name", "Baseline");
+  await expect(cell(alice, "row_1", "name")).toHaveText("Baseline");
+  await alice.close();
+  delete people.alice;
+  complete("someone with one Page sees its table live, and can't edit or open it");
 
   // Keep a sort for everyone, in the node.
   const saveView = table(owner).getByRole("button", { name: "Save view" });
@@ -478,11 +500,11 @@ try {
   await owner.reload();
   await expect(places.getByRole("link")).toHaveText(["Evals this week"]);
   await other.reload();
-  await expect(table(other).first()).toContainText("isn't shared with this Page", {
+  await expect(table(other).first()).toContainText("can't see this table yet", {
     timeout: 30000,
   });
-  await table(other).getByRole("button", { name: "Share with this Page" }).click();
-  await expect(other.getByText("isn't shared with this Page")).toHaveCount(0);
+  await table(other).getByRole("button", { name: "Show it to them" }).click();
+  await expect(other.getByText("can't see this table yet")).toHaveCount(0);
   const foreign = await fetch(`${origin}/api/tables/${tableId}/read`, {
     method: "POST",
     headers: { "content-type": "application/json", origin: "https://elsewhere.test" },

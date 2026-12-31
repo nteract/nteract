@@ -425,7 +425,7 @@ ${part.authErrorItems}
 - dataset_not_found (404): missing asset_id on this Page or asset_from source.
 - source_not_readable (403), not_a_dataset (415, Parquet only), dataset_too_large (413, >5 MiB), too_many_copies (400, max 8/batch).
 - Sources & views: invalid_source (400; JSON >1 MiB can 413), source_not_found (404), stale_source (409, returns current \`source_revision\`), modified_source (409, local edits; pass \`replace_modified: true\` to replace), invalid_view, unknown_source, unknown_source_revision, view_limit (400), view_not_found (404), stale_view (409), unknown_view (400), view_unavailable (503, retryable:true), document_conflict (409).
-- Live tables: invalid_table, invalid_cell, unknown_column (400), table_not_found, row_not_found, table_change_not_found (404), cell_changed, table_changed, column_type_mismatch, table_full, table_last_place (409), table_deleted (410), table_too_large (413, read it in parts), table_quota_exceeded (409, \`limit\` and \`count\`), table_owner_quota_exceeded (409, \`limit\`), table_read_only, table_share_forbidden, table_delete_forbidden (403), table_rate_limited (429, retry after \`retry_after_ms\`), table_unavailable (503, retry). See /llms/tables.txt.
+- Live tables: invalid_table, invalid_cell, unknown_column (400), table_not_found, row_not_found, table_change_not_found (404), cell_changed, table_changed, column_type_mismatch, table_full (409), table_deleted (410), table_too_large (413, read it in parts), table_quota_exceeded (409, \`limit\` and \`count\`), table_owner_quota_exceeded (409, \`limit\`), table_read_only, table_delete_forbidden (403), table_rate_limited (429, retry after \`retry_after_ms\`), table_unavailable (503, retry). See /llms/tables.txt.
 - Uploads: unsupported_file_download_host (400), invalid_file_download_url (400; see \`/llms/assets-and-sources.txt\`), unsupported_media_type (415), request_canceled (408), upload_capability_expired (401), upload_capability_invalid (401), upload_mismatch (400).
 - Reads: invalid_read_selector, invalid_change_selector, read_target_not_found, ambiguous_section, comment_not_found, read_revision_changed, read_budget_exceeded, changes_budget_exceeded, read_metadata_budget_exceeded, mcp_request_id_too_large (413), search_unavailable (404, search off), search_scope_unavailable (404, Project not owned).
 - Sharing: company_email_proof_required (403), organization_proof_required (403), member_search_unavailable (404/503), member_not_found (404), link_audience_set (409).
@@ -1109,21 +1109,20 @@ The answer holds the new \`table_id\` (\`tbl_…\`). Place it on that Page with
 \`sort\` (a column_id, \`-\` first for descending), \`find\` and \`layout\`
 (\`grid\` or \`cards\`) set how that Page shows the table, and change nothing in it.
 
-A Page's readers can read the tables on it, and its editors can edit them. The
-Page's owner owns every table made there, whoever made it. Only the table's owner
-can place it on another Page, since that shares it: anyone else gets
-\`table_share_forbidden\`. The owner's agent needs \`pages:share\`, or the person
-can paste the table there and choose Share with this Page.
+A table belongs to the Project it is made in, or to its Page when that is in no
+Project. Whoever can read or edit there can read or edit the table, and the
+Project's or Page's owner owns it. Someone who can edit only that one Page of a
+Project makes a table that belongs to the Page.
 
-To take a table off a Page, delete its node there with \`edit_page\`
-\`delete_node\`. When that was its last node on the Page, the Page's readers lose
-the table and the answer lists it in \`unshared_tables\`. The table and its other
-Pages are untouched, and inserting the node again shares it again.
-\`still_shared\` lists a table that stayed, with a \`code\`: \`table_last_place\`
-(this is its only Page: use \`delete_table\` to be rid of it),
-\`table_share_forbidden\` (you aren't its owner) or \`sharing_not_allowed\` (the
-client needs \`pages:share\`). A person deleting the node in the browser leaves
-the table shared.
+Anyone who can edit a table can show it on any Page they can edit, with
+\`insert_node\`. That Page's readers then see it live and read-only. Say so to
+the person when the Page has readers the table doesn't. If you reach a table only
+through such a Page, send its \`page_id\` with the \`table_id\`.
+
+To stop showing it, delete its node there with \`edit_page\` \`delete_node\`. Once
+the last one is gone, the answer lists the table in \`unshared_tables\`. The table
+stays where it belongs, and \`read_table\` with the \`project_id\` or \`page_id\`
+still lists it.
 
 An account can own as many live tables as Pages, counted apart. At the limit a
 create is refused with \`table_quota_exceeded\` (or
@@ -1139,9 +1138,9 @@ Only after they agree, send the same table_id with \`action: "confirm"\`, the
 unchanged \`preview_token\` and a new \`nonce\`. On \`purge_preview_invalid\`,
 preview again and ask again. Deletion cannot be undone.
 
-Trash keeps the table. Permanently deleting its last Page or Project content
+Trash keeps the table. Permanently deleting the Project or Page it belongs to
 deletes it too. Show the \`live_tables\` in a \`purge_page\` or \`delete_project\`
-preview: \`deleted\` names tables that go, \`staying\` those kept elsewhere.
+preview: \`deleted\` names tables that go, \`staying\` those only shown there.
 Names are limited. Include deleted_total, staying_total and unchecked_total
 (tables that couldn't be checked).
 

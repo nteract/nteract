@@ -19,9 +19,11 @@ export type TableProjection =
   | { status: "deleted" };
 export type TableAccess = {
   canWrite: boolean;
-  /** Whether this person owns the table, so may put it on another Page. */
-  canShare: boolean;
-  /** Whether the table is shared with the Page this tab shows it on. */
+  /** Whether the table is this person's, so they may delete it. */
+  owner: boolean;
+  /** Whether they can open the table itself, and not only see it on this Page. */
+  canOpen: boolean;
+  /** Whether this Page's readers can see the table. */
   placed: boolean;
 };
 /** The part of a WebSocket the feed uses. */
@@ -33,7 +35,8 @@ export type FeedSocket = {
 
 const NO_ACCESS: TableAccess = Object.freeze({
   canWrite: false,
-  canShare: false,
+  owner: false,
+  canOpen: false,
   placed: true,
 });
 const REFUSED = "This table isn't here, or you don't have access to it.";
@@ -145,13 +148,18 @@ export class TableFeed {
   #take(frame: TableFrame) {
     switch (frame.t) {
       case "hello":
-        this.access$.update((now) =>
-          now.canWrite === frame.can_write &&
-          now.canShare === frame.can_share &&
-          now.placed === frame.placed
-            ? now
-            : { canWrite: frame.can_write, canShare: frame.can_share, placed: frame.placed },
-        );
+        this.access$.update((now) => {
+          const next = {
+            canWrite: frame.can_write,
+            owner: frame.owner,
+            canOpen: frame.can_open,
+            placed: frame.placed,
+          };
+          const same = (Object.keys(next) as (keyof TableAccess)[]).every(
+            (key) => now[key] === next[key],
+          );
+          return same ? now : next;
+        });
         this.#loading = frame.resumed ? undefined : { title: "", columns: [], rows: [] };
         return;
       case "table":

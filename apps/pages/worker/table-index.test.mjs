@@ -123,6 +123,8 @@ async function project(t) {
 test("a Project's listing follows its tables as they are made, placed, renamed and deleted", async (t) => {
   const { w, a, b, tables } = await project(t);
   const runs = await w.makeOk("owner", a);
+  // The Project's own content is no Page of it, so its row names no Page here.
+  assert.equal(w.db.rows(ROWS).length, 2);
   assert.deepEqual(await tables(), { A: ["Runs"] });
   assert.deepEqual(await tables({}), {}, "only a Project's listing names tables");
   assert.equal((await w.insert("owner", b, runs)).status, 200);
@@ -137,7 +139,7 @@ test("a Project's listing follows its tables as they are made, placed, renamed a
   assert.deepEqual(w.db.rows(ROWS), []);
 });
 
-test("a Page's permanent deletion takes its rows, and its last table's", async (t) => {
+test("a Page's permanent deletion takes its rows, and the Project keeps its tables", async (t) => {
   const { w, a, b, tables } = await project(t);
   const both = await w.makeOk("owner", a, { title: "Both" });
   await w.makeOk("owner", a, { title: "Only A" });
@@ -146,7 +148,11 @@ test("a Page's permanent deletion takes its rows, and its last table's", async (
   await w.trash(a);
   assert.equal((await w.purge(a)).status, 200);
   assert.deepEqual(await tables(), { B: ["Both"] });
-  assert.deepEqual(w.db.rows(ROWS), [{ page_id: b, table_id: both, title: "Both" }]);
+  assert.deepEqual(
+    w.db.rows(ROWS).filter(({ page_id }) => page_id === b),
+    [{ page_id: b, table_id: both, title: "Both" }],
+  );
+  assert.ok(w.db.rows(ROWS).every(({ page_id }) => page_id !== a));
 });
 
 test("an edit and a deletion land while D1 is down, and the alarm reports them", async (t) => {

@@ -16,6 +16,7 @@ import {
   tablePlaces,
   undoTableEdit,
   type TableHistoryEntry,
+  type TablePlace,
   type TablePlaces,
 } from "./table-client.ts";
 import { changeSummary, count } from "./table-change-summary.ts";
@@ -119,10 +120,10 @@ export function LiveTablePage({
 
 /** What the owner can do to the whole table. The feed says when it is deleted. */
 function TableMenu({ tableId, held, title }: { tableId: string; held: HeldTable; title: string }) {
-  const { canShare } = useStore(held.access$);
+  const { owner } = useStore(held.access$);
   const [deleting, setDeleting] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
-  if (!canShare) return null;
+  if (!owner) return null;
   return (
     <div ref={menu}>
       <Menu
@@ -147,10 +148,10 @@ function TableMenu({ tableId, held, title }: { tableId: string; held: HeldTable;
   );
 }
 
-/** The Pages this table is on. Each one's people can open the table. Its owner
- * sees them all. */
+/** Where this table belongs, whose people can open and edit it, and the other Pages
+ * that show it. Its owner sees them all. */
 function Places({ tableId, held }: { tableId: string; held: HeldTable }) {
-  const { canShare } = useStore(held.access$);
+  const { canWrite } = useStore(held.access$);
   const [places, setPlaces] = useState<TablePlaces | null>(null);
   useEffect(() => {
     let current = true;
@@ -161,41 +162,57 @@ function Places({ tableId, held }: { tableId: string; held: HeldTable }) {
       },
     );
     return () => void (current = false);
-  }, [tableId, canShare]);
+  }, [tableId, canWrite]);
   if (!places) return null;
+  const home = places.places.find((place) => place.home);
+  const others = places.places.filter((place) => !place.home);
   return (
     <div className="live-table-places">
-      <span>Shared with</span>
-      <ul>
-        {places.places.map((place) => {
-          const title = place.title === null ? `a Page you can't open` : place.title || "Untitled";
-          return (
-            <li key={place.page_id}>
-              {place.title === null ? (
-                <span title={place.page_id}>
-                  A Page you can&apos;t open, added {new Date(place.placed_at).toLocaleDateString()}
-                </span>
-              ) : (
-                <a
-                  href={
-                    place.project_id
-                      ? projectLinkPath({ project_id: place.project_id, title })
-                      : pageLinkPath({ page_id: place.page_id, title })
-                  }
-                >
-                  {title}
-                </a>
-              )}
-            </li>
-          );
-        })}
-        {places.hidden > 0 && (
-          <li>
-            {places.hidden} {places.hidden === 1 ? "Page" : "Pages"} you can&apos;t open
-          </li>
-        )}
-      </ul>
+      {home && (
+        <>
+          <span>In</span>
+          <ul>
+            <Place place={home} />
+          </ul>
+        </>
+      )}
+      {others.length + places.hidden > 0 && (
+        <>
+          <span>Shown on</span>
+          <ul>
+            {others.map((place) => (
+              <Place key={place.page_id} place={place} />
+            ))}
+            {places.hidden > 0 && (
+              <li>
+                {places.hidden}
+                {others.length ? " more" : ""} {places.hidden === 1 ? "Page" : "Pages"}
+              </li>
+            )}
+          </ul>
+        </>
+      )}
     </div>
+  );
+}
+
+function Place({ place }: { place: TablePlace }) {
+  if (place.title === null)
+    return (
+      <li>
+        <span title={place.page_id}>
+          A Page you can&apos;t open, added {new Date(place.placed_at).toLocaleDateString()}
+        </span>
+      </li>
+    );
+  const title = place.title || "Untitled";
+  const href = place.project_id
+    ? projectLinkPath({ project_id: place.project_id, title })
+    : pageLinkPath({ page_id: place.page_id, title });
+  return (
+    <li>
+      <a href={href}>{title}</a>
+    </li>
   );
 }
 

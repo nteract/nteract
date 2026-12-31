@@ -330,9 +330,9 @@ const goes = (...titles) => ({
   staying_total: 0,
   unchecked_total: 0,
 });
-const stays = (title, pages) => ({
+const stays = (title) => ({
   ...goes(),
-  staying: [{ table_id: title, title, pages }],
+  staying: [{ table_id: title, title }],
   staying_total: 1,
 });
 
@@ -340,14 +340,14 @@ test("a deletion's summary names the live tables that go and those that stay, wi
   assert.deepEqual(tableSummary(undefined), []);
   assert.deepEqual(
     tableSummary({
-      ...stays("Kept", 2),
+      ...stays("Kept"),
       deleted_total: 1,
       deleted: goes("Runs").deleted,
       unchecked_total: 2,
     }),
     [
       "1 live table will be deleted: “Runs”.",
-      "1 live table will stay on its other Pages: “Kept”.",
+      "1 live table shown here will be kept: “Kept”.",
       "2 live tables couldn't be checked, and may be deleted too.",
     ],
   );
@@ -360,21 +360,17 @@ test("a deletion's summary names the live tables that go and those that stay, wi
   );
 });
 
-test("a table on several trashed Pages goes when all of its Pages do", async () => {
+test("a table goes when the Page it belongs to is in Trash, whatever else shows it", async () => {
   const { summary, uncheckedPages } = trashTables([
-    { page_id: "a", live_tables: stays("Both", 2) },
-    { page_id: "b", live_tables: stays("Both", 2) },
-    { page_id: "c", live_tables: stays("Elsewhere", 2) },
+    { page_id: "a", live_tables: stays("Both") },
+    { page_id: "b", live_tables: goes("Both") },
+    { page_id: "c", live_tables: stays("Elsewhere") },
     { page_id: "d" },
     { page_id: "e", unavailable: true },
   ]);
   assert.deepEqual(
     [summary.deleted, summary.staying, uncheckedPages],
-    [
-      [{ table_id: "Both", title: "Both" }],
-      [{ table_id: "Elsewhere", title: "Elsewhere", pages: 2 }],
-      1,
-    ],
+    [[{ table_id: "Both", title: "Both" }], [{ table_id: "Elsewhere", title: "Elsewhere" }], 1],
   );
   assert.equal(trashTables([{ page_id: "d" }]).summary, null);
   // Every Page is asked about, in batches the Worker takes, and one that fails is counted.
@@ -415,12 +411,9 @@ test("emptying Trash leaves a Page that would take a table it didn't name", asyn
   const told = (live_tables) => [{ page_id: pageId, live_tables }];
   assert.deepEqual(await run(undefined, told()), DELETED);
   assert.deepEqual(await run(goes("Runs"), told(goes("Runs"))), DELETED);
-  assert.deepEqual(await run(goes("Runs"), told(stays("Runs", 2))), LEFT);
+  assert.deepEqual(await run(goes("Runs"), told(stays("Runs"))), LEFT);
   assert.deepEqual(
-    await run(goes("Runs"), [
-      ...told(stays("Runs", 2)),
-      { page_id: "b", live_tables: stays("Runs", 2) },
-    ]),
+    await run(goes("Runs"), [...told(stays("Runs")), { page_id: "b", live_tables: goes("Runs") }]),
     DELETED,
   );
   assert.deepEqual(await run(goes("Runs"), [{ page_id: pageId, unavailable: true }]), LEFT);

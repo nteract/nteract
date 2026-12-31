@@ -35,7 +35,7 @@ type PurgeTable = { table_id: string; title: string };
 export type PurgeTables = {
   deleted: PurgeTable[];
   deleted_total: number;
-  staying: (PurgeTable & { pages: number })[];
+  staying: PurgeTable[];
   staying_total: number;
   unchecked_total: number;
 };
@@ -169,7 +169,7 @@ export function tableSummary(tables: PurgeTables | null | undefined): string[] {
     deleted_total &&
       `${plural(deleted_total, "live table")} will be deleted: ${named(deleted, deleted_total)}.`,
     staying_total &&
-      `${plural(staying_total, "live table")} will stay on ${staying_total === 1 ? "its" : "their"} other Pages: ${named(staying, staying_total)}.`,
+      `${plural(staying_total, "live table")} shown here will be kept: ${named(staying, staying_total)}.`,
     unchecked_total &&
       `${plural(unchecked_total, "live table")} couldn't be checked, and may be deleted too.`,
   ].filter((line): line is string => !!line);
@@ -217,27 +217,16 @@ export async function checkTrashTables(
   return trashTables(answers);
 }
 
-/** A table goes when a Page says it does, and when every Page it is on is among
- * these. */
+/** A table goes when the Page it belongs to is among these. */
 export function trashTables(answers: readonly TrashedTablesAnswer[]): TrashTables {
-  const seen = new Map<string, { title: string; on: number; of: number }>();
+  const going = new Map<string, PurgeTable>();
   for (const { live_tables: tables } of answers)
-    for (const { table_id, title, pages } of tables?.staying ?? []) {
-      const held = seen.get(table_id) ?? { title, on: 0, of: pages };
-      seen.set(table_id, { ...held, on: held.on + 1 });
-    }
+    for (const table of tables?.deleted ?? []) going.set(table.table_id, table);
+  const kept = new Map<string, PurgeTable>();
   for (const { live_tables: tables } of answers)
-    for (const { table_id, title } of tables?.deleted ?? [])
-      seen.set(table_id, { title, on: 1, of: 1 });
-  const goes = (id: string) => {
-    const held = seen.get(id);
-    return !!held && held.on >= held.of;
-  };
-  const deleted: PurgeTable[] = [];
-  const staying: PurgeTables["staying"] = [];
-  for (const [table_id, { title, of }] of seen)
-    if (goes(table_id)) deleted.push({ table_id, title });
-    else staying.push({ table_id, title, pages: of });
+    for (const table of tables?.staying ?? [])
+      if (!going.has(table.table_id)) kept.set(table.table_id, table);
+  const [deleted, staying] = [[...going.values()], [...kept.values()]];
   const allowed = new Map<string, { tables: ReadonlySet<string>; unnamed: number }>();
   let unnamed = 0;
   for (const { page_id, live_tables: tables } of answers) {
@@ -246,11 +235,11 @@ export function trashTables(answers: readonly TrashedTablesAnswer[]): TrashTable
     const rest =
       tables.unchecked_total + tables.deleted_total + tables.staying_total - listed.length;
     unnamed += rest;
-    allowed.set(page_id, { tables: new Set(listed.filter(goes)), unnamed: rest });
+    allowed.set(page_id, { tables: new Set(listed.filter((id) => going.has(id))), unnamed: rest });
   }
   return {
     summary:
-      seen.size || unnamed
+      going.size || kept.size || unnamed
         ? {
             deleted,
             deleted_total: deleted.length,

@@ -2,7 +2,7 @@
  * The live tables on a Page, from its host's side (table-access.ts). A table's
  * own object holds its rows and decides who may reach it. This host only keeps
  * which tables it was told of, and tells each one when the Page is permanently
- * deleted, so a table whose last Page goes is deleted too.
+ * deleted, so a table that belongs to the Page is deleted too.
  *
  * The telling can fail or be cut short. The keys say who is still owed, and each
  * goes only once its table answered. The alarm is armed before the deleted record
@@ -10,8 +10,8 @@
  * told twice does nothing the second time.
  *
  * Before that, whoever is asked to confirm the deletion is told which tables go
- * with the Page (`surveyTables`). Only each table knows, since it depends on the
- * other Pages the table is on. A key stays when a table is taken off the Page, so
+ * with the Page (`surveyTables`). Only each table knows whether it belongs here or
+ * is only shown. A key stays when a table is taken off the Page, so
  * a table that says it isn't here is left out.
  */
 import type { DurableObjectState } from "@cloudflare/workers-types";
@@ -22,7 +22,6 @@ import {
   PAGE_GONE_PATH,
   PAGE_LEAVING_PATH,
   PAGE_TABLE_PREFIX,
-  type LeavingMark,
   type TableLeaving,
 } from "./table-access.ts";
 import { withTimeout } from "./catalog-index.ts";
@@ -55,16 +54,13 @@ type NamedTable = { table_id: string; title: string };
  * didn't say. */
 export type TableSurvey = {
   deleted: NamedTable[];
-  staying: (NamedTable & { pages: number })[];
+  staying: NamedTable[];
   unchecked: string[];
 };
 
 /** Ask every table on the Page what its deletion would do. Null when it has
  * none, and then nothing was asked or written. */
-export async function surveyTables(
-  host: PageTablesHost,
-  mark: LeavingMark = "look",
-): Promise<TableSurvey | null> {
+export async function surveyTables(host: PageTablesHost): Promise<TableSurvey | null> {
   const keys = await owed(host);
   if (!keys.length || !host.metadata) return null;
   const { pageId } = host.metadata;
@@ -78,7 +74,7 @@ export async function surveyTables(
         tables.getByName(tableId).fetch(
           new Request(`https://pages.internal${PAGE_LEAVING_PATH}`, {
             method: "POST",
-            body: JSON.stringify({ page_id: pageId, mark }),
+            body: JSON.stringify({ page_id: pageId }),
           }),
         ),
         tableSurveyBounds.answerMs,
@@ -102,7 +98,7 @@ export async function surveyTables(
       if (!answer) survey.unchecked.push(table_id);
       else if (!answer.on) return;
       else if (answer.goes) survey.deleted.push({ table_id, title: answer.title });
-      else survey.staying.push({ table_id, title: answer.title, pages: answer.pages });
+      else survey.staying.push({ table_id, title: answer.title });
     });
   }
   return survey.deleted.length || survey.staying.length || survey.unchecked.length ? survey : null;

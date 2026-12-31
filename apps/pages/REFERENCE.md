@@ -2931,7 +2931,7 @@ fractional positions, so inserting one rewrites no other.
 | `columns`, `rows` | The table now, a row's cells as one JSON value |
 | `log`, `log_parts` | Each edit: who, when, and every value before and after |
 | `receipts` | The answer each nonce got |
-| `places` | The Pages it is on |
+| `places` | Its home and the Pages that show it |
 
 A Page's body holds a `live-table` leaf naming the `table_id`, behind the
 `live-table` schema feature, so a build without it opens the Page read-only. The
@@ -2941,45 +2941,42 @@ own at `/t/<table_id>`.
 
 ### Table access
 
-A table has no access list. It is on 1 to 20 Pages, and a caller has the most
-access that any of those gives. The table's object asks each Page host in turn at
+A table belongs to one Page, its **home**: the content of the Project it was made
+in, or its own Page when that is in no Project. The home's people are the table's.
+The table's object keeps no access list. It asks the home's host at
 `/internal/table-access`, with the caller's own credentials, on every request.
-The Page a request came from is only a hint for which to ask first.
 
-A table's **owner** is the owner of the Page it was made on, recorded once and
-never changed. An editor who makes a table on someone's Page makes it that
-person's, as with a Page added to a Project. Purging that Page moves control to
-nobody else, whoever holds another place.
+Any other Page can show the table. Its readers see it there, live and read-only.
+The object records which Pages those are, and asks one only when the request names
+it (`page_id`, or `page` on the feed). So a request asks two hosts at most, however
+many Pages show the table.
 
-| | Page reader | Page editor | Table's owner |
-| --- | --- | --- | --- |
-| Read rows and history | Yes | Yes | Yes, even with no Page they can open |
-| Edit and undo | No | Yes | Through a Page they can edit |
-| Put it on another Page, or take it off one | No | No | Yes, with edit access to the Page it goes on |
-| See the Pages it is on | Those they can open, and a count | Same | All. A Page they can't open shows its id and when it was added, not its title |
+| | Home reader | Home editor | Reader or editor of a Page that shows it | Owner of the home |
+| --- | --- | --- | --- | --- |
+| Read rows and history | Yes | Yes | Yes, by naming that Page | Yes |
+| Edit and undo | No | Yes | No | Yes |
+| Open `/t/<table_id>` | Yes | Yes | No | Yes |
+| Show it on another Page they can edit | No | Yes | No | Yes |
+| Delete it | No | No | No | Yes |
 
-- Putting a table on a Page gives that Page's people the table, so it takes what
-  changing a Page's access takes: the owner, and a credential that may share (a
-  browser session, or an OAuth grant with `pages:share`). It holds for
-  `insert_node`, "Share with this Page" and `/api/tables/<id>/place`. Others get
-  `403 table_share_forbidden`. An `edit_page` that would put a table where its
-  caller can't is refused whole.
-- Anyone who can edit a Page can place a node for a table that is on it already.
-- A node that names a table which isn't on that Page, as after a paste or a copy,
-  shares nothing. Someone who can open the table by other means sees it there
-  with a notice.
-- An agent takes a table off a Page as it put it there, through `edit_page`: once
-  `delete_node` removes its last node, the host takes it off for the owner. The
-  receipt lists it in `unshared_tables`, or in `still_shared` with the refusal's
-  `code`. Every open socket closes, so each is admitted again.
-- A person deleting the node in the browser leaves the table on the Page's list,
-  since undo or a paste may bring the node back. No control in the browser takes
-  it off; `/api/tables/<id>/place` with `remove: true` does.
-- A table always has a Page. Taking it off its last one is refused with
-  `409 table_last_place`.
+- `#homeFor` in [table-host.ts](worker/table-host.ts) picks the home when the table
+  is made, and it never changes. The owner's Catalog says which Project the Page is
+  in. Someone who can edit the Page and not its Project makes a table whose home is
+  the Page.
+- Showing a table takes edit access to it and to the Page. It holds for
+  `insert_node`, "Show it to them" and `/api/tables/<id>/place`. An `edit_page` that
+  would show a table its caller can't edit is refused whole.
+- A Page shows a table while the object has it recorded **and** the Page's content
+  has a node for it. A node alone, as after a paste, gives nobody anything: someone
+  who can edit both sees a notice with a button to show it.
+- An agent's `delete_node` that removes the last node also takes the Page off the
+  record, and the receipt lists the table in `unshared_tables`. Editing the Page is
+  enough to do it. Every open socket closes, so each is admitted again.
+- Deleting the node in the browser ends the view within a minute and leaves the
+  record, so undo brings it back.
 - A caller with no access is told what a caller naming no table is told:
-  `404 table_not_found`. A Page host that can't answer gives
-  `503 table_unavailable`, unless another place already gave enough.
+  `404 table_not_found`. A host that can't answer gives `503 table_unavailable`,
+  unless the other one settles it.
 
 ### A Project's tables
 
@@ -2988,7 +2985,8 @@ nobody else, whoever holds another place.
 table on several Pages is in each one's list. The Project's Pages line, its rail
 and its listing show each table once, with its Page or how many Pages of the
 Project it is on, and link to `/t/<table_id>`. A Project's own content isn't one
-of its Pages, so a table only there isn't listed.
+of its Pages, so a table that no Page shows isn't in this list. `read_table` with
+the `project_id` names every table that belongs to the Project.
 
 The names come from the D1 table `pages_catalog_page_tables`
 ([table-index.ts](worker/table-index.ts)), a projection of each table's title and
@@ -3013,17 +3011,17 @@ partway can be sent again under its nonce. If nobody does, the table's alarm giv
 the slot back after two minutes.
 
 When a Page is permanently deleted, its host tells every table it recorded. A
-table whose last Page that was deletes its rows, log, receipts and places in one
+table whose home that was deletes its rows, log, receipts and places in one
 transaction, then gives its slot back. Trash tells nobody, so a restored Page has
 its tables. Both halves finish without being asked again: the Page host arms an
 alarm before its deleted record is stored, and the table arms one until the
-Catalog has confirmed. After a last-Page purge a late edit gets
+Catalog has confirmed. After its home is purged a late edit gets
 `404` and the create sent again gets `410 table_deleted`. A table never records a
 Page that was deleted while it was being put there.
 
 `purge_page` and `delete_project` previews include `live_tables` when applicable.
-`deleted` names tables that lose their last place by `table_id` and `title`.
-`staying` names those kept elsewhere and includes their Page count (`pages`).
+`deleted` names the tables that belong there, by `table_id` and `title`.
+`staying` names those only shown there.
 Both lists are capped. Show `deleted_total`, `staying_total` and `unchecked_total`
 (tables that couldn't be checked). The token binds the tables that go and those
 that couldn't be checked. A changed set requires a new preview.

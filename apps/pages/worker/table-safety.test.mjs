@@ -8,45 +8,122 @@ import { TABLE_LEASE_MS } from "../shared/table-frames.ts";
 import { sockets, tableWorld } from "./table-fixture.mjs";
 
 const text = (value) => JSON.stringify(value);
+/** The member's Page, with the world's owner as `role` on it. */
+const theirs = async (w, title, role = "editor") => {
+  const id = await w.page(title, "member");
+  let revision = 0;
+  const as = async (value) => {
+    const set = await w.call("member", "manage_page_access", {
+      page_id: id,
+      action: "set_role",
+      principal: w.owner,
+      role: value,
+      expected_revision: revision++,
+      nonce: w.key(),
+    });
+    assert.equal(set.status, 200, text(set.body));
+  };
+  await as(role);
+  return { id, as };
+};
 
-test("only the table's owner puts it on another Page, by any route", async (t) => {
+test("whoever can edit a table can show it on a Page they can edit, and a reader can't", async (t) => {
   const w = await tableWorld(t);
   const shared = await w.page("Shared");
-  await w.role(shared, "editor");
   const table = await w.makeOk("owner", shared);
-  const own = await w.page("The editor's own", "member");
+  const own = await w.page("The member's own", "member");
+  await w.role(shared, "viewer");
   const inserted = await w.insert("member", own, table);
-  assert.equal(inserted.status, 403, text(inserted.body));
-  assert.equal(inserted.body.code, "table_share_forbidden");
+  assert.deepEqual([inserted.status, inserted.body.code], [403, "table_read_only"]);
   const placed = await w.api("member", `/${table}/place`, { on: own });
-  assert.equal(placed.body.code, "table_share_forbidden");
+  assert.deepEqual([placed.status, placed.body.code], [403, "table_read_only"]);
   // A create names its own table, never one that exists.
   const aimed = await w.api("member", "", { page_id: own, table_id: table, nonce: w.key() });
   assert.notEqual(aimed.status, 200);
+  // An editor's agent may, with a key that can't manage sharing.
+  await w.role(shared, "editor");
+  assert.equal((await w.insert("member", own, table, false)).status, 200);
   await w.role(shared, "none");
   assert.equal((await w.read("member", table)).status, 404);
   assert.equal((await w.edit("member", table, { title: "Mine" })).status, 404);
-  assert.equal((await w.read("member", table, { page_id: own })).status, 404);
+  // Their Page still shows it, to read.
+  assert.equal((await w.read("member", table, { page_id: own })).body.can_write, false);
 });
 
-test("the owner's own second Page shares the table, and a credential that can't share doesn't", async (t) => {
+test("another Page shows a table live and read-only, for as long as it has a node for it", async (t) => {
   const w = await tableWorld(t);
-  const [first, second] = [await w.page("First"), await w.page("Second")];
-  await w.role(second, "viewer");
-  const table = await w.makeOk("owner", first);
-  // An API key holds no sharing permission, so its insert is refused whole.
-  const agent = await w.insert("owner", second, table, false);
-  assert.equal(agent.status, 403, text(agent.body));
-  assert.equal(agent.body.code, "sharing_not_allowed");
-  assert.equal((await w.read("member", table)).status, 404);
-  assert.equal((await w.insert("owner", second, table)).status, 200);
-  assert.equal((await w.read("member", table)).status, 200);
-  // Where the table already is, an editor or an agent may place its node.
+  const [home, second] = [await w.page("Home"), await w.page("Second")];
   await w.role(second, "editor");
+  const table = await w.makeOk("owner", home);
+  assert.equal((await w.insert("owner", second, table, false)).status, 200);
+  const here = { page_id: second };
+  assert.equal((await w.read("member", table, here)).body.rows.length, 1);
+  const refused = await w.edit("member", table, { ...here, title: "Mine" });
+  assert.deepEqual([refused.status, refused.body.code], [403, "table_read_only"]);
+  // The table itself isn't theirs to open.
+  assert.equal((await w.read("member", table)).status, 404);
+  assert.equal((await w.api("member", `/${table}/places`)).status, 404);
+  const opened = sockets(t);
+  const [hello] = (await w.watch(opened, "member", table, `?page=${second}`)).sent;
+  assert.deepEqual([hello.can_write, hello.can_open, hello.placed], [false, false, true]);
+  // An editor there may place a second node, and can't pass it on to a Page of theirs.
   assert.equal((await w.insert("member", second, table, false)).status, 200);
+  const own = await w.page("Own", "member");
+  assert.equal((await w.insert("member", own, table)).status, 404);
+  // Told of the table and with no node for it, a Page shows nothing.
+  const third = await w.page("Third");
+  await w.role(third, "editor");
+  assert.equal((await w.api("owner", `/${table}/place`, { on: third })).status, 200);
+  assert.equal((await w.read("member", table, { page_id: third })).status, 404);
+  assert.equal((await w.insert("member", third, table)).status, 404);
 });
 
-test("an owner's delete_node takes the table off that Page, and says when it stays", async (t) => {
+test("a table made in a Project belongs to the Project, for whoever can edit it", async (t) => {
+  const w = await tableWorld(t);
+  const { project_id } = await w.createProject("Lab");
+  const page = await w.page("Inside", "owner", { project_id });
+  await w.role(page, "editor");
+  const table = await w.makeOk("owner", page);
+  await w.insert("owner", page, table);
+  const { places } = (await w.api("owner", `/${table}/places`)).body;
+  assert.deepEqual(
+    places.map((place) => [place.project_id, place.page_id === page, place.home === true]),
+    [
+      [project_id, false, true],
+      [null, true, false],
+    ],
+  );
+  // Someone with that Page alone reads it there. Their own table is the Page's.
+  assert.equal((await w.read("member", table)).status, 404);
+  assert.equal((await w.read("member", table, { page_id: page })).body.can_write, false);
+  const guest = await w.makeOk("member", page, { title: "Guest" });
+  assert.equal((await w.edit("member", guest, { title: "Theirs" })).status, 200);
+  const at = async () => (await w.call("owner", "get_project_access", { project_id })).body;
+  const set = await w.call("owner", "manage_project_access", {
+    project_id,
+    action: "set_role",
+    principal: w.member,
+    role: "editor",
+    expected_revision: (await at()).access?.revision ?? 0,
+    nonce: w.key(),
+  });
+  assert.equal(set.status, 200, text(set.body));
+  assert.equal((await w.edit("member", table, { title: "Ours" })).status, 200);
+  // It is the Project's with no Page showing it, and outlives the Page.
+  const listed = async () => {
+    const { body } = await w.call("owner", "read_table", { project_id });
+    return body.tables.map(({ title }) => title);
+  };
+  assert.deepEqual(await listed(), ["Ours"]);
+  await w.trash(page);
+  assert.equal((await w.purge(page)).status, 200);
+  await w.settle();
+  assert.deepEqual(await listed(), ["Ours"]);
+  assert.equal((await w.read("owner", guest)).status, 404);
+  assert.equal(await w.slots(), 1);
+});
+
+test("delete_node takes the table off that Page once its last node is gone", async (t) => {
   const w = await tableWorld(t);
   const [first, second] = [await w.page("First"), await w.page("Second")];
   await w.role(second, "editor");
@@ -72,37 +149,25 @@ test("an owner's delete_node takes the table off that Page, and says when it sta
       },
       person,
     );
-  const outcome = ({ status, body }) => [
-    status,
-    body.unshared_tables,
-    body.still_shared?.map(({ code }) => code),
-  ];
+  const outcome = ({ status, body }) => [status, body.unshared_tables];
   const place = async () => {
     assert.equal((await w.insert("owner", second, table)).status, 200);
     return (await nodes(second)).ids.at(-1);
   };
+  const seen = async () => (await w.read("member", table, { page_id: second })).status;
 
-  // An editor of the Page may delete the node, and shares nothing less.
+  // An editor of the Page may, whatever they can do to the table.
   let node = await place();
-  assert.deepEqual(outcome(await drop("member", second, node)), [
-    200,
-    undefined,
-    ["table_share_forbidden"],
-  ]);
-  // Nor may the owner's agent with a credential that can't share.
-  node = await place();
-  assert.deepEqual(outcome(await drop("owner", second, node, { person: false })), [
-    200,
-    undefined,
-    ["sharing_not_allowed"],
-  ]);
-  assert.equal((await w.read("member", table)).status, 200);
+  assert.equal(await seen(), 200);
+  assert.deepEqual(outcome(await drop("member", second, node, { person: false })), [200, [table]]);
+  assert.equal(await seen(), 404);
+  assert.equal((await w.insert("member", second, table)).status, 404, "and can't put it back");
 
   // One node of two leaves it there; the last takes it off.
   const other = await place();
   node = await place();
-  assert.deepEqual(outcome(await drop("owner", second, node)), [200, undefined, undefined]);
-  assert.equal((await w.read("member", table)).status, 200);
+  assert.deepEqual(outcome(await drop("owner", second, node)), [200, undefined]);
+  assert.equal(await seen(), 200);
   const { revision } = await nodes(second);
   const nonce = w.key();
   w.tableFaults.set("/internal/table/place", "before");
@@ -111,72 +176,59 @@ test("an owner's delete_node takes the table off that Page, and says when it sta
   assert.deepEqual(outcome(await drop("owner", second, other, { nonce, revision })), [
     200,
     [table],
-    undefined,
   ]);
-  assert.equal((await w.read("member", table)).status, 404);
+  assert.equal(await seen(), 404);
   assert.equal((await w.read("owner", table)).status, 200);
   // Sent once more after the table is back, the same edit takes nothing off.
   await place();
   assert.deepEqual(outcome(await drop("owner", second, other, { nonce, revision })), [
     200,
     undefined,
-    undefined,
   ]);
-  assert.equal((await w.read("member", table)).status, 200);
+  assert.equal(await seen(), 200);
 
-  // It stays on its only Page.
-  const lone = await w.makeOk("owner", first);
-  await w.insert("owner", first, lone);
-  assert.deepEqual(outcome(await drop("owner", first, (await nodes(first)).ids.at(-1))), [
-    200,
-    undefined,
-    ["table_last_place"],
-  ]);
-  assert.equal((await w.read("owner", lone)).status, 200);
+  // It never leaves the Page it belongs to.
+  await w.insert("owner", first, table);
+  const last = (await nodes(first)).ids.at(-1);
+  assert.deepEqual(outcome(await drop("owner", first, last)), [200, undefined]);
+  assert.equal((await w.read("owner", table)).status, 200);
 });
 
-test("the owner sees and removes every place, one they can't open included", async (t) => {
+test("the owner sees and removes every Page that shows it, one they can't open included", async (t) => {
   const w = await tableWorld(t);
   const first = await w.page("Mine");
+  await w.role(first, "viewer");
   const table = await w.makeOk("owner", first);
-  const theirs = await w.page("Secret plans", "member");
-  const as = (role, revision) =>
-    w.call("member", "manage_page_access", {
-      page_id: theirs,
-      action: "set_role",
-      principal: w.owner,
-      role,
-      expected_revision: revision,
-      nonce: w.key(),
-    });
-  assert.equal((await as("editor", 0)).status, 200);
-  assert.equal((await w.insert("owner", theirs, table)).status, 200);
-  assert.equal((await w.edit("member", table, { title: "Ours" })).status, 200);
-  assert.equal((await as("none", 1)).status, 200);
+  const other = await theirs(w, "Secret plans");
+  assert.equal((await w.insert("owner", other.id, table)).status, 200);
+  await other.as("none");
+  const hidden = await w.page("Hidden");
+  assert.equal((await w.insert("owner", hidden, table)).status, 200);
 
   const listed = await w.api("owner", `/${table}/places`);
-  assert.equal(listed.body.can_share, true);
+  assert.equal(listed.body.owner, true);
   assert.deepEqual(
-    listed.body.places.map(({ page_id, title }) => [page_id, title]),
+    listed.body.places.map(({ page_id, title, home }) => [page_id, title, home]),
     [
-      [first, "Mine"],
-      [theirs, null],
+      [first, "Mine", true],
+      [other.id, null, undefined],
+      [hidden, "Hidden", undefined],
     ],
   );
   assert.doesNotMatch(text(listed.body), /Secret plans/);
   // Anyone else learns only that there are Pages they can't open.
   const seen = await w.api("member", `/${table}/places`);
   assert.deepEqual(
-    [seen.body.can_share, seen.body.places.map(({ page_id }) => page_id), seen.body.hidden],
-    [false, [theirs], 1],
+    [seen.body.owner, seen.body.places.map(({ page_id }) => page_id), seen.body.hidden],
+    [false, [first, other.id], 1],
   );
-  assert.equal(
-    (await w.api("member", `/${table}/place`, { on: first, remove: true })).body.code,
-    "table_share_forbidden",
-  );
-  assert.equal((await w.api("owner", `/${table}/place`, { on: theirs, remove: true })).status, 200);
-  assert.equal((await w.read("member", table)).status, 404);
-  assert.equal((await w.edit("member", table, { title: "x" })).status, 404);
+  // Stopping it takes edit access to the Page or to the table.
+  const off = (who, on) => w.api(who, `/${table}/place`, { on, remove: true });
+  assert.equal((await off("member", hidden)).body.code, "table_read_only");
+  assert.equal((await off("owner", hidden)).status, 200);
+  assert.equal((await off("owner", other.id)).status, 200);
+  await w.role(first, "none");
+  assert.equal((await w.read("member", table, { page_id: other.id })).status, 404);
 });
 
 test("a table an editor makes is the Page owner's, and the editor's removal ends their access", async (t) => {
@@ -184,8 +236,8 @@ test("a table an editor makes is the Page owner's, and the editor's removal ends
   const shared = await w.page("Shared");
   await w.role(shared, "editor");
   const table = await w.makeOk("member", shared);
-  assert.equal((await w.api("member", `/${table}/places`)).body.can_share, false);
-  assert.equal((await w.api("owner", `/${table}/places`)).body.can_share, true);
+  assert.equal((await w.api("member", `/${table}/places`)).body.owner, false);
+  assert.equal((await w.api("owner", `/${table}/places`)).body.owner, true);
   const opened = sockets(t);
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const socket = await w.watch(opened, "member", table);
@@ -205,42 +257,10 @@ test("taking a table off a Page closes the sockets that Page admitted at once", 
   await w.role(second, "viewer");
   const table = await w.makeOk("owner", first);
   assert.equal((await w.insert("owner", second, table)).status, 200);
-  const socket = await w.watch(sockets(t), "member", table);
+  const socket = await w.watch(sockets(t), "member", table, `?page=${second}`);
   assert.equal(socket.sent.at(-1).t, "ready");
   assert.equal((await w.api("owner", `/${table}/place`, { on: second, remove: true })).status, 200);
   assert.ok(socket.closed);
-});
-
-test("control stays with the owner when the Page a table was made on is purged", async (t) => {
-  const w = await tableWorld(t);
-  const first = await w.page("First");
-  const table = await w.makeOk("owner", first);
-  const theirs = await w.page("Theirs", "member");
-  const as = (role, revision) =>
-    w.call("member", "manage_page_access", {
-      page_id: theirs,
-      action: "set_role",
-      principal: w.owner,
-      role,
-      expected_revision: revision,
-      nonce: w.key(),
-    });
-  await as("editor", 0);
-  assert.equal((await w.insert("owner", theirs, table)).status, 200);
-  await as("none", 1);
-  await w.trash(first);
-  assert.equal((await w.purge(first)).status, 200);
-  await w.settle();
-  // The member still has it through their Page, and still can't share it.
-  assert.equal((await w.read("member", table)).status, 200);
-  const third = await w.page("Third", "member");
-  assert.equal((await w.insert("member", third, table)).body.code, "table_share_forbidden");
-  // The owner opens no Page it is on, and still reads and manages it.
-  assert.equal((await w.read("owner", table)).body.rows.length, 1);
-  const kept = await w.page("Kept");
-  assert.equal((await w.insert("owner", kept, table)).status, 200);
-  assert.equal((await w.api("owner", `/${table}/place`, { on: theirs, remove: true })).status, 200);
-  assert.equal((await w.read("member", table)).status, 404);
 });
 
 test("a tab that catches up is sent what the table holds now, and nothing it has lost", async (t) => {
@@ -428,24 +448,29 @@ test("Trash keeps a table, and purging its last Page deletes it and frees its sl
   assert.equal(await w.slots(), 0);
 });
 
-test("a table stays while any Page it is on stays, and never ends up with none", async (t) => {
+test("a table goes with the Page it belongs to, and not with one that shows it", async (t) => {
   const w = await tableWorld(t);
-  const [first, second] = [await w.page("First"), await w.page("Second")];
-  const table = await w.makeOk("owner", first);
-  const last = await w.api("owner", `/${table}/place`, { on: first, remove: true });
-  assert.equal(last.status, 409);
-  assert.equal(last.body.code, "table_last_place");
+  const [home, second] = [await w.page("Home"), await w.page("Second")];
+  const table = await w.makeOk("owner", home);
+  const off = await w.api("owner", `/${table}/place`, { on: home, remove: true });
+  assert.deepEqual([off.status, off.body.home], [200, true], "it never leaves its home");
   assert.equal((await w.insert("owner", second, table)).status, 200);
-  await w.trash(first);
-  assert.equal((await w.purge(first)).status, 200);
+  await w.trash(second);
+  assert.equal((await w.purge(second)).status, 200);
   await w.settle();
   assert.equal((await w.edit("owner", table, { title: "Kept" })).status, 200);
-  assert.equal(await w.slots(), 1);
   const { body } = await w.api("owner", `/${table}/places`);
   assert.deepEqual(
     body.places.map(({ page_id }) => page_id),
-    [second],
+    [home],
   );
+  const third = await w.page("Third");
+  assert.equal((await w.insert("owner", third, table)).status, 200);
+  await w.trash(home);
+  assert.equal((await w.purge(home)).status, 200);
+  await w.settle();
+  assert.equal((await w.read("owner", table, { page_id: third })).status, 404);
+  assert.equal(await w.slots(), 0);
 });
 
 test("a purge that can't reach a table is finished by the Page's alarm", async (t) => {

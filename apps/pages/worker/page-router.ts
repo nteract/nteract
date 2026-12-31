@@ -200,9 +200,7 @@ function isReanchorPlan(
 }
 
 export interface PageRouterHost {
-  surveyTables(
-    mark?: import("./table-access.ts").LeavingMark,
-  ): Promise<import("./page-tables.ts").TableSurvey | null>;
+  surveyTables(): Promise<import("./page-tables.ts").TableSurvey | null>;
   readonly ctx: DurableObjectState;
   env: HostEnv;
   readonly ready: Promise<void>;
@@ -732,8 +730,7 @@ export async function run(
         throw new HttpError(403, "Document access denied");
       if (pageState(host.metadata) !== "active")
         throw new HttpError(404, "Page not found", "page_not_found");
-      const { tables: mark } = await pageArguments(request);
-      const survey = await host.surveyTables(mark === "leave" || mark === "stay" ? mark : "look");
+      const survey = await host.surveyTables();
       const tables = survey && {
         live_tables: shownTables(survey),
         content_tables: tablesBinding(survey),
@@ -1011,7 +1008,8 @@ export async function run(
     if (url.pathname === "/internal/table-access") {
       // A live table on this Page asks what the caller may do here
       // (table-host.ts). Its rows aren't this host's.
-      const { hold } = await pageArguments(request);
+      const { hold, table_id: tableId } = await pageArguments(request);
+      if (!validTableId(tableId)) throw new HttpError(400, "Invalid table_id", "invalid_table");
       const access = loadedPageValue(host.policy, "access policy").account(identity);
       const project = host.projectAccessForCaller(identity);
       const { pageId, owner } = loadedPageValue(host.metadata, "metadata");
@@ -1021,19 +1019,18 @@ export async function run(
         !host.recoveryBlocked &&
         !host.pendingLifecycle &&
         pageState(host.metadata) === "active";
-      if (hold !== undefined && canWrite) {
-        if (!validTableId(hold)) throw new HttpError(400, "Invalid table_id", "invalid_table");
+      const page = pageDocument(loadedPageValue(host.handle, "document handle").doc());
+      if (hold === true && canWrite) {
         // Issued in the same step as the check, so it is stored before any
         // deletion of this Page, which reads the list after its own record.
-        await host.ctx.storage.put(`${PAGE_TABLE_PREFIX}${hold}`, { at: Date.now() });
+        await host.ctx.storage.put(`${PAGE_TABLE_PREFIX}${tableId}`, { at: Date.now() });
         await host.ctx.storage.sync();
       }
       return json({
         page_id: pageId,
-        title: String(
-          pageDocument(loadedPageValue(host.handle, "document handle").doc()).title ?? "",
-        ).slice(0, 200),
+        title: String(page.title ?? "").slice(0, 200),
         can_write: canWrite,
+        shows: placedTables(page).includes(tableId),
         owner,
         project_id: project?.id ?? null,
         project_content: project?.content === true,
@@ -1333,13 +1330,17 @@ export async function run(
       )
         return json(await host.renderLink(identity, body.arguments));
       if (body.operation === "read_table")
-        // The tables placed in the Page, in order. Each is asked for the rest
+        // The tables placed in the Page, in order, and any others it was told of,
+        // which may belong here with no node. Each is asked for the rest
         // (table-tools.ts).
         return json({
           page_id: loadedPageValue(host.metadata, "metadata").pageId,
           table_ids: placedTables(
             pageDocument(loadedPageValue(host.handle, "document handle").doc()),
           ),
+          known_ids: [
+            ...(await host.ctx.storage.list({ prefix: PAGE_TABLE_PREFIX, limit: 200 })).keys(),
+          ].map((key) => key.slice(PAGE_TABLE_PREFIX.length)),
         });
       if (["read_page", "read_page_changes", "list_page_comments"].includes(body.operation)) {
         host.cacheTitle(identity);

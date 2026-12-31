@@ -15,6 +15,8 @@ export type PageTableAccess = {
   page_id: string;
   title: string;
   can_write: boolean;
+  /** Whether the Page's content has a node for the table that asked. */
+  shows: boolean;
   /** Who owns the Page. For the table's object only, never for a caller. */
   owner: string;
   /** The Page's Project, and whether this is the Project's own content. */
@@ -32,17 +34,9 @@ export const PAGE_GONE_PATH = "/internal/table/page-gone";
 export const PAGE_LEAVING_PATH = "/internal/table/leaving";
 /** The table object's route for every row, which only the gateway calls. */
 export const TABLE_ROWS_PATH = "/internal/table/rows";
-/** `look` changes nothing. `leave` marks the Page as on its way out, and `stay`
- * takes that back. */
-export type LeavingMark = "look" | "leave" | "stay";
-/** Whether the table is on the Page, and if so whether it goes with it. `pages`
- * counts every Page it is on. */
-export type TableLeaving =
-  | { on: false }
-  | { on: true; goes: boolean; title: string; pages: number };
-/** How long a mark lasts when nothing takes it back. By then the Page has said it
- * is gone, or its deletion failed. */
-export const TABLE_LEAVING_MS = 10 * 60_000;
+/** Whether the table is on the Page, and if so whether it goes with it: a table is
+ * deleted with its home, and stays when a Page that shows it is. */
+export type TableLeaving = { on: false } | { on: true; goes: boolean; title: string };
 
 /** An authenticated caller as a table's history names them. */
 export function tableActor(identity: {

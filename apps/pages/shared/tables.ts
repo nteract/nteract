@@ -18,8 +18,6 @@ export const TABLE_ATTR = "data-pages-live-table";
 export const TABLE_ID_ATTR = "data-table-id";
 
 export const TABLE_LIMITS = Object.freeze({
-  /** Pages one table can be placed on. */
-  places: 20,
   columns: 64,
   rows: 10_000,
   /** Rows one request may name. */
@@ -200,8 +198,6 @@ export const TABLE_ERROR_CODES: readonly string[] = Object.freeze([
   "table_rate_limited",
   "table_unavailable",
   "table_change_not_found",
-  "table_share_forbidden",
-  "table_last_place",
   "table_deleted",
   "table_delete_forbidden",
   "table_quota_exceeded",

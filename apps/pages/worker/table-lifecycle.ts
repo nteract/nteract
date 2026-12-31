@@ -5,10 +5,11 @@
  *
  * States:
  * - absent: no table, and nothing owed to anyone.
- * - creating: a create is under way as `claim`, for `owner`, on Page `page_id`.
+ * - creating: a create is under way as `claim`, for `owner`,  to belong to
+ *   Page `page_id`.
  *   The owner's Catalog may hold a slot for it. A create sent again goes on from
  *   here; one nobody finishes is `expired` by the alarm.
- * - live: the table can be read and written. It is on at least one Page.
+ * - live: the table can be read and written. It has a home (table-host.ts).
  * - releasing: the slot is to be given back and the Catalog hasn't said it was.
  *   A table that was live has no rows, log or receipts by now. `gone` tells it
  *   from a create that failed.
@@ -21,16 +22,15 @@
  * Events:
  * - create: someone who may write Page `page_id` asked for the table.
  * - reserved / refused: the Catalog's answer. A refusal holds no slot.
- * - held: the Page recorded the table, so its purge will say so (`lastPageGone`).
+ * - held: the Page recorded the table, so its purge will say so (`homeGone`).
  * - unheld: the Page refused it, after the slot was taken.
  * - expired: the alarm found the create unfinished.
- * - lastPageGone: the last Page the table was on, or was being made on, was
- *   permanently deleted.
+ * - homeGone: the Page the table belongs to was permanently deleted.
  * - ownerDeleted: the table's owner confirmed deleting it.
  * - released: the Catalog gave slot `claim` back.
  *
  * A create runs its effects one at a time and feeds each answer in, while
- * `lastPageGone` can come between any two. So `held` in `releasing` is refused,
+ * `homeGone` can come between any two. So `held` in `releasing` is refused,
  * and a create can't finish on a Page that is gone.
  *
  * Effects:
@@ -45,20 +45,22 @@ type Claimed = { claim: string; owner: string };
 /** The owner's own deletion: their request's nonce key and digest, and the Pages
  * the table was on. */
 export type TableDeletion = { owner: string; key: string; digest: string; pages: string[] };
+/** The Page a table belongs to, and the Project when it is one's own content. */
+export type TableHome = { page_id: string; project_id?: string };
 export type TableLife =
   | { name: "absent" }
-  | ({ name: "creating"; page_id: string } & Claimed)
+  | ({ name: "creating" } & TableHome & Claimed)
   | ({ name: "live" } & Claimed)
   | ({ name: "releasing"; gone: boolean; deletion?: TableDeletion } & Claimed)
   | { name: "deleted"; deletion?: TableDeletion };
 export type TableLifeEvent =
-  | ({ type: "create"; page_id: string } & Claimed)
+  | ({ type: "create" } & TableHome & Claimed)
   | { type: "reserved" }
   | { type: "refused" }
   | { type: "held" }
   | { type: "unheld" }
   | { type: "expired" }
-  | { type: "lastPageGone" }
+  | { type: "homeGone" }
   | { type: "ownerDeleted"; deletion: TableDeletion }
   | { type: "released"; claim: string };
 export type TableLifeEffect =
@@ -84,6 +86,7 @@ function transition(state: TableLife, event: TableLifeEvent): Result {
           claim: event.claim,
           owner: event.owner,
           page_id: event.page_id,
+          ...(event.project_id && { project_id: event.project_id }),
         },
         effects: [{ type: "reserve" }],
       };
@@ -105,12 +108,12 @@ function transition(state: TableLife, event: TableLifeEvent): Result {
           };
         case "unheld":
         case "expired":
-        case "lastPageGone":
+        case "homeGone":
           return release(state, false);
       }
       return reject(state, "creating");
     case "live":
-      if (event.type === "lastPageGone") return release(state, true);
+      if (event.type === "homeGone") return release(state, true);
       if (event.type === "ownerDeleted") return release(state, true, event.deletion);
       return reject(state, "live");
     case "releasing":
@@ -136,7 +139,7 @@ export const tableLifecycle = defineMachine<TableLife, TableLifeEvent, TableLife
     "held",
     "unheld",
     "expired",
-    "lastPageGone",
+    "homeGone",
     "ownerDeleted",
     "released",
   ],

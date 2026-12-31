@@ -832,7 +832,10 @@ async function invoke(
             );
             if (settled instanceof Response)
               return bufferedResponse(await withRepeatSafety(settled, safe, signal), signal);
-            response = json({ ...receipt, ...settled }, status);
+            response = json(
+              { ...receipt, ...(settled.length && { unshared_tables: settled }) },
+              status,
+            );
           }
         }
       } else response = await forward({});
