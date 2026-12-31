@@ -502,7 +502,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   html: {
     name: "HTML",
     advice:
-      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
+      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Stat source="..." column="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
   },
 };
 

@@ -4,7 +4,7 @@ import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "./page.ts";
 import { documentFeatures } from "./schema-features.ts";
 import { parseAgentMarkdown } from "./markdown-import.ts";
-import { cardContent } from "./page-card.ts";
+import { cardContent, showsContent } from "./page-card.ts";
 import { renderNode } from "./page-preview.ts";
 import { treeMarkdown } from "./markdown-serializer.ts";
 import { decode, encode } from "./wordgard-doc.ts";
@@ -76,7 +76,7 @@ test("literal text that looks like a component stays text", () => {
   assert.equal(roundTrip(source), source);
 });
 
-test("a loading Page holds a figure's place, and a card's text leaves it out", () => {
+test("a figure holds its place in a loading Page and a card, and the card asks for a picture", () => {
   const { content } = parseAgentMarkdown('Pass rate <Stat source="runs" column="pass" /> today');
   assert.deepEqual(renderNode(content[0]), [
     ["p", {}, "Pass rate ", ["span", { "data-component": "Stat" }], " today"],
@@ -85,5 +85,8 @@ test("a loading Page holds a figure's place, and a card's text leaves it out", (
     A.from(createPageData({ pageId: "33333333-3333-4333-8333-333333333333", title: "Runs" })),
     (draft) => initializePage(draft, 'Pass rate <Stat source="runs" column="pass" /> today'),
   );
-  assert.doesNotMatch(JSON.stringify(cardContent(doc)), /data-component/);
+  const card = cardContent(doc);
+  assert.match(JSON.stringify(card.blocks), /"data-component":"Stat"/);
+  assert.equal(card.rich, true);
+  assert.equal(showsContent(["p", {}, ["span", { "data-component": "Stat" }]]), true);
 });

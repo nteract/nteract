@@ -8,7 +8,9 @@
 //   string attributes. A name this build has no renderer for is still a
 //   component, so it keeps its place and draws a placeholder.
 // - `componentProblem` checks the authored form: a name in COMPONENTS with exactly
-//   the attributes it declares. Markdown writes pass through it.
+//   the attributes it declares. Markdown writes pass through it, and the
+//   viewer draws a placeholder for a stored component that fails it, since
+//   ignoring an attribute could show a wrong value.
 //
 // `source` names one of the Page's named sources (sources-doc.ts). It gives no
 // access: the reader's own session fetches the bytes.
