@@ -63,6 +63,8 @@
 import { WRITER_LIMITS } from "../model/author.ts";
 import { isAgentAuthor } from "../model/comment-actor.ts";
 import { normalizeIconName } from "../model/icon-catalog.ts";
+import { normalizeAgentSlug } from "../shared/agent-avatars.ts";
+import { authorAgentSlug, normalizeMentionHandle } from "../shared/mentions.ts";
 import { MAX_PAGE_TITLE } from "../shared/page-title.ts";
 import { COMMENT_INBOX_BOUNDS, COMMENT_INBOX_SOURCES } from "./comment-inbox-push.ts";
 import { migrateObjectSchema } from "./object-sql-schema.ts";
@@ -82,10 +84,12 @@ type StoredThread = Pick<
   page_truncated: number;
   participating: number;
   actors: string;
+  agent_actors: string;
   last_message_id: string;
   last_created_at: string;
   last_author: string;
   last_preview: string;
+  last_mentions: string;
   activity_seq: number;
   unread: number;
 };
@@ -190,6 +194,14 @@ export const COMMENT_INBOX_MIGRATIONS = Object.freeze([
       `INSERT OR IGNORE INTO comment_inbox_state (id, activity_seq) VALUES (1, 0)`,
     ]),
   }),
+  Object.freeze({
+    version: 2,
+    name: "comment_inbox_mentions",
+    statements: Object.freeze([
+      `ALTER TABLE comment_inbox_threads ADD COLUMN last_mentions TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE comment_inbox_threads ADD COLUMN agent_actors TEXT NOT NULL DEFAULT '[]'`,
+    ]),
+  }),
 ]);
 
 /**
@@ -205,16 +217,57 @@ export function commentInboxExists(storage: InboxStorage) {
   );
 }
 
+/** Unique canonical slugs of agent writers in `actors`, in order. */
+function threadAgentActors(actors: readonly InboxAuthor[]): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const actor of actors) {
+    const slug = authorAgentSlug(actor, isAgentAuthor(actor));
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    found.push(slug);
+  }
+  return found;
+}
+
 /**
  * Create or upgrade the inbox tables. Returns the schema version.
  * @param now The time a migration is recorded at, ISO.
  */
 export function migrateCommentInbox(storage: InboxStorage, now?: () => string) {
-  return migrateObjectSchema(storage, {
+  const prior = commentInboxExists(storage)
+    ? ((storage.sql
+        .exec<{ version?: number | null }>(
+          "SELECT max(version) AS version FROM comment_inbox_schema",
+        )
+        .one().version ?? 0) as number)
+    : 0;
+  const version = migrateObjectSchema(storage, {
     table: "comment_inbox_schema",
     migrations: COMMENT_INBOX_MIGRATIONS,
     ...(now && { now }),
   });
+  if (prior > 0 && prior < 2 && version >= 2) {
+    storage.transactionSync(() => {
+      const rows = storage.sql
+        .exec<{ page_id: string; thread_id: string; actors: string }>(
+          "SELECT page_id, thread_id, actors FROM comment_inbox_threads WHERE actors != '[]'",
+        )
+        .toArray();
+      for (const row of rows) {
+        const actors = (JSON.parse(row.actors) as unknown[]).map(validAuthor);
+        const slugs = threadAgentActors(actors);
+        if (slugs.length)
+          storage.sql.exec(
+            "UPDATE comment_inbox_threads SET agent_actors = ? WHERE page_id = ? AND thread_id = ?",
+            JSON.stringify(slugs),
+            row.page_id,
+            row.thread_id,
+          );
+      }
+    });
+  }
+  return version;
 }
 
 /** The most characters of a thread id or a message id (model/comments.ts
@@ -313,6 +366,21 @@ function validAuthor(author: unknown): InboxAuthor {
   };
 }
 
+function validMentions(raw: unknown): string[] {
+  if (raw === undefined) return [];
+  if (!isArray(raw) || raw.length > COMMENT_INBOX_BOUNDS.mentions)
+    throw invalid(`mentions must list at most ${COMMENT_INBOX_BOUNDS.mentions} handles`);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string" || normalizeAgentSlug(item) !== item || seen.has(item))
+      throw invalid("mentions must hold unique canonical handles");
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
 /**
  * `thread` as a stored row's values, or a refusal.
  * @param thread As received.
@@ -337,6 +405,7 @@ function validThread(thread: unknown): InboxWireThread {
     !isText(last.preview, text)
   )
     throw invalid("last needs message_id, created_at and a preview within its bound");
+  const mentions = validMentions(last.mentions);
   return {
     thread_id: thread.thread_id,
     status: thread.status,
@@ -350,6 +419,7 @@ function validThread(thread: unknown): InboxWireThread {
       created_at: last.created_at,
       author: validAuthor(last.author),
       preview: last.preview,
+      ...(mentions.length && { mentions }),
     },
   };
 }
@@ -482,9 +552,9 @@ export function applyInboxPush(
       if (activity === undefined) throw new Error("Missing activity sequence for inbox thread");
       sql.exec(
         `INSERT INTO comment_inbox_threads (page_id, thread_id, status, quote, opening,
-          message_count, participating, actors, last_message_id, last_created_at,
-          last_author, last_principal, last_agent, last_preview, activity_seq)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          message_count, participating, actors, agent_actors, last_message_id, last_created_at,
+          last_author, last_principal, last_agent, last_preview, last_mentions, activity_seq)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         push.page_id,
         thread.thread_id,
         thread.status,
@@ -493,12 +563,14 @@ export function applyInboxPush(
         thread.message_count,
         thread.participating ? 1 : 0,
         JSON.stringify(thread.actors),
+        JSON.stringify(threadAgentActors(thread.actors)),
         thread.last.message_id,
         thread.last.created_at,
         JSON.stringify(thread.last.author),
         thread.last.author.principal,
         isAgentAuthor(thread.last.author) ? 1 : 0,
         thread.last.preview,
+        JSON.stringify(thread.last.mentions ?? []),
         activity,
       );
     }
@@ -779,6 +851,31 @@ const VIEW_FILTER: Readonly<Record<InboxView, string>> = Object.freeze({
   agents: "t.status = 'open' AND t.last_agent = 0",
 });
 
+function parseFilterHandles(
+  mention: unknown,
+  agent: unknown,
+): { mentionSlug: string | null; agentSlug: string | null } {
+  const hasMention = mention !== undefined && mention !== null;
+  const hasAgent = agent !== undefined && agent !== null;
+  if (hasMention && hasAgent) throw invalid("Send mention or agent, not both");
+  let mentionSlug: string | null = null;
+  if (hasMention) {
+    mentionSlug = normalizeMentionHandle(mention);
+    if (!mentionSlug) throw invalid("mention must be a handle like laptop or @laptop");
+  }
+  let agentSlug: string | null = null;
+  if (hasAgent) {
+    agentSlug = normalizeMentionHandle(agent);
+    if (!agentSlug) throw invalid("agent must be a handle like laptop or @laptop");
+  }
+  return { mentionSlug, agentSlug };
+}
+
+function storedMentions(raw: string | undefined): string[] {
+  if (!raw || raw === "[]") return [];
+  return validMentions(JSON.parse(raw));
+}
+
 /**
  * One page of this account's inbox, newest arrival first:
  *
@@ -786,7 +883,7 @@ const VIEW_FILTER: Readonly<Record<InboxView, string>> = Object.freeze({
  * {
  *   threads: [{ page_id, title, source, page_truncated, thread_id, status,
  *     quote, opening, message_count, participating, actors, last: {
- *     message_id, created_at, author, preview }, activity_seq, unread }],
+ *     message_id, created_at, author, preview, mentions? }, activity_seq, unread }],
  *   cursor,  // the inbox's arrival counter now
  *   more,    // whether older rows match
  * }
@@ -798,7 +895,10 @@ const VIEW_FILTER: Readonly<Record<InboxView, string>> = Object.freeze({
  * INBOX_VIEWS. `after` keeps rows that arrived after that cursor, for a
  * reader that kept the last `cursor` it was given; `before` keeps rows that
  * arrived before an `activity_seq`, for the next page. `page_id` keeps one
- * Page's rows; the cursors stay the inbox's own. A row whose newest
+ * Page's rows; the cursors stay the inbox's own. `mention` keeps rows whose
+ * newest message `@`-mentions that handle; `agent` keeps rows whose newest
+ * message `@`-mentions it or where that agent already wrote in the thread.
+ * A row whose newest
  * message changes takes a new number, so a row that moves up between two
  * `before` pages is in neither. A complete read is the `before` pages, then
  * a catch-up: a listing with `after` set to the first page's `cursor`, and
@@ -815,6 +915,8 @@ export function listInbox(
     before = null,
     limit = INBOX_DEFAULT_LIMIT,
     page_id: pageId = null,
+    mention = null,
+    agent = null,
   }: {
     principal: string;
     view?: InboxView;
@@ -822,6 +924,8 @@ export function listInbox(
     before?: number | null;
     limit?: number;
     page_id?: string | null;
+    mention?: string | null;
+    agent?: string | null;
   },
 ) {
   if (!isText(principal, PRINCIPAL_MAX) || !principal) throw invalid("principal is required");
@@ -830,6 +934,7 @@ export function listInbox(
     throw invalid("after and before must be cursors a listing returned");
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > INBOX_MAX_LIMIT)
     throw invalid(`limit must be 1 to ${INBOX_MAX_LIMIT}`);
+  const { mentionSlug, agentSlug } = parseFilterHandles(mention, agent);
   const { sql } = storage;
   const rows = sql
     .exec<StoredThread>(
@@ -837,12 +942,16 @@ export function listInbox(
       FROM comment_inbox_threads t JOIN comment_inbox_pages p ON p.page_id = t.page_id
       WHERE (${VIEW_FILTER[view]}) AND t.activity_seq > ? AND t.activity_seq < ?
         ${pageId === null ? "" : "AND t.page_id = ?"}
+        ${mentionSlug === null ? "" : "AND EXISTS (SELECT 1 FROM json_each(t.last_mentions) WHERE value = ?)"}
+        ${agentSlug === null ? "" : "AND (EXISTS (SELECT 1 FROM json_each(t.last_mentions) WHERE value = ?) OR EXISTS (SELECT 1 FROM json_each(t.agent_actors) WHERE value = ?))"}
       ORDER BY t.activity_seq DESC LIMIT ?`,
       principal,
       ...(view === "unread" || view === "waiting" ? [principal] : []),
       after,
       before ?? Number.MAX_SAFE_INTEGER,
       ...(pageId === null ? [] : [pageId]),
+      ...(mentionSlug === null ? [] : [mentionSlug]),
+      ...(agentSlug === null ? [] : [agentSlug, agentSlug]),
       limit + 1,
     )
     .toArray();
@@ -850,27 +959,31 @@ export function listInbox(
     .exec<{ activity_seq: number }>("SELECT activity_seq FROM comment_inbox_state WHERE id = 1")
     .one();
   return {
-    threads: rows.slice(0, limit).map((row) => ({
-      page_id: row.page_id,
-      title: row.title,
-      source: row.source,
-      page_truncated: Boolean(row.page_truncated),
-      thread_id: row.thread_id,
-      status: row.status,
-      quote: row.quote,
-      opening: row.opening,
-      message_count: row.message_count,
-      participating: Boolean(row.participating),
-      actors: (JSON.parse(row.actors) as unknown[]).map(validAuthor),
-      last: {
-        message_id: row.last_message_id,
-        created_at: row.last_created_at,
-        author: validAuthor(JSON.parse(row.last_author)),
-        preview: row.last_preview,
-      },
-      activity_seq: row.activity_seq,
-      unread: Boolean(row.unread),
-    })),
+    threads: rows.slice(0, limit).map((row) => {
+      const mentions = storedMentions(row.last_mentions);
+      return {
+        page_id: row.page_id,
+        title: row.title,
+        source: row.source,
+        page_truncated: Boolean(row.page_truncated),
+        thread_id: row.thread_id,
+        status: row.status,
+        quote: row.quote,
+        opening: row.opening,
+        message_count: row.message_count,
+        participating: Boolean(row.participating),
+        actors: (JSON.parse(row.actors) as unknown[]).map(validAuthor),
+        last: {
+          message_id: row.last_message_id,
+          created_at: row.last_created_at,
+          author: validAuthor(JSON.parse(row.last_author)),
+          preview: row.last_preview,
+          ...(mentions.length && { mentions }),
+        },
+        activity_seq: row.activity_seq,
+        unread: Boolean(row.unread),
+      };
+    }),
     cursor: cursor.activity_seq,
     more: rows.length > limit,
   };
@@ -892,6 +1005,7 @@ export type InboxArrival = {
   author: InboxAuthor;
   by_agent: boolean;
   preview: string;
+  mentions: string[];
 };
 
 /** The arrival counter: the position after every row the inbox holds. */
@@ -903,8 +1017,10 @@ export const inboxPosition = (storage: InboxStorage): number =>
 /**
  * The rows that arrived after `after`, oldest first. A thread has one row,
  * so several messages on it are one arrival, for the newest. `people` keeps
- * messages a person wrote. Rows are candidates: see the module header for
- * `shared` ones.
+ * messages a person wrote. `mention` keeps messages that `@`-mention that
+ * handle; `agent` keeps messages that `@`-mention it or threads that agent
+ * already wrote in. Rows are candidates: see the module header for `shared`
+ * ones.
  */
 export function inboxArrivals(
   storage: InboxStorage,
@@ -913,16 +1029,33 @@ export function inboxArrivals(
     pageId = null,
     pageIds = null,
     people,
+    mention = null,
+    agent = null,
     limit,
   }: {
     after: number;
     pageId?: string | null;
     pageIds?: readonly string[] | null;
     people: boolean;
+    mention?: string | null;
+    agent?: string | null;
     limit: number;
   },
 ): InboxArrival[] {
   if (pageIds !== null && pageIds.length === 0) return [];
+  const { mentionSlug, agentSlug } = parseFilterHandles(mention, agent);
+  const mentionClause =
+    mentionSlug === null
+      ? ""
+      : "AND EXISTS (SELECT 1 FROM json_each(t.last_mentions) WHERE value = ?)";
+  const agentClause =
+    agentSlug === null
+      ? ""
+      : "AND (EXISTS (SELECT 1 FROM json_each(t.last_mentions) WHERE value = ?) OR EXISTS (SELECT 1 FROM json_each(t.agent_actors) WHERE value = ?))";
+  const handleBindings = [
+    ...(mentionSlug === null ? [] : [mentionSlug]),
+    ...(agentSlug === null ? [] : [agentSlug, agentSlug]),
+  ];
   const rows =
     pageIds !== null
       ? storage.sql
@@ -932,10 +1065,13 @@ export function inboxArrivals(
             WHERE t.activity_seq > ?
               AND t.page_id IN (SELECT value FROM json_each(?))
               AND (? = 0 OR t.last_agent = 0)
+              ${mentionClause}
+              ${agentClause}
             ORDER BY t.activity_seq LIMIT ?`,
             after,
             JSON.stringify(pageIds),
             people ? 1 : 0,
+            ...handleBindings,
             limit,
           )
           .toArray()
@@ -944,11 +1080,14 @@ export function inboxArrivals(
             `SELECT t.*, p.title, p.source FROM comment_inbox_threads t
             JOIN comment_inbox_pages p ON p.page_id = t.page_id
             WHERE t.activity_seq > ? AND (? IS NULL OR t.page_id = ?) AND (? = 0 OR t.last_agent = 0)
+              ${mentionClause}
+              ${agentClause}
             ORDER BY t.activity_seq LIMIT ?`,
             after,
             pageId,
             pageId,
             people ? 1 : 0,
+            ...handleBindings,
             limit,
           )
           .toArray();
@@ -966,6 +1105,7 @@ export function inboxArrivals(
     author: validAuthor(JSON.parse(row.last_author)),
     by_agent: Boolean(row.last_agent),
     preview: row.last_preview,
+    mentions: storedMentions(row.last_mentions),
   }));
 }
 

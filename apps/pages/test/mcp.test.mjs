@@ -64,8 +64,9 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // does not edit this line. Raise it only as a decision about what agents pay.
 // Connections a person granted sharing carry two more tools and pay for them.
 const TOOL_CATALOG_BUDGET = 20_500;
-// Includes human-readable tool `title` fields (MCP 2025-06-18+/2026-07-28).
-const SHARING_CATALOG_BUDGET = 22_000;
+// Includes human-readable tool `title` fields (MCP 2025-06-18+/2026-07-28)
+// and list_page_comments queue mention/agent filters.
+const SHARING_CATALOG_BUDGET = 22_200;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {
@@ -1938,13 +1939,15 @@ test("list_page_comments without a Page reads the agents queue, with links and n
   for (const [args, pattern] of [
     [
       { state: "open" },
-      /reads your queue and takes only after, before, limit, wait_seconds, not `state`/,
+      /reads your queue and takes only after, before, limit, wait_seconds, mention, agent, not `state`/,
     ],
     [{ node_id: "n1" }, /not `node_id`/],
     [{ thread_ids: ["thread-1"] }, /not `thread_ids`/],
     [{ view: "unread" }, /not `view`/],
     [{ page_id: pageId, limit: 5 }, /only beside after or wait_seconds/],
     [{ page_id: pageId, before: 5 }, /only beside after or wait_seconds/],
+    [{ page_id: pageId, mention: "laptop" }, /only beside after or wait_seconds/],
+    [{ page_id: pageId, agent: "laptop" }, /only beside after or wait_seconds/],
     [{ page_id: pageId, wait_seconds: 5, state: "all" }, /watches one Page.*not `state`/],
     [{ project_id: "prj_1", limit: 5 }, /with project_id/],
     [{ project_id: "prj_1", page_id: pageId, after: 5 }, /with project_id/],

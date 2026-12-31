@@ -3,9 +3,15 @@ import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { eventBounds, EventsHost } from "./mcp-events.ts";
+import { encodeCursor } from "./mcp-event-types.ts";
 import { eventsExist, MCP_EVENT_MIGRATIONS, PENDING_MAX } from "./mcp-event-store.ts";
 import { migrateObjectSchema } from "./object-sql-schema.ts";
-import { applyInboxPush, applyInboxRemoval, migrateCommentInbox } from "./user-comment-inbox.ts";
+import {
+  COMMENT_INBOX_MIGRATIONS,
+  applyInboxPush,
+  applyInboxRemoval,
+  migrateCommentInbox,
+} from "./user-comment-inbox.ts";
 import { WEBHOOK_ATTEMPTS, WEBHOOK_RETRY_DELAYS_MS } from "./webhook-delivery-machine.ts";
 
 const ME = "user:fixture:me";
@@ -1049,4 +1055,230 @@ test("concurrent publish and unsubscribe while projectPages resolves produces no
   assert.equal(liveIds.length, 1);
   assert.equal(deliveries.length, 2);
   assert.ok(deliveries.every((d) => d.subscription_id === liveIds[0]));
+});
+
+test("comment.created filters by mention and agent across poll and webhook, keeping non-owned webhooks text-free", async (t) => {
+  const w = world(t);
+  const caller = w.caller();
+  const laptop = {
+    principal: ME,
+    displayName: "Me",
+    driver: "API",
+    agent: { name: "Laptop Bot" },
+  };
+
+  const pushThread = (pageId, source, rev, thread) =>
+    applyInboxPush(
+      w.storage,
+      {
+        page_id: pageId,
+        title: "Doc",
+        acl_revision: 1,
+        lifecycle_revision: 1,
+        revision: rev,
+        truncated: false,
+        threads: [thread],
+      },
+      { source },
+    );
+
+  // Start poll cursors and webhook subscriptions before comments arrive.
+  const mentionCursor = (
+    await w.host.poll(caller, { name: "comment.created", arguments: { mention: "@Laptop-Bot" } })
+  ).cursor;
+  const agentCursor = (
+    await w.host.poll(caller, { name: "comment.created", arguments: { agent: "Laptop Bot" } })
+  ).cursor;
+  await w.host.subscribe(caller, {
+    name: "comment.created",
+    arguments: { mention: "laptop-bot" },
+    delivery: { mode: "webhook", url: URL_A, secret: SECRET },
+  });
+  await w.host.subscribe(caller, {
+    name: "comment.created",
+    arguments: { agent: "laptop-bot" },
+    delivery: { mode: "webhook", url: "https://receiver.example.com/hooks/b", secret: SECRET },
+  });
+  w.sent.length = 0;
+
+  // 1. Owned Page: @laptop-bot mention.
+  pushThread(PAGE, "owned", 1, {
+    thread_id: "t-mention",
+    status: "open",
+    quote: "q1",
+    opening: "o1",
+    message_count: 1,
+    participating: true,
+    actors: [person],
+    last: {
+      message_id: "m1",
+      created_at: new Date(w.clock.now).toISOString(),
+      author: person,
+      preview: "@laptop-bot check this",
+      mentions: ["laptop-bot"],
+    },
+  });
+  // 2. Owned Page: follow-up in a thread Laptop Bot already wrote in (no explicit @mention).
+  pushThread(SECOND, "owned", 1, {
+    thread_id: "t-bound",
+    status: "open",
+    quote: "q2",
+    opening: "o2",
+    message_count: 2,
+    participating: true,
+    actors: [person, laptop],
+    last: {
+      message_id: "m2",
+      created_at: new Date(w.clock.now).toISOString(),
+      author: person,
+      preview: "Looks good, one more question",
+    },
+  });
+  // 3. Shared (non-owned) Page: @laptop-bot mention.
+  pushThread(SHARED, "shared", 1, {
+    thread_id: "t-shared",
+    status: "open",
+    quote: "secret quote",
+    opening: "secret opening",
+    message_count: 1,
+    participating: true,
+    actors: [person],
+    last: {
+      message_id: "m3",
+      created_at: new Date(w.clock.now).toISOString(),
+      author: person,
+      preview: "@laptop-bot secret",
+      mentions: ["laptop-bot"],
+    },
+  });
+  // 4. Owned Page: unrelated thread (neither mentions laptop-bot nor has laptop-bot as actor).
+  pushThread(PAGE, "owned", 2, {
+    thread_id: "t-mention",
+    status: "open",
+    quote: "q1",
+    opening: "o1",
+    message_count: 1,
+    participating: true,
+    actors: [person],
+    last: {
+      message_id: "m1",
+      created_at: new Date(w.clock.now).toISOString(),
+      author: person,
+      preview: "@laptop-bot check this",
+      mentions: ["laptop-bot"],
+    },
+  });
+
+  await w.host.publish("comment.created");
+  await w.run();
+
+  // Poll with `mention`: sees m1 and m3 (with mentions populated because access is confirmed).
+  const mentionPolled = await w.host.poll(caller, {
+    name: "comment.created",
+    arguments: { mention: "@Laptop-Bot" },
+    cursor: mentionCursor,
+  });
+  assert.deepEqual(
+    mentionPolled.events.map((e) => e.data.message_id),
+    ["m1", "m3"],
+  );
+  assert.deepEqual(mentionPolled.events[0].data.mentions, ["laptop-bot"]);
+  assert.deepEqual(mentionPolled.events[1].data.mentions, ["laptop-bot"]);
+
+  // Poll with `agent`: sees m1, m2 (thread-bound via actors), and m3.
+  const agentPolled = await w.host.poll(caller, {
+    name: "comment.created",
+    arguments: { agent: "Laptop Bot" },
+    cursor: agentCursor,
+  });
+  assert.deepEqual(
+    agentPolled.events.map((e) => e.data.message_id),
+    ["m1", "m2", "m3"],
+  );
+  assert.equal("mentions" in agentPolled.events[1].data, false);
+
+  // Webhooks: URL_A (`mention`) got m1 + m3; URL_B (`agent`) got m1 + m2 + m3.
+  const hookA = w
+    .events()
+    .filter((c) => c.url === URL_A)
+    .map((c) => c.body.data);
+  const hookB = w
+    .events()
+    .filter((c) => c.url === "https://receiver.example.com/hooks/b")
+    .map((c) => c.body.data);
+  assert.deepEqual(hookA.map((d) => d.message_id).sort(), ["m1", "m3"]);
+  const hookA1 = hookA.find((d) => d.message_id === "m1");
+  const hookA3 = hookA.find((d) => d.message_id === "m3");
+  assert.deepEqual(hookA1.mentions, ["laptop-bot"]);
+  // Non-owned webhook stays free of text, quote and mentions.
+  assert.equal("mentions" in hookA3, false);
+  assert.equal("text" in hookA3, false);
+  assert.equal("quote" in hookA3, false);
+  assert.deepEqual(hookB.map((d) => d.message_id).sort(), ["m1", "m2", "m3"]);
+
+  // Refusals: both mention and agent together, or invalid handles.
+  await assert.rejects(
+    () =>
+      w.host.poll(caller, {
+        name: "comment.created",
+        arguments: { mention: "laptop-bot", agent: "laptop-bot" },
+      }),
+    /not both/,
+  );
+  await assert.rejects(
+    () => w.host.poll(caller, { name: "comment.created", arguments: { mention: "@@bad" } }),
+    /mention/,
+  );
+  await assert.rejects(
+    () => w.host.poll(caller, { name: "comment.created", arguments: { agent: "bad/slug" } }),
+    /agent/,
+  );
+});
+
+test("events/poll auto-migrates a v1 comment inbox before filtering by agent", async (t) => {
+  const storage = sqliteObject(t);
+  migrateObjectSchema(storage, {
+    table: "comment_inbox_schema",
+    migrations: COMMENT_INBOX_MIGRATIONS.filter((m) => m.version === 1),
+  });
+  storage.sql.exec(
+    `INSERT INTO comment_inbox_pages (page_id, source, title, acl_revision, lifecycle_revision, revision, truncated, removed, purged, applied_at)
+     VALUES (?, 'owned', 'Doc', 1, 1, 1, 0, 0, 0, 1)`,
+    PAGE,
+  );
+  storage.sql.exec(
+    `INSERT INTO comment_inbox_threads (page_id, thread_id, status, quote, opening, message_count, participating, actors, last_message_id, last_created_at, last_author, last_principal, last_agent, last_preview, activity_seq)
+     VALUES (?, 't-v1', 'open', 'q', 'o', 2, 1, ?, 'm-v1', '2026-12-24T12:00:00.000Z', ?, ?, 0, 'Follow-up', 1)`,
+    PAGE,
+    JSON.stringify([person, agent]),
+    JSON.stringify(person),
+    OTHER,
+  );
+  storage.sql.exec("UPDATE comment_inbox_state SET activity_seq = 1 WHERE id = 1");
+
+  const host = new EventsHost({
+    storage,
+    env,
+    origin: () => "https://pages.example",
+    arm: async () => {},
+    grantActive: async () => true,
+    projectPages: async () => null,
+    now: () => Date.parse("2026-12-24T12:05:00Z"),
+    send: async () => ({ status: 200 }),
+  });
+  const caller = {
+    principal: ME,
+    grantId: "g1",
+    owns: async () => true,
+    confirm: async () => "ok",
+  };
+  const polled = await host.poll(caller, {
+    name: "comment.created",
+    arguments: { agent: "claude" },
+    cursor: encodeCursor(0),
+  });
+  assert.deepEqual(
+    polled.events.map((e) => e.data.message_id),
+    ["m-v1"],
+  );
 });

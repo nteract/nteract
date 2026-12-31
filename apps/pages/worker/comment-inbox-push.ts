@@ -25,6 +25,7 @@
  * number for the Page, so a change to any thread sends each recipient its
  * rows again, changed or not.
  */
+import * as A from "@automerge/automerge/slim";
 import { commentTables, tableCommentPreview } from "../model/comment-table.ts";
 import { selectionContext, type PageDoc } from "../model/comments.ts";
 import { WRITER_LIMITS } from "../model/author.ts";
@@ -33,6 +34,8 @@ import { actorKey } from "../model/comment-actor.ts";
 import { byCreated, createdOrder } from "../model/comment-order.ts";
 import { commentBodyProjection } from "../model/comment-read.ts";
 import { commentThreads } from "../model/comments-doc.ts";
+import { markerType } from "../model/node-registry.ts";
+import { extractMentionsFromText } from "../shared/mentions.ts";
 import { memberRow, pageState } from "./authz.ts";
 
 /**
@@ -53,7 +56,7 @@ export const COMMENT_INBOX_PUSH_KEY = "host/comment-inbox-push";
 
 /** Bumped when inboxThreads changes what a row holds, so every host takes a
  * new push revision and every inbox takes the new rows. */
-export const COMMENT_INBOX_BUILDER_VERSION = 2;
+export const COMMENT_INBOX_BUILDER_VERSION = 3;
 
 /**
  * - `threads`: the most rows one push carries.
@@ -62,6 +65,7 @@ export const COMMENT_INBOX_BUILDER_VERSION = 2;
  * - `text`: the most UTF-16 code units of a quote, an opening or a preview,
  *   the unit the Catalog measures them in.
  * - `actors`: the most writers a row names.
+ * - `mentions`: the most normalized `@handle` mentions kept from the newest message.
  * - `recipients`: the most Catalogs one Page pushes to, the owner included.
  */
 export const COMMENT_INBOX_BOUNDS = Object.freeze({
@@ -69,6 +73,7 @@ export const COMMENT_INBOX_BOUNDS = Object.freeze({
   bytes: 512 * 1024,
   text: 160,
   actors: 8,
+  mentions: 8,
   recipients: 64,
 });
 
@@ -91,6 +96,7 @@ export type InboxLast = {
   created_at: string;
   author: InboxAuthor;
   preview: string;
+  mentions?: string[];
 };
 export type InboxRow = {
   thread_id: string;
@@ -164,6 +170,36 @@ const preview = (message: Parameters<typeof commentBodyProjection>[0]) =>
   line(commentBodyProjection(message).body, COMMENT_INBOX_BOUNDS.text);
 
 /**
+ * Normalized `@handle` mentions from a comment message's prose, skipping code
+ * blocks, inline code spans, and hyperlinks.
+ */
+export function extractCommentMentions(
+  message: Parameters<typeof commentBodyProjection>[0],
+): string[] {
+  try {
+    const spans = A.spans(message, ["richText"]);
+    let inCodeBlock = false;
+    const chunks: string[] = [];
+    for (const span of spans) {
+      if (span.type === "block") {
+        if (!span.value?.isEmbed) inCodeBlock = markerType(span.value) === "code-block";
+        chunks.push("\n");
+        continue;
+      }
+      if (inCodeBlock) continue;
+      if (span.marks?.code || span.marks?.link) chunks.push("/");
+      else chunks.push(span.value);
+    }
+    return extractMentionsFromText(chunks.join(""), COMMENT_INBOX_BOUNDS.mentions);
+  } catch {
+    return extractMentionsFromText(
+      commentBodyProjection(message).body,
+      COMMENT_INBOX_BOUNDS.mentions,
+    );
+  }
+}
+
+/**
  * One row per thread of `commentsDoc` that has a message not deleted, newest
  * activity first:
  *
@@ -216,6 +252,7 @@ export function inboxThreads(commentsDoc: unknown, page?: PageDoc): InboxThread[
       context?.status === "attached" && context.table
         ? tableCommentPreview(context.table, context.text)
         : thread.target?.quote;
+    const mentions = extractCommentMentions(last.message);
     rows.push({
       thread_id,
       status: String(thread.status?.value) === "resolved" ? "resolved" : "open",
@@ -228,6 +265,7 @@ export function inboxThreads(commentsDoc: unknown, page?: PageDoc): InboxThread[
         created_at: last.created_at,
         author: last.author,
         preview: preview(last.message),
+        ...(mentions.length && { mentions }),
       },
       participants: [...participants].sort(),
       newest: last.order,
