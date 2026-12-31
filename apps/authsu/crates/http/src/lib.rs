@@ -87,6 +87,8 @@ impl fmt::Display for Method {
 /// Content-Type an unsafe request to a route must carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Media {
+    /// Route does not require a specific `Content-Type` header.
+    None,
     /// `application/json` (optionally with `charset=utf-8`).
     Json,
     /// `application/x-www-form-urlencoded` (optionally with `charset=utf-8`).
@@ -98,6 +100,7 @@ pub enum Media {
 impl Media {
     const fn expected_description(self) -> &'static str {
         match self {
+            Self::None => "none",
             Self::Json => "application/json",
             Self::Form => "application/x-www-form-urlencoded",
             Self::Image => "image/png, image/jpeg, or image/webp",
@@ -388,7 +391,7 @@ pub fn precheck_route(
     media: Media,
     body_limit: BodyLimit,
 ) -> Result<(), ApiError> {
-    if !method.is_safe() && !has_media_type(&req.content_types, media) {
+    if !method.is_safe() && media != Media::None && !has_media_type(&req.content_types, media) {
         return Err(ApiError::new(
             ErrorKind::UnsupportedMediaType,
             "unsupported_media_type",
@@ -473,6 +476,7 @@ pub fn has_media_type(values: &[String], media: Media) -> bool {
     };
 
     match media {
+        Media::None => true,
         Media::Image => {
             params.is_none()
                 && (media_type.eq_ignore_ascii_case("image/png")
@@ -599,6 +603,17 @@ mod tests {
             res.header("WWW-Authenticate"),
             Some("Bearer realm=\"authsu\"")
         );
+
+        let misconf = ApiError::new(ErrorKind::Misconfigured, "missing_secret", "secret missing")
+            .with_cause("raw detail");
+        let res = Response::from_error(&req, &misconf);
+        assert_eq!(res.status, 500);
+        assert_eq!(
+            res.body,
+            br#"{"error":{"code":"missing_secret","message":"secret missing"}}"#
+        );
+        assert_eq!(res.log_events.len(), 1);
+        assert_eq!(res.log_events[0].code, "missing_secret");
     }
 
     #[test]
@@ -610,6 +625,7 @@ mod tests {
                 .map_err(|e| e.kind),
             Err(ErrorKind::UnsupportedMediaType)
         );
+        assert!(precheck_route(&post, Method::Post, Media::None, BodyLimit::Default).is_ok());
 
         post.content_types = vec!["application/json".to_owned()];
         post.raw_query = "x".repeat(65);

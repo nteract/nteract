@@ -9,6 +9,9 @@
     "build:size": "node scripts/check-size.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.mjs",
+    "quint": "node scripts/quint.mjs",
+    "quint:veil": "node scripts/quint-veil.mjs",
+    "quint:traces": "node scripts/quint-traces.mjs",
     "dev": "node scripts/dev.mjs",
     "oracle:sql": "node scripts/oracle/sql.mjs"
   },

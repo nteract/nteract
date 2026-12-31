@@ -1,18 +1,18 @@
 //! HTTP boundary, CORS, secret-read laziness, and boundedness tests for first-run.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
-use authsu_app::auth::{BodyFuture, BodyReadError, Credential, RequestBody};
+use authsu_app::auth::{BodyFuture, BodyReadError, Clock, ClockError, Credential, RequestBody};
 use authsu_app::firstrun;
 use authsu_app::health;
 use authsu_app::http::{
-    BodyLimit, Method, RequestMeta, Response, DEFAULT_MAX_BODY, MAX_PATH_BYTES,
+    BodyLimit, Media, Method, RequestMeta, Response, DEFAULT_MAX_BODY, MAX_PATH_BYTES,
 };
 use authsu_app::input::{Env, InvitationToken, SECRET_FIRST_RUN, VAR_UI_ORIGIN};
-use authsu_app::policy::firstrun::{decide_status, FirstRunDecision, FirstRunStatus};
+use authsu_app::policy::firstrun::{decide_first_run, FirstRunDecision};
 use authsu_app::store::{
     BatchExec, BatchExecError, BatchFuture, BatchResult, FirstRunState, SqlValue, Statement,
 };
@@ -61,41 +61,72 @@ impl Env for TrackingEnv {
 }
 
 struct FakeDb {
-    outcome: Result<Vec<BatchResult>, BatchExecError>,
+    outcomes: RefCell<VecDeque<Result<Vec<BatchResult>, BatchExecError>>>,
     calls: Cell<usize>,
 }
 
 impl FakeDb {
+    fn state_outcome(state: FirstRunState) -> Result<Vec<BatchResult>, BatchExecError> {
+        Ok(vec![BatchResult {
+            changes: 0,
+            rows: vec![vec![
+                SqlValue::Integer(i64::from(state.has_users)),
+                SqlValue::Integer(i64::from(state.has_invitations)),
+                SqlValue::Integer(i64::from(state.has_first_run_invitation)),
+            ]],
+        }])
+    }
+
     fn of_state(state: FirstRunState) -> Self {
+        Self::of_outcomes(vec![Self::state_outcome(state)])
+    }
+
+    fn of_outcomes(outcomes: Vec<Result<Vec<BatchResult>, BatchExecError>>) -> Self {
         Self {
-            outcome: Ok(vec![BatchResult {
-                changes: 0,
-                rows: vec![vec![
-                    SqlValue::Integer(i64::from(state.has_users)),
-                    SqlValue::Integer(i64::from(state.has_invitations)),
-                    SqlValue::Integer(i64::from(state.has_first_run_invitation)),
-                ]],
-            }]),
+            outcomes: RefCell::new(VecDeque::from(outcomes)),
             calls: Cell::new(0),
         }
     }
 
     fn unused() -> Self {
-        Self {
-            outcome: Err(BatchExecError::Protocol(
-                "DB should not have been called".to_owned(),
-            )),
-            calls: Cell::new(0),
-        }
+        Self::of_outcomes(vec![])
     }
 }
 
 impl BatchExec for FakeDb {
     fn exec<'a>(&'a self, _statements: &'a [Statement]) -> BatchFuture<'a> {
         self.calls.set(self.calls.get() + 1);
-        let outcome = self.outcome.clone();
+        let outcome = self.outcomes.borrow_mut().pop_front().unwrap_or_else(|| {
+            Err(BatchExecError::Protocol(
+                "DB called more times than expected".to_owned(),
+            ))
+        });
         Box::pin(async move { outcome })
     }
+}
+
+const TEST_NOW: i64 = 1_767_225_600;
+
+struct FixedClock(i64);
+
+impl Clock for FixedClock {
+    fn now_unix(&self) -> Result<i64, ClockError> {
+        Ok(self.0)
+    }
+}
+
+struct FailingClock;
+
+impl Clock for FailingClock {
+    fn now_unix(&self) -> Result<i64, ClockError> {
+        Err(ClockError("clock source unavailable".to_owned()))
+    }
+}
+
+fn post_req(path: &str) -> RequestMeta {
+    let mut req = RequestMeta::get(path);
+    req.method = "POST".to_owned();
+    req
 }
 
 struct FakeBody {
@@ -172,20 +203,24 @@ fn route_table_and_firstrun_declaration_are_valid() -> TestResult {
     assert!(try_build_route_table().is_ok());
 
     let route = firstrun::ROUTE;
-    assert_eq!(route.method, Method::Get);
+    assert_eq!(route.method, Method::Post);
     assert_eq!(route.path, "/api/first-run");
     assert_eq!(route.credential, Credential::None);
+    assert_eq!(route.media, Media::None);
     assert_eq!(route.body_limit, BodyLimit::Default);
     Ok(())
 }
 
 #[test]
-fn firstrun_status_matrix_and_lazy_secret_reads() -> TestResult {
+fn firstrun_post_matrix_and_lazy_secret_reads() -> TestResult {
     struct Case {
         state: FirstRunState,
         secret: &'static str,
+        promote_changes: Option<(i64, i64)>,
+        follow_up_state: Option<FirstRunState>,
         want_status: u16,
         want_body: &'static str,
+        want_db_calls: usize,
         want_secret_read: bool,
     }
 
@@ -197,8 +232,11 @@ fn firstrun_status_matrix_and_lazy_secret_reads() -> TestResult {
                 has_first_run_invitation: false,
             },
             secret: VALID_SECRET,
-            want_status: 200,
-            want_body: r#"{"status":"invitation_accepted"}"#,
+            promote_changes: None,
+            follow_up_state: None,
+            want_status: 409,
+            want_body: r#"{"error":{"code":"invitation_accepted","message":"first-run setup has already completed"}}"#,
+            want_db_calls: 1,
             want_secret_read: false,
         },
         Case {
@@ -208,8 +246,11 @@ fn firstrun_status_matrix_and_lazy_secret_reads() -> TestResult {
                 has_first_run_invitation: true,
             },
             secret: "",
+            promote_changes: None,
+            follow_up_state: None,
             want_status: 200,
             want_body: r#"{"status":"invitation_pending"}"#,
+            want_db_calls: 1,
             want_secret_read: false,
         },
         Case {
@@ -219,41 +260,94 @@ fn firstrun_status_matrix_and_lazy_secret_reads() -> TestResult {
                 has_first_run_invitation: false,
             },
             secret: VALID_SECRET,
+            promote_changes: None,
+            follow_up_state: None,
             want_status: 409,
             want_body: r#"{"error":{"code":"first_run_blocked","message":"first-run setup cannot finish with this database: wipe it and redeploy"}}"#,
+            want_db_calls: 1,
             want_secret_read: false,
         },
         Case {
             state: FirstRunState::default(),
             secret: "",
-            want_status: 200,
-            want_body: r#"{"status":"missing_secret"}"#,
+            promote_changes: None,
+            follow_up_state: None,
+            want_status: 500,
+            want_body: r#"{"error":{"code":"missing_secret","message":"FIRST_RUN_SECRET is missing or invalid"}}"#,
+            want_db_calls: 1,
             want_secret_read: true,
         },
         Case {
             state: FirstRunState::default(),
             secret: "not-a-valid-token",
-            want_status: 200,
-            want_body: r#"{"status":"missing_secret"}"#,
+            promote_changes: None,
+            follow_up_state: None,
+            want_status: 500,
+            want_body: r#"{"error":{"code":"missing_secret","message":"FIRST_RUN_SECRET is missing or invalid"}}"#,
+            want_db_calls: 1,
             want_secret_read: true,
         },
         Case {
             state: FirstRunState::default(),
             secret: VALID_SECRET,
+            promote_changes: Some((1, 1)),
+            follow_up_state: None,
+            want_status: 201,
+            want_body: r#"{"status":"invitation_pending"}"#,
+            want_db_calls: 2,
+            want_secret_read: true,
+        },
+        Case {
+            state: FirstRunState::default(),
+            secret: VALID_SECRET,
+            promote_changes: Some((0, 0)),
+            follow_up_state: Some(FirstRunState {
+                has_users: false,
+                has_invitations: true,
+                has_first_run_invitation: true,
+            }),
             want_status: 200,
             want_body: r#"{"status":"invitation_pending"}"#,
+            want_db_calls: 3,
+            want_secret_read: true,
+        },
+        Case {
+            state: FirstRunState::default(),
+            secret: VALID_SECRET,
+            promote_changes: Some((0, 0)),
+            follow_up_state: Some(FirstRunState::default()),
+            want_status: 503,
+            want_body: r#"{"error":{"code":"first_run_check_failed","message":"first-run status is temporarily unavailable"}}"#,
+            want_db_calls: 3,
             want_secret_read: true,
         },
     ];
 
     for case in cases {
         let env = TrackingEnv::new(&[(SECRET_FIRST_RUN, case.secret)]);
-        let db = FakeDb::of_state(case.state);
+        let mut outcomes = vec![FakeDb::state_outcome(case.state)];
+        if let Some((s_changes, i_changes)) = case.promote_changes {
+            outcomes.push(Ok(vec![
+                BatchResult {
+                    changes: s_changes,
+                    rows: vec![],
+                },
+                BatchResult {
+                    changes: i_changes,
+                    rows: vec![],
+                },
+            ]));
+        }
+        if let Some(follow_up) = case.follow_up_state {
+            outcomes.push(FakeDb::state_outcome(follow_up));
+        }
+        let db = FakeDb::of_outcomes(outcomes);
         let body = FakeBody::empty();
-        let req = RequestMeta::get(firstrun::PATH);
-        let resp = block_on(handle_fetch(&req, &body, &db, &env))?;
+        let req = post_req(firstrun::PATH);
+        let clock = FixedClock(TEST_NOW);
+        let resp = block_on(handle_fetch(&req, &body, &db, &env, &clock))?;
 
-        assert_eq!(db.calls.get(), 1);
+        assert_eq!(db.calls.get(), case.want_db_calls);
         assert_eq!(resp.status, case.want_status);
         assert_eq!(std::str::from_utf8(&resp.body)?, case.want_body);
         assert_eq!(resp.header("Cache-Control"), Some("no-store"));
@@ -314,22 +408,23 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
     let env = TrackingEnv::new(&[(SECRET_FIRST_RUN, VALID_SECRET)]);
     let db = FakeDb::unused();
 
-    for method in ["POST", "PUT", "DELETE"] {
+    let clock = FixedClock(TEST_NOW);
+    for method in ["GET", "PUT", "DELETE"] {
         let mut req = RequestMeta::get(firstrun::PATH);
         req.method = method.to_owned();
         let body = FakeBody::of_len(DEFAULT_MAX_BODY + 1);
-        let resp = block_on(handle_fetch(&req, &body, &db, &env))?;
+        let resp = block_on(handle_fetch(&req, &body, &db, &env, &clock))?;
         assert_eq!(resp.status, 405);
-        assert_eq!(resp.header("Allow"), Some("GET"));
+        assert_eq!(resp.header("Allow"), Some("POST"));
         assert_eq!(resp.header("Cache-Control"), Some("no-store"));
         assert_eq!(body.calls.get(), 0);
     }
 
     // Oversized query string rejected with 413 before reading body or DB.
-    let mut oversized_query = RequestMeta::get(firstrun::PATH);
+    let mut oversized_query = post_req(firstrun::PATH);
     oversized_query.raw_query = "a".repeat(DEFAULT_MAX_BODY + 1);
     let body = FakeBody::of_len(DEFAULT_MAX_BODY + 1);
-    let resp = block_on(handle_fetch(&oversized_query, &body, &db, &env))?;
+    let resp = block_on(handle_fetch(&oversized_query, &body, &db, &env, &clock))?;
     assert_eq!(resp.status, 413);
     assert_eq!(body.calls.get(), 0);
     assert_eq!(
@@ -338,18 +433,18 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
     );
 
     // Oversized path rejected with 404 before reading body or DB.
-    let oversized_path = RequestMeta::get(format!("/{}", "x".repeat(MAX_PATH_BYTES + 1)));
+    let oversized_path = post_req(&format!("/{}", "x".repeat(MAX_PATH_BYTES + 1)));
     let body = FakeBody::empty();
-    let resp = block_on(handle_fetch(&oversized_path, &body, &db, &env))?;
+    let resp = block_on(handle_fetch(&oversized_path, &body, &db, &env, &clock))?;
     assert_eq!(resp.status, 404);
     assert_eq!(body.calls.get(), 0);
 
-    // Oversized GET body rejected with 413 body_too_large before DB or env, keeping CORS.
+    // Oversized POST body rejected with 413 body_too_large before DB or env, keeping CORS.
     let env_with_origin = TrackingEnv::new(&[
         (VAR_UI_ORIGIN, "https://app.susu.dev"),
         (SECRET_FIRST_RUN, VALID_SECRET),
     ]);
-    let mut oversized_body_req = RequestMeta::get(firstrun::PATH);
+    let mut oversized_body_req = post_req(firstrun::PATH);
     oversized_body_req.origin = Some("https://app.susu.dev".to_owned());
     let oversized_body = FakeBody::of_len(DEFAULT_MAX_BODY + 1);
     let resp = block_on(handle_fetch(
@@ -357,6 +452,7 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
         &oversized_body,
         &db,
         &env_with_origin,
+        &clock,
     ))?;
     assert_eq!(resp.status, 413);
     assert_eq!(oversized_body.calls.get(), 1);
@@ -374,10 +470,11 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
     // Body read failure returns redacted 500 logged as body_read_failed.
     let failing_body = FakeBody::failing("stream reset");
     let resp = block_on(handle_fetch(
-        &RequestMeta::get(firstrun::PATH),
+        &post_req(firstrun::PATH),
         &failing_body,
         &db,
         &env,
+        &clock,
     ))?;
     assert_eq!(resp.status, 500);
     assert_eq!(
@@ -388,22 +485,44 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
     assert!(resp.log_events[0].detail.contains("stream reset"));
 
     // Body at or under 1 MiB succeeds (matches oracle's MaxBody: 0 -> defaultCap).
-    let ok_db = FakeDb::of_state(FirstRunState::default());
     for len in [4096, DEFAULT_MAX_BODY] {
+        let ok_db = FakeDb::of_state(FirstRunState {
+            has_users: false,
+            has_invitations: true,
+            has_first_run_invitation: true,
+        });
         let body = FakeBody::of_len(len);
         let resp = block_on(handle_fetch(
-            &RequestMeta::get(firstrun::PATH),
+            &post_req(firstrun::PATH),
             &body,
             &ok_db,
             &env,
+            &clock,
         ))?;
         assert_eq!(resp.status, 200);
         assert_eq!(body.calls.get(), 1);
         assert_eq!(body.last_limit.get(), Some(DEFAULT_MAX_BODY));
     }
 
+    // Failing clock during promotion returns redacted 500 without writing.
+    let empty_db = FakeDb::of_state(FirstRunState::default());
+    let resp = block_on(handle_fetch(
+        &post_req(firstrun::PATH),
+        &FakeBody::empty(),
+        &empty_db,
+        &env,
+        &FailingClock,
+    ))?;
+    assert_eq!(resp.status, 500);
+    assert_eq!(
+        std::str::from_utf8(&resp.body)?,
+        r#"{"error":{"code":"internal","message":"internal error"}}"#
+    );
+    assert_eq!(resp.log_events[0].code, "clock_failed");
+    assert_eq!(empty_db.calls.get(), 1);
+
     assert_eq!(db.calls.get(), 0);
-    assert_eq!(env.read_count(SECRET_FIRST_RUN), 2);
+    assert_eq!(env.read_count(SECRET_FIRST_RUN), 1);
     Ok(())
 }
 
@@ -414,15 +533,22 @@ fn cors_preflight_and_credentialed_headers_behave_correctly() -> TestResult {
         (SECRET_FIRST_RUN, VALID_SECRET),
     ]);
     let db = FakeDb::unused();
+    let clock = FixedClock(TEST_NOW);
 
     // Allowed preflight short-circuits with 204 before routing or DB.
     let mut preflight = RequestMeta::get(firstrun::PATH);
     preflight.method = "OPTIONS".to_owned();
     preflight.origin = Some("https://app.susu.dev".to_owned());
-    preflight.access_control_request_method = Some("GET".to_owned());
+    preflight.access_control_request_method = Some("POST".to_owned());
     preflight.access_control_request_headers = Some("Content-Type".to_owned());
 
-    let resp = block_on(handle_fetch(&preflight, &FakeBody::empty(), &db, &env))?;
+    let resp = block_on(handle_fetch(
+        &preflight,
+        &FakeBody::empty(),
+        &db,
+        &env,
+        &clock,
+    ))?;
     assert_eq!(resp.status, 204);
     assert_eq!(
         resp.header("Access-Control-Allow-Origin"),
@@ -432,7 +558,7 @@ fn cors_preflight_and_credentialed_headers_behave_correctly() -> TestResult {
         resp.header("Access-Control-Allow-Credentials"),
         Some("true")
     );
-    assert_eq!(resp.header("Access-Control-Allow-Methods"), Some("GET"));
+    assert_eq!(resp.header("Access-Control-Allow-Methods"), Some("POST"));
     assert_eq!(
         resp.header("Access-Control-Allow-Headers"),
         Some("Content-Type")
@@ -442,7 +568,13 @@ fn cors_preflight_and_credentialed_headers_behave_correctly() -> TestResult {
     // Disallowed origin gets Vary: Origin and no Allow-Origin.
     let mut foreign = RequestMeta::get(health::PATH);
     foreign.origin = Some("https://evil.example".to_owned());
-    let resp = block_on(handle_fetch(&foreign, &FakeBody::empty(), &db, &env))?;
+    let resp = block_on(handle_fetch(
+        &foreign,
+        &FakeBody::empty(),
+        &db,
+        &env,
+        &clock,
+    ))?;
     assert_eq!(resp.status, 200);
     assert_eq!(resp.header("Vary"), Some("Origin"));
     assert_eq!(resp.header("Access-Control-Allow-Origin"), None);
@@ -450,7 +582,13 @@ fn cors_preflight_and_credentialed_headers_behave_correctly() -> TestResult {
     // Comma-joined duplicate Origin (as workerd merges repeated wire headers) is refused.
     let mut dup_origin = RequestMeta::get(health::PATH);
     dup_origin.origin = Some("https://app.susu.dev, https://app.susu.dev".to_owned());
-    let resp = block_on(handle_fetch(&dup_origin, &FakeBody::empty(), &db, &env))?;
+    let resp = block_on(handle_fetch(
+        &dup_origin,
+        &FakeBody::empty(),
+        &db,
+        &env,
+        &clock,
+    ))?;
     assert_eq!(resp.status, 200);
     assert_eq!(resp.header("Vary"), Some("Origin"));
     assert_eq!(resp.header("Access-Control-Allow-Origin"), None);
@@ -470,9 +608,9 @@ fn cors_preflight_and_credentialed_headers_behave_correctly() -> TestResult {
 }
 
 #[test]
-fn decide_status_pure_function_covers_all_branches() {
+fn decide_first_run_pure_function_covers_all_branches() {
     assert_eq!(
-        decide_status(
+        decide_first_run(
             FirstRunState {
                 has_users: true,
                 has_invitations: false,
@@ -480,14 +618,14 @@ fn decide_status_pure_function_covers_all_branches() {
             },
             false
         ),
-        FirstRunDecision::Status(FirstRunStatus::InvitationAccepted)
+        FirstRunDecision::Consumed
     );
     assert_eq!(
-        decide_status(FirstRunState::default(), true),
-        FirstRunDecision::Status(FirstRunStatus::InvitationPending)
+        decide_first_run(FirstRunState::default(), true),
+        FirstRunDecision::Promote
     );
     assert_eq!(
-        decide_status(FirstRunState::default(), false),
-        FirstRunDecision::Status(FirstRunStatus::MissingSecret)
+        decide_first_run(FirstRunState::default(), false),
+        FirstRunDecision::MissingSecret
     );
 }

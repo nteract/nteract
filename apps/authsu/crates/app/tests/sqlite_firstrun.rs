@@ -4,15 +4,16 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
-use authsu_app::auth::{map_store_error, BodyFuture, RequestBody};
+use authsu_app::auth::{map_store_error, BodyFuture, Clock, ClockError, RequestBody};
 use authsu_app::firstrun;
 use authsu_app::handle_fetch;
 use authsu_app::http::RequestMeta;
-use authsu_app::input::{Env, SECRET_FIRST_RUN};
+use authsu_app::input::{Env, InvitationToken, SECRET_FIRST_RUN};
 use authsu_app::store::{
-    decode_first_run_state, first_run_state_statement, BatchExec, BatchExecError, BatchFuture,
-    BatchResult, FirstRunState, SqlValue, Statement, CODE_FIRST_RUN_CHECK_FAILED,
-    CODE_FIRST_RUN_CHECK_REJECTED, INVITATION_FIRST_RUN,
+    decode_first_run_state, decode_promote_first_run, first_run_state_statement,
+    promote_first_run_statements, BatchExec, BatchExecError, BatchFuture, BatchResult,
+    FirstRunState, PromoteFirstRunOutcome, SqlValue, Statement, CODE_FIRST_RUN_CHECK_FAILED,
+    CODE_FIRST_RUN_CHECK_REJECTED, FIRST_RUN_INVITATION_TTL_SECS, INVITATION_FIRST_RUN,
 };
 use rusqlite::{params_from_iter, types::ValueRef, Connection};
 
@@ -35,6 +36,16 @@ struct MapEnv(HashMap<String, String>);
 impl Env for MapEnv {
     fn get(&self, name: &str) -> Option<String> {
         self.0.get(name).cloned()
+    }
+}
+
+const TEST_NOW: i64 = 1_767_225_600;
+
+struct FixedClock(i64);
+
+impl Clock for FixedClock {
+    fn now_unix(&self) -> Result<i64, ClockError> {
+        Ok(self.0)
     }
 }
 
@@ -62,60 +73,94 @@ fn open_schema_db() -> Result<Connection, rusqlite::Error> {
     Ok(conn)
 }
 
+fn post_req(path: &str) -> RequestMeta {
+    let mut req = RequestMeta::get(path);
+    req.method = "POST".to_owned();
+    req
+}
+
 fn run_batch(conn: &Connection, stmts: &[Statement]) -> Result<Vec<BatchResult>, BatchExecError> {
+    conn.execute_batch("BEGIN;")
+        .map_err(|e| BatchExecError::Database(e.to_string()))?;
+
     let mut results = Vec::with_capacity(stmts.len());
     for stmt in stmts {
-        let mut prepared = conn
-            .prepare(stmt.query.as_ref())
-            .map_err(|e| BatchExecError::Database(e.to_string()))?;
-        let col_count = prepared.column_count();
+        let step: Result<BatchResult, BatchExecError> = (|| {
+            let mut prepared = conn
+                .prepare(stmt.query.as_ref())
+                .map_err(|e| BatchExecError::Database(e.to_string()))?;
+            let col_count = prepared.column_count();
 
-        let params: Vec<rusqlite::types::Value> = stmt
-            .args
-            .iter()
-            .map(|v| match v {
-                SqlValue::Null => rusqlite::types::Value::Null,
-                SqlValue::Integer(n) => rusqlite::types::Value::Integer(*n),
-                SqlValue::Real(f) => rusqlite::types::Value::Real(*f),
-                SqlValue::Text(s) => rusqlite::types::Value::Text(s.clone()),
-                SqlValue::Blob(b) => rusqlite::types::Value::Blob(b.clone()),
-            })
-            .collect();
+            let params: Vec<rusqlite::types::Value> = stmt
+                .args
+                .iter()
+                .map(|v| match v {
+                    SqlValue::Null => rusqlite::types::Value::Null,
+                    SqlValue::Integer(n) => rusqlite::types::Value::Integer(*n),
+                    SqlValue::Real(f) => rusqlite::types::Value::Real(*f),
+                    SqlValue::Text(s) => rusqlite::types::Value::Text(s.clone()),
+                    SqlValue::Blob(b) => rusqlite::types::Value::Blob(b.clone()),
+                })
+                .collect();
 
-        let mut rows_out = Vec::new();
-        let mut rows = prepared
-            .query(params_from_iter(params))
-            .map_err(|e| BatchExecError::Database(e.to_string()))?;
-        while let Some(row) = rows
-            .next()
-            .map_err(|e| BatchExecError::Database(e.to_string()))?
-        {
-            let mut vals = Vec::with_capacity(col_count);
-            for i in 0..col_count {
-                let val = match row
-                    .get_ref(i)
-                    .map_err(|e| BatchExecError::Database(e.to_string()))?
-                {
-                    ValueRef::Null => SqlValue::Null,
-                    ValueRef::Integer(n) => SqlValue::Integer(n),
-                    ValueRef::Real(f) => SqlValue::Real(f),
-                    ValueRef::Text(bytes) => {
-                        let s = std::str::from_utf8(bytes)
-                            .map_err(|e| BatchExecError::Protocol(e.to_string()))?;
-                        SqlValue::Text(s.to_owned())
-                    }
-                    ValueRef::Blob(b) => SqlValue::Blob(b.to_vec()),
-                };
-                vals.push(val);
+            if col_count == 0 {
+                let changes = prepared
+                    .execute(params_from_iter(params))
+                    .map_err(|e| BatchExecError::Database(e.to_string()))?;
+                let changes_i64 =
+                    i64::try_from(changes).map_err(|e| BatchExecError::Protocol(e.to_string()))?;
+                return Ok(BatchResult {
+                    changes: changes_i64,
+                    rows: Vec::new(),
+                });
             }
-            rows_out.push(vals);
-        }
 
-        results.push(BatchResult {
-            changes: 0,
-            rows: rows_out,
-        });
+            let mut rows_out = Vec::new();
+            let mut rows = prepared
+                .query(params_from_iter(params))
+                .map_err(|e| BatchExecError::Database(e.to_string()))?;
+            while let Some(row) = rows
+                .next()
+                .map_err(|e| BatchExecError::Database(e.to_string()))?
+            {
+                let mut vals = Vec::with_capacity(col_count);
+                for i in 0..col_count {
+                    let val = match row
+                        .get_ref(i)
+                        .map_err(|e| BatchExecError::Database(e.to_string()))?
+                    {
+                        ValueRef::Null => SqlValue::Null,
+                        ValueRef::Integer(n) => SqlValue::Integer(n),
+                        ValueRef::Real(f) => SqlValue::Real(f),
+                        ValueRef::Text(bytes) => {
+                            let s = std::str::from_utf8(bytes)
+                                .map_err(|e| BatchExecError::Protocol(e.to_string()))?;
+                            SqlValue::Text(s.to_owned())
+                        }
+                        ValueRef::Blob(b) => SqlValue::Blob(b.to_vec()),
+                    };
+                    vals.push(val);
+                }
+                rows_out.push(vals);
+            }
+
+            Ok(BatchResult {
+                changes: 0,
+                rows: rows_out,
+            })
+        })();
+
+        match step {
+            Ok(res) => results.push(res),
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                return Err(err);
+            }
+        }
     }
+
+    conn.execute_batch("COMMIT;")
+        .map_err(|e| BatchExecError::Database(e.to_string()))?;
     Ok(results)
 }
 
@@ -221,42 +266,156 @@ fn end_to_end_handle_fetch_against_real_sqlite() -> TestResult {
         VALID_SECRET.to_owned(),
     )]));
     let db = SqliteExec(&conn);
-    let req = RequestMeta::get(firstrun::PATH);
+    let clock = FixedClock(TEST_NOW);
+    let req = post_req(firstrun::PATH);
 
-    // Empty DB + valid secret -> invitation_pending.
-    let resp = block_on(handle_fetch(&req, &EmptyBody, &db, &env))?;
-    assert_eq!(resp.status, 200);
+    // 1. Empty DB + valid secret -> 201 Created, promotes single-use admin invitation.
+    let resp = block_on(handle_fetch(&req, &EmptyBody, &db, &env, &clock))?;
+    assert_eq!(resp.status, 201);
     assert_eq!(
         std::str::from_utf8(&resp.body)?,
         r#"{"status":"invitation_pending"}"#
     );
 
-    // Non-first-run invitation + no user -> 409 first_run_blocked.
-    insert_invitation(
+    let (inv_type, num_invites, uses, hash, created_at, expires_at): (
+        String,
+        i64,
+        i64,
+        Vec<u8>,
+        i64,
+        i64,
+    ) = conn.query_row(
+        "SELECT i.type, i.num_invites, i.uses, s.hash, s.created_at, s.expires_at
+         FROM invitations i
+         JOIN secrets s ON s.id = i.id AND s.kind = i.kind",
+        [],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        },
+    )?;
+    assert_eq!(inv_type, INVITATION_FIRST_RUN);
+    assert_eq!(num_invites, 1);
+    assert_eq!(uses, 0);
+    assert_eq!(hash, InvitationToken::parse(VALID_SECRET)?.hash().to_vec());
+    assert_eq!(created_at, TEST_NOW);
+    assert_eq!(expires_at, TEST_NOW + FIRST_RUN_INVITATION_TTL_SECS);
+
+    // 2. Repeated POST -> 200 OK (idempotent, no second promotion).
+    let resp = block_on(handle_fetch(&req, &EmptyBody, &db, &env, &clock))?;
+    assert_eq!(resp.status, 200);
+    assert_eq!(
+        std::str::from_utf8(&resp.body)?,
+        r#"{"status":"invitation_pending"}"#
+    );
+    let inv_count: i64 = conn.query_row("SELECT count(*) FROM invitations", [], |r| r.get(0))?;
+    assert_eq!(inv_count, 1);
+
+    // 3. Direct promote batch on non-empty DB returns Skipped without inserting.
+    let stmts = promote_first_run_statements(
+        &[0x55u8; 32],
+        TEST_NOW,
+        TEST_NOW + FIRST_RUN_INVITATION_TTL_SECS,
+    );
+    let skipped = decode_promote_first_run(run_batch(&conn, &stmts))?;
+    assert_eq!(skipped, PromoteFirstRunOutcome::Skipped);
+
+    // 4. User inserted -> 409 invitation_accepted.
+    insert_user(
         &conn,
+        "01930000-0000-7000-8000-000000000010",
+        "01930000-0000-7000-8000-000000000020",
+    )?;
+    let resp = block_on(handle_fetch(&req, &EmptyBody, &db, &env, &clock))?;
+    assert_eq!(resp.status, 409);
+    assert_eq!(
+        std::str::from_utf8(&resp.body)?,
+        r#"{"error":{"code":"invitation_accepted","message":"first-run setup has already completed"}}"#
+    );
+
+    // 5. Sweep invitations after user exists -> still 409 invitation_accepted.
+    conn.execute("DELETE FROM invitations", [])?;
+    conn.execute("DELETE FROM secrets WHERE kind = 'invitation'", [])?;
+    let resp = block_on(handle_fetch(&req, &EmptyBody, &db, &env, &clock))?;
+    assert_eq!(resp.status, 409);
+    assert_eq!(
+        std::str::from_utf8(&resp.body)?,
+        r#"{"error":{"code":"invitation_accepted","message":"first-run setup has already completed"}}"#
+    );
+
+    // 6. Non-first-run invitation + no user -> 409 first_run_blocked.
+    let blocked_conn = open_schema_db()?;
+    let blocked_db = SqliteExec(&blocked_conn);
+    insert_invitation(
+        &blocked_conn,
         "01930000-0000-7000-8000-000000000001",
         "member",
         0x01,
     )?;
-    let resp = block_on(handle_fetch(&req, &EmptyBody, &db, &env))?;
+    let resp = block_on(handle_fetch(&req, &EmptyBody, &blocked_db, &env, &clock))?;
     assert_eq!(resp.status, 409);
     assert_eq!(
         std::str::from_utf8(&resp.body)?,
         r#"{"error":{"code":"first_run_blocked","message":"first-run setup cannot finish with this database: wipe it and redeploy"}}"#
     );
 
-    // User inserted -> 200 invitation_accepted.
-    insert_user(
-        &conn,
-        "01930000-0000-7000-8000-000000000010",
-        "01930000-0000-7000-8000-000000000020",
-    )?;
-    let resp = block_on(handle_fetch(&req, &EmptyBody, &db, &env))?;
-    assert_eq!(resp.status, 200);
-    assert_eq!(
-        std::str::from_utf8(&resp.body)?,
-        r#"{"status":"invitation_accepted"}"#
-    );
+    Ok(())
+}
+
+#[test]
+fn decode_promote_first_run_rejects_inconsistent_change_counts() -> TestResult {
+    let defective: Vec<Result<Vec<BatchResult>, BatchExecError>> = vec![
+        Ok(vec![]),
+        Ok(vec![BatchResult {
+            changes: 1,
+            rows: vec![],
+        }]),
+        Ok(vec![
+            BatchResult {
+                changes: 1,
+                rows: vec![],
+            },
+            BatchResult {
+                changes: 0,
+                rows: vec![],
+            },
+        ]),
+        Ok(vec![
+            BatchResult {
+                changes: 0,
+                rows: vec![],
+            },
+            BatchResult {
+                changes: 1,
+                rows: vec![],
+            },
+        ]),
+        Ok(vec![
+            BatchResult {
+                changes: 2,
+                rows: vec![],
+            },
+            BatchResult {
+                changes: 2,
+                rows: vec![],
+            },
+        ]),
+    ];
+
+    for outcome in defective {
+        let Err(api_err) = decode_promote_first_run(outcome).map_err(map_store_error) else {
+            return Err("expected inconsistent promote batch to fail decoding".into());
+        };
+        assert_eq!(api_err.code, CODE_FIRST_RUN_CHECK_REJECTED);
+        assert_eq!(api_err.kind.status(), 500);
+        assert_eq!(api_err.client_fields(), ("internal", "internal error"));
+    }
 
     Ok(())
 }

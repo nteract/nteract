@@ -3,7 +3,7 @@
 //! Contains no business logic; it bridges Cloudflare JS Promises (D1, env) into
 //! `authsu-app`'s async platform ports.
 
-use authsu_app::auth::{BodyFuture, BodyReadError, RequestBody};
+use authsu_app::auth::{BodyFuture, BodyReadError, Clock, ClockError, RequestBody};
 use authsu_app::http::{RequestMeta, Response};
 use authsu_app::input::Env;
 use authsu_app::store::{BatchExec, BatchExecError, BatchFuture, BatchResult, Statement};
@@ -81,6 +81,28 @@ impl RequestBody for JsRequestBody {
     }
 }
 
+struct JsClock(Function);
+
+impl Clock for JsClock {
+    fn now_unix(&self) -> Result<i64, ClockError> {
+        const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+        let val = self
+            .0
+            .call0(&JsValue::NULL)
+            .map_err(|err| ClockError(js_error_string(err)))?;
+        let secs = val
+            .as_f64()
+            .ok_or_else(|| ClockError("clock callback did not return a number".to_owned()))?;
+        if !secs.is_finite() || secs.fract() != 0.0 || secs < 0.0 || secs > MAX_SAFE_INTEGER {
+            return Err(ClockError(format!(
+                "clock returned invalid Unix seconds: {secs}"
+            )));
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        Ok(secs as i64)
+    }
+}
+
 fn js_error_string(val: JsValue) -> String {
     if let Some(s) = val.as_string() {
         return s;
@@ -135,13 +157,15 @@ pub async fn handle_fetch(
     exec_batch: Function,
     getenv: Function,
     read_body: Function,
+    now_unix: Function,
 ) -> Result<JsResponse, JsValue> {
     let meta: RequestMeta = serde_json::from_str(&request_meta_json)
         .map_err(|err| JsValue::from_str(&err.to_string()))?;
     let body = JsRequestBody(read_body);
     let db = JsBatchExec(exec_batch);
     let env = JsEnv(getenv);
-    let inner = authsu_app::handle_fetch(&meta, &body, &db, &env).await;
+    let clock = JsClock(now_unix);
+    let inner = authsu_app::handle_fetch(&meta, &body, &db, &env, &clock).await;
     Ok(JsResponse { inner })
 }
 

@@ -60,6 +60,7 @@ jobs:
 
   test:
     name: authsu Unit Tests
+    needs: [formal]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -75,8 +76,15 @@ jobs:
           workspaces: apps/authsu
           shared-key: authsu-rust
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: authsu-quint-traces
+          path: apps/authsu/target/quint-traces/first_run/
+
       - name: Run host unit tests
         working-directory: apps/authsu
+        env:
+          QUINT_TRACES_DIR: ${{ github.workspace }}/apps/authsu/target/quint-traces/first_run
         run: cargo test --workspace --locked
 
   build:
@@ -133,7 +141,7 @@ jobs:
 
   smoke:
     name: authsu workerd Smoke
-    needs: [build]
+    needs: [build, formal]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -156,14 +164,69 @@ jobs:
           name: authsu-worker-dist
           path: apps/authsu/dist/
 
-      - name: Run workerd smoke tests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: authsu-quint-traces
+          path: apps/authsu/target/quint-traces/first_run/
+
+      - name: Run workerd smoke and Quint conformance tests
         working-directory: apps/authsu
+        env:
+          QUINT_TRACES_DIR: ${{ github.workspace }}/apps/authsu/target/quint-traces/first_run
         run: pnpm test
+
+  formal:
+    name: authsu Formal Validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect Quint spec changes
+        id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            quint:
+              - "apps/authsu/**/*.qnt"
+              - "apps/authsu/quint/veil_traces/**"
+              - "apps/authsu/scripts/quint.mjs"
+              - "apps/authsu/scripts/quint-veil.mjs"
+              - "apps/authsu/scripts/quint-traces.mjs"
+              - "apps/authsu/package.json"
+              - ".github/workflows/authsu.yml"
+
+      - name: Setup Node.js for Quint
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+
+      - name: Install Quint
+        run: npm install --global @informalsystems/quint@0.35.1
+
+      - name: Validate Quint specs (typecheck, Veil metadata check, test)
+        if: github.event_name == 'workflow_dispatch' || steps.filter.outputs.quint == 'true'
+        working-directory: apps/authsu
+        run: node scripts/quint.mjs
+
+      - name: Generate shared Quint MBT traces (committed Veil witnesses + sampled pool)
+        working-directory: apps/authsu
+        run: node scripts/quint-traces.mjs
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: authsu-quint-traces
+          path: apps/authsu/target/quint-traces/first_run/
+          if-no-files-found: error
+          retention-days: 1
 
   ci:
     name: authsu CI
     if: always()
-    needs: [lint, test, build, smoke]
+    needs: [lint, test, build, smoke, formal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
