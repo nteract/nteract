@@ -5,6 +5,7 @@
  */
 import type { CellValue, TableColumn } from "../shared/tables.ts";
 import { TABLE_LIMITS } from "../shared/tables.ts";
+import { ROW_ID, bareDate, columnNames, utcMs } from "../shared/table-columns.ts";
 import { HttpError } from "./auth.ts";
 import { markSiftTrapped, siftTrapped } from "./sift-health.ts";
 
@@ -21,33 +22,11 @@ export const COLUMNAR_FORMATS = Object.freeze({
 export type ColumnarFormat = keyof typeof COLUMNAR_FORMATS;
 type Sift = typeof import("#sift-wasm");
 
-/** The first column, which holds each row's id. */
-const ROW_ID = "row_id";
 /** What Sift may allocate for one table, above what it holds already. */
 const MAX_ALLOCATION = 48 * 1024 * 1024;
 const MAX_DECODED = 32 * 1024 * 1024;
 
 const unavailable = (message: string) => new HttpError(503, message, "table_unavailable");
-
-/** Columns by the name a person gave them. A name that is taken gets a number,
- * since a data frame needs each one once. */
-export function columnNames(columns: readonly { name: string }[]): string[] {
-  const taken = new Set([ROW_ID, ...columns.map(({ name }) => name)]);
-  const used = new Set([ROW_ID]);
-  return columns.map(({ name }) => {
-    let unique = name;
-    for (let n = 2; used.has(unique) || (unique !== name && taken.has(unique)); n++)
-      unique = `${name}_${n}`;
-    used.add(unique);
-    return unique;
-  });
-}
-
-const BARE_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const ZONED = /(?:z|[+-]\d{2}:?\d{2})$/i;
-/** A date cell as UTC milliseconds. A time with no zone is read as UTC. */
-const utcMs = (value: string) =>
-  Date.parse(BARE_DATE.test(value) || ZONED.test(value) ? value : `${value}Z`);
 
 /** The SQLite type Sift's writer reads as the column's Arrow type, and how a cell
  * is handed to it. The writer stores a value it can't read as null, so each cell
@@ -58,8 +37,7 @@ function encoding(type: TableColumn["type"], values: () => Iterable<CellValue | 
   if (type === "checkbox") return { sql: "BOOLEAN" };
   if (type !== "date") return { sql: "TEXT" };
   for (const value of values())
-    if (value !== undefined && !BARE_DATE.test(String(value)))
-      return { sql: "TIMESTAMP_MS", cell: (cell: CellValue) => utcMs(String(cell)) };
+    if (value !== undefined && !bareDate(value)) return { sql: "TIMESTAMP_MS", cell: utcMs };
   return { sql: "DATE" };
 }
 

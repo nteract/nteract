@@ -33,8 +33,7 @@ type LiveTableValue = {
   editable$: ReadableStore<boolean>;
 };
 
-const sameView = (a: TableView, b: TableView) =>
-  a.sort === b.sort && a.find === b.find && a.layout === b.layout;
+const sameView = (a: TableView, b: TableView) => a.sort === b.sort && a.find === b.find;
 
 /** Store how this Page shows the table in its node, for everyone. */
 function saveView(editor: import("wordgard/editor").Wordgard, dom: HTMLElement, view: TableView) {
@@ -54,7 +53,7 @@ function saveView(editor: import("wordgard/editor").Wordgard, dom: HTMLElement, 
     },
   );
   if (!found) return;
-  const { sort: _sort, find: _find, layout: _layout, ...kept } = found.attrs;
+  const { sort: _sort, find: _find, ...kept } = found.attrs;
   editor.dispatch({
     changes: ChangeSet.create(editor.state.doc, {
       from: found.from,

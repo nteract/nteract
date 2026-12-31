@@ -260,7 +260,10 @@ const editOperation = {
       ...sourceBinding,
       description: "JS: render({model, el, signal, host}).",
     },
-    data: { type: "object", description: "Key -> source (.parquet/.csv/.json)." },
+    data: {
+      type: "object",
+      description: "Key -> source (.parquet/.csv/.json) or live table: source_id tbl_…",
+    },
     state: { type: "object" },
     persistence: { type: "object" },
     reset_state: { type: "boolean" },
@@ -307,7 +310,6 @@ const editOperation = {
         table_id: string,
         sort: string,
         find: string,
-        layout: choice("grid", "cards"),
         ...Object.fromEntries(
           Object.entries(SETTABLE_ATTRS).map(([name, attr]) => [name, attrSchema(attr)]),
         ),

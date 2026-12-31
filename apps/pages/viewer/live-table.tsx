@@ -1,13 +1,13 @@
-// Draws one live table (wordgard-live-tables.ts): an editable grid, or a feed
-// of cards, over the same rows.
+// Draws one live table (wordgard-live-tables.ts) as an editable grid. Any other
+// picture of the rows is a view an agent writes (table-source.ts).
 //
 // The grid is the Page's own inline table: the same markup and classes, sized
 // by the same column layout (model/table-layout.ts), so wordgard-prose.css
 // styles both. A cell opens in place on click and commits on Enter, Tab or
 // blur. What a cell shows until the host confirms is table-edits.ts's.
 //
-// Filtering, sorting and the choice of layout are this reader's until someone who
-// can edit the Page keeps them for everyone, in the node (TableView). A table's
+// Filtering and sorting are this reader's until someone who can edit the Page
+// keeps them for everyone, in the node (TableView). A table's
 // own page (LiveTablePage.tsx) draws the same grid.
 import "./live-table.css";
 import {
@@ -26,12 +26,10 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
-  LayoutList,
   Maximize2,
   MoreHorizontal,
   Plus,
   Search,
-  Table as TableIcon,
 } from "lucide-react";
 import { Menu, MenuItem } from "./live-table-menu.tsx";
 import { Cell as CellNode, HeaderCell, Table, TableRow as RowNode } from "wordgard/types";
@@ -46,7 +44,6 @@ import {
   cellProblem,
   cellText,
   compareCells,
-  headingColumn,
   parseCell,
   type ColumnType,
   type TableColumn,
@@ -85,7 +82,6 @@ export type LiveTableOptions = {
   view?: TableView;
   onSaveView?: (view: TableView) => void;
 };
-type Layout = "grid" | "cards";
 type Target = { rowId: string; columnId: string };
 type ColumnChange = "delete" | { name: string } | { type: ColumnType };
 type Sort = { columnId: string; descending: boolean } | null;
@@ -106,10 +102,9 @@ const TYPE_LABELS: Record<ColumnType, string> = {
   tag: "Tag",
   checkbox: "Checkbox",
 };
-const PHONE = "(max-width: 600px)";
 /** Rows drawn or skipped together, and the height one is taken to have until
  * it has been drawn. */
-const CHUNK = { grid: { rows: 40, height: 46 }, cards: { rows: 12, height: 190 } };
+const CHUNK = { rows: 40, height: 46 };
 
 /** Characters of a markdown cell the grid draws. Its five lines hold fewer. */
 const GRID_MARKDOWN = 2_000;
@@ -240,27 +235,16 @@ function NotShown({
   );
 }
 
-function layoutPreference(pageId: string, tableId: string): [string, Layout | null] {
-  const key = `nteract.pages.live-table.${pageId}.${tableId}`;
-  try {
-    const stored = localStorage.getItem(key);
-    return [key, stored === "grid" || stored === "cards" ? stored : null];
-  } catch {
-    return [key, null];
-  }
-}
-
 function LiveTable({
   table,
   edits,
-  pageId,
   tableId,
   editable,
   view = NO_VIEW,
   onSaveView,
   canOpen,
   full = false,
-}: Omit<LiveTableOptions, "held" | "editable$"> & {
+}: Omit<LiveTableOptions, "held" | "editable$" | "pageId"> & {
   table: TableSnapshot;
   edits: TableEdits;
   editable: boolean;
@@ -274,15 +258,6 @@ function LiveTable({
   const [problem, setProblem] = useState<string | null>(null);
   // What a delete took, with the way back in reach of a phone.
   const [undoable, setUndoable] = useState<string | null>(null);
-  const [preferenceKey, preferred] = layoutPreference(pageId, tableId);
-  // How the table opens here with no choice of this reader's: the Page's layout,
-  // or cards on a phone when it has notes, which read without scrolling sideways.
-  const [device] = useState<Layout>(() =>
-    globalThis.matchMedia?.(PHONE).matches && table.columns.some(({ type }) => type === "markdown")
-      ? "cards"
-      : "grid",
-  );
-  const [layout, setLayout] = useState<Layout>(preferred ?? view.layout ?? device);
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -416,12 +391,6 @@ function LiveTable({
     [edits, newRow],
   );
 
-  const choose = (next: Layout) => {
-    setLayout(next);
-    try {
-      localStorage.setItem(preferenceKey, next);
-    } catch {}
-  };
   const rowMenu = (row: TableRow) =>
     editable && (
       <RowMenu
@@ -437,10 +406,8 @@ function LiveTable({
   const shown: TableView = {
     ...(sort && { sort: `${sort.descending ? "-" : ""}${sort.columnId}` }),
     ...(query.trim() && { find: query.trim().slice(0, 200) }),
-    ...(layout !== (view.layout ?? device) ? { layout } : view.layout && { layout: view.layout }),
   };
-  const unkept =
-    shown.sort !== view.sort || shown.find !== view.find || shown.layout !== view.layout;
+  const unkept = shown.sort !== view.sort || shown.find !== view.find;
   const shared = { rows, columns: table.columns, states, active, actions, editable, rowMenu };
   const large = table.rows.length > 30;
   const count =
@@ -456,7 +423,6 @@ function LiveTable({
       tabIndex={-1}
       role="group"
       aria-label={table.title}
-      data-layout={layout}
       data-full={full || undefined}
       onKeyDown={(event) => {
         // A field has its own undo until it is committed.
@@ -499,26 +465,6 @@ function LiveTable({
             />
           </label>
         )}
-        <div className="live-table-layouts" role="group" aria-label="Layout">
-          <button
-            type="button"
-            aria-pressed={layout === "grid"}
-            aria-label="Grid"
-            title="Grid"
-            onClick={() => choose("grid")}
-          >
-            <TableIcon size={15} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-pressed={layout === "cards"}
-            aria-label="Cards"
-            title="Cards"
-            onClick={() => choose("cards")}
-          >
-            <LayoutList size={15} aria-hidden="true" />
-          </button>
-        </div>
         {!full && canOpen && (
           <a
             className="live-table-open"
@@ -530,23 +476,15 @@ function LiveTable({
           </a>
         )}
       </div>
-      {layout === "grid" ? (
-        <Grid
-          {...shared}
-          scroller={scroller}
-          large={large}
-          sort={sort}
-          onSort={setSort}
-          onAddColumn={(after) => void newColumn(after)}
-          onColumn={(column, change) => void changeColumn(column, change)}
-        />
-      ) : (
-        <div className="live-table-cards" data-large={large || undefined} ref={scroller}>
-          <Chunks rows={rows} kind="cards" scroller={scroller} active={active}>
-            {(row) => <Card key={row.id} row={row} {...shared} />}
-          </Chunks>
-        </div>
-      )}
+      <Grid
+        {...shared}
+        scroller={scroller}
+        large={large}
+        sort={sort}
+        onSort={setSort}
+        onAddColumn={(after) => void newColumn(after)}
+        onColumn={(column, change) => void changeColumn(column, change)}
+      />
       {!rows.length && (
         <p className="live-table-empty">{query ? "No rows match." : "No rows yet."}</p>
       )}
@@ -728,7 +666,7 @@ function Grid({
               )}
             </tr>
           </tbody>
-          <Chunks rows={rows} kind="grid" scroller={scroller} active={active}>
+          <Chunks rows={rows} scroller={scroller} active={active}>
             {(row) => (
               <GridRow
                 key={row.id}
@@ -811,62 +749,6 @@ const GridRow = memo(
     a.editable === b.editable,
 );
 
-/** One row as a card: its first column as the heading, short fields on a line,
- * and markdown in full. */
-function Card({
-  row,
-  columns,
-  states,
-  active,
-  actions,
-  editable,
-  rowMenu,
-}: RowsProps & { row: TableRow }) {
-  const cell = (column: TableColumn) => (
-    <TableCell
-      rowId={row.id}
-      column={column}
-      value={row.cells[column.id] ?? null}
-      state={states.get(cellKey(row.id, column.id)) ?? IDLE}
-      editing={active?.rowId === row.id && active.columnId === column.id}
-      editable={editable}
-      actions={actions}
-      full
-    />
-  );
-  const heading = headingColumn(columns);
-  const rest = columns.filter((column) => column !== heading);
-  // An empty field is worth its space only to someone who can fill it.
-  const shown = ({ id }: TableColumn) =>
-    editable || row.cells[id] !== undefined || states.has(cellKey(row.id, id));
-  const fields = rest.filter((column) => column.type !== "markdown" && shown(column));
-  const notes = rest.filter((column) => column.type === "markdown" && shown(column));
-  return (
-    <div className="live-table-card" role="article" data-row-id={row.id}>
-      <header>
-        {heading && <div className="live-table-card-title">{cell(heading)}</div>}
-        {rowMenu(row)}
-      </header>
-      {fields.length > 0 && (
-        <dl>
-          {fields.map((column) => (
-            <div key={column.id}>
-              <dt>{column.name}</dt>
-              <dd>{cell(column)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {notes.map((column) => (
-        <div key={column.id} className="live-table-notes">
-          {notes.length > 1 && <span className="live-table-notes-label">{column.name}</span>}
-          {cell(column)}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /**
  * `rows` drawn in runs. A run far from the scroller's viewport is one empty
  * box of the height it last had, so a table of thousands of rows of any height
@@ -874,25 +756,21 @@ function Card({
  */
 function Chunks({
   rows,
-  kind,
   scroller,
   active,
   children,
 }: {
   rows: TableRow[];
-  kind: "grid" | "cards";
   scroller: import("react").RefObject<HTMLDivElement | null>;
   active: Target | null;
   children: (row: TableRow) => ReactNode;
 }) {
-  const size = CHUNK[kind].rows;
   const chunks: ReactNode[] = [];
-  for (let start = 0; start < rows.length; start += size) {
-    const part = rows.slice(start, start + size);
+  for (let start = 0; start < rows.length; start += CHUNK.rows) {
+    const part = rows.slice(start, start + CHUNK.rows);
     chunks.push(
       <Chunk
         key={start}
-        kind={kind}
         count={part.length}
         first={start === 0}
         scroller={scroller}
@@ -907,14 +785,12 @@ function Chunks({
 }
 
 function Chunk({
-  kind,
   count,
   first,
   scroller,
   pinned,
   children,
 }: {
-  kind: "grid" | "cards";
   count: number;
   first: boolean;
   scroller: import("react").RefObject<HTMLDivElement | null>;
@@ -937,16 +813,10 @@ function Chunk({
     observer.observe(element.current);
     return () => observer.disconnect();
   }, [scroller]);
-  const space = height.current || count * CHUNK[kind].height;
+  const space = height.current || count * CHUNK.height;
   const ref = (node: HTMLElement | null) => {
     element.current = node;
   };
-  if (kind === "cards")
-    return (
-      <div ref={ref} className="live-table-run" style={drawn ? undefined : { height: space }}>
-        {drawn && children()}
-      </div>
-    );
   return (
     <tbody ref={ref}>
       {drawn ? (
@@ -968,7 +838,6 @@ const TableCell = memo(function TableCell({
   editing,
   editable,
   actions,
-  full = false,
 }: {
   rowId: string;
   column: TableColumn;
@@ -977,11 +846,12 @@ const TableCell = memo(function TableCell({
   editing: boolean;
   editable: boolean;
   actions: Actions;
-  /** Show all of a markdown value, not its first lines. */
-  full?: boolean;
 }) {
   const target = { rowId, columnId: column.id };
   const shown = shownCell(state, value);
+  // The grid cuts a long note. Someone who can't open its editor opens it whole.
+  const notes = !editable && column.type === "markdown" && shown !== null;
+  const [whole, setWhole] = useState(false);
   const step = (event: Parameters<TableEdits["step"]>[2]) =>
     actions.edits.step(rowId, column.id, event);
   // Someone else's value arriving here is worth a glance.
@@ -1023,7 +893,11 @@ const TableCell = memo(function TableCell({
       />
     );
   const toggle = () => step({ type: "commit", value: shown === true ? null : true, base: shown });
-  const open = () => (column.type === "checkbox" ? editable && toggle() : actions.open(target));
+  const open = () => {
+    if (notes) setWhole((now) => !now);
+    else if (column.type !== "checkbox") actions.open(target);
+    else if (editable) toggle();
+  };
   return (
     <>
       <div
@@ -1032,9 +906,10 @@ const TableCell = memo(function TableCell({
         data-type={column.type}
         data-cell={`${rowId} ${column.id}`}
         data-save={state.name === "idle" ? undefined : state.name}
-        data-full={full || undefined}
-        tabIndex={editable ? 0 : -1}
-        role={column.type === "checkbox" ? "checkbox" : editable ? "button" : undefined}
+        data-full={(notes && whole) || undefined}
+        tabIndex={editable || notes ? 0 : -1}
+        role={column.type === "checkbox" ? "checkbox" : editable || notes ? "button" : undefined}
+        aria-expanded={notes ? whole : undefined}
         aria-checked={column.type === "checkbox" ? shown === true : undefined}
         aria-label={
           editable || column.type === "checkbox"
@@ -1059,7 +934,7 @@ const TableCell = memo(function TableCell({
           }
         }}
       >
-        <CellValueView type={column.type} value={shown} full={full} />
+        <CellValueView type={column.type} value={shown} full={notes && whole} />
       </div>
       {state.name === "retrying" && <p className="live-cell-note">Not saved yet. Retrying…</p>}
       {state.name === "refused" && (
@@ -1160,7 +1035,7 @@ function CellEditor({
     element.setSelectionRange(element.value.length, element.value.length);
     element.scrollIntoView({ block: "nearest", inline: "nearest" });
     return () => {
-      // The row was deleted, or the table went out of view or changed layout.
+      // The row was deleted, or the table went out of view.
       // Closing the editor any other way has settled it already.
       if (element.value !== element.defaultValue) finish(undefined, element);
       typing$.update(() => false);

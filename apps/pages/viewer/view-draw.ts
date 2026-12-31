@@ -39,12 +39,16 @@ export type ActiveViewLoad = {
   owned: Record<string, DisposableTable | null | undefined> | null;
   datasets: Record<string, unknown> | null;
 };
+export type DrawnChart = {
+  destroy(): void;
+  update?(datasets: Record<string, unknown>): boolean;
+};
 export type ViewDrawRenderer = {
   draw: (input: {
     view: ProjectedView;
     datasets: Record<string, unknown>;
     note: string | null;
-  }) => { destroy(): void };
+  }) => DrawnChart;
   show: (input: {
     state: ViewDrawState["name"];
     sentence: string | null;
@@ -168,7 +172,8 @@ const UNREACHABLE: Readonly<Extract<ViewDrawEvent, { type: "unreachable" }>> = O
  *   waits saying it draws when Pages reconnects. Omitted, the store's
  *   contents are the answer.
  * - `render.draw({ view, datasets, note })` mounts a chart and returns
- *   `{ destroy }`; `render.show({ state, sentence, note, title })` shows the
+ *   `{ destroy, update? }`; `update(datasets)` gives it new rows in place, and
+ *   answers false when it can't; `render.show({ state, sentence, note, title })` shows the
  *   embed's state after each step.
  * Returns `{ destroy, state }`.
  */
@@ -194,7 +199,7 @@ export function createViewDraw({
 
   let latest: ViewDrawPlan | null = null;
 
-  let chart: { instance: { destroy(): void }; plan: ViewDrawPlan } | null = null;
+  let chart: { instance: DrawnChart; plan: ViewDrawPlan } | null = null;
   let serial = 0;
 
   let title: string | null = null;
@@ -289,6 +294,15 @@ export function createViewDraw({
         loads.delete(effect.generation);
         if (!load) return;
         try {
+          // The same view with other rows: the drawn chart takes them.
+          if (
+            chart?.plan.view === load.plan.view &&
+            chart.plan.note === load.plan.note &&
+            chart.instance.update?.(load.datasets ?? {})
+          ) {
+            chart.plan = load.plan;
+            return;
+          }
           tearDown();
           const instance = render.draw({
             view: load.plan.view,
@@ -336,7 +350,10 @@ export function createViewDraw({
     for (const { version } of plan.entries) {
       if (!version) continue;
       const id = versionKey(version);
-      if (!byVersion.has(id))
+      if (byVersion.has(id)) continue;
+      const live = sources.columnsOf(version);
+      if (live) byVersion.set(id, Promise.resolve(live as DisposableTable));
+      else
         byVersion.set(
           id,
           resolver

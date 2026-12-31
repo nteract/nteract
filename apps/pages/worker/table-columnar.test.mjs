@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { tableFromIPC } from "apache-arrow";
 import * as sift from "#sift-wasm";
 import worker from "./index.ts";
-import { columnNames, encodeTable } from "./table-columnar.ts";
+import { columnNames } from "../shared/table-columns.ts";
+import { encodeTable } from "./table-columnar.ts";
 import { tableWorld } from "./table-fixture.mjs";
 import { TABLE_LIMITS } from "../shared/tables.ts";
 

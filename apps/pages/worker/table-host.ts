@@ -53,7 +53,6 @@ import {
   errorResponse,
   json,
   logFailure,
-  maySharePages,
   readJson,
   requireWrite,
 } from "./auth.ts";

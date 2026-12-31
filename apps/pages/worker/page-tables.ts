@@ -15,6 +15,10 @@
  * a table that says it isn't here is left out.
  */
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import { placedTables, placedViews } from "../model/page.ts";
+import { readView, type ViewRecordDoc } from "../model/view-record.ts";
+import { viewTables } from "../shared/view-dependencies.ts";
+import type { PageDoc } from "../types/pages.d.ts";
 import { pageState } from "./access.ts";
 import { logFailure } from "./auth.ts";
 import type { HostEnv } from "./host-env.ts";
@@ -47,6 +51,29 @@ export const tableReleaseBounds = {
 export const tableSurveyBounds = { answerMs: 3_000, totalMs: 6_000, concurrency: 25 };
 /** The most tables of each kind an answer names. The rest are counted. */
 export const NAMED_TABLES = 50;
+
+/** The live tables this Page shows, each once: those with a node of their own,
+ * then those a view on the Page reads. `bound` adds the ones only a view that
+ * isn't on the Page reads, which may be placed next. */
+export function tablesOn(
+  page: PageDoc,
+  views: { ids(): string[]; doc(viewId: string): ViewRecordDoc | null | undefined },
+): { shown: string[]; bound: string[] } {
+  const placed = placedViews(page);
+  const shown = new Set(placedTables(page));
+  const bound = new Set<string>();
+  for (const viewId of views.ids()) {
+    let view;
+    try {
+      view = readView(views.doc(viewId), viewId);
+    } catch {
+      continue;
+    }
+    for (const table of view ? viewTables(view) : [])
+      (placed.includes(viewId) ? shown : bound).add(table);
+  }
+  return { shown: [...shown], bound: [...bound].filter((id) => !shown.has(id)) };
+}
 
 type NamedTable = { table_id: string; title: string };
 /** What permanently deleting this Page does to the live tables on it, by table

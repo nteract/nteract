@@ -48,7 +48,6 @@ test("the Wordgard model draws every block type as a known node", () => {
         table_id: S(`tbl_${"0".repeat(32)}`),
         sort: S("-score"),
         find: S("failed"),
-        layout: S("cards"),
       }),
     ],
     "footnote-ref": [

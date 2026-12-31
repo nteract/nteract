@@ -4,9 +4,13 @@
 // normalized bytes (normalized-bytes.ts: Parquet, or Arrow IPC for a CSV) in
 // the browser; the Worker only stores and serves the bytes.
 import { createRoot } from "react-dom/client";
+import { EMPTY, Observable, switchMap } from "rxjs";
+import type { ColumnSet } from "@nteract/output-frame";
 import { SiftTable, loadTableFile, setWasmUrl } from "@nteract/sift";
 import { SIFT_CSS, SIFT_WASM_URL } from "pages-sift-assets";
 import { PARQUET_MEDIA_TYPE, parseAssetPath } from "../shared/dataset-assets.ts";
+import { ROW_ID } from "../shared/table-columns.ts";
+import { validTableId } from "../shared/tables.ts";
 import { assetPath } from "./dataframe-binding.ts";
 import { normalizedBytes } from "./normalized-bytes.ts";
 import {
@@ -16,7 +20,9 @@ import {
   ensureSiftStyles,
   fetchDataset,
 } from "./sift-dataset.ts";
+import type { PageSourceStore, SourceVersion } from "./page-source-store.ts";
 import { followSource, markDrawnVersion } from "./source-follow.ts";
+import { columnsToIpc } from "./table-arrow.ts";
 
 export type DataframeBinding = { source_id?: string; revision?: string; asset_id?: string };
 export type MountOptions = {
@@ -60,6 +66,10 @@ export function mount(
     );
     return { destroy: () => root.unmount() };
   }
+  if (binding?.source_id && sources && validTableId(binding.source_id))
+    return mountLiveTable(container, root, binding.source_id, sources);
+  if (binding?.source_id && sources && validTableId(binding.source_id))
+    return mountLiveTable(container, root, binding.source_id, sources);
   if (binding?.source_id && sources) {
     const sourceBinding = { source_id: binding.source_id, revision: binding.revision };
     container.dataset.sourceId = sourceBinding.source_id;
@@ -141,6 +151,65 @@ export function mount(
   return {
     destroy() {
       controller.abort();
+      applyDataframeHeight(container, null);
+      applyDataframeWide(container, null);
+      root.unmount();
+    },
+  };
+}
+
+/**
+ * Draw a live table (table-source.ts) and follow it. Each version replaces the
+ * rows of the one Sift table, so the reader's sort, filters and place stay.
+ */
+function mountLiveTable(
+  container: HTMLElement,
+  root: ReturnType<typeof createRoot>,
+  tableId: string,
+  sources: PageSourceStore,
+): { destroy: () => void } {
+  type Data = Awaited<ReturnType<typeof loadTableFile>>;
+  const show = (sentence: string) => {
+    markDrawnVersion(container, null);
+    applyDataframeHeight(container, null);
+    applyDataframeWide(container, null);
+    root.render(<p className="wordgard-dataframe-missing">{sentence}</p>);
+  };
+  const draw = (columns: ColumnSet, version: SourceVersion) =>
+    new Observable<never>((subscriber) => {
+      const load = async () => loadTableFile(columnsToIpc(columns, [ROW_ID]), DATAFRAME_LIMITS);
+      void load().then(
+        (data: Data) => {
+          // Sift frees what it is given; one that came too late is freed here.
+          if (subscriber.closed) return data.dispose?.();
+          markDrawnVersion(container, version);
+          applyDataframeHeight(container, data.rowCount);
+          applyDataframeWide(container, data.columns);
+          root.render(<SiftTable source={{ kind: "table-data", data }} />);
+          subscriber.complete();
+        },
+        () => {
+          if (!subscriber.closed) show("This live table couldn't be drawn.");
+          subscriber.complete();
+        },
+      );
+    });
+  container.dataset.sourceId = tableId;
+  const drawing = sources
+    .versions([tableId])
+    .pipe(
+      switchMap((versions) => {
+        const version = versions[tableId];
+        const columns = version ? sources.columnsOf(version) : undefined;
+        if (version && columns) return draw(columns, version);
+        show("This live table isn't here, or you can't read it.");
+        return EMPTY;
+      }),
+    )
+    .subscribe();
+  return {
+    destroy() {
+      drawing.unsubscribe();
       applyDataframeHeight(container, null);
       applyDataframeWide(container, null);
       root.unmount();

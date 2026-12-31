@@ -5,7 +5,9 @@
  * (table-host.ts).
  */
 import { TABLE_BLOCK, TABLE_QUERY_FIELDS, validTableId } from "../shared/tables.ts";
+import { viewTables } from "../shared/view-dependencies.ts";
 import { validNonce } from "../model/nonce.ts";
+import { validateViewOperation } from "../model/view-doc.ts";
 import { isMap } from "../model/view-record.ts";
 import { HttpError, authenticate, json, logFailure, readJson, requireWrite } from "./auth.ts";
 import { TRASHED_TABLES_PATH } from "./host-support.ts";
@@ -166,10 +168,21 @@ export async function tableTool(
   return json({ page_id: pageId, tables });
 }
 
-/** Put each table an edit_page inserts on the Page, so the people who read the
- * Page can see it. It takes edit access to the table, unless it is there already. Called with `check` before the edit, which refuses a table
- * that couldn't be put there, and without it once the edit has landed, so a
- * refused edit shares nothing. Answers the first refusal, or undefined. */
+/** The live tables a set_view would read. An operation the Page will refuse has
+ * none, and the Page words the refusal. */
+function operationTables(op: Args): string[] {
+  try {
+    return viewTables(validateViewOperation(op));
+  } catch {
+    return [];
+  }
+}
+
+/** Put each table an edit_page inserts, or gives a view to read, on the Page, so
+ * the people who read the Page can see it. It takes edit access to the table,
+ * unless it is there already. Called with `check` before the edit, which refuses
+ * a table that couldn't be put there, and without it once the edit has landed, so
+ * a refused edit shares nothing. Answers the first refusal, or undefined. */
 export async function placeInsertedTables(
   request: Request,
   env: TableEnv,
@@ -179,9 +192,15 @@ export async function placeInsertedTables(
   { check = false } = {},
 ): Promise<Response | undefined> {
   const ids = new Set<unknown>();
-  for (const op of Array.isArray(operations) ? operations : [])
-    if (isMap(op) && op.op === "insert_node" && op.type === TABLE_BLOCK && isMap(op.attrs))
+  for (const op of Array.isArray(operations) ? operations : []) {
+    if (!isMap(op)) continue;
+    if (op.op === "insert_node" && op.type === TABLE_BLOCK && isMap(op.attrs))
       ids.add(op.attrs.table_id);
+    // A dataframe names a table where it would name a source.
+    if (isMap(op.attrs) && isMap(op.attrs.binding) && validTableId(op.attrs.binding.source_id))
+      ids.add(op.attrs.binding.source_id);
+    if (op.op === "set_view") for (const id of operationTables(op)) ids.add(id);
+  }
   for (const id of ids) {
     // The Page's own check words this refusal.
     if (!validTableId(id)) continue;
@@ -229,8 +248,9 @@ export async function unplaceDeletedTables(
   );
   if (!listed.ok) return listed;
   const shown = await readResponseJson(listed, signal);
-  for (const id of isMap(shown) && Array.isArray(shown.table_ids) ? shown.table_ids : [])
-    deleted.delete(id);
+  for (const key of ["table_ids", "bound_ids"])
+    for (const id of isMap(shown) && Array.isArray(shown[key]) ? (shown[key] as unknown[]) : [])
+      deleted.delete(id);
   const removed: string[] = [];
   for (const id of deleted) {
     const answer = await untilAborted(

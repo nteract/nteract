@@ -89,34 +89,12 @@
   color: var(--foreground);
   font: inherit;
 }
-.live-table-layouts {
-  display: flex;
-  margin-left: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-}
-.live-table-search + .live-table-layouts {
-  margin-left: 0;
-}
-.live-table .live-table-layouts button {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 26px;
-}
-.live-table .live-table-layouts button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--foreground);
-}
-
 /* The grid. */
 .wordgard-document :is(wg-content, :where(.preview-content)) .live-table .pages-table-block {
   margin: 0;
   padding: 0;
 }
-.live-table-scroll[data-large],
-.live-table-cards[data-large] {
+.live-table-scroll[data-large] {
   max-height: min(70svh, 720px);
   overflow-y: auto;
   overscroll-behavior-y: auto;
@@ -205,7 +183,7 @@
   .live-table .live-table-row-menu:not([aria-expanded="true"]) {
     opacity: 0;
   }
-  .live-table :is(tr, .live-table-card):is(:hover, :focus-within) .live-table-row-menu {
+  .live-table tr:is(:hover, :focus-within) .live-table-row-menu {
     opacity: 1;
   }
 }
@@ -397,72 +375,6 @@
   color: var(--foreground);
 }
 
-/* The cards. */
-.live-table-card {
-  padding: 14px 0;
-  border-top: 1px solid var(--border);
-}
-.live-table-cards > .live-table-run:last-child > .live-table-card:last-child {
-  border-bottom: 1px solid var(--border);
-}
-.live-table-card > header {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-.live-table-card-title {
-  flex: 1;
-  min-width: 0;
-  font-weight: 600;
-}
-.live-table-card :is(.live-cell, textarea.live-cell-editor) {
-  min-height: 24px;
-  height: auto;
-  padding: 2px 4px;
-  margin: 0 -4px;
-  width: calc(100% + 8px);
-  border-radius: var(--radius-sm);
-}
-.live-table-card .live-cell[role="button"]:hover {
-  background: color-mix(in oklab, var(--accent) 60%, transparent);
-}
-/* An empty field keeps its label's baseline and shows where to click. */
-.live-table-card .live-cell:empty::before {
-  content: "\2013";
-  color: var(--muted-foreground);
-}
-.live-table-card .live-cell-note {
-  padding-inline: 0;
-}
-.live-table-card dl {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  margin: 4px 0 0;
-  font-size: 13.5px;
-}
-.live-table-card dl > div {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.live-table-card dt,
-.live-table-notes-label {
-  flex: none;
-  color: var(--muted-foreground);
-  font-size: 12.5px;
-}
-.live-table-card dd {
-  margin: 0;
-  min-width: 48px;
-}
-.live-table-notes {
-  margin-top: 6px;
-}
-.live-table-notes .live-cell {
-  white-space: normal;
-}
 .live-markdown {
   white-space: normal;
 }
@@ -492,10 +404,6 @@
 
 /* Touch: every control is reachable without a hover and big enough to tap. */
 @media (hover: none), (pointer: coarse), (max-width: 600px) {
-  .live-table .live-table-layouts button {
-    width: 44px;
-    height: 36px;
-  }
   .live-table .live-table-add {
     height: 44px;
   }
@@ -539,9 +447,6 @@
   .live-table .live-table-search input {
     flex: 1;
   }
-  .live-table-search + .live-table-layouts {
-    margin-left: auto;
-  }
 }
 
 .live-table .live-table-keep {
@@ -557,7 +462,7 @@
   background: var(--accent);
   color: var(--foreground);
 }
-.live-table-keep ~ :is(.live-table-search, .live-table-layouts) {
+.live-table-keep ~ .live-table-search {
   margin-left: 0;
 }
 .live-table .live-table-open {
@@ -636,7 +541,7 @@
 .live-table-page .wordgard-live-table {
   margin: 0;
 }
-.live-table[data-full] :is(.live-table-scroll, .live-table-cards)[data-large] {
+.live-table[data-full] .live-table-scroll[data-large] {
   max-height: calc(100svh - 230px);
 }
 .live-table-history {

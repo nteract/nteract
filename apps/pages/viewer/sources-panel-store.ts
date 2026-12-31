@@ -17,6 +17,7 @@ import { isExecutableView, MODULE_MEDIA_TYPE } from "../shared/output-view.ts";
 import { parseAssetPath } from "../shared/dataset-assets.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import { sourcesAnswer } from "./page-source-store.ts";
+import { validTableId } from "../shared/tables.ts";
 import { Store } from "./store.ts";
 
 export type DataframePlacement = {
@@ -59,7 +60,7 @@ export type SourceUse = {
 export type SourcesPanelItem = {
   source_id: string;
   name: string;
-  kind?: "attachment";
+  kind?: "attachment" | "table";
   asset_id?: string;
   src?: string;
   media_type?: string;
@@ -246,7 +247,9 @@ export function projectSourcesPanel(
     const id = binding.source_id;
     let entry = sources.get(id);
     if (!entry) {
-      entry = { source_id: id, name: id, uses: [], availability: "missing" };
+      entry = validTableId(id)
+        ? { source_id: id, kind: "table", name: "Live table", uses: [], availability: "available" }
+        : { source_id: id, name: id, uses: [], availability: "missing" };
       sources.set(id, entry);
     }
     entry.uses.push({ ...use, revision: binding.revision ?? null });

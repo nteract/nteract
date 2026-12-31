@@ -70,16 +70,15 @@ export const validRowId = (id: unknown): id is string =>
 export const validColumnType = (type: unknown): type is ColumnType =>
   typeof type === "string" && (COLUMN_TYPES as readonly string[]).includes(type);
 
-/** How one Page shows a table: the order, the words its rows must hold, and the
- * layout. It is stored in that Page's node, so each place has its own and the
- * table has none. `sort` is a column id, with `-` before it for descending. */
-export type TableView = { sort?: string; find?: string; layout?: "grid" | "cards" };
-export const TABLE_VIEW_FIELDS = Object.freeze(["sort", "find", "layout"] as const);
+/** How one Page shows a table: the order, and the words its rows must hold. It is
+ * stored in that Page's node, so each place has its own and the table has none. `sort` is a column id, with `-` before it for descending. */
+export type TableView = { sort?: string; find?: string };
+export const TABLE_VIEW_FIELDS = Object.freeze(["sort", "find"] as const);
 const VIEW_FIND_MAX = 200;
 
 /** Why `view` can't be stored in a node, or null. */
 export function tableViewProblem(view: Record<string, unknown>): string | null {
-  const { sort, find, layout } = view;
+  const { sort, find } = view;
   if (sort !== undefined && !(typeof sort === "string" && validColumnId(sort.replace(/^-/, ""))))
     return "attrs.sort is a column_id, or -column_id for descending";
   if (
@@ -87,8 +86,6 @@ export function tableViewProblem(view: Record<string, unknown>): string | null {
     !(typeof find === "string" && find.trim() && find.length <= VIEW_FIND_MAX)
   )
     return `attrs.find is up to ${VIEW_FIND_MAX} characters of text`;
-  if (layout !== undefined && layout !== "grid" && layout !== "cards")
-    return "attrs.layout is grid or cards";
   return null;
 }
 

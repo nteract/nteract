@@ -31,7 +31,6 @@ import { catalogIndexEpoch } from "./catalog-index.ts";
 import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
 import type { DatasetSummaries } from "./dataset-summary.ts";
 import { shownTables, tableReleaseBounds, tablesBinding, type TableSurvey } from "./page-tables.ts";
-import { holdUntilSettled } from "./request-hold.ts";
 import type { PageActivity } from "./page-activity.ts";
 import {
   checkPurgePreview,

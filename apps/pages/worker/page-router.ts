@@ -16,7 +16,6 @@ import {
   applyPageOperation,
   insertedAssets,
   insertedViews,
-  placedTables,
 } from "../model/page.ts";
 import { atOperation, refusingOperation, withRefusal } from "../model/edit-refusals.ts";
 import { insertOperation } from "../model/node-registry.ts";
@@ -26,13 +25,13 @@ import { withRegisteredAgentProfile } from "./agent-profiles-store.ts";
 import { commentThreads } from "../model/comments-doc.ts";
 import { listSources, readSource } from "../model/sources-doc.ts";
 import { boundVersion } from "../model/view-doc.ts";
-import { DATAFRAME_MEDIA_TYPES } from "../shared/dataset-assets.ts";
+import { DATAFRAME_MEDIA_TYPES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { commentsDocUuid, commentsDocumentId, derivedDocumentId } from "./comments-store.ts";
 import { MEMBER_FORMATS, pageDocuments, recordDocumentFormats } from "../model/document-types.ts";
 import { readTargets, writeTargets } from "../model/agent-presence.ts";
 import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
 import { agentFromProvenance } from "./client-provenance.ts";
-import { shownTables, tablesBinding } from "./page-tables.ts";
+import { shownTables, tablesBinding, tablesOn } from "./page-tables.ts";
 import { PAGE_TABLE_PREFIX, tableActor, type PageTableAccess } from "./table-access.ts";
 import { validTableId } from "../shared/tables.ts";
 import { flushUsage } from "./usage-store.ts";
@@ -1030,7 +1029,7 @@ export async function run(
         page_id: pageId,
         title: String(page.title ?? "").slice(0, 200),
         can_write: canWrite,
-        shows: placedTables(page).includes(tableId),
+        shows: tablesOn(page, host.viewReads()).shown.includes(tableId),
         owner,
         project_id: project?.id ?? null,
         project_content: project?.content === true,
@@ -1329,19 +1328,22 @@ export async function run(
         Object.hasOwn(body.arguments, "render")
       )
         return json(await host.renderLink(identity, body.arguments));
-      if (body.operation === "read_table")
-        // The tables placed in the Page, in order, and any others it was told of,
-        // which may belong here with no node. Each is asked for the rest
-        // (table-tools.ts).
+      if (body.operation === "read_table") {
+        // The tables the Page shows, and any others it was told of, which may
+        // belong here with no node. Each is asked for the rest (table-tools.ts).
+        const tables = tablesOn(
+          pageDocument(loadedPageValue(host.handle, "document handle").doc()),
+          host.viewReads(),
+        );
         return json({
           page_id: loadedPageValue(host.metadata, "metadata").pageId,
-          table_ids: placedTables(
-            pageDocument(loadedPageValue(host.handle, "document handle").doc()),
-          ),
+          table_ids: tables.shown,
+          bound_ids: tables.bound,
           known_ids: [
             ...(await host.ctx.storage.list({ prefix: PAGE_TABLE_PREFIX, limit: 200 })).keys(),
           ].map((key) => key.slice(PAGE_TABLE_PREFIX.length)),
         });
+      }
       if (["read_page", "read_page_changes", "list_page_comments"].includes(body.operation)) {
         host.cacheTitle(identity);
         const options: import("./tool-reads.ts").ReadToolOptions &
@@ -1622,6 +1624,18 @@ export async function run(
               for (const op of inserts) {
                 const binding = op.attrs?.binding;
                 if (!binding) continue;
+                // The gateway has checked that the caller may show it here
+                // (table-tools.ts placeInsertedTables).
+                if (validTableId(binding.source_id)) {
+                  if (binding.revision !== undefined)
+                    throw new HttpError(
+                      400,
+                      "A live table has only its rows now. Leave revision out.",
+                      "invalid_table",
+                    );
+                  bindingMediaTypes.set(bindingKey(binding), PARQUET_MEDIA_TYPE);
+                  continue;
+                }
                 const source = readSource(host.sourcesView(), binding.source_id);
                 const target = boundVersion(source, binding);
                 if (!target)
@@ -1699,6 +1713,7 @@ export async function run(
               trace,
               comments: moves,
               sourceMediaType: (binding: import("../types/pages.d.ts").PagesSourceBinding) => {
+                if (validTableId(binding.source_id)) return PARQUET_MEDIA_TYPE;
                 try {
                   return boundVersion(readSource(host.sourcesView(), binding.source_id), binding)
                     ?.media_type;

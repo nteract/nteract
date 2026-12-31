@@ -82,6 +82,7 @@ import {
   viewDocumentId as deriveViewDocumentId,
 } from "../shared/document-ids.ts";
 import { TableReplicas } from "./table-replicas.ts";
+import { liveTableSources } from "./table-source.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { fullStatus, overlayStatus, viewerSyncStatusMachine } from "./sync-status-machine.ts";
 import { FORMAT_GATE_INITIAL, PAGE_FORMAT_UNSUPPORTED, formatGateStep } from "./format-gate.ts";
@@ -975,6 +976,7 @@ export class PageSession {
       pageId: this.pageId,
       doc$: this.sources.doc$,
       demand: () => this.sources.demand(),
+      tables: liveTableSources(this.tables),
     });
     return this.sourceStore;
   }

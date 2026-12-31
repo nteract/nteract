@@ -412,9 +412,107 @@ try {
   await expect(cell(alice, "row_1", "name")).toHaveText("Baseline v3");
   await type(owner, "row_1", "name", "Baseline");
   await expect(cell(alice, "row_1", "name")).toHaveText("Baseline");
+  complete("someone with one Page sees its table live, and can't edit or open it");
+
+  // A chart, an agent's own cards and a Sift table, all reading the same rows.
+  const change = async (...operations) => {
+    const { body } = await tool(owner, "read_page", { page_id: secondId });
+    const answer = await tool(owner, "edit_page", {
+      page_id: secondId,
+      revision: body.revision,
+      nonce: crypto.randomUUID(),
+      operations,
+    });
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  };
+  const data = { runs: { source_id: tableId } };
+  const view = { op: "set_view", view_revision: null, data };
+  await change({
+    ...view,
+    view_id: "by-name",
+    title: "Runs by name",
+    spec: {
+      data: { name: "runs" },
+      mark: "bar",
+      encoding: { y: { field: "Name", type: "nominal" }, x: { aggregate: "count" } },
+    },
+  });
+  await change({
+    op: "set_source",
+    source_id: "cards",
+    name: "Cards",
+    source_revision: null,
+    media_type: "text/javascript",
+    text: `import { createRender, useData } from "@nteract/view";
+const born = Math.random();
+export const render = createRender(function Cards() {
+  const rows = useData("runs");
+  return <div data-born={born}>{rows.map((row) => <article key={row.row_id}><h3>{row.Name}</h3></article>)}</div>;
+});`,
+  });
+  await change({ ...view, view_id: "cards", title: "Cards", module: { source_id: "cards" } });
+  await change(
+    { op: "insert_node", type: "view", attrs: { view_id: "by-name" } },
+    { op: "insert_node", type: "view", attrs: { view_id: "cards" } },
+    { op: "insert_node", type: "dataframe", attrs: { binding: { source_id: tableId } } },
+  );
+  await agent({
+    table_id: tableId,
+    upsert_rows: [
+      { row_id: "row_1", cells: { notes: Array(40).fill("A long note.").join("\n\n") } },
+    ],
+  });
+  const longNote = cell(alice, "row_1", "notes");
+  await expect(longNote).toHaveAttribute("aria-expanded", "false");
+  const cut = await longNote.evaluate((node) => node.clientHeight);
+  await longNote.click();
+  await expect(longNote).toHaveAttribute("aria-expanded", "true");
+  assert.ok(
+    (await longNote.evaluate((node) => node.clientHeight)) > cut * 2,
+    "the whole note shows",
+  );
+  await longNote.click();
+  const visual = (id) => alice.locator(`.wordgard-view-embed[data-view-id="${id}"]`);
+  const chart = visual("by-name");
+  const cards = visual("cards").frameLocator("iframe");
+  const sift = alice.locator(".wordgard-dataframe-table");
+  await chart.scrollIntoViewIfNeeded();
+  const bar = (name) =>
+    chart.frameLocator("iframe").locator(`svg [aria-label*="Name: ${name}"]`).first();
+  await expect(bar("Baseline")).toBeVisible({ timeout: 30000 });
+  await visual("cards").scrollIntoViewIfNeeded();
+  await expect(cards.locator("h3", { hasText: "Baseline" })).toBeVisible({ timeout: 30000 });
+  await sift.scrollIntoViewIfNeeded();
+  await expect(sift.getByText("Baseline").first()).toBeVisible({ timeout: 30000 });
+  const born = await cards.locator("[data-born]").getAttribute("data-born");
+  const frame = await chart.locator("iframe").elementHandle();
+  const requests = [];
+  alice.on("request", (request) => requests.push(request.url()));
+  const changed = Date.now();
+  await agent({
+    table_id: tableId,
+    upsert_rows: [{ row_id: "row_1", cells: { name: "Renamed" } }],
+  });
+  await expect(sift.getByText("Renamed").first()).toBeVisible();
+  await expect(cards.locator("h3", { hasText: "Renamed" })).toBeVisible();
+  await expect(bar("Renamed")).toBeAttached();
+  report.measurements.agentEditToVisualsMs = Date.now() - changed;
+  await alice.screenshot({ path: `${output}/live-table-visuals.png` });
+  assert.equal(await cards.locator("[data-born]").getAttribute("data-born"), born);
+  assert.ok(await frame.evaluate((node) => node.isConnected), "the chart wasn't mounted again");
+  assert.deepEqual(
+    requests.filter((url) => /\/api\/tables\/|\/assets\//.test(url)),
+    [],
+    "an edit downloads nothing",
+  );
+  await agent({
+    table_id: tableId,
+    upsert_rows: [{ row_id: "row_1", cells: { name: "Baseline" } }],
+  });
+  await expect(bar("Baseline")).toBeAttached();
   await alice.close();
   delete people.alice;
-  complete("someone with one Page sees its table live, and can't edit or open it");
+  complete("a chart, an agent's cards and a Sift table follow the rows with no reload");
 
   // Keep a sort for everyone, in the node.
   const saveView = table(owner).getByRole("button", { name: "Save view" });
@@ -559,38 +657,21 @@ try {
   await owner.waitForTimeout(1600);
   await owner.screenshot({ path: `${output}/live-table-desktop.png` });
   await expect(table(owner).locator("td .live-markdown strong").first()).toBeVisible();
-  await table(owner).getByRole("button", { name: "Cards" }).click();
-  await expect(table(owner).locator(".live-table-card").first()).toBeVisible();
-  await expect(table(owner).locator(".live-markdown strong").first()).toBeVisible();
-  const heights = await table(owner)
-    .locator(".live-table-card")
-    .evaluateAll((cards) => cards.slice(0, 3).map((card) => card.getBoundingClientRect().height));
-  assert.ok(
-    heights.every((height) => height < 300),
-    `cards take the height of their fields: ${heights}`,
-  );
-  await owner.waitForTimeout(400);
-  await owner.screenshot({ path: `${output}/live-table-desktop-cards.png` });
   await owner.emulateMedia({ colorScheme: "dark" });
-  await table(owner).getByRole("button", { name: "Grid" }).click();
   await owner.waitForTimeout(400);
   await owner.screenshot({ path: `${output}/live-table-dark.png` });
   await owner.emulateMedia({ colorScheme: "light" });
-  complete("the grid and the cards draw a markdown column formatted");
+  complete("the grid draws a markdown column formatted");
 
-  // A phone opens a table with notes as cards, and edits in place.
+  // A phone scrolls the grid sideways with its first column pinned.
   const phone = await signIn("phone", {
     viewport: { width: 390, height: 844 },
     contextOptions: { hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   });
   await phone.goto(`${origin}/p/${pageId}`);
-  await expect(table(phone).locator(".live-table-card").first()).toBeVisible({ timeout: 30000 });
+  await expect(cell(phone, "row_1", "name")).toBeVisible({ timeout: 30000 });
   await expect(table(phone).getByRole("button", { name: "Save view" })).toHaveCount(0);
   await table(phone).scrollIntoViewIfNeeded();
-  await phone.waitForTimeout(600);
-  await phone.screenshot({ path: `${output}/live-table-phone-cards.png` });
-  await table(phone).getByRole("button", { name: "Grid" }).click();
-  await expect(cell(phone, "row_1", "name")).toBeVisible();
   await phone.waitForTimeout(400);
   await phone.screenshot({ path: `${output}/live-table-phone.png` });
   /** How far the first cell and its header sit from the scroller's edge once it
@@ -624,9 +705,9 @@ try {
     assert.ok(overflow <= 1, `the Page scrolls sideways by ${overflow}px on a phone`);
   };
   await fits();
-  complete("a phone opens cards, switches to the grid, and the Page doesn't scroll sideways");
+  complete("a phone draws the grid, and the Page doesn't scroll sideways");
   await phone.goto(`${origin}/t/${tableId}`);
-  await table(phone).getByRole("button", { name: "Grid" }).click({ timeout: 30000 });
+  await expect(cell(phone, "row_1", "name")).toBeVisible({ timeout: 30000 });
   await expect.poll(pinned).toEqual(held);
   await phone.screenshot({ path: `${output}/live-table-page-phone.png` });
   await fits();

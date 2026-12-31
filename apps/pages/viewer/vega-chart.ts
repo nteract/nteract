@@ -23,6 +23,10 @@ export type OutputHandle = import("@nteract/output-frame").OutputHandle;
 export type EmbedComments = import("./embed-discussion.ts").EmbedComments;
 export type ResolvedLibraryDecision = import("./library-catalog.ts").ResolvedLibraryDecision;
 export type ColumnSetResult = { ok: true; table: ColumnSet } | { ok: false; error: string };
+export type VegaChart = {
+  destroy(): void;
+  update?(datasets: Record<string, unknown>): boolean;
+};
 export type VegaChartMountOptions = {
   spec: unknown;
   datasets?: Record<string, unknown>;
@@ -237,7 +241,9 @@ export { chartSnapshot } from "./chart-snapshots.ts";
 /**
  * Mount a Vega-Lite chart in `container` inside `@nteract/output-frame`.
  * `datasets` maps each data name the spec reads to a decoded `ColumnSet` or
- * plain row array. Returns `{ destroy }`.
+ * plain row array. Returns `{ destroy, update }`: `update(datasets)` hands the
+ * drawn chart new rows for the same data names and answers true, or changes
+ * nothing and answers false when the chart must be mounted again.
  */
 export function mount(
   container: HTMLElement,
@@ -257,7 +263,7 @@ export function mount(
       }),
     mountOutput = mountModuleOutput,
   }: VegaChartMountOptions,
-): { destroy(): void } {
+): VegaChart {
   const doc = container.ownerDocument;
   const win = doc.defaultView;
   const figure = container.appendChild(doc.createElement("figure"));
@@ -502,6 +508,17 @@ export function mount(
   });
 
   return {
+    update(next) {
+      if (card || !outputHandle || figure.dataset.chartStatus !== "rendered") return false;
+      const tables: [string, ColumnSet][] = [];
+      for (const [name, key] of bindings) {
+        const read = toColumnSet(Object.hasOwn(next, name) ? next[name] : undefined, name);
+        if (!read.ok) return false;
+        tables.push([`data/${key}`, read.table]);
+      }
+      for (const [file, table] of tables) outputHandle.setData(file, columnSetFile(table));
+      return true;
+    },
     destroy() {
       subscription.unsubscribe();
       watchTheme?.disconnect();

@@ -240,7 +240,6 @@ export const NODE_TYPES = Object.freeze([
       table_id: { type: "string" },
       sort: { type: "string" },
       find: { type: "string" },
-      layout: { type: "enum", values: ["grid", "cards"] },
     }),
     insert: Object.freeze({ op: "insert_node", asset: null }),
   }),

@@ -312,22 +312,36 @@ export function insertedViews(operations: readonly Input[]) {
   }
   return views;
 }
-/** The ids of the live tables placed in a Page, in order, each once. */
-export function placedTables(doc: PageDoc): string[] {
+/** The ids of the live tables a Page's own nodes show, each once. */
+export const placedTables = (doc: PageDoc): string[] => placedIds(doc, tablesIn);
+/** The ids of the views placed in a Page, in order, each once. */
+export const placedViews = (doc: PageDoc): string[] => placedIds(doc, viewsIn);
+
+function placedIds(doc: PageDoc, idsIn: (spans: readonly A.Span[]) => string[]): string[] {
   const ids = orderedBlockIds(doc).flatMap((blockId) =>
-    tablesIn(A.spans(doc.blocks[blockId] as A.Doc<unknown>, ["richText"])),
+    idsIn(A.spans(doc.blocks[blockId] as A.Doc<unknown>, ["richText"])),
   );
   return [...new Set(ids)];
 }
-/** The ids of the live tables whose markers are among `spans`. */
-function tablesIn(spans: readonly A.Span[]): string[] {
+/** The attribute `name` of each `type` marker among `spans`. */
+function markerAttributes(spans: readonly A.Span[], type: string, name: string): unknown[] {
   return spans.flatMap((span) => {
-    if (span.type !== "block" || markerType(span.value) !== TABLE_BLOCK) return [];
-    const { table_id: tableId } = (span.value.attrs ?? {}) as Record<string, unknown>;
-    const id = A.isImmutableString(tableId) ? String(tableId) : tableId;
-    return validTableId(id) ? [id] : [];
+    if (span.type !== "block" || markerType(span.value) !== type) return [];
+    const value = ((span.value.attrs ?? {}) as Record<string, unknown>)[name];
+    return [A.isImmutableString(value) ? String(value) : value];
   });
 }
+const viewsIn = (spans: readonly A.Span[]) =>
+  markerAttributes(spans, VIEW_BLOCK, "view_id").filter(validViewId);
+/** The ids of the live tables among `spans`: ones with a marker, and ones a
+ * dataframe reads. */
+const tablesIn = (spans: readonly A.Span[]) =>
+  [
+    ...markerAttributes(spans, TABLE_BLOCK, "table_id"),
+    ...markerAttributes(spans, DATAFRAME_BLOCK, "binding").map((binding) =>
+      String((binding as { source_id?: unknown } | undefined)?.source_id),
+    ),
+  ].filter(validTableId);
 /** The stored assets a batch's node-creating operations name, for the host
  * to check before the change (`apply` can't await). Each operation is
  * validated first; an invalid one throws. Driven by insertOperation in

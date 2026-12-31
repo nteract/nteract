@@ -2935,7 +2935,7 @@ fractional positions, so inserting one rewrites no other.
 
 A Page's body holds a `live-table` leaf naming the `table_id`, behind the
 `live-table` schema feature, so a build without it opens the Page read-only. The
-leaf also stores how that Page shows the table: `sort`, `find` and `layout`. The
+leaf also stores how that Page shows the table: `sort` and `find`. The
 same table can be on several Pages, each with its own view, and is a page of its
 own at `/t/<table_id>`.
 
@@ -2977,6 +2977,29 @@ many Pages show the table.
 - A caller with no access is told what a caller naming no table is told:
   `404 table_not_found`. A host that can't answer gives `503 table_unavailable`,
   unless the other one settles it.
+
+### Tables as data
+
+A view's `data`, or a dataframe's `binding`, can name a table's id where it would
+name a source: `{"source_id": "tbl_…"}`, with no `revision` and no `as`. The table
+isn't in the sources document. [table-source.ts](viewer/table-source.ts) gives
+`PageSourceStore` its versions, one for each `seq`, from the rows the tab's feed
+already holds, so an edit downloads nothing more. A burst of edits makes at most
+two versions a second, and the last always arrives.
+
+| Reader | What it gets | On an edit |
+| --- | --- | --- |
+| JavaScript view | A file whose `parquet()` gives the rows (`useData` reads it) | `change:<name>`; the frame stays |
+| Vega-Lite chart | A `ColumnSet` | The drawn chart takes the rows (`update` in [vega-chart.ts](viewer/vega-chart.ts)) |
+| Dataframe | Arrow for Sift, without `row_id` ([table-arrow.ts](viewer/table-arrow.ts)) | Sift replaces its rows and keeps sort, filters and place |
+
+A table read this way is shown on the Page: `tablesOn` in
+[page-tables.ts](worker/page-tables.ts) counts live-table nodes, dataframes, and
+the views that have a node there. Writing the binding takes edit access to the
+table, checked by `placeInsertedTables` before the edit as for `insert_node`.
+
+A picture of such a view isn't kept (`capture-figure.ts`), since it would be stale
+at the next edit. A render link has no table feed, so it can't draw one.
 
 ### A Project's tables
 

@@ -1085,8 +1085,9 @@ function tablesGuide({ origin }: GuideContext) {
 A live table is rows with stable IDs and typed columns, stored on its own. Any
 number of Pages can show it, and it has a page of its own at \`/t/<table_id>\`.
 People edit its cells while agents write it with \`edit_table\`. Use one for data
-that changes a row at a time. Use a Markdown table for a few fixed rows, and a
-Parquet source for data a chart reads.
+that changes a row at a time, and for charts or views that follow it. Use a
+Markdown table for a few fixed rows, and a Parquet source for data that arrives
+whole.
 
 ## Create and place
 
@@ -1106,16 +1107,53 @@ The answer holds the new \`table_id\` (\`tbl_…\`). Place it on that Page with
 {"op":"insert_node","type":"live-table","attrs":{"table_id":"tbl_…","sort":"-score"},"after_node_id":"<node_id>"}
 \`\`\`
 
-\`sort\` (a column_id, \`-\` first for descending), \`find\` and \`layout\`
-(\`grid\` or \`cards\`) set how that Page shows the table, and change nothing in it.
+\`sort\` (a column_id, \`-\` first for descending) and \`find\` set how that Page
+shows the table, and change nothing in it. The node is an editable grid. For
+anything else, write a view of the rows.
+
+## Draw it your way
+
+A view reads a live table wherever it would read a source: send the \`table_id\` as
+\`source_id\`. Cards, a board, a timeline or a chart then follow every edit in
+place, with nothing to upload again.
+
+\`\`\`json
+{"op":"set_view","view_id":"scores","view_revision":null,"title":"Scores",
+ "spec":{"data":{"name":"runs"},"mark":"bar","encoding":{"x":{"field":"Name"},"y":{"field":"Score","type":"quantitative"}}},
+ "data":{"runs":{"source_id":"tbl_…"}}}
+\`\`\`
+
+In a JavaScript view, \`useData("runs")\` is an array of rows, and a new one after
+each edit:
+
+\`\`\`jsx
+import { createRender, useData } from "@nteract/view";
+export const render = createRender(function Runs() {
+  const rows = useData("runs");
+  return <div className="grid gap-3">{rows.map((row) => <article key={row.row_id}><h3>{row.Name}</h3><p>{row.Score}</p></article>)}</div>;
+});
+\`\`\`
+
+A row has \`row_id\`, then each column by its name, not its column_id. A name used
+twice gets a number (\`Score_2\`). Numbers, dates and checkboxes arrive as numbers,
+Dates and booleans, and an empty cell as null. Markdown is its source text. Leave
+out \`revision\` and \`as\`. A view only reads: people edit in the grid or at
+\`/t/<table_id>\`. The Page needs no node for the table itself.
+
+For sorting, filters and column summaries over many rows, insert a dataframe:
+\`{"op":"insert_node","type":"dataframe","attrs":{"binding":{"source_id":"tbl_…"}}}\`.
+
+A view or dataframe shows the table to that Page's readers, as its node does.
+Only an open Page draws one: a preview made without opening it has no rows.
+
+## Who can see it
 
 A table belongs to the Project it is made in, or to its Page when that is in no
 Project. Whoever can read or edit there can read or edit the table, and the
 Project's or Page's owner owns it. Someone who can edit only that one Page of a
 Project makes a table that belongs to the Page.
 
-Anyone who can edit a table can show it on any Page they can edit, with
-\`insert_node\`. That Page's readers then see it live and read-only. Say so to
+Anyone who can edit a table can show it on any Page they can edit. That Page's readers then see it live and read-only. Say so to
 the person when the Page has readers the table doesn't. If you reach a table only
 through such a Page, send its \`page_id\` with the \`table_id\`.
 

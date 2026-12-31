@@ -1,3 +1,4 @@
+import { validTableId } from "./tables.ts";
 import type { ModelDefinition } from "@nteract/output-frame";
 import {
   ENTRY_ASSET,
@@ -105,6 +106,10 @@ export function compileModuleView(spec: unknown): ModuleCheck {
       check(
         source && (as === undefined || DATA_FORMS.includes(as as string)),
         `${location} must be {source_id, revision?, as?}, with as "bytes" or "json".`,
+      );
+      check(
+        as === undefined || !validTableId(source.source_id),
+        `${location} is a live table, which takes no as: useData("${key.slice(0, 64)}") gives its rows.`,
       );
       check(++data <= MAX_VIEW_DATA, `A view can bind at most ${MAX_VIEW_DATA} data names.`);
       dependencies.push({
