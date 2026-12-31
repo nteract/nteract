@@ -61,6 +61,11 @@
         { "block": "unordered-list-item", "name": "icon" },
         { "block": "unordered-list-item", "name": "icon_color" }
       ]
+    },
+    {
+      "id": "components",
+      "description": "Trusted inline components: an embed with a component name and flat string attributes, drawn by Pages itself. One feature covers every component; a build that knows the feature but not a name draws a placeholder.",
+      "blocks": ["component"]
     }
   ]
 }

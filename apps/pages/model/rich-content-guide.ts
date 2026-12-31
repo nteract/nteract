@@ -48,6 +48,10 @@ export const BLOCK_SYNTAX: readonly (readonly [string, string])[] = Object.freez
     "icon",
     '<Icon name="…" /> or <Icon name="…" color="muted|success|warning|destructive|info|accent" /> inline Lucide icons; leading - <Icon name="…" /> swaps a bullet list item\'s marker (also settable via set_node attrs {icon, icon_color})',
   ],
+  [
+    "component",
+    '<Sparkline source="…" column="…" /> (optional by; every="hour|day|week" with agg to group rows by a date column; where="column=value"; type="line|bar"; color) and <Stat source="…" column="…" agg="last|first|mean|median|sum|min|max|count" /> (optional by, where, format="number|compact|percent|usd", color) inline figures that follow a Parquet or CSV source on this Page',
+  ],
   ["code-block", "fenced code blocks with a language"],
 ]);
 

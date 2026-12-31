@@ -1,0 +1,259 @@
+// Draws trusted inline components (model/component-catalog.ts) in the document
+// itself, with no iframe. The component names a source; this file fetches it as
+// the signed-in reader through the Page's source store, so a component's text
+// carries no access and a reader who can't read the source sees no value.
+//
+// One component's life is `componentView$`: waiting until it nears the
+// viewport, then drawn or unavailable for each version of its source. A newer
+// version replaces the one in flight, and the last drawing stays up until the
+// new one is ready.
+import { Elt } from "wordgard/doc";
+import { Decoration, Widget } from "wordgard/editor";
+import { Observable, catchError, map, of, startWith, switchMap, take } from "rxjs";
+import { isKnownComponent, type PageComponent } from "../model/component-catalog.ts";
+import { InlineComponent, parseComponentParam } from "../model/component-nodes.ts";
+import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
+import {
+  ComponentDataError,
+  componentShape,
+  type ColumnSet,
+  type ComponentShape,
+  type SparklineShape,
+} from "./component-data.ts";
+import { observeNearViewport, type ViewportObserve } from "./wordgard-dataframes.ts";
+
+type PageSourceStore = import("./page-source-store.ts").PageSourceStore;
+type SourceVersion = import("./page-source-store.ts").SourceVersion;
+type Decode = import("./page-source-store.ts").TableDecoder<ColumnSet>;
+export type ComponentView =
+  | { state: "waiting" }
+  | { state: "drawn"; shape: ComponentShape }
+  | { state: "unavailable"; message: string };
+
+const loadDecoder = (): Promise<Decode> =>
+  import("./module-parquet.ts").then((module) => module.parquetColumns);
+
+const unavailable = (message: string): ComponentView => ({ state: "unavailable", message });
+
+const TABLES = new Set([PARQUET_MEDIA_TYPE, CSV_MEDIA_TYPE]);
+
+/** One version's columns, aborted when unsubscribed. Every component and
+ * module view on the Page shares the decoded result. */
+const columns$ = (
+  sources: PageSourceStore,
+  version: SourceVersion,
+  decoder: () => Promise<Decode>,
+) =>
+  new Observable<ColumnSet>((subscriber) => {
+    const abort = new AbortController();
+    decoder()
+      .then((decode) => sources.sharedResolver(decode).load(version, { signal: abort.signal }))
+      .then(
+        ({ table }) => {
+          subscriber.next(table);
+          subscriber.complete();
+        },
+        (error) => subscriber.error(error),
+      );
+    return () => abort.abort();
+  });
+
+/** What `component` shows, now and as its source changes. */
+export function componentView$(
+  component: PageComponent,
+  sources: PageSourceStore | null,
+  {
+    near$ = of(true),
+    decoder = loadDecoder,
+  }: {
+    near$?: Observable<unknown>;
+    decoder?: () => Promise<Decode>;
+  } = {},
+): Observable<ComponentView> {
+  const { name, attrs } = component;
+  if (!isKnownComponent(name))
+    return of(unavailable(`${name} was added by a newer version of Pages.`));
+  if (!sources) return of({ state: "waiting" });
+  const id = attrs.source;
+  return near$.pipe(
+    take(1),
+    switchMap(() => sources.versions([id])),
+    switchMap((versions): Observable<ComponentView> => {
+      const version = versions[id];
+      if (!version) return of(unavailable(`This Page has no ${id} source.`));
+      if (!TABLES.has(version.media_type))
+        return of(unavailable(`${name} reads a Parquet or CSV source.`));
+      return columns$(sources, version, decoder).pipe(
+        map((set): ComponentView => ({ state: "drawn", shape: componentShape(component, set) })),
+        catchError((error: unknown) =>
+          of(
+            unavailable(
+              error instanceof ComponentDataError ? error.message : `Couldn't read ${id}.`,
+            ),
+          ),
+        ),
+      );
+    }),
+    startWith<ComponentView>({ state: "waiting" }),
+  );
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const WIDTH = 80;
+const HEIGHT = 16;
+const INSET = 2;
+
+/** A sparkline as SVG: one stroke with gaps for missing values and a dot on
+ * the latest, or bars from zero. */
+export function sparklineSvg({ type, points }: SparklineShape): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${WIDTH} ${HEIGHT}`);
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const values = points.filter((value): value is number => value !== null);
+  const low = Math.min(...values, ...(type === "bar" ? [0] : []));
+  const high = Math.max(...values, ...(type === "bar" ? [0] : []));
+  const y = (value: number) =>
+    high === low
+      ? HEIGHT / 2
+      : HEIGHT - INSET - ((value - low) / (high - low)) * (HEIGHT - 2 * INSET);
+  const add = (tag: string, attrs: Record<string, string | number>) => {
+    const child = svg.appendChild(document.createElementNS(SVG_NS, tag));
+    for (const [key, value] of Object.entries(attrs)) child.setAttribute(key, String(value));
+  };
+  const round = (value: number) => Math.round(value * 100) / 100;
+  if (type === "bar") {
+    const step = WIDTH / points.length;
+    points.forEach((value, index) => {
+      if (value === null) return;
+      const top = Math.min(y(value), y(0));
+      add("rect", {
+        x: round(index * step),
+        y: round(top),
+        width: round(Math.max(step * 0.75, 0.75)),
+        height: round(Math.max(Math.abs(y(value) - y(0)), 0.75)),
+        fill: "currentColor",
+      });
+    });
+    return svg;
+  }
+  const x = (index: number) =>
+    points.length === 1
+      ? WIDTH - INSET
+      : INSET + (index / (points.length - 1)) * (WIDTH - 2 * INSET);
+  let path = "";
+  let open = false;
+  let last = 0;
+  points.forEach((value, index) => {
+    if (value === null) {
+      open = false;
+      return;
+    }
+    path += `${open ? "L" : "M"}${round(x(index))} ${round(y(value))}`;
+    open = true;
+    last = index;
+  });
+  add("path", {
+    d: path,
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": 1.4,
+    "stroke-linejoin": "round",
+    "stroke-linecap": "round",
+  });
+  add("circle", {
+    cx: round(x(last)),
+    cy: round(y(points[last] as number)),
+    r: 1.9,
+    fill: "currentColor",
+  });
+  return svg;
+}
+
+/** Puts `view` in `dom`. Waiting keeps the reserved space, so a drawing that
+ * arrives doesn't move the sentence's height. */
+export function drawComponent(dom: HTMLElement, component: PageComponent, view: ComponentView) {
+  dom.dataset.state = view.state;
+  dom.dataset.component = component.name;
+  if (view.state === "waiting") {
+    dom.replaceChildren();
+    dom.setAttribute("aria-label", `${component.name} loading`);
+    dom.removeAttribute("title");
+    return;
+  }
+  const label = view.state === "drawn" ? view.shape.label : view.message;
+  dom.setAttribute("aria-label", label);
+  dom.title = label;
+  if (view.state === "unavailable") dom.textContent = "–";
+  else if (view.shape.kind === "stat") dom.textContent = view.shape.text;
+  else dom.replaceChildren(sparklineSvg(view.shape));
+}
+
+const near$ = (dom: Element, observe: ViewportObserve) =>
+  new Observable<true>((subscriber) =>
+    observe(dom, (near) => {
+      if (near) subscriber.next(true);
+    }),
+  );
+
+type WidgetValue = {
+  param: string;
+  sources: PageSourceStore | null;
+  eager: boolean;
+};
+const live: WeakMap<Node, import("rxjs").Subscription> = new WeakMap();
+
+const componentWidget: Widget.Type<WidgetValue> = Widget.define({
+  eq: (a, b) => a.param === b.param && a.sources === b.sources && a.eager === b.eager,
+  render({ param }) {
+    const dom = document.createElement("span");
+    dom.className = "pages-component-figure";
+    dom.setAttribute("role", "img");
+    const component = parseComponentParam(param);
+    if (component) drawComponent(dom, component, { state: "waiting" });
+    return dom;
+  },
+  connect({ param, sources, eager }, node) {
+    const dom = node as HTMLElement;
+    const component = parseComponentParam(param);
+    if (!component || live.has(dom)) return;
+    live.set(
+      dom,
+      componentView$(component, sources, {
+        near$: eager ? of(true) : near$(dom, observeNearViewport),
+      }).subscribe((view) => {
+        // Moving the node reconnects it: keep its drawing while it waits.
+        if (view.state === "waiting" && dom.dataset.state === "drawn") return;
+        drawComponent(dom, component, view);
+      }),
+    );
+  },
+  disconnect(_value, dom) {
+    live.get(dom)?.unsubscribe();
+    live.delete(dom);
+  },
+});
+
+/** Editor config that draws every inline component from the Page's sources.
+ * `eager` reads them at once, for a shell nobody scrolls. */
+export const wordgardComponents = ({
+  sources = null,
+  eager = false,
+}: { sources?: PageSourceStore | null; eager?: boolean } = {}) =>
+  Decoration.Tag.shape.derived(
+    InlineComponent,
+    () => (tag) => {
+      const param = String(tag.param);
+      const color = parseComponentParam(param)?.attrs.color;
+      return Elt.mk(
+        "span",
+        {
+          class: "pages-component",
+          "data-pages-component": param,
+          ...(color ? { "data-pages-icon-color": color } : {}),
+        },
+        [componentWidget.of({ param, sources, eager })],
+      );
+    },
+    { atom: true },
+  );
