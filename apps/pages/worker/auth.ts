@@ -1263,7 +1263,6 @@ export function errorResponse(error: unknown, stage: string = "request"): Respon
           }),
         ),
         ...(code === "cell_changed" && { current: details?.current ?? null }),
-        ...(code === "table_changed" && { seq: Number(details?.seq) || 0 }),
       }),
       ...(code === "invalid_comment_selector" &&
         Number.isSafeInteger(details?.match_count) && {

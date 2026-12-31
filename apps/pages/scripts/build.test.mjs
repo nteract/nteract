@@ -1,4 +1,3 @@
-import { SHELL_ICON_FILES } from "./browser-icons.mjs";
 import { EMPTY_STATE_ART } from "../shared/empty-state-art.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -124,7 +123,6 @@ for (const fails of [true, false])
           readFileSync(new URL("./browser-mermaid.mjs", import.meta.url), "utf8"),
         );
         for (const name of [
-          "browser-icons.mjs",
           "browser-lazy-styles.mjs",
           "browser-tailwind.mjs",
           "browser-wasm.mjs",
@@ -580,34 +578,6 @@ test("app.js renders the shell without a static path to the WASM runtimes", asyn
   }
   for (const shellInput of ["viewer/main.tsx", "viewer/local-catalog.ts"])
     assert.ok(shell.includes(shellInput), shellInput);
-  // Every shell file that draws icons takes them from the shell's own index
-  // (browser-icons.mjs), so the editor's icons stay off the critical path.
-  const importsOf = (input) => {
-    const [, info] = Object.entries(result.metafile.inputs).find(([file]) => local(file) === input);
-    return info.imports.map((item) => local(item.path));
-  };
-  const shellSources = shell.filter((input) => !/node_modules|^[\w-]+:/.test(input));
-  const iconFiles = shellSources.filter((input) =>
-    importsOf(input).some((file) => /lucide-react|^pages-shell-icons:/.test(file)),
-  );
-  assert.deepEqual(iconFiles.sort(), [...SHELL_ICON_FILES].sort());
-  for (const input of iconFiles)
-    assert.ok(importsOf(input).includes("pages-shell-icons:shell"), input);
-  assert.equal(
-    shell.some((input) => input.endsWith("/icons/table-properties.mjs")),
-    false,
-  );
-  // shell-shared.ts groups modules the shell already uses; it adds none.
-  for (const module of importsOf("viewer/shell-shared.ts"))
-    assert.ok(
-      shellSources.some(
-        (input) => input !== "viewer/shell-shared.ts" && importsOf(input).includes(module),
-      ),
-      `${module} is in the shell only through shell-shared.ts`,
-    );
-  // Room for the hashed shell assets, the /* rule and a few more chunks. This
-  // build leaves out the two generated frame chunks.
-  assert.ok(chunks.length + 2 + VIEWER_ASSETS.length + 1 <= HEADER_RULE_LIMIT - 5);
   const [editor] = chunks.filter(
     (file) => local(outputs[file].entryPoint ?? "") === "viewer/page-editor.ts",
   );

@@ -1,4 +1,3 @@
-import "./shell-shared.ts";
 import { matchingPages } from "./page-list.ts";
 import {
   PAGES_PATH,

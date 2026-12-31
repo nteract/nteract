@@ -529,7 +529,7 @@ test("Trash has the list head: a Home link, its name with a count, and Empty Tra
   await act(() => root.unmount());
 });
 
-const noTables = async () => ({ summary: null, uncheckedPages: 0, allowed: new Map() });
+const noTables = async (ids) => ids.map((page_id) => ({ page_id }));
 
 test("Empty Trash confirms, locks while emptying, archives local copies, and returns focus on Cancel or finish", async () => {
   const identity = { principal: crypto.randomUUID() };
@@ -587,7 +587,7 @@ test("Empty Trash confirms, locks while emptying, archives local copies, and ret
     root.render(
       createElement(TrashView, {
         tool,
-        checkTables: noTables,
+        askTables: noTables,
         principal: identity.principal,
         identity,
         onOpen: () => {},
@@ -686,7 +686,7 @@ test("Empty Trash shows partial failures and retries failed items cleanly", asyn
     root.render(
       createElement(TrashView, {
         tool,
-        checkTables: noTables,
+        askTables: noTables,
         principal: identity.principal,
         identity,
         onOpen: () => {},
@@ -776,6 +776,7 @@ test("Empty Trash skips pages restored elsewhere without archiving and reports a
       root.render(
         createElement(TrashView, {
           tool,
+          askTables: noTables,
           principal: identity.principal,
           identity,
           onOpen: () => {},
@@ -831,7 +832,7 @@ test("Empty Trash names the live tables that go before it can be confirmed", asy
           if (args.action === "confirm") confirmed.push(args);
           return { page_id: id, preview_token: "t", deleted: true, purged: true };
         },
-        checkTables: () => new Promise((resolve) => (answer = resolve)),
+        askTables: () => new Promise((resolve) => (answer = resolve)),
         principal: identity.principal,
         identity,
         onOpen: () => {},
@@ -846,17 +847,18 @@ test("Empty Trash names the live tables that go before it can be confirmed", asy
   const dialog = document.querySelector('.empty-trash-confirmation[role="alertdialog"]');
   assert.match(dialog.textContent, /Checking for live tables/);
   assert.equal(button(document, "Empty Trash", dialog).disabled, true);
-  answer({
-    summary: {
-      deleted: [runs],
-      deleted_total: 1,
-      staying: [],
-      staying_total: 0,
-      unchecked_total: 0,
-    },
-    uncheckedPages: 1,
-    allowed: new Map(),
-  });
+  const live_tables = {
+    deleted: [runs],
+    deleted_total: 1,
+    staying: [],
+    staying_total: 0,
+    unchecked_total: 0,
+  };
+  answer([
+    { page_id: id, live_tables },
+    { page_id: crypto.randomUUID(), unavailable: true },
+  ]);
+  await settle();
   await settle();
   assert.match(dialog.textContent, /1 live table will be deleted: “Runs”\./);
   assert.match(dialog.textContent, /1 Page couldn't be checked for live tables/);

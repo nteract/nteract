@@ -7,7 +7,6 @@
 // holds at most 100 rules (scripts/viewer-chunks.mjs HEADER_RULE_LIMIT), one
 // per hashed file, so the two screens share one chunk rather than each taking
 // its own.
-import "./shell-shared.ts";
 import { Fragment, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import {
   ArrowDownUp,
@@ -30,7 +29,7 @@ import {
   projectPath,
   tablePath,
 } from "../shared/routes.ts";
-import { tablePlace, tableTitle, tablesOn } from "./projects.ts";
+import { tablePlace, tableTitle, tablesOn } from "./project-tables.ts";
 import {
   DEVICE_GROUP,
   SOMEONE,

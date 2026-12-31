@@ -108,7 +108,7 @@ function world(t, pages) {
       post(who),
       env,
       on,
-      [{ op: "insert_node", type: "live-table", attrs: { table_id: id } }],
+      [{ op: "insert_node", type: "dataframe", attrs: { binding: { source_id: id } } }],
       signal,
       options,
     );

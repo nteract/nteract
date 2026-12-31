@@ -29,7 +29,6 @@ import {
   LineBreak,
   PagesImage,
   PagesDataframe,
-  PagesLiveTable,
   PagesView,
   PagesUnknownEmbed,
   PagesUnknownBlock,
@@ -47,7 +46,6 @@ import { tableRowMarkdown, treeMarkdown } from "./markdown-serializer.ts";
 import { codeTextUnmarked } from "./richtext-format.ts";
 import { unknownNodeNotice } from "./richtext-notices.ts";
 import { parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
-import { readTableNode } from "../shared/tables.ts";
 import { readViewNode } from "../shared/views.ts";
 import {
   DATA_LEAVES,
@@ -83,7 +81,6 @@ export type ReadKind =
   | "image"
   | "dataframe"
   | "view"
-  | "live-table"
   | "unknown-inline"
   | "unknown"
   | "text";
@@ -143,7 +140,6 @@ const READ_KINDS: Map<unknown, ReadKind> = new Map([
   [PagesImage, "image"],
   [PagesDataframe, "dataframe"],
   [PagesView, "view"],
-  [PagesLiveTable, "live-table"],
   [PagesUnknownEmbed, "unknown-inline"],
 ] as [unknown, ReadKind][]);
 
@@ -319,7 +315,6 @@ function descriptor(type: string, attrs: ReadAttrs = {}): ReadDescriptor {
 const LEAVES: Readonly<Record<string, Leaf.Type<unknown>>> = Object.freeze({
   dataframe: PagesDataframe,
   view: PagesView,
-  "live-table": PagesLiveTable,
 });
 
 const createLeaf = Leaf as unknown as {
@@ -515,16 +510,14 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
     // text container, from another Page, or with attrs it can't read (as
     // decode reads them), so no reader is handed their src.
     // A view it can't show (in a text container, or with attrs it can't
-    // read) reads as a notice too, and so does a live table.
+    // read) reads as a notice too.
     const scalars = Object.values(attrs).every(
       (value) => value === null || ["string", "number", "boolean"].includes(typeof value),
     );
     const readable =
       type === "view"
         ? scalars && !!readViewNode(attrs)
-        : type === "live-table"
-          ? scalars && !!readTableNode(attrs)
-          : !!readDataframe(attrs) && Object.entries(attrs).every(([k, v]) => dataframeValue(k, v));
+        : !!readDataframe(attrs) && Object.entries(attrs).every(([k, v]) => dataframeValue(k, v));
     const shown =
       !(
         parents.some((parent) => TEXT_CONTAINERS.has(parent)) ||
@@ -556,8 +549,6 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
       if (!shown) notice(type);
       else if (type === "dataframe")
         append(PagesDataframe.of(attrs as Parameters<typeof PagesDataframe.of>[0]), at, attrs);
-      else if (type === "live-table")
-        append(PagesLiveTable.of(attrs as Parameters<typeof PagesLiveTable.of>[0]), at, attrs);
       else append(PagesView.of(attrs as Parameters<typeof PagesView.of>[0]), at, attrs);
     } else if (leafNode) append(HorizontalRule.type.of(null), at, attrs);
     else if (desc.tag.type === ReadUnknown && inline()) notice(type);

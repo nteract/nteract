@@ -11,6 +11,7 @@ import { ListSkeleton } from "./ListSkeleton.tsx";
 import { ListHeader } from "./IndexViews.tsx";
 import {
   checkTrashTables,
+  type AskTrashedTables,
   confirmPurge,
   listTrash,
   previewPurge,
@@ -43,8 +44,8 @@ export type TrashViewProps = {
   }) => Promise<void> | void;
   /** Go to Home (/). */
   onHome?: () => void;
-  /** Which live tables emptying Trash takes with it. */
-  checkTables?: typeof checkTrashTables;
+  /** Asks which live tables go with Pages in Trash. */
+  askTables: AskTrashedTables;
 };
 
 /**
@@ -62,7 +63,7 @@ export function TrashView({
   onPurged,
   onEmptied,
   onHome,
-  checkTables = checkTrashTables,
+  askTables,
 }: TrashViewProps) {
   const [pages, setPages] = useState(null as TrashedPage[] | null);
   const [error, setError] = useState("");
@@ -338,7 +339,7 @@ export function TrashView({
       {emptyPages && (
         <EmptyTrashDialog
           pages={emptyPages}
-          checkTables={checkTables}
+          askTables={askTables}
           tool={tool}
           principal={principal}
           identity={identity}
@@ -400,7 +401,7 @@ const archiveFailureMessage = (count: number) =>
 
 type EmptyTrashDialogProps = {
   pages: readonly EmptyTrashPage[];
-  checkTables: typeof checkTrashTables;
+  askTables: AskTrashedTables;
   tool: import("./trash.ts").ToolCaller;
   principal: string;
   identity: Parameters<typeof purgeGrant>[0];
@@ -415,7 +416,7 @@ type EmptyTrashDialogProps = {
 
 function EmptyTrashDialog({
   pages,
-  checkTables,
+  askTables,
   tool,
   principal,
   identity,
@@ -428,7 +429,9 @@ function EmptyTrashDialog({
     emptyTrashMachine.initialEmptyTrash(pages),
     (effect, send) => {
       if (effect.type === "checkTables") {
-        void checkTables(effect.pageIds).then((tables) => send({ type: "checked", tables }));
+        void checkTrashTables(effect.pageIds, askTables).then((tables) =>
+          send({ type: "checked", tables }),
+        );
       } else if (effect.type === "purgePage") {
         void purgeOneTrashedPage(tool, identity, effect.pageId, principal, effect.tables).then(
           (outcome) => {

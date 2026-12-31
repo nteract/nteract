@@ -16,23 +16,32 @@ import type { TableReplicas } from "./table-replicas.ts";
  * chart a few times a second at most. The last edit always arrives. */
 const VERSION_MS = 500;
 
-export type LiveTableSources = {
+export type LiveTableSources = Pick<TableReplicas, "hold" | "place"> & {
   /** The table's versions: null when this person can't read it, and nothing until
    * the host has answered. */
   versions(tableId: string): Observable<ProjectedSource | null>;
   /** The version `versions` last gave, or null. */
   current(tableId: string): ProjectedSource | null;
   columns(tableId: string): ColumnSet;
+  /** What to say in place of a table with no version. */
+  missing(tableId: string): string;
 };
+
+export const TABLE_MISSING = "This live table isn't here, or you can't read it.";
 
 type Held = { source: ProjectedSource; table: TableSnapshot; columns?: ColumnSet };
 
 export function liveTableSources(
-  tables: Pick<TableReplicas, "hold">,
+  tables: Pick<TableReplicas, "hold" | "place">,
   { scheduler = asyncScheduler }: { scheduler?: SchedulerLike } = {},
 ): LiveTableSources {
   const held = new Map<string, Held>();
+  const deleted = new Set<string>();
   return {
+    hold: (tableId) => tables.hold(tableId),
+    place: (tableId) => tables.place(tableId),
+    missing: (tableId) =>
+      deleted.has(tableId) ? "This table was permanently deleted." : TABLE_MISSING,
     versions(tableId) {
       const table = tables.hold(tableId);
       if (!table) return of(null);
@@ -42,6 +51,7 @@ export function liveTableSources(
         map((projection) => {
           if (projection.status !== "ready") {
             held.delete(tableId);
+            if (projection.status === "deleted") deleted.add(tableId);
             return null;
           }
           const { table: snapshot } = projection;

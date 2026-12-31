@@ -20,9 +20,10 @@ import {
   ensureSiftStyles,
   fetchDataset,
 } from "./sift-dataset.ts";
-import type { PageSourceStore, SourceVersion } from "./page-source-store.ts";
+import type { SourceVersion } from "./page-source-store.ts";
 import { followSource, markDrawnVersion } from "./source-follow.ts";
 import { columnsToIpc } from "./table-arrow.ts";
+import type { LiveTableSources } from "./table-source.ts";
 
 export type DataframeBinding = { source_id?: string; revision?: string; asset_id?: string };
 export type MountOptions = {
@@ -30,6 +31,8 @@ export type MountOptions = {
   pageId: string;
   binding?: DataframeBinding | null;
   sources?: import("./page-source-store.ts").PageSourceStore | null;
+  /** Where a live table is read, when that isn't a Page's `sources`. */
+  tables?: LiveTableSources;
   media_type?: string;
   request?: typeof fetch;
 };
@@ -56,20 +59,19 @@ export const SOURCE_MISSING = "This table's source isn't on this Page.";
  */
 export function mount(
   container: HTMLElement,
-  { src, pageId, binding, sources, media_type = PARQUET_MEDIA_TYPE, request }: MountOptions,
+  { src, pageId, binding, sources, tables, media_type = PARQUET_MEDIA_TYPE, request }: MountOptions,
 ): { destroy: () => void } {
   ensureSiftStyles(container.ownerDocument, SIFT_CSS);
   const root = createRoot(container);
+  const live = tables ?? sources?.tables;
+  if (live && validTableId(binding?.source_id))
+    return mountLiveTable(container, root, binding.source_id, live);
   if (binding?.source_id && !sources) {
     root.render(
       <p className="wordgard-dataframe-missing">{`Source "${binding.source_id}" is unavailable.`}</p>,
     );
     return { destroy: () => root.unmount() };
   }
-  if (binding?.source_id && sources && validTableId(binding.source_id))
-    return mountLiveTable(container, root, binding.source_id, sources);
-  if (binding?.source_id && sources && validTableId(binding.source_id))
-    return mountLiveTable(container, root, binding.source_id, sources);
   if (binding?.source_id && sources) {
     const sourceBinding = { source_id: binding.source_id, revision: binding.revision };
     container.dataset.sourceId = sourceBinding.source_id;
@@ -166,7 +168,7 @@ function mountLiveTable(
   container: HTMLElement,
   root: ReturnType<typeof createRoot>,
   tableId: string,
-  sources: PageSourceStore,
+  tables: LiveTableSources,
 ): { destroy: () => void } {
   type Data = Awaited<ReturnType<typeof loadTableFile>>;
   const show = (sentence: string) => {
@@ -195,14 +197,12 @@ function mountLiveTable(
       );
     });
   container.dataset.sourceId = tableId;
-  const drawing = sources
-    .versions([tableId])
+  const drawing = tables
+    .versions(tableId)
     .pipe(
-      switchMap((versions) => {
-        const version = versions[tableId];
-        const columns = version ? sources.columnsOf(version) : undefined;
-        if (version && columns) return draw(columns, version);
-        show("This live table isn't here, or you can't read it.");
+      switchMap((version) => {
+        if (version) return draw(tables.columns(tableId), version);
+        show(tables.missing(tableId));
         return EMPTY;
       }),
     )

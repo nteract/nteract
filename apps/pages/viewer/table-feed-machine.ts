@@ -25,7 +25,7 @@
  * - deleted: the object said the table is gone for good.
  * - timer: the state's timer fired; `hidden` says whether the tab is.
  * - wake: the tab was shown, came online, was admitted to its Page again, or
- *   saved an edit the feed hasn't shown.
+ *   shared the table with its Page.
  * - close.
  *
  * Effects: `connect` replaces any socket, `disconnect` drops it, and `schedule`

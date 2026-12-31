@@ -247,7 +247,8 @@ export class PageSourceStore {
   #csvArrow:
     | (() => Promise<(bytes: Uint8Array, limits: typeof DATAFRAME_LIMITS) => Promise<Uint8Array>>)
     | undefined;
-  #tables: LiveTableSources | undefined;
+  /** The Page's live tables, for whatever binds one. */
+  readonly tables: LiveTableSources | undefined;
   #destroyed = false;
   /** The sources by id, deduplicated per source. */
   sources$ = this.#sources.state$.pipe(distinctUntilChanged(sameSources));
@@ -285,7 +286,7 @@ export class PageSourceStore {
     this.maxEntries = maxEntries;
     this.#demand = demand;
     this.#csvArrow = csvArrow;
-    this.#tables = tables;
+    this.tables = tables;
     this.#subscription = doc$.subscribe((doc) => {
       const next = projectSources(doc);
       this.#sources.update((current) => (sameSources(current, next) ? current : next));
@@ -306,7 +307,7 @@ export class PageSourceStore {
    */
   versions(ids: Iterable<string>): Observable<Record<string, ProjectedSource | null>> {
     const all = [...new Set(ids)];
-    const tables = this.#tables;
+    const tables = this.tables;
     const live = tables ? all.filter(validTableId) : [];
     const list = all.filter((id) => !live.includes(id));
     const stored$ = this.#sources.state$.pipe(
@@ -361,10 +362,9 @@ export class PageSourceStore {
   resolve(binding: SourceBindingInput | null | undefined): SourceVersion {
     if (this.#destroyed)
       throw new SourceUnavailable("This Page's sources are closed.", binding, "closed");
-    if (this.#tables && binding && validTableId(binding.source_id)) {
-      const version = this.#tables.current(binding.source_id);
-      if (!version)
-        throw new SourceUnavailable("This live table isn't here, or you can't read it.", binding);
+    if (this.tables && binding && validTableId(binding.source_id)) {
+      const version = this.tables.current(binding.source_id);
+      if (!version) throw new SourceUnavailable(this.tables.missing(binding.source_id), binding);
       const { source_id, asset_id, media_type, revision } = version;
       return { source_id, asset_id, media_type, revision };
     }
@@ -408,7 +408,7 @@ export class PageSourceStore {
 
   /** A live table's rows as they are now, for a version of one, or undefined. */
   columnsOf({ source_id: id }: SourceVersion) {
-    return this.#tables && validTableId(id) ? this.#tables.columns(id) : undefined;
+    return this.tables && validTableId(id) ? this.tables.columns(id) : undefined;
   }
 
   /**

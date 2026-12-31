@@ -137,8 +137,6 @@ import { WelcomeScreen } from "./WelcomeScreen.tsx";
 import { useDismissibleDisclosure } from "./use-dismissible-disclosure.ts";
 import { hasDocument, useDocumentPanels } from "./use-document-panels.ts";
 import { useFollowMode } from "./use-follow-mode.ts";
-// Last, so it doesn't change the order of app.css.
-import "./shell-shared.ts";
 
 import type { PageSession } from "./session.ts";
 import type { InboxView, LibraryView, PageRoute } from "../shared/routes.ts";
@@ -182,6 +180,16 @@ type BrowserAccount = {
 const LazyTrashView = lazy(() =>
   import("./LibraryList.tsx").then((module) => ({ default: module.TrashView })),
 );
+
+/** Which live tables go with Pages in Trash (worker/table-tools.ts). */
+const trashedTables: import("./trash.ts").AskTrashedTables = async (page_ids) => {
+  const answer = await request("/api/tables/trash", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ page_ids }),
+  });
+  return (answer as { pages: import("./trash.ts").TrashedTablesAnswer[] }).pages;
+};
 
 const loadStateScreens = () => import("./StateScreens.tsx");
 const LazyRetiredPage = lazy(() =>
@@ -1163,7 +1171,7 @@ function App() {
     if (!isIndexRoute(route)) return;
     home(null, { historyMode: "none", refreshCatalog: false });
     if (historyMode !== "none") writeRoute(route.path, { replace: historyMode === "replace" });
-    // A table draws with the editor's grid.
+    // A table's page is in the editor's chunk (page-editor.ts).
     if (route.kind === "table") editor.start();
     setIndex({
       ...listingVisit(route.kind, route.kind === "pages" ? route.library : undefined),
@@ -3030,13 +3038,14 @@ function App() {
                 onTitle={setTableTitle}
               />
             ) : (
-              <main className="live-table-page" aria-busy="true" />
+              <main className="page-library index-view" aria-busy="true" />
             )
           ) : index?.kind === "trash" ? (
             <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
               <LazyTrashView
                 key={index.visit}
                 tool={tool}
+                askTables={trashedTables}
                 principal={account.principal}
                 identity={authentication.current?.identity}
                 onHome={() => home(null)}

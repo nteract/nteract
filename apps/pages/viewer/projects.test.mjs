@@ -13,11 +13,10 @@ import {
   pageLocationSpec,
   listProjectPages,
   pageLocation,
-  projectTables,
   projectTree,
-  tablePlace,
   watchPageLocation,
 } from "./projects.ts";
+import { projectTables, tablePlace } from "./project-tables.ts";
 import { runPageCreation } from "./page-create-machine.ts";
 import { Breadcrumbs, ProjectChip } from "./ProjectView.tsx";
 import { ProjectPages } from "./ProjectPages.tsx";
@@ -488,7 +487,10 @@ test("a Project's tables list once each, in its Pages' order, with where they ar
     { page_id: page(3), title: "Papers we like", parent_id: null, position: "a2" },
   ];
   const listed = (query) =>
-    projectTables(pages, query).map(({ table, pages }) => [table.table_id, tablePlace(pages)]);
+    projectTables(
+      projectTree(pages).map(({ page }) => page),
+      query,
+    ).map(({ table, pages }) => [table.table_id, tablePlace(pages)]);
   assert.deepEqual(listed(), [
     [papers.table_id, "Notes"],
     [runs.table_id, "2 Pages"],

@@ -63,7 +63,6 @@ test("a refused edit leaves nothing behind", (t) => {
       ),
     { code: "row_not_found" },
   );
-  assert.throws(() => store.commit({ title: "Late" }, by({ ifSeq: 0 })), { code: "table_changed" });
   assert.deepEqual(snapshot(store), before);
   assert.equal(store.history().length, 1);
 });

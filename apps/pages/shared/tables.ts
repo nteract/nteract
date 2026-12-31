@@ -1,21 +1,15 @@
 /**
  * Live tables: the contract the table object, the model, the MCP schemas and
  * the viewer share. A table is its own Durable Object (worker/table-host.ts),
- * and a `live-table` node places it in a Page. The object is its only writer.
+ * and the object is its only writer. A Page shows one with a dataframe or a view
+ * that names the table's id where it would name a source.
  *
- * `prepareTableMutation` is the one validator. A person's cell edit and an
- * agent's thousand-row upsert are the same request and pass through it. It
+ * `prepareTableMutation` is the one validator: one cell and a thousand rows are
+ * the same request and pass through it. It
  * reads a table and returns the writes that remain once unchanged cells are
- * dropped; it writes nothing. The viewer uses it to check a value before
- * sending it.
+ * dropped; it writes nothing.
  */
 import { generateNKeysBetween } from "fractional-indexing";
-
-export const TABLE_BLOCK = "live-table";
-/** A DOM figure holding a table node carries this attribute, and its table id
- * in TABLE_ID_ATTR. */
-export const TABLE_ATTR = "data-pages-live-table";
-export const TABLE_ID_ATTR = "data-table-id";
 
 export const TABLE_LIMITS = Object.freeze({
   columns: 64,
@@ -69,41 +63,6 @@ export const validRowId = (id: unknown): id is string =>
   typeof id === "string" && ROW_ID.test(id) && !RESERVED.has(id);
 export const validColumnType = (type: unknown): type is ColumnType =>
   typeof type === "string" && (COLUMN_TYPES as readonly string[]).includes(type);
-
-/** How one Page shows a table: the order, and the words its rows must hold. It is
- * stored in that Page's node, so each place has its own and the table has none. `sort` is a column id, with `-` before it for descending. */
-export type TableView = { sort?: string; find?: string };
-export const TABLE_VIEW_FIELDS = Object.freeze(["sort", "find"] as const);
-const VIEW_FIND_MAX = 200;
-
-/** Why `view` can't be stored in a node, or null. */
-export function tableViewProblem(view: Record<string, unknown>): string | null {
-  const { sort, find } = view;
-  if (sort !== undefined && !(typeof sort === "string" && validColumnId(sort.replace(/^-/, ""))))
-    return "attrs.sort is a column_id, or -column_id for descending";
-  if (
-    find !== undefined &&
-    !(typeof find === "string" && find.trim() && find.length <= VIEW_FIND_MAX)
-  )
-    return `attrs.find is up to ${VIEW_FIND_MAX} characters of text`;
-  return null;
-}
-
-/** A stored table node's attrs, or null when they name no table. A view field
- * this build can't read is left out. */
-export function readTableNode(value: unknown): ({ table_id: string } & TableView) | null {
-  if (!isRecord(value) || !validTableId(value.table_id)) return null;
-  const view = Object.fromEntries(
-    TABLE_VIEW_FIELDS.flatMap((name) =>
-      value[name] !== undefined && !tableViewProblem({ [name]: value[name] })
-        ? [[name, value[name]]]
-        : [],
-    ),
-  ) as TableView;
-  return { table_id: value.table_id, ...view };
-}
-/** A table node's Markdown line. */
-export const tableLine = (tableId: string) => `[Live table: ${tableId}]`;
 
 export type TableColumn = { id: string; name: string; type: ColumnType; position: string };
 export type TableRow = { id: string; position: string; cells: Record<string, CellValue> };
@@ -189,7 +148,6 @@ export const TABLE_ERROR_CODES: readonly string[] = Object.freeze([
   "cell_changed",
   "column_type_mismatch",
   "table_read_only",
-  "table_changed",
   "table_full",
   "table_too_large",
   "table_rate_limited",

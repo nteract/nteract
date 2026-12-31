@@ -282,7 +282,7 @@ type ReceiptState = {
 };
 type ChangeEvent = ClientHandleEventMap["change"] & { remote: boolean };
 type Rekey = { access: LocalAccessRecord & { revision: number }; key: string };
-type LifecycleListener = [EventTarget, string, (event: Event) => void];
+type LifecycleListener = [EventTarget, string, () => void];
 type Timer = ReturnType<typeof setTimeout>;
 
 const hex = (bytes: Uint8Array) =>
@@ -2605,12 +2605,6 @@ export class PageSession {
     const hidden = () => document?.visibilityState === "hidden";
     const hidden$ = new BehaviorSubject(hidden());
     const flush = () => this.outbound.flush();
-    // Page edits are kept on this device. An unsaved table edit isn't, so the
-    // browser asks before it goes.
-    const leave = (event: Event) => {
-      flush();
-      if (this.tables?.unsaved) event.preventDefault();
-    };
     const hide = () => this.outbound.hide();
     const show = () => this.outbound.show();
     const visibility = () => {
@@ -2620,7 +2614,7 @@ export class PageSession {
     };
     const listeners: LifecycleListener[] = [
       [page, "blur", flush],
-      [page, "beforeunload", leave],
+      [page, "beforeunload", flush],
       [page, "pagehide", hide],
       [page, "pageshow", visibility],
       [document, "visibilitychange", visibility],

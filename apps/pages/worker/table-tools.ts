@@ -4,7 +4,7 @@
  * object by id and forwards the caller's credentials; the object decides access
  * (table-host.ts).
  */
-import { TABLE_BLOCK, TABLE_QUERY_FIELDS, validTableId } from "../shared/tables.ts";
+import { TABLE_QUERY_FIELDS, validTableId } from "../shared/tables.ts";
 import { viewTables } from "../shared/view-dependencies.ts";
 import { validNonce } from "../model/nonce.ts";
 import { validateViewOperation } from "../model/view-doc.ts";
@@ -153,7 +153,7 @@ export async function tableTool(
     const gone = isMap(body) && body.code === "table_deleted";
     return { table_id: id, ...(gone ? { deleted: true } : { unavailable: true }) };
   };
-  // A table that belongs here is listed with or without a node. Any other the
+  // A table that belongs here is listed whether or not it is shown. Any other the
   // Page was told of has been taken off it.
   const [shown, others] = await Promise.all([
     Promise.all([...placed].slice(0, LISTED_TABLES).map(describe)),
@@ -191,19 +191,15 @@ export async function placeInsertedTables(
   signal: AbortSignal,
   { check = false } = {},
 ): Promise<Response | undefined> {
-  const ids = new Set<unknown>();
+  const ids = new Set<string>();
   for (const op of Array.isArray(operations) ? operations : []) {
     if (!isMap(op)) continue;
-    if (op.op === "insert_node" && op.type === TABLE_BLOCK && isMap(op.attrs))
-      ids.add(op.attrs.table_id);
-    // A dataframe names a table where it would name a source.
+    // A dataframe or a view names a table where it would name a source.
     if (isMap(op.attrs) && isMap(op.attrs.binding) && validTableId(op.attrs.binding.source_id))
       ids.add(op.attrs.binding.source_id);
     if (op.op === "set_view") for (const id of operationTables(op)) ids.add(id);
   }
   for (const id of ids) {
-    // The Page's own check words this refusal.
-    if (!validTableId(id)) continue;
     const answer = await untilAborted(
       tableObject(env, id).fetch(
         forwarded(request, "/internal/table/place", { page_id: pageId, on: pageId, check }),
@@ -343,21 +339,18 @@ async function wholeTable(
 }
 
 /** The browser's routes, or undefined for a path that isn't one:
- * `POST /api/tables` makes a table on `page_id`; `POST /api/tables/<id>` edits
- * it; `/read`, `/place`, `/places` and `/delete` go with it; `GET …/live` is the feed.
+ * `POST /api/tables/<id>` edits a table, which is how the browser undoes a change;
+ * `/read`, `/place`, `/places` and `/delete` go with it; `GET …/live` is the feed.
  * `POST /api/tables/trash` is Empty Trash's check.
  * `GET /api/tables/<id>/rows.parquet` and `/rows.arrow` are the whole table. */
 export async function tableRoute(
   request: Request,
   env: TableEnv,
   pathname: string,
-  limit: (identity: Awaited<ReturnType<typeof authenticate>>) => Promise<number>,
 ): Promise<Response | undefined> {
   const whole = /^\/api\/tables\/([^/]+)\/rows\.(parquet|arrow)$/.exec(pathname);
   if (whole) return wholeTable(request, env, whole[1], whole[2] as ColumnarFormat);
-  const match = /^\/api\/tables(?:\/([^/]+)(?:\/(live|read|place|places|delete))?)?$/.exec(
-    pathname,
-  );
+  const match = /^\/api\/tables\/([^/]+)(?:\/(live|read|place|places|delete))?$/.exec(pathname);
   if (!match) return undefined;
   const [, tableId, action = ""] = match;
   if (action === "live") {
@@ -371,12 +364,5 @@ export async function tableRoute(
   const body = await readJson(request);
   if (!isMap(body)) throw new HttpError(400, "Table arguments must be an object");
   if (tableId === "trash" && !action) return trashedTables(request, env, body.page_ids);
-  if (tableId === undefined)
-    return tableObject(env, await newTableId(identity.principal, body.nonce)).fetch(
-      forwarded(request, "/internal/table/create", {
-        ...body,
-        page_limit: await limit(identity),
-      }),
-    );
   return tableObject(env, tableId).fetch(forwarded(request, BROWSER_PATHS[action], body));
 }

@@ -2933,11 +2933,11 @@ fractional positions, so inserting one rewrites no other.
 | `receipts` | The answer each nonce got |
 | `places` | Its home and the Pages that show it |
 
-A Page's body holds a `live-table` leaf naming the `table_id`, behind the
-`live-table` schema feature, so a build without it opens the Page read-only. The
-leaf also stores how that Page shows the table: `sort` and `find`. The
-same table can be on several Pages, each with its own view, and is a page of its
-own at `/t/<table_id>`.
+Agents write tables and people read them. A Page shows one with a dataframe or a
+view that names the `table_id` where it would name a source
+([Tables as data](#tables-as-data)), so a Page's body has no block of its own for
+them. The same table can be on several Pages, and is a page of its own at
+`/t/<table_id>`, with its history and undo.
 
 ### Table access
 
@@ -2964,15 +2964,16 @@ many Pages show the table.
   in. Someone who can edit the Page and not its Project makes a table whose home is
   the Page.
 - Showing a table takes edit access to it and to the Page. It holds for
-  `insert_node`, "Show it to them" and `/api/tables/<id>/place`. An `edit_page` that
+  `insert_node`, `set_view`, "Show it to them" and `/api/tables/<id>/place`. An `edit_page` that
   would show a table its caller can't edit is refused whole.
 - A Page shows a table while the object has it recorded **and** the Page's content
-  has a node for it. A node alone, as after a paste, gives nobody anything: someone
-  who can edit both sees a notice with a button to show it.
-- An agent's `delete_node` that removes the last node also takes the Page off the
+  has a dataframe or a placed view that reads it. A dataframe alone, as after a
+  paste, gives nobody anything: someone who can edit the table sees a notice with a
+  button to show it ([table-bar.ts](viewer/table-bar.ts)).
+- An agent's `delete_node` that removes the last of them also takes the Page off the
   record, and the receipt lists the table in `unshared_tables`. Editing the Page is
   enough to do it. Every open socket closes, so each is admitted again.
-- Deleting the node in the browser ends the view within a minute and leaves the
+- Deleting it in the browser ends the view within a minute and leaves the
   record, so undo brings it back.
 - A caller with no access is told what a caller naming no table is told:
   `404 table_not_found`. A host that can't answer gives `503 table_unavailable`,
@@ -2994,8 +2995,8 @@ two versions a second, and the last always arrives.
 | Dataframe | Arrow for Sift, without `row_id` ([table-arrow.ts](viewer/table-arrow.ts)) | Sift replaces its rows and keeps sort, filters and place |
 
 A table read this way is shown on the Page: `tablesOn` in
-[page-tables.ts](worker/page-tables.ts) counts live-table nodes, dataframes, and
-the views that have a node there. Writing the binding takes edit access to the
+[page-tables.ts](worker/page-tables.ts) counts dataframes, and the views that have
+a node there. Writing the binding takes edit access to the
 table, checked by `placeInsertedTables` before the edit as for `insert_node`.
 
 A picture of such a view isn't kept (`capture-figure.ts`), since it would be stale
@@ -3104,22 +3105,18 @@ doesn't hold up edits.
 
 ### Table writes
 
-People and agents send the same request, and `prepareTableMutation` checks it for
-both: `title`, `columns`, `delete_columns`, `upsert_rows`, `patch_rows` and
-`delete_rows`, up to 2,000 rows. One request is one SQLite transaction, applied
+Every write is one request, checked by `prepareTableMutation`: `title`, `columns`,
+`delete_columns`, `upsert_rows`, `patch_rows` and `delete_rows`, up to 2,000 rows. One request is one SQLite transaction, applied
 whole or refused whole. Rows it doesn't name are not touched.
 
 - Agents call `edit_table` with a `nonce`. Without a `table_id` it makes a table,
   whose id is a digest of the caller and the nonce, so a retry finds the first.
-- Browsers post to `/api/tables` and `/api/tables/<table_id>`. An edit there may
-  have no nonce: it sets values, so sending it twice changes nothing the second
-  time.
+- The browser's undo posts to `/api/tables/<table_id>`, which takes the same
+  request without a nonce.
 - A row in `patch_rows` may carry `expected`: values its writer last saw, in any
   column of the row. The host refuses the request with `409 cell_changed` and the
   cell's `current` value when a cell holds neither the expected value nor the new
   one.
-- A request may carry `if_seq`. It is refused with `409 table_changed` and the
-  table's `seq` unless the table is at that count.
 - `undo` with the `seq` of a logged edit writes its values back as a new edit, so
   an undo can be undone. A value, row or column that someone has changed since
   stays, and `kept` counts those.
@@ -3132,7 +3129,7 @@ Agents read with `read_table`, which filters, sorts, picks columns and limits.
 Rows named by `row_ids` are looked up; any other query reads every row. An answer
 stops at 128 KiB and says where to continue.
 
-### Table editing in the browser
+### Tables in the browser
 
 A tab holds each table it shows through a read-only WebSocket,
 `/api/tables/<table_id>/live` ([viewer/table-feed.ts](viewer/table-feed.ts)). The
@@ -3150,25 +3147,10 @@ their heading cell says now. A row since deleted is listed only for someone who
 can edit the table, under the name it had when it was deleted: they could undo
 the deletion and read it.
 
-Each edited cell runs
-[table-cell-machine.ts](viewer/table-cell-machine.ts). It shows the person's
-value from the commit until the feed reaches the acknowledged `seq`, sends one
-write at a time with the value the editor opened on, retries an unanswered one
-from 0.5 up to 15 seconds apart, and asks which value to keep on `cell_changed`.
-An editor that closes for any reason but Escape commits its text. Text whose row
-or column someone deleted is shown back to its writer.
-
-Unconfirmed values are held in memory ([table-edits.ts](viewer/table-edits.ts))
-and don't survive a reload. The browser asks before the tab closes with any, and
-they hold back a reload onto a new build. A tab with no connection shows the
-table it has and can't open another.
-
-Adding, renaming, retyping and deleting rows and columns are operations
-([table-history.ts](viewer/table-history.ts)), done one at a time and shown once
-the host has answered. Each request is worked out from the feed's table and sent
-with its `if_seq`, and worked out again if the table has moved on. Undo and redo
-(Ctrl or Cmd with Z, while the table has the focus) are this tab's own and
-separate from the Page's. The history on the table's own page is everyone's.
+The rows are for reading: a dataframe draws them in Sift, where sorting, filters and
+column changes are each reader's own. Text cells show their source text, Markdown
+included. A person who can edit the table can undo an edit from the history on the
+table's own page.
 
 ## Authorization
 

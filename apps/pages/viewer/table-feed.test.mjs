@@ -167,63 +167,43 @@ test("a hidden tab stops asking until it is shown", () => {
   assert.equal(h.sockets[1].closed, true);
 });
 
-test("a saved edit the feed never shows is asked for", async () => {
+test("sharing a table with its Page asks the host, then asks for the table again", async () => {
   const h = harness();
-  const drafts = { watchDrafts: () => ({ set() {}, stop() {} }) };
-  const tables = new TableReplicas(
-    {
-      pageId: PAGE,
-      scheduler: h.scheduler,
-      feed: () => h.feed,
-      save: async () => ({ status: "ok", seq: 2 }),
-    },
-    drafts,
-  );
-  const held = tables.hold(ID);
-  assert.equal(tables.hold(ID), held);
-  assert.equal(tables.hold("nope"), null);
+  const placed = [];
+  const place = async (...args) => void placed.push(args);
+  const tables = new TableReplicas({ pageId: PAGE, feed: () => h.feed, place });
+  tables.hold(ID);
   h.load();
-  held.edits.step("a", "name", { type: "commit", value: "A2", base: "A" });
-  await new Promise((done) => setImmediate(done));
-  h.pass(5_000);
-  assert.equal(h.sockets.length, 2, "the echo is late, so the tab asks");
-  h.hello({ resumed: true });
-  h.change(2, "A2");
-  h.send({ t: "ready", seq: 2 });
-  assert.deepEqual(h.names(), ["A2", "B"]);
+  await tables.place(ID);
+  assert.deepEqual([placed, h.sockets.length], [[[ID, PAGE]], 2]);
   tables.close();
-  assert.equal(h.feed.state, "closed");
+  const alone = new TableReplicas({ pageId: null, feed: () => h.feed, place });
+  await assert.rejects(alone.place(ID));
 });
 
-test("a deleted table is said to be gone, is never asked for again, and hands typed text back", async () => {
+test("a tab holds one feed for a table, and says it is gone once it is deleted", () => {
   for (const frame of [
     { t: "deleted" },
     { t: "refused", status: 410, code: "table_deleted", message: "Gone" },
   ]) {
     const h = harness();
-    const tables = new TableReplicas(
-      {
-        pageId: PAGE,
-        save: async () => ({ status: "retryable", message: "" }),
-        feed: () => h.feed,
-      },
-      { watchDrafts: () => ({ set() {}, stop() {} }) },
-    );
+    const tables = new TableReplicas({ pageId: PAGE, feed: () => h.feed });
     const held = tables.hold(ID);
+    assert.equal(tables.hold(ID), held);
+    assert.equal(tables.hold("nope"), null);
+    assert.equal(tables.any, false);
     h.load();
-    held.edits.step("a", "name", { type: "commit", value: "Typed", base: "A" });
-    assert.equal(tables.unsaved, true);
+    assert.equal(tables.any, true);
     if (frame.t === "refused") h.feed.wake();
     h.send(frame);
     assert.deepEqual(h.shown, { status: "deleted" });
-    assert.equal(h.feed.access$.snapshot().canWrite, false);
-    assert.deepEqual(held.edits.lost$.snapshot(), ["Typed"]);
-    assert.equal(tables.unsaved, false, "nothing holds the tab open");
+    assert.equal(held.access$.snapshot().canWrite, false);
     const asked = h.sockets.length;
     assert.equal(h.sockets.at(-1).closed, true);
     h.pass(10 * REFUSED_MS);
     tables.connected();
     assert.equal(h.sockets.length, asked);
     tables.close();
+    assert.equal(h.feed.state, "closed");
   }
 });

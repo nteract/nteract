@@ -57,14 +57,6 @@ import {
   updateSpansConfig,
 } from "./marks.ts";
 import { DATAFRAME_BLOCK, readDataframe } from "../shared/dataset-assets.ts";
-import {
-  TABLE_ATTR,
-  TABLE_BLOCK,
-  TABLE_ID_ATTR,
-  TABLE_VIEW_FIELDS,
-  readTableNode,
-  type TableView,
-} from "../shared/tables.ts";
 import { VIEW_ATTR, VIEW_BLOCK, VIEW_ID_ATTR, readViewNode } from "../shared/views.ts";
 import { imageAttrs } from "./image-attrs.ts";
 import { markerParents } from "./richtext-format.ts";
@@ -90,7 +82,6 @@ type UnknownMarker = {
 type Image = Attributes & { src: string; alt?: string | null; title?: string | null };
 type Dataframe = Attributes & { title?: string | null };
 type View = Attributes & { view_id: string };
-type LiveTable = Attributes & { table_id: string } & TableView;
 type Link = { href: string; title?: string | null };
 type Tag = Plot.Tag<unknown>;
 type Container = { tag: Tag; name: string | null };
@@ -378,51 +369,6 @@ export const PagesView = Leaf.Type.define<View>("PagesView", {
       ),
   },
 });
-// A live table: a block with no text whose `table_id` names a table, held by an
-// object of its own (worker/table-host.ts). `sort`, `find` and `layout` are how
-// this Page shows it. It stores and draws as PagesView does.
-export const PagesLiveTable = Leaf.Type.define<LiveTable>("PagesLiveTable", {
-  group: Node.Group.Content,
-  selectable: true,
-  validate(value) {
-    if (!readTableNode(value) || Object.values(value).some((v) => !scalar(v)))
-      throw Error("Invalid Pages live table");
-  },
-  parseRules: [
-    {
-      selector: `figure[${TABLE_ATTR}]`,
-      readElement(element) {
-        const view = Object.fromEntries(
-          TABLE_VIEW_FIELDS.map((name) => [
-            name,
-            element.getAttribute(`${TABLE_ATTR}-${name}`) ?? undefined,
-          ]),
-        );
-        return (
-          readTableNode({ ...view, table_id: element.getAttribute(TABLE_ID_ATTR) }) ?? parse.Reject
-        );
-      },
-    },
-  ],
-  shape: {
-    structure: (value) =>
-      Elt.mk(
-        "figure",
-        {
-          class: "wordgard-live-table",
-          [TABLE_ATTR]: "",
-          [TABLE_ID_ATTR]: value.table_id,
-          ...Object.fromEntries(
-            TABLE_VIEW_FIELDS.flatMap((name) =>
-              value[name] === undefined ? [] : [[`${TABLE_ATTR}-${name}`, value[name]]],
-            ),
-          ),
-          "aria-label": `Live table ${value.table_id}`,
-        },
-        [value.table_id],
-      ),
-  },
-});
 // A node this build doesn't know, written by a newer build. Its feature stamp
 // makes the Page read-only here (schemaGateStep in viewer/session.ts), so it
 // is drawn as a notice. Its value is the stored marker: type, attrs, parents
@@ -563,7 +509,6 @@ export const elements = [
   PagesImage,
   PagesDataframe,
   PagesView,
-  PagesLiveTable,
   PagesUnknownBlock,
   PagesUnknownEmbed,
   Aside,
@@ -1101,12 +1046,7 @@ export function decode(spans: readonly A.Span[]) {
       type === VIEW_BLOCK && !inText && readViewNode(attrs) && Object.values(attrs).every(scalar)
         ? attrs
         : null;
-    // So does a live table.
-    const liveTable =
-      type === TABLE_BLOCK && !inText && readTableNode(attrs) && Object.values(attrs).every(scalar)
-        ? attrs
-        : null;
-    const builtIn = type === "horizontal-rule" || !!dataframe || !!view || !!liveTable;
+    const builtIn = type === "horizontal-rule" || !!dataframe || !!view;
     let desc = builtIn || unreadable ? null : descriptor(type, attrs);
     // The node itself nests the same way. A table part no container in its
     // chain holds is drawn inside the table containers it needs
@@ -1118,9 +1058,7 @@ export function decode(spans: readonly A.Span[]) {
           ? PagesDataframe
           : view
             ? PagesView
-            : liveTable
-              ? PagesLiveTable
-              : desc?.tag;
+            : desc?.tag;
     const fits = (tag: NestTag) => {
       const depth = nestIn(outer, tag);
       if (depth === null) return false;
@@ -1195,7 +1133,6 @@ export function decode(spans: readonly A.Span[]) {
     } else if (type === "horizontal-rule") leaf(HorizontalRule);
     else if (dataframe) leaf(PagesDataframe.of(dataframe as Dataframe));
     else if (view) leaf(PagesView.of(view as View));
-    else if (liveTable) leaf(PagesLiveTable.of(liveTable as LiveTable));
     else open(desc!.tag, true, type);
   }
   // Empty text, which a merge can leave too: one empty unmarked paragraph.
@@ -1289,10 +1226,6 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
     }
     if (node.type === PagesView) {
       marker(VIEW_BLOCK, parents, node.tag.param as Attributes);
-      return;
-    }
-    if (node.type === PagesLiveTable) {
-      marker(TABLE_BLOCK, parents, node.tag.param as Attributes);
       return;
     }
     if (!node.isPlot) throw Error(`Unsupported Wordgard block: ${node.name}`);

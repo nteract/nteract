@@ -1,7 +1,5 @@
-// A live table's column, row and whole-table menus: a button and a native popover, which
-// the browser puts in the top layer (so the table's scroller can't clip it),
-// closes on Escape or a press outside, and returns focus from.
-import { Check } from "lucide-react";
+// A live table's options: a button and a native popover, which the browser closes
+// on Escape or a press outside, and returns focus from.
 import {
   useId,
   useLayoutEffect,
@@ -14,12 +12,12 @@ import {
 export function Menu({
   label,
   icon,
-  className = "live-table-menu-button",
+  className,
   children,
 }: {
   label: string;
   icon: ReactNode;
-  className?: string;
+  className: string;
   children: ReactNode;
 }) {
   const id = useId();
@@ -80,25 +78,10 @@ export function Menu({
   );
 }
 
-export function MenuItem({
-  onSelect,
-  checked,
-  children,
-}: {
-  onSelect: () => void;
-  /** Set for one of a group of choices. */
-  checked?: boolean;
-  children: ReactNode;
-}) {
+export function MenuItem({ onSelect, children }: { onSelect: () => void; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      role={checked === undefined ? "menuitem" : "menuitemradio"}
-      aria-checked={checked}
-      onClick={onSelect}
-    >
+    <button type="button" role="menuitem" onClick={onSelect}>
       {children}
-      {checked && <Check size={14} aria-hidden="true" />}
     </button>
   );
 }

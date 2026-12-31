@@ -3,9 +3,11 @@
 // loads it with import() (editor-loader.ts), at boot or on first use from an
 // index route, and renders the shell without it. Keep every Automerge import behind this module;
 // scripts/build.mjs fails the build if app.js can reach the runtime.
-import "./shell-shared.ts";
 import * as A from "@automerge/automerge";
 
+// Here rather than in a chunk of its own, which would split the code it shares
+// with a Page into many (scripts/viewer-chunks.mjs HEADER_RULE_LIMIT).
+export { LiveTablePage } from "./LiveTablePage.tsx";
 export { prepareExecutableImage } from "./view-preloads.ts";
 export { watchDashboard } from "./dashboard-preview.ts";
 export { openPageWithRetry } from "./page-open.ts";
@@ -53,7 +55,6 @@ export { PageActionsList, PageControls, copyMarkdownAction } from "./PageControl
 export { PageNotices } from "./PageNotices.tsx";
 export { PageLinkCard } from "./PageLinkCard.tsx";
 export { PageTitleInput } from "./PageTitleInput.tsx";
-export { LiveTablePage } from "./LiveTablePage.tsx";
 export { PageWorkspace } from "./PageWorkspace.tsx";
 export { captureCards } from "./card-capture.ts";
 export {

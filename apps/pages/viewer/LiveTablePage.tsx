@@ -1,16 +1,15 @@
 /**
- * A live table on its own page, `/t/<table_id>`: the grid a Page embeds, at the
- * size of the window, with the Pages it is on and what has been changed. It
- * loads with the editor chunk, which holds the grid.
+ * A live table on its own page, `/t/<table_id>`: the rows in Sift, at the size
+ * of the window, with the Pages it is on and what has been changed.
  */
+import "./live-table-page.css";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, History, MoreHorizontal, X } from "lucide-react";
 import { pageLinkPath, projectLinkPath } from "../shared/routes.ts";
 import { DeleteTableDialog } from "./DeleteTableDialog.tsx";
 import { Menu, MenuItem } from "./live-table-menu.tsx";
-import { LiveTableView } from "./live-table.tsx";
 import { timeCell } from "./relative-time.ts";
-import { Store, useStore } from "./store.ts";
+import { useStore } from "./store.ts";
 import {
   tableHistory,
   tablePlaces,
@@ -21,8 +20,7 @@ import {
 } from "./table-client.ts";
 import { changeSummary, count } from "./table-change-summary.ts";
 import { TableReplicas, type HeldTable, type TableProjection } from "./table-replicas.ts";
-
-const ALWAYS = new Store(true);
+import { liveTableSources, type LiveTableSources } from "./table-source.ts";
 
 export function LiveTablePage({
   tableId,
@@ -34,31 +32,19 @@ export function LiveTablePage({
   onTitle: (title: string | undefined) => void;
 }) {
   const [held, setHeld] = useState<HeldTable | null>(null);
+  const [sources, setSources] = useState<LiveTableSources | null>(null);
   const [projection, setProjection] = useState<TableProjection>({ status: "pending" });
   useEffect(() => {
     const tables = new TableReplicas({ pageId: null });
     const table = tables.hold(tableId);
     setHeld(table);
+    setSources(liveTableSources(tables));
     const following = table?.table$.subscribe(setProjection);
-    const leave = (event: BeforeUnloadEvent) => {
-      if (tables.unsaved) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", leave);
     return () => {
-      window.removeEventListener("beforeunload", leave);
       following?.unsubscribe();
       tables.close();
     };
   }, [tableId]);
-
-  // A list doesn't load the document's styles. Without them the table still works.
-  const [styled, setStyled] = useState(false);
-  useEffect(() => {
-    let current = true;
-    const ready = () => current && setStyled(true);
-    import("./wordgard.css").then(ready, ready);
-    return () => void (current = false);
-  }, []);
 
   const title = projection.status === "ready" ? projection.table.title : undefined;
   useEffect(() => {
@@ -87,34 +73,47 @@ export function LiveTablePage({
         )}
         {held && seq > 0 && <TableMenu tableId={tableId} held={held} title={title ?? ""} />}
       </div>
+      {title !== undefined && <h1 className="live-table-page-title">{title}</h1>}
       <div className="live-table-page-body">
-        {/* The grid takes its look from the document styles, as PagePreview does. */}
-        <div className="wordgard-document">
-          <div className="preview-content">
-            <section className="wordgard-live-table">
-              {held && styled ? (
-                <LiveTableView
-                  key={tableId}
-                  projection={projection}
-                  held={held}
-                  pageId=""
-                  tableId={tableId}
-                  editable$={ALWAYS}
-                  full
-                />
-              ) : (
-                <p className="live-table-status" role="status">
-                  Loading table…
-                </p>
-              )}
-            </section>
-          </div>
-        </div>
+        {sources && <Rows key={tableId} tableId={tableId} tables={sources} />}
         {historyOpen && held && (
           <Changes tableId={tableId} held={held} seq={seq} onClose={() => setHistoryOpen(false)} />
         )}
       </div>
     </main>
+  );
+}
+
+/** The rows, in the renderer a dataframe on a Page uses. */
+function Rows({ tableId, tables }: { tableId: string; tables: LiveTableSources }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<string | null>("Loading table…");
+  useEffect(() => {
+    let mounted: { destroy(): void } | undefined;
+    let current = true;
+    // The document's styles hold Sift's colours. Without them it still draws.
+    Promise.all([import("./sift-table.tsx"), import("./wordgard.css").catch(() => {})]).then(
+      ([sift]) => {
+        if (!current || !box.current) return;
+        setStatus(null);
+        mounted = sift.mount(box.current, {
+          pageId: "",
+          binding: { source_id: tableId },
+          tables,
+        });
+      },
+      () => current && setStatus("The table couldn't load. Reload to try again."),
+    );
+    return () => {
+      current = false;
+      mounted?.destroy();
+    };
+  }, [tableId, tables]);
+  return (
+    <section className="live-table-page-rows" aria-label="Rows">
+      {status && <p role="status">{status}</p>}
+      <div ref={box} className="live-table-page-canvas" />
+    </section>
   );
 }
 
@@ -158,7 +157,7 @@ function Places({ tableId, held }: { tableId: string; held: HeldTable }) {
     tablePlaces(tableId).then(
       (next) => current && setPlaces(next),
       () => {
-        // The grid says so when the table can't be reached.
+        // The rows' own place says so when the table can't be reached.
       },
     );
     return () => void (current = false);

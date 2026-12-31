@@ -10,9 +10,11 @@ import { GardSelection } from "wordgard/state";
 import { PagesDataframe } from "./wordgard-model.ts";
 import { reportRendererUnavailable } from "./wordgard-widgets.ts";
 import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE, readDataframe } from "../shared/dataset-assets.ts";
+import { validTableId } from "../shared/tables.ts";
 import { asyncScheduler, timer as rxTimer } from "rxjs";
 import { dataframeTableMachine } from "./dataframe-table-machine.ts";
 import { bindingKey, storedBinding } from "./dataframe-binding.ts";
+import { tableBar } from "./table-bar.ts";
 import { createWideToggle } from "./wide-blocks.ts";
 
 export type SchedulerLike = import("rxjs").SchedulerLike;
@@ -128,6 +130,10 @@ export function dataframeFrame({
   };
   const explicitTitle = title?.trim() || null;
   setTitle(explicitTitle ?? boundSourceName(binding, sources));
+  const tableId = boundSourceId(binding);
+  const tables = sources?.tables;
+  const bar = tables && validTableId(tableId) ? tableBar({ tables, tableId }) : undefined;
+  if (bar) header.append(bar.link);
   if (wideKey) {
     const actions = header.appendChild(document.createElement("div"));
     actions.className = "wordgard-diagram-actions";
@@ -140,6 +146,7 @@ export function dataframeFrame({
     });
     actions.append(toggle.button);
   }
+  if (bar) dom.append(bar.note);
   // The status sits over the canvas, not above it, so hiding it when the
   // table draws doesn't move anything.
   const body = dom.appendChild(document.createElement("div"));
@@ -157,7 +164,7 @@ export function dataframeFrame({
   const load = DATAFRAME_RENDERERS[media_type];
   status.textContent = load ? DATAFRAME_STATUS.waiting : `This build can't show ${media_type}.`;
   canvas.hidden = !load;
-  return { dom, header, caption, setTitle, status, announce, canvas, load };
+  return { dom, header, caption, setTitle, status, announce, canvas, load, bar };
 }
 
 /**
@@ -199,7 +206,9 @@ export function dataframeTitleFollower({
  * Everything on the frame reaches Wordgard, which selects the node.
  */
 export const dataframeEventReachesEditor = (event: Event): boolean =>
-  !closestElement(event.target, ".wordgard-dataframe-canvas, .wordgard-diagram-actions");
+  !closestElement(event.target, FRAME_CONTROLS);
+const FRAME_CONTROLS =
+  ".wordgard-dataframe-canvas, .wordgard-diagram-actions, .wordgard-table-link, .wordgard-table-note";
 
 /** Status text while a table waits for the viewport, and while it loads. */
 export const DATAFRAME_STATUS = Object.freeze({
@@ -399,6 +408,7 @@ export function dataframeLifecycle<Attrs>({
 type DataframeMountState = {
   lifecycle: DataframeLifecycleHandle;
   titleFollower: { connect(): void; disconnect(): void };
+  bar?: { connect(): void; disconnect(): void };
 };
 
 const mounted: WeakMap<Node, DataframeMountState> = new WeakMap();
@@ -429,6 +439,7 @@ const dataframeTable: Widget.Type<DataframeWidgetValue> = Widget.define({
     keepArrowsInGrid(frame.dom);
     selectOnTap(editor, frame.dom);
     mounted.set(frame.dom, {
+      bar: frame.bar,
       lifecycle: dataframeLifecycle({
         ...frame,
         attrs: {
@@ -454,11 +465,13 @@ const dataframeTable: Widget.Type<DataframeWidgetValue> = Widget.define({
   connect(_value, dom) {
     const state = mounted.get(dom);
     state?.titleFollower.connect();
+    state?.bar?.connect();
     state?.lifecycle.connect();
   },
   disconnect(_value, dom) {
     const state = mounted.get(dom);
     state?.titleFollower.disconnect();
+    state?.bar?.disconnect();
     state?.lifecycle.disconnect();
   },
   propagateEvent: dataframeEventReachesEditor,
@@ -590,8 +603,7 @@ function selectOnTap(editor: Wordgard, frame: HTMLElement) {
     // A modified click extends or edits a selection; leave it to the editor,
     // as WordgardEditor's own click handler does.
     if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (closestElement(event.target, ".wordgard-dataframe-canvas, .wordgard-diagram-actions"))
-      return;
+    if (closestElement(event.target, FRAME_CONTROLS)) return;
     const block = editor.nodeFromDOM(frame);
     if (!block || block.node.type !== PagesDataframe) return;
     const selection = editor.state.selection;

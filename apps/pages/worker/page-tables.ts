@@ -52,7 +52,7 @@ export const tableSurveyBounds = { answerMs: 3_000, totalMs: 6_000, concurrency:
 /** The most tables of each kind an answer names. The rest are counted. */
 export const NAMED_TABLES = 50;
 
-/** The live tables this Page shows, each once: those with a node of their own,
+/** The live tables this Page shows, each once: those a dataframe reads,
  * then those a view on the Page reads. `bound` adds the ones only a view that
  * isn't on the Page reads, which may be placed next. */
 export function tablesOn(

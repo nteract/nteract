@@ -51,7 +51,7 @@ export type ListingPageItem = {
   pending?: boolean;
   registered?: boolean;
   owned?: boolean;
-  tables?: readonly import("./projects.ts").ProjectTable[];
+  tables?: readonly import("./project-tables.ts").ProjectTable[];
   [key: string]: unknown;
 };
 export type ListingProjectItem = {

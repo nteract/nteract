@@ -1,4 +1,3 @@
-import "./shell-shared.ts";
 import { Button } from "@/components/ui/button";
 import { ListingEmptyState } from "./EmptyStateArt.tsx";
 import { ListSkeleton } from "./ListSkeleton.tsx";

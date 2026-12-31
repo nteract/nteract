@@ -498,7 +498,7 @@ export class LiveTable {
   }
 
   /** Put the table on a Page the caller can edit. Its readers can then see it for as
-   * long as the Page's content has a node for it. */
+   * long as the Page's content has a dataframe or a view that reads it. */
   async #show(request: Request, pageId: string) {
     if (this.store.isOn(pageId)) return;
     this.store.hold(pageId, Date.now());
@@ -715,7 +715,6 @@ export class LiveTable {
       { table_id: this.tableId, ...only(args, TABLE_MUTATION_FIELDS) },
       {
         ...by,
-        ...(typeof args.if_seq === "number" && { ifSeq: args.if_seq }),
         ...(receipt && { receipt }),
       },
     );

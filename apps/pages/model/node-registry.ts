@@ -232,17 +232,6 @@ export const NODE_TYPES = Object.freeze([
     attrs: Object.freeze({ view_id: { type: "string" } }),
     insert: Object.freeze({ op: "insert_node", asset: null, view: true }),
   }),
-  entry("live-table", {
-    kind: "leaf",
-    feature: "live-table",
-    label: "a live table",
-    attrs: Object.freeze({
-      table_id: { type: "string" },
-      sort: { type: "string" },
-      find: { type: "string" },
-    }),
-    insert: Object.freeze({ op: "insert_node", asset: null }),
-  }),
 ]);
 
 const BY_BLOCK: Map<string, Readonly<NodeTypeEntry>> = new Map(
@@ -329,10 +318,10 @@ export const INSERT_OPERATIONS: Readonly<
   })(),
 );
 
-/** Leaf blocks that draw stored data (a dataframe, a view, a live table): no Pages writer
+/** Leaf blocks that draw stored data (a dataframe, a view): no Pages writer
  * stores one inside a text container, and every reader draws one there as a
  * notice. */
-export const DATA_LEAVES = Object.freeze(new Set(["dataframe", "view", "live-table"]));
+export const DATA_LEAVES = Object.freeze(new Set(["dataframe", "view"]));
 
 /**
  * The node-creating operation `name`, as `{ block: { asset, view } }`, or

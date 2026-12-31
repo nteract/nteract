@@ -1,14 +1,17 @@
 // Live tables as named sources (table-source.ts), and the columns readers get.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { JSDOM } from "jsdom";
 import { tableFromIPC } from "apache-arrow";
 import { BehaviorSubject, NEVER } from "rxjs";
 import { TestScheduler } from "rxjs/testing";
 import { checkColumnSet } from "@nteract/output-frame/column-set";
 import { snapshotColumns } from "../shared/table-columns.ts";
 import { PageSourceStore } from "./page-source-store.ts";
+import { Store } from "./store.ts";
 import { columnsToIpc } from "./table-arrow.ts";
-import { liveTableSources } from "./table-source.ts";
+import { tableBar } from "./table-bar.ts";
+import { TABLE_MISSING, liveTableSources } from "./table-source.ts";
 
 const ID = `tbl_${"a".repeat(32)}`;
 const columns = [
@@ -108,4 +111,54 @@ test("a store gives a table's versions beside the Page's sources, and none it ca
   reading.unsubscribe();
   store.destroy();
   assert.throws(() => store.resolve({ source_id: ID }), { reason: "closed" });
+});
+
+test("a table with no version says whether it was deleted", () => {
+  for (const [status, said] of [
+    ["unavailable", TABLE_MISSING],
+    ["deleted", "This table was permanently deleted."],
+  ]) {
+    const tables = liveTableSources({ hold: () => ({ table$: new BehaviorSubject({ status }) }) });
+    const seen = [];
+    tables.versions(ID).subscribe((version) => seen.push(version));
+    assert.deepEqual([seen, tables.missing(ID)], [[null], said]);
+  }
+});
+
+test("a table's frame links to the table for whoever can open it, and offers to share one that isn't", async (t) => {
+  const { window } = new JSDOM("");
+  globalThis.document = window.document;
+  t.after(() => {
+    delete globalThis.document;
+    window.close();
+  });
+  const access$ = new Store({ canWrite: false, owner: false, canOpen: false, placed: true });
+  const asked = [];
+  let answer = () => Promise.reject(Error("You can't edit this Page."));
+  const tables = {
+    hold: () => ({ access$ }),
+    place: (id) => (asked.push(id), answer()),
+  };
+  const bar = tableBar({ tables, tableId: ID });
+  bar.connect();
+  assert.deepEqual([bar.link.hidden, bar.note.hidden], [true, true]);
+  access$.update((now) => ({ ...now, canOpen: true, placed: false }));
+  assert.deepEqual([bar.link.hidden, bar.note.hidden], [false, true], "a reader isn't asked");
+  assert.equal(bar.link.getAttribute("href"), `/t/${ID}`);
+  access$.update((now) => ({ ...now, canWrite: true }));
+  assert.equal(bar.note.hidden, false);
+  const share = bar.note.querySelector("button");
+  const click = async () => {
+    share.click();
+    assert.equal(share.disabled, true);
+    await new Promise((done) => setImmediate(done));
+  };
+  await click();
+  assert.match(bar.note.textContent, /You can't edit this Page/);
+  answer = () => Promise.resolve();
+  await click();
+  assert.deepEqual([asked, share.disabled], [[ID, ID], false]);
+  bar.disconnect();
+  access$.update((now) => ({ ...now, placed: true }));
+  assert.equal(bar.note.hidden, false, "a frame off the Page follows nothing");
 });

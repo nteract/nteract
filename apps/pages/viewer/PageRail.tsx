@@ -25,7 +25,8 @@ import {
   projectListingPath,
   tablePath,
 } from "../shared/routes.ts";
-import { projectTables, tablePlace, tableTitle } from "./projects.ts";
+import { projectTables, tablePlace, tableTitle } from "./project-tables.ts";
+import { projectTree } from "./projects.ts";
 import { groupAccent } from "./library-groups.ts";
 import {
   railShown,
@@ -175,8 +176,9 @@ function TreeLevel({
   const { rows, total } = tree.pages
     ? railTreeRows(tree.pages, { folds, currentId: pageId, query })
     : { rows: [], total: 0 };
-  const listsTables = projectTables(tree.pages ?? []).length > 0;
-  const tables = projectTables(tree.pages ?? [], query);
+  const inOrder = projectTree(tree.pages ?? []).map(({ page }) => page);
+  const listsTables = projectTables(inOrder).length > 0;
+  const tables = projectTables(inOrder, query);
   return (
     <>
       <div className="page-rail-lead">

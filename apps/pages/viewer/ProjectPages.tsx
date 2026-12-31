@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, FileText, Files, Plus, Search, Table2 } from "lucide-react";
 import { isPlainNavigation, pageLinkPath, pageTitleSlug, tablePath } from "../shared/routes.ts";
-import { projectTables, projectTree, tablePlace, tableTitle } from "./projects.ts";
+import { projectTables, tablePlace, tableTitle } from "./project-tables.ts";
+import { projectTree } from "./projects.ts";
 import type { PageOpenHandler, ProjectPageRow, ProjectTreeRow } from "./ProjectView.tsx";
 
 const QUICK_PAGE_LIMIT = 2;
@@ -90,8 +91,9 @@ export function ProjectPages({
     );
   }
 
-  const allTables = projectTables(pages);
-  const tables = projectTables(pages, query);
+  const inOrder = rows.map(({ page }) => page);
+  const allTables = projectTables(inOrder);
+  const tables = projectTables(inOrder, query);
   const pageCount = `${rows.length} ${rows.length === 1 ? "Page" : "Pages"}`;
   const countLabel = allTables.length
     ? `${pageCount}, ${allTables.length} ${allTables.length === 1 ? "table" : "tables"}`

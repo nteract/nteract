@@ -119,7 +119,7 @@ export async function tableWorld(t, options) {
   const edit = (who, id, args) =>
     w.call(who, "edit_table", { table_id: id, nonce: w.key(), ...args });
   const read = (who, id, args = {}) => w.call(who, "read_table", { table_id: id, ...args });
-  /** Put a table node on a Page, as a person in the browser does with
+  /** Show a table on a Page, as a person in the browser does with
    * `person`, or as their agent. */
   const insert = async (who, pageId, id, person = true) => {
     const { body } = await w.call(who, "read_page", { page_id: pageId });
@@ -130,7 +130,9 @@ export async function tableWorld(t, options) {
         page_id: pageId,
         revision: body.revision,
         nonce: w.key(),
-        operations: [{ op: "insert_node", type: "live-table", attrs: { table_id: id } }],
+        operations: [
+          { op: "insert_node", type: "dataframe", attrs: { binding: { source_id: id } } },
+        ],
       },
       person,
     );

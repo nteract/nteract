@@ -15,7 +15,7 @@ export type PageTableAccess = {
   page_id: string;
   title: string;
   can_write: boolean;
-  /** Whether the Page's content has a node for the table that asked. */
+  /** Whether the Page's content shows the table that asked. */
   shows: boolean;
   /** Who owns the Page. For the table's object only, never for a caller. */
   owner: string;

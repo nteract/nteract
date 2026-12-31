@@ -92,7 +92,6 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
     "icons",
     "image-theme-variants",
     "latex-math",
-    "live-table",
     "preserved-markdown-converted",
     "strike",
     "view",
@@ -111,7 +110,6 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
       ["horizontal-rule", "horizontal-rule"],
       ["dataframe", "dataframe"],
       ["view", "view"],
-      ["live-table", "live-table"],
       ["icon", "icons"],
     ],
   );

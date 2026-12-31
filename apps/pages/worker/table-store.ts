@@ -266,14 +266,12 @@ export class TableStore {
     return this.commit(edit, by);
   }
 
-  /** Check `edit` against the table and write it. `ifSeq` refuses it unless the
-   * table is still at that edit. */
+  /** Check `edit` against the table and write it. */
   commit(
     edit: unknown,
     by: {
       actor: TableActor;
       at: number;
-      ifSeq?: number;
       receipt?: { key: string; digest: string };
       undoes?: number;
       requestRows?: number;
@@ -282,10 +280,6 @@ export class TableStore {
   ): Committed {
     return this.#storage.transactionSync(() => {
       const seq = this.seq;
-      if (by.ifSeq !== undefined && by.ifSeq !== seq)
-        throw new TableRefusal(409, "table_changed", "The table changed since you read it.", {
-          seq,
-        });
       const table = this.reader();
       const prepared = prepareTableMutation(table, edit, by.requestRows);
       if (by.positions) restorePositions(prepared, by.positions);

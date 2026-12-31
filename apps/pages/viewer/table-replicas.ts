@@ -1,59 +1,45 @@
 /**
- * The live tables open on this tab: each one's feed (table-feed.ts) beside this
- * person's edits to it (table-edits.ts). A Page session holds one of these, and
- * so does a table's own page. A table stays open until its session closes, so
- * scrolling it away or redrawing it loses nothing.
+ * The live tables open on this tab, each one's feed (table-feed.ts). A Page
+ * session holds one of these, and so does a table's own page. A table stays open
+ * until its session closes, so scrolling it away or redrawing it loses nothing.
  */
-import { asyncScheduler, combineLatest, filter, fromEvent, merge, timer } from "rxjs";
+import { asyncScheduler, filter, fromEvent, merge } from "rxjs";
 import type { Observable, SchedulerLike, Subscription } from "rxjs";
 import { validTableId } from "../shared/tables.ts";
-import { reloadGate } from "./build-freshness.ts";
 import type { ReadableStore } from "./store.ts";
-import { saveTable } from "./table-client.ts";
-import { TableEdits, type SaveTable } from "./table-edits.ts";
+import { placeTable } from "./table-client.ts";
 import { TableFeed, type TableAccess, type TableProjection } from "./table-feed.ts";
 
 export type { TableProjection } from "./table-feed.ts";
 export type HeldTable = {
   table$: Observable<TableProjection>;
   access$: ReadableStore<TableAccess>;
-  edits: TableEdits;
-  /** Ask the object again now, as after sharing the table with this Page. */
+  /** Ask the object again now. */
   wake(): void;
 };
 
-/** How long a saved edit may take to come back on the feed. */
-const ECHO_MS = 3_000;
-
 export class TableReplicas {
-  readonly #tables = new Map<string, HeldTable & { feed: TableFeed }>();
-  readonly #draft: { set(present: boolean): void; stop(): void };
-  readonly #pageId: string | null;
-  readonly #save: SaveTable;
-  readonly #scheduler: SchedulerLike;
+  readonly #tables = new Map<string, TableFeed>();
+  /** The Page they are shown on, or null for a table's own page. */
+  readonly pageId: string | null;
   readonly #feed: (tableId: string) => TableFeed;
+  readonly #place: typeof placeTable;
   readonly #waking: Subscription | undefined;
 
-  constructor(
-    {
-      pageId,
-      save = (edit) => saveTable(edit, pageId),
-      scheduler = asyncScheduler,
-      feed = (tableId) => new TableFeed({ tableId, pageId, scheduler }),
-    }: {
-      /** The Page they are shown on, or null for a table's own page. */
-      pageId: string | null;
-      save?: SaveTable;
-      scheduler?: SchedulerLike;
-      feed?: (tableId: string) => TableFeed;
-    },
-    drafts: Pick<typeof reloadGate, "watchDrafts"> = reloadGate,
-  ) {
-    this.#pageId = pageId;
-    this.#save = save;
-    this.#scheduler = scheduler;
+  constructor({
+    pageId,
+    scheduler = asyncScheduler,
+    feed = (tableId) => new TableFeed({ tableId, pageId, scheduler }),
+    place = placeTable,
+  }: {
+    pageId: string | null;
+    scheduler?: SchedulerLike;
+    feed?: (tableId: string) => TableFeed;
+    place?: typeof placeTable;
+  }) {
+    this.pageId = pageId;
     this.#feed = feed;
-    this.#draft = drafts.watchDrafts();
+    this.#place = place;
     if (typeof document !== "undefined" && typeof window !== "undefined")
       this.#waking = merge(
         fromEvent(document, "visibilitychange").pipe(
@@ -62,74 +48,40 @@ export class TableReplicas {
         fromEvent(window, "online"),
       ).subscribe(() => {
         // One that is live stays so. The rest needn't wait out their timers.
-        for (const { feed } of this.#tables.values()) if (feed.state !== "live") feed.wake();
+        for (const feed of this.#tables.values()) if (feed.state !== "live") feed.wake();
       });
-  }
-
-  get pageId(): string | null {
-    return this.#pageId;
   }
 
   hold(tableId: string): HeldTable | null {
     if (!validTableId(tableId)) return null;
-    const held = this.#tables.get(tableId);
-    if (held) return held;
-    const feed = this.#feed(tableId);
-    let shown = 0;
-    const save: SaveTable = async (edit) => {
-      const outcome = await this.#save(edit);
-      if (outcome.status === "ok" && outcome.seq > shown)
-        timer(ECHO_MS, this.#scheduler).subscribe(() => {
-          if (outcome.seq > shown) feed.wake();
-        });
-      return outcome;
-    };
-    const edits = new TableEdits({ tableId, save, scheduler: this.#scheduler });
-    const entry = {
-      table$: feed.table$,
-      access$: feed.access$,
-      edits,
-      feed,
-      wake: () => feed.wake(),
-    };
-    this.#tables.set(tableId, entry);
-    feed.table$.subscribe((projection) => {
-      // Nothing typed for a deleted table can be saved: it is handed back.
-      if (projection.status === "deleted")
-        edits.synced({ title: "", columns: [], rows: [], seq: shown });
-      if (projection.status !== "ready") return;
-      shown = projection.table.seq;
-      edits.synced(projection.table);
-    });
-    // An edit that exists only here holds back a reload onto a new build.
-    combineLatest([edits.cells$.state$, edits.typing$.state$, edits.working$.state$]).subscribe(
-      () => this.#draft.set(this.unsaved),
-    );
-    feed.start();
-    return entry;
+    let feed = this.#tables.get(tableId);
+    if (!feed) {
+      feed = this.#feed(tableId);
+      this.#tables.set(tableId, feed);
+      feed.start();
+    }
+    return feed;
+  }
+
+  /** Show a table to the readers of this Page. */
+  async place(tableId: string): Promise<void> {
+    if (!this.pageId) throw Error("Open the Page to show the table there.");
+    await this.#place(tableId, this.pageId);
+    this.#tables.get(tableId)?.wake();
   }
 
   /** Whether the Page has shown this person a table. */
   get any(): boolean {
-    return [...this.#tables.values()].some(({ feed }) => feed.state === "live");
-  }
-
-  /** Whether any table holds a value that exists only in this tab. */
-  get unsaved(): boolean {
-    return [...this.#tables.values()].some(({ edits }) => edits.unsaved);
+    return [...this.#tables.values()].some((feed) => feed.state === "live");
   }
 
   /** The Page was admitted again, so access may differ: ask for every table. */
   connected() {
-    for (const { feed } of this.#tables.values()) feed.wake();
+    for (const feed of this.#tables.values()) feed.wake();
   }
 
   close() {
     this.#waking?.unsubscribe();
-    this.#draft.stop();
-    for (const { edits, feed } of this.#tables.values()) {
-      edits.close();
-      feed.close();
-    }
+    for (const feed of this.#tables.values()) feed.close();
   }
 }

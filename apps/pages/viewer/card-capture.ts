@@ -39,7 +39,6 @@ import {
   throttleTime,
   timer,
 } from "rxjs";
-import { pageCard } from "../model/page-card.ts";
 import { defineMachine, reject } from "../shared/machine.ts";
 import { captureAllowed } from "./card-raster.ts";
 
@@ -557,7 +556,7 @@ export function captureCards(
     fetch = globalThis.fetch?.bind(globalThis),
     scheduler,
     loadShell = () => import("./card-shell.ts"),
-    cardOf = pageCard,
+    loadModel = () => import("../model/page-card.ts"),
   }: {
     browser?: CardCaptureBrowserLike;
     fetch?: typeof globalThis.fetch;
@@ -565,7 +564,7 @@ export function captureCards(
     loadShell?: () => Promise<{
       renderCardImages: typeof import("./card-shell.ts").renderCardImages;
     }>;
-    cardOf?: typeof pageCard;
+    loadModel?: () => Promise<{ pageCard: typeof import("../model/page-card.ts").pageCard }>;
   } = {},
 ): () => void {
   const document = browser.document;
@@ -585,8 +584,11 @@ export function captureCards(
 
   let lastVisible: boolean | null = null;
 
+  let model: { pageCard: typeof import("../model/page-card.ts").pageCard } | undefined;
+
   const hashOf = async (doc: PageAutomergeDoc): Promise<string | null> => {
-    const card = await cardOf(doc);
+    model ??= await loadModel();
+    const card = await model.pageCard(doc);
     return card.blocks.length ? card.card_hash : null;
   };
   const start = () => {

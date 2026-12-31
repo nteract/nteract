@@ -115,7 +115,6 @@ export function searchText(node: ReadableNode): string {
     case "dataframe":
       return String(param?.title ?? "").slice(0, DATAFRAME_TITLE_MAX);
     case "view":
-    case "live-table":
       return "";
   }
   if (node.isText) return node.param as string;

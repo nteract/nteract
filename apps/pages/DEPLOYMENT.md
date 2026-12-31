@@ -578,8 +578,8 @@ migration 4 (placement columns on `pages_catalog_pages`, unused now, and
 binding `TABLES`, migration tag `v4`). A rollback must keep exporting the class
 and its binding: on Cloudflare, removing it takes a `deleted_classes` migration
 that erases every table. A rollback build that purges a Page doesn't tell its
-tables, so their rows and slots stay. A build without the `live-table` schema
-feature opens a Page that shows one read-only.
+tables, so their rows and slots stay. A build without live tables says the
+dataframe's source is unavailable.
 
 **Project content document (location shape 2).** A Project's content is its own
 document, not a Page in the tree:

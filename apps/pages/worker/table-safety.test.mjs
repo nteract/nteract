@@ -38,7 +38,7 @@ test("whoever can edit a table can show it on a Page they can edit, and a reader
   const placed = await w.api("member", `/${table}/place`, { on: own });
   assert.deepEqual([placed.status, placed.body.code], [403, "table_read_only"]);
   // A create names its own table, never one that exists.
-  const aimed = await w.api("member", "", { page_id: own, table_id: table, nonce: w.key() });
+  const aimed = await w.edit("member", table, { page_id: own, title: "Mine" });
   assert.notEqual(aimed.status, 200);
   // An editor's agent may, with a key that can't manage sharing.
   await w.role(shared, "editor");
@@ -133,7 +133,7 @@ test("delete_node takes the table off that Page once its last node is gone", asy
     return {
       revision: body.revision,
       ids: body.outline.entries
-        .filter(({ type }) => type === "live-table")
+        .filter(({ type }) => type === "dataframe")
         .map(({ node_id }) => node_id),
     };
   };
@@ -657,16 +657,10 @@ test("only another host may use the slot and page-gone routes", async (t) => {
   assert.equal((await w.read("owner", table)).status, 200);
 });
 
-test("a limit sent as an argument is ignored", async (t) => {
+test("a limit sent as an argument is refused", async (t) => {
   const w = await limited(t, 0);
-  const made = await w.api("owner", "", {
-    page_id: w.on,
-    page_limit: 1_000,
-    nonce: w.key(),
-    title: "T",
-    columns: [],
-  });
-  assert.equal(made.body.code, "table_quota_exceeded");
+  const made = await w.make("owner", w.on, { page_limit: 1_000 });
+  assert.equal(made.body.code, "invalid_arguments");
 });
 
 test("nobody but the owner learns that a table is on a Page they can't open", async (t) => {

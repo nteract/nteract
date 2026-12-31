@@ -296,8 +296,8 @@ const editOperation = {
     remove: { type: "array", items: choice(...MARK_NAMES) },
     all: { ...boolean, description: "format_match: all in node." },
     type: {
-      ...choice(...retypeTargets("paragraph"), "dataframe", "view", "live-table"),
-      description: "set_node (paragraph/heading) or insert_node (dataframe/view/live-table) type.",
+      ...choice(...retypeTargets("paragraph"), "dataframe", "view"),
+      description: "set_node (paragraph/heading) or insert_node (dataframe/view) type.",
     },
     attrs: {
       type: "object",
@@ -307,9 +307,6 @@ const editOperation = {
         title: nullableString,
         media_type: choice(...DATAFRAME_MEDIA_TYPES),
         view_id: string,
-        table_id: string,
-        sort: string,
-        find: string,
         ...Object.fromEntries(
           Object.entries(SETTABLE_ATTRS).map(([name, attr]) => [name, attrSchema(attr)]),
         ),
@@ -664,7 +661,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "edit_table",
-    "Write a live table by row_id; no read or revision needed. To make one, omit table_id: send page_id or project_id, title, columns. insert_node shows it on any Page you can edit, delete_node takes it off. /llms/tables.txt.",
+    "Write a live table by row_id; no read or revision needed. To make one, omit table_id: send page_id or project_id, title, columns. insert_node a dataframe with binding {source_id: table_id} to show it on a Page, delete_node to take it off. /llms/tables.txt.",
     {
       page_id: page,
       project_id: project,

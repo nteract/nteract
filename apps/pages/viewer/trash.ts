@@ -3,7 +3,6 @@
 // into the home route's critical path.
 import { exceptionMessage } from "./error-message.ts";
 import { retireLocalPage } from "./local-catalog.ts";
-import { request } from "./request.ts";
 import {
   applied,
   closeTrashedSessions,
@@ -192,20 +191,13 @@ export type TrashedTablesAnswer = {
 /** Pages one check names (worker/table-tools.ts TRASH_CHECK_PAGES). */
 export const TRASH_CHECK_PAGES = 25;
 
-const fetchTrashedTables = async (page_ids: string[]): Promise<TrashedTablesAnswer[]> => {
-  const { pages } = (await request("/api/tables/trash", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ page_ids }),
-  })) as { pages: TrashedTablesAnswer[] };
-  return pages;
-};
+export type AskTrashedTables = (page_ids: string[]) => Promise<TrashedTablesAnswer[]>;
 
 /** Ask what emptying Trash would delete. A batch that fails counts its Pages as
  * unchecked, so this always answers. */
 export async function checkTrashTables(
   pageIds: readonly string[],
-  ask: (page_ids: string[]) => Promise<TrashedTablesAnswer[]> = fetchTrashedTables,
+  ask: AskTrashedTables,
 ): Promise<TrashTables> {
   const answers: TrashedTablesAnswer[] = [];
   for (let from = 0; from < pageIds.length; from += TRASH_CHECK_PAGES) {

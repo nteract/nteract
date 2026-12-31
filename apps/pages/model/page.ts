@@ -49,15 +49,7 @@ import { deleteListItems, insertListItems } from "./list-items.ts";
 import { REFUSED_FIELDS, setNode } from "./set-node.ts";
 import { listStartWarning } from "./list-start-warning.ts";
 import { insertOperation, insertedTypes, markerType, validAlignment } from "./node-registry.ts";
-import {
-  TABLE_BLOCK,
-  TABLE_ID_PATTERN,
-  TABLE_VIEW_FIELDS,
-  readTableNode,
-  tableViewProblem,
-  validTableId,
-  type TableView,
-} from "../shared/tables.ts";
+import { validTableId } from "../shared/tables.ts";
 import { RESERVED_VIEW_IDS, VIEW_BLOCK, VIEW_ID_PATTERN, validViewId } from "../shared/views.ts";
 import { forOperation, refused } from "./edit-refusals.ts";
 import type { PageDoc } from "../types/pages.d.ts";
@@ -78,8 +70,7 @@ type ImageInput = {
   asset_id?: string;
   dark_asset_id?: string | null;
 };
-type NodeInput = Parameters<typeof dataframeFor>[1] &
-  TableView & { view_id?: string; table_id?: string };
+type NodeInput = Parameters<typeof dataframeFor>[1] & { view_id?: string };
 type EditContext = {
   trace?: EditTraceEntry[];
   touched: string[];
@@ -222,7 +213,7 @@ export function validateImageChange(
     );
 }
 const NODE_INSERTION_USAGE =
-  'insert_node requires type ("dataframe", "view" or "live-table"), attrs ({asset_id or binding, title?, media_type?}, {view_id} or {table_id}), and optional after_node_id';
+  'insert_node requires type ("dataframe" or "view"), attrs ({asset_id or binding, title?, media_type?} or {view_id}), and optional after_node_id';
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 /** The first key of `value` outside `keys`, or undefined. */
@@ -260,18 +251,6 @@ const NODE_INSERTIONS = Object.freeze({
       return null;
     },
     stored: (_pageId: string, attrs: NodeInput) => ({ view_id: attrs.view_id }),
-  },
-  [TABLE_BLOCK]: {
-    problem: (attrs: unknown) => {
-      if (!isPlainObject(attrs)) return "a live-table node's attrs must be {table_id}";
-      const extra = extraKey(attrs, ["table_id", ...TABLE_VIEW_FIELDS]);
-      if (extra !== undefined)
-        return `a live-table node's attrs take table_id, ${TABLE_VIEW_FIELDS.join(", ")}, not ${quoted(extra)}`;
-      return validTableId(attrs.table_id)
-        ? tableViewProblem(attrs)
-        : `attrs.table_id must match ${TABLE_ID_PATTERN}: the table_id edit_table returned`;
-    },
-    stored: (_pageId: string, attrs: NodeInput) => readTableNode(attrs)!,
   },
 });
 /** Why an insert_node operation can't run, checked without a Page: its
@@ -312,7 +291,7 @@ export function insertedViews(operations: readonly Input[]) {
   }
   return views;
 }
-/** The ids of the live tables a Page's own nodes show, each once. */
+/** The ids of the live tables a Page's dataframes show, each once. */
 export const placedTables = (doc: PageDoc): string[] => placedIds(doc, tablesIn);
 /** The ids of the views placed in a Page, in order, each once. */
 export const placedViews = (doc: PageDoc): string[] => placedIds(doc, viewsIn);
@@ -333,15 +312,11 @@ function markerAttributes(spans: readonly A.Span[], type: string, name: string):
 }
 const viewsIn = (spans: readonly A.Span[]) =>
   markerAttributes(spans, VIEW_BLOCK, "view_id").filter(validViewId);
-/** The ids of the live tables among `spans`: ones with a marker, and ones a
- * dataframe reads. */
+/** The ids of the live tables that dataframes among `spans` read. */
 const tablesIn = (spans: readonly A.Span[]) =>
-  [
-    ...markerAttributes(spans, TABLE_BLOCK, "table_id"),
-    ...markerAttributes(spans, DATAFRAME_BLOCK, "binding").map((binding) =>
-      String((binding as { source_id?: unknown } | undefined)?.source_id),
-    ),
-  ].filter(validTableId);
+  markerAttributes(spans, DATAFRAME_BLOCK, "binding")
+    .map((binding) => String((binding as { source_id?: unknown } | undefined)?.source_id))
+    .filter(validTableId);
 /** The stored assets a batch's node-creating operations name, for the host
  * to check before the change (`apply` can't await). Each operation is
  * validated first; an invalid one throws. Driven by insertOperation in
@@ -384,9 +359,8 @@ export function insertedAssets(operations: readonly Input[], pageId: string) {
       validateNodeInsertion(op);
       continue;
     }
-    // A view or a live table names no asset. insertedViews lists the views to
-    // check; the gateway puts each table on the Page first (table-tools.ts).
-    if (insert.view || op.type === TABLE_BLOCK) {
+    // A view names no asset; insertedViews lists the views to check.
+    if (insert.view) {
       validateNodeInsertion(op);
       continue;
     }
@@ -1032,7 +1006,7 @@ function deleteNode(
       deleted: count,
     }),
     type,
-    // The live tables whose nodes went, for the host to take off the Page
+    // The live tables whose dataframes went, for the host to take off the Page
     // (worker/table-tools.ts unplaceDeletedTables).
     ...(tables.size && { table_ids: [...tables] }),
   };

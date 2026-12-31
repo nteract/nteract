@@ -1,8 +1,5 @@
 /** Requests a tab sends to a live table's object (worker/table-tools.ts). */
 import { request } from "./request.ts";
-import type { Cell } from "./table-cell-machine.ts";
-import type { TableEdit, TableSaveOutcome } from "./table-edits.ts";
-import type { TableRequest } from "./table-history.ts";
 
 export type TableEditor = { principal: string; name: string | null; agent: string | null };
 export type TableHistoryEntry = {
@@ -26,50 +23,12 @@ export type TablePlace = {
 };
 export type TablePlaces = { owner: boolean; places: TablePlace[]; hidden: number };
 
-const post = (path: string, body: unknown, keepalive = false) => {
-  const text = JSON.stringify(body);
-  return request(`/api/tables${path}`, {
+const post = (path: string, body: unknown) =>
+  request(`/api/tables${path}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: text,
-    // Browsers cap the bodies that outlive a tab at 64 KiB.
-    ...(keepalive && text.length < 16_384 && { keepalive: true }),
+    body: JSON.stringify(body),
   });
-};
-
-/** Make a table on a Page. The same nonce makes the same table. */
-export const createTable = (pageId: string, nonce: string, edit: TableRequest) =>
-  post("", { page_id: pageId, nonce, ...edit }) as Promise<{ table_id: string; seq: number }>;
-
-export async function saveTable(
-  { table_id: tableId, ...edit }: TableEdit,
-  pageId: string | null,
-): Promise<TableSaveOutcome> {
-  try {
-    const answer = (await post(
-      `/${tableId}`,
-      { ...edit, ...(pageId && { page_id: pageId }) },
-      true,
-    )) as { seq?: unknown } | null;
-    return { status: "ok", seq: Number(answer?.seq ?? 0) };
-  } catch (error) {
-    const refusal = error as {
-      status?: number;
-      code?: unknown;
-      message?: string;
-      current?: Cell;
-      seq?: number;
-    };
-    const message = refusal.message || "The table couldn't be saved.";
-    if (refusal.code === "cell_changed")
-      return { status: "changed", current: refusal.current ?? null };
-    if (refusal.code === "table_changed") return { status: "moved", seq: refusal.seq ?? 0 };
-    const { status } = refusal;
-    if (status === undefined || status === 401 || status === 429 || status >= 500)
-      return { status: "retryable", message };
-    return { status: "refused", message };
-  }
-}
 
 /** Show a table to a Page's readers. */
 export const placeTable = (tableId: string, pageId: string) =>

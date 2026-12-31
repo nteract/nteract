@@ -425,7 +425,7 @@ ${part.authErrorItems}
 - dataset_not_found (404): missing asset_id on this Page or asset_from source.
 - source_not_readable (403), not_a_dataset (415, Parquet only), dataset_too_large (413, >5 MiB), too_many_copies (400, max 8/batch).
 - Sources & views: invalid_source (400; JSON >1 MiB can 413), source_not_found (404), stale_source (409, returns current \`source_revision\`), modified_source (409, local edits; pass \`replace_modified: true\` to replace), invalid_view, unknown_source, unknown_source_revision, view_limit (400), view_not_found (404), stale_view (409), unknown_view (400), view_unavailable (503, retryable:true), document_conflict (409).
-- Live tables: invalid_table, invalid_cell, unknown_column (400), table_not_found, row_not_found, table_change_not_found (404), cell_changed, table_changed, column_type_mismatch, table_full (409), table_deleted (410), table_too_large (413, read it in parts), table_quota_exceeded (409, \`limit\` and \`count\`), table_owner_quota_exceeded (409, \`limit\`), table_read_only, table_delete_forbidden (403), table_rate_limited (429, retry after \`retry_after_ms\`), table_unavailable (503, retry). See /llms/tables.txt.
+- Live tables: invalid_table, invalid_cell, unknown_column (400), table_not_found, row_not_found, table_change_not_found (404), cell_changed, column_type_mismatch, table_full (409), table_deleted (410), table_too_large (413, read it in parts), table_quota_exceeded (409, \`limit\` and \`count\`), table_owner_quota_exceeded (409, \`limit\`), table_read_only, table_delete_forbidden (403), table_rate_limited (429, retry after \`retry_after_ms\`), table_unavailable (503, retry). See /llms/tables.txt.
 - Uploads: unsupported_file_download_host (400), invalid_file_download_url (400; see \`/llms/assets-and-sources.txt\`), unsupported_media_type (415), request_canceled (408), upload_capability_expired (401), upload_capability_invalid (401), upload_mismatch (400).
 - Reads: invalid_read_selector, invalid_change_selector, read_target_not_found, ambiguous_section, comment_not_found, read_revision_changed, read_budget_exceeded, changes_budget_exceeded, read_metadata_budget_exceeded, mcp_request_id_too_large (413), search_unavailable (404, search off), search_scope_unavailable (404, Project not owned).
 - Sharing: company_email_proof_required (403), organization_proof_required (403), member_search_unavailable (404/503), member_not_found (404), link_audience_set (409).
@@ -1084,10 +1084,11 @@ function tablesGuide({ origin }: GuideContext) {
 
 A live table is rows with stable IDs and typed columns, stored on its own. Any
 number of Pages can show it, and it has a page of its own at \`/t/<table_id>\`.
-People edit its cells while agents write it with \`edit_table\`. Use one for data
-that changes a row at a time, and for charts or views that follow it. Use a
-Markdown table for a few fixed rows, and a Parquet source for data that arrives
-whole.
+Agents write it with \`edit_table\`. People read it, sort it and filter it, and
+can undo an edit from its history. Use one for a log or any data that grows a row
+at a time, so the Page doesn't grow with it, and for charts or views that follow
+it. Use a Markdown table for a few fixed rows, which people can edit in place, and
+a Parquet source for data that arrives whole.
 
 ## Create and place
 
@@ -1104,12 +1105,13 @@ The answer holds the new \`table_id\` (\`tbl_…\`). Place it on that Page with
 \`edit_page\`:
 
 \`\`\`json
-{"op":"insert_node","type":"live-table","attrs":{"table_id":"tbl_…","sort":"-score"},"after_node_id":"<node_id>"}
+{"op":"insert_node","type":"dataframe","attrs":{"binding":{"source_id":"tbl_…"}},"after_node_id":"<node_id>"}
 \`\`\`
 
-\`sort\` (a column_id, \`-\` first for descending) and \`find\` set how that Page
-shows the table, and change nothing in it. The node is an editable grid. For
-anything else, write a view of the rows.
+Place it once. Later rows need only \`edit_table\`: every open Page shows them as
+they land. Rows show in table order, new ones last unless \`after_row_id\` says
+otherwise (null puts one first). Each reader can sort, filter and see column
+summaries. Markdown cells show their source text there, so keep them short.
 
 ## Draw it your way
 
@@ -1137,13 +1139,10 @@ export const render = createRender(function Runs() {
 A row has \`row_id\`, then each column by its name, not its column_id. A name used
 twice gets a number (\`Score_2\`). Numbers, dates and checkboxes arrive as numbers,
 Dates and booleans, and an empty cell as null. Markdown is its source text. Leave
-out \`revision\` and \`as\`. A view only reads: people edit in the grid or at
-\`/t/<table_id>\`. The Page needs no node for the table itself.
+out \`revision\` and \`as\`. A view only reads. The Page needs no dataframe of the
+table as well.
 
-For sorting, filters and column summaries over many rows, insert a dataframe:
-\`{"op":"insert_node","type":"dataframe","attrs":{"binding":{"source_id":"tbl_…"}}}\`.
-
-A view or dataframe shows the table to that Page's readers, as its node does.
+A view or dataframe shows the table to that Page's readers.
 Only an open Page draws one: a preview made without opening it has no rows.
 
 ## Who can see it
@@ -1157,7 +1156,7 @@ Anyone who can edit a table can show it on any Page they can edit. That Page's r
 the person when the Page has readers the table doesn't. If you reach a table only
 through such a Page, send its \`page_id\` with the \`table_id\`.
 
-To stop showing it, delete its node there with \`edit_page\` \`delete_node\`. Once
+To stop showing it, delete its dataframe or view there with \`edit_page\` \`delete_node\`. Once
 the last one is gone, the answer lists the table in \`unshared_tables\`. The table
 stays where it belongs, and \`read_table\` with the \`project_id\` or \`page_id\`
 still lists it.
@@ -1196,8 +1195,8 @@ a Page revision first.
   written or not.
 - \`delete_rows\` takes row IDs. An ID already gone is ignored.
 
-A column you leave out of \`cells\` keeps its value, so a person's edit to
-another cell of the row survives. \`null\` clears a cell. Cells that already
+A column you leave out of \`cells\` keeps its value, so another agent's edit to
+the rest of the row survives. \`null\` clears a cell. Cells that already
 hold your value are skipped, so resending a whole table writes only the
 differences. Send many rows in one edit: edits in quick succession are refused
 with \`table_rate_limited\`. Wait \`retry_after_ms\`, then send the same one again. The receipt counts rows \`inserted\`, \`updated\`, \`unchanged\` and
@@ -1238,7 +1237,7 @@ name used twice gets a number (\`score_2\`). Send the \`ETag\` back as
 \`If-None-Match\` to get \`304\` until the table changes. Over
 ${TABLE_LIMITS.wholeBytes / 2 ** 20} MiB of cells it answers \`table_too_large\`: page through \`read_table\`.
 
-\`read_page\` shows a placed table as \`[Live table: <table_id>]\`. Its rows are
+\`read_page\` shows a placed table as \`[Dataframe: <title>; source: <table_id>]\`. Its rows are
 not in the Page's text, search or \`read_page_changes\`.
 ${relatedGuides(origin, ["/llms/editing.txt", "/llms/errors.txt"])}`;
 }

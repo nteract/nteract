@@ -2274,9 +2274,7 @@ const gateway = {
           forwarded(request, "/internal/view-state", await readJson(request)),
         );
       }
-      const table = await tableRoute(request, env, url.pathname, (identity) =>
-        tableLimit(env, identity),
-      );
+      const table = await tableRoute(request, env, url.pathname);
       if (table) return table;
       const cardImageRoute = url.pathname.match(
         /^\/api\/pages\/([^/]+)\/card-image(?:\/([^/]+))?$/,
