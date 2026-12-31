@@ -12,7 +12,11 @@ import { prepareQueuedPagesSecrets } from "./sts-secrets.ts";
 import { pageDocument } from "./page-document.ts";
 import type { DurableObjectState, WebSocket as WorkerSocket } from "@cloudflare/workers-types";
 import * as A from "@automerge/automerge";
-import { documentFeatures, unsupportedFeatures } from "../model/schema-features.ts";
+import {
+  documentFeatures,
+  requireSupportedSchema,
+  unsupportedFeatures,
+} from "../model/schema-features.ts";
 import { commentsMigrated } from "../model/comments.ts";
 import { SourceBytesCache } from "./source-bytes.ts";
 import { viewDocUuid } from "../shared/document-ids.ts";
@@ -234,6 +238,9 @@ export class Page {
   declare sourcesUuid?: string;
   declare stateUuid?: string;
   declare stateHandle?: HostHandle;
+  // Browser patches and journaled tool writes share the Page queue. Only a
+  // fresh document or successful full recovery proves this handle is current.
+  private recoveredState?: HostHandle;
   declare stateRate?: StateRateLimiter;
   declare projectAccessResolutions?: WeakMap<object, ProjectAccessResolution>;
   declare projectLease?: ProjectLease;
@@ -990,19 +997,21 @@ export class Page {
     this.observeActivity();
     // Journal recovery writes; a boot the runtime gave up on stops here.
     this.assertNotAbandoned();
-    try {
-      await recoverDocumentMutations(this.ctx.storage, this.handle, () => this.flush());
-    } catch (error) {
-      if (isHistoryCapacityError(error)) {
-        // Capacity is checked on a clone before any pending edit reaches the
-        // serving handle. Preserve accepted history and the unresolved intent.
-        this.recoveryBlocked = {
-          code: "page_recovery_blocked",
-          pending: true,
-          message:
-            "A pending edit exceeds this Page's history capacity. Accepted content is available read-only.",
-        };
-      } else throw error;
+    if (this.pageEditable()) {
+      try {
+        await recoverDocumentMutations(this.ctx.storage, this.handle, () => this.flush());
+      } catch (error) {
+        if (isHistoryCapacityError(error)) {
+          // Preserve accepted history and any unresolved pending intent when a
+          // replayed edit exceeds this Page's history capacity.
+          this.recoveryBlocked = {
+            code: "page_recovery_blocked",
+            pending: true,
+            message:
+              "A pending edit exceeds this Page's history capacity. Accepted content is available read-only.",
+          };
+        } else throw error;
+      }
     }
     await this.loadComments();
     await this.sourcesEvent({ type: "boot", recorded: recordNamesSources(this.metadata) });
@@ -1036,7 +1045,13 @@ export class Page {
       // it again.
       await this.releasingTolerated(viewId, { type: "boot", recorded: true });
       const doc = this.viewDoc(viewId);
-      if (!opened && doc && doc.revision === undefined && this.pageEditable())
+      if (
+        !opened &&
+        doc &&
+        doc.revision === undefined &&
+        this.pageEditable() &&
+        !this.views?.get(viewId)?.recoveryDeferred
+      )
         await this.releasingTolerated(viewId, { type: "release" });
       this.forgetIdleView(viewId);
     }
@@ -1518,7 +1533,7 @@ export class Page {
     if (this.commentsHandle || !this.commentsUuid) return;
     this.commentsHandle = await this.importDerived(COMMENTS_MODULE, this.commentsUuid);
     this.assertNotAbandoned();
-    if (this.pageEditable()) {
+    if (this.pageEditable() && !unsupportedFeatures(this.commentsHandle.doc()).length) {
       try {
         await recoverDocumentMutations(
           this.ctx.storage,
@@ -1610,13 +1625,19 @@ export class Page {
         );
         this.assertNotAbandoned();
         if (effect === "load") {
-          if (this.pageEditable())
-            await recoverDocumentMutations(
-              this.ctx.storage,
-              this.sourcesHandle,
-              () => this.flush(),
-              SOURCES_DOC,
-            );
+          if (this.pageEditable()) {
+            try {
+              await recoverDocumentMutations(
+                this.ctx.storage,
+                this.sourcesHandle,
+                () => this.flush(),
+                SOURCES_DOC,
+              );
+            } catch (error) {
+              if (isHistoryCapacityError(error)) logFailure(error, "sources-recovery");
+              else throw error;
+            }
+          }
           return { type: "loaded" };
         }
         await loadedPageValue(this.plain, "sync host").flush([documentId]);
@@ -1689,12 +1710,18 @@ export class Page {
     );
     this.assertNotAbandoned();
     if (this.pageEditable()) {
-      await recoverDocumentMutations(
-        this.ctx.storage,
-        this.stateHandle,
-        () => this.flush(),
-        STATE_MODULE.kind,
-      );
+      try {
+        await recoverDocumentMutations(
+          this.ctx.storage,
+          this.stateHandle,
+          () => this.flush(),
+          STATE_MODULE.kind,
+        );
+        this.recoveredState = this.stateHandle;
+      } catch (error) {
+        if (isHistoryCapacityError(error)) logFailure(error, "state-recovery");
+        else throw error;
+      }
       this.assertNotAbandoned();
     }
   }
@@ -1723,12 +1750,14 @@ export class Page {
     await this.ctx.storage.put("host/state", { format: WRITTEN_FORMATS[STATE_MODULE.type] });
     await this.ctx.storage.sync();
     this.stateHandle = handle;
+    this.recoveredState = handle;
     return handle;
   }
 
   /** Forget the shared state document when the Page is purged or dropped. */
   dropState() {
     this.stateHandle = undefined;
+    this.recoveredState = undefined;
   }
 
   /** The types this Page's views declare for channel `name`. A view whose
@@ -1758,6 +1787,29 @@ export class Page {
     if (pageState(this.metadata) !== "active" || this.recoveryBlocked)
       throw new HttpError(403, "Cannot update view state on this Page");
     this.chargeStateRate(identity.principal, request.view_id ?? request.channel ?? "page");
+    requireSupportedSchema(loadedPageValue(this.handle, "document handle").doc());
+    // Recover any deferred pending `pages.state` journal intents before
+    // preparing a browser state write so a smaller browser patch cannot
+    // overtake an unrecovered intent and fork `seq`.
+    if (this.stateHandle && this.recoveredState !== this.stateHandle) {
+      try {
+        await recoverDocumentMutations(
+          this.ctx.storage,
+          this.stateHandle,
+          () => this.flush(),
+          STATE_MODULE.kind,
+        );
+        this.recoveredState = this.stateHandle;
+      } catch (error) {
+        if (isHistoryCapacityError(error))
+          throw new HttpError(
+            409,
+            "A pending view-state edit exceeds history capacity.",
+            "page_recovery_blocked",
+          );
+        throw error;
+      }
+    }
     const viewRecord =
       request.view_id !== undefined
         ? readView(this.viewDoc(request.view_id), request.view_id)
@@ -1930,13 +1982,22 @@ export class Page {
         entry.handle = await this.importDerived(VIEW_MODULE, entry.uuid);
         this.assertNotAbandoned();
         if (effect === "load") {
-          if (this.pageEditable())
-            await recoverDocumentMutations(
-              this.ctx.storage,
-              entry.handle,
-              () => this.flush(),
-              keyedDoc(VIEW_MODULE, viewId),
-            );
+          entry.recoveryDeferred = false;
+          if (this.pageEditable()) {
+            try {
+              await recoverDocumentMutations(
+                this.ctx.storage,
+                entry.handle,
+                () => this.flush(),
+                keyedDoc(VIEW_MODULE, viewId),
+              );
+            } catch (error) {
+              if (isHistoryCapacityError(error)) {
+                entry.recoveryDeferred = true;
+                logFailure(error, "view-recovery");
+              } else throw error;
+            }
+          }
           return { type: "loaded" };
         }
         await loadedPageValue(this.plain, "sync host").flush([derivedDocumentId(entry.uuid)]);
@@ -3000,8 +3061,15 @@ export class Page {
     return pageTools.writeView(this, request, identity, body);
   }
 
-  writeViewState(request: Request, identity: PageIdentity, body: PageToolCall) {
-    return pageTools.writeViewState(this, request, identity, body);
+  async writeViewState(request: Request, identity: PageIdentity, body: PageToolCall) {
+    try {
+      return await pageTools.writeViewState(this, request, identity, body);
+    } catch (error) {
+      // A rejected put can still leave a durable intent. Replaying an older
+      // receipt cannot prove it settled, so only recovery restores the proof.
+      this.recoveredState = undefined;
+      throw error;
+    }
   }
 
   /** Owner or a valid viewer/editor grant on the deleted metadata. A role

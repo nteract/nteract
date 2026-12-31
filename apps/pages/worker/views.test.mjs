@@ -19,6 +19,7 @@ import { commentsDocUuid, commentsDocumentId } from "./comments-store.ts";
 import { derivedDocumentId, sourcesDocUuid, viewDocumentId } from "../shared/document-ids.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { decodeFrame, encodeFrame, framePipe } from "../sync/wire.ts";
+import { DocStore } from "../sync/doc-store.ts";
 import { until } from "../sync/test-helpers.mjs";
 import { Storage, pageId } from "./trash-fixture.mjs";
 import { Page } from "./index.ts";
@@ -1158,6 +1159,261 @@ test("a pending view intent the Page's stamp now refuses stays pending, the Page
   assert.equal(retried.status, 409, JSON.stringify(retried.body));
   assert.equal(retried.body.code, "unsupported_schema_feature");
   assert.equal(await pending(), 1);
+});
+
+test("a pending primary Page edit under an unsupported stamp stays pending, the Page boots, retry gets 409, and completed receipts replay", async (t) => {
+  const h = await viewsHost(t);
+  const initial = await h.tool(h.host, "read_page", { include_content: false });
+  // Complete one edit first so we can confirm completed receipts still replay.
+  const completedArgs = {
+    revision: initial.body.revision,
+    nonce: "completed-before-stamp",
+    operations: [{ op: "set_title", title: "Committed Title" }],
+  };
+  const completed = await h.tool(h.host, "edit_page", completedArgs);
+  assert.equal(completed.status, 200, JSON.stringify(completed.body));
+
+  h.storage.crashes.push({
+    test: (name, value) => name.startsWith("host/operation/") && value?.pending === true,
+    before: false,
+  });
+  const pendingArgs = {
+    revision: completed.body.revision,
+    nonce: "pending-title-edit",
+    operations: [{ op: "set_title", title: "Interrupted Title" }],
+  };
+  assert.equal((await h.tool(h.host, "edit_page", pendingArgs)).status, 500);
+  const pending = async () =>
+    [...(await h.storage.list({ prefix: "host/operation/" })).values()].filter(
+      (entry) => entry.pending === true,
+    ).length;
+  assert.equal(await pending(), 1);
+  await stampFuture(h.host);
+  await h.host.flush();
+
+  const restarted = h.page();
+  const read = await h.tool(restarted, "read_page", { include_content: false });
+  assert.equal(read.status, 200, JSON.stringify(read.body));
+  assert.equal(read.body.title, "Committed Title");
+  assert.equal(await pending(), 1, "pending Page edit stays pending");
+
+  // Exact retry of the pending edit gets 409 unsupported_schema_feature (not 500).
+  const retried = await h.tool(restarted, "edit_page", pendingArgs);
+  assert.equal(retried.status, 409, JSON.stringify(retried.body));
+  assert.equal(retried.body.code, "unsupported_schema_feature");
+  assert.equal(await pending(), 1);
+
+  // Completed receipt still replays cleanly.
+  const replayed = await h.tool(restarted, "edit_page", completedArgs);
+  assert.equal(replayed.status, 200, JSON.stringify(replayed.body));
+  assert.equal(replayed.body.revision, completed.body.revision);
+});
+
+test("a pending comment edit under a comments-only or Page-wide unsupported stamp stays pending and retry gets 409", async (t) => {
+  const h = await viewsHost(t);
+  const read = await h.tool(h.host, "read_page", { include_content: true });
+  h.storage.crashes.push({
+    test: (name, value) => name.startsWith("host/operation/") && value?.pending === true,
+    before: false,
+  });
+  const commentArgs = {
+    revision: read.body.revision,
+    action: "add",
+    node_id: read.body.outline.entries[0].node_id,
+    body: "Pending comment",
+    nonce: "pending-comment-edit",
+  };
+  assert.equal((await h.tool(h.host, "manage_page_comment", commentArgs)).status, 500);
+  await h.host.commentsHandle.change((d) => {
+    d.schema = { features: ["future-comment-only"] };
+  });
+  await h.host.flush();
+
+  const restarted = h.page();
+  const after = await h.tool(restarted, "read_page", { include_content: false });
+  assert.equal(after.status, 200, JSON.stringify(after.body));
+  const retried = await h.tool(restarted, "manage_page_comment", commentArgs);
+  assert.equal(retried.status, 409, JSON.stringify(retried.body));
+  assert.equal(retried.body.code, "unsupported_schema_feature");
+
+  // Also cover standalone comment retry when the Page itself has an unsupported stamp.
+  const h2 = await viewsHost(t);
+  const read2 = await h2.tool(h2.host, "read_page", { include_content: true });
+  h2.storage.crashes.push({
+    test: (name, value) => name.startsWith("host/operation/") && value?.pending === true,
+    before: false,
+  });
+  const commentArgs2 = {
+    revision: read2.body.revision,
+    action: "add",
+    node_id: read2.body.outline.entries[0].node_id,
+    body: "Pending comment on stamped Page",
+    nonce: "pending-comment-page-stamp",
+  };
+  assert.equal((await h2.tool(h2.host, "manage_page_comment", commentArgs2)).status, 500);
+  await stampFuture(h2.host);
+  await h2.host.flush();
+
+  const restarted2 = h2.page();
+  assert.equal((await h2.tool(restarted2, "read_page", { include_content: false })).status, 200);
+  const retried2 = await h2.tool(restarted2, "manage_page_comment", commentArgs2);
+  assert.equal(retried2.status, 409, JSON.stringify(retried2.body));
+  assert.equal(retried2.body.code, "unsupported_schema_feature");
+});
+
+test("a pending move_nodes companion retry under a comments-only unsupported stamp gets 409 instead of bypassing the gate", async (t) => {
+  const h = await viewsHost(t);
+  const added = await h.tool(h.host, "edit_page", {
+    revision: (await h.tool(h.host, "read_page", { include_content: false })).body.revision,
+    nonce: "add-second-block",
+    operations: [{ op: "insert_markdown", markdown: "Second paragraph for move" }],
+  });
+  assert.equal(added.status, 200, JSON.stringify(added.body));
+  const read = await h.tool(h.host, "read_page", { include_content: true });
+  const [, secondNode] = read.body.outline.entries.map((entry) => entry.node_id);
+  const comment = await h.tool(h.host, "manage_page_comment", {
+    revision: read.body.revision,
+    action: "add",
+    node_id: secondNode,
+    body: "Anchored on second node",
+    nonce: "anchor-for-move",
+  });
+  assert.equal(comment.status, 200, JSON.stringify(comment.body));
+
+  // Interrupt a move_nodes edit right after journaling primary + companion changes.
+  h.storage.crashes.push({
+    test: (name, value) => name.startsWith("host/operation/") && value?.pending === true,
+    before: false,
+  });
+  const moveArgs = {
+    revision: (await h.tool(h.host, "read_page", { include_content: false })).body.revision,
+    nonce: "pending-move-companion",
+    operations: [{ op: "move_nodes", node_id: secondNode, after_node_id: null }],
+  };
+  assert.equal((await h.tool(h.host, "edit_page", moveArgs)).status, 500);
+  await h.host.commentsHandle.change((d) => {
+    d.schema = { features: ["future-comment-only"] };
+  });
+  await h.host.flush();
+
+  const restarted = h.page();
+  assert.equal((await h.tool(restarted, "read_page", { include_content: false })).status, 200);
+  const retried = await h.tool(restarted, "edit_page", moveArgs);
+  assert.equal(retried.status, 409, JSON.stringify(retried.body));
+  assert.equal(retried.body.code, "unsupported_schema_feature");
+});
+
+test("derived-doc history_capacity on boot recovery defers without blocking Page reads, preserves completed replays, and keeps uninitialized view slots", async (t) => {
+  const h = await viewsHost(t);
+  const initialViewArgs = {
+    revision: (await h.tool(h.host, "read_page", { include_content: false })).body.revision,
+    nonce: "completed-view-before-cap",
+    operations: [{ op: "set_view", ...chart() }],
+  };
+  const completedView = await h.tool(h.host, "edit_page", initialViewArgs);
+  assert.equal(completedView.status, 200, JSON.stringify(completedView.body));
+  const viewTree = treeOf(await viewDocumentId(pageId, "daily"));
+  const sourcesTree = treeOf(derivedDocumentId(await sourcesDocUuid(pageId)));
+
+  // Create pending intents on view, sources, and a brand-new fresh view slot.
+  const r1 = await h.tool(h.host, "read_page", { include_content: false });
+  h.storage.crashes.push({
+    test: (name, value) => name.startsWith("host/operation/") && value?.pending === true,
+    before: false,
+  });
+  assert.equal(
+    (
+      await h.tool(h.host, "edit_page", {
+        revision: r1.body.revision,
+        nonce: "pending-view-cap",
+        operations: [{ op: "set_view", ...chart({ title: "Cap Renamed", view_revision: "1" }) }],
+      })
+    ).status,
+    500,
+  );
+  h.storage.crashes.push({
+    test: (name, value) => name.startsWith("host/operation/") && value?.pending === true,
+    before: false,
+  });
+  assert.equal(
+    (
+      await h.tool(h.host, "edit_page", {
+        revision: r1.body.revision,
+        nonce: "pending-source-cap",
+        operations: [
+          {
+            op: "set_source",
+            source_id: "usage",
+            name: "Usage",
+            asset_id: first,
+            source_revision: "2",
+          },
+        ],
+      })
+    ).status,
+    500,
+  );
+  const freshViewTree = treeOf(await viewDocumentId(pageId, "fresh"));
+  h.storage.crashes.push({
+    test: (name, value) => name.startsWith("host/operation/") && value?.pending === true,
+    before: false,
+  });
+  assert.equal(
+    (
+      await h.tool(h.host, "edit_page", {
+        revision: r1.body.revision,
+        nonce: "pending-fresh-view-cap",
+        operations: [{ op: "set_view", ...chart({ view_id: "fresh", title: "Fresh" }) }],
+      })
+    ).status,
+    500,
+  );
+
+  // Scale derived manifests to 16 MiB so boot recovery hits history_capacity.
+  const manifest = DocStore.prototype.manifest;
+  t.mock.method(DocStore.prototype, "manifest", function (id) {
+    const value = manifest.call(this, id);
+    if ((id === viewTree || id === freshViewTree || id === sourcesTree) && value) {
+      return { ...value, snapshot: { ...value.snapshot, bytes: 16 * 1024 * 1024 } };
+    }
+    return value;
+  });
+
+  const restarted = h.page();
+  const read = await h.tool(restarted, "read_page", { views: true, sources: true });
+  assert.equal(read.status, 200, JSON.stringify(read.body));
+  assert.equal(read.body.recovery, undefined, "Page body is not marked recoveryBlocked");
+  assert.equal(read.body.views.length, 1, "existing view stays readable");
+  assert.equal(read.body.views[0].title, "Daily usage");
+  assert.ok(
+    await h.storage.get("host/view/fresh"),
+    "uninitialized view slot with deferred pending intent is not released",
+  );
+
+  // Completed receipt on view still replays despite the later deferred intent.
+  const replayedView = await h.tool(restarted, "edit_page", initialViewArgs);
+  assert.equal(replayedView.status, 200, JSON.stringify(replayedView.body));
+
+  // A brand-new write to the deferred view fails rather than overtaking the pending intent.
+  const newViewWrite = await h.tool(restarted, "edit_page", {
+    revision: read.body.revision,
+    nonce: "new-view-over-deferred",
+    operations: [{ op: "set_view", ...chart({ title: "Overtake", view_revision: "1" }) }],
+  });
+  assert.equal(newViewWrite.status, 409);
+  assert.equal(newViewWrite.body.code, "page_recovery_blocked");
+  const newSourceWrite = await h.tool(restarted, "edit_page", {
+    revision: read.body.revision,
+    nonce: "new-source-over-deferred",
+    operations: [{ op: "delete_source", source_id: "usage", source_revision: "2" }],
+  });
+  assert.equal(newSourceWrite.status, 409);
+  assert.equal(newSourceWrite.body.code, "page_recovery_blocked");
+
+  const pendingEntries = [...(await h.storage.list({ prefix: "host/operation/" })).values()].filter(
+    (entry) => entry.pending === true,
+  );
+  assert.equal(pendingEntries.length, 3, "all three pending derived intents stay pending");
 });
 
 test("saved previews are writer-only Page images, current on connect and explicit agent reads", async (t) => {
