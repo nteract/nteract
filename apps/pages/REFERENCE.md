@@ -2968,9 +2968,13 @@ nobody else, whoever holds another place.
 - A node that names a table which isn't on that Page, as after a paste or a copy,
   shares nothing. Someone who can open the table by other means sees it there
   with a notice.
-- Removing a node leaves the table on the Page's list. The owner takes it off with
-  `/api/tables/<id>/place` and `remove: true`, which closes every open socket so
-  each is admitted again. No control in the browser does this.
+- An agent takes a table off a Page as it put it there, through `edit_page`: once
+  `delete_node` removes its last node, the host takes it off for the owner. The
+  receipt lists it in `unshared_tables`, or in `still_shared` with the refusal's
+  `code`. Every open socket closes, so each is admitted again.
+- A person deleting the node in the browser leaves the table on the Page's list,
+  since undo or a paste may bring the node back. No control in the browser takes
+  it off; `/api/tables/<id>/place` with `remove: true` does.
 - A table always has a Page. Taking it off its last one is refused with
   `409 table_last_place`.
 - A caller with no access is told what a caller naming no table is told:

@@ -14,6 +14,7 @@ import {
   createPageData,
   initializePage,
   orderedBlockIds,
+  placedTables,
   projectPage,
 } from "./page.ts";
 import { projectReadChanges } from "./read-changes.ts";
@@ -942,6 +943,7 @@ test("every reader draws a marker value this build can't read as a notice, and d
         );
       else assert.match(name, /a map|missing|not a map|image/, name);
       A.change(A.clone(doc), (draft) => assert.equal(repairBlockMarkers(draft, id), false, name));
+      assert.deepEqual(placedTables(doc), [], name);
       const ids = nodeAddresses(doc, id);
       const target = stored.isEmbed ? ids[0] : ids[1];
       if (target) {

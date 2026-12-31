@@ -222,7 +222,13 @@ import { SOCIAL_CARD_PATH } from "../shared/social-card.ts";
 import { siteShellResponse, socialCard, socialCardResponse } from "./site-tags.ts";
 import { outputFrameAssets } from "./output-frame-config.ts";
 import { libraryCatalogResponse } from "./library-catalog.ts";
-import { TABLE_OPERATIONS, placeInsertedTables, tableRoute, tableTool } from "./table-tools.ts";
+import {
+  TABLE_OPERATIONS,
+  placeInsertedTables,
+  tableRoute,
+  tableTool,
+  unplaceDeletedTables,
+} from "./table-tools.ts";
 
 type Args = Record<string, unknown>;
 type Identity = Awaited<ReturnType<typeof authenticate>>;
@@ -811,6 +817,23 @@ async function invoke(
             return bufferedResponse(await withRepeatSafety(unplaced, safe, signal), signal);
           }
           await unplaced?.body?.cancel();
+          if (
+            Array.isArray(inserted) &&
+            inserted.some((op) => isMap(op) && op.op === "delete_node")
+          ) {
+            const { status } = response;
+            const receipt = responseRecord(await readResponseJson(response, signal));
+            const settled = await unplaceDeletedTables(
+              request,
+              env,
+              pageId,
+              receipt.result,
+              signal,
+            );
+            if (settled instanceof Response)
+              return bufferedResponse(await withRepeatSafety(settled, safe, signal), signal);
+            response = json({ ...receipt, ...settled }, status);
+          }
         }
       } else response = await forward({});
       if (!response.ok || render || (operation !== "read_page" && !projectId))

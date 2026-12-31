@@ -46,6 +46,95 @@ test("the owner's own second Page shares the table, and a credential that can't 
   assert.equal((await w.insert("member", second, table, false)).status, 200);
 });
 
+test("an owner's delete_node takes the table off that Page, and says when it stays", async (t) => {
+  const w = await tableWorld(t);
+  const [first, second] = [await w.page("First"), await w.page("Second")];
+  await w.role(second, "editor");
+  const table = await w.makeOk("owner", first);
+  const nodes = async (pageId) => {
+    const { body } = await w.call("owner", "read_page", { page_id: pageId, outline: "nodes" });
+    return {
+      revision: body.revision,
+      ids: body.outline.entries
+        .filter(({ type }) => type === "live-table")
+        .map(({ node_id }) => node_id),
+    };
+  };
+  const drop = async (who, pageId, id, { person = true, nonce = w.key(), revision } = {}) =>
+    w.call(
+      who,
+      "edit_page",
+      {
+        page_id: pageId,
+        revision: revision ?? (await nodes(pageId)).revision,
+        nonce,
+        operations: [{ op: "delete_node", node_id: id }],
+      },
+      person,
+    );
+  const outcome = ({ status, body }) => [
+    status,
+    body.unshared_tables,
+    body.still_shared?.map(({ code }) => code),
+  ];
+  const place = async () => {
+    assert.equal((await w.insert("owner", second, table)).status, 200);
+    return (await nodes(second)).ids.at(-1);
+  };
+
+  // An editor of the Page may delete the node, and shares nothing less.
+  let node = await place();
+  assert.deepEqual(outcome(await drop("member", second, node)), [
+    200,
+    undefined,
+    ["table_share_forbidden"],
+  ]);
+  // Nor may the owner's agent with a credential that can't share.
+  node = await place();
+  assert.deepEqual(outcome(await drop("owner", second, node, { person: false })), [
+    200,
+    undefined,
+    ["sharing_not_allowed"],
+  ]);
+  assert.equal((await w.read("member", table)).status, 200);
+
+  // One node of two leaves it there; the last takes it off.
+  const other = await place();
+  node = await place();
+  assert.deepEqual(outcome(await drop("owner", second, node)), [200, undefined, undefined]);
+  assert.equal((await w.read("member", table)).status, 200);
+  const { revision } = await nodes(second);
+  const nonce = w.key();
+  w.tableFaults.set("/internal/table/place", "before");
+  assert.equal((await drop("owner", second, other, { nonce, revision })).status, 503);
+  w.tableFaults.clear();
+  assert.deepEqual(outcome(await drop("owner", second, other, { nonce, revision })), [
+    200,
+    [table],
+    undefined,
+  ]);
+  assert.equal((await w.read("member", table)).status, 404);
+  assert.equal((await w.read("owner", table)).status, 200);
+  // Sent once more after the table is back, the same edit takes nothing off.
+  await place();
+  assert.deepEqual(outcome(await drop("owner", second, other, { nonce, revision })), [
+    200,
+    undefined,
+    undefined,
+  ]);
+  assert.equal((await w.read("member", table)).status, 200);
+
+  // It stays on its only Page.
+  const lone = await w.makeOk("owner", first);
+  await w.insert("owner", first, lone);
+  assert.deepEqual(outcome(await drop("owner", first, (await nodes(first)).ids.at(-1))), [
+    200,
+    undefined,
+    ["table_last_place"],
+  ]);
+  assert.equal((await w.read("owner", lone)).status, 200);
+});
+
 test("the owner sees and removes every place, one they can't open included", async (t) => {
   const w = await tableWorld(t);
   const first = await w.page("Mine");

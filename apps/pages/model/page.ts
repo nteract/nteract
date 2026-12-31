@@ -48,7 +48,7 @@ import { deleteTableRows, insertTableRows } from "./table-rows.ts";
 import { deleteListItems, insertListItems } from "./list-items.ts";
 import { REFUSED_FIELDS, setNode } from "./set-node.ts";
 import { listStartWarning } from "./list-start-warning.ts";
-import { insertOperation, insertedTypes, validAlignment } from "./node-registry.ts";
+import { insertOperation, insertedTypes, markerType, validAlignment } from "./node-registry.ts";
 import {
   TABLE_BLOCK,
   TABLE_ID_PATTERN,
@@ -314,15 +314,19 @@ export function insertedViews(operations: readonly Input[]) {
 }
 /** The ids of the live tables placed in a Page, in order, each once. */
 export function placedTables(doc: PageDoc): string[] {
-  const ids = new Set<string>();
-  for (const blockId of orderedBlockIds(doc))
-    for (const span of A.spans(doc.blocks[blockId] as A.Doc<unknown>, ["richText"])) {
-      if (span.type !== "block" || String(span.value.type) !== TABLE_BLOCK) continue;
-      const { table_id: tableId } = (span.value.attrs ?? {}) as Record<string, unknown>;
-      const id = A.isImmutableString(tableId) ? String(tableId) : tableId;
-      if (validTableId(id)) ids.add(id);
-    }
-  return [...ids];
+  const ids = orderedBlockIds(doc).flatMap((blockId) =>
+    tablesIn(A.spans(doc.blocks[blockId] as A.Doc<unknown>, ["richText"])),
+  );
+  return [...new Set(ids)];
+}
+/** The ids of the live tables whose markers are among `spans`. */
+function tablesIn(spans: readonly A.Span[]): string[] {
+  return spans.flatMap((span) => {
+    if (span.type !== "block" || markerType(span.value) !== TABLE_BLOCK) return [];
+    const { table_id: tableId } = (span.value.attrs ?? {}) as Record<string, unknown>;
+    const id = A.isImmutableString(tableId) ? String(tableId) : tableId;
+    return validTableId(id) ? [id] : [];
+  });
 }
 /** The stored assets a batch's node-creating operations name, for the host
  * to check before the change (`apply` can't await). Each operation is
@@ -952,18 +956,25 @@ function deleteNode(
   const type = readKind(trees[0].nodes[first.index]);
   let count = 0;
   const removed = new Set<string>();
+  const tables = new Set<string>();
   for (const [i, segment] of segments.entries()) {
     const { key } = segment;
     const tree = trees[i];
+    const held = tablesIn(reads.spans(key));
     A.splice(doc, textPath(key), segment.start, segment.end - segment.start);
     count += segment.count;
     touched.push(key);
     if (!doc.blocks[key].richText.length) {
       if (retireEmptied(doc, key, across)) removed.add(key);
       reads.wrote(key);
+      for (const id of held) tables.add(id);
       continue;
     }
     reads.wrote(key);
+    if (held.length) {
+      const left = tablesIn(reads.spans(key));
+      for (const id of held) if (!left.includes(id)) tables.add(id);
+    }
     // Removing whole top-level nodes keeps the tree valid; check it anyway,
     // so a malformed result can never be committed.
     const result = reads.tree(key);
@@ -1007,6 +1018,9 @@ function deleteNode(
       deleted: count,
     }),
     type,
+    // The live tables whose nodes went, for the host to take off the Page
+    // (worker/table-tools.ts unplaceDeletedTables).
+    ...(tables.size && { table_ids: [...tables] }),
   };
 }
 export function applyPageOperation(doc: Doc, options: EditOptions) {

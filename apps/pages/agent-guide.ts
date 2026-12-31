@@ -1115,6 +1115,16 @@ can place it on another Page, since that shares it: anyone else gets
 \`table_share_forbidden\`. The owner's agent needs \`pages:share\`, or the person
 can paste the table there and choose Share with this Page.
 
+To take a table off a Page, delete its node there with \`edit_page\`
+\`delete_node\`. When that was its last node on the Page, the Page's readers lose
+the table and the answer lists it in \`unshared_tables\`. The table and its other
+Pages are untouched, and inserting the node again shares it again.
+\`still_shared\` lists a table that stayed, with a \`code\`: \`table_last_place\`
+(this is its only Page: use \`delete_table\` to be rid of it),
+\`table_share_forbidden\` (you aren't its owner) or \`sharing_not_allowed\` (the
+client needs \`pages:share\`). A person deleting the node in the browser leaves
+the table shared.
+
 An account can own as many live tables as Pages, counted apart. At the limit a
 create is refused with \`table_quota_exceeded\` (or
 \`table_owner_quota_exceeded\` on someone else's Page). Add rows or columns to a

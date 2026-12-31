@@ -173,6 +173,61 @@ export async function placeInsertedTables(
   return undefined;
 }
 
+/** Take each table whose last node an edit_page's delete_node removed off the
+ * Page, as inserting the node put it there. `result` is the edit's receipt, so
+ * the same nonce again finishes what a lost request left. A table the Page
+ * shows again by then stays.
+ *
+ * Answers what to add to the receipt: `unshared_tables`, and `still_shared` with
+ * the code of each refusal, since a table stays on its only Page and only its
+ * owner may take it off. Answers a Response when it couldn't be settled. */
+export async function unplaceDeletedTables(
+  request: Request,
+  env: TableEnv,
+  pageId: string,
+  result: unknown,
+  signal: AbortSignal,
+): Promise<Response | { unshared_tables?: string[]; still_shared?: Args[] }> {
+  const edits = isMap(result) && Array.isArray(result.edits) ? result.edits : [];
+  const deleted = new Set(
+    edits.flatMap((edit) => (isMap(edit) && Array.isArray(edit.table_ids) ? edit.table_ids : [])),
+  );
+  if (!deleted.size) return {};
+  const listed = await untilAborted(
+    env.PAGES.getByName(pageId).fetch(
+      forwarded(request, "/internal/tool", {
+        operation: "read_table",
+        arguments: { page_id: pageId },
+      }),
+      { signal },
+    ),
+    signal,
+  );
+  if (!listed.ok) return listed;
+  const shown = await readResponseJson(listed, signal);
+  for (const id of isMap(shown) && Array.isArray(shown.table_ids) ? shown.table_ids : [])
+    deleted.delete(id);
+  const unshared: string[] = [];
+  const kept: Args[] = [];
+  for (const id of deleted) {
+    const answer = await untilAborted(
+      tableObject(env, id).fetch(
+        forwarded(request, "/internal/table/place", { page_id: pageId, on: pageId, remove: true }),
+        { signal },
+      ),
+      signal,
+    );
+    if (answer.status >= 500 || answer.status === 429) return answer;
+    const body = await readResponseJson(answer, signal);
+    if (answer.ok) unshared.push(String(id));
+    else kept.push({ table_id: id, code: isMap(body) ? body.code : undefined });
+  }
+  return {
+    ...(unshared.length && { unshared_tables: unshared }),
+    ...(kept.length && { still_shared: kept }),
+  };
+}
+
 const BROWSER_PATHS: Readonly<Record<string, string>> = Object.freeze({
   "": "/internal/table/edit",
   read: "/internal/table/read",
