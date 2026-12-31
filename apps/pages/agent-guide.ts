@@ -1200,8 +1200,11 @@ A column you leave out of \`cells\` keeps its value, so another agent's edit to
 the rest of the row survives. \`null\` clears a cell. Cells that already
 hold your value are skipped, so resending a whole table writes only the
 differences. Send many rows in one edit: edits in quick succession are refused
-with \`table_rate_limited\`. Wait \`retry_after_ms\`, then send the same one again. The receipt counts rows \`inserted\`, \`updated\`, \`unchanged\` and
-\`deleted\`. One request is all or nothing, holds at most ${TABLE_LIMITS.requestRows} rows,
+with \`table_rate_limited\`, and so is writing more than about
+${TABLE_LIMITS.rows.toLocaleString("en-US")} changed rows a minute to one table. A refused edit writes nothing.
+Wait \`retry_after_ms\`, then send the same one again. If you keep being refused,
+stop and check whether you are rewriting the same rows. The receipt counts rows
+\`inserted\`, \`updated\`, \`unchanged\` and \`deleted\`. One request is all or nothing, holds at most ${TABLE_LIMITS.requestRows} rows,
 and must be under 1 MiB.
 
 Column types: \`text\`, \`markdown\`, \`number\` (a JSON number), \`date\`

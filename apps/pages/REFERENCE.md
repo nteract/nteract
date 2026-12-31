@@ -3084,6 +3084,14 @@ the table's object: 120 at once and then 5 a second for each person, and 240 and
 20 for the table. Past it an edit gets `429 table_rate_limited` with
 `retry_after_ms`.
 
+The rows an edit writes have a limit too, since Cloudflare bills each one: 10,000
+at once for each person and table, given back evenly over a minute
+([table-row-budget.ts](worker/table-row-budget.ts)). Only rows that change count,
+including every row that loses a cell to a deleted column. Past it an edit writes
+nothing and gets the same `429 table_rate_limited`. Undo has an allowance of its
+own, the same size, so a person can take back what their agent just did. The
+count is kept in the table's SQLite, so it outlasts an unloaded object.
+
 ### Whole tables
 
 `GET /api/tables/<table_id>/rows.parquet` and `/rows.arrow` return every row, in
@@ -5173,7 +5181,7 @@ the point of refusal:
 | `400 replace_match_too_large` | `replace_match` change exceeds diff budget with no unique-word split point |
 | `400 invalid_comment_selector` | Comment action on missing thread, message, or block (`thread_ids` batch adds `not_found_thread_ids`) |
 | `409 table_quota_exceeded` / `409 table_owner_quota_exceeded` | The account that would own a new live table is at its limit; carries `limit`, and `count` for the owner (see [Table limits](#table-limits)) |
-| `429 table_rate_limited` | Too many edits to one live table; `retryable: true` with `retry_after_ms` |
+| `429 table_rate_limited` | Too many edits, or too many rows written, to one live table; `retryable: true` with `retry_after_ms` |
 | `409 page_quota_exceeded` / `409 trash_capacity` | Account or Trash at capacity; both carry `limit` and `count` (see [Page quotas](#page-quotas)) |
 | `503 page_busy` | Page hit celld's per-cell request limit or Cloudflare overload (`retryable: true`, `retry_after_ms`) |
 | `503 page_transient_failure` | Transient Cloudflare error between gateway and object (retryable when request is safe to repeat) |

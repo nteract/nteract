@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { applyChange } from "../shared/table-changes.ts";
 import { TABLE_LIMITS, queryTable } from "../shared/tables.ts";
 import { sqliteObject } from "../test/sqlite-object.mjs";
+import { ROW_BUDGET } from "./table-row-budget.ts";
 import { LOG_LIMITS, TableStore } from "./table-store.ts";
 
 const PAGE = "11111111-1111-4111-8111-111111111111";
@@ -377,4 +378,73 @@ test("secrets.put does not write a preview secret after a table is wiped", async
   store.remove({ owner: "user:owner", key: "k1", digest: "d1" });
   await store.secrets.put("host/purge-preview-secret", new Uint8Array([1, 2, 3]));
   assert.equal(await store.secrets.get("host/purge-preview-secret"), undefined);
+});
+
+const numbered = (from, count, score) =>
+  Array.from({ length: count }, (_, i) => ({
+    row_id: `r${from + i}`,
+    cells: { name: `Row ${from + i}`, score },
+  }));
+const refusal = (run) => {
+  try {
+    run();
+  } catch (error) {
+    return error;
+  }
+  assert.fail("the edit was taken");
+};
+
+test("a person can fill a table at once, then waits for the rows they wrote", (t) => {
+  const { store, storage } = made(t);
+  const at = 5_000_000;
+  for (let from = 0; from < 10_000; from += 2_000)
+    store.commit({ upsert_rows: numbered(from, 2_000, 1) }, by({ at }));
+  assert.equal(store.rowCount, 10_000);
+  const before = store.seq;
+  const again = { upsert_rows: numbered(0, 2_000, 2) };
+  const refused = refusal(() => store.commit(again, by({ at })));
+  assert.deepEqual([refused.status, refused.code], [429, "table_rate_limited"]);
+  assert.equal(refused.details.retry_after_ms, 12_000);
+  assert.equal(store.seq, before, "a refused edit writes nothing");
+  // Someone else has their own allowance, and an edit that changes nothing is free.
+  const other = { ...actor, principal: "user:b" };
+  assert.equal(store.commit(again, by({ at, actor: other })).changed, true);
+  assert.equal(store.commit(again, by({ at })).changed, false);
+  // A fresh object, as after an idle one is unloaded, still knows.
+  const woken = new TableStore(storage);
+  const next = { upsert_rows: numbered(0, 2_000, 3) };
+  refusal(() => woken.commit(next, by({ at: at + 11_999 })));
+  assert.equal(woken.commit(next, by({ at: at + 12_000 })).changed, true);
+});
+
+test("deleting a column is charged for every row, and its undo still goes through", (t) => {
+  const { store } = made(t);
+  let at = 5_000_000;
+  for (let from = 0; from < 10_000; from += 2_000)
+    store.commit({ upsert_rows: numbered(from, 2_000, 1) }, by({ at }));
+  at += ROW_BUDGET.ms;
+  const { seq } = store.commit({ delete_columns: ["score"] }, by({ at }));
+  const one = { upsert_rows: [{ row_id: "r0", cells: { name: "Changed" } }] };
+  assert.equal(refusal(() => store.commit(one, by({ at }))).code, "table_rate_limited");
+  assert.equal(store.undo(seq, by({ at })).changed, true);
+  assert.equal(cells(store).r9999.score, 1);
+  // Undo has a limit too.
+  const redo = refusal(() => store.undo(store.seq, by({ at })));
+  assert.deepEqual([redo.code, redo.details.retry_after_ms], ["table_rate_limited", ROW_BUDGET.ms]);
+});
+
+test("an edit larger than the whole allowance waits for a full one", (t) => {
+  const { store } = made(t);
+  let at = 5_000_000;
+  for (let from = 0; from < 9_000; from += 1_500)
+    store.commit({ upsert_rows: numbered(from, 1_500, 1) }, by({ at }));
+  const edit = {
+    delete_columns: ["score"],
+    delete_rows: numbered(0, 500).map(({ row_id }) => row_id),
+    upsert_rows: numbered(9_000, 1_500).map(({ row_id }) => ({ row_id, cells: { name: "New" } })),
+  };
+  const refused = refusal(() => store.commit(edit, by({ at })));
+  assert.equal(refused.details.retry_after_ms, 54_000);
+  at += refused.details.retry_after_ms;
+  assert.equal(store.commit(edit, by({ at })).changed, true);
 });

@@ -7,7 +7,8 @@
  * and no other request can come between them.
  *
  * - `meta`: title, seq (edits made), row_count, bytes (of cells), log_bytes,
- *   `life`, the state in table-lifecycle.ts, which names the owner, and
+ *   `spent`, the rows each person wrote lately (table-row-budget.ts), `life`,
+ *   the state in table-lifecycle.ts, which names the owner, and
  *   `listed`, what the catalog index last took of this table. Once the table is
  *   gone it is "" until the index has dropped its rows, then absent.
  * - `columns`, `rows`: a row's cells are one JSON object by column id. An empty
@@ -45,6 +46,7 @@ import {
 } from "../shared/table-changes.ts";
 import { migrateObjectSchema } from "./object-sql-schema.ts";
 import type { TableLeaving } from "./table-access.ts";
+import { rowSpender, spendRows, type RowsSpent } from "./table-row-budget.ts";
 import {
   tableLifecycle,
   type TableDeletion,
@@ -286,6 +288,7 @@ export class TableStore {
       let answer: Committed = { seq, changed: false, counts: prepared.counts };
       if (prepared.changed || seq === 0) {
         const change = changeOf(table, prepared);
+        this.#spend(Object.keys(change.rows ?? {}).length, by);
         this.#write(change);
         this.#log(seq + 1, change, prepared.counts, by);
         this.#set("seq", seq + 1);
@@ -331,6 +334,14 @@ export class TableStore {
       "DELETE FROM receipts WHERE rowid <= (SELECT max(rowid) FROM receipts) - ?",
       RECEIPT_LIMIT,
     );
+  }
+
+  /** Charge an edit for the rows it writes, or refuse it. */
+  #spend(rows: number, { actor, at, undoes }: { actor: TableActor; at: number; undoes?: number }) {
+    if (!rows) return;
+    const spent = JSON.parse(String(this.#meta("spent") ?? "{}")) as RowsSpent;
+    const spender = rowSpender(actor.principal, undoes !== undefined);
+    this.#set("spent", JSON.stringify(spendRows(spent, spender, rows, at)));
   }
 
   #write({ title, columns, rows }: TableChange) {

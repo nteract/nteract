@@ -418,6 +418,27 @@ test("every new edit is charged, and a replay is not", async (t) => {
   assert.equal((await w.edit("owner", table, { title: "After" })).status, 200);
 });
 
+test("too many rows at once is refused with how long to wait, and the wait works", async (t) => {
+  const w = await tableWorld(t);
+  const on = await w.page("Looping");
+  const table = await w.makeOk("owner", on, { upsert_rows: [] });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const write = (n) =>
+    w.edit("owner", table, {
+      upsert_rows: Array.from({ length: 2_000 }, (_, i) => ({
+        row_id: `r${i}`,
+        cells: { name: `v${n}` },
+      })),
+    });
+  for (let n = 1; n <= 5; n++) assert.equal((await write(n)).status, 200);
+  const { status, body } = await write(6);
+  assert.deepEqual([status, body.code, body.retryable], [429, "table_rate_limited", true]);
+  assert.match(body.error, /Nothing was written/);
+  assert.equal(body.retry_after_ms, 12_000);
+  t.mock.timers.tick(body.retry_after_ms);
+  assert.equal((await write(6)).status, 200);
+});
+
 test("Trash keeps a table, and purging its last Page deletes it and frees its slot", async (t) => {
   const w = await tableWorld(t);
   const on = await w.page("Only");

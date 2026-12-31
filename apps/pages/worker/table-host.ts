@@ -141,10 +141,11 @@ const needsPageEdit = () =>
 /** A table refusal with its status, code and details for the caller. */
 export function tableRefusal(error: unknown): unknown {
   if (!(error instanceof TableRefusal)) return error;
-  return Object.assign(
-    new HttpError(error.status, error.message, error.code),
-    error.details ? { details: error.details } : {},
-  );
+  const { retry_after_ms: retryAfterMs, ...details } = error.details ?? {};
+  return Object.assign(new HttpError(error.status, error.message, error.code), {
+    ...(retryAfterMs !== undefined && { retryAfterMs }),
+    ...(error.details && { details }),
+  });
 }
 
 export class LiveTable {
