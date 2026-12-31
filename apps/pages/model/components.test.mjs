@@ -59,8 +59,6 @@ test("authored components take only declared attributes and values", () => {
     '<Sparkline source="runs" column={pass} />',
     '<Stat source="runs" column="pass" agg="eval" />',
     '<Stat source="runs" column="pass" where="model" />',
-    '<Sparkline source="runs" column="pass" every="day" />',
-    '<Sparkline source="runs" column="pass" by="at" agg="sum" />',
   ]) {
     assert.equal(parseComponentTag(tag), null, tag);
     assert.throws(() => parseAgentMarkdown(tag), tag);

@@ -10,7 +10,11 @@
 import { Elt } from "wordgard/doc";
 import { Decoration, Widget } from "wordgard/editor";
 import { Observable, catchError, map, of, startWith, switchMap, take } from "rxjs";
-import { isKnownComponent, type PageComponent } from "../model/component-catalog.ts";
+import {
+  componentProblem,
+  isKnownComponent,
+  type PageComponent,
+} from "../model/component-catalog.ts";
 import { InlineComponent, parseComponentParam } from "../model/component-nodes.ts";
 import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import {
@@ -73,6 +77,9 @@ export function componentView$(
   const { name, attrs } = component;
   if (!isKnownComponent(name))
     return of(unavailable(`${name} was added by a newer version of Pages.`));
+  // Drawing without an attribute this build can't read could show a wrong value.
+  if (componentProblem(component))
+    return of(unavailable(`This ${name} uses options this version of Pages can't read.`));
   if (!sources) return of({ state: "waiting" });
   const id = attrs.source;
   return near$.pipe(

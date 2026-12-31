@@ -28,33 +28,6 @@ test("a sparkline filters, orders and leaves a gap for a missing value", () => {
   ]);
 });
 
-test("every groups rows by date and leaves a gap for a day with no rows", () => {
-  const at = (day, hour) => Date.UTC(2026, 11, day, hour);
-  const visits = {
-    numRows: 5,
-    columns: [
-      {
-        name: "at",
-        type: "date",
-        values: Float64Array.of(at(4, 1), at(1, 0), at(1, 23), at(2, 5), at(4, 9)),
-      },
-      { name: "n", type: "number", values: Float64Array.of(10, 1, 2, 0, 5) },
-    ],
-  };
-  const points = (attrs) =>
-    componentShape(
-      { name: "Sparkline", attrs: { source: "s", column: "n", by: "at", ...attrs } },
-      visits,
-    ).points;
-  assert.deepEqual(points({ every: "day", agg: "sum" }), [3, 0, null, 15]);
-  assert.deepEqual(points({ every: "day", agg: "count" }), [2, 1, null, 2]);
-  assert.deepEqual(points({ every: "week", agg: "max" }), [10]);
-  assert.throws(
-    () => shape("Sparkline", { column: "pass", by: "day", every: "day" }),
-    /isn't a date/,
-  );
-});
-
 test("a stat aggregates present values, and a boolean mean is a rate", () => {
   assert.equal(shape("Stat", { column: "pass", agg: "mean" }).text, "0.5");
   assert.equal(shape("Stat", { column: "pass", agg: "median", where: "model=b" }).text, "0.3");
@@ -99,6 +72,19 @@ test("bars draw every value up to the limit, then keep each group's extreme", ()
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test("a component with an attribute this build can't read draws no value", async () => {
+  const seen = [];
+  const sources = {
+    versions: () => assert.fail("never read"),
+  };
+  for (const component of [
+    { name: "Stat", attrs: { source: "runs", column: "pass", until: "limit" } },
+    { name: "Gauge", attrs: { source: "runs" } },
+  ])
+    componentView$(component, sources).subscribe((view) => seen.push(view.state));
+  assert.deepEqual(seen, ["unavailable", "unavailable"]);
+});
 
 test("a component follows its source and keeps its drawing until the next one is ready", async () => {
   const version = (asset_id) => ({ runs: { asset_id, media_type: "text/csv", revision: "1" } });

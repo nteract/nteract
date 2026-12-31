@@ -114,8 +114,9 @@ component's attributes, `viewer/component-data.ts` computes what it shows, and
   reader's own session. The tag grants no access.
 - **Storage:** every component is one `component` embed holding a name and flat
   string attributes, under the single `components` schema feature. Markdown
-  writes accept only cataloged names and attributes. A stored name this build
-  doesn't know keeps its place and draws a placeholder.
+  writes accept only cataloged names and attributes. A stored name or
+  attribute this build doesn't know is kept, and draws a placeholder rather
+  than a value that ignores it.
 - **Long series:** past 96 steps a line keeps each group's lowest and highest
   value, and a bar keeps the value farthest from zero. Neither averages.
 

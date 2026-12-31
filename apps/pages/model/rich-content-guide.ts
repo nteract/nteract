@@ -50,7 +50,7 @@ export const BLOCK_SYNTAX: readonly (readonly [string, string])[] = Object.freez
   ],
   [
     "component",
-    '<Sparkline source="…" column="…" /> (optional by; every="hour|day|week" with agg to group rows by a date column; where="column=value"; type="line|bar"; color) and <Stat source="…" column="…" agg="last|first|mean|median|sum|min|max|count" /> (optional by, where, format="number|compact|percent|usd", color) inline figures that follow a Parquet or CSV source on this Page',
+    '<Sparkline source="…" column="…" /> (optional by; where="column=value"; type="line|bar"; color) and <Stat source="…" column="…" agg="last|first|mean|median|sum|min|max|count" /> (optional by, where, format="number|compact|percent|usd", color) inline figures that follow a Parquet or CSV source on this Page',
   ],
   ["code-block", "fenced code blocks with a language"],
 ]);

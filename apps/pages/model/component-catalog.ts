@@ -21,8 +21,6 @@ export type ComponentAttrSpec = Readonly<{
   required?: boolean;
   values?: readonly string[];
   pattern?: RegExp;
-  /** Another attribute this one means nothing without. */
-  needs?: string;
 }>;
 
 const text: ComponentAttrSpec = Object.freeze({});
@@ -43,7 +41,6 @@ export const STAT_AGGREGATES = Object.freeze([
   "max",
   "count",
 ] as const);
-export const SPARKLINE_STEPS = Object.freeze(["hour", "day", "week"] as const);
 export const STAT_FORMATS = Object.freeze(["number", "compact", "percent", "usd"] as const);
 
 /** Each component's attributes, in the order Markdown writes them. */
@@ -53,8 +50,6 @@ export const COMPONENTS: Readonly<Record<string, Readonly<Record<string, Compone
       source,
       column: Object.freeze({ required: true }),
       by: text,
-      every: Object.freeze({ values: SPARKLINE_STEPS, needs: "by" }),
-      agg: Object.freeze({ values: STAT_AGGREGATES, needs: "every" }),
       where,
       type: Object.freeze({ values: Object.freeze(["line", "bar"]) }),
       color,
@@ -135,7 +130,6 @@ export function componentProblem(component: PageComponent): string | null {
     }
     if (spec.values && !spec.values.includes(value))
       return `<${name} /> ${key} is one of ${spec.values.join(", ")}.`;
-    if (spec.needs && !attrs[spec.needs]) return `<${name} /> ${key} needs ${spec.needs}.`;
     if (spec.pattern && !spec.pattern.test(value)) return `<${name} /> can't read ${key}.`;
   }
   return null;

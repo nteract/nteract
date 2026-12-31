@@ -103,45 +103,6 @@ export function reduceSteps(
   return out;
 }
 
-const HOUR = 3_600_000;
-/** The start of the UTC step holding `ms`; a week starts on Monday. */
-const STEP: Readonly<Record<string, { ms: number; offset: number }>> = {
-  hour: { ms: HOUR, offset: 0 },
-  day: { ms: 24 * HOUR, offset: 0 },
-  week: { ms: 7 * 24 * HOUR, offset: 3 * 24 * HOUR },
-};
-/** The most steps `every` may span, whatever the dates say. */
-const MAX_SPAN = 100_000;
-
-/**
- * One value per UTC step from the first row's to the last's, each `agg` of the
- * rows in it. A step with no values is null, so a day nobody measured is a gap
- * and never a zero. Rows are ordered by the date column `by` (componentRows).
- */
-function stepped(
-  set: ColumnSet,
-  column: Column,
-  rows: readonly number[],
-  { by, every, agg = "mean" }: ComponentAttrs,
-): (number | null)[] {
-  const dates = columnNamed(set, by);
-  if (dates.type !== "date") throw new ComponentDataError(`${by} isn't a date column.`);
-  const { ms, offset } = STEP[every];
-  const stepOf = (row: number) => Math.floor((Number(dates.values[row]) + offset) / ms);
-  if (!rows.length) return [];
-  const first = stepOf(rows[0]);
-  const span = stepOf(rows[rows.length - 1]) - first + 1;
-  if (!(span <= MAX_SPAN)) throw new ComponentDataError(`${by} covers too long a time.`);
-  const steps: number[][] = Array.from({ length: span }, () => []);
-  for (const row of rows) {
-    const value = numeric(column, row);
-    if (value !== null) steps[stepOf(row) - first].push(value);
-  }
-  return steps.map((values) =>
-    !values.length ? null : agg === "count" ? values.length : aggregate(values, agg),
-  );
-}
-
 // Below 1, two decimals would make 0.014 and 0.013 read the same.
 const small = (value: number) => value !== 0 && Math.abs(value) < 1;
 const plain = (value: number) =>
@@ -202,10 +163,7 @@ export function componentShape({ name, attrs }: PageComponent, set: ColumnSet): 
     return { kind: "stat", text, label: `${text}, count of ${subject}` };
   }
   const column = numericColumn(set, columnName);
-  const values =
-    name === "Sparkline" && attrs.every
-      ? stepped(set, column, rows, attrs)
-      : rows.map((row) => numeric(column, row));
+  const values = rows.map((row) => numeric(column, row));
   const numbers = values.filter((value): value is number => value !== null);
   if (!numbers.length) throw new ComponentDataError(`No ${subject} values.`);
   if (name === "Stat") {
@@ -219,6 +177,6 @@ export function componentShape({ name, attrs }: PageComponent, set: ColumnSet): 
     kind: "sparkline",
     type,
     points: reduceSteps(values, type),
-    label: `${subject}${attrs.every ? ` by ${attrs.every}` : ""}: ${numbers.length} values, ${range}, latest ${plain(aggregate(numbers, "last"))}`,
+    label: `${subject}: ${numbers.length} values, ${range}, latest ${plain(aggregate(numbers, "last"))}`,
   };
 }
