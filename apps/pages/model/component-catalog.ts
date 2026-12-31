@@ -7,7 +7,7 @@
 // - `validComponent` is the stored form: any well-formed name with bounded
 //   string attributes. A name this build has no renderer for is still a
 //   component, so it keeps its place and draws a placeholder.
-// - `checkComponent` is the authored form: a name in COMPONENTS with exactly
+// - `componentProblem` checks the authored form: a name in COMPONENTS with exactly
 //   the attributes it declares. Markdown writes pass through it.
 //
 // `source` names one of the Page's named sources (sources-doc.ts). It gives no
@@ -132,5 +132,7 @@ export function componentProblem(component: PageComponent): string | null {
       return `<${name} /> ${key} is one of ${spec.values.join(", ")}.`;
     if (spec.pattern && !spec.pattern.test(value)) return `<${name} /> can't read ${key}.`;
   }
+  if (attrs.agg === "count" && (attrs.format === "percent" || attrs.format === "usd"))
+    return `<${name} /> counts rows, so its format is number or compact.`;
   return null;
 }

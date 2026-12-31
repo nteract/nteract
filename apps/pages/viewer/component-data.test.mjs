@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BehaviorSubject } from "rxjs";
-import { MAX_STEPS, componentShape, formatStat, reduceSteps } from "./component-data.ts";
+import {
+  MAX_STEPS,
+  componentRows,
+  componentShape,
+  formatStat,
+  reduceSteps,
+} from "./component-data.ts";
 import { componentView$ } from "./wordgard-components.ts";
 
 const set = {
@@ -133,4 +139,29 @@ test("a component follows its source and keeps its drawing until the next one is
   await settle();
   assert.deepEqual(seen, ["waiting", "0.4", "7", "This Page has no runs source."]);
   subscription.unsubscribe();
+});
+
+test("a column that can't be ordered is refused, and rows without a place are left out", () => {
+  const set = {
+    numRows: 3,
+    columns: [
+      { name: "n", type: "number", values: Float64Array.of(1, 2, 3) },
+      { name: "at", type: "number", values: Float64Array.of(2, NaN, 1) },
+      { name: "meta", type: "other", values: [{}, {}, {}] },
+    ],
+  };
+  assert.deepEqual(componentRows(set, { by: "at" }), [2, 0]);
+  assert.throws(() => componentRows(set, { by: "meta" }), /by can't order meta/);
+});
+
+test("an integer too large to hold exactly is written rounded", () => {
+  const set = {
+    numRows: 1,
+    columns: [{ name: "id", type: "bigint", values: BigInt64Array.of(9007199254740993n) }],
+  };
+  const stat = (attrs) =>
+    componentShape({ name: "Stat", attrs: { source: "s", column: "id", ...attrs } }, set).text;
+  assert.equal(stat({}), "9007.2T");
+  assert.equal(stat({ where: "id=9007199254740993", agg: "count" }), "1");
+  assert.equal(formatStat(Number.MAX_SAFE_INTEGER), "9,007,199,254,740,991");
 });

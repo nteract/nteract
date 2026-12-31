@@ -57,8 +57,10 @@ export function componentRows(set: ColumnSet, { where, by }: ComponentAttrs): nu
   }
   if (by) {
     const column = columnNamed(set, by);
-    rows = rows.filter((row) => present(column, row));
+    if (column.type === "other") throw new ComponentDataError(`by can't order ${column.name}.`);
     const values = column.values as ArrayLike<number | string>;
+    // NaN has no place in an order.
+    rows = rows.filter((row) => present(column, row) && !Number.isNaN(values[row]));
     rows.sort((a, b) => (values[a] < values[b] ? -1 : values[a] > values[b] ? 1 : a - b));
   }
   return rows;
@@ -109,18 +111,23 @@ export function reduceSteps(
 
 // Below 1, two decimals would make 0.014 and 0.013 read the same.
 const small = (value: number) => value !== 0 && Math.abs(value) < 1;
+const compact = (value: number) =>
+  value.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
+// A number past the safe integers has lost its last digits, so it is written
+// rounded instead of in digits that look exact.
 const plain = (value: number) =>
-  value.toLocaleString(
-    "en-US",
-    small(value) ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 2 },
-  );
+  Math.abs(value) > Number.MAX_SAFE_INTEGER
+    ? compact(value)
+    : value.toLocaleString(
+        "en-US",
+        small(value) ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 2 },
+      );
 
 /** A figure as text. `percent` reads a fraction: 0.71 is 71%. */
 export function formatStat(value: number, format = "number"): string {
   if (format === "percent")
     return value.toLocaleString("en-US", { style: "percent", maximumFractionDigits: 1 });
-  if (format === "compact")
-    return value.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
+  if (format === "compact") return compact(value);
   if (format === "usd")
     return value.toLocaleString("en-US", {
       style: "currency",

@@ -4,6 +4,8 @@ import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "./page.ts";
 import { documentFeatures } from "./schema-features.ts";
 import { parseAgentMarkdown } from "./markdown-import.ts";
+import { cardContent } from "./page-card.ts";
+import { renderNode } from "./page-preview.ts";
 import { treeMarkdown } from "./markdown-serializer.ts";
 import { decode, encode } from "./wordgard-doc.ts";
 import { validComponent } from "./component-catalog.ts";
@@ -59,6 +61,7 @@ test("authored components take only declared attributes and values", () => {
     '<Sparkline source="runs" column={pass} />',
     '<Stat source="runs" column="pass" agg="eval" />',
     '<Stat source="runs" column="pass" where="model" />',
+    '<Stat source="runs" column="pass" agg="count" format="percent" />',
   ]) {
     assert.equal(parseComponentTag(tag), null, tag);
     assert.throws(() => parseAgentMarkdown(tag), tag);
@@ -71,4 +74,16 @@ test("authored components take only declared attributes and values", () => {
 test("literal text that looks like a component stays text", () => {
   const source = '\\<Sparkline source="runs" column="pass" />';
   assert.equal(roundTrip(source), source);
+});
+
+test("a loading Page holds a figure's place, and a card's text leaves it out", () => {
+  const { content } = parseAgentMarkdown('Pass rate <Stat source="runs" column="pass" /> today');
+  assert.deepEqual(renderNode(content[0]), [
+    ["p", {}, "Pass rate ", ["span", { "data-component": "Stat" }], " today"],
+  ]);
+  const doc = A.change(
+    A.from(createPageData({ pageId: "33333333-3333-4333-8333-333333333333", title: "Runs" })),
+    (draft) => initializePage(draft, 'Pass rate <Stat source="runs" column="pass" /> today'),
+  );
+  assert.doesNotMatch(JSON.stringify(cardContent(doc)), /data-component/);
 });

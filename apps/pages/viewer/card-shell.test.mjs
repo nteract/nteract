@@ -253,6 +253,7 @@ test("a first screen is stored only when every widget finished and every view dr
   // A table's error may be a failed fetch or sources that haven't arrived.
   assert.equal(unfinishedFirstScreen([{ ...prose, kind: "dataframe", state: "failed" }]), "failed");
   assert.equal(unfinishedFirstScreen([{ ...prose, kind: "dataframe", state: "drawn" }]), null);
+  assert.equal(unfinishedFirstScreen([{ ...prose, kind: "component", state: "failed" }]), "failed");
   // A diagram or image that gave up is drawn as the Page shows it.
   for (const kind of ["diagram", "dataframe", "image"]) {
     if (kind !== "dataframe")

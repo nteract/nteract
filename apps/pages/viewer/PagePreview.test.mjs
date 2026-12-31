@@ -82,6 +82,16 @@ test("the preview renders allowed elements in the editor's markup", () => {
   assert.equal(html.includes("wg-content"), false, "editor locators never match the preview");
 });
 
+test("a component draws as the empty box the editor starts from", () => {
+  const html = render([
+    { id: "b1", content: [["p", {}, "Up ", ["span", { "data-component": "Sparkline" }]]] },
+  ]);
+  assert.match(
+    html,
+    /<span class="pages-component-figure" data-component="Sparkline" data-state="waiting"><\/span>/,
+  );
+});
+
 test("the preview keeps only text from anything outside its allowlist", () => {
   const html = render(
     [

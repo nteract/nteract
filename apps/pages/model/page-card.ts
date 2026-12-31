@@ -192,6 +192,9 @@ const CARD_OVERRIDES: Readonly<PreviewOverrides> = Object.freeze({
         return [
           ["div", { "data-card-placeholder": "dataframe" }, cut(param?.title) || "Dataframe"],
         ];
+      // A card's text never fills in, so it holds no box for a figure.
+      case "component":
+        return [];
       // The view's title is in its own document; the card names the view,
       // and `view_titles` carries the title (pageCard).
       case "view":
