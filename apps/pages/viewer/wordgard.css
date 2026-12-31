@@ -1351,13 +1351,16 @@
     max-width: calc(100% - 116px);
   }
 }
-.wordgard-document wg-content .pages-table-block[data-scrollable="true"] > .pages-table-scroll {
+.wordgard-document
+  :is(wg-content, :where(.preview-content))
+  .pages-table-block[data-scrollable="true"]
+  > .pages-table-scroll {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
 }
-.wordgard-document wg-content .pages-table-block::before,
-.wordgard-document wg-content .pages-table-block::after {
+.wordgard-document :is(wg-content, :where(.preview-content)) .pages-table-block::before,
+.wordgard-document :is(wg-content, :where(.preview-content)) .pages-table-block::after {
   content: "";
   position: absolute;
   top: 1px;
@@ -1368,25 +1371,25 @@
   transition: opacity 150ms ease;
   z-index: 3;
 }
-.wordgard-document wg-content .pages-table-block::before {
+.wordgard-document :is(wg-content, :where(.preview-content)) .pages-table-block::before {
   left: 1px;
   background: linear-gradient(to right, var(--card), transparent);
   border-radius: var(--radius-md) 0 0 var(--radius-md);
 }
-.wordgard-document wg-content .pages-table-block::after {
+.wordgard-document :is(wg-content, :where(.preview-content)) .pages-table-block::after {
   right: 1px;
   background: linear-gradient(to left, var(--card), transparent);
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
 }
 .wordgard-document
-  wg-content
+  :is(wg-content, :where(.preview-content))
   .pages-table-block[data-scrollable="true"][data-scroll-left="true"]:not(
     [data-sticky-first-col="true"]
   )::before {
   opacity: 1;
 }
 .wordgard-document
-  wg-content
+  :is(wg-content, :where(.preview-content))
   .pages-table-block[data-scrollable="true"][data-scroll-right="true"]::after {
   opacity: 1;
 }
@@ -1394,7 +1397,7 @@
   background: color-mix(in oklab, var(--accent) 42%, transparent);
 }
 .wordgard-document
-  wg-content
+  :is(wg-content, :where(.preview-content))
   .pages-table-block[data-sticky-first-col="true"]
   tr
   > :is(td, th):first-child {
@@ -1404,7 +1407,7 @@
   background: var(--card);
 }
 .wordgard-document
-  wg-content
+  :is(wg-content, :where(.preview-content))
   .pages-table-block[data-sticky-first-col="true"]
   tbody
   > tr:not(:first-child):hover
@@ -1412,14 +1415,14 @@
   background: color-mix(in oklab, var(--accent) 55%, var(--card));
 }
 .wordgard-document
-  wg-content
+  :is(wg-content, :where(.preview-content))
   .pages-table-block[data-sticky-first-col="true"][data-scroll-left="true"]
   tr
   > :is(td, th):first-child {
   box-shadow: 1px 0 0 var(--border);
 }
 .wordgard-document
-  wg-content
+  :is(wg-content, :where(.preview-content))
   .pages-table-block[data-sticky-first-col="true"]
   tr
   > [data-table-header="true"]:first-child {

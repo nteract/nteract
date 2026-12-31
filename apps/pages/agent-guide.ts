@@ -1165,8 +1165,9 @@ is refused with \`column_type_mismatch\` if one doesn't fit.
 A table holds up to ${TABLE_LIMITS.columns} columns, ${TABLE_LIMITS.rows.toLocaleString("en-US")} rows and ${TABLE_LIMITS.bytes / 2 ** 20} MiB of cells.
 
 Every edit is kept with who made it. \`read_table\` with \`history: 20\` lists the
-last 20, and \`edit_table\` with \`undo: <seq>\` takes one back. Values changed since
-that edit stay, and \`kept\` counts them.
+last 20, and \`edit_table\` with \`undo: <seq>\` takes one back. An edit of up to
+three rows lists them in \`rows\`. Values changed since that edit stay, and
+\`kept\` counts them.
 
 ## Read rows
 

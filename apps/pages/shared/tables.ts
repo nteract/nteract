@@ -265,6 +265,10 @@ export function cellProblem(type: ColumnType, value: unknown): string | null {
   return null;
 }
 
+/** The column whose value names a row: the first text column, or the first. */
+export const headingColumn = <T extends { type: ColumnType }>(columns: T[]): T | undefined =>
+  columns.find(({ type }) => type === "text") ?? columns[0];
+
 /**
  * What a person typed as the value to store in a column of `type`: null for an
  * empty cell, or the text itself when it isn't a value of that type, which

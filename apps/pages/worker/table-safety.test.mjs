@@ -186,7 +186,9 @@ test("a tab that catches up is sent what the table holds now, and nothing it has
     assert.equal(/temp-row/.test(text(sent)), since === 6, `since ${since}`);
   }
   for (const args of [{}, { history: 50 }, { describe: true }])
-    assert.doesNotMatch(text((await w.read("member", table, args)).body), /secret/);
+    assert.doesNotMatch(text((await w.read("member", table, args)).body), /secret|temp-row/);
+  // Its owner could undo the deletion, and is told what it took.
+  assert.match(text((await w.read("owner", table, { history: 50 })).body), /secret-5/);
   // Someone who may write learns none of it from a refusal or a receipt.
   await w.role(shared, "editor");
   const nonce = w.key();

@@ -271,6 +271,44 @@ test("a query reads the same rows as one over the whole table", (t) => {
   assert.throws(() => store.query({ row_ids: "r1" }), { code: "invalid_table" });
 });
 
+test("history names the rows of a small edit, and deleted ones only for an editor", (t) => {
+  const { store } = made(t, [
+    { row_id: "a", cells: { name: "Alpha", notes: "x".repeat(200) } },
+    { row_id: "b", cells: { name: "Beta" } },
+  ]);
+  const named = (options) => {
+    const [{ rows }] = store.history(1, options);
+    return rows?.map(({ row_id, name, change }) => [row_id, name, change]);
+  };
+  store.commit({ patch_rows: [{ row_id: "a", cells: { score: 1 } }] }, by());
+  assert.deepEqual(named(), [["a", "Alpha", "updated"]]);
+  store.commit({ patch_rows: [{ row_id: "a", cells: { name: "Renamed" } }] }, by());
+  assert.deepEqual(
+    store.history(2).map(({ rows }) => rows[0].name),
+    ["Renamed", "Renamed"],
+    "a row goes by the name it has now",
+  );
+  store.commit({ upsert_rows: [{ row_id: "c", cells: { score: 2 } }] }, by());
+  assert.deepEqual(named(), [["c", null, "inserted"]]);
+  store.commit({ patch_rows: [{ row_id: "c", cells: { name: "é".repeat(200) } }] }, by());
+  assert.equal([...named()[0][1]].length, 80);
+
+  store.commit({ delete_rows: ["a"] }, by());
+  assert.equal(named(), undefined);
+  assert.deepEqual(named({ gone: true }), [["a", "Renamed", "deleted"]]);
+  const older = (options) => store.history(50, options).find(({ seq }) => seq === 2).rows;
+  assert.equal(older(), undefined, "nor by an edit from before it was deleted");
+  assert.equal(older({ gone: true })[0].name, "Renamed");
+
+  store.commit({ delete_columns: ["score"] }, by());
+  assert.equal(named({ gone: true }), undefined, "a deleted column names no rows");
+  store.commit(
+    { upsert_rows: ["d", "e", "f", "g"].map((row_id) => ({ row_id, cells: { name: row_id } })) },
+    by(),
+  );
+  assert.equal(named(), undefined, "more rows than history names");
+});
+
 test("history is trimmed, and the table goes on taking edits", (t) => {
   const { store, storage } = made(t, [{ row_id: "a", cells: { score: 0 } }]);
   const text = "é".repeat(TABLE_LIMITS.markdown);

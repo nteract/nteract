@@ -19,6 +19,7 @@ import {
   type TablePlace,
   type TablePlaces,
 } from "./table-client.ts";
+import { changeSummary, count } from "./table-change-summary.ts";
 import { TableReplicas, type HeldTable, type TableProjection } from "./table-replicas.ts";
 
 const ALWAYS = new Store(true);
@@ -227,19 +228,6 @@ function Places({ tableId, held }: { tableId: string; held: HeldTable }) {
   );
 }
 
-const count = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
-function summary({ seq, counts, undoes }: TableHistoryEntry): string {
-  if (undoes !== null) return `Undid change ${undoes}`;
-  if (seq === 1) return `Made the table with ${count(counts.inserted, "row")}`;
-  const parts = [
-    counts.inserted && `added ${count(counts.inserted, "row")}`,
-    counts.updated && `changed ${count(counts.updated, "row")}`,
-    counts.deleted && `deleted ${count(counts.deleted, "row")}`,
-  ].filter(Boolean);
-  const text = parts.length ? parts.join(", ") : "changed columns or the title";
-  return text[0].toUpperCase() + text.slice(1);
-}
-
 function Changes({
   tableId,
   held,
@@ -305,7 +293,7 @@ function Changes({
           const who = entry.actor.name ?? "Someone";
           return (
             <li key={entry.seq} data-seq={entry.seq}>
-              <span>{summary(entry)}</span>
+              <span>{changeSummary(entry)}</span>
               <span className="live-table-history-who">
                 {entry.actor.agent ? `${entry.actor.agent} for ${who}` : who} ·{" "}
                 <time dateTime={time.dateTime ?? undefined} title={time.spoken}>
@@ -317,7 +305,7 @@ function Changes({
                   type="button"
                   className="subtle-button"
                   disabled={busy}
-                  aria-label={`Undo change ${entry.seq}: ${summary(entry)}`}
+                  aria-label={`Undo change ${entry.seq}: ${changeSummary(entry)}`}
                   onClick={() => void undo(entry)}
                 >
                   Undo

@@ -730,7 +730,11 @@ export class LiveTable {
     if (args.history !== undefined) {
       if (!Number.isInteger(args.history) || Number(args.history) < 1 || Number(args.history) > 200)
         throw new HttpError(400, "history is a whole number from 1 to 200", "invalid_table");
-      return { ...about, title: store.title, history: store.history(Number(args.history)) };
+      return {
+        ...about,
+        title: store.title,
+        history: store.history(Number(args.history), { gone: canWrite }),
+      };
     }
     return { ...about, ...store.query(only(args, TABLE_QUERY_FIELDS) as TableQuery) };
   }

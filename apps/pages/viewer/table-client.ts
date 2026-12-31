@@ -11,6 +11,9 @@ export type TableHistoryEntry = {
   actor: TableEditor;
   counts: { inserted: number; updated: number; unchanged: number; deleted: number };
   undoes: number | null;
+  /** The rows it touched, when they are few. A row since deleted is missing for
+   * someone who can't edit. */
+  rows?: { row_id: string; name: string | null; change: "inserted" | "updated" | "deleted" }[];
 };
 export type TablePlace = {
   page_id: string;

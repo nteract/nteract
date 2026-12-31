@@ -22,6 +22,8 @@
 import {
   TABLE_LIMITS,
   TableRefusal,
+  cellText,
+  headingColumn,
   prepareTableMutation,
   queryTable,
   type CellValue,
@@ -83,9 +85,20 @@ export type LogEntry = {
   counts: CommitCounts;
   /** The edit this one took back. */
   undoes: number | null;
+  /** The rows it touched, when they are few enough to name. */
+  rows?: LogRow[];
+};
+export type LogRow = {
+  row_id: string;
+  /** What its heading cell says, or null when that is empty. */
+  name: string | null;
+  change: "inserted" | "updated" | "deleted";
 };
 
 export const LOG_LIMITS = Object.freeze({ entries: 5_000, bytes: 32 * 1024 * 1024 });
+/** History names the rows of an edit that touched at most this many, and whose
+ * log entry is at most this many bytes, so listing it stays cheap. */
+const NAMED = Object.freeze({ rows: 3, bytes: 64 * 1024, name: 80 });
 const RECEIPT_LIMIT = 1_000;
 /** How long an unfinished place keeps its room among TABLE_LIMITS.places. */
 const HOLD_MS = 5 * 60_000;
@@ -497,22 +510,59 @@ export class TableStore {
     return change;
   }
 
-  /** The newest edits, newest first. */
-  history(limit = 50, before = Number.MAX_SAFE_INTEGER): LogEntry[] {
+  /** The newest edits, newest first, with the rows a small one touched.
+   *
+   * A row still in the table goes by its present name. One since deleted is
+   * listed only when `gone` is set, for someone who could undo its deletion:
+   * another reader may not have had access while it was there. */
+  history(limit = 50, { gone = false } = {}): LogEntry[] {
+    const heading = headingColumn(this.columns())?.id;
+    const reader = this.reader();
+    const label = (value: CellValue | null | undefined) => {
+      const text = value == null ? "" : cellText(value).trim().split("\n", 1)[0];
+      const letters = Array.from(text.slice(0, NAMED.name * 2));
+      if (letters.length <= NAMED.name) return text || null;
+      return `${letters.slice(0, NAMED.name - 1).join("")}…`;
+    };
+    // An edit older than a row's deletion takes the name the deletion logged.
+    const lost = new Map<string, string | null>();
+    const rowsOf = (seq: number, { inserted, updated, deleted }: CommitCounts): LogRow[] => {
+      const touched = inserted + updated + deleted;
+      if (!touched || touched > NAMED.rows) return [];
+      const rows = Object.entries(this.#change(seq)?.rows ?? {});
+      // A deleted column changes rows the edit didn't name.
+      if (rows.length !== touched) return [];
+      return rows.flatMap(([id, { position, cells }]) => {
+        const change =
+          position?.[1] === null ? "deleted" : position?.[0] === null ? "inserted" : "updated";
+        const before = heading === undefined ? null : cells?.[heading]?.[0];
+        if (change === "deleted") lost.set(id, label(before));
+        if (reader.hasRow(id)) {
+          const name = heading === undefined ? null : label(reader.cell(id, heading));
+          return [{ row_id: id, name, change }];
+        }
+        return gone ? [{ row_id: id, name: lost.get(id) ?? null, change }] : [];
+      });
+    };
     return this.#sql
       .exec(
-        "SELECT seq, at, actor, counts, undoes FROM log WHERE seq < ? ORDER BY seq DESC LIMIT ?",
-        before,
+        "SELECT seq, at, actor, counts, undoes, bytes FROM log ORDER BY seq DESC LIMIT ?",
         limit,
       )
       .toArray()
-      .map(({ seq, at, actor, counts, undoes }) => ({
-        seq: Number(seq),
-        at: Number(at),
-        actor: JSON.parse(String(actor)) as TableActor,
-        counts: JSON.parse(String(counts)) as CommitCounts,
-        undoes: undoes === null ? null : Number(undoes),
-      }));
+      .map((entry) => {
+        const seq = Number(entry.seq);
+        const counts = JSON.parse(String(entry.counts)) as CommitCounts;
+        const rows = Number(entry.bytes) <= NAMED.bytes ? rowsOf(seq, counts) : [];
+        return {
+          seq,
+          at: Number(entry.at),
+          actor: JSON.parse(String(entry.actor)) as TableActor,
+          counts,
+          undoes: entry.undoes === null ? null : Number(entry.undoes),
+          ...(rows.length && { rows }),
+        };
+      });
   }
 
   /** Take back edit `seq`. What someone has changed since stays, and is counted

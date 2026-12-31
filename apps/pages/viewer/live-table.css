@@ -142,6 +142,25 @@
   > td {
   border-bottom: 0;
 }
+/* The pinned first column (wordgard.css) covers what scrolls beneath it, in a
+   hovered row and where it meets a header that stays in view. */
+.wordgard-document
+  :is(wg-content, :where(.preview-content))
+  .live-table
+  .pages-table-block[data-sticky-first-col="true"]
+  tbody
+  > tr:hover
+  > td:first-child {
+  background: color-mix(in oklab, var(--accent) 42%, var(--card));
+}
+.live-table
+  .pages-table-block[data-sticky-first-col="true"]
+  .live-table-scroll[data-large]
+  .live-table-head
+  tr
+  > th:first-child {
+  z-index: 6;
+}
 .live-table-column {
   display: flex;
   align-items: center;
@@ -439,6 +458,26 @@
 .live-table-notes .live-cell {
   white-space: normal;
 }
+.live-markdown {
+  white-space: normal;
+}
+/* A grid cell shows a few lines, so its blocks sit close and headings keep the
+   size of the text. */
+.live-cell:not([data-full])
+  > .live-markdown
+  :is(p, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote) {
+  margin: 0 0 4px;
+}
+.live-cell:not([data-full]) > .live-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-size: inherit;
+  line-height: inherit;
+}
+.live-cell:not([data-full]) > .live-markdown li {
+  margin: 0;
+}
+.live-cell:not([data-full]) > .live-markdown pre {
+  padding: 4px 6px;
+}
 .live-markdown > :first-child {
   margin-top: 0;
 }
@@ -660,6 +699,7 @@
   }
   .live-table-page-body {
     flex-direction: column-reverse;
+    align-items: stretch;
     gap: 12px;
   }
   .live-table-history {

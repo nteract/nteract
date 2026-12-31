@@ -3091,7 +3091,12 @@ changes within a minute. What it missed is sent as the table is now: the cells,
 rows and columns touched since that edit, with their present values, and the ids
 of those deleted. A value that has since been overwritten or deleted is never
 sent, since the reader may not have had access while it was there. Nor is it in
-an answer, a refusal or the history list. An undo can put it back in the table.
+an answer or a refusal. An undo can put it back in the table.
+
+The history list names the rows of an edit that touched up to three, by what
+their heading cell says now. A row since deleted is listed only for someone who
+can edit the table, under the name it had when it was deleted: they could undo
+the deletion and read it.
 
 Each edited cell runs
 [table-cell-machine.ts](viewer/table-cell-machine.ts). It shows the person's

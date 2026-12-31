@@ -46,6 +46,7 @@ import {
   cellProblem,
   cellText,
   compareCells,
+  headingColumn,
   parseCell,
   type ColumnType,
   type TableColumn,
@@ -109,6 +110,9 @@ const PHONE = "(max-width: 600px)";
 /** Rows drawn or skipped together, and the height one is taken to have until
  * it has been drawn. */
 const CHUNK = { grid: { rows: 40, height: 46 }, cards: { rows: 12, height: 190 } };
+
+/** Characters of a markdown cell the grid draws. Its five lines hold fewer. */
+const GRID_MARKDOWN = 2_000;
 
 const NO_VIEW: TableView = Object.freeze({});
 const sortOf = ({ sort }: TableView): Sort =>
@@ -651,11 +655,21 @@ function Grid({
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const sync = () => syncScrollIndicators(element);
+    const sync = () => {
+      syncScrollIndicators(element);
+      // A cell the keyboard moves to stops clear of the pinned column.
+      const pinned = element.closest('[data-sticky-first-col="true"]');
+      const width = element.querySelector("th")?.getBoundingClientRect().width ?? 0;
+      element.style.scrollPaddingLeft = pinned ? `${width}px` : "";
+    };
     sync();
     const observer = new ResizeObserver(sync);
     observer.observe(element);
-    return () => observer.disconnect();
+    element.addEventListener("scroll", sync, { passive: true });
+    return () => {
+      observer.disconnect();
+      element.removeEventListener("scroll", sync);
+    };
   }, [scroller, columns.length]);
 
   const move = (event: KeyboardEvent<HTMLElement>) => {
@@ -824,7 +838,7 @@ function Card({
       full
     />
   );
-  const heading = columns.find(({ type }) => type === "text") ?? columns[0];
+  const heading = headingColumn(columns);
   const rest = columns.filter((column) => column !== heading);
   // An empty field is worth its space only to someone who can fill it.
   const shown = ({ id }: TableColumn) =>
@@ -1087,7 +1101,7 @@ function CellValueView({ type, value, full }: { type: ColumnType; value: Cell; f
         {text.replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, "")}
       </a>
     );
-  if (type === "markdown") return full ? <Markdown source={text} /> : <>{text}</>;
+  if (type === "markdown") return <Markdown source={full ? text : text.slice(0, GRID_MARKDOWN)} />;
   if (type === "number" && typeof value === "number")
     return <>{value.toLocaleString(undefined, { maximumFractionDigits: 6 })}</>;
   return <>{text}</>;

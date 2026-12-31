@@ -434,14 +434,16 @@ try {
   await expect(cell(other, "run-88", "name")).toHaveCount(0);
   await owner.getByRole("button", { name: "History" }).click();
   const latest = owner.locator(".live-table-history li").first();
-  await expect(latest).toContainText("Deleted 1 row");
+  await expect(latest).toContainText("Deleted “Tuned prompt”");
   await expect(latest).toContainText("Live tables E2E agent");
   const byAlice = owner.locator(".live-table-history-who", { hasText: "Alice Example" });
   await expect(byAlice.first()).toHaveText(/^Alice Example ·/);
   await owner.screenshot({ path: `${output}/live-table-page.png` });
   await latest.getByRole("button", { name: /Undo/ }).click();
   await expect(cell(other, "run-88", "name")).toHaveText("Tuned prompt");
-  await expect(owner.locator(".live-table-history li").first()).toContainText("Undid change");
+  await expect(owner.locator(".live-table-history li").first()).toContainText(
+    "Undid change to “Tuned prompt”",
+  );
   complete("the table's own page says where it is and undoes an agent's edit");
 
   // Taking it off a Page ends that Page's share; the table is still the owner's.
@@ -506,6 +508,7 @@ try {
   await owner.mouse.move(0, 0);
   await owner.waitForTimeout(1600);
   await owner.screenshot({ path: `${output}/live-table-desktop.png` });
+  await expect(table(owner).locator("td .live-markdown strong").first()).toBeVisible();
   await table(owner).getByRole("button", { name: "Cards" }).click();
   await expect(table(owner).locator(".live-table-card").first()).toBeVisible();
   await expect(table(owner).locator(".live-markdown strong").first()).toBeVisible();
@@ -523,7 +526,7 @@ try {
   await owner.waitForTimeout(400);
   await owner.screenshot({ path: `${output}/live-table-dark.png` });
   await owner.emulateMedia({ colorScheme: "light" });
-  complete("the cards draw a markdown column inline");
+  complete("the grid and the cards draw a markdown column formatted");
 
   // A phone opens a table with notes as cards, and edits in place.
   const phone = await signIn("phone", {
@@ -540,11 +543,44 @@ try {
   await expect(cell(phone, "row_1", "name")).toBeVisible();
   await phone.waitForTimeout(400);
   await phone.screenshot({ path: `${output}/live-table-phone.png` });
-  const overflow = await phone.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  assert.ok(overflow <= 1, `the Page scrolls sideways by ${overflow}px on a phone`);
+  /** How far the first cell and its header sit from the scroller's edge once it
+   * is scrolled, and whether that header is on top there. */
+  const pinned = () =>
+    table(phone)
+      .locator(".live-table-scroll")
+      .evaluate(async (scroller) => {
+        scroller.scrollTo(160, 400);
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const edge = scroller.getBoundingClientRect().left;
+        const header = scroller.querySelector("th");
+        const box = header.getBoundingClientRect();
+        const top = document.elementFromPoint(box.left + 12, box.top + box.height / 2);
+        return {
+          scrolled: scroller.scrollLeft > 100 && scroller.scrollTop > 100,
+          header: Math.round(box.left - edge) <= 1,
+          cell:
+            Math.round(
+              scroller.querySelector("tr[data-row-id] > td").getBoundingClientRect().left - edge,
+            ) <= 1,
+          top: header.contains(top),
+        };
+      });
+  const held = { scrolled: true, header: true, cell: true, top: true };
+  await expect.poll(pinned).toEqual(held);
+  const fits = async () => {
+    const overflow = await phone.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    assert.ok(overflow <= 1, `the Page scrolls sideways by ${overflow}px on a phone`);
+  };
+  await fits();
   complete("a phone opens cards, switches to the grid, and the Page doesn't scroll sideways");
+  await phone.goto(`${origin}/t/${tableId}`);
+  await table(phone).getByRole("button", { name: "Grid" }).click({ timeout: 30000 });
+  await expect.poll(pinned).toEqual(held);
+  await phone.screenshot({ path: `${output}/live-table-page-phone.png` });
+  await fits();
+  complete("the first column stays in view on a Page and on the table's own page");
 
   await other.reload();
   await expect(table(other)).toBeVisible({ timeout: 30000 });
