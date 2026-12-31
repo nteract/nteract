@@ -148,6 +148,7 @@ import {
 } from "./wordgard-collaboration.ts";
 import { wordgardWidgets, wordgardCodeLanguages } from "./wordgard-widgets.ts";
 import { wordgardDataframes } from "./wordgard-dataframes.ts";
+import { wordgardComponents } from "./wordgard-components.ts";
 import { storedBinding } from "./dataframe-binding.ts";
 import { COMMENT_ACCESS_EVENT } from "./embed-discussion.ts";
 import { wordgardImages } from "./wordgard-images.ts";
@@ -736,6 +737,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
           sources: replica.pageSources ?? null,
           binding: storedBinding,
         }),
+        wordgardComponents({ sources: replica.pageSources ?? null }),
         // Every view node draws its chart from the Page's view and source
         // documents; the chart chunk loads near the viewport. Each embed
         // reserves the height this browser last drew its chart at, for this

@@ -102,6 +102,24 @@ the main viewer or Worker bundles.
   Page-source datasets with no `url`, inline `values`, or inline `datasets`).
   Datasets cap at 100,000 rows and 2,000,000 cells.
 
+### Trusted components
+
+`<Sparkline source="runs" column="pass" />` and
+`<Stat source="runs" column="pass" agg="mean" />` draw inline, in prose and
+table cells, with no iframe. `model/component-catalog.ts` declares each
+component's attributes, `viewer/component-data.ts` computes what it shows, and
+`viewer/wordgard-components.ts` draws it and follows its source.
+
+- **Data:** `source` is a Parquet or CSV source on the same Page, read with the
+  reader's own session. The tag grants no access.
+- **Storage:** every component is one `component` embed holding a name and flat
+  string attributes, under the single `components` schema feature. Markdown
+  writes accept only cataloged names and attributes. A stored name or
+  attribute this build doesn't know is kept, and draws a placeholder rather
+  than a value that ignores it.
+- **Long series:** past 96 steps a line keeps each group's lowest and highest
+  value, and a bar keeps the value farthest from zero. Neither averages.
+
 ### Sources inspector
 
 The **Sources** item in the **…** menu and source names under a Page's title
@@ -268,6 +286,7 @@ build-update check.
 | Click from the dashboard into 300 paragraphs with two independent module views (non-gating) | `PAGES_COLD_SCENARIOS=dashboard PAGES_COLD_THROTTLE=latency PAGES_COLD_IMAGES=0 PAGES_COLD_VIEWS=1 node scripts/local-sharing-e2e.mjs --cold-open` | 100 ms simulated latency, fresh context per run. Set `PAGES_COLD_VIEWS=plot` for two Plot charts. Compare `project-inline` with `project-shared` to use inline Plot code or a component copied from a Project. |
 | Cold first open of a 300-paragraph Page on Fast 3G and 4x CPU (non-gating) | `node scripts/local-sharing-e2e.mjs --cold-open` | Starts an isolated fixture behind a brotli proxy; writes `report.json` |
 | Standalone Vega-Lite chart renderer: CSP, tooltips, light/dark/phone, Maximize, `url()` blocking, hung-chart timeout, max-size timing (`PAGES_CHART_ENGINES=chromium,firefox,webkit`) | `node scripts/chart-smoke.mjs` | Builds and serves its own fixture page; no Pages server |
+| Trusted `<Sparkline />` and `<Stat />` in prose and tables: drawing, live source updates, missing sources, themes and phone width | `PAGES_ORIGIN=http://localhost:9894 PAGES_SCREENSHOTS=/tmp/components node scripts/components-smoke.mjs` | Uses a running local server |
 | Rich comment tables and drafts | `PAGES_ORIGIN=http://localhost:9894 node scripts/rich-comments-smoke.mjs` | Uses the running Wordgard fixture |
 | Comments panel placement at 1920/1440/1100/800px | `PAGES_ORIGIN=http://localhost:9894 node scripts/comments-layout-smoke.mjs` | Uses the running Wordgard fixture |
 | Comment review mode at 1440/800px: `J` navigation, Resolve and next, scroll lock and restore | `PAGES_ORIGIN=http://localhost:9894 node scripts/comments-review-smoke.mjs` | Uses the running Wordgard fixture |

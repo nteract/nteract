@@ -1,4 +1,5 @@
 import { validAlignment } from "./node-registry.ts";
+import { parseComponentParam } from "./component-nodes.ts";
 import { computeTableLayout } from "./table-layout.ts";
 // A read-only rendering of a Page the viewer can show before its WASM
 // runtimes load and its first sync finishes. The host projects Wordgard's
@@ -136,6 +137,11 @@ export function renderNode(
       return [[`h${node.tag.param}`, {}, ...children()]];
     case "inline-math":
       return [["span", {}, String(node.tag.param)]];
+    // Named so the loading Page can hold the space its figure takes.
+    case "component": {
+      const component = parseComponentParam((node as Leaf).param);
+      return component ? [["span", { "data-component": component.name }]] : [];
+    }
     case "display-math":
       return [["p", {}, ...children()]];
     case "code-block":

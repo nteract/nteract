@@ -2568,6 +2568,14 @@ details.account-actions > div a:hover {
 .page-card-doc [data-card-placeholder="view"] {
   --card-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M0 4h2v4H0zM3 0h2v8H3zM6 2h2v6H6z'/%3E%3C/svg%3E");
 }
+/* A trusted component's figure is only in the card's picture. */
+.page-card-doc .pages-component-figure {
+  display: inline-block;
+  width: 2.5em;
+  height: 0.8em;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
 /* Phones: Name and Last activity only, with no column labels, two cards to a
    row, and 44px toggles. */
 @media (max-width: 640px) {

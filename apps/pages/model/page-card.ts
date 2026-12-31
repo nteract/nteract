@@ -240,8 +240,8 @@ function blockNodes(
 }
 
 /**
- * Whether a card node shows anything: text that isn't blank, an image or
- * dataframe placeholder, a rule, or a task checkbox. A Page emptied to
+ * Whether a card node shows anything: text that isn't blank, an image,
+ * dataframe or component placeholder, a rule, or a task checkbox. A Page emptied to
  * blank paragraphs then has no blocks, and the grid keeps its icon.
  */
 export function showsContent(node: unknown): boolean {
@@ -251,20 +251,27 @@ export function showsContent(node: unknown): boolean {
   if (
     tag === "hr" ||
     tag === "input" ||
-    (attrs as Record<string, unknown> | undefined)?.["data-card-placeholder"]
+    (attrs as Record<string, unknown> | undefined)?.["data-card-placeholder"] ||
+    (attrs as Record<string, unknown> | undefined)?.["data-component"]
   )
     return true;
   return children.some(showsContent);
 }
 
 /**
- * Whether card content holds Mermaid, a dataframe, a view or an image.
+ * Whether card content holds Mermaid, a dataframe, a view, an image or a
+ * trusted component: what only a picture shows.
  */
 export function holdsRich(content: unknown): boolean {
   if (!Array.isArray(content)) return false;
   if (typeof content[0] === "string" && content[1] && typeof content[1] === "object") {
     const attrs = content[1] as Record<string, unknown>;
-    if (attrs["data-card-placeholder"] || attrs["data-language"] === "mermaid") return true;
+    if (
+      attrs["data-card-placeholder"] ||
+      attrs["data-component"] ||
+      attrs["data-language"] === "mermaid"
+    )
+      return true;
     return content.slice(2).some(holdsRich);
   }
   return content.some(holdsRich);

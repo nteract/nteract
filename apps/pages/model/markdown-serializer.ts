@@ -15,6 +15,12 @@ import { readViewNode, viewLine } from "../shared/views.ts";
 import { inlineEquation, inlineEquationMarkdown, needsMathCodeFence } from "./markdown-math.ts";
 import { DisplayMath, InlineMath } from "./math-nodes.ts";
 import { InlineIcon, ListItemIcon, iconMarkdown, parseIconParam } from "./icon-nodes.ts";
+import {
+  COMPONENT_OPEN,
+  InlineComponent,
+  componentMarkdown,
+  parseComponentParam,
+} from "./component-nodes.ts";
 import { escapeLiteralSyntax } from "./markdown-scan.ts";
 import { dataframeLabel, unknownNodeNotice } from "./richtext-notices.ts";
 import {
@@ -283,11 +289,13 @@ const leafKind = (node: WordgardNode) =>
         ? "inline_math"
         : node.type === InlineIcon
           ? "inline_icon"
-          : node.type === PagesImage
-            ? "image"
-            : node.type === PagesUnknownEmbed
-              ? "unknownLeaf"
-              : node.name;
+          : node.type === InlineComponent
+            ? "inline_component"
+            : node.type === PagesImage
+              ? "image"
+              : node.type === PagesUnknownEmbed
+                ? "unknownLeaf"
+                : node.name;
 /**
  * A textblock's inline content: text runs with the same projected marks
  * joined (a mark this build doesn't know projects as nothing), and leaves.
@@ -456,7 +464,7 @@ class State {
         .replace(/^(\+[ ]|[-*>])/, "\\$&")
         .replace(/^(\s*)(#{1,6})(\s|$)/, "$1\\$2$3")
         .replace(/^(\s*\d+)\.\s/, "$1\\. ");
-    str = str.replace(/<(?=Icon(?=[ \t\r\n/]))/g, "\\<");
+    str = str.replace(/<(?=Icon(?=[ \t\r\n/]))/g, "\\<").replace(COMPONENT_OPEN, "\\<");
     return str.replace(this.escapeExtraCharacters, "\\$&");
   }
 
@@ -734,6 +742,12 @@ const inlineIcon: InlineRenderer = (state, item) => {
   if (parsed) state.write(iconMarkdown(parsed));
 };
 
+const inlineComponent: InlineRenderer = (state, item) => {
+  if (item.isText || !item.node.isLeaf) return;
+  const component = parseComponentParam(item.node.param);
+  if (component) state.write(componentMarkdown(component));
+};
+
 const listItemIcon = (item: WordgardNode) => {
   if (!item.isPlot) return null;
   const mark = ListItemIcon.isInSet(item.tag.marks);
@@ -752,6 +766,7 @@ const CELL_INLINES: Record<string, InlineRenderer> = {
   footnote_ref: footnoteRef,
   inline_math: inlineMath,
   inline_icon: inlineIcon,
+  inline_component: inlineComponent,
   image,
   hard_break: (state) => state.write("<br>"),
   unknownLeaf,
@@ -848,6 +863,7 @@ const INLINE_NODES: Record<string, InlineRenderer> = {
   footnote_ref: footnoteRef,
   inline_math: inlineMath,
   inline_icon: inlineIcon,
+  inline_component: inlineComponent,
   image,
   unknownLeaf,
 };

@@ -3,6 +3,8 @@ import { dataframeValue } from "../shared/dataset-assets.ts";
 import { InlineMath, DisplayMath } from "./math-nodes.ts";
 import { InlineIcon, ListItemIcon, formatIconParam, validIconAttrs } from "./icon-nodes.ts";
 import { normalizeIconColor, normalizeIconName } from "./icon-catalog.ts";
+import { InlineComponent, formatComponentParam } from "./component-nodes.ts";
+import { validComponent } from "./component-catalog.ts";
 // Read-only projection of stored spans. Ordinary nodes are Wordgard nodes;
 // unknown containers retain their logical children in a reader-only Plot.
 // Neither this projection nor its source correspondence is an editor document.
@@ -77,6 +79,7 @@ export type ReadKind =
   | "footnote-ref"
   | "inline-math"
   | "icon"
+  | "component"
   | "display-math"
   | "image"
   | "dataframe"
@@ -136,6 +139,7 @@ const READ_KINDS: Map<unknown, ReadKind> = new Map([
   [FootnoteRef, "footnote-ref"],
   [InlineMath, "inline-math"],
   [InlineIcon, "icon"],
+  [InlineComponent, "component"],
   [DisplayMath.type, "display-math"],
   [PagesImage, "image"],
   [PagesDataframe, "dataframe"],
@@ -429,6 +433,9 @@ export function nativeReadSpans(input: readonly A.Span[], pageId?: string): Nati
         if (parsed) append(InlineIcon.of(formatIconParam(parsed)), at, attrs);
         else if (code()) notice(type);
         else append(PagesUnknownEmbed.of({ type }), at, attrs);
+      } else if (type === "component" && !unreadable) {
+        const component = validComponent(attrs);
+        if (component) append(InlineComponent.of(formatComponentParam(component)), at, attrs);
       } else if (type === "image" && !unreadable)
         append(PagesImage.of(attrs as Parameters<typeof PagesImage.of>[0]), at, attrs);
       else if (code()) notice(type);

@@ -4,6 +4,7 @@
 import { inlineEquation, installMathRules } from "./markdown-math.ts";
 import MarkdownIt from "markdown-it";
 import { ICON_TAG } from "./icon-nodes.ts";
+import { COMPONENT_TAG } from "./component-nodes.ts";
 import { colorTag, splitCells, tokenizer } from "./markdown-tokenizer.ts";
 
 export type LossyConstruct = import("./markdown-tokenizer.ts").LossyConstruct;
@@ -304,7 +305,10 @@ export function scanMarkdown(
       const tag = text.slice(at, end);
       const color = colorTag(tag)?.markup === tag;
       const tableBreak = inTable && TABLE_BREAK.exec(tag)?.[0].length === tag.length;
-      const iconTag = !includeMath && ICON_TAG.exec(tag)?.[0].length === tag.length;
+      const iconTag =
+        !includeMath &&
+        (ICON_TAG.exec(tag)?.[0].length === tag.length ||
+          COMPONENT_TAG.exec(tag)?.[0].length === tag.length);
       if (!color && !tableBreak && !iconTag) found.push({ construct: "html", start: at, end });
       at = text.indexOf("<", end);
     }
@@ -472,6 +476,15 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
     advice:
       'Use <Icon name="circle-check" color="success" /> with a curated Lucide name from /llms/rich-content.txt and a semantic color (muted, success, warning, destructive, info, accent), or escape < as \\<.',
   },
+  "wrapped-component": {
+    name: "A component inside a link or formatting",
+    advice: "Pages components can't be linked or formatted. Put the tag outside the formatting.",
+  },
+  "invalid-component": {
+    name: "A component with a missing, unknown or invalid attribute",
+    advice:
+      'Use <Sparkline source="runs" column="pass" /> or <Stat source="runs" column="pass" agg="mean" />, where source is a source_id on this Page, or escape < as \\<.',
+  },
   "empty-link": {
     name: "A link with no text",
     advice: "Give the link text, as in [text](url).",
@@ -489,7 +502,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   html: {
     name: "HTML",
     advice:
-      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
+      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Stat source="..." column="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
   },
 };
 
