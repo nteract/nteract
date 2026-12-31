@@ -484,12 +484,24 @@
   font-weight: 500;
 }
 /* A live table's frame (viewer/table-bar.ts). */
-.wordgard-table-link {
+.wordgard-dataframe-header .wordgard-table-link {
+  display: inline-grid;
   flex-shrink: 0;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
   color: var(--muted-foreground);
-  font-size: 13px;
 }
-.wordgard-table-link:hover {
+.wordgard-dataframe-header .wordgard-table-link[hidden] {
+  display: none;
+}
+.wordgard-dataframe-header .wordgard-table-link svg {
+  width: 16px;
+  height: 16px;
+}
+.wordgard-dataframe-header .wordgard-table-link:hover {
+  background: var(--accent);
   color: var(--foreground);
 }
 .wordgard-table-note {

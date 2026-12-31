@@ -5,6 +5,7 @@
  */
 import type { Subscription } from "rxjs";
 import { tablePath } from "../shared/routes.ts";
+import { diagramIcon } from "./diagram-icons.ts";
 import type { TableAccess } from "./table-feed.ts";
 import type { LiveTableSources } from "./table-source.ts";
 
@@ -18,7 +19,9 @@ export function tableBar({
   const link = document.createElement("a");
   link.className = "wordgard-table-link";
   link.href = tablePath(tableId);
-  link.textContent = "Open table";
+  link.title = "Open table";
+  link.setAttribute("aria-label", "Open table");
+  link.append(diagramIcon("openPage"));
   link.hidden = true;
   const note = document.createElement("p");
   note.className = "wordgard-table-note";
