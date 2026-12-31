@@ -14,6 +14,15 @@ import {
   INLINE_SOURCE_MAX_BYTES,
   INLINE_SOURCE_BATCH_MAX_BYTES,
 } from "../shared/sources.ts";
+import {
+  DeriveInvalid,
+  MAX_DERIVED_PER_SOURCE,
+  checkDerive,
+  storedDerivation,
+  type DeriveDefinition,
+  type DeriveProblem,
+  type SourceDerivation,
+} from "./derived-source.ts";
 
 export { MAX_SOURCE_NAME, MAX_SOURCES, MAX_SOURCE_IDS };
 
@@ -55,8 +64,12 @@ export type SourceSummary = {
   asset_id: string;
   media_type: string;
   upstream?: SourceUpstream;
+  /** Set for a source the host computes from another (derived-source.ts).
+   * With a `problem`, `asset_id` is the last good result, not a current one. */
+  derive?: Pick<SourceDerivation, "from" | "input_revision" | "problem">;
 };
 export type SourceRecord = SourceSummary & {
+  derive?: SourceDerivation;
   producer: { kind: string; at: string; by: StoredAuthor };
   history: SourceHistoryState[];
   history_truncated: boolean;
@@ -74,8 +87,27 @@ export type SetSourceOperation = {
   text?: string;
   media_type?: string;
   source_from?: SourceFromRef;
+  derive?: DeriveDefinition;
   replace_modified?: boolean;
   source_revision?: string | null;
+};
+/** A derived source a batch leaves to compute: its definition, the input as
+ * the batch leaves it (null once deleted), and whether this batch defined it. */
+export type PendingDerivation = {
+  source_id: string;
+  definition: DeriveDefinition;
+  input: { asset_id: string; media_type: string; revision: string } | null;
+  defined: boolean;
+};
+/** What the host computed for one: a stored asset, or why there is none. */
+export type ComputedDerivation = PendingDerivation & {
+  result: { asset_id: string; media_type: string } | { problem: DeriveProblem };
+};
+/** A derived source a write recomputed, on the receipt of the input's edit. */
+export type DerivedReceipt = {
+  source_id: string;
+  source_revision: string;
+  problem?: DeriveProblem;
 };
 export type DeleteSourceOperation = {
   op: "delete_source";
@@ -89,8 +121,9 @@ export type SourceEditReceipt =
       source_id: string;
       source_revision: string;
       upstream?: SourceUpstreamStored;
+      derived?: DerivedReceipt[];
     }
-  | { op: "delete_source"; source_id: string };
+  | { op: "delete_source"; source_id: string; derived?: DerivedReceipt[] };
 
 /** A Page's named sources live in their own Automerge document, the
  * `pages.sources` type, which only the Page's host writes. Its shape:
@@ -103,7 +136,7 @@ export type SourceEditReceipt =
  *       revision: string,          // decimal, minted by the host: "1", then +1 per write
  *       current: { media_type: string, asset_id: string },
  *       producer: {
- *         kind: "upload",
+ *         kind: "upload" | "derive",
  *         at: string,              // ISO 8601, the host's clock when it wrote
  *         by: { principal, displayName, driver, agent?: { name?, model? } },
  *       },
@@ -112,6 +145,11 @@ export type SourceEditReceipt =
  *         source_id: string,       // upstream source_id at copy time
  *         revision: string,        // upstream source_revision at copy time
  *         asset_id: string,        // copied asset_id; reads derive modified = current.asset_id !== upstream.asset_id
+ *       },
+ *       derivation?: {             // a derived source (derived-source.ts)
+ *         definition: string,      // JSON; `from` names the input source
+ *         input_revision: string,  // the input's revision when last computed
+ *         problem?: { code, message },  // that input gave no result
  *       },
  *       history: [                 // oldest first, at most SOURCE_HISTORY_LIMIT
  *         { revision, name, media_type, asset_id, at, by },
@@ -141,6 +179,13 @@ export type SourceEditReceipt =
  * doesn't. Older states remain in the document's Automerge history, but no
  * read returns them.
  *
+ * A derived source's `current` is a computed Parquet asset, stored like an
+ * upload, so its history pins and its reads work as any source's do. The
+ * write that changes an input also writes the new result of each source
+ * derived from it, in the same change: no reader sees one without the other.
+ * An input that gives no result sets `problem` and leaves `current` at the
+ * last good result, which no unpinned read shows.
+ *
  * A tombstone replaces a deleted source's whole entry. Its id is retired: no
  * read returns it as a source, it still counts toward MAX_SOURCE_IDS, and a
  * write that names it is refused, so the id is never reused. `at` and `by`
@@ -160,6 +205,7 @@ const FIELDS = [
   "text",
   "media_type",
   "source_from",
+  "derive",
   "replace_modified",
   "source_revision",
 ];
@@ -414,6 +460,7 @@ function project(id: string, entry: unknown): SourceRecord {
     const stored = storedUpstreamOf(entry.upstream);
     if (stored) upstream = { ...stored, modified: current.asset_id !== stored.asset_id };
   }
+  const derive = storedDerivation(entry.derivation);
   const by = writerCopy(producer.by);
   const history = historyOf(entry.history, {
     revision: entry.revision,
@@ -431,6 +478,7 @@ function project(id: string, entry: unknown): SourceRecord {
     asset_id: current.asset_id,
     media_type: current.media_type,
     ...(upstream && { upstream }),
+    ...(derive && { derive }),
     producer: { kind: producer.kind, at: producer.at, by },
     history,
     // Each write raises the revision by one and appends one state, so a list
@@ -475,8 +523,9 @@ export function deletedSource(
 }
 
 /**
- * Every source, ordered by id, without producers or history. Empty for a
- * Page with no sources document.
+ * Every source, ordered by id, without producers or history. A derived
+ * source names its input and any problem, not its whole definition. Empty for
+ * a Page with no sources document.
  */
 export function listSources(
   doc: SourcesDoc | A.Doc<SourcesDoc> | null | undefined,
@@ -490,9 +539,12 @@ export function listSources(
         producer: _producer,
         history: _history,
         history_truncated: _truncated,
+        derive,
         ...source
       } = project(id, sources[id]);
-      return source;
+      if (!derive) return source;
+      const { from, input_revision, problem } = derive;
+      return { ...source, derive: { from, input_revision, ...(problem && { problem }) } };
     });
 }
 
@@ -630,12 +682,16 @@ export function validateSourceOperation(op: unknown): SourceOperation {
     if (sourceNameHasControl(op.name))
       fail("invalid_source", "name can't hold control characters such as a newline or NUL");
   }
+  let derive: DeriveDefinition | undefined;
   const inline = Object.hasOwn(op, "text");
   const byAsset = Object.hasOwn(op, "asset_id");
   const bySource = Object.hasOwn(op, "source_from");
-  const modes = Number(inline) + Number(byAsset) + Number(bySource);
+  const byDerive = Object.hasOwn(op, "derive");
+  const modes = Number(inline) + Number(byAsset) + Number(bySource) + Number(byDerive);
   if (modes !== 1) {
     if (modes === 0) fail("invalid_source", "set_source takes asset_id, or text with media_type");
+    if (byDerive)
+      fail("invalid_source", "derive cannot be combined with asset_id, text or source_from");
     if (bySource) fail("invalid_source", "source_from cannot be combined with asset_id or text");
     fail("invalid_source", "set_source takes asset_id or text, not both");
   }
@@ -643,7 +699,14 @@ export function validateSourceOperation(op: unknown): SourceOperation {
   else if (Object.hasOwn(op, "media_type"))
     fail("invalid_source", "media_type goes with text; an uploaded asset keeps its stored type");
   else if (bySource) checkSourceFrom(op.source_from);
-  else if (!validAssetId(op.asset_id))
+  else if (byDerive) {
+    try {
+      derive = checkDerive(op.derive);
+    } catch (error) {
+      if (!(error instanceof DeriveInvalid)) throw error;
+      fail("invalid_source", error.message);
+    }
+  } else if (!validAssetId(op.asset_id))
     fail(
       "invalid_source",
       "asset_id is 64 lowercase hex characters: the asset_id an upload returned",
@@ -664,7 +727,7 @@ export function validateSourceOperation(op: unknown): SourceOperation {
       "invalid_source",
       "source_revision is the source's revision from read_page, or null (or omit) to create the source",
     );
-  return op as SetSourceOperation;
+  return { ...op, ...(derive && { derive }) } as SetSourceOperation;
 }
 
 /**
@@ -725,11 +788,13 @@ export function setSources(
     by: writer,
     at = new Date().toISOString(),
     resolvedCopies,
+    derived = [],
   }: {
     mediaTypes: ReadonlyMap<string, string>;
     by: StoredAuthor;
     at?: string;
     resolvedCopies?: ReadonlyMap<string, ResolvedSourceCopy>;
+    derived?: readonly ComputedDerivation[];
   },
 ): SourceEditReceipt[] {
   const by = boundedWriter(writer);
@@ -738,13 +803,84 @@ export function setSources(
   const previousOf = checkValidatedSources(doc, operations);
   if (!isMap(doc.sources)) doc.sources = {};
   const sources = doc.sources;
-  return operations.map((op, index) => {
+  /** Give source `id` its next revision, naming `current`. */
+  const write = (
+    id: string,
+    previous: SourceSummary | null,
+    current: { media_type: string; asset_id: string },
+    {
+      name,
+      kind,
+      upstream,
+      derivation,
+    }: {
+      name: string;
+      kind: "upload" | "derive";
+      upstream?: SourceUpstreamStored;
+      derivation?: ReturnType<typeof derivationOf>;
+    },
+  ): string => {
+    const revision = String(previous ? Number(previous.source_revision) + 1 : 1);
+    const producer = { kind, at, by: writerCopy(by) };
+    const state = { revision, name, ...current, at, by: writerCopy(by) };
+    if (!previous) {
+      sources[id] = {
+        name,
+        revision,
+        current,
+        producer,
+        ...(upstream && { upstream }),
+        ...(derivation && { derivation }),
+        history: [state],
+      };
+      return revision;
+    }
+    const entry = sources[id];
+    if (entry.name !== name) entry.name = name;
+    entry.revision = revision;
+    if (previous.asset_id !== current.asset_id || previous.media_type !== current.media_type)
+      entry.current = current;
+    if (upstream) entry.upstream = upstream;
+    // The latest write decides how the source gets its content: an upload
+    // ends a derivation, and a derivation ends the copy's provenance.
+    if (derivation) {
+      entry.derivation = derivation;
+      if (entry.upstream !== undefined) delete entry.upstream;
+    } else if (entry.derivation !== undefined) delete entry.derivation;
+    entry.producer = producer;
+    const history = entry.history as SourceHistoryState[];
+    history.push(state);
+    const excess = history.length - SOURCE_HISTORY_LIMIT;
+    if (excess > 0) history.splice(0, excess);
+    return revision;
+  };
+  const receipts = operations.map((op, index): SourceEditReceipt => {
     const id = op.source_id;
     const previous = previousOf[index];
     if (op.op === "delete_source") {
       // Retire the ID rather than letting a later create reuse revision 1.
       sources[id] = { deleted: true, at, by: writerCopy(by) };
       return { op: "delete_source", source_id: id };
+    }
+    if (op.derive) {
+      const computed = derived.find((item) => item.source_id === id);
+      if (!computed || "problem" in computed.result)
+        throw Error("A derived source has no computed result");
+      const { asset_id, media_type } = computed.result;
+      return {
+        op: "set_source",
+        source_id: id,
+        source_revision: write(
+          id,
+          previous,
+          { media_type, asset_id },
+          {
+            name: (op.name ?? previous?.name ?? id).trim(),
+            kind: "derive",
+            derivation: derivationOf(computed),
+          },
+        ),
+      };
     }
     const copied = op.source_from ? resolvedCopies?.get(id) : undefined;
     if (op.source_from && !copied) throw Error("A copied source has no resolved upstream record");
@@ -754,33 +890,16 @@ export function setSources(
     const mediaType = assetId !== undefined ? mediaTypes.get(assetId) : undefined;
     if (typeof mediaType !== "string" || typeof assetId !== "string")
       throw Error("A source's asset has no checked media type");
-    const revision = String(previous ? Number(previous.source_revision) + 1 : 1);
-    const name = (op.name ?? previous?.name ?? copied?.name ?? id).trim();
-    const current = { media_type: mediaType, asset_id: assetId };
-    const producer = { kind: "upload", at, by: writerCopy(by) };
-    const state = { revision, name, ...current, at, by: writerCopy(by) };
-    if (!previous) {
-      sources[id] = {
-        name,
-        revision,
-        current,
-        producer,
+    const revision = write(
+      id,
+      previous,
+      { media_type: mediaType, asset_id: assetId },
+      {
+        name: (op.name ?? previous?.name ?? copied?.name ?? id).trim(),
+        kind: "upload",
         ...(upstream && { upstream }),
-        history: [state],
-      };
-    } else {
-      const entry = sources[id];
-      if (entry.name !== name) entry.name = name;
-      entry.revision = revision;
-      if (previous.asset_id !== current.asset_id || previous.media_type !== current.media_type)
-        entry.current = current;
-      if (upstream) entry.upstream = upstream;
-      entry.producer = producer;
-      const history = entry.history as SourceHistoryState[];
-      history.push(state);
-      const excess = history.length - SOURCE_HISTORY_LIMIT;
-      if (excess > 0) history.splice(0, excess);
-    }
+      },
+    );
     return {
       op: "set_source",
       source_id: id,
@@ -788,6 +907,157 @@ export function setSources(
       ...(upstream && { upstream: { ...upstream } }),
     };
   });
+  // Then each source derived from one this batch changed.
+  for (const computed of derived) {
+    if (computed.defined) continue;
+    const { source_id: id, result, definition } = computed;
+    const previous = project(id, sources[id]);
+    const derivation = derivationOf(computed);
+    // The same result is not a new revision, so nothing that reads it redraws.
+    const unchanged = "problem" in result || result.asset_id === previous.asset_id;
+    if (unchanged) sources[id].derivation = derivation;
+    const revision = unchanged
+      ? previous.source_revision
+      : write(
+          id,
+          previous,
+          { media_type: result.media_type, asset_id: result.asset_id },
+          { name: previous.name, kind: "derive", derivation },
+        );
+    const receipt = receipts.find((item) => item.source_id === definition.from);
+    if (receipt)
+      (receipt.derived ??= []).push({
+        source_id: id,
+        source_revision: revision,
+        ...("problem" in result && { problem: { ...result.problem } }),
+      });
+  }
+  return receipts;
+}
+
+/** What a computed source stores about how it was computed. */
+function derivationOf({ definition, input, result }: ComputedDerivation) {
+  return {
+    definition: JSON.stringify(definition),
+    // A deleted input has no revision to name.
+    input_revision: input?.revision ?? "0",
+    ...("problem" in result && { problem: { ...result.problem } }),
+  };
+}
+
+/**
+ * The derived sources a valid batch leaves to compute, given the sources it
+ * applies to: each one it defines, and each one whose input it changes or
+ * deletes. `assetOf` gives a set_source operation's stored asset, so the plan
+ * reads the input as the batch leaves it.
+ */
+export function pendingDerivations(
+  doc: SourcesDoc | A.Doc<SourcesDoc> | null | undefined,
+  operations: readonly SourceOperation[],
+  assetOf: (op: SetSourceOperation) => { asset_id: string; media_type: string },
+): PendingDerivation[] {
+  const byId = new Map(operations.map((op) => [op.source_id, op]));
+  const sources = sourceMap(doc);
+  const inputOf = (id: string): PendingDerivation["input"] => {
+    const op = byId.get(id);
+    if (op?.op === "delete_source") return null;
+    const previous = readable(sources, id);
+    if (op)
+      return {
+        ...assetOf(op),
+        revision: String(previous ? Number(previous.source_revision) + 1 : 1),
+      };
+    return (
+      previous && {
+        asset_id: previous.asset_id,
+        media_type: previous.media_type,
+        revision: previous.source_revision,
+      }
+    );
+  };
+  return [
+    ...operations.flatMap((op) =>
+      op.op === "set_source" && op.derive
+        ? [
+            {
+              source_id: op.source_id,
+              definition: op.derive,
+              input: inputOf(op.derive.from),
+              defined: true,
+            },
+          ]
+        : [],
+    ),
+    ...Object.keys(sources)
+      .sort()
+      .flatMap((id) => {
+        const derive = byId.has(id) ? undefined : readable(sources, id)?.derive;
+        if (!derive || !byId.has(derive.from)) return [];
+        const { input_revision: _revision, problem: _problem, ...definition } = derive;
+        return [{ source_id: id, definition, input: inputOf(derive.from), defined: false }];
+      }),
+  ];
+}
+
+/** A stored source, or null for one that is absent, deleted or malformed. */
+function readable(
+  sources: Record<string, Record<string, unknown>>,
+  id: string,
+): SourceRecord | null {
+  if (!Object.hasOwn(sources, id) || sources[id]?.deleted === true) return null;
+  try {
+    return project(id, sources[id]);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Refuse a batch that would leave a derived source reading itself, another
+ * derived source or nothing, or one input with more than
+ * MAX_DERIVED_PER_SOURCE of them. A batch that touches no derivation passes
+ * without reading other sources.
+ */
+function checkDerivations(
+  sources: Record<string, Record<string, unknown>>,
+  ops: readonly SourceOperation[],
+): void {
+  const defined = ops.filter(
+    (op): op is SetSourceOperation => op.op === "set_source" && !!op.derive,
+  );
+  if (!defined.length) return;
+  // Each source's input once the batch applies: null for one that is not
+  // derived, absent for one the Page doesn't hold.
+  const inputs = new Map<string, string | null>();
+  for (const id of Object.keys(sources)) {
+    const source = readable(sources, id);
+    if (source) inputs.set(id, source.derive?.from ?? null);
+  }
+  for (const op of ops)
+    if (op.op === "delete_source") inputs.delete(op.source_id);
+    else inputs.set(op.source_id, op.derive?.from ?? null);
+  for (const { source_id: id, derive } of defined) {
+    const from = (derive as DeriveDefinition).from;
+    if (from === id) fail("invalid_source", `${id} can't be derived from itself`);
+    if (!inputs.has(from))
+      fail("invalid_source", `${id} is derived from "${from}", which isn't a source on this Page`);
+    if (inputs.get(from) !== null)
+      fail(
+        "invalid_source",
+        `${id} is derived from "${from}", which is derived too. Derive it from "${inputs.get(from)}" instead.`,
+      );
+    const readers = [...inputs].filter(([, input]) => input === id).map(([reader]) => reader);
+    if (readers.length)
+      fail(
+        "invalid_source",
+        `${readers.join(", ")} ${readers.length === 1 ? "is" : "are"} derived from ${id}, so ${id} can't be derived itself`,
+      );
+    if ([...inputs.values()].filter((input) => input === from).length > MAX_DERIVED_PER_SOURCE)
+      fail(
+        "invalid_source",
+        `Up to ${MAX_DERIVED_PER_SOURCE} sources can be derived from one source`,
+      );
+  }
 }
 
 /**
@@ -824,6 +1094,7 @@ export function checkValidatedSources(
       MAX_SOURCES
   )
     fail("invalid_source", `A Page holds up to ${MAX_SOURCES} sources`);
+  checkDerivations(sources, ops);
   return ops.map((op) => {
     const id = op.source_id;
     if (sources[id]?.deleted === true)

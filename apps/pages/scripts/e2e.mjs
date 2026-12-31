@@ -48,6 +48,7 @@ const SUITES = Object.freeze([
   { name: "phone-sheet", script: "scripts/phone-sheet-smoke.mjs", timeout: 2 * minute },
   { name: "footnotes", script: "scripts/footnotes-smoke.mjs", timeout: 2 * minute },
   { name: "sources-panel", harness: sharing("--sources-panel"), timeout: 4 * minute, weight: 24 },
+  { name: "derived-sources", harness: sharing("--derived-sources"), timeout: 3 * minute },
   { name: "published-preview", script: "scripts/preview-smoke.mjs", timeout: 3 * minute },
   {
     name: "wordgard",

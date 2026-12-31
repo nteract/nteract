@@ -1,0 +1,276 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  Bool,
+  Decimal,
+  Float64,
+  Table,
+  TimestampMicrosecond,
+  Utf8,
+  makeData,
+  makeVector,
+  tableFromIPC,
+  vectorFromArray,
+} from "apache-arrow";
+import { parquet_to_ipc_bounded } from "@nteract/sift/wasm";
+import * as sift from "#sift-wasm";
+import { checkDerive } from "../model/derived-source.ts";
+import { MAX_GROUPED_CELLS, deriveTables } from "./derive-table.ts";
+import { parquetFromTable } from "../test/parquet-fixture.mjs";
+
+const times = (list) =>
+  makeVector(
+    makeData({
+      type: new TimestampMicrosecond("UTC"),
+      length: list.length,
+      data: BigInt64Array.from(list, (at) => BigInt(Date.parse(at)) * 1000n),
+    }),
+  );
+// Invented runs: two models over four days, with nothing on 3 November.
+const RUNS = [
+  ["2026-11-01T09:00:00Z", "Sol", true, 1.5, 10n],
+  ["2026-11-01T23:59:59Z", "Luna", false, 4, 20n],
+  ["2026-11-02T00:00:00Z", "Sol", false, null, 30n],
+  ["2026-11-04T12:00:00Z", "Sol", true, NaN, 40n],
+  ["2026-11-04T13:00:00Z", null, true, 2.5, 50n],
+];
+const runs = () =>
+  parquetFromTable({
+    at: times(RUNS.map(([at]) => at)),
+    model: vectorFromArray(
+      RUNS.map(([, model]) => model),
+      new Utf8(),
+    ),
+    pass: vectorFromArray(
+      RUNS.map(([, , pass]) => pass),
+      new Bool(),
+    ),
+    cost: vectorFromArray(
+      RUNS.map(([, , , cost]) => cost),
+      new Float64(),
+    ),
+    tokens: makeVector(BigInt64Array.from(RUNS.map((row) => row[4]))),
+  });
+const read = (bytes) => tableFromIPC(parquet_to_ipc_bounded(bytes, 250_000, 256, 2 ** 26));
+const rowsOf = (table) => table.toArray().map((row) => ({ ...row.toJSON() }));
+const derive = (definition, input = runs()) =>
+  deriveTables(sift, input, [checkDerive({ from: "runs", ...definition })])[0];
+const rows = (definition, input) => {
+  const result = derive(definition, input);
+  assert.ok(result.bytes, JSON.stringify(result.problem));
+  return rowsOf(read(result.bytes));
+};
+const tokens = (definition) => rows(definition).map((row) => Number(row.tokens));
+
+test("filters compare each column type, and a null or NaN passes no comparison", () => {
+  const where = (...filters) => tokens({ where: filters });
+  assert.deepEqual(where({ column: "model", op: "eq", value: "Sol" }), [10, 30, 40]);
+  assert.deepEqual(where({ column: "model", op: "ne", value: "Sol" }), [20]);
+  assert.deepEqual(where({ column: "model", op: "null" }), [50]);
+  assert.deepEqual(where({ column: "model", op: "in", values: ["Luna", "Mars"] }), [20]);
+  assert.deepEqual(where({ column: "pass", op: "eq", value: true }), [10, 40, 50]);
+  assert.deepEqual(where({ column: "cost", op: "gte", value: 2.5 }), [20, 50]);
+  assert.deepEqual(where({ column: "cost", op: "not_null" }), [10, 20, 40, 50]);
+  assert.deepEqual(where({ column: "tokens", op: "gt", value: 29.5 }), [30, 40, 50]);
+  assert.deepEqual(where({ column: "at", op: "lt", value: "2026-11-02" }), [10, 20]);
+  assert.deepEqual(where({ column: "at", op: "gte", value: "2026-11-04T14:30:00+02:00" }), [50]);
+  assert.deepEqual(
+    where({ column: "model", op: "eq", value: "Sol" }, { column: "tokens", op: "lt", value: 40 }),
+    [10, 30],
+  );
+});
+
+test("sort puts missing values last either way, and first and last cut one end", () => {
+  const cost = (order) => tokens({ sort: [{ column: "cost", order }] });
+  assert.deepEqual(cost("asc"), [10, 50, 20, 30, 40]);
+  assert.deepEqual(cost("desc"), [20, 50, 10, 30, 40]);
+  assert.deepEqual(tokens({ last: 2 }), [40, 50]);
+  assert.deepEqual(tokens({ sort: [{ column: "tokens", order: "desc" }], first: 2 }), [50, 40]);
+  assert.deepEqual(tokens({ last: 99 }), [10, 20, 30, 40, 50]);
+});
+
+test("kept rows keep their exact column types, and select orders the columns", () => {
+  const all = read(derive({ last: 1 }).bytes);
+  const types = Object.fromEntries(all.schema.fields.map(({ name, type }) => [name, String(type)]));
+  assert.deepEqual(types, {
+    at: "Timestamp<MICROSECOND, UTC>",
+    model: "Utf8",
+    pass: "Bool",
+    cost: "Float64",
+    tokens: "Int64",
+  });
+  const picked = read(derive({ select: ["tokens", "model"], last: 2 }).bytes);
+  assert.deepEqual(
+    picked.schema.fields.map(({ name }) => name),
+    ["tokens", "model"],
+  );
+});
+
+test("a day with no rows is a row with a count of zero and no other value", () => {
+  const daily = rows({
+    every: { column: "at", step: "day" },
+    aggregate: [
+      { fn: "count" },
+      { fn: "mean", column: "pass", as: "pass_rate" },
+      { fn: "sum", column: "tokens", as: "tokens" },
+      { fn: "max", column: "cost", as: "worst" },
+    ],
+  });
+  assert.deepEqual(
+    daily.map((row) => [
+      new Date(row.at).toISOString().slice(0, 10),
+      row.count,
+      row.pass_rate,
+      row.tokens === null ? null : Number(row.tokens),
+      row.worst,
+    ]),
+    [
+      ["2026-11-01", 2, 0.5, 30, 4],
+      ["2026-11-02", 1, 0, 30, null],
+      ["2026-11-03", 0, null, null, null],
+      ["2026-11-04", 2, 1, 90, 2.5],
+    ],
+  );
+});
+
+test("groups and steps combine, in step order then first-seen order", () => {
+  const out = rows({
+    where: [{ column: "model", op: "not_null" }],
+    every: { column: "at", step: "month" },
+    group_by: ["model"],
+    aggregate: [{ fn: "median", column: "tokens", as: "tokens" }],
+  });
+  assert.deepEqual(
+    out.map(({ model, tokens }) => [model, tokens]),
+    [
+      ["Sol", 30],
+      ["Luna", 20],
+    ],
+  );
+  // A null key is a group of its own, apart from the text "null".
+  const keyed = rows({ group_by: ["model"], aggregate: [{ fn: "count", as: "runs" }] });
+  assert.deepEqual(
+    keyed.map(({ model, runs }) => [model, runs]),
+    [
+      ["Sol", 3],
+      ["Luna", 1],
+      [null, 1],
+    ],
+  );
+  assert.equal(rows({ group_by: ["model"], aggregate: [{ fn: "count" }], last: 1 }).length, 1);
+});
+
+test("weeks start on Monday and months on the first, before 1970 too", () => {
+  const input = parquetFromTable({
+    at: times(["1969-12-28T12:00:00Z", "1969-12-29T00:00:00Z", "2026-11-01T00:00:00Z"]),
+    n: makeVector(Int32Array.from([1, 2, 3])),
+  });
+  const starts = (step, first) =>
+    rows(
+      { every: { column: "at", step }, aggregate: [{ fn: "sum", column: "n", as: "n" }], first },
+      input,
+    ).map((row) => new Date(row.at).toISOString().slice(0, 10));
+  assert.deepEqual(starts("week", 2), ["1969-12-22", "1969-12-29"]);
+  assert.deepEqual(starts("month", 2), ["1969-12-01", "1970-01-01"]);
+  // A cell no calendar holds stops the result rather than landing in a step.
+  const wild = parquetFromTable({
+    at: makeVector(
+      makeData({
+        type: new TimestampMicrosecond("UTC"),
+        length: 1,
+        data: BigInt64Array.from([2n ** 63n - 1n]),
+      }),
+    ),
+  });
+  const { problem } = derive(
+    { every: { column: "at", step: "hour" }, aggregate: [{ fn: "count" }] },
+    wild,
+  );
+  assert.match(problem.message, /outside the calendar/);
+});
+
+test("sums of 64-bit integers are exact, and one that overflows is a problem", () => {
+  const input = (values) => parquetFromTable({ n: makeVector(BigInt64Array.from(values)), k: vectorFromArray(values.map(() => "a"), new Utf8()) }); // prettier-ignore
+  const sum = { group_by: ["k"], aggregate: [{ fn: "sum", column: "n", as: "n" }] };
+  assert.equal(rows(sum, input([2n ** 60n, 1n]))[0].n, 2n ** 60n + 1n);
+  assert.equal(derive(sum, input([2n ** 62n, 2n ** 62n])).problem.code, "result_too_large");
+});
+
+test("no matching rows is an empty table with its columns, not a problem", () => {
+  const none = [{ column: "model", op: "eq", value: "Mars" }];
+  const kept = read(derive({ where: none, select: ["model"] }).bytes);
+  assert.equal(kept.numRows, 0);
+  assert.deepEqual(
+    kept.schema.fields.map(({ name }) => name),
+    ["model"],
+  );
+  const daily = read(
+    derive({ where: none, every: { column: "at", step: "day" }, aggregate: [{ fn: "count" }] })
+      .bytes,
+  );
+  assert.equal(daily.numRows, 0);
+  assert.deepEqual(
+    daily.schema.fields.map(({ name }) => name),
+    ["at", "count"],
+  );
+});
+
+test("a definition the input can't satisfy names the column, and leaves the others alone", () => {
+  const decimal = parquetFromTable({
+    n: makeVector(
+      makeData({ type: new Decimal(2, 38), length: 1, data: new Uint32Array([1, 0, 0, 0]) }),
+    ),
+  });
+  const mean = (column) => ({
+    every: { column: "at", step: "day" },
+    aggregate: [{ fn: "mean", column, as: "m" }],
+  });
+  for (const [definition, code, message, input] of [
+    [{ select: ["price"] }, "missing_column", /no price column.*at, model, pass, cost, tokens/],
+    [mean("price"), "missing_column", /no price column/],
+    [mean("model"), "type_mismatch", /model holds text, so it has no mean/],
+    [{ ...mean("cost"), every: { column: "model", step: "day" } }, "type_mismatch", /not dates/],
+    [{ where: [{ column: "cost", op: "eq", value: "4" }] }, "type_mismatch", /holds numbers/],
+    [{ where: [{ column: "at", op: "gt", value: "2026-02-30" }] }, "type_mismatch", /ISO date/],
+    [{ sort: [{ column: "n", order: "asc" }] }, "type_mismatch", /can't read/, decimal],
+    [{ first: 1 }, "unreadable_input", /can't be read as Parquet/, new Uint8Array(64)],
+  ]) {
+    const { problem } = derive(definition, input);
+    assert.equal(problem?.code, code, JSON.stringify(definition));
+    assert.match(problem.message, message);
+  }
+  const [bad, good] = deriveTables(sift, runs(), [
+    checkDerive({ from: "runs", select: ["price"] }),
+    checkDerive({ from: "runs", last: 1 }),
+  ]);
+  assert.equal(bad.problem.code, "missing_column");
+  assert.ok(good.bytes);
+});
+
+test("a result over the limits stops before it is built, and memory is given back", () => {
+  const input = parquetFromTable({
+    at: times(["1900-01-01T00:00:00Z", "2026-11-01T00:00:00Z"]),
+    n: makeVector(Int32Array.from([1, 2])),
+  });
+  const before = sift.allocated_bytes();
+  const { problem } = derive(
+    { every: { column: "at", step: "hour" }, aggregate: [{ fn: "count" }] },
+    input,
+  );
+  assert.equal(problem.code, "result_too_large");
+  assert.match(problem.message, new RegExp(String(MAX_GROUPED_CELLS)));
+  const wide = parquetFromTable(
+    new Table(
+      Object.fromEntries(
+        Array.from({ length: 12 }, (_, i) => [`c${i}`, makeVector(new Float64Array(200_000))]),
+      ),
+    ),
+  );
+  assert.equal(derive({ first: 1 }, wide).problem.code, "input_too_large");
+  assert.ok(sift.allocated_bytes() - before < 4096, "nothing stays allocated");
+});
+
+test("the same input and definition give the same bytes", () => {
+  const definition = { group_by: ["model"], aggregate: [{ fn: "sum", column: "cost", as: "c" }] };
+  assert.deepEqual(derive(definition).bytes, derive(definition).bytes);
+});

@@ -27,6 +27,7 @@ async function current(host: Host, id: string) {
     const sources = host.sourcesView();
     const fingerprint = await viewFingerprint(view, (binding) => {
       const source = readSource(sources, binding.source_id);
+      if (!binding.revision && source.derive?.problem) throw Error("No current result");
       if (!binding.revision) return { ...source, revision: source.source_revision };
       const pin = source.history.find((v) => v.revision === binding.revision);
       if (!pin) throw Error("Missing pinned source");

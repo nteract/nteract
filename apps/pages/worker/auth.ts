@@ -967,6 +967,7 @@ export const CLIENT_ERROR_CODES = Object.freeze([
   "source_not_found",
   "stale_source",
   "modified_source",
+  "source_unavailable",
   "invalid_view",
   "view_not_found",
   "invalid_read_selector",

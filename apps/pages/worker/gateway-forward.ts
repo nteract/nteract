@@ -266,6 +266,12 @@ export async function readUpstreamSources(
         typeof source.name !== "string"
       )
         throw new HttpError(503, "Upstream source metadata is unavailable");
+      if (isMap(source.derive) && source.derive.problem !== undefined)
+        throw new HttpError(
+          409,
+          `${ref.source_id} has no current result on the upstream Page or Project. Pass source_from.revision to copy an earlier one.`,
+          "source_unavailable",
+        );
       results.push({
         targetId,
         upstreamPageId,

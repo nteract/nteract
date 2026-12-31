@@ -1226,7 +1226,12 @@ export async function run(
             );
           resolvedSourceRevision = pinned.revision;
           assetId = pinned.asset_id;
-        }
+        } else if (source?.derive?.problem)
+          throw new HttpError(
+            409,
+            `${source.source_id} has no current result: ${source.derive.problem.message} Pass source_revision "${source.source_revision}" for the last one.`,
+            "source_unavailable",
+          );
         return json({
           page_id: host.metadata?.pageId,
           asset_id: assetId,

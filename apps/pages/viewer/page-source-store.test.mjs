@@ -608,3 +608,65 @@ test("tables and charts resolve the same usage refresh, pins stay put, and delet
   for (const mount of mounts) mount.destroy();
   store.destroy();
 });
+
+test("a derived source with no current result says why, keeps its pins, and draws again once it has one", async () => {
+  const definition = { from: "runs", last: 1 };
+  const derived = (doc, input, result, operations = []) =>
+    A.change(A.clone(doc), (draft) => {
+      setSources(draft, [{ op: "set_source", ...input }, ...operations], {
+        mediaTypes: new Map([[input.asset_id, PARQUET_MEDIA_TYPE]]),
+        by: writer,
+        derived: [
+          {
+            source_id: "latest",
+            definition,
+            input: { ...input, revision: "9", media_type: PARQUET_MEDIA_TYPE },
+            defined: operations.length > 0,
+            result,
+          },
+        ],
+      });
+    });
+  const good = { asset_id: asset("b"), media_type: PARQUET_MEDIA_TYPE };
+  const problem = { code: "missing_column", message: "There is no pass column." };
+  const first = derived(
+    sourcesGenesis(crypto.randomUUID()),
+    { source_id: "runs", asset_id: asset("a") },
+    good,
+    [{ op: "set_source", source_id: "latest", derive: definition }],
+  );
+  const broken = derived(
+    first,
+    { source_id: "runs", asset_id: asset("c"), source_revision: "1" },
+    { problem },
+  );
+  const { doc$, store } = storeOver(first);
+  const seen = [];
+  const follow = followSource({
+    binding: { source_id: "latest" },
+    sources: store,
+    loadTableFile: async () => ({}),
+    render: (_key, load, version, why) => seen.push([version?.asset_id ?? null, !!load, why]),
+  });
+  doc$.next(broken);
+  assert.deepEqual(seen, [
+    [asset("b"), true, undefined],
+    [null, false, problem.message],
+  ]);
+  assert.throws(
+    () => store.resolve({ source_id: "latest" }),
+    (error) => error.reason === "problem" && error.message === problem.message,
+  );
+  // A reader that loads what versions() gave it, unresolved, is refused too.
+  await assert.rejects(
+    store.resolver(async () => ({})).load(store.snapshot().latest),
+    (error) => error.reason === "problem",
+  );
+  assert.equal(store.resolve({ source_id: "latest", revision: "1" }).asset_id, asset("b"));
+  doc$.next(
+    derived(broken, { source_id: "runs", asset_id: asset("a"), source_revision: "2" }, good),
+  );
+  assert.deepEqual(seen.at(-1), [asset("b"), true, undefined]);
+  follow.destroy();
+  store.destroy();
+});

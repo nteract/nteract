@@ -68,13 +68,13 @@ export function mount(
       sources,
       loadTableFile,
       onDrawn: (version) => markDrawnVersion(container, version),
-      render: (key, load) => {
+      render: (key, load, _version, problem) => {
         if (!load) {
           markDrawnVersion(container, null);
           applyDataframeHeight(container, null);
           applyDataframeWide(container, null);
           root.render(
-            <p className="wordgard-dataframe-missing">{`Source "${sourceBinding.source_id}"${sourceBinding.revision ? ` at revision ${sourceBinding.revision}` : ""} is unavailable.`}</p>,
+            <p className="wordgard-dataframe-missing">{`Source "${sourceBinding.source_id}"${sourceBinding.revision ? ` at revision ${sourceBinding.revision}` : ""} is unavailable.${problem ? ` ${problem}` : ""}`}</p>,
           );
           return;
         }

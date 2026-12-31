@@ -40,6 +40,7 @@ export const SOURCE_COPY_ERROR_CODES = Object.freeze([
   "source_not_readable",
   "source_not_found",
   "unknown_source_revision",
+  "source_unavailable",
   "not_a_dataset",
   "dataset_not_found",
   "dataset_too_large",
