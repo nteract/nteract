@@ -80,7 +80,8 @@ export function componentView$(
   // Drawing without an attribute this build can't read could show a wrong value.
   if (componentProblem(component))
     return of(unavailable(`This ${name} uses options this version of Pages can't read.`));
-  if (!sources) return of({ state: "waiting" });
+  // A shell with no source store never gets one, so it must not look unfinished.
+  if (!sources) return of(unavailable("This preview can't read the Page's data."));
   const id = attrs.source;
   return near$.pipe(
     take(1),

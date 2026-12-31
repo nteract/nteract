@@ -193,6 +193,13 @@ test("the first-screen report names each widget's kind, state and renderer", () 
     settled.innerHTML = `<div class="wordgard-dataframe-body"><p hidden></p></div><div class="wordgard-dataframe-canvas">${inner}</div>`;
   }
 
+  for (const state of ["drawn", "waiting", "unavailable"]) {
+    const figure = shell.appendChild(document.createElement("span"));
+    figure.className = "pages-component-figure";
+    Object.assign(figure.dataset, { component: "Stat", state });
+    if (state === "unavailable") figure.title = "This Page has no runs source.";
+  }
+
   assert.deepEqual(
     firstScreenReport(shell).map(({ kind, id, state, renderer }) => [kind, id, state, renderer]),
     [
@@ -210,8 +217,12 @@ test("the first-screen report names each widget's kind, state and renderer", () 
       ["dataframe", "3", "drawn", "sift"],
       ["dataframe", "4", "failed", "sift"],
       ["dataframe", "5", "failed", "sift"],
+      ["component", "Stat-0", "drawn", "component"],
+      ["component", "Stat-1", "waiting", "component"],
+      ["component", "Stat-2", "failed", "component"],
     ],
   );
+  assert.equal(firstScreenReport(shell).at(-1).message, "This Page has no runs source.");
   assert.equal(firstScreenReport(shell)[6].message, "Daily activity");
   assert.equal(
     firstScreenReport(shell)[4].message,

@@ -18,7 +18,7 @@ export type MountedWidget = {
   id: string;
   state: WidgetState;
   message: string;
-  renderer: "chart" | "snapshot" | "caption" | "sift" | "mermaid" | "image";
+  renderer: "chart" | "snapshot" | "caption" | "sift" | "mermaid" | "image" | "component";
 };
 
 /** A dataframe has drawn when a cell holds data: Sift's header row and its
@@ -204,6 +204,22 @@ export function dataframeState(table: Element): { state: WidgetState; message: s
   return { state: /unavailable|can't show/i.test(shown) ? "failed" : "waiting", message: shown };
 }
 
+/** Every trusted inline component under `root` (wordgard-components.ts), with
+ * the reason one shows a dash instead of a value. */
+export const componentWidgets = (
+  root: Element,
+): { element: HTMLElement; id: string; state: WidgetState; message: string }[] =>
+  [...root.querySelectorAll<HTMLElement>(".pages-component-figure")].map((element, index) => {
+    const { component = "component", state } = element.dataset;
+    const failed = state === "unavailable";
+    return {
+      element,
+      id: `${component}-${index}`,
+      state: failed ? "failed" : state === "drawn" ? "drawn" : "waiting",
+      message: failed ? element.title.slice(0, MESSAGE_CHARACTERS) : "",
+    };
+  });
+
 /**
  * Each widget a render page drew under `root`, by kind in document order:
  * views, then diagrams, dataframes and images. Ids are the view id for a
@@ -259,6 +275,8 @@ export function renderWidgets(
       height: height(image),
     });
   });
+  for (const { element, ...component } of componentWidgets(root))
+    widgets.push({ kind: "component", ...component, height: height(element) });
   return widgets;
 }
 

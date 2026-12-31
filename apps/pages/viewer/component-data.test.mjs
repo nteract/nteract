@@ -49,6 +49,15 @@ test("a component says why it can't draw", () => {
   assert.throws(() => shape("Stat", { column: "cost" }), /no cost column/);
   assert.throws(() => shape("Stat", { column: "model" }), /isn't a number/);
   assert.throws(() => shape("Stat", { column: "pass", where: "model=z" }), /No pass where/);
+  const dated = {
+    numRows: 1,
+    columns: [
+      { name: "at", type: "date", values: Float64Array.of(0) },
+      { name: "n", type: "number", values: Float64Array.of(1) },
+    ],
+  };
+  const attrs = { source: "s", column: "n", where: "at=1970-01-01" };
+  assert.throws(() => componentShape({ name: "Stat", attrs }, dated), /where can't match at/);
 });
 
 test("reducing a long line keeps its spike", () => {

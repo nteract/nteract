@@ -34,7 +34,7 @@ import { cardContent } from "../model/page-card.ts";
 import { textPath } from "../model/richtext-format.ts";
 import { decode } from "./wordgard-model.ts";
 import { readOnlyPageConfig, type SnapshotRasterizer } from "./wordgard-page-config.ts";
-import { dataframeState, viewSettled, viewWidget } from "./widget-report.ts";
+import { componentWidgets, dataframeState, viewSettled, viewWidget } from "./widget-report.ts";
 import { themeStore } from "./theme.ts";
 import { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH, encodeCard } from "./card-raster.ts";
 
@@ -288,6 +288,8 @@ function widgetsDrawn(shell: Element): boolean {
   }
   for (const table of shell.querySelectorAll(".wordgard-dataframe-table"))
     if (onScreen(table) && dataframeState(table).state === "waiting") return false;
+  for (const { element, state } of componentWidgets(shell))
+    if (onScreen(element) && state === "waiting") return false;
   return true;
 }
 
@@ -419,6 +421,8 @@ export function firstScreenReport(shell: Element): FirstScreenWidget[] {
       renderer: "image",
     });
   });
+  for (const { element, ...component } of componentWidgets(shell))
+    if (onScreen(element)) widgets.push({ kind: "component", ...component, renderer: "component" });
   return widgets;
 }
 

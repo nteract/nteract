@@ -49,6 +49,10 @@ export function componentRows(set: ColumnSet, { where, by }: ComponentAttrs): nu
     const at = where.indexOf("=");
     const column = columnNamed(set, where.slice(0, at));
     const wanted = where.slice(at + 1);
+    if (column.type === "date" || column.type === "other")
+      throw new ComponentDataError(
+        `where can't match ${column.name}. Use a text, number or true/false column.`,
+      );
     rows = rows.filter((row) => present(column, row) && String(column.values[row]) === wanted);
   }
   if (by) {

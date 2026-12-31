@@ -4897,7 +4897,7 @@ editor's chunk and adds no hashed file. Its lifecycle is
   `{ version: 1, state, page_id, view_id, theme, error, widgets, document }`.
   `error` is `null` or `{ code, message }`. `document` is `{ width, height
   }`, the scrolling element's size in CSS pixels. Each widget is `{ kind,
-  id, state, message, height }`: kind `view`, `dataframe`, `diagram` or
+  id, state, message, height }`: kind `view`, `dataframe`, `diagram`, `component` or
   `image`; state `drawn`, `failed`, `blocked` or `waiting`; height in CSS
   pixels. A view's id is its view id. A table's is its source id when it
   reads a source, else the id of the asset it drew. An image's is its asset

@@ -13,7 +13,7 @@ export { RENDER_REPORT_ID, RENDER_REPORT_LIMITS };
 
 export type RenderTheme = "light" | "dark";
 export type RenderError = { code: string; message: string };
-export type WidgetKind = "view" | "dataframe" | "diagram" | "image";
+export type WidgetKind = "view" | "dataframe" | "diagram" | "image" | "component";
 export type WidgetState = "drawn" | "failed" | "blocked" | "waiting";
 /** One widget as a render page reports it: `height` in CSS pixels. */
 export type RenderWidget = {
@@ -65,6 +65,7 @@ const WIDGET_KINDS: readonly unknown[] = [
   "dataframe",
   "diagram",
   "image",
+  "component",
 ] satisfies WidgetKind[];
 const WIDGET_STATES: readonly unknown[] = [
   "drawn",
