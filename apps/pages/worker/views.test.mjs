@@ -1400,7 +1400,15 @@ test("derived-doc history_capacity on boot recovery defers without blocking Page
     nonce: "new-view-over-deferred",
     operations: [{ op: "set_view", ...chart({ title: "Overtake", view_revision: "1" }) }],
   });
-  assert.equal(newViewWrite.status, 500);
+  assert.equal(newViewWrite.status, 409);
+  assert.equal(newViewWrite.body.code, "page_recovery_blocked");
+  const newSourceWrite = await h.tool(restarted, "edit_page", {
+    revision: read.body.revision,
+    nonce: "new-source-over-deferred",
+    operations: [{ op: "delete_source", source_id: "usage", source_revision: "2" }],
+  });
+  assert.equal(newSourceWrite.status, 409);
+  assert.equal(newSourceWrite.body.code, "page_recovery_blocked");
 
   const pendingEntries = [...(await h.storage.list({ prefix: "host/operation/" })).values()].filter(
     (entry) => entry.pending === true,

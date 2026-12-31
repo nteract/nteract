@@ -44,6 +44,7 @@ import {
   recoverDocumentMutations,
 } from "./mutations.ts";
 import { pageState } from "./access.ts";
+import { isHistoryCapacityError } from "./history-admission.ts";
 import { addPageTag, removePageTag } from "./page-tags-store.ts";
 import { requireStoredDatasetAsset } from "./image-assets.ts";
 import { checkHintedAssets } from "./dataset-copies.ts";
@@ -103,6 +104,20 @@ export interface PageToolsHost {
   forgetIdleView(viewId: string): void;
   viewFormatRefusal(viewId: string): Promise<Error | undefined>;
   viewPreview(identity: PageIdentity, viewId: string): Promise<Record<string, unknown> | undefined>;
+}
+
+/** A pending derived write can block its own document without blocking the Page. */
+async function derivedMutation(options: Parameters<typeof documentMutation>[0]) {
+  try {
+    return await documentMutation(options);
+  } catch (error) {
+    if (!isHistoryCapacityError(error)) throw error;
+    throw new HttpError(
+      409,
+      "A pending edit exceeds this document's history capacity.",
+      "page_recovery_blocked",
+    );
+  }
 }
 
 /**
@@ -402,7 +417,7 @@ export async function writeSources(
       loadedPageValue(host.sourcesHandle, "sources handle").update(fn, options),
   };
   try {
-    const receipt = await documentMutation({
+    const receipt = await derivedMutation({
       storage: host.ctx.storage,
       hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
       handle,
@@ -709,7 +724,7 @@ export async function writeView(
     if (isMap(rawPersistence) && Object.keys(rawPersistence).length > 0) {
       await host.ensureStateDocument();
     }
-    const receipt = await documentMutation({
+    const receipt = await derivedMutation({
       storage: host.ctx.storage,
       hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
       handle,
@@ -833,7 +848,7 @@ export async function writeViewState(
     doc: () => stateHandle!.doc(),
     update: (fn, options) => stateHandle!.update(fn, options),
   };
-  return await documentMutation({
+  return await derivedMutation({
     storage: host.ctx.storage,
     hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
     handle,

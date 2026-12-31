@@ -238,6 +238,9 @@ export class Page {
   declare sourcesUuid?: string;
   declare stateUuid?: string;
   declare stateHandle?: HostHandle;
+  // Browser patches and journaled tool writes share the Page queue. Only a
+  // fresh document or successful full recovery proves this handle is current.
+  private recoveredState?: HostHandle;
   declare stateRate?: StateRateLimiter;
   declare projectAccessResolutions?: WeakMap<object, ProjectAccessResolution>;
   declare projectLease?: ProjectLease;
@@ -1714,6 +1717,7 @@ export class Page {
           () => this.flush(),
           STATE_MODULE.kind,
         );
+        this.recoveredState = this.stateHandle;
       } catch (error) {
         if (isHistoryCapacityError(error)) logFailure(error, "state-recovery");
         else throw error;
@@ -1746,12 +1750,14 @@ export class Page {
     await this.ctx.storage.put("host/state", { format: WRITTEN_FORMATS[STATE_MODULE.type] });
     await this.ctx.storage.sync();
     this.stateHandle = handle;
+    this.recoveredState = handle;
     return handle;
   }
 
   /** Forget the shared state document when the Page is purged or dropped. */
   dropState() {
     this.stateHandle = undefined;
+    this.recoveredState = undefined;
   }
 
   /** The types this Page's views declare for channel `name`. A view whose
@@ -1785,7 +1791,7 @@ export class Page {
     // Recover any deferred pending `pages.state` journal intents before
     // preparing a browser state write so a smaller browser patch cannot
     // overtake an unrecovered intent and fork `seq`.
-    if (this.stateHandle) {
+    if (this.stateHandle && this.recoveredState !== this.stateHandle) {
       try {
         await recoverDocumentMutations(
           this.ctx.storage,
@@ -1793,6 +1799,7 @@ export class Page {
           () => this.flush(),
           STATE_MODULE.kind,
         );
+        this.recoveredState = this.stateHandle;
       } catch (error) {
         if (isHistoryCapacityError(error))
           throw new HttpError(
@@ -3054,8 +3061,15 @@ export class Page {
     return pageTools.writeView(this, request, identity, body);
   }
 
-  writeViewState(request: Request, identity: PageIdentity, body: PageToolCall) {
-    return pageTools.writeViewState(this, request, identity, body);
+  async writeViewState(request: Request, identity: PageIdentity, body: PageToolCall) {
+    try {
+      return await pageTools.writeViewState(this, request, identity, body);
+    } catch (error) {
+      // A rejected put can still leave a durable intent. Replaying an older
+      // receipt cannot prove it settled, so only recovery restores the proof.
+      this.recoveredState = undefined;
+      throw error;
+    }
   }
 
   /** Owner or a valid viewer/editor grant on the deleted metadata. A role

@@ -440,6 +440,44 @@ test("channel alias overlap and view-scoped cross-view channel types are rejecte
   assert.equal(aliasOverlap.status, 400);
 });
 
+test("browser patches only scan the journal after an interrupted state write on the same host", async (t) => {
+  const h = await stateHost(t);
+  assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
+  const patch = (threshold) => ({ view_id: "scatter", patch: { threshold } });
+  const write = (host, value) => h.call(host, "/internal/view-state", patch(value));
+  const edit = (value, nonce) => h.edit(h.host, [{ op: "set_view_state", ...patch(value) }], nonce);
+  assert.equal((await edit(0.1, "first")).status, 200);
+  const lists = t.mock.method(h.storage, "list").mock;
+  const scans = () =>
+    lists.calls.filter(({ arguments: [opts] }) => opts?.prefix === "host/operation/").length;
+  assert.equal((await write(h.host, 0.2)).body.state_seq, 2);
+  assert.equal(scans(), 0);
+
+  const put = h.storage.put.bind(h.storage);
+  h.storage.put = async (key, value) => {
+    await put(key, value);
+    if (
+      typeof key === "object" &&
+      Object.values(key).some((entry) => entry?.doc === "state" && entry.pending)
+    )
+      throw new Error("lost state journal acknowledgement");
+  };
+  assert.equal((await edit(0.3, "interrupted")).status, 500);
+  h.storage.put = put;
+  assert.equal((await edit(0.1, "first")).status, 200);
+  lists.resetCalls();
+  assert.equal((await write(h.host, 0.4)).body.state_seq, 4);
+  assert.equal(scans(), 1);
+  assert.equal((await write(h.host, 0.5)).body.state_seq, 5);
+  assert.equal(scans(), 1);
+
+  const restarted = h.page();
+  assert.equal((await h.tool(restarted, "read_page")).status, 200);
+  lists.resetCalls();
+  assert.equal((await write(restarted, 0.6)).body.state_seq, 6);
+  assert.equal(scans(), 0);
+});
+
 test("pages.state boot capacity deferral preserves completed replays, blocks overtaking browser writes, and recovers monotonically", async (t) => {
   const h = await stateHost(t);
   assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
@@ -518,6 +556,13 @@ test("pages.state boot capacity deferral preserves completed replays, blocks ove
   });
   assert.equal(overtaken.status, 409, JSON.stringify(overtaken.body));
   assert.equal(overtaken.body.code, "page_recovery_blocked");
+
+  const blockedTool = await h.tool(restarted, "edit_page", {
+    ...firstStateArgs,
+    nonce: "state-new-over-pending",
+  });
+  assert.equal(blockedTool.status, 409);
+  assert.equal(blockedTool.body.code, "page_recovery_blocked");
 
   // Exhaust the per-view burst limiter (10) against the deferred state intent:
   // the 11th attempt must be rejected with 429 without scanning the journal.
