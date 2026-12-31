@@ -1,0 +1,14 @@
+# Skip rules for running <repo_root>/../authsu/e2e against the built Rust/WASM Worker.
+# One Go regexp per line; # starts a comment. Remove entries as routes land.
+
+# POST /api/register/begin is not implemented yet (404 not_found).
+^TestFirstRunRegistrationCreatesTheInvitation$
+^TestFirstRunDeadInvitationCannotRegister$
+^TestFirstRunNeverDisclosesTheSecret$
+^TestFirstRunConcurrentRegistrationsCreateOneInvitation$
+^TestFirstRunOnlyTheSecretCreatesTheInvitation$
+^TestFirstRunRacesARegistration$
+^TestFirstRunSingleUseThroughRegistration$
+^TestFirstRunWriteGuardsAreTheDatabases$
+^TestFirstRunFailedRegistrationLeavesNothingBehind$
+^TestFirstRunSecretHashCollisionIsAConflict$

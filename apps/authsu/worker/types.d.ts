@@ -12,4 +12,5 @@ export interface Env {
   SYNC_QUEUE: Queue;
   API_ORIGIN: string;
   UI_ORIGIN: string;
+  FIRST_RUN_SECRET?: string;
 }

@@ -1,12 +1,21 @@
 [package]
 name = "authsu-app"
-description = "Core authsu application logic"
+description = "Feature handlers and request composition root for authsu"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+authsu-auth = { path = "../auth" }
+authsu-http = { path = "../http" }
+authsu-input = { path = "../input" }
+authsu-policy = { path = "../policy" }
+authsu-store = { path = "../store" }
+serde = { workspace = true }
+
+[dev-dependencies]
+rusqlite = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "authsu-auth"
+description = "Route declarations, access metadata, and request-dispatch boundary for authsu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+authsu-http = { path = "../http" }
+authsu-input = { path = "../input" }
+authsu-store = { path = "../store" }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
