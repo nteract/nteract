@@ -58,7 +58,6 @@ if (files.length === 0) {
 }
 
 const relFiles = files.map((f) => path.relative(appDir, f));
-const specFiles = relFiles.filter((f) => !f.endsWith("_test.qnt"));
 const testFiles = relFiles.filter((f) => f.endsWith("_test.qnt"));
 
 // 1. Typecheck every .qnt file
@@ -66,22 +65,12 @@ for (const file of relFiles) {
   runQuint(["typecheck", file]);
 }
 
-// 2. Exhaustively verify every spec via Veil (uses the last top-level module so
-//    parameterized specs that end with a concrete `*Instance` module work automatically)
-for (const file of specFiles) {
-  const modules = await findModules(path.join(appDir, file));
-  const mainModule = modules[modules.length - 1];
-  runQuint([
-    "verify",
-    file,
-    "--main",
-    mainModule,
-    "--backend",
-    "veil",
-    "--verbosity",
-    "2",
-  ]);
-}
+// 2. Validate committed Veil verification metadata and observation witnesses (zero Lean/Veil)
+console.log("=== node scripts/quint-veil.mjs --check ===");
+execFileSync(process.execPath, ["scripts/quint-veil.mjs", "--check"], {
+  cwd: appDir,
+  stdio: "inherit",
+});
 
 // 3. Run every test module in every *_test.qnt file
 for (const file of testFiles) {

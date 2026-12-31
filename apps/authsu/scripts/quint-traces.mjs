@@ -21,6 +21,7 @@ const quintDir = path.join(appDir, "quint");
 
 const SPEC_REL = "quint/first_run.qnt";
 const MAIN_MODULE = "first_run";
+const VEIL_TRACES_DIR = path.join(quintDir, "veil_traces", "first_run");
 const STAMP_FILE = ".cache-key";
 
 const seed = process.env.QUINT_SEED ?? "0x2a";
@@ -34,9 +35,10 @@ const outDir = path.resolve(
   process.env.QUINT_TRACES_OUT ?? path.join(appDir, "target/quint-traces/first_run"),
 );
 /**
- * Each entry names an `observation` in `quint/first_run.qnt` (synthesized via
- * Veil to guarantee >= 1 witness trace) and a predicate used to round out up to
- * `minPerScenario` diverse traces from the seeded `quint run --mbt` pool.
+ * Each entry names an `observation` in `quint/first_run.qnt` (loaded from the
+ * committed Veil witnesses in `quint/veil_traces/first_run/` to guarantee >= 1
+ * trace) and a predicate used to round out up to `minPerScenario` diverse
+ * traces from the seeded `quint run --mbt` pool.
  * @type {{ name: string, match: (states: Record<string, unknown>[]) => boolean }[]}
  */
 const RARE_SCENARIOS = [
@@ -194,6 +196,17 @@ function computeCacheKey(quintVersion) {
     hash.update(`\nfile:${rel}\n`);
     hash.update(readFileSync(file));
   }
+  const metadataPath = path.join(VEIL_TRACES_DIR, "metadata.json");
+  if (existsSync(metadataPath)) {
+    hash.update(`\nveil_traces:metadata.json\n`);
+    hash.update(readFileSync(metadataPath));
+  } else {
+    hash.update(`\nveil_traces:metadata.json:missing\n`);
+  }
+  for (const file of listItfFiles(VEIL_TRACES_DIR)) {
+    hash.update(`\nveil_traces:${file}\n`);
+    hash.update(readFileSync(path.join(VEIL_TRACES_DIR, file)));
+  }
   return hash.digest("hex");
 }
 
@@ -225,8 +238,40 @@ if (existsSync(stampPath) && readFileSync(stampPath, "utf8").trim() === cacheKey
 
 const tempDir = mkdtempSync(path.join(os.tmpdir(), "authsu-quint-gen-"));
 try {
-  // 1. Generate seeded random MBT traces and select baseTraces + rare scenarios
-  //    up to minPerScenario for broad interleaving diversity.
+  /** @type {Set<string>} */
+  const selected = new Set();
+  /** @type {Map<string, number>} */
+  const scenarioCounts = new Map(RARE_SCENARIOS.map((s) => [s.name, 0]));
+
+  // 1. Copy committed Veil witness traces as veil_<obs>.itf.json and count
+  //    every matching rare scenario (zero Lean/Veil invocation).
+  const committedVeilFiles = listItfFiles(VEIL_TRACES_DIR);
+  if (committedVeilFiles.length === 0) {
+    throw new Error(
+      `quint-traces: no committed Veil witness traces found in ${path.relative(appDir, VEIL_TRACES_DIR)}. Run \`pnpm run quint:veil\` first.`,
+    );
+  }
+  let veilCount = 0;
+  for (const srcName of committedVeilFiles) {
+    const destName = `veil_${srcName}`;
+    const srcPath = path.join(VEIL_TRACES_DIR, srcName);
+    const destPath = path.join(tempDir, destName);
+    copyFileSync(srcPath, destPath);
+    const parsed = /** @type {{ states: Record<string, unknown>[] }} */ (
+      JSON.parse(readFileSync(destPath, "utf8"))
+    );
+    const states = Array.isArray(parsed.states) ? parsed.states : [];
+    selected.add(destName);
+    veilCount += 1;
+    for (const s of RARE_SCENARIOS) {
+      if (s.match(states)) {
+        scenarioCounts.set(s.name, (scenarioCounts.get(s.name) ?? 0) + 1);
+      }
+    }
+  }
+
+  // 2. Generate seeded random MBT traces and round out baseTraces + rare
+  //    scenarios up to minPerScenario for broad interleaving diversity.
   execFileSync(
     "quint",
     [
@@ -259,11 +304,7 @@ try {
     throw new Error("quint run generated no .itf.json trace files");
   }
 
-  /** @type {Set<string>} */
-  const selected = new Set();
-  /** @type {Map<string, number>} */
-  const scenarioCounts = new Map(RARE_SCENARIOS.map((s) => [s.name, 0]));
-
+  let sampledCount = 0;
   for (let i = 0; i < generated.length; i++) {
     const name = generated[i];
     const parsed = /** @type {{ states: Record<string, unknown>[] }} */ (
@@ -277,55 +318,9 @@ try {
       matching.some((scenario) => (scenarioCounts.get(scenario.name) ?? 0) < minPerScenario);
     if (needed) {
       selected.add(name);
+      sampledCount += 1;
       for (const scenario of matching) {
         scenarioCounts.set(scenario.name, (scenarioCounts.get(scenario.name) ?? 0) + 1);
-      }
-    }
-  }
-
-  // 2. For any rare scenario still at 0 hits, synthesize a guaranteed shortest
-  //    MBT witness via Veil. Running Veil only for gaps avoids thrashing Veil's
-  //    small (~4-entry, ~116 MiB each) compiled-checker LRU cache.
-  const sampledCount = selected.size;
-  let veilCount = 0;
-  for (const scenario of RARE_SCENARIOS) {
-    if ((scenarioCounts.get(scenario.name) ?? 0) > 0) continue;
-    const fileName = `veil_${scenario.name}.itf.json`;
-    const witnessPath = path.join(tempDir, fileName);
-    execFileSync(
-      "quint",
-      [
-        "verify",
-        SPEC_REL,
-        "--main",
-        MAIN_MODULE,
-        "--backend",
-        "veil",
-        "--observation",
-        scenario.name,
-        "--mbt",
-        "--verbosity",
-        "0",
-        "--out-itf",
-        witnessPath,
-      ],
-      {
-        cwd: appDir,
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    if (!existsSync(witnessPath)) {
-      throw new Error(`quint-traces: Veil did not emit witness trace for ${scenario.name}`);
-    }
-    const parsed = /** @type {{ states: Record<string, unknown>[] }} */ (
-      JSON.parse(readFileSync(witnessPath, "utf8"))
-    );
-    const states = Array.isArray(parsed.states) ? parsed.states : [];
-    selected.add(fileName);
-    veilCount += 1;
-    for (const s of RARE_SCENARIOS) {
-      if (s.match(states)) {
-        scenarioCounts.set(s.name, (scenarioCounts.get(s.name) ?? 0) + 1);
       }
     }
   }

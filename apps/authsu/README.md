@@ -28,6 +28,7 @@ Run from `apps/authsu/`:
 | `pnpm test` | Boot the built Worker in pinned `workerd` and run smoke tests |
 | `pnpm run dev` | Run the built Worker locally on `workerd` |
 | `pnpm run oracle:sql diff-schema` | Compare `migrations/` against the Go authsu oracle (`$AUTHSU_ORACLE_DIR` or `<repo_root>/../authsu`) |
+| `pnpm run quint:veil` | Run Veil verification and regenerate committed witnesses in `quint/veil_traces/` after editing a `.qnt` spec |
 | `cargo test --workspace` | Run host unit tests for all Rust crates |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint all Rust crates |
 | `cargo fmt --check` | Check Rust formatting |

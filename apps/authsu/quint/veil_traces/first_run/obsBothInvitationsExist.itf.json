@@ -1,0 +1,530 @@
+{
+  "vars": [
+    "lastDbMutated",
+    "promotionCount",
+    "createdCount",
+    "secretConfig",
+    "lastAction",
+    "db",
+    "requests",
+    "lastResponse",
+    "mbt::actionTaken",
+    "mbt::nondetPicks"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "lastDbMutated": false,
+      "promotionCount": {
+        "#bigint": "0"
+      },
+      "createdCount": {
+        "#bigint": "0"
+      },
+      "secretConfig": {
+        "tag": "SecretUnset",
+        "value": {
+          "#tup": []
+        }
+      },
+      "lastAction": {
+        "tag": "ActNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "db": {
+        "hasUsers": false,
+        "hasInvitations": false,
+        "hasOtherInvitation": false,
+        "hasFirstRunInvitation": false,
+        "firstRunInvitation": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "init",
+      "mbt::nondetPicks": {
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "nextSec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "lastDbMutated": false,
+      "promotionCount": {
+        "#bigint": "0"
+      },
+      "createdCount": {
+        "#bigint": "0"
+      },
+      "secretConfig": {
+        "tag": "SecretValidToken",
+        "value": "tok_a"
+      },
+      "lastAction": {
+        "tag": "ActEnv",
+        "value": {
+          "#tup": []
+        }
+      },
+      "db": {
+        "hasUsers": false,
+        "hasInvitations": false,
+        "hasOtherInvitation": false,
+        "hasFirstRunInvitation": false,
+        "firstRunInvitation": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "setSecretConfig",
+      "mbt::nondetPicks": {
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "nextSec": {
+          "tag": "Some",
+          "value": {
+            "tag": "SecretValidToken",
+            "value": "tok_a"
+          }
+        },
+        "rid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "lastDbMutated": false,
+      "promotionCount": {
+        "#bigint": "0"
+      },
+      "createdCount": {
+        "#bigint": "0"
+      },
+      "secretConfig": {
+        "tag": "SecretValidToken",
+        "value": "tok_a"
+      },
+      "lastAction": {
+        "tag": "ActStart",
+        "value": "r1"
+      },
+      "db": {
+        "hasUsers": false,
+        "hasInvitations": false,
+        "hasOtherInvitation": false,
+        "hasFirstRunInvitation": false,
+        "firstRunInvitation": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseAwaitRead",
+              "value": {
+                "#tup": []
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "startFirstRun",
+      "mbt::nondetPicks": {
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "nextSec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "Some",
+          "value": "r1"
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "lastDbMutated": false,
+      "promotionCount": {
+        "#bigint": "0"
+      },
+      "createdCount": {
+        "#bigint": "0"
+      },
+      "secretConfig": {
+        "tag": "SecretValidToken",
+        "value": "tok_a"
+      },
+      "lastAction": {
+        "tag": "ActFinishRead",
+        "value": "r1"
+      },
+      "db": {
+        "hasUsers": false,
+        "hasInvitations": false,
+        "hasOtherInvitation": false,
+        "hasFirstRunInvitation": false,
+        "firstRunInvitation": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseAwaitPromote",
+              "value": {
+                "tag": "SecretValidToken",
+                "value": "tok_a"
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "finishFirstRunRead",
+      "mbt::nondetPicks": {
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "nextSec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "Some",
+          "value": "r1"
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "lastDbMutated": true,
+      "promotionCount": {
+        "#bigint": "1"
+      },
+      "createdCount": {
+        "#bigint": "1"
+      },
+      "secretConfig": {
+        "tag": "SecretValidToken",
+        "value": "tok_a"
+      },
+      "lastAction": {
+        "tag": "ActFinishPromote",
+        "value": "r1"
+      },
+      "db": {
+        "hasUsers": false,
+        "hasInvitations": true,
+        "hasOtherInvitation": false,
+        "hasFirstRunInvitation": true,
+        "firstRunInvitation": {
+          "tag": "Some",
+          "value": {
+            "token": "tok_a",
+            "role": {
+              "tag": "RoleAdmin",
+              "value": {
+                "#tup": []
+              }
+            },
+            "numInvites": {
+              "#bigint": "1"
+            },
+            "uses": {
+              "#bigint": "0"
+            }
+          }
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespCreated",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "finishFirstRunPromote",
+      "mbt::nondetPicks": {
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "nextSec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "Some",
+          "value": "r1"
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 5
+      },
+      "lastDbMutated": true,
+      "promotionCount": {
+        "#bigint": "1"
+      },
+      "createdCount": {
+        "#bigint": "1"
+      },
+      "secretConfig": {
+        "tag": "SecretValidToken",
+        "value": "tok_a"
+      },
+      "lastAction": {
+        "tag": "ActEnv",
+        "value": {
+          "#tup": []
+        }
+      },
+      "db": {
+        "hasUsers": false,
+        "hasInvitations": true,
+        "hasOtherInvitation": true,
+        "hasFirstRunInvitation": true,
+        "firstRunInvitation": {
+          "tag": "Some",
+          "value": {
+            "token": "tok_a",
+            "role": {
+              "tag": "RoleAdmin",
+              "value": {
+                "#tup": []
+              }
+            },
+            "numInvites": {
+              "#bigint": "1"
+            },
+            "uses": {
+              "#bigint": "0"
+            }
+          }
+        }
+      },
+      "requests": {
+        "#map": [
+          [
+            "r1",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ],
+          [
+            "r2",
+            {
+              "tag": "PhaseIdle",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        ]
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "seedOtherInvitation",
+      "mbt::nondetPicks": {
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "nextSec": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "rid": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    }
+  ]
+}
