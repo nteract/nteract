@@ -161,3 +161,36 @@ test("a Project's content document takes comment subscriptions but no page.updat
   assert.equal((await subscribe("page.updated")).error.code, -32024);
   assert.ok((await subscribe("comment.created")).result);
 });
+
+test("project_id subscribes to comments and updates for Pages inside an owned Project", async (t) => {
+  const w = await eventsWorld(t);
+  const project = await w.createProject("Roadmap");
+  const inProject = await w.createPage({ title: "Milestone", project_id: project.project_id });
+  const outside = await w.createPage({ title: "Loose note" });
+  await w.settle();
+
+  // Stranger cannot watch owner's Project.
+  const denied = await w.rpc("stranger", "events/subscribe", {
+    name: "comment.created",
+    arguments: { project_id: project.project_id },
+    delivery,
+  });
+  assert.equal(denied.error.code, -32024);
+
+  const sub = await w.rpc("owner", "events/subscribe", {
+    name: "comment.created",
+    arguments: { project_id: project.project_id },
+    delivery,
+    cursor: null,
+  });
+  assert.match(sub.result?.id ?? "", /^sub_/);
+  await w.comment(outside.body.page_id, "m-outside");
+  await w.comment(inProject.body.page_id, "m-inside");
+  await w.catalog().alarm();
+
+  const delivered = w.received.filter(({ body }) => !body.type);
+  assert.deepEqual(
+    delivered.map(({ body }) => [body.data.page_id, body.data.message_id]),
+    [[inProject.body.page_id, "m-inside"]],
+  );
+});

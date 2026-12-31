@@ -41,6 +41,7 @@ function world(t, { config = env } = {}) {
   };
   const grants = { active: async () => true };
   const owned = new Set([PAGE, SECOND]);
+  const projects = new Map();
   const access = new Map([[SHARED, "ok"]]);
   const make = () =>
     new EventsHost({
@@ -49,6 +50,7 @@ function world(t, { config = env } = {}) {
       origin: () => "https://pages.example",
       arm: async (at) => void (alarm.at = at),
       grantActive: (id) => grants.active(id),
+      projectPages: async (id) => projects.get(id) ?? null,
       now: () => clock.now,
       onError: (error) => errors.push(error),
       send: async (url, message, options) => {
@@ -57,7 +59,19 @@ function world(t, { config = env } = {}) {
         return await endpoint.reply(call, options);
       },
     });
-  const w = { host: make(), storage, clock, alarm, errors, sent, endpoint, grants, owned, access };
+  const w = {
+    host: make(),
+    storage,
+    clock,
+    alarm,
+    errors,
+    sent,
+    endpoint,
+    grants,
+    owned,
+    projects,
+    access,
+  };
   w.restart = () => (w.host = make());
   w.caller = (extra = {}) => ({
     principal: ME,
@@ -614,4 +628,127 @@ test("turning webhooks off holds what was waiting until they are back", async (t
   Object.assign(config, env);
   await w.run(eventBounds.offMs);
   assert.equal(w.events().length, 1);
+});
+
+test("project_id filters comment.created and page.updated to owned Project Pages, and terminates if deleted", async (t) => {
+  const PROJECT = "prj_00000001-0000-4000-8000-000000000000";
+  const OTHER_PROJECT = "prj_00000002-0000-4000-8000-000000000000";
+  const w = world(t);
+  w.projects.set(PROJECT, new Set([PAGE]));
+
+  // Reject invalid project_id, both page_id+project_id, and unowned project_id.
+  await refuses(w.subscribe({ arguments: { project_id: "not-a-project" } }), "invalid_params");
+  await refuses(
+    w.subscribe({ arguments: { page_id: PAGE, project_id: PROJECT } }),
+    "invalid_params",
+  );
+  await refuses(w.subscribe({ arguments: { project_id: OTHER_PROJECT } }), "forbidden");
+
+  // Poll filters cleanly to PROJECT's pages even when other pages have newer/earlier activity.
+  const start = await w.host.poll(w.caller(), {
+    name: "comment.created",
+    arguments: { project_id: PROJECT },
+    cursor: null,
+  });
+  await w.comment(SECOND, "t-other", "m-other");
+  await w.comment(PAGE, "t-proj", "m-proj");
+  const polled = await w.host.poll(w.caller(), {
+    name: "comment.created",
+    arguments: { project_id: PROJECT },
+    cursor: start.cursor,
+  });
+  assert.deepEqual(
+    polled.events.map((e) => e.data.page_id),
+    [PAGE],
+  );
+
+  // Webhook subscription delivers only matching Project events for both event types.
+  await w.subscribe(
+    { name: "comment.created", arguments: { project_id: PROJECT } },
+    { beta: true },
+  );
+  await w.subscribe({ name: "page.updated", arguments: { project_id: PROJECT } }, { beta: true });
+  await w.comment(SECOND, "t-other-2", "m-other-2");
+  await w.comment(PAGE, "t-proj-2", "m-proj-2");
+  await w.host.pageUpdated({
+    pageId: SECOND,
+    title: "Outside",
+    updatedAt: "2026-12-24T12:02:00.000Z",
+  });
+  await w.host.pageUpdated({
+    pageId: PAGE,
+    title: "Inside",
+    updatedAt: "2026-12-24T12:03:00.000Z",
+  });
+  await w.run();
+  assert.deepEqual(
+    w
+      .events()
+      .map(({ body }) => [body.name, body.data.page_id])
+      .sort(),
+    [
+      ["comment.created", PAGE],
+      ["page.updated", PAGE],
+    ],
+  );
+
+  // Deleting the Project terminates the beta subscription on the next publish.
+  w.projects.delete(PROJECT);
+  await w.comment(SECOND, "t-other-3", "m-other-3");
+  assert.ok(w.sent.some(({ body }) => body.type === "terminated"));
+});
+
+test("beta webhook subscribers receive a signed gap envelope on overflow or abandonment; draft never does", async (t) => {
+  const beta = world(t);
+  await beta.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
+  beta.endpoint.reply = () => ({ status: 503 });
+  await beta.comment(PAGE, "t1", "m1");
+  // Exhaust all 5 attempts so m1 is abandoned and skipped flips to 1.
+  let gapSent = false;
+  beta.endpoint.reply = ({ body }) => {
+    if (body.type === "gap") {
+      gapSent = true;
+      return { status: 204 };
+    }
+    return { status: 503 };
+  };
+  await beta.run(10 * 60_000);
+  assert.equal(gapSent, true, "beta receives signed gap envelope");
+  const gapCall = beta.sent.find(({ body }) => body.type === "gap");
+  assert.match(gapCall.headers["webhook-id"], /^msg_gap_/);
+  assert.equal(verifies(gapCall, SECRET), true);
+  assert.match(gapCall.body.cursor, /^e1-/);
+  // Gap was acknowledged (204), so the next refresh does not re-report truncated.
+  assert.equal(
+    (await beta.subscribe({ arguments: { page_id: PAGE } }, { beta: true })).truncated,
+    false,
+  );
+
+  // When the gap envelope itself fails, skipped remains set so refresh reports truncated: true.
+  const failedGap = world(t);
+  await failedGap.subscribe({ arguments: { page_id: PAGE } }, { beta: true });
+  failedGap.endpoint.reply = () => ({ status: 503 });
+  await failedGap.comment(PAGE, "t1", "m1");
+  await failedGap.run(10 * 60_000);
+  assert.ok(failedGap.sent.some(({ body }) => body.type === "gap"));
+  assert.equal(
+    (await failedGap.subscribe({ arguments: { page_id: PAGE } }, { beta: true })).truncated,
+    true,
+  );
+
+  // Draft (ChatGPT) never receives gap control envelopes; it learns via truncated on refresh.
+  const draft = world(t);
+  await draft.subscribe({ arguments: { page_id: PAGE } }, { beta: false });
+  draft.endpoint.reply = () => ({ status: 503 });
+  await draft.comment(PAGE, "t1", "m1");
+  await draft.run(10 * 60_000);
+  assert.equal(
+    draft.sent.some(({ body }) => body.type === "gap"),
+    false,
+    "draft never receives gap envelope",
+  );
+  assert.equal(
+    (await draft.subscribe({ arguments: { page_id: PAGE } }, { beta: false })).truncated,
+    true,
+  );
 });

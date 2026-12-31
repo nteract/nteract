@@ -12,8 +12,9 @@
  * | Advertised as | `capabilities.events` | `capabilities.extensions` |
  * | Protocol revision | any | 2026-07-28 |
  * | `webhook-id` of an event | its `eventId` | a random id per message |
+ * | `Mcp-Name` header (2026-07-28) | checked if sent | required |
  * | Failed callback check | -32015 | -32027 |
- * | `terminated` envelope, `deliveryStatus` | not sent | sent |
+ * | `gap` / `terminated` envelopes, `deliveryStatus` | not sent | sent |
  * | Unsubscribing twice | succeeds | `NotFound` |
  *
  * A client that declares the extension in its request's capabilities gets
@@ -24,14 +25,14 @@
  */
 import type { EventsEnv } from "./mcp-events-gate.ts";
 import { commentEventsEnabled, eventWebhooksEnabled, mcpEventsEnabled } from "./mcp-events-gate.ts";
-import { isPageId } from "../shared/routes.ts";
+import { isPageId, isProjectId } from "../shared/routes.ts";
 
 export const EVENTS_EXTENSION_ID = "io.modelcontextprotocol/events";
 export const COMMENT_CREATED = "comment.created";
 export const PAGE_UPDATED = "page.updated";
 export type EventName = typeof COMMENT_CREATED | typeof PAGE_UPDATED;
 export type EventsDialect = "draft" | "beta";
-export type EventArguments = { page_id?: string; from?: "people" | "anyone" };
+export type EventArguments = { page_id?: string; project_id?: string; from?: "people" | "anyone" };
 
 export type EventsRefusalKind =
   | "invalid_params"
@@ -119,6 +120,10 @@ const TYPES = {
       type: "object",
       properties: {
         page_id: { ...string, description: "Only this Page. Omit for every Page." },
+        project_id: {
+          ...string,
+          description: "Only Pages in this owned Project. Omit for every Page.",
+        },
         from: {
           ...string,
           enum: ["people", "anyone"],
@@ -164,6 +169,10 @@ const TYPES = {
       type: "object",
       properties: {
         page_id: { ...string, description: "Only this Page. Omit for every Page you own." },
+        project_id: {
+          ...string,
+          description: "Only Pages in this owned Project. Omit for every Page you own.",
+        },
       },
       additionalProperties: false,
     },
@@ -216,6 +225,10 @@ export function parseEventArguments(name: EventName, value: unknown): EventArgum
       throw invalid(`${name} has no argument \`${key.slice(0, 64)}\``);
   if (input.page_id !== undefined && !isPageId(input.page_id))
     throw invalid("page_id must be a Page ID");
+  if (input.project_id !== undefined && !isProjectId(input.project_id))
+    throw invalid("project_id must be a Project ID");
+  if (input.page_id !== undefined && input.project_id !== undefined)
+    throw invalid("Send page_id or project_id, not both");
   if (input.from !== undefined && input.from !== "people" && input.from !== "anyone")
     throw invalid("from must be people or anyone");
   return input as EventArguments;

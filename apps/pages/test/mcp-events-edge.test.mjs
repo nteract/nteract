@@ -20,15 +20,24 @@ const noInvoke = async () => assert.fail("must not reach the host");
  * with the extension declared. */
 async function rpc(era, method, params = {}, { invoke = noInvoke, config = env, headers } = {}) {
   const modern = era !== "legacy";
+  const defaultMcpName =
+    era === "beta" &&
+    typeof params.name === "string" &&
+    method !== "events/list" &&
+    !(headers && Object.hasOwn(headers, "Mcp-Name"));
+  const resolvedHeaders = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+    ...(modern && { "MCP-Protocol-Version": MODERN, "Mcp-Method": method }),
+    ...(defaultMcpName && { "Mcp-Name": params.name }),
+    ...headers,
+  };
+  for (const [key, value] of Object.entries(resolvedHeaders))
+    if (value === undefined) delete resolvedHeaders[key];
   const response = await handleMcp(
     new Request("https://pages.example/mcp", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        ...(modern && { "MCP-Protocol-Version": MODERN, "Mcp-Method": method }),
-        ...headers,
-      },
+      headers: resolvedHeaders,
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
@@ -132,9 +141,12 @@ test("events/list offers what the deployment can deliver", async () => {
 });
 
 test("event schemas stay in the portable JSON Schema subset", async () => {
-  const text = JSON.stringify((await rpc("legacy", "events/list")).result);
+  const listed = (await rpc("legacy", "events/list")).result;
+  const text = JSON.stringify(listed);
   assert.doesNotMatch(text, /"(oneOf|anyOf|allOf|const|\$ref)"/);
   assert.ok(text.length < 4_500, `the event catalog is ${text.length} characters`);
+  for (const entry of listed.events)
+    assert.equal(entry.inputSchema.properties.project_id?.type, "string", entry.name);
 });
 
 test("a call reaches the host with its dialect and its params", async () => {
@@ -205,12 +217,17 @@ test("a host failure is an internal error that repeats nothing the host said", a
   assert.doesNotMatch(error.message, /10\.0|poll_events/);
 });
 
-test("Mcp-Name is checked when sent, and not required", async () => {
+test("Mcp-Name is required for beta clients and optional for draft clients", async () => {
   const invoke = async () => Response.json({});
-  const poll = (headers) =>
-    rpc("beta", "events/poll", { name: "page.updated" }, { invoke, headers });
-  assert.ok((await poll()).result);
-  assert.ok((await poll({ "Mcp-Name": "page.updated" })).result);
-  assert.ok((await poll({ "Mcp-Name": `=?base64?${btoa("page.updated")}?=` })).result);
-  assert.equal((await poll({ "Mcp-Name": "comment.created" })).error.code, -32020);
+  const poll = (era, headers) =>
+    rpc(era, "events/poll", { name: "page.updated" }, { invoke, headers });
+  // Beta (io.modelcontextprotocol/events): required per SEP-3415.
+  assert.equal((await poll("beta", { "Mcp-Name": undefined })).error.code, -32020);
+  assert.ok((await poll("beta", { "Mcp-Name": "page.updated" })).result);
+  assert.ok((await poll("beta", { "Mcp-Name": `=?base64?${btoa("page.updated")}?=` })).result);
+  assert.equal((await poll("beta", { "Mcp-Name": "comment.created" })).error.code, -32020);
+  // Modern draft (e.g. ChatGPT over 2026-07-28): omitted allowed, mismatch rejected.
+  assert.ok((await poll("modern")).result);
+  assert.ok((await poll("modern", { "Mcp-Name": "page.updated" })).result);
+  assert.equal((await poll("modern", { "Mcp-Name": "comment.created" })).error.code, -32020);
 });

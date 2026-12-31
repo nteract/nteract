@@ -1768,6 +1768,19 @@ export class Catalog {
       origin: () => pagesPublicOrigin(this.env as { NOTEBOOK_CLOUD_PUBLIC_ORIGIN: string }),
       arm: (at) => this.alarmClock.want("events", at),
       grantActive: (grantId) => oauthGrantActive(this.env, grantId),
+      projectPages: async (projectId) => {
+        const record = await this.storage.get<CatalogSpaceEntry>(`space/${projectId}`);
+        if (!record || record.pending || record.deletion || record.space_id !== projectId)
+          return null;
+        const { entries } = (await this.scans.read(this.storage)).scan;
+        const pages = new Set<string>();
+        if (typeof record.document_id === "string") pages.add(record.document_id);
+        for (const entry of entries.values()) {
+          if (entry.state === "active" && projectOf(entries, entry.page_id) === projectId)
+            pages.add(entry.page_id);
+        }
+        return pages;
+      },
       send: sendWebhook,
       onError: (error) => logFailure(error, "mcp-events"),
     }));

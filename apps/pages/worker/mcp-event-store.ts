@@ -205,9 +205,31 @@ export const pagePosition = (storage: EventsStorage): number =>
 /** Pages whose latest change arrived after `after`, oldest first. */
 export const pageArrivals = (
   storage: EventsStorage,
-  { after, pageId = null, limit }: { after: number; pageId?: string | null; limit: number },
-) =>
-  storage.sql
+  {
+    after,
+    pageId = null,
+    pageIds = null,
+    limit,
+  }: {
+    after: number;
+    pageId?: string | null;
+    pageIds?: readonly string[] | null;
+    limit: number;
+  },
+) => {
+  if (pageIds !== null && pageIds.length === 0) return [];
+  if (pageIds !== null)
+    return storage.sql
+      .exec<{ page_id: string; title: string; updated_at: string; position: number }>(
+        `SELECT page_id, title, updated_at, position FROM mcp_event_pages
+        WHERE position > ? AND page_id IN (SELECT value FROM json_each(?))
+        ORDER BY position LIMIT ?`,
+        after,
+        JSON.stringify(pageIds),
+        limit,
+      )
+      .toArray();
+  return storage.sql
     .exec<{ page_id: string; title: string; updated_at: string; position: number }>(
       `SELECT page_id, title, updated_at, position FROM mcp_event_pages
       WHERE position > ? AND (? IS NULL OR page_id = ?) ORDER BY position LIMIT ?`,
@@ -217,6 +239,7 @@ export const pageArrivals = (
       limit,
     )
     .toArray();
+};
 
 /** The account no longer holds the Page's threads: drop their messages. */
 export const forgetComments = (storage: EventsStorage, pageId: string) =>
@@ -282,6 +305,20 @@ export const liveSubscriptions = (
     )
     .toArray()
     .map(subscriptionOf);
+
+/** Live beta subscriptions that owe the endpoint a `gap` control envelope. */
+export const skippedBetaSubscriptions = (storage: EventsStorage, now: number): Subscription[] =>
+  storage.sql
+    .exec<SubscriptionRow>(
+      `SELECT * FROM mcp_event_subscriptions
+      WHERE expires_at > ? AND beta = 1 AND skipped = 1 ORDER BY created_at, id`,
+      now,
+    )
+    .toArray()
+    .map(subscriptionOf);
+
+export const clearSkipped = (storage: EventsStorage, id: string) =>
+  storage.sql.exec("UPDATE mcp_event_subscriptions SET skipped = 0 WHERE id = ?", id);
 
 export function writeSubscription(storage: EventsStorage, subscription: Subscription) {
   storage.sql.exec(

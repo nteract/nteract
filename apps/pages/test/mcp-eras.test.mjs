@@ -592,3 +592,50 @@ test("a 2026-07-28 change budget counts the fields the protocol adds to a result
   // The sweep crosses the budget, so both sides of it were measured.
   assert.deepEqual([...outcomes].sort(), ["changes_budget_exceeded", "fits"]);
 });
+
+test("resources/templates/list advertises Page and Project URI templates and resources/read opens Projects", async () => {
+  const projectId = "prj_3b160b47-6df1-4983-81eb-489ca5a26812";
+  const projectUri = `https://pages.example/project/${projectId}`;
+  const expectedTemplates = [
+    {
+      uriTemplate: "https://pages.example/p/{page_id}",
+      name: "Page",
+      title: "Page",
+      description: "A Page document as JSON.",
+      mimeType: "application/json",
+    },
+    {
+      uriTemplate: "https://pages.example/project/{project_id}",
+      name: "Project",
+      title: "Project",
+      description: "A Project content document as JSON.",
+      mimeType: "application/json",
+    },
+  ];
+  const modernTemplates = await exchange(modern("resources/templates/list"));
+  assert.equal(modernTemplates.status, 200);
+  assert.deepEqual(modernTemplates.body.result.resourceTemplates, expectedTemplates);
+  assert.equal(modernTemplates.body.result.ttlMs, 60_000);
+  assert.equal(modernTemplates.body.result.cacheScope, "private");
+
+  const legacyTemplates = await exchange(legacy("resources/templates/list"));
+  assert.equal(legacyTemplates.status, 200);
+  assert.deepEqual(legacyTemplates.body.result.resourceTemplates, expectedTemplates);
+
+  const calls = [];
+  const invoke = async (operation, args, options) => {
+    calls.push({ operation, args, options });
+    return Response.json({ project_id: args.project_id, title: "Launch" });
+  };
+  const read = await exchange(modern("resources/read", { uri: `${projectUri}/Launch` }), invoke);
+  assert.equal(read.status, 200);
+  assert.equal(read.body.result.contents[0].uri, `${projectUri}/Launch`);
+  assert.equal(JSON.parse(read.body.result.contents[0].text).project_id, projectId);
+  assert.deepEqual(calls, [
+    {
+      operation: "read_page",
+      args: { project_id: projectId },
+      options: { kind: "resource", client: clientInfo },
+    },
+  ]);
+});
