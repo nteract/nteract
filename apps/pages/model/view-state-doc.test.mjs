@@ -96,6 +96,15 @@ test("validatePersistence checks state membership, channel names, modes, and def
   );
 });
 
+test("a view without writable persistence never suggests a read-only channel", async () => {
+  const doc = stateGenesis(await stateDocUuid(PAGE_ID));
+  const view = meta({ persistence: { note: meta().persistence.note } });
+  assert.throws(() => prepareStateMutation(doc, { view_id: "explorer", reset: ["value"] }, view), {
+    code: "invalid_state",
+    message: /no writable persistence keys/,
+  });
+});
+
 test("prepareStateMutation + applyPreparedStateMutation enforce persistence, expected fence, reset, and generations", async () => {
   const uuid = await stateDocUuid(PAGE_ID);
   let doc = stateGenesis(uuid);
