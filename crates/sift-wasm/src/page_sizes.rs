@@ -32,7 +32,7 @@ use parquet::file::serialized_reader::SerializedPageReader;
 use parquet::schema::types::ColumnDescriptor;
 
 use crate::alloc_cap::headroom;
-use crate::footer_thrift::read_page_header;
+use crate::footer_thrift::{read_page_header, PageKind};
 use crate::page_values::{entry_lengths, for_each_value, Levels};
 use crate::parquet_file::{chunk_range, contains_type, is_view};
 use crate::store::{check_file_limit, FileLimits, FileUsage, PARQUET_BATCH_ROWS};
@@ -551,47 +551,48 @@ impl ChunkSizes {
         let chunk = reader
             .get_bytes(start, length as usize)
             .map_err(|e| e.to_string())?;
-        let mut at = 0;
+        let int96 = column.column_type() == Type::INT96;
+        let (mut at, mut is_first) = (0, true);
         // To the end of the chunk, as the decoder reads it: the footer's count
         // of values can be wrong.
         while at < chunk.len() {
-            // The decoder reports a header it can't parse, too.
-            let Ok((header, header_length)) = read_page_header(&chunk[at..]) else {
-                break;
-            };
-            let size = |bytes: i32| {
-                u64::try_from(bytes).map_err(|_| "Parquet page size is negative".to_string())
-            };
-            let uncompressed = size(header.uncompressed)?;
-            if header.dictionary {
-                sizes.dictionary = true;
-                sizes.stored = sizes.stored.saturating_add(uncompressed);
-                dictionary = uncompressed;
-            } else {
-                let values = size(header.values)?;
-                let mut held = uncompressed;
-                if header.shares_prefixes() {
-                    sizes.shares_prefixes = true;
-                    // The decoder lists every prefix and suffix length.
-                    held = held.saturating_add(values.saturating_mul(8));
-                }
-                second = second.max(held.min(largest));
-                largest = largest.max(held);
-                sizes.values = sizes.values.saturating_add(values);
-                sizes.slack = sizes.slack.saturating_add(64 + values / 2);
-                if header.uses_dictionary() {
-                    sizes.dictionary_values = sizes.dictionary_values.saturating_add(values);
-                } else {
+            let (header, header_length) = read_page_header(&chunk[at..], int96)?;
+            let uncompressed = header.uncompressed;
+            match header.kind {
+                PageKind::Index => {}
+                PageKind::Dictionary if is_first => {
+                    sizes.dictionary = true;
                     sizes.stored = sizes.stored.saturating_add(uncompressed);
+                    dictionary = uncompressed;
+                }
+                // The decoder takes one at any time, and its size then counts
+                // on top of what is measured here.
+                PageKind::Dictionary => {
+                    return Err("Parquet column chunk has a misplaced dictionary page".to_string());
+                }
+                PageKind::Data => {
+                    let values = header.values;
+                    let mut held = uncompressed;
+                    if header.shares_prefixes() {
+                        sizes.shares_prefixes = true;
+                        // The decoder lists every prefix and suffix length.
+                        held = held.saturating_add(values.saturating_mul(8));
+                    }
+                    second = second.max(held.min(largest));
+                    largest = largest.max(held);
+                    sizes.values = sizes.values.saturating_add(values);
+                    sizes.slack = sizes.slack.saturating_add(64 + values / 2);
+                    if header.uses_dictionary() {
+                        sizes.dictionary_values = sizes.dictionary_values.saturating_add(values);
+                    } else {
+                        sizes.stored = sizes.stored.saturating_add(uncompressed);
+                    }
                 }
             }
-            let compressed = size(header.compressed)?;
-            packed = compressed.max(packed);
-            let page = header_length as u64 + compressed;
-            at = usize::try_from(page)
-                .ok()
-                .and_then(|page| at.checked_add(page))
-                .unwrap_or(chunk.len());
+            is_first &= header.kind == PageKind::Index;
+            packed = packed.max(header.compressed);
+            // No page ends after the chunk.
+            at += header_length + header.compressed as usize;
         }
         let data = largest + second;
         sizes.held = dictionary + data + packed;
@@ -978,9 +979,9 @@ mod tests {
     fn a_chunk_that_leaves_the_file_is_an_error() {
         for length in [1 << 20, 1 << 40] {
             let long = with_footer("text".into(), |chunk| chunk.total_compressed_size = length);
-            assert_eq!(admit(&long, Scope::Whole, MIB, None), Ok(256));
-            let error = load_parquet_bounded_error(&long, MIB);
-            assert!(error.contains("protocol error"), "{error}");
+            // What follows the last page is not a page header.
+            let refused = admit(&long, Scope::Whole, MIB, None);
+            assert!(matches!(refused, Err(Refusal::Invalid(_))), "{refused:?}");
         }
         let outside = with_footer("text".into(), |chunk| {
             chunk.dictionary_page_offset = None;
@@ -988,6 +989,200 @@ mod tests {
         });
         let refused = load_parquet_bounded_error(&outside, MIB);
         assert!(refused.contains("outside the file"), "{refused}");
+    }
+
+    /// Header bytes changed at random. Whatever is accepted here, the decoder
+    /// takes without a panic, and reads the same sizes from.
+    #[test]
+    fn no_accepted_page_header_traps_the_decoder() {
+        use arrow::array::TimestampNanosecondArray;
+        use parquet::file::metadata::ParquetMetaData;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        let words = texts((0..60).map(|i| format!("word {}", i % 7)));
+        let numbers: ArrayRef = Arc::new(Int64Array::from_iter((0..60).map(|i| {
+            if i % 5 == 0 {
+                None
+            } else {
+                Some(i)
+            }
+        })));
+        let times: ArrayRef = Arc::new(TimestampNanosecondArray::from_iter_values(0..60));
+        let mut seed = 11u32;
+        let mut next = move |below: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as usize % below
+        };
+        let (mut accepted, mut refused, mut panics) = (0, 0, 0);
+        for column in [words, numbers, times] {
+            for version in [WriterVersion::PARQUET_1_0, WriterVersion::PARQUET_2_0] {
+                let properties = WriterProperties::builder()
+                    .set_writer_version(version)
+                    .set_data_page_row_count_limit(20)
+                    .set_write_batch_size(20);
+                let bytes = file(column.clone(), properties);
+                let metadata: Arc<ParquetMetaData> =
+                    ParquetRecordBatchReaderBuilder::try_new(bytes.clone())
+                        .unwrap()
+                        .metadata()
+                        .clone();
+                let chunk = metadata.row_group(0).column(0);
+                let (start, length) = chunk_range(chunk).unwrap();
+                let (start, end) = (start as usize, (start + length) as usize);
+                let mut headers = Vec::new();
+                let mut at = start;
+                while at < end {
+                    let (header, length) = read_page_header(&bytes[at..end], false).unwrap();
+                    headers.push(at..at + length);
+                    at += length + header.compressed as usize;
+                }
+                for _ in 0..1500 {
+                    let mut changed = bytes.to_vec();
+                    let header = headers[next(headers.len())].clone();
+                    for _ in 0..=next(3) {
+                        changed[header.start + next(header.len())] = next(256) as u8;
+                    }
+                    let changed = Arc::new(Bytes::from(changed));
+                    let decoded = catch_unwind(AssertUnwindSafe(|| {
+                        let mut values = 0u64;
+                        for page in page_reader(&changed, chunk).map_err(drop)? {
+                            let page = page.map_err(drop)?;
+                            if !matches!(page, Page::DictionaryPage { .. }) {
+                                values += u64::from(page.num_values());
+                            }
+                        }
+                        Ok::<_, ()>(values)
+                    }));
+                    panics += usize::from(decoded.is_err());
+                    match ChunkSizes::read(changed.as_ref(), chunk) {
+                        Ok(sizes) => {
+                            accepted += 1;
+                            if let Ok(values) = decoded.expect("the decoder panicked") {
+                                assert_eq!(sizes.values, values);
+                            }
+                        }
+                        Err(error) => {
+                            refused += 1;
+                            assert!(!matches!(decoded, Ok(Ok(_))), "{error}");
+                        }
+                    }
+                }
+            }
+        }
+        // All three happen often enough to mean something.
+        assert!(
+            accepted > 1000 && refused > 1000 && panics > 100,
+            "{panics}"
+        );
+    }
+
+    #[test]
+    fn crafted_page_headers_hide_nothing() {
+        use parquet::basic::Type as Physical;
+        use parquet::format::{
+            DataPageHeader, DataPageHeaderV2, DictionaryPageHeader, Encoding as E, PageHeader,
+            PageType, Statistics,
+        };
+        use parquet::schema::parser::parse_message_type;
+        use parquet::schema::types::SchemaDescriptor;
+        use parquet::thrift::{TCompactOutputProtocol, TSerializable};
+
+        // Each page is a header, the fields to add after it, and its bytes.
+        let read = |physical: Physical, pages: &[(PageHeader, &[u8], usize)]| {
+            let mut file = b"PAR1".to_vec();
+            for (header, more, size) in pages {
+                let mut out = Vec::new();
+                header
+                    .write_to_out_protocol(&mut TCompactOutputProtocol::new(&mut out))
+                    .unwrap();
+                assert_eq!(out.pop(), Some(0));
+                file.extend(out.iter().chain(*more).chain(&[0]));
+                file.extend(vec![0; *size]);
+            }
+            let schema = parse_message_type(&format!("message m {{ required {physical} c; }}"));
+            let schema = SchemaDescriptor::new(Arc::new(schema.unwrap()));
+            let chunk = ColumnChunkMetaData::builder(schema.column(0))
+                .set_data_page_offset(4)
+                .set_total_compressed_size(file.len() as i64 - 4)
+                .build()
+                .unwrap();
+            ChunkSizes::read(&Bytes::from(file), &chunk).map(|sizes| (sizes.open, sizes.values))
+        };
+        let page = |kind, uncompressed, compressed| {
+            PageHeader::new(kind, uncompressed, compressed, None, None, None, None, None)
+        };
+        let data = |statistics| {
+            let mut header = page(PageType::DATA_PAGE, 60 << 20, 10);
+            let fields = DataPageHeader::new(5, E::PLAIN, E::RLE, E::RLE, statistics);
+            header.data_page_header = Some(fields);
+            header
+        };
+        let dictionary = |size| {
+            let mut header = page(PageType::DICTIONARY_PAGE, size, 10);
+            header.dictionary_page_header = Some(DictionaryPageHeader::new(9, E::PLAIN, None));
+            header
+        };
+        let open = (60 << 20) + 10;
+        let (bytes, int96) = (Physical::BYTE_ARRAY, Physical::INT96);
+        assert_eq!(read(bytes, &[(data(None), &[], 10)]), Ok((open, 5)));
+
+        // Field 20 as a set of one i32, then as a map of one boolean to an i32.
+        assert_eq!(
+            read(bytes, &[(data(None), &[0x0A, 40, 0x15, 2], 10)]),
+            Ok((open, 5))
+        );
+        assert_eq!(
+            read(bytes, &[(data(None), &[0x0B, 40, 1, 0x15, 1, 2], 10)]),
+            Ok((open, 5))
+        );
+        // A page's type picks its header, whatever others it carries.
+        let mut both = data(None);
+        both.dictionary_page_header = Some(DictionaryPageHeader::new(0, E::PLAIN, None));
+        assert_eq!(read(bytes, &[(both, &[], 10)]), Ok((open, 5)));
+        // The decoder steps over an index page.
+        let index = page(PageType::INDEX_PAGE, 7, 10);
+        let pages = [(index, &[][..], 10), (data(None), &[], 10)];
+        assert_eq!(read(bytes, &pages), Ok((open, 5)));
+
+        let refused = |physical, pages: &[(PageHeader, &[u8], usize)], reason: &str| {
+            let error = read(physical, pages).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        };
+        let pages = [
+            (dictionary(60 << 20), &[][..], 10),
+            (dictionary(0), &[], 10),
+        ];
+        refused(bytes, &pages, "misplaced dictionary");
+        let pages = [(data(None), &[][..], 10), (dictionary(60 << 20), &[], 10)];
+        refused(bytes, &pages, "misplaced dictionary");
+        refused(bytes, &[(page(PageType(9), 1, 1), &[], 1)], "type 9");
+        refused(bytes, &[(data(None), &[], 9)], "after its column chunk");
+        for (definition, repetition) in [(6, 5), (-1, 0), (i32::MAX, i32::MAX)] {
+            // Cut off the page whether or not it says it is version 2.
+            for kind in [PageType::DATA_PAGE_V2, PageType::DATA_PAGE] {
+                let mut header = data(None);
+                header.type_ = kind;
+                header.data_page_header_v2 = Some(DataPageHeaderV2::new(
+                    5,
+                    0,
+                    5,
+                    E::PLAIN,
+                    definition,
+                    repetition,
+                    None,
+                    None,
+                ));
+                assert!(read(bytes, &[(header, &[], 10)]).is_err());
+            }
+        }
+        let bound = |length| {
+            let min = Some(vec![0u8; length]);
+            data(Some(Statistics::new(
+                None, None, None, None, None, min, None, None,
+            )))
+        };
+        refused(int96, &[(bound(13), &[], 10)], "INT96");
+        assert_eq!(read(int96, &[(bound(12), &[], 10)]), Ok((open, 5)));
+        assert_eq!(read(bytes, &[(bound(13), &[], 10)]), Ok((open, 5)));
     }
 
     #[test]
@@ -1007,7 +1202,7 @@ mod tests {
             // Nine values of one byte, each after its length.
             assert_eq!(sizes.stored, 9 * 5);
         }
-        assert!(read_page_header(&[]).is_err());
-        assert!(read_page_header(&[0x15]).is_err());
+        assert!(read_page_header(&[], false).is_err());
+        assert!(read_page_header(&[0x15], false).is_err());
     }
 }
