@@ -21,6 +21,7 @@ export type ViewOutputOptions = {
         options?: { keepalive?: boolean },
       ) => Promise<import("./view-state-bridge.ts").SavePatchOutcome>)
     | null;
+  localViewState?: import("./local-view-state.ts").LocalViewState | null;
   pageId?: string;
   comments?: import("./embed-discussion.ts").EmbedComments | null;
   card?: boolean;
