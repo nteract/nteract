@@ -15,6 +15,14 @@ on:
       - packages/session/**
       - packages/mermaid-renderer/**
       - packages/sharing-panel/**
+      - packages/sift/**
+      - crates/sift-wasm/**
+      - crates/nteract-predicate/**
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - .github/actions/sift-wasm/**
+      - .github/actions/install-wasm-pack/**
       - package.json
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
@@ -62,6 +70,8 @@ jobs:
       - name: Install workspace dependencies for Pages
         working-directory: .
         run: pnpm install --frozen-lockfile --filter @nteract/pages...
+      - name: Put Sift's WASM in place
+        uses: ./.github/actions/sift-wasm
       - name: Read Playwright version
         id: playwright
         run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"

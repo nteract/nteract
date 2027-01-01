@@ -80,12 +80,15 @@ const DEFAULT_HEAD_ROWS = 100;
  */
 export type WorkerDataErrorCode = "factory" | "open" | "aborted" | "terminated" | "closed";
 
-export class WorkerDataError extends Error {
-  readonly code: WorkerDataErrorCode;
+export interface WorkerDataError {
   /** The underlying error, when there is one. Set by hand: `ErrorOptions`
    *  and the two-argument `Error` constructor are ES2022 lib types, and
-   *  consumers type-check this file under older `lib` settings. */
-  readonly cause?: unknown;
+   *  consumers type-check this file under older `lib` settings. Declared here
+   *  because a class member would need `override` under newer ones. */
+  cause?: unknown;
+}
+export class WorkerDataError extends Error {
+  readonly code: WorkerDataErrorCode;
   constructor(code: WorkerDataErrorCode, message: string, options?: { cause?: unknown }) {
     super(message);
     this.name = "WorkerDataError";

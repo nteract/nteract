@@ -1,10 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PLAIN_STORAGE_FORMATS, RECORD_STORAGE_MODES } from "../shared/record-storage.ts";
-import { sourceFingerprint } from "./source-fingerprint.mjs";
+import { SIFT_INPUTS, sourceFingerprint } from "./source-fingerprint.mjs";
 
 test("artifact fingerprints need source only; builds also reject missing or stale installed code", (t) => {
   const root = mkdtempSync(path.join(tmpdir(), "pages-artifact-fingerprint-"));
@@ -141,6 +149,64 @@ test("fingerprint follows aliased shared UI primitives and notebook-tokens.css",
 
   write("src/styles/brand-override.css", ":root { --primary: #222; }");
   assert.notEqual(sourceFingerprint(app, { root }).sha256, second.sha256);
+});
+
+test("fingerprint covers the source of Sift's generated stylesheet and WASM, not its npm CSV reader", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "pages-sift-fingerprint-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const app = path.join(root, "apps/pages");
+  const write = (file, value) => {
+    const absolute = path.join(root, file);
+    mkdirSync(path.dirname(absolute), { recursive: true });
+    writeFileSync(absolute, value);
+  };
+  write("apps/pages/package.json", "{}");
+  write("apps/pages/UPSTREAM.md", "");
+  write("apps/pages/viewer/csv.ts", 'import "@nteract/sift-csv";');
+  const inputs = [
+    "packages/sift/package.json",
+    "packages/sift/scripts/compile-css.mjs",
+    "packages/sift/src/table.ts",
+    "src/components/ui/popover.tsx",
+    "Cargo.lock",
+    "Cargo.toml",
+    "rust-toolchain.toml",
+    "crates/sift-wasm/Cargo.toml",
+    "crates/sift-wasm/build.rs",
+    "crates/sift-wasm/src/store.rs",
+    "crates/nteract-predicate/Cargo.toml",
+    "crates/nteract-predicate/src/derive/mod.rs",
+  ];
+  for (const file of inputs) write(file, "");
+  // The binary is build output: hashing it would give one commit two build ids.
+  const generated = "packages/sift/public/wasm/sift_wasm_bg.wasm";
+  write(generated, "built");
+  assert.equal(sourceFingerprint(app, { root }).files["Cargo.lock"], undefined);
+
+  write("apps/pages/worker/sift.ts", 'import "@nteract/sift/wasm";');
+  let last = sourceFingerprint(app, { root });
+  assert.equal(last.files[generated], undefined);
+  for (const file of inputs) {
+    write(file, "// changed");
+    const next = sourceFingerprint(app, { root });
+    assert.notEqual(next.sha256, last.sha256, file);
+    last = next;
+  }
+});
+
+test("every directory Sift's stylesheet takes classes from is in the fingerprint", () => {
+  const root = path.resolve(import.meta.dirname, "../../..");
+  const src = path.join(root, "packages/sift/src");
+  const sheets = readdirSync(src, { recursive: true }).filter((file) => file.endsWith(".css"));
+  const scanned = sheets.flatMap((file) => {
+    const sheet = path.join(src, file);
+    return [...readFileSync(sheet, "utf8").matchAll(/@source\s+["']([^"']+)["']/g)].map(
+      ([, source]) => path.relative(root, path.resolve(path.dirname(sheet), source)),
+    );
+  });
+  assert.ok(scanned.length > 0);
+  for (const source of [path.relative(root, src), ...scanned])
+    assert.ok(SIFT_INPUTS.includes(source), source);
 });
 
 test("the build receipt lists every record storage mode the Worker opens", () => {

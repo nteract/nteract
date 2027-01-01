@@ -203,8 +203,8 @@ the tool calls and file contents ahead of it are not findings.
 - `Pages typecheck` runs `tsc` and then the Pages build, so a bundle rule such
   as the home route's size ceiling fails the queue. It is gated on the `pages`
   path filter in `build.yml`: `apps/pages`, the workspace packages Pages
-  resolves, the root `package.json`, lockfile and workspace manifest, and the
-  shared style tokens. A change that touches none of them leaves it skipped,
+  resolves, the Rust source of Sift's WASM, the root `package.json`, lockfile
+  and workspace manifest, and the shared style tokens. A change that touches none of them leaves it skipped,
   and GitHub counts a skipped required check as passed. `Lint & Format` also
   starts on that filter, so a Pages-only change is formatted and linted too.
 - Once review is complete, you have merge authorization, and the relevant fast

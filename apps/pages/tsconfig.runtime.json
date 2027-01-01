@@ -17,6 +17,12 @@
       "@nteract/mermaid-renderer": [
         "../../packages/mermaid-renderer/src/index.ts"
       ],
+      "@nteract/sift": [
+        "../../packages/sift/src/index.ts"
+      ],
+      "sift-wasm/*": [
+        "../../packages/sift/public/wasm/*"
+      ],
       "@/components/ui/*": [
         "../../src/components/ui/*"
       ],
