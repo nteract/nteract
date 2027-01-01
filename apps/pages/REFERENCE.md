@@ -5638,7 +5638,8 @@ everyone that way.
 Home, at `/`, is the top level: the account's Projects and its Pages in no
 Project in one list, newest activity first, under the library's date groups
 ([library-home.ts](viewer/library-home.ts) `homeEntries`). Legacy `/pages`
-(preserving its search params) and `/projects` aliases redirect to `/`:
+and `/projects` client-side aliases replace the address with `/` (preserving
+library query params `q`, `show`, `sort`, `group`, and `project`):
 
 - **A Project** shows a folder icon in its accent (`groupAccent`), its name,
   and "N Pages", with "· M updated today" when any were and the loaded rows

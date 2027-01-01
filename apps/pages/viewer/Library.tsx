@@ -2,22 +2,21 @@ import { onListingReturn } from "./listing-return.ts";
 import { Button } from "@/components/ui/button";
 import { ListingEmptyState } from "./EmptyStateArt.tsx";
 import { ListSkeleton } from "./ListSkeleton.tsx";
-// The Pages library, at / and /pages: the Pages the account can open, as one
-// list per view. All Pages is the plain view at /pages; Shared with you
-// (`show=shared`), Loose Pages (`project=none`) and a search (`q`) are views
-// of the same listing, each with a sort and group sections over the rows it
-// has loaded. Every list has one head (LibraryList.tsx ListHeader): a Home
-// link, its name with a count, and at most one button. It renders from the
-// shell chunk; nothing here imports the editor.
+// The Pages library, at /: the Pages the account can open, as one list per
+// view. Your Pages (`show=owned`), Shared with you (`show=shared`), Loose
+// Pages (`project=none`) and a search (`q`) are views of the same listing,
+// each with a sort and group sections over the rows it has loaded. Every list
+// has one head (IndexViews.tsx ListHeader): a Home link, its name with a
+// count, and at most one button. It renders from the shell chunk; nothing here
+// imports the editor.
 //
-// At / (`home`), the plain view is Home (LibraryHome.tsx): the account's
+// At `/` (`home`), the plain view is Home (LibraryHome.tsx): the account's
 // Projects and loose Pages as one list, with a sort and a display control
-// and no grouping to choose. A search or Shared with you shows its list
-// there.
+// and no grouping to choose. A search or filtered view shows its list there.
 //
 // `project=<id>` is a Project's listing: its Pages under the Project's own
 // head (LibraryList.tsx ProjectBanner). A Project's name leads here from
-// Home, /projects, a search and an open Page (routes.ts projectListingPath);
+// Home, a search and an open Page (routes.ts projectListingPath);
 // the Project's own content opens at /project/<id>.
 //
 // One Listing (listing.ts) owns the request and its rows. React keeps local

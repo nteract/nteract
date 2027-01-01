@@ -142,7 +142,7 @@ import type { LibraryProps } from "./Library.tsx";
 import type { CommentThread } from "./CommentsPanel.tsx";
 import type { NoAccessState } from "./no-access.ts";
 
-type ScreenKind = "home" | "pages" | "projects" | "inbox" | "trash" | "table";
+type ScreenKind = "home" | "inbox" | "trash" | "table";
 type Visit = {
   kind: ScreenKind;
   principal: string | null;
@@ -1580,8 +1580,7 @@ function App() {
     dashboardScreen &&
     index?.kind !== "trash" &&
     index?.kind !== "inbox" &&
-    index?.kind !== "table" &&
-    index?.kind !== "projects";
+    index?.kind !== "table";
   const currentLibraryRoute = readPageRoute(location.href);
   const currentLibraryView = index?.library ?? libraryOf(currentLibraryRoute);
   // The Project a listing shows, when the header's search stays inside it:
@@ -2147,7 +2146,9 @@ function App() {
     await host.close(host.current, { onError: (error) => (failed = error) });
     await cleared;
     if (failed) throw failed;
-    location.href = "/";
+    // GET / without a query redirects to sign-in when PAGES_SIGNED_OUT_HOME=sign-in;
+    // /pages serves the signed-out shell and followRouteNow replaces it with /.
+    location.href = "/pages";
   }
   function continueWriting() {
     if (!hasDocument(session) || host.current !== session) return;

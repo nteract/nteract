@@ -65,8 +65,7 @@
 .home-project {
   min-width: 0;
 }
-.home-project-link,
-.home-skeleton-card {
+.home-project-link {
   display: block;
   height: 100%;
   overflow: hidden;
@@ -82,11 +81,6 @@
 /* Project covers: two of the Project's Pages, tilted, on a tint of its
    accent. The pages are sized in percent so they keep their overlap at any
    column width. */
-.home-projects {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.75rem;
-}
 .home-cover {
   position: relative;
   height: 108px;

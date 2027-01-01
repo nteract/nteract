@@ -183,15 +183,9 @@ try {
       await shot("home");
 
       await view.goto(`${origin}/?show=owned`);
-      // On a phone (<= 640px, matching get-started.css) the empty Get started
-      // screen offers Blank Page above the fold.
       if (counts.mine)
         await expect(main.locator(".library-list-note")).toHaveText(pages(counts.mine));
-      else if (counts.shared === 0) {
-        await expect(main).toContainText("Get started");
-        if (width <= 640)
-          await expect(main.getByRole("button", { name: "Blank Page" })).toBeVisible();
-      }
+      else await expect(main).toContainText("No Pages yet.");
       await head("Your Pages");
       await shot("all-pages");
 

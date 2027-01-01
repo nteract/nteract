@@ -134,8 +134,8 @@ async function cardsFor(page, ids, timeout = 30_000) {
 }
 
 /** Open the library as a grid and check that a reload remembers the shortcut. */
-async function openGrid(page) {
-  await page.goto(`${origin}/pages?grid=1`);
+async function openGrid(page, path = "/?show=owned&grid=1") {
+  await page.goto(`${origin}${path}`);
   await expect(page.getByRole("button", { name: "Grid view" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -359,7 +359,7 @@ try {
     ["wide", owner],
     ["narrow", phone],
   ]) {
-    await page.goto(`${origin}/pages?grid=1`);
+    await page.goto(`${origin}/?show=owned&grid=1`);
     for (const spec of created)
       await expect(card(page, spec.title).locator(".page-card-preview")).toBeVisible({
         timeout: 30000,
@@ -456,7 +456,7 @@ try {
     await expect(owner.getByRole("link", { name: "Sign in", exact: true })).toBeVisible({
       timeout: 30000,
     });
-    assert.equal(owner.url(), `${origin}/`);
+    assert.equal(owner.url(), `${origin}/pages`);
     await expect
       .poll(async () => Object.keys(await deviceRecords(owner)), { timeout: 10000 })
       .toEqual([]);
@@ -495,7 +495,7 @@ try {
   assert.equal(forAlice.body.principal, alicePrincipal);
   assert.ok(forAlice.body.cards[shared], "the member reads the shared card");
   for (const id of ids.slice(1)) assert.equal(forAlice.body.cards[id], null, "unshared: null");
-  await openGrid(alice);
+  await openGrid(alice, "/?show=shared&grid=1");
   await expect(card(alice, "Launch plan").locator(".page-card-preview h1")).toContainText(
     "Goals for the release",
     { timeout: 30000 },

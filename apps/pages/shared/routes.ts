@@ -472,8 +472,10 @@ export const tablePath = (tableId: string): string => `/t/${tableId}`;
 
 export function readPageRoute(input: string | URL): PageRoute {
   const url = new URL(input, "https://pages.invalid");
-  if (/^\/projects\/?$/.test(url.pathname))
-    return { kind: "home", library: LIBRARY_DEFAULTS, path: "/" };
+  if (/^\/(projects|pages)\/?$/.test(url.pathname)) {
+    const library = readLibraryView(url.searchParams);
+    return { kind: "home", library, path: libraryPath("/", library) };
+  }
   if (/^\/inbox\/?$/.test(url.pathname)) {
     const inbox = normalizeInboxView(url.searchParams.get("view"));
     return { kind: "inbox", inbox, path: inboxPath(inbox) };
@@ -483,10 +485,6 @@ export function readPageRoute(input: string | URL): PageRoute {
   // file is in the head script, so it doesn't import that one.
   const table = /^\/t\/(tbl_[0-9a-f]{32})\/?$/.exec(url.pathname);
   if (table) return { kind: "table", tableId: table[1], path: tablePath(table[1]) };
-  if (/^\/pages\/?$/.test(url.pathname)) {
-    const library = readLibraryView(url.searchParams);
-    return { kind: "home", library, path: libraryPath("/", library) };
-  }
   const project = /^\/project\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
   if (project) {
     const slug = project[2] ?? null;

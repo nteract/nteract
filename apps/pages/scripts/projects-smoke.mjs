@@ -1393,7 +1393,6 @@ try {
     "href",
     `/?project=${aliceProject.project_id}`,
   );
-  await expect(heading("Shared with you")).toBeVisible();
   await expect(heading("Loose Pages")).toBeVisible();
   await expect(
     alice.getByRole("list", { name: aliceProject.title, exact: true }).getByRole("link", {
@@ -1403,11 +1402,11 @@ try {
   ).toBeVisible();
   await expect(
     alice
-      .getByRole("list", { name: "Shared with you", exact: true })
-      .getByRole("link", { name: "Roadmap", exact: true }),
+      .getByRole("list", { name: "Loose Pages", exact: true })
+      .getByRole("link", { name: "Zeta loose note", exact: true }),
   ).toBeVisible();
   await alice.screenshot({ path: `${shots}/library-desktop-grouped-project.png` });
-  // Fold a Project group with a click and Shared with you from the keyboard:
+  // Fold a Project group with a click and Loose Pages from the keyboard:
   // their rows go, their counts stay, and the folds survive a reload.
   const groupToggle = (name) =>
     alice.locator(".library-group-toggle").filter({
@@ -1429,55 +1428,49 @@ try {
     .getByRole("link", { name: `Show Project ${aliceProject.title}` })
     .focus();
   await alice.keyboard.press("Tab");
-  await expect(groupToggle("Shared with you")).toBeFocused();
+  await expect(groupToggle("Loose Pages")).toBeFocused();
   assert.notEqual(
-    await groupToggle("Shared with you").evaluate(
-      (element) => getComputedStyle(element).outlineStyle,
-    ),
+    await groupToggle("Loose Pages").evaluate((element) => getComputedStyle(element).outlineStyle),
     "none",
     "a keyboard-focused heading shows its focus",
   );
   await alice.keyboard.press("Enter");
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false");
-  await expect(rowLink("Roadmap")).toBeHidden();
+  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "false");
+  await expect(rowLink("Zeta loose note")).toBeHidden();
   await alice.keyboard.press(" ");
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "true");
-  await alice.keyboard.press(" ");
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false");
   await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "true");
-  await expect(rowLink("Zeta loose note")).toBeVisible();
+  await alice.keyboard.press(" ");
+  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "false");
   await alice.mouse.move(0, 0);
   await still(alice);
   await alice.screenshot({ path: `${shots}/library-desktop-folded-light.png` });
   await alice.reload();
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false", {
+  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "false", {
     timeout: 60000,
   });
   await expect(groupToggle(aliceProject.title)).toHaveAttribute("aria-expanded", "false");
-  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "true");
   await expect(rowLink("Alpha survey")).toBeHidden();
   await alice.emulateMedia({ colorScheme: "dark" });
   await alice.reload();
   await expect(alice.locator("html")).toHaveClass(/dark/);
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false", {
+  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "false", {
     timeout: 60000,
   });
-  await expect(rowLink("Zeta loose note")).toBeVisible();
   await still(alice);
   await alice.screenshot({ path: `${shots}/library-desktop-folded-dark.png` });
   await alice.emulateMedia({ colorScheme: "light" });
   await alice.reload();
-  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "true", {
+  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "false", {
     timeout: 60000,
   });
   await expect(groupToggle(aliceProject.title)).toHaveAttribute("aria-expanded", "false");
-  await expect(groupToggle("Shared with you")).toHaveAttribute("aria-expanded", "false");
   await groupToggle(aliceProject.title).click();
-  await groupToggle("Shared with you").click();
+  await groupToggle("Loose Pages").click();
   await expect(rowLink("Alpha survey")).toBeVisible();
+  await expect(rowLink("Zeta loose note")).toBeVisible();
   complete("Group headings fold by click and keyboard and survive a reload");
   await alice.reload();
-  await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
+  await expect(heading("Loose Pages")).toBeVisible({ timeout: 60000 });
   await expect(groupControl("By Project")).toHaveAttribute("aria-pressed", "true");
   await alice.goBack();
   await expect(alice).toHaveURL(at(""));
@@ -1485,7 +1478,7 @@ try {
   await expect(heading("Today")).toBeVisible();
   await alice.goForward();
   await expect(alice).toHaveURL(at("?group=project"));
-  await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
+  await expect(heading("Loose Pages")).toBeVisible({ timeout: 60000 });
   complete("Sort by title, then group by Project; the address survives reload, Back and Forward");
 
   await groupControl("By Project").click();

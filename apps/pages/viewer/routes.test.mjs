@@ -556,6 +556,11 @@ test("/projects and /pages alias to Home with an optional trailing slash", () =>
     library: { ...LIBRARY_DEFAULTS, query: "road map" },
     path: "/?q=road+map",
   });
+  assert.deepEqual(readPageRoute("/projects?q=road&show=owned"), {
+    kind: "home",
+    library: { ...LIBRARY_DEFAULTS, query: "road", access: "owned" },
+    path: "/?q=road&show=owned",
+  });
   assert.equal(readPageRoute(`/pages?q=${"x".repeat(300)}`).library.query.length, 200);
   for (const path of [
     "/projects/x",
