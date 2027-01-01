@@ -1059,6 +1059,14 @@ export class SyncClient {
       // `refusedTerminal` over the corrective edit. Incoming remote frames do
       // not bump `localWriteSeq`, so concurrent peers don't trigger retries.
       const movedAhead = correlated && sentLocalSeq !== null && tree.localWriteSeq !== sentLocalSeq;
+      // A refusal discards any request for missing host changes in the same frame.
+      const hostHeads = tree.sync.state.theirHeads;
+      const hostAhead =
+        !superseded &&
+        !tree.refusedTerminal &&
+        hostHeads != null &&
+        hostHeads.length > 0 &&
+        (!tree.doc || !A.hasHeads(tree.doc, hostHeads));
       if (!superseded) tree.sync.state = A.decodeSyncState(A.encodeSyncState(tree.sync.state));
       if (!superseded)
         tree.refusedTerminal = movedAhead ? false : TERMINAL_REFUSALS.has(frame.code);
@@ -1079,11 +1087,19 @@ export class SyncClient {
         this.#kick(tree, true);
         return;
       }
+      const recovery = tree.sync.recovery;
       tree.sync.recovery = dependencyRecoveryStep(
-        tree.sync.recovery,
+        recovery,
         correlated && !frame.fatal && frame.code === "missing_dependencies" ? "missing" : "stop",
       );
       if (tree.sync.recovery === "retrying") {
+        this.#kick(tree, true);
+        return;
+      }
+      if (tree.refusedTerminal && hostAhead && !frame.fatal && !isHeld(tree)) {
+        // Resolving queued orphans can put local descendants in sharedHeads.
+        // Don't advertise those as shared after a failed dependency retry.
+        if (recovery === "retrying") tree.sync.state = A.initSyncState();
         this.#kick(tree, true);
         return;
       }
