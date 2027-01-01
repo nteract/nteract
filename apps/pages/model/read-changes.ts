@@ -27,7 +27,13 @@ export type CommentsDoc = import("./comments-doc.ts").CommentsDoc;
 export type CommentThread = import("./comments-doc.ts").CommentThread;
 export type ReadCommentThread = import("./read-comments.ts").ReadCommentThread;
 export type ReadKind = import("./native-read.ts").ReadKind;
-export type CommentsChangeMode = "none" | "summary" | "all";
+export type CommentsChangeMode = "none" | "summary" | "open" | "all";
+
+export function commentsChangeMode(value: unknown): CommentsChangeMode {
+  if (value === undefined) return "summary";
+  if (value === "none" || value === "summary" || value === "open" || value === "all") return value;
+  return invalid("comments must be none, summary, open or all");
+}
 export type NativeNodeEntry = {
   blockId: string;
   key: string;
@@ -110,9 +116,7 @@ function options(args: unknown): {
   const commentHeads = record.since_comment_heads;
   if (commentHeads !== undefined && !validHeads(commentHeads))
     invalid("since_comment_heads must contain 1 to 128 unique Automerge heads");
-  const comments = record.comments === undefined ? "summary" : record.comments;
-  if (comments !== "none" && comments !== "summary" && comments !== "all")
-    invalid("comments must be none, summary or all");
+  const comments = commentsChangeMode(record.comments);
   const maxBytes = record.max_bytes === undefined ? CHANGE_READ_DEFAULT_BYTES : record.max_bytes;
   if (
     typeof maxBytes !== "number" ||
@@ -434,18 +438,27 @@ function commentChanges(
 
   const changes: Record<string, unknown>[] = [];
   for (const id of Object.keys(prior))
-    if (!Object.hasOwn(current, id)) changes.push({ thread_id: id, change: "deleted" });
+    if (!Object.hasOwn(current, id) && (mode !== "open" || prior[id].status?.value === "open"))
+      changes.push({ thread_id: id, change: "deleted" });
   for (const id of Object.keys(current)) {
+    // A reader keeping only open threads needs an eviction when one closes,
+    // and the full current conversation when one reopens.
+    const inBaseline =
+      Object.hasOwn(prior, id) && (mode !== "open" || prior[id].status?.value === "open");
+    if (mode === "open" && current[id].status?.value !== "open") {
+      if (inBaseline) changes.push({ thread_id: id, change: "resolved" });
+      continue;
+    }
     if (
-      Object.hasOwn(prior, id) &&
+      inBaseline &&
       canonical(commentThreadState(prior[id], baseline)) ===
         canonical(commentThreadState(current[id]))
     )
       continue;
-    const thread = project(id, mode === "all") as ReadCommentThread & {
+    const thread = project(id, mode !== "summary") as ReadCommentThread & {
       removed_message_ids?: string[];
     };
-    if (mode === "all" && Object.hasOwn(prior, id)) {
+    if (mode !== "summary" && inBaseline) {
       // Return only new/changed *current* messages. Removed/tombstoned messages
       // never expose old body or author values from the historical view.
       const priorMessages = prior[id].messages ?? {};
@@ -462,7 +475,7 @@ function commentChanges(
     }
     changes.push({
       thread_id: id,
-      change: Object.hasOwn(prior, id) ? "updated" : "inserted",
+      change: inBaseline ? "updated" : "inserted",
       ...thread,
     });
   }
@@ -485,14 +498,14 @@ function commentsDocChanges(
 ): { comments: Record<string, unknown>[]; comments_snapshot?: true } {
   if (mode === "none") return { comments: [] };
   // No comments baseline: a client from before the comments document, or one
-  // that never kept comment_revision. Every current thread, flagged as a
+  // that never kept comment_revision. Every matching thread, flagged as a
   // snapshot, so it keeps seeing comments and can tell it must replace what
   // it holds rather than merge a delta. Deleted threads can't be listed.
   if (!since)
     return {
       comments: projectReadComments(
         page,
-        { state: "all", include_messages: mode === "all" },
+        { state: mode === "open" ? "open" : "all", include_messages: mode !== "summary" },
         commentsDoc,
       ).map((thread) => ({ thread_id: thread.id, change: "snapshot", ...thread })),
       comments_snapshot: true,

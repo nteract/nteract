@@ -1,5 +1,5 @@
 import * as A from "@automerge/automerge";
-import { changeHistory, projectReadChanges } from "../model/read-changes.ts";
+import { changeHistory, commentsChangeMode, projectReadChanges } from "../model/read-changes.ts";
 import { MAX_READ_BYTES, budgetAdvice } from "./tool-reads.ts";
 import { fitActiveNodes } from "./active-nodes.ts";
 
@@ -99,11 +99,7 @@ export async function readChangesTool(
             "since_comment_revision",
           );
     // Every argument is refused before a change is decoded.
-    if (
-      record.comments !== undefined &&
-      (typeof record.comments !== "string" || !["none", "summary", "all"].includes(record.comments))
-    )
-      invalid("comments must be none, summary or all");
+    const comments = commentsChangeMode(record.comments);
     const history = writers ? changeHistory(doc, since) : undefined;
     const resolve = writers && history?.changes ? await writers(history.changes) : undefined;
     const typedCommentsDoc = commentsDoc as unknown as
@@ -120,7 +116,7 @@ export async function readChangesTool(
       {
         since_heads: since,
         ...(sinceComments !== undefined && { since_comment_heads: sinceComments }),
-        comments: record.comments,
+        comments,
         max_bytes: maxBytes,
       },
       typedCommentsDoc,

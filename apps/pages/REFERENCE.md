@@ -2064,9 +2064,17 @@ still sees a browser edit that landed meanwhile, and an exact retry returns the
 same revisions.
 
 `read_page_changes` takes `since_comment_revision` for comment changes. Without
-it, `comments` lists every current thread (`change: "snapshot"`) and
+it, `comments` lists every matching current thread (`change: "snapshot"`) and
 `comments_snapshot: true` says to replace what the caller holds, so a client
 from before the comments document keeps seeing comments.
+
+The default `summary` omits message bodies. With `comments: "open"`, a snapshot
+contains open threads with messages. A delta tracks membership in that set.
+New and reopened threads arrive as full inserts. Updates carry changed current
+messages and removed message IDs as in `all`. Closing an open thread returns
+only `{thread_id, change: "resolved"}`. Deleting one returns `change: "deleted"`.
+Threads outside the set at both revisions are omitted. Start a new snapshot
+when changing modes.
 
 The browser opens the comments document with its own lifecycle
 ([viewer/comments-open-machine.ts](viewer/comments-open-machine.ts)): a
