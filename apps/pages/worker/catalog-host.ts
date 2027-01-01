@@ -192,6 +192,7 @@ import {
 import { movePage, runMoveEffect } from "./catalog-move.ts";
 import type { CatalogObject, CatalogSpaceEntry, Creation } from "./catalog-spaces.ts";
 import type { ListingScope } from "./catalog-listing.ts";
+import { TABLE_SLOT_PATH, tableSlot } from "./table-slots.ts";
 import type { CatalogEntry, LifecycleSnapshot } from "./catalog.ts";
 import type {
   CandidateSource,
@@ -835,6 +836,16 @@ export class Catalog {
       // A Project member's create_page, forwarded by the member's Catalog.
       // It runs as the member, so it comes before the own-account check.
       if (pathname === PROJECT_CREATE_PATH) return await this.projectCreate(request);
+      // A live table's object takes or gives back one of this account's slots.
+      if (pathname === TABLE_SLOT_PATH) {
+        if (request.headers.has("authorization") || request.headers.has("cookie"))
+          throw new HttpError(403, "Host only");
+        const owner = this.ctx.id.name;
+        if (!owner) throw new HttpError(400, "Unknown account");
+        const answer = await tableSlot(this, owner, catalogFields(await readJson(request)));
+        await this.storage.sync();
+        return json(answer);
+      }
       // The own-account routes, create_page included, write nothing before this.
       const identity = await beforeAnyChange(authenticate(request, this.env));
       if (this.ctx.id.name && this.ctx.id.name !== identity.principal)

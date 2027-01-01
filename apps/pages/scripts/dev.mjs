@@ -66,6 +66,9 @@ for (const key of [
   "PAGES_AUTHSU_PRINCIPAL_NAMESPACE",
   "PAGES_SIGNED_OUT_HOME",
   "PAGES_BRAND_NAME",
+  // Serves the view libraries from an HTTPS origin with the same catalog, for a
+  // browser that keeps a sandboxed frame from loading them off this machine.
+  "PAGES_LIBRARY_ORIGIN",
 ]) {
   const value = process.env[key];
   if (value) vars[key] = value;

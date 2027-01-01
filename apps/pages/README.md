@@ -102,6 +102,24 @@ the main viewer or Worker bundles.
   Page-source datasets with no `url`, inline `values`, or inline `datasets`).
   Datasets cap at 100,000 rows and 2,000,000 cells.
 
+### Trusted components
+
+`<Sparkline source="runs" column="pass" />` and
+`<Stat source="runs" column="pass" agg="mean" />` draw inline, in prose and
+table cells, with no iframe. `model/component-catalog.ts` declares each
+component's attributes, `viewer/component-data.ts` computes what it shows, and
+`viewer/wordgard-components.ts` draws it and follows its source.
+
+- **Data:** `source` is a Parquet or CSV source on the same Page, read with the
+  reader's own session. The tag grants no access.
+- **Storage:** every component is one `component` embed holding a name and flat
+  string attributes, under the single `components` schema feature. Markdown
+  writes accept only cataloged names and attributes. A stored name or
+  attribute this build doesn't know is kept, and draws a placeholder rather
+  than a value that ignores it.
+- **Long series:** past 96 steps a line keeps each group's lowest and highest
+  value, and a bar keeps the value farthest from zero. Neither averages.
+
 ### Sources inspector
 
 The **Sources** item in the **…** menu and source names under a Page's title
@@ -130,6 +148,27 @@ pnpm run dev
 that dev and the browser E2E run Pages on; without the filter it installs
 the whole workspace. Rebuild and restart dev after source changes. Dev
 serves `http://localhost:9894`; `PAGES_PORT` picks another port.
+
+Several servers, such as one per worktree, can run at once. Give each its own
+`PAGES_PORT`, and one browser stays signed in to all of them. Cookies ignore
+the port, so a local server puts its port in the name of its session cookie
+(`serverSessionCookieName` in `@nteract/session`). On the default host,
+`localhost`, each server also starts its own output frame on `127.0.0.1`, so
+iframe views load on all of them. `PAGES_HOST=127.0.0.1` starts no local frame.
+
+Some browsers, such as the one built into the Claude desktop app, keep a
+sandboxed frame from reaching this machine. Views there fail with "Failed to
+fetch dynamically imported module". Load the view libraries from an HTTPS
+origin instead:
+
+```sh
+PAGES_LIBRARY_ORIGIN=https://draft.quill.pub pnpm run dev
+```
+
+That origin must already serve the same catalog, whose path is a hash of its
+content (`dist/public/catalog/<hash>/`). A branch that changes the view
+libraries has a new hash, so its views don't load this way until that catalog
+is published.
 
 `PAGES_HOST=127.0.0.1` serves the same server as `http://127.0.0.1:9894`. Use
 it to connect a native MCP client that listens on `localhost` for its OAuth
@@ -232,6 +271,7 @@ build-update check.
 | Browser uploads and image permissions | `node scripts/local-sharing-e2e.mjs --images` | Starts an isolated fixture |
 | MCP file import, insertion, and retries | `node scripts/local-sharing-e2e.mjs --mcp-images` | Starts an isolated fixture |
 | Collaborative checkboxes | `node scripts/local-sharing-e2e.mjs --task-lists` | Starts an isolated fixture |
+| Live tables: an agent's edits reaching two open tabs, a second Page, a chart and cards over the same rows, the table's own page with history and undo, 1,686 rows, deletion, and a phone | `node scripts/local-sharing-e2e.mjs --live-tables` | Starts an isolated fixture |
 | Admission codes, host restart, and reconnect to Saved | `node scripts/local-sharing-e2e.mjs --admission` | Starts and restarts an isolated fixture |
 | Reload prompt after a deploy under an open tab | `node scripts/local-sharing-e2e.mjs --build-update` | Starts an isolated fixture and swaps its build |
 | Trash, restore, and permanent deletion | `node scripts/local-sharing-e2e.mjs --trash` | Starts an isolated fixture |
@@ -247,6 +287,7 @@ build-update check.
 | Click from the dashboard into 300 paragraphs with two independent module views (non-gating) | `PAGES_COLD_SCENARIOS=dashboard PAGES_COLD_THROTTLE=latency PAGES_COLD_IMAGES=0 PAGES_COLD_VIEWS=1 node scripts/local-sharing-e2e.mjs --cold-open` | 100 ms simulated latency, fresh context per run. Set `PAGES_COLD_VIEWS=plot` for two Plot charts. Compare `project-inline` with `project-shared` to use inline Plot code or a component copied from a Project. |
 | Cold first open of a 300-paragraph Page on Fast 3G and 4x CPU (non-gating) | `node scripts/local-sharing-e2e.mjs --cold-open` | Starts an isolated fixture behind a brotli proxy; writes `report.json` |
 | Standalone Vega-Lite chart renderer: CSP, tooltips, light/dark/phone, Maximize, `url()` blocking, hung-chart timeout, max-size timing (`PAGES_CHART_ENGINES=chromium,firefox,webkit`) | `node scripts/chart-smoke.mjs` | Builds and serves its own fixture page; no Pages server |
+| Trusted `<Sparkline />` and `<Stat />` in prose and tables: drawing, live source updates, missing sources, themes and phone width | `PAGES_ORIGIN=http://localhost:9894 PAGES_SCREENSHOTS=/tmp/components node scripts/components-smoke.mjs` | Uses a running local server |
 | Rich comment tables and drafts | `PAGES_ORIGIN=http://localhost:9894 node scripts/rich-comments-smoke.mjs` | Uses the running Wordgard fixture |
 | Comments panel placement at 1920/1440/1100/800px | `PAGES_ORIGIN=http://localhost:9894 node scripts/comments-layout-smoke.mjs` | Uses the running Wordgard fixture |
 | Comment review mode at 1440/800px: `J` navigation, Resolve and next, scroll lock and restore | `PAGES_ORIGIN=http://localhost:9894 node scripts/comments-review-smoke.mjs` | Uses the running Wordgard fixture |

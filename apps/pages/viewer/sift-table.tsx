@@ -4,9 +4,13 @@
 // normalized bytes (normalized-bytes.ts: Parquet, or Arrow IPC for a CSV) in
 // the browser; the Worker only stores and serves the bytes.
 import { createRoot } from "react-dom/client";
+import { EMPTY, Observable, switchMap } from "rxjs";
+import type { ColumnSet } from "@nteract/output-frame";
 import { SiftTable, loadTableFile, setWasmUrl } from "@nteract/sift";
 import { SIFT_CSS, SIFT_WASM_URL } from "pages-sift-assets";
 import { PARQUET_MEDIA_TYPE, parseAssetPath } from "../shared/dataset-assets.ts";
+import { ROW_ID } from "../shared/table-columns.ts";
+import { validTableId } from "../shared/tables.ts";
 import { assetPath } from "./dataframe-binding.ts";
 import { normalizedBytes } from "./normalized-bytes.ts";
 import {
@@ -16,7 +20,10 @@ import {
   ensureSiftStyles,
   fetchDataset,
 } from "./sift-dataset.ts";
+import type { SourceVersion } from "./page-source-store.ts";
 import { followSource, markDrawnVersion } from "./source-follow.ts";
+import { columnsToIpc } from "./table-arrow.ts";
+import type { LiveTableSources } from "./table-source.ts";
 
 export type DataframeBinding = { source_id?: string; revision?: string; asset_id?: string };
 export type MountOptions = {
@@ -24,6 +31,8 @@ export type MountOptions = {
   pageId: string;
   binding?: DataframeBinding | null;
   sources?: import("./page-source-store.ts").PageSourceStore | null;
+  /** Where a live table is read, when that isn't a Page's `sources`. */
+  tables?: LiveTableSources;
   media_type?: string;
   request?: typeof fetch;
 };
@@ -50,10 +59,13 @@ export const SOURCE_MISSING = "This table's source isn't on this Page.";
  */
 export function mount(
   container: HTMLElement,
-  { src, pageId, binding, sources, media_type = PARQUET_MEDIA_TYPE, request }: MountOptions,
+  { src, pageId, binding, sources, tables, media_type = PARQUET_MEDIA_TYPE, request }: MountOptions,
 ): { destroy: () => void } {
   ensureSiftStyles(container.ownerDocument, SIFT_CSS);
   const root = createRoot(container);
+  const live = tables ?? sources?.tables;
+  if (live && validTableId(binding?.source_id))
+    return mountLiveTable(container, root, binding.source_id, live);
   if (binding?.source_id && !sources) {
     root.render(
       <p className="wordgard-dataframe-missing">{`Source "${binding.source_id}" is unavailable.`}</p>,
@@ -141,6 +153,63 @@ export function mount(
   return {
     destroy() {
       controller.abort();
+      applyDataframeHeight(container, null);
+      applyDataframeWide(container, null);
+      root.unmount();
+    },
+  };
+}
+
+/**
+ * Draw a live table (table-source.ts) and follow it. Each version replaces the
+ * rows of the one Sift table, so the reader's sort, filters and place stay.
+ */
+function mountLiveTable(
+  container: HTMLElement,
+  root: ReturnType<typeof createRoot>,
+  tableId: string,
+  tables: LiveTableSources,
+): { destroy: () => void } {
+  type Data = Awaited<ReturnType<typeof loadTableFile>>;
+  const show = (sentence: string) => {
+    markDrawnVersion(container, null);
+    applyDataframeHeight(container, null);
+    applyDataframeWide(container, null);
+    root.render(<p className="wordgard-dataframe-missing">{sentence}</p>);
+  };
+  const draw = (columns: ColumnSet, version: SourceVersion) =>
+    new Observable<never>((subscriber) => {
+      const load = async () => loadTableFile(columnsToIpc(columns, [ROW_ID]), DATAFRAME_LIMITS);
+      void load().then(
+        (data: Data) => {
+          // Sift frees what it is given; one that came too late is freed here.
+          if (subscriber.closed) return data.dispose?.();
+          markDrawnVersion(container, version);
+          applyDataframeHeight(container, data.rowCount);
+          applyDataframeWide(container, data.columns);
+          root.render(<SiftTable source={{ kind: "table-data", data }} />);
+          subscriber.complete();
+        },
+        () => {
+          if (!subscriber.closed) show("This live table couldn't be drawn.");
+          subscriber.complete();
+        },
+      );
+    });
+  container.dataset.sourceId = tableId;
+  const drawing = tables
+    .versions(tableId)
+    .pipe(
+      switchMap((version) => {
+        if (version) return draw(tables.columns(tableId), version);
+        show(tables.missing(tableId));
+        return EMPTY;
+      }),
+    )
+    .subscribe();
+  return {
+    destroy() {
+      drawing.unsubscribe();
       applyDataframeHeight(container, null);
       applyDataframeWide(container, null);
       root.unmount();

@@ -84,6 +84,12 @@ Rust crate wrapping arrow-rs. Parquet decoding, sort, histograms, value counts, 
 cargo xtask wasm sift --skip-renderer-plugins
 ```
 
+A host with no DOM, such as a Worker, can import the module from
+`@nteract/sift/wasm`. There, `derive_parquet(handle, definition, maxRows, maxCells, maxTextBytes, maxBytes)`
+computes a new Parquet file from a loaded table. The definition is JSON with fixed steps and no
+expressions: filter, group by columns and UTC time steps, aggregate, select, sort, and keep one end.
+The same table and definition give the same bytes.
+
 ## Stack
 
 | Layer | What |

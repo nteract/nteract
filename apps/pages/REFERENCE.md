@@ -2952,6 +2952,268 @@ content.
 Trash and restore keep the views. Permanent deletion deletes every listed
 view's document with the Page's, then the `host/view/` keys.
 
+## Live tables
+
+A live table is typed columns and rows with stable ids. Each one is a Durable
+Object of its own, class `LiveTable` ([worker/table-host.ts](worker/table-host.ts)),
+with its rows in that object's SQLite
+([worker/table-store.ts](worker/table-store.ts)). No Automerge document holds
+them. A table has up to 64 columns, 10,000 rows, 1 MB a row and 16 MiB of cells
+([shared/tables.ts](shared/tables.ts) `TABLE_LIMITS`).
+
+A column's type is `text`, `markdown`, `number`, `date`, `url`, `tag` or
+`checkbox`. An empty cell isn't stored. Rows and columns are ordered by
+fractional positions, so inserting one rewrites no other.
+
+| SQLite table | Holds |
+| --- | --- |
+| `meta` | Title, the count of edits (`seq`), row count, bytes, and where the table is in its [life](#table-life), with its owner |
+| `columns`, `rows` | The table now, a row's cells as one JSON value |
+| `log`, `log_parts` | Each edit: who, when, and every value before and after |
+| `receipts` | The answer each nonce got |
+| `places` | Its home and the Pages that show it |
+
+Agents write tables and people read them. A Page shows one with a dataframe or a
+view that names the `table_id` where it would name a source
+([Tables as data](#tables-as-data)), so a Page's body has no block of its own for
+them. The same table can be on several Pages, and is a page of its own at
+`/t/<table_id>`, with its history and undo.
+
+### Table access
+
+A table belongs to one Page, its **home**: the content of the Project it was made
+in, or its own Page when that is in no Project. The home's people are the table's.
+The table's object keeps no access list. It asks the home's host at
+`/internal/table-access`, with the caller's own credentials, on every request.
+
+A table never leaves its **root**: the Project its home is in, or its owner's Pages
+in no Project when its home is one of those. Another Page in that root can show the
+table, and its readers see it there, live and read-only. A Page outside it can't,
+whoever asks, the owner included. So someone removed from a Project, or from the
+organization it is shared with, has no Page of their own that still shows its
+tables.
+
+The object records which Pages show the table, and asks one only when the request
+names it (`page_id`, or `page` on the feed). So a request asks two Page hosts at
+most, however many Pages show the table.
+
+| | Home reader | Home editor | Reader or editor of a Page that shows it | Owner of the home |
+| --- | --- | --- | --- | --- |
+| Read rows and history | Yes | Yes | Yes, by naming that Page | Yes |
+| Edit and undo | No | Yes | No | Yes |
+| Open `/t/<table_id>` | Yes | Yes | No | Yes |
+| Show it on another Page of its root they can edit | No | Yes | No | Yes |
+| Delete it | No | No | No | Yes |
+
+- `#homeFor` in [table-host.ts](worker/table-host.ts) picks the home when the table
+  is made, and it never changes. The owner's Catalog says which Project the Page is
+  in. Someone who can edit the Page and not its Project makes a table whose home is
+  the Page.
+- `#inRoot` compares the two Pages' places in the owner's Catalog
+  (`/internal/location`), which has only that account's Pages. It is asked when the
+  table is put on a Page, and again when someone reads the table through that Page.
+  An answer is used for five seconds. A Page moved out of the root stops showing the
+  table to new reads then, and to open tabs when their lease ends. Moved back, it
+  shows the table again. A Catalog that can't answer lets nobody in through that
+  Page, and the home's people go on.
+- Showing a table outside its root is refused with `403 table_outside_project`.
+- Showing a table takes edit access to it and to the Page. It holds for
+  `insert_node`, `set_view`, "Show it to them" and `/api/tables/<id>/place`. An `edit_page` that
+  would show a table its caller can't edit is refused whole.
+- A Page shows a table while the object has it recorded **and** the Page's content
+  has a dataframe or a placed view that reads it. A dataframe alone, as after a
+  paste, gives nobody anything: someone who can edit the table sees a notice with a
+  button to show it ([table-bar.ts](viewer/table-bar.ts)).
+- An agent's `delete_node` that removes the last of them also takes the Page off the
+  record, and the receipt lists the table in `unshared_tables`. Editing the Page is
+  enough to do it. Every open socket closes, so each is admitted again.
+- Deleting it in the browser ends the view within a minute and leaves the
+  record, so undo brings it back.
+- A caller with no access is told what a caller naming no table is told:
+  `404 table_not_found`. A host that can't answer gives `503 table_unavailable`,
+  unless the other one settles it.
+
+### Tables as data
+
+A view's `data`, or a dataframe's `binding`, can name a table's id where it would
+name a source: `{"source_id": "tbl_…"}`, with no `revision` and no `as`. The table
+isn't in the sources document. [table-source.ts](viewer/table-source.ts) gives
+`PageSourceStore` its versions, one for each `seq`, from the rows the tab's feed
+already holds, so an edit downloads nothing more. A burst of edits makes at most
+two versions a second, and the last always arrives.
+
+| Reader | What it gets | On an edit |
+| --- | --- | --- |
+| JavaScript view | A file whose `parquet()` gives the rows (`useData` reads it) | `change:<name>`; the frame stays |
+| Vega-Lite chart | A `ColumnSet` | The drawn chart takes the rows (`update` in [vega-chart.ts](viewer/vega-chart.ts)) |
+| Dataframe | Arrow for Sift, without `row_id` ([table-arrow.ts](viewer/table-arrow.ts)) | Sift replaces its rows and keeps sort, filters and place |
+
+A table read this way is shown on the Page: `tablesOn` in
+[page-tables.ts](worker/page-tables.ts) counts dataframes, and the views that have
+a node there. Writing the binding takes edit access to the
+table, checked by `placeInsertedTables` before the edit as for `insert_node`.
+
+A picture of such a view isn't kept (`capture-figure.ts`), since it would be stale
+at the next edit. A render link has no table feed, so it can't draw one.
+
+### Many people on one table
+
+Everyone who opens a table at one version gets the same frames, so the object builds
+them once and keeps them up to 4 MiB (`#wholeTable`). A change is serialized once and
+sent to every socket. A tab that comes back, or renews its lease, names the `seq` it
+holds and gets only what it missed.
+
+### A Project's tables
+
+`list_pages` with a `project_id`, outside Trash, gives each Page that has some a
+`tables` list, `[{ table_id, title }]`: the tables that are on it, by title. A
+table on several Pages is in each one's list. The Project's Pages line, its rail
+and its listing show each table once, with its Page or how many Pages of the
+Project it is on, and link to `/t/<table_id>`. A Project's own content isn't one
+of its Pages, so a table that no Page shows isn't in this list. `read_table` with
+the `project_id` names every table that belongs to the Project.
+
+The names come from the D1 table `pages_catalog_page_tables`
+([table-index.ts](worker/table-index.ts)), a projection of each table's title, home
+and `places`. Only tables whose home is in the listed Project are named. The table's object reports a change after its answer. When D1 didn't
+take it, the object's alarm sends it again a minute later. A table made before this projection, or
+under another `PAGES_CATALOG_INDEX` label, is listed once it is next used. Rows
+are read only for Pages the listing has checked the caller can open. `tables` is
+left out when the index is off or D1 can't answer.
+
+### Table life
+
+[table-lifecycle.ts](worker/table-lifecycle.ts) is the state machine:
+
+```text
+absent -> creating -> live -> releasing -> deleted
+              \-> releasing -> absent      (refused by the Page, or abandoned)
+```
+
+A create takes a slot in the owner's Catalog, has the Page record the table
+(`host/table/<table_id>` in the Page host), then writes the rows. One that stops
+partway can be sent again under its nonce. If nobody does, the table's alarm gives
+the slot back after two minutes.
+
+When a Page is permanently deleted, its host tells every table it recorded. A
+table whose home that was deletes its rows, log, receipts and places in one
+transaction, then gives its slot back. Trash tells nobody, so a restored Page has
+its tables. Both halves finish without being asked again: the Page host arms an
+alarm before its deleted record is stored, and the table arms one until the
+Catalog has confirmed. After its home is purged a late edit gets
+`404` and the create sent again gets `410 table_deleted`. A table never records a
+Page that was deleted while it was being put there.
+
+`purge_page` and `delete_project` previews include `live_tables` when applicable.
+`deleted` names the tables that belong there, by `table_id` and `title`.
+`staying` names those only shown there.
+Both lists are capped. Show `deleted_total`, `staying_total` and `unchecked_total`
+(tables that couldn't be checked). The token binds the tables that go and those
+that couldn't be checked. A changed set requires a new preview.
+
+The table owner can also delete it permanently everywhere with `delete_table`
+(`table_id`) or `POST /api/tables/<id>/delete`. Both require write scope.
+Other readers and editors get `403 table_delete_forbidden`. Send `action:"preview"`
+and show the person `title`, `row_count` and `page_count`. Only after they agree,
+send `action:"confirm"` with the unchanged `preview_token` and a new `nonce`.
+The ten-minute token binds the owner, table ID, title and set of Pages, not row
+edits. On `409 purge_preview_invalid`, preview again and get fresh consent.
+An identical retry returns the same `{ ok: true, table_id, deleted: true }`.
+The owner and readers of a Page it was on get `410 table_deleted` on reads;
+others get `404`. Deletion leaves the Page blocks in place.
+
+### Table limits
+
+An account may own as many live tables as Pages. The limit is the account's
+[Page limit](#page-quotas), resolved by the same rules, and the two are counted
+apart. The owner's Catalog holds one `table/<table_id>` key for each table and
+counts them when one is made ([table-slots.ts](worker/table-slots.ts)). Its queue
+runs one request at a time, so concurrent creates can't pass the limit. At the
+limit a create gets `409 table_quota_exceeded` with `limit` and `count`, or
+`409 table_owner_quota_exceeded` with `limit` alone on someone else's Page. A
+limit of 0 stops new tables. No limit deletes or hides a table.
+
+Every edit that isn't a replay of a recorded nonce is charged to a rate limit in
+the table's object: 120 at once and then 5 a second for each person, and 240 and
+20 for the table. Past it an edit gets `429 table_rate_limited` with
+`retry_after_ms`.
+
+The rows an edit writes have a limit too, since Cloudflare bills each one: 10,000
+at once for each person and table, given back evenly over a minute
+([table-row-budget.ts](worker/table-row-budget.ts)). Only rows that change count,
+including every row that loses a cell to a deleted column. Past it an edit writes
+nothing and gets the same `429 table_rate_limited`. Undo has an allowance of its
+own, the same size, so a person can take back what their agent just did. The
+count is kept in the table's SQLite, so it outlasts an unloaded object.
+
+### Whole tables
+
+`GET /api/tables/<table_id>/rows.parquet` and `/rows.arrow` return every row, in
+display order, to anyone who can read the table: ZSTD Parquet, or an Arrow IPC
+stream. The gateway asks the table's object for its rows and encodes them with
+Sift's WASM ([table-columnar.ts](worker/table-columnar.ts)), so a large download
+doesn't hold up edits.
+
+- `row_id` comes first, then each column under its name. A repeated name, or one
+  that is `row_id`, gets a number: `score`, `score_2`.
+- `number` is Float64 and `checkbox` is Boolean. `text`, `markdown`, `url` and
+  `tag` are strings. An empty cell is null.
+- `date` is Date32, or a UTC timestamp in milliseconds when any cell in the column
+  has a time. A time without a zone is read as UTC.
+- The `ETag` names the last edit. `If-None-Match` with it answers `304`, and no
+  rows are read or encoded.
+- A table with over 8 MiB of cells answers `413 table_too_large`. The Worker holds
+  the rows and their encoding at once, within its 128 MB.
+
+### Table writes
+
+Every write is one request, checked by `prepareTableMutation`: `title`, `columns`,
+`delete_columns`, `upsert_rows`, `patch_rows` and `delete_rows`, up to 2,000 rows. One request is one SQLite transaction, applied
+whole or refused whole. Rows it doesn't name are not touched.
+
+- Agents call `edit_table` with a `nonce`. Without a `table_id` it makes a table,
+  whose id is a digest of the caller and the nonce, so a retry finds the first.
+- The browser's undo posts to `/api/tables/<table_id>`, which takes the same
+  request without a nonce.
+- A row in `patch_rows` may carry `expected`: values its writer last saw, in any
+  column of the row. The host refuses the request with `409 cell_changed` and the
+  cell's `current` value when a cell holds neither the expected value nor the new
+  one.
+- `undo` with the `seq` of a logged edit writes its values back as a new edit, so
+  an undo can be undone. A value, row or column that someone has changed since
+  stays, and `kept` counts those.
+
+The log keeps the last 5,000 edits, up to 32 MiB of them, and drops the oldest
+first. A full log never refuses an edit. A table write doesn't move any Page's
+revision, and rows aren't in Page search.
+
+Agents read with `read_table`, which filters, sorts, picks columns and limits.
+Rows named by `row_ids` are looked up; any other query reads every row. An answer
+stops at 128 KiB and says where to continue.
+
+### Tables in the browser
+
+A tab holds each table it shows through a read-only WebSocket,
+`/api/tables/<table_id>/live` ([viewer/table-feed.ts](viewer/table-feed.ts)). The
+object sends the whole table once, then each change. A socket is admitted for 60
+seconds. The tab opens the next before that, naming the last edit it holds, and
+gets only what it missed. So someone whose access is removed stops getting
+changes within a minute. What it missed is sent as the table is now: the cells,
+rows and columns touched since that edit, with their present values, and the ids
+of those deleted. A value that has since been overwritten or deleted is never
+sent, since the reader may not have had access while it was there. Nor is it in
+an answer or a refusal. An undo can put it back in the table.
+
+The history list names the rows of an edit that touched up to three, by what
+their heading cell says now. A row since deleted is listed only for someone who
+can edit the table, under the name it had when it was deleted: they could undo
+the deletion and read it.
+
+The rows are for reading: a dataframe draws them in Sift, where sorting, filters and
+column changes are each reader's own. Text cells show their source text, Markdown
+included. A person who can edit the table can undo an edit from the history on the
+table's own page.
+
 ## Authorization
 
 ### Current behavior
@@ -4937,7 +5199,7 @@ editor's chunk and adds no hashed file. Its lifecycle is
   `{ version: 1, state, page_id, view_id, theme, error, widgets, document }`.
   `error` is `null` or `{ code, message }`. `document` is `{ width, height
   }`, the scrolling element's size in CSS pixels. Each widget is `{ kind,
-  id, state, message, height }`: kind `view`, `dataframe`, `diagram` or
+  id, state, message, height }`: kind `view`, `dataframe`, `diagram`, `component` or
   `image`; state `drawn`, `failed`, `blocked` or `waiting`; height in CSS
   pixels. A view's id is its view id. A table's is its source id when it
   reads a source, else the id of the asset it drew. An image's is its asset
@@ -4972,6 +5234,9 @@ the point of refusal:
 | `400 table_column_mismatch` | `insert_markdown` after a table row has a cell count different from the table's header width (passage edits guarded past a changed revision refuse deleted rows with `409 target_structure_changed`; unguarded native CRDT merges from a browser typing into a concurrently deleted row keep the typed text in the preceding row, matching top-level `delete_node`) |
 | `400 replace_match_too_large` | `replace_match` change exceeds diff budget with no unique-word split point |
 | `400 invalid_comment_selector` | Comment action on missing thread, message, or block (`thread_ids` batch adds `not_found_thread_ids`) |
+| `409 table_quota_exceeded` / `409 table_owner_quota_exceeded` | The account that would own a new live table is at its limit; carries `limit`, and `count` for the owner (see [Table limits](#table-limits)) |
+| `403 table_outside_project` | A live table was put on a Page outside the Project, or the loose Pages, it belongs to |
+| `429 table_rate_limited` | Too many edits, or too many rows written, to one live table; `retryable: true` with `retry_after_ms` |
 | `409 page_quota_exceeded` / `409 trash_capacity` | Account or Trash at capacity; both carry `limit` and `count` (see [Page quotas](#page-quotas)) |
 | `503 page_busy` | Page hit celld's per-cell request limit or Cloudflare overload (`retryable: true`, `retry_after_ms`) |
 | `503 page_transient_failure` | Transient Cloudflare error between gateway and object (retryable when request is safe to repeat) |
@@ -5010,7 +5275,7 @@ MCP vs. HTTP error mapping:
 Every tool declares all four MCP annotation hints, and `tool()` refuses one that
 doesn't, because clients read an absent hint as destructive and open-world.
 Reads are read-only. Keyed writes are idempotent and not destructive: edits stay
-in Automerge history. `delete_page`, `purge_page` and `delete_project` are destructive; Trash is
+in Automerge history. `delete_page`, `purge_page`, `delete_table` and `delete_project` are destructive; Trash is
 reversible, but it revokes every collaborator's access until restored.
 `create_page_asset_upload` is an ordinary write (it
 needs write scope). It is open-world, because with `file` it downloads the
@@ -5330,7 +5595,7 @@ projecting, so members may not find the Page until its title projects again
 
 `purge_page` is a two-step owner operation on a trashed Page. `action:"preview"`
 returns the title, comment count, collaborators who lose access, pending
-invitations, and an HMAC-signed `preview_token` valid for ten minutes. The token
+invitations, any `live_tables` that go or stay, and an HMAC-signed `preview_token` valid for ten minutes. The token
 binds the owner, current heads, ACL, and lifecycle revision; any change
 invalidates it. Confirmation rechecks the live heads and record in the same
 synchronous step that tombstones the Page. While trashed, the policy refuses
@@ -5660,11 +5925,11 @@ Library navigation, grouping, drafts, and view modes:
 | --- | --- | --- |
 | `list_projects` | `project_id?`, `cursor?`, `limit?` | Without `project_id`: Projects (`page_count` on owned ones) + `next_cursor`; with `project_id` (host `get_project`): `project_id`, `title`, `description`, `revision`, `role`, `owner`, `url`, `document_id` |
 | `manage_project` | `action` (`create` or `update`), `project_id` & `expected_revision` (update), `title?`, `description?`, `nonce` | `create` (host `create_project`): new Project + `document_id`; `update` (host `update_project`): updated Project or `superseded` |
-| `delete_project` | `project_id`, `action` (`preview` or `confirm`), `preview_token` (confirm), `nonce` (confirm) | preview: `title`, `collaborators`, `pending_invitations`, `comment_count`, `preview_token`; confirm: `{ project_id, deleted: true }` |
+| `delete_project` | `project_id`, `action` (`preview` or `confirm`), `preview_token` (confirm), `nonce` (confirm) | preview: `title`, `collaborators`, `pending_invitations`, `comment_count`, optional `live_tables`, `preview_token`; confirm: `{ project_id, deleted: true }` |
 | `get_access` | `page_id` or `project_id` (never both; `pages:share`) | effective access, `revision`, `members`, `invites`, domain/org options (host `get_page_access` / `get_project_access`) |
 | `manage_access` | `page_id` or `project_id` (never both), `action`, `expected_revision`, `nonce`, action fields (`pages:share`) | updated sharing roster (host `manage_page_access` / `manage_project_access`) |
 | `create_page` | adds `project_id?`, `parent_id?` | adds `project_id`, `parent_id` (`null` at the top level) |
-| `list_pages` | adds `project_id?`, `parent_id?` (`null` = top level), `kind?` | owned rows add `project_id`, `parent_id`, `position`; never the content document |
+| `list_pages` | adds `project_id?`, `parent_id?` (`null` = top level), `kind?` | owned rows add `project_id`, `parent_id`, `position`; with a `project_id`, Pages with [live tables](#a-projects-tables) add `tables`; never the content document |
 | `read_page` and every other tool taking `page_id` | `project_id` in place of `page_id` addresses the Project's content (exactly one; both is `invalid_arguments`) | adds `kind` (`page` or `project`), `project_id`, `parent_id`, `breadcrumbs`; content reads carry its `page_id` (= `document_id`) |
 | `move_page` | `page_id`, `parent_id`, `position?`, `nonce` | `page_id`, `project_id`, `parent_id`, `position`, `location_revision`, `descendants`, `trashed_descendants` |
 
@@ -5905,6 +6170,7 @@ being created or in Trash, is refused with `project_not_empty`; deleting a
 Project never deletes a Page. It follows `purge_page`'s two steps.
 `action:"preview"` reserves nothing and returns the Project's title,
 collaborators, pending invitations, its content's comment count and heads,
+any `live_tables` its content takes or leaves elsewhere,
 and a `preview_token` the Space signs, valid for ten minutes. The token binds
 the owner, the Project's revision and ACL, and the heads of the content and of
 its comments document.

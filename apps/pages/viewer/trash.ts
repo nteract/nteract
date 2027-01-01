@@ -25,7 +25,18 @@ export type PurgePreview = {
   comment_count?: number | null;
   collaborators?: PurgeCollaborator[];
   pending_invitations?: number;
+  live_tables?: PurgeTables;
   [key: string]: unknown;
+};
+type PurgeTable = { table_id: string; title: string };
+/** What deleting a Page does to the live tables on it (worker/page-tables.ts
+ * shownTables). The lists are bounded and the totals aren't. */
+export type PurgeTables = {
+  deleted: PurgeTable[];
+  deleted_total: number;
+  staying: PurgeTable[];
+  staying_total: number;
+  unchecked_total: number;
 };
 
 /** The largest Page limit any account can have (worker/page-quota.ts
@@ -118,7 +129,7 @@ const person = (collaborator: PurgeCollaborator) =>
  */
 export function purgeSummary(
   preview:
-    | Pick<PurgePreview, "comment_count" | "collaborators" | "pending_invitations">
+    | Pick<PurgePreview, "comment_count" | "collaborators" | "pending_invitations" | "live_tables">
     | null
     | undefined,
 ): string[] {
@@ -136,7 +147,113 @@ export function purgeSummary(
   ];
   if (preview?.pending_invitations)
     lines.push(`${plural(preview.pending_invitations, "pending invitation")} will be cancelled.`);
-  return lines;
+  return [...lines, ...tableSummary(preview?.live_tables)];
+}
+
+/** Names shown in one line of a dialog. The rest are counted. */
+const NAMED = 8;
+const named = (tables: PurgeTable[], total: number) => {
+  const names = tables.slice(0, NAMED).map(({ title }) => `“${title || "Untitled"}”`);
+  return total > names.length
+    ? `${names.join(", ")} and ${total - names.length} more`
+    : names.join(", ");
+};
+
+/** The live tables a permanent deletion takes, those it leaves, and how many
+ * couldn't be asked. */
+export function tableSummary(tables: PurgeTables | null | undefined): string[] {
+  if (!tables) return [];
+  const { deleted, deleted_total, staying, staying_total, unchecked_total } = tables;
+  return [
+    deleted_total &&
+      `${plural(deleted_total, "live table")} will be deleted: ${named(deleted, deleted_total)}.`,
+    staying_total &&
+      `${plural(staying_total, "live table")} shown here will be kept: ${named(staying, staying_total)}.`,
+    unchecked_total &&
+      `${plural(unchecked_total, "live table")} couldn't be checked, and may be deleted too.`,
+  ].filter((line): line is string => !!line);
+}
+
+/** What emptying Trash does to live tables, added up over its Pages. */
+export type TrashTables = {
+  summary: PurgeTables | null;
+  /** Pages that didn't answer. */
+  uncheckedPages: number;
+  /** For each Page, what the person was shown it takes with it: `tables` by id,
+   * and how many couldn't be named. */
+  allowed: ReadonlyMap<string, { tables: ReadonlySet<string>; unnamed: number }>;
+};
+export type TrashedTablesAnswer = {
+  page_id: string;
+  live_tables?: PurgeTables;
+  unavailable?: boolean;
+};
+/** Pages one check names (worker/table-tools.ts TRASH_CHECK_PAGES). */
+export const TRASH_CHECK_PAGES = 25;
+
+export type AskTrashedTables = (page_ids: string[]) => Promise<TrashedTablesAnswer[]>;
+
+/** Ask what emptying Trash would delete. A batch that fails counts its Pages as
+ * unchecked, so this always answers. */
+export async function checkTrashTables(
+  pageIds: readonly string[],
+  ask: AskTrashedTables,
+): Promise<TrashTables> {
+  const answers: TrashedTablesAnswer[] = [];
+  for (let from = 0; from < pageIds.length; from += TRASH_CHECK_PAGES) {
+    const batch = pageIds.slice(from, from + TRASH_CHECK_PAGES);
+    answers.push(
+      ...(await ask(batch).catch(() => batch.map((page_id) => ({ page_id, unavailable: true })))),
+    );
+  }
+  return trashTables(answers);
+}
+
+/** A table goes when the Page it belongs to is among these. */
+export function trashTables(answers: readonly TrashedTablesAnswer[]): TrashTables {
+  const going = new Map<string, PurgeTable>();
+  for (const { live_tables: tables } of answers)
+    for (const table of tables?.deleted ?? []) going.set(table.table_id, table);
+  const kept = new Map<string, PurgeTable>();
+  for (const { live_tables: tables } of answers)
+    for (const table of tables?.staying ?? [])
+      if (!going.has(table.table_id)) kept.set(table.table_id, table);
+  const [deleted, staying] = [[...going.values()], [...kept.values()]];
+  const allowed = new Map<string, { tables: ReadonlySet<string>; unnamed: number }>();
+  let unnamed = 0;
+  for (const { page_id, live_tables: tables } of answers) {
+    if (!tables) continue;
+    const listed = [...tables.deleted, ...tables.staying].map(({ table_id }) => table_id);
+    const rest =
+      tables.unchecked_total + tables.deleted_total + tables.staying_total - listed.length;
+    unnamed += rest;
+    allowed.set(page_id, { tables: new Set(listed.filter((id) => going.has(id))), unnamed: rest });
+  }
+  return {
+    summary:
+      going.size || kept.size || unnamed
+        ? {
+            deleted,
+            deleted_total: deleted.length,
+            staying,
+            staying_total: staying.length,
+            unchecked_total: unnamed,
+          }
+        : null,
+    uncheckedPages: answers.filter(({ unavailable }) => unavailable).length,
+    allowed,
+  };
+}
+
+/** Whether a Page's own preview takes a table that emptying Trash didn't name.
+ * One it couldn't name may be any that it said it couldn't. */
+function takesMore({ live_tables: tables }: PurgePreview, pageId: string, shown: TrashTables) {
+  if (!tables) return false;
+  const told = shown.allowed.get(pageId) ?? { tables: new Set<string>(), unnamed: 0 };
+  const known = tables.deleted.filter(({ table_id }) => told.tables.has(table_id)).length;
+  // A preview names fewer than the check does, so some of the rest were named.
+  const beyond = Math.min(tables.deleted_total - tables.deleted.length, told.tables.size - known);
+  return tables.deleted_total + tables.unchecked_total - known - beyond > told.unnamed;
 }
 
 export type EmptyTrashPageOutcome =
@@ -147,23 +264,34 @@ export type EmptyTrashPageOutcome =
 /**
  * Permanently delete one trashed Page on the host (preview -> confirm, retrying
  * once if the preview token expires or invalidates in flight), then retire the
- * browser's local copy into the recovery archive.
+ * browser's local copy into the recovery archive. `shown` is what the person
+ * agreed to: a Page that would now delete a live table it didn't name is left.
  */
 export async function purgeOneTrashedPage(
   tool: ToolCaller,
   identity: import("./local-catalog.ts").LocalIdentity | null | undefined,
   pageId: string,
   principal: string,
+  shown?: TrashTables,
 ): Promise<EmptyTrashPageOutcome> {
   const grant = await purgeGrant(identity, pageId);
-  try {
+  const review = async () => {
     const preview = await previewPurge(tool, pageId, principal);
+    if (shown && takesMore(preview, pageId, shown))
+      throw Object.assign(
+        Error("It would delete a live table that wasn't listed. Delete this Page on its own."),
+        { code: "tables_changed", status: 409 },
+      );
+    return preview;
+  };
+  try {
+    const preview = await review();
     try {
       await confirmPurge(tool, preview, principal);
     } catch (cause) {
       const coded = cause !== null && typeof cause === "object" ? (cause as CodedError) : null;
       if (coded?.code !== "purge_preview_invalid") throw cause;
-      const refreshed = await previewPurge(tool, pageId, principal);
+      const refreshed = await review();
       await confirmPurge(tool, refreshed, principal);
     }
   } catch (cause) {

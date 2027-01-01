@@ -135,6 +135,14 @@ function props(
       ) {
         out.style = { textAlign: value };
       }
+    } else if (tag === "span" && name === "data-component") {
+      // The empty box the editor shows until the figure draws
+      // (wordgard-components.ts).
+      Object.assign(out, {
+        className: "pages-component-figure",
+        "data-component": value,
+        "data-state": "waiting",
+      });
     } else if (tag === "a" && name === "href") {
       const href = previewHref(value);
       if (href) out.href = href;

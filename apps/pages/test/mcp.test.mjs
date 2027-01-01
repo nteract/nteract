@@ -63,9 +63,9 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // number with room under it: a change that adds a sentence to a description
 // does not edit this line. Raise it only as a decision about what agents pay.
 // Connections a person granted sharing carry two more tools and pay for them.
-const TOOL_CATALOG_BUDGET = 20_500;
+const TOOL_CATALOG_BUDGET = 24_500;
 // Includes human-readable tool `title` fields (MCP 2025-06-18+/2026-07-28).
-const SHARING_CATALOG_BUDGET = 22_000;
+const SHARING_CATALOG_BUDGET = 26_000;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("the tool catalog and instructions fit their budgets", async () => {
@@ -268,10 +268,12 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     read_page: read,
     read_asset: read,
     read_page_changes: read,
+    read_table: read,
     list_page_comments: read,
     list_projects: read,
     create_page: write,
     edit_page: write,
+    edit_table: write,
     manage_page_comment: write,
     manage_project: write,
     restore_page: write,
@@ -280,6 +282,7 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
     delete_page: destructive,
     purge_page: destructive,
     delete_project: destructive,
+    delete_table: destructive,
   };
   const response = await handleMcp(request("tools/list"), async () => assert.fail(), {
     canShare: true,
@@ -448,6 +451,12 @@ test("every Page tool takes project_id in place of page_id for Project content",
     "edit_page",
     "manage_page_comment",
   ];
+  // A table is named by itself; the Page only says where to make or list them.
+  for (const name of ["read_table", "edit_table"]) {
+    const { inputSchema } = tools.find((tool) => tool.name === name);
+    assert.equal(inputSchema.properties.project_id.type, "string", name);
+    assert.deepEqual(inputSchema.required, name === "edit_table" ? ["nonce"] : [], name);
+  }
   for (const name of addressed) {
     const { description, inputSchema } = tools.find((tool) => tool.name === name);
     assert.match(description, /Pass page_id or project_id, never both/, name);
@@ -1119,6 +1128,7 @@ test("MCP tool metadata declares the OAuth scopes needed by each operation", asy
               "read_page",
               "read_asset",
               "read_page_changes",
+              "read_table",
               "list_page_comments",
               "list_projects",
             ].includes(tool.name)
@@ -1511,7 +1521,7 @@ test("every write takes a nonce, a Page write a revision, and nothing takes head
     // A preview changes nothing, so only a confirm needs one.
     assert.equal(
       required.includes("nonce"),
-      !["purge_page", "delete_project"].includes(tool.name),
+      !["purge_page", "delete_project", "delete_table"].includes(tool.name),
       tool.name,
     );
   }

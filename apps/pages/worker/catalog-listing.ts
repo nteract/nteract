@@ -73,6 +73,7 @@ import {
   readPageTags,
   tagMatchingIds,
 } from "./page-tags-store.ts";
+import { attachTables } from "./table-index.ts";
 import {
   LOCATION_SCAN_HEADER,
   CHILD_PROJECT_HEADER,
@@ -482,6 +483,15 @@ export async function listPages(
     await deliverOffers(host.env, memberRows);
   if (options.tags || options.includeTags)
     await timing.measure("tags", () => attachTags(host, result.pages, tagDb, !!options.tags));
+  const { spaceId } = options;
+  if (spaceId && !options.inTrash)
+    await timing.measure("tables", () =>
+      attachTables(
+        host,
+        (home) => home === spaceId || projectOf(locations, home) === spaceId,
+        result.pages,
+      ),
+    );
   await attachOwners(host.env, identity.principal, result.pages, result.sharers, timing);
   const response = json({
     pages: result.pages,
@@ -686,6 +696,11 @@ export async function listSharedProjectPages(
     parent_id: entries.find((entry) => entry.page_id === page.page_id)?.parent_id,
   }));
   if (options.tags || options.includeTags) await attachTags(host, pages, tagDb, !!options.tags);
+  await attachTables(
+    host,
+    (home) => home === spaceId || entries.some((entry) => entry.page_id === home),
+    pages,
+  );
   await attachOwners(host.env, identity.principal, pages, result.sharers, timing);
   return json({
     pages,

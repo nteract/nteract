@@ -63,6 +63,7 @@ import {
   savedScroll,
   shownThread,
   shownFocus,
+  tablePath,
   writePageRoute,
   writeRoute,
   isPlainNavigation,
@@ -145,13 +146,14 @@ import type { LibraryProps } from "./Library.tsx";
 import type { CommentThread } from "./CommentsPanel.tsx";
 import type { NoAccessState } from "./no-access.ts";
 
-type ScreenKind = "home" | "pages" | "projects" | "inbox" | "trash";
+type ScreenKind = "home" | "pages" | "projects" | "inbox" | "trash" | "table";
 type Visit = {
   kind: ScreenKind;
   principal: string | null;
   visit: number;
   library: LibraryView;
   inbox?: InboxView;
+  tableId?: string;
   canWrite: boolean;
 };
 type ProjectState =
@@ -178,6 +180,16 @@ type BrowserAccount = {
 const LazyTrashView = lazy(() =>
   import("./LibraryList.tsx").then((module) => ({ default: module.TrashView })),
 );
+
+/** Which live tables go with Pages in Trash (worker/table-tools.ts). */
+const trashedTables: import("./trash.ts").AskTrashedTables = async (page_ids) => {
+  const answer = await request("/api/tables/trash", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ page_ids }),
+  });
+  return (answer as { pages: import("./trash.ts").TrashedTablesAnswer[] }).pages;
+};
 
 const loadStateScreens = () => import("./StateScreens.tsx");
 const LazyRetiredPage = lazy(() =>
@@ -1159,11 +1171,16 @@ function App() {
     if (!isIndexRoute(route)) return;
     home(null, { historyMode: "none", refreshCatalog: false });
     if (historyMode !== "none") writeRoute(route.path, { replace: historyMode === "replace" });
+    // A table's page is in the editor's chunk (page-editor.ts).
+    if (route.kind === "table") editor.start();
     setIndex({
       ...listingVisit(route.kind, route.kind === "pages" ? route.library : undefined),
       inbox: route.kind === "inbox" ? route.inbox : undefined,
+      tableId: route.kind === "table" ? route.tableId : undefined,
     });
   }
+  const openTable = (tableId: string) =>
+    openIndex({ kind: "table", tableId, path: tablePath(tableId) });
   /** Header Inbox, Back to Pages links, and the switcher's index links.
    * Pages opens the library at /. */
   function navigateIndex(kind: string) {
@@ -1588,6 +1605,7 @@ function App() {
     dashboardScreen &&
     index?.kind !== "trash" &&
     index?.kind !== "inbox" &&
+    index?.kind !== "table" &&
     index?.kind !== "projects";
   const currentLibraryRoute = readPageRoute(location.href);
   const currentLibraryView = index?.library ?? libraryOf(currentLibraryRoute);
@@ -2197,6 +2215,7 @@ function App() {
       );
     element?.scrollIntoView({ block: "center", inline: "nearest" });
   }
+  const [tableTitle, setTableTitle] = useState<string | undefined>();
   useEffect(() => {
     // /pages is headed "Pages", the product name, so its tab is the product
     // name alone rather than "Pages · Pages".
@@ -2209,9 +2228,11 @@ function App() {
             ? "Inbox"
             : index?.kind === "trash" && !projectOpen && !opening
               ? "Trash"
-              : undefined,
+              : index?.kind === "table" && !projectOpen && !opening
+                ? (tableTitle ?? "Table")
+                : undefined,
     );
-  }, [page?.title, index, projectOpen, opening]);
+  }, [page?.title, index, projectOpen, opening, tableTitle]);
   // The open Page's title as this tab has it, over a listing's older copy.
   const ownTitle = <T extends { page_id: string }>(item: T) =>
     page && item.page_id === page.page_id ? { ...item, title: page.title } : item;
@@ -2874,6 +2895,7 @@ function App() {
               onNewProject={() => setContainerDialog({ kind: "create" })}
               creating={creating}
               onOpenPage={open}
+              onOpenTable={openTable}
               onCreateIn={createIn}
               tool={tool}
               onOtherAccount={() => accountHooks.otherAccount()}
@@ -3007,11 +3029,23 @@ function App() {
                 onOtherAccount={() => accountHooks.otherAccount()}
               />
             </Suspense>
+          ) : index?.kind === "table" && index.tableId ? (
+            editorModule ? (
+              <editorModule.LiveTablePage
+                key={index.tableId}
+                tableId={index.tableId}
+                onHome={(event) => home(event)}
+                onTitle={setTableTitle}
+              />
+            ) : (
+              <main className="page-library index-view" aria-busy="true" />
+            )
           ) : index?.kind === "trash" ? (
             <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
               <LazyTrashView
                 key={index.visit}
                 tool={tool}
+                askTables={trashedTables}
                 principal={account.principal}
                 identity={authentication.current?.identity}
                 onHome={() => home(null)}
@@ -3051,6 +3085,7 @@ function App() {
                 if (anchor) headingScroll.request(id, anchor);
                 void open(id, { fromLibrary: true, slug: link?.slug ?? null, anchor });
               }}
+              onOpenTable={openTable}
               onCreate={create}
               onStarter={
                 authentication.current?.canWrite && projectsReady && !projects.length

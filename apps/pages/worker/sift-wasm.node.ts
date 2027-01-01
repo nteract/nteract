@@ -17,6 +17,8 @@ export {
   parquet_file_info,
   parquet_row_group_ranges,
   parquet_append_row_group,
+  parquet_to_ipc_bounded,
+  write_parquet_from_sqlite,
   get_viewport,
   load_parquet_bounded,
   free,

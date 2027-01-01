@@ -34,7 +34,7 @@ import { cardContent } from "../model/page-card.ts";
 import { textPath } from "../model/richtext-format.ts";
 import { decode } from "./wordgard-model.ts";
 import { readOnlyPageConfig, type SnapshotRasterizer } from "./wordgard-page-config.ts";
-import { dataframeState, viewSettled, viewWidget } from "./widget-report.ts";
+import { componentWidgets, dataframeState, viewSettled, viewWidget } from "./widget-report.ts";
 import { themeStore } from "./theme.ts";
 import { CARD_HEIGHT, CARD_SCALE, CARD_WIDTH, encodeCard } from "./card-raster.ts";
 
@@ -288,6 +288,8 @@ function widgetsDrawn(shell: Element): boolean {
   }
   for (const table of shell.querySelectorAll(".wordgard-dataframe-table"))
     if (onScreen(table) && dataframeState(table).state === "waiting") return false;
+  for (const { element, state } of componentWidgets(shell))
+    if (onScreen(element) && state === "waiting") return false;
   return true;
 }
 
@@ -419,6 +421,8 @@ export function firstScreenReport(shell: Element): FirstScreenWidget[] {
       renderer: "image",
     });
   });
+  for (const { element, ...component } of componentWidgets(shell))
+    if (onScreen(element)) widgets.push({ kind: "component", ...component, renderer: "component" });
   return widgets;
 }
 
@@ -435,7 +439,8 @@ export function firstScreenReport(shell: Element): FirstScreenWidget[] {
  * picture of its error. A table is the same: its data is fetched, and a
  * source-bound table reads its version from the sources document, so a
  * failed fetch or a sources document that hasn't arrived shows an error
- * another tab wouldn't. A table with no rows has drawn. A diagram that
+ * another tab wouldn't. A trusted component reads a source the same way. A
+ * table with no rows has drawn. A diagram that
  * gave up is drawn as the Page shows it: its source is in the Page
  * document, so it fails the same way everywhere. An image that failed is drawn as
  * its empty slot. That is a repeatable failure for a missing asset, and
@@ -446,7 +451,7 @@ export function unfinishedFirstScreen(
 ): "waiting" | "failed" | null {
   if (report.some((widget) => widget.state === "waiting")) return "waiting";
   const undrawn = (widget: FirstScreenWidget) =>
-    (widget.kind === "view" || widget.kind === "dataframe") &&
+    (widget.kind === "view" || widget.kind === "dataframe" || widget.kind === "component") &&
     (widget.state === "failed" || widget.state === "blocked");
   return report.some(undrawn) ? "failed" : null;
 }

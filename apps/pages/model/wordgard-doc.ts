@@ -9,6 +9,13 @@ import {
   validIconAttrs,
 } from "./icon-nodes.ts";
 import { normalizeIconColor, normalizeIconName } from "./icon-catalog.ts";
+import {
+  InlineComponent,
+  componentAttrs,
+  formatComponentParam,
+  parseComponentParam,
+} from "./component-nodes.ts";
+import { validComponent } from "./component-catalog.ts";
 // Adapted from rgbkrk/wordgard-automerge c9c6ea8 (BSD-3-Clause); see
 // viewer/WORDGARD-NOTICE.
 // The Pages document model: the Wordgard schema (node and mark types), the
@@ -505,6 +512,7 @@ export const elements = [
   FootnoteRef,
   InlineMath,
   InlineIcon,
+  InlineComponent,
   DisplayMath,
   PagesImage,
   PagesDataframe,
@@ -698,6 +706,7 @@ export function unreadableMarker(raw: unknown) {
     if (type === "inline-math")
       return !value.isEmbed || !validEquation(attrs.tex, true) || Object.keys(attrs).length !== 1;
     if (type === "icon") return !value.isEmbed || !validIconAttrs(attrs);
+    if (type === "component") return !value.isEmbed || !validComponent(attrs);
     if (type === "display-math") return !!value.isEmbed || Object.keys(attrs).length !== 0;
     if (value.isEmbed) {
       if (type === "image") {
@@ -809,7 +818,13 @@ export const TABLE_PART_OUTER: Record<string, string[]> = {
  * embed stored in a paragraph that was deleted) can't continue it. */
 export function codeHolds(type: string | null, parents: readonly unknown[]) {
   if (type === "hard-break") return true;
-  if (type === "footnote-ref" || type === "image" || type === "inline-math" || type === "icon")
+  if (
+    type === "footnote-ref" ||
+    type === "image" ||
+    type === "inline-math" ||
+    type === "icon" ||
+    type === "component"
+  )
     return false;
   const parent = markerName(parents.at(-1));
   return parent === "code-block" || parent === "display-math";
@@ -991,6 +1006,9 @@ export function decode(spans: readonly A.Span[]) {
           newer = partial = true;
           unknownInline(value);
         }
+      } else if (type === "component" && !unreadable) {
+        const component = validComponent(attrs);
+        if (component) leaf(InlineComponent.of(formatComponentParam(component)));
       } else if (type === "image") {
         // An image this build can't read, or whose src it must not render.
         if (unreadable) {
@@ -1204,6 +1222,10 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
         parsed.color ? { name: parsed.name, color: parsed.color } : { name: parsed.name },
         true,
       );
+    } else if (node.type === InlineComponent) {
+      const component = parseComponentParam(node.tag.param);
+      if (!component) throw Error("Invalid Pages component");
+      marker("component", parents, componentAttrs(component), true);
     } else if (node.type === PagesImage) {
       validateImage(node.tag.param);
       marker("image", parents, node.tag.param as Attributes, true);

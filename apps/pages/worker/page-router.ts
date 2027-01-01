@@ -25,12 +25,15 @@ import { withRegisteredAgentProfile } from "./agent-profiles-store.ts";
 import { commentThreads } from "../model/comments-doc.ts";
 import { listSources, readSource } from "../model/sources-doc.ts";
 import { boundVersion } from "../model/view-doc.ts";
-import { DATAFRAME_MEDIA_TYPES } from "../shared/dataset-assets.ts";
+import { DATAFRAME_MEDIA_TYPES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { commentsDocUuid, commentsDocumentId, derivedDocumentId } from "./comments-store.ts";
 import { MEMBER_FORMATS, pageDocuments, recordDocumentFormats } from "../model/document-types.ts";
 import { readTargets, writeTargets } from "../model/agent-presence.ts";
 import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
 import { agentFromProvenance } from "./client-provenance.ts";
+import { shownTables, tablesBinding, tablesOn } from "./page-tables.ts";
+import { PAGE_TABLE_PREFIX, tableActor, type PageTableAccess } from "./table-access.ts";
+import { validTableId } from "../shared/tables.ts";
 import { flushUsage } from "./usage-store.ts";
 import { pagesPublicOrigin } from "../shared/public-origin.ts";
 import {
@@ -127,6 +130,7 @@ import { publicIdentity } from "./gateway.ts";
 import {
   ASSET_CHECKS,
   CONTENT_IMPACT_PATH,
+  TRASHED_TABLES_PATH,
   LIFECYCLE_OPERATIONS,
   RECORD_ROUTES,
   catalogAnswer,
@@ -195,6 +199,7 @@ function isReanchorPlan(
 }
 
 export interface PageRouterHost {
+  surveyTables(): Promise<import("./page-tables.ts").TableSurvey | null>;
   readonly ctx: DurableObjectState;
   env: HostEnv;
   readonly ready: Promise<void>;
@@ -700,6 +705,17 @@ export async function run(
         return response;
       }
     }
+    if (url.pathname === TRASHED_TABLES_PATH) {
+      if (pageRelation(host.metadata, identity.principal) !== "owner")
+        throw new HttpError(403, "Document access denied");
+      if (pageState(host.metadata) !== "trashed")
+        throw new HttpError(409, "This Page isn't in Trash", "page_not_in_trash");
+      const survey = await host.surveyTables();
+      return json({
+        page_id: loadedPageValue(host.metadata, "metadata").pageId,
+        ...(survey && { live_tables: shownTables(survey, 200) }),
+      });
+    }
     const deleted = host.deletedRefusal(identity, admissionRoute);
     if (deleted) throw deleted;
     if (url.pathname === CONTENT_IMPACT_PATH) {
@@ -713,6 +729,11 @@ export async function run(
         throw new HttpError(403, "Document access denied");
       if (pageState(host.metadata) !== "active")
         throw new HttpError(404, "Page not found", "page_not_found");
+      const survey = await host.surveyTables();
+      const tables = survey && {
+        live_tables: shownTables(survey),
+        content_tables: tablesBinding(survey),
+      };
       const revision = loadedPageValue(host.metadata, "metadata").lifecycleRevision ?? 0;
       if (host.formatRefusal())
         return json({
@@ -721,6 +742,7 @@ export async function run(
           heads: null,
           comment_heads: null,
           ...discussionOf(null, undefined),
+          ...tables,
         });
       await host.loadComments();
       const doc = pageDocument(loadedPageValue(host.handle, "document handle").doc());
@@ -731,6 +753,7 @@ export async function run(
         heads: A.getHeads(doc),
         comment_heads: comments ? A.getHeads(comments) : [],
         ...discussionOf(doc, comments),
+        ...tables,
       });
     }
     const state = pageState(host.metadata);
@@ -980,6 +1003,38 @@ export async function run(
           args as import("../model/view-state-doc.ts").StatePatchRequest,
         ),
       );
+    }
+    if (url.pathname === "/internal/table-access") {
+      // A live table on this Page asks what the caller may do here
+      // (table-host.ts). Its rows aren't this host's.
+      const { hold, table_id: tableId } = await pageArguments(request);
+      if (!validTableId(tableId)) throw new HttpError(400, "Invalid table_id", "invalid_table");
+      const access = loadedPageValue(host.policy, "access policy").account(identity);
+      const project = host.projectAccessForCaller(identity);
+      const { pageId, owner } = loadedPageValue(host.metadata, "metadata");
+      const canWrite =
+        access.canWrite &&
+        identity.canWrite === true &&
+        !host.recoveryBlocked &&
+        !host.pendingLifecycle &&
+        pageState(host.metadata) === "active";
+      const page = pageDocument(loadedPageValue(host.handle, "document handle").doc());
+      if (hold === true && canWrite) {
+        // Issued in the same step as the check, so it is stored before any
+        // deletion of this Page, which reads the list after its own record.
+        await host.ctx.storage.put(`${PAGE_TABLE_PREFIX}${tableId}`, { at: Date.now() });
+        await host.ctx.storage.sync();
+      }
+      return json({
+        page_id: pageId,
+        title: String(page.title ?? "").slice(0, 200),
+        can_write: canWrite,
+        shows: tablesOn(page, host.viewReads()).shown.includes(tableId),
+        owner,
+        project_id: project?.id ?? null,
+        project_content: project?.content === true,
+        actor: tableActor(identity),
+      } satisfies PageTableAccess);
     }
     if (url.pathname === "/internal/card-image/authorize") {
       // A writer's grid card image (card-images.ts): this host's policy
@@ -1278,6 +1333,22 @@ export async function run(
         Object.hasOwn(body.arguments, "render")
       )
         return json(await host.renderLink(identity, body.arguments));
+      if (body.operation === "read_table") {
+        // The tables the Page shows, and any others it was told of, which may
+        // belong here with no node. Each is asked for the rest (table-tools.ts).
+        const tables = tablesOn(
+          pageDocument(loadedPageValue(host.handle, "document handle").doc()),
+          host.viewReads(),
+        );
+        return json({
+          page_id: loadedPageValue(host.metadata, "metadata").pageId,
+          table_ids: tables.shown,
+          bound_ids: tables.bound,
+          known_ids: [
+            ...(await host.ctx.storage.list({ prefix: PAGE_TABLE_PREFIX, limit: 200 })).keys(),
+          ].map((key) => key.slice(PAGE_TABLE_PREFIX.length)),
+        });
+      }
       if (["read_page", "read_page_changes", "list_page_comments"].includes(body.operation)) {
         host.cacheTitle(identity);
         const options: import("./tool-reads.ts").ReadToolOptions &
@@ -1558,6 +1629,18 @@ export async function run(
               for (const op of inserts) {
                 const binding = op.attrs?.binding;
                 if (!binding) continue;
+                // The gateway has checked that the caller may show it here
+                // (table-tools.ts placeInsertedTables).
+                if (validTableId(binding.source_id)) {
+                  if (binding.revision !== undefined)
+                    throw new HttpError(
+                      400,
+                      "A live table has only its rows now. Leave revision out.",
+                      "invalid_table",
+                    );
+                  bindingMediaTypes.set(bindingKey(binding), PARQUET_MEDIA_TYPE);
+                  continue;
+                }
                 const source = readSource(host.sourcesView(), binding.source_id);
                 const target = boundVersion(source, binding);
                 if (!target)
@@ -1635,6 +1718,7 @@ export async function run(
               trace,
               comments: moves,
               sourceMediaType: (binding: import("../types/pages.d.ts").PagesSourceBinding) => {
+                if (validTableId(binding.source_id)) return PARQUET_MEDIA_TYPE;
                 try {
                   return boundVersion(readSource(host.sourcesView(), binding.source_id), binding)
                     ?.media_type;

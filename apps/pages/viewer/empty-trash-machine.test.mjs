@@ -13,22 +13,34 @@ const makePages = (count) =>
     title: `Page ${index + 1}`,
   }));
 
-test("initialEmptyTrash starts in confirming with no opening effects", () => {
+const TABLES = { summary: null, uncheckedPages: 0, allowed: new Map() };
+/** The dialog once its check for live tables has answered. */
+const checked = (pages) =>
+  transition(initialEmptyTrash(pages), { type: "checked", tables: TABLES }).state;
+
+test("Empty Trash asks which live tables go before it can be confirmed", () => {
   const pages = makePages(3);
   const state = initialEmptyTrash(pages);
-  assert.deepEqual(state, { name: "confirming", pages });
-  assert.deepEqual(openingEffects(state), []);
+  assert.deepEqual(state, { name: "checking", pages });
+  assert.deepEqual(openingEffects(state), [
+    { type: "checkTables", pageIds: ["page-1", "page-2", "page-3"] },
+  ]);
+  assert.deepEqual(transition(state, { type: "confirm" }), { state, effects: [] });
+  assert.equal(transition(state, { type: "close" }).state.name, "dismissed");
+  const next = checked(pages);
+  assert.deepEqual(next, { name: "confirming", pages, tables: TABLES });
+  assert.deepEqual(openingEffects(next), []);
 });
 
 test("confirming -> emptying -> completed respects concurrency cap and backfills one by one", () => {
   const pages = makePages(5);
-  let { state, effects } = transition(initialEmptyTrash(pages), { type: "confirm" }, 2);
+  let { state, effects } = transition(checked(pages), { type: "confirm" }, 2);
   assert.equal(state.name, "emptying");
   assert.equal(state.inFlight.length, 2);
   assert.equal(state.pending.length, 3);
   assert.deepEqual(effects, [
-    { type: "purgePage", pageId: "page-1", title: "Page 1" },
-    { type: "purgePage", pageId: "page-2", title: "Page 2" },
+    { type: "purgePage", pageId: "page-1", title: "Page 1", tables: TABLES },
+    { type: "purgePage", pageId: "page-2", title: "Page 2", tables: TABLES },
   ]);
 
   // Unknown or already-completed pageId is ignored.
@@ -40,7 +52,9 @@ test("confirming -> emptying -> completed respects concurrency cap and backfills
   ({ state, effects } = transition(state, { type: "pageSucceeded", pageId: "page-1" }, 2));
   assert.equal(state.name, "emptying");
   assert.deepEqual(state.deletedIds, ["page-1"]);
-  assert.deepEqual(effects, [{ type: "purgePage", pageId: "page-3", title: "Page 3" }]);
+  assert.deepEqual(effects, [
+    { type: "purgePage", pageId: "page-3", title: "Page 3", tables: TABLES },
+  ]);
 
   // Duplicate event for page-1 is ignored.
   const dup = transition(state, { type: "pageSucceeded", pageId: "page-1" }, 2);
@@ -50,7 +64,9 @@ test("confirming -> emptying -> completed respects concurrency cap and backfills
   ({ state, effects } = transition(state, { type: "pageSkipped", pageId: "page-2" }, 2));
   assert.equal(state.name, "emptying");
   assert.equal(state.skippedCount, 1);
-  assert.deepEqual(effects, [{ type: "purgePage", pageId: "page-4", title: "Page 4" }]);
+  assert.deepEqual(effects, [
+    { type: "purgePage", pageId: "page-4", title: "Page 4", tables: TABLES },
+  ]);
 
   // Complete page-3 with archive failure -> launches page-5.
   ({ state, effects } = transition(
@@ -59,7 +75,9 @@ test("confirming -> emptying -> completed respects concurrency cap and backfills
     2,
   ));
   assert.equal(state.archiveFailures, 1);
-  assert.deepEqual(effects, [{ type: "purgePage", pageId: "page-5", title: "Page 5" }]);
+  assert.deepEqual(effects, [
+    { type: "purgePage", pageId: "page-5", title: "Page 5", tables: TABLES },
+  ]);
 
   // Complete page-4 -> no pending left.
   ({ state, effects } = transition(state, { type: "pageSucceeded", pageId: "page-4" }, 2));
@@ -88,7 +106,7 @@ test("confirming -> emptying -> completed respects concurrency cap and backfills
 });
 
 test("close is blocked while emptying and allowed from confirming and partial", () => {
-  const confirming = initialEmptyTrash(makePages(2));
+  const confirming = checked(makePages(2));
   const dismissedFromConfirm = transition(confirming, { type: "close" });
   assert.deepEqual(dismissedFromConfirm.state, { name: "dismissed" });
   assert.deepEqual(dismissedFromConfirm.effects, [{ type: "dismiss" }]);
@@ -113,7 +131,7 @@ test("close is blocked while emptying and allowed from confirming and partial", 
 
 test("partial state emits syncPartial only when deletions landed and retries preserve cumulative totals", () => {
   const pages = makePages(4);
-  let { state, effects } = transition(initialEmptyTrash(pages), { type: "confirm" }, 4);
+  let { state, effects } = transition(checked(pages), { type: "confirm" }, 4);
   assert.equal(EMPTY_TRASH_CONCURRENCY, 4);
   assert.equal(effects.length, 4);
 
@@ -148,7 +166,9 @@ test("partial state emits syncPartial only when deletions landed and retries pre
   assert.equal(state.total, 4);
   assert.equal(state.skippedCount, 1);
   assert.deepEqual(state.deletedIds, ["page-1"]);
-  assert.deepEqual(effects, [{ type: "purgePage", pageId: "page-3", title: "Page 3" }]);
+  assert.deepEqual(effects, [
+    { type: "purgePage", pageId: "page-3", title: "Page 3", tables: TABLES },
+  ]);
 
   ({ state, effects } = transition(state, { type: "pageSucceeded", pageId: "page-3" }));
   assert.equal(state.name, "partial");
@@ -167,7 +187,7 @@ test("partial state emits syncPartial only when deletions landed and retries pre
 });
 
 test("retryFailed after partial failure finishes with cumulative deletedIds", () => {
-  let { state } = transition(initialEmptyTrash(makePages(2)), { type: "confirm" });
+  let { state } = transition(checked(makePages(2)), { type: "confirm" });
   ({ state } = transition(state, { type: "pageSucceeded", pageId: "page-1" }));
   ({ state } = transition(state, {
     type: "pageFailed",
@@ -192,7 +212,7 @@ test("retryFailed after partial failure finishes with cumulative deletedIds", ()
 });
 
 test("partial state with zero deletions emits no syncPartial effect and retryFailed can finish cleanly", () => {
-  let { state, effects } = transition(initialEmptyTrash(makePages(1)), { type: "confirm" });
+  let { state, effects } = transition(checked(makePages(1)), { type: "confirm" });
   ({ state, effects } = transition(state, {
     type: "pageFailed",
     pageId: "page-1",
@@ -217,7 +237,7 @@ test("partial state with zero deletions emits no syncPartial effect and retryFai
 });
 
 test("confirming an empty list completes immediately", () => {
-  const { state, effects } = transition(initialEmptyTrash([]), { type: "confirm" });
+  const { state, effects } = transition(checked([]), { type: "confirm" });
   assert.deepEqual(state, {
     name: "completed",
     deletedIds: [],

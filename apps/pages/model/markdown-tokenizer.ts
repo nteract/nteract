@@ -4,6 +4,7 @@
 import { NOTE_ID } from "./footnote-ref.ts";
 import { installMathRules } from "./markdown-math.ts";
 import { ICON_TAG, formatIconParam, parseIconTag } from "./icon-nodes.ts";
+import { COMPONENT_TAG, formatComponentParam, parseComponentTag } from "./component-nodes.ts";
 import MarkdownIt from "markdown-it";
 import { DEFAULT_HIGHLIGHT, normalizeHighlight, normalizeTextColor, safeUrl } from "./marks.ts";
 
@@ -14,6 +15,8 @@ export type LossyConstruct =
   | "wrapped-math"
   | "wrapped-icon"
   | "invalid-icon"
+  | "wrapped-component"
+  | "invalid-component"
   | "empty-link";
 export type LossyFinding = { construct: LossyConstruct; offset: number };
 export type MarkdownToken = {
@@ -294,6 +297,27 @@ tokenizer.inline.ruler.before(
     return true;
   },
 );
+// Trusted components (component-catalog.ts), read as `<Icon />` is: a valid tag
+// emits `pages_component`, and a known name with attributes its catalog entry
+// refuses emits `pages_invalid_component`.
+tokenizer.inline.ruler.before(
+  "html_inline",
+  "pages_component",
+  (state: InlineState, silent: boolean) => {
+    if (state.env.commentBody) return false;
+    if (state.src.charCodeAt(state.pos) !== 0x3c) return false;
+    const match = COMPONENT_TAG.exec(state.src.slice(state.pos));
+    if (!match) return false;
+    if (!silent) {
+      const parsed = parseComponentTag(match[0]);
+      const token = state.push(parsed ? "pages_component" : "pages_invalid_component", "", 0);
+      token.content = parsed ? formatComponentParam(parsed) : match[0];
+      token.markup = match[0];
+    }
+    state.pos += match[0].length;
+    return true;
+  },
+);
 // Only the two color tags are recognized. The balance pass turns nested
 // tags of the same kind, unopened or unclosed tags back into literal text.
 // Tag whitespace is ASCII only, as in CommonMark. Both patterns are
@@ -558,7 +582,9 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
           child.type === "link_open" ||
           child.type === "pages_inline_math" ||
           child.type === "pages_icon" ||
-          child.type === "pages_invalid_icon",
+          child.type === "pages_invalid_icon" ||
+          child.type === "pages_component" ||
+          child.type === "pages_invalid_component",
       )
     )
       continue;
@@ -582,6 +608,10 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
       if (child.type === "pages_inline_math" && depth > 0) lossy(env, "wrapped-math", find("$"));
       if (child.type === "pages_icon" && depth > 0) lossy(env, "wrapped-icon", find("<Icon"));
       if (child.type === "pages_invalid_icon") lossy(env, "invalid-icon", find("<Icon"));
+      if (child.type === "pages_component" && depth > 0)
+        lossy(env, "wrapped-component", find(child.markup));
+      if (child.type === "pages_invalid_component")
+        lossy(env, "invalid-component", find(child.markup));
       if (child.type === "image" && depth > 0) lossy(env, "wrapped-image", find("!["));
       if (child.type === "link_open" && children[index + 1]?.type === "link_close")
         lossy(env, "empty-link", find("[]"));

@@ -174,6 +174,67 @@ a.library-matching-project-link:hover {
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+.library-project-tables {
+  margin: 0 0 1.25rem;
+}
+.library-project-tables ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+.library-project-tables li {
+  min-width: 0;
+  max-width: 100%;
+}
+.library-project-tables :is(a, button) {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: min(22rem, 100%);
+  min-height: 36px;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+.library-project-tables button {
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.library-project-tables :is(a, button):hover {
+  background: var(--accent);
+}
+.library-project-tables :is(a, button):focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.library-project-tables svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.library-project-tables :is(span, small) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.library-project-tables small {
+  flex-shrink: 2;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+@media (pointer: coarse) {
+  .library-project-tables :is(a, button) {
+    min-height: 44px;
+  }
+}
 /* Group sections: a heading row per group, then its rows. On desktop the
    heading sticks under the app header while its rows scroll past. The
    heading is a plain row over a hairline; the row is the button that folds

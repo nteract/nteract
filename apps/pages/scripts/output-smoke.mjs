@@ -464,6 +464,8 @@ const view$=new BehaviorSubject({status:'ready',view});
 let failNext=false;
 const decoded=new Map();
 const sources={pageId:'${pageId}',request:(...args)=>{if(failNext){failNext=false;return Promise.resolve(new Response('not yet',{status:503}))}return fetch(...args)},versions:()=>changes,resolve:b=>versions[b.source_id],
+  // These sources are all stored files, so none has a live table's rows.
+  columnsOf:()=>undefined,
   sharedResolver:(decode,{format='parquet'}={})=>({async load(v){
     const limits=${JSON.stringify(DATAFRAME_LIMITS)};
     const key=format+' '+v.asset_id;

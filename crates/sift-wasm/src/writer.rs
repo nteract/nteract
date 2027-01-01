@@ -22,7 +22,8 @@ use arrow::ipc::reader::StreamReader;
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use parquet::arrow::ArrowWriter;
 use parquet::basic::{Compression, ZstdLevel};
-use parquet::file::properties::WriterProperties;
+use parquet::errors::ParquetError;
+use parquet::file::properties::{WriterProperties, WriterPropertiesBuilder};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
@@ -645,9 +646,7 @@ fn write_batches_to_parquet(
     batches: Vec<RecordBatch>,
     max_row_group_rows: Option<u32>,
 ) -> Result<Vec<u8>, JsError> {
-    let zstd_level =
-        ZstdLevel::try_new(3).map_err(|e| JsError::new(&format!("zstd level: {e}")))?;
-    let mut props = WriterProperties::builder().set_compression(Compression::ZSTD(zstd_level));
+    let mut props = zstd_properties().map_err(|e| JsError::new(&format!("zstd level: {e}")))?;
     if let Some(rows) = max_row_group_rows {
         if rows == 0 {
             return Err(JsError::new("max_row_group_rows must be at least 1"));
@@ -668,6 +667,67 @@ fn write_batches_to_parquet(
         .close()
         .map_err(|e| JsError::new(&format!("parquet close: {e}")))?;
     Ok(buf)
+}
+
+fn zstd_properties() -> Result<WriterPropertiesBuilder, ParquetError> {
+    Ok(WriterProperties::builder().set_compression(Compression::ZSTD(ZstdLevel::try_new(3)?)))
+}
+
+/// One ZSTD Parquet row group of at most `max_bytes`, from batches written as
+/// they come. `None` once the file would pass that, as soon as the finished
+/// pages do.
+pub(crate) fn write_parquet_within<E: From<ParquetError>>(
+    schema: Arc<Schema>,
+    batches: impl Iterator<Item = Result<RecordBatch, E>>,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>, E> {
+    let columns = schema.fields().len();
+    let mut file = Bounded {
+        bytes: Vec::new(),
+        max_bytes,
+        full: false,
+    };
+    let write = || -> Result<bool, E> {
+        let props = zstd_properties()?.build();
+        let mut writer = ArrowWriter::try_new(&mut file, schema, Some(props))?;
+        // A column's open page and dictionary are held as they are, before
+        // compression, up to about 1 MiB each.
+        let open = 2 * 1024 * 1024 * columns;
+        for batch in batches {
+            writer.write(&batch?)?;
+            if writer.in_progress_size().saturating_sub(open) > max_bytes {
+                return Ok(false);
+            }
+        }
+        writer.close()?;
+        Ok(true)
+    };
+    let written = write();
+    if file.full {
+        return Ok(None);
+    }
+    Ok(written?.then_some(file.bytes))
+}
+
+struct Bounded {
+    bytes: Vec<u8>,
+    max_bytes: usize,
+    full: bool,
+}
+
+impl std::io::Write for Bounded {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > self.max_bytes - self.bytes.len() {
+            self.full = true;
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

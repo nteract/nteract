@@ -85,6 +85,8 @@ export type SharingControlsSession = import("./sharing-access.ts").SharingSessio
     | undefined;
   doc?: { title?: unknown } | null;
   hidden?: boolean;
+  /** The Page's live tables (table-replicas.ts). */
+  tables?: { readonly any: boolean };
   subscribe?: (listener: () => void) => () => void;
   snapshot?: () => { title?: string } | null | undefined;
 };
@@ -582,6 +584,11 @@ function PageSharing({
                 ready={manage}
                 onAdd={(change) => mutate(change, change.action === "invite" ? "invite" : "pick")}
               />
+            )}
+            {showInvite && session.tables?.any && (
+              <p className="share-tables-note">
+                This Page shows live tables. Anyone you add can see them here as they change.
+              </p>
             )}
             {active === "share" && feedback}
             {loading && (

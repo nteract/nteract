@@ -463,6 +463,7 @@ export function SourcesPanel({ session, selection, onClose, onReveal }: SourcesP
   const producer = source?.producer as SourceProducerValue | undefined;
   const history = (source?.history ?? []) as readonly SourceHistoryEntry[];
   const attached = source?.kind === "attachment";
+  const live = source?.kind === "table";
   const unavailable = Boolean(source && source.availability !== "available");
   const incomplete = value.unresolvedViews.length > 0 || value.unreadableBlocks > 0;
   const searchable = value.sources.length + Number(value.libraryPins.length > 0) > 1;
@@ -570,7 +571,9 @@ export function SourcesPanel({ session, selection, onClose, onReveal }: SourcesP
                           ? "Unreadable source"
                           : item.availability === "missing"
                             ? "Unavailable source"
-                            : sourceMediaLabel(item.media_type)}{" "}
+                            : item.kind === "table"
+                              ? item.source_id
+                              : sourceMediaLabel(item.media_type)}{" "}
                         {item.kind === "attachment" ? "· Attached file " : ""}· {item.uses.length}{" "}
                         {item.uses.length === 0
                           ? "direct connections"
@@ -624,6 +627,11 @@ export function SourcesPanel({ session, selection, onClose, onReveal }: SourcesP
                   : value.answer === "known"
                     ? "This source isn't available on this Page. Its connections are listed below."
                     : "This source hasn't been loaded. Its connections are listed below."}
+              </p>
+            ) : live ? (
+              <p className="source-type">
+                Live table. What reads it changes as its rows do.{" "}
+                <a href={`/t/${source.source_id}`}>Open table</a>
               </p>
             ) : attached ? (
               <p className="source-type">
@@ -682,13 +690,13 @@ export function SourcesPanel({ session, selection, onClose, onReveal }: SourcesP
               <button aria-pressed={tab === "uses"} onClick={() => setTab("uses")}>
                 Connections
               </button>
-              {!unavailable && !attached && (
+              {!unavailable && !attached && !live && (
                 <button aria-pressed={tab === "history"} onClick={() => setTab("history")}>
                   <History size={14} aria-hidden="true" /> Revisions
                 </button>
               )}
             </div>
-            {tab === "uses" || unavailable || attached ? (
+            {tab === "uses" || unavailable || attached || live ? (
               <>
                 <h4>Used on this Page · {source.uses.length}</h4>
                 {source.uses.length === 0 && (

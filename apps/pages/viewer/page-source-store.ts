@@ -16,6 +16,10 @@
 //   view's ColumnSet, from Parquet or CSV. A decode that fails is kept too,
 //   and answers again; a failed fetch is not.
 //
+// A live table is a source too, by its table_id (table-source.ts). Its versions
+// come from the table and not the sources document, and `columnsOf(version)` is its
+// data: there are no stored bytes behind its asset id.
+//
 // A version is `{ source_id?, asset_id, media_type, revision }`. `revision`
 // is the source revision it reads, or null for a pinned asset.
 //
@@ -23,13 +27,15 @@
 // waits on a source it doesn't hold, so a Page whose sources document isn't
 // open yet keeps looking for it (host-doc-replica.ts demand). Nothing asks
 // while every source read is there.
-import { Observable, combineLatest, distinctUntilChanged, map } from "rxjs";
+import { Observable, combineLatest, distinctUntilChanged, map, of } from "rxjs";
 import { readSource } from "../model/sources-doc.ts";
 import { imageAssetUrl, validAssetId } from "../shared/image-assets.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { normalizedBytes, normalizedForm } from "./normalized-bytes.ts";
 import { CSV_UNREADABLE, DATAFRAME_LIMITS, fetchDataset } from "./sift-dataset.ts";
+import { validTableId } from "../shared/tables.ts";
 import { Store } from "./store.ts";
+import type { LiveTableSources } from "./table-source.ts";
 
 export type ProjectedPin = Readonly<{ asset_id: string; media_type: string }>;
 export type ProjectedSource = Readonly<{
@@ -248,6 +254,8 @@ export class PageSourceStore {
   #csvArrow:
     | (() => Promise<(bytes: Uint8Array, limits: typeof DATAFRAME_LIMITS) => Promise<Uint8Array>>)
     | undefined;
+  /** The Page's live tables, for whatever binds one. */
+  readonly tables: LiveTableSources | undefined;
   #destroyed = false;
   /** The sources by id, deduplicated per source. */
   sources$ = this.#sources.state$.pipe(distinctUntilChanged(sameSources));
@@ -266,8 +274,11 @@ export class PageSourceStore {
     maxEntries = 4,
     demand,
     csvArrow,
+    tables,
   }: {
     pageId: string;
+    /** The Page's live tables, for a view that binds one. */
+    tables?: LiveTableSources;
     doc$: import("rxjs").Observable<import("../types/pages.d.ts").SourcesDoc | undefined>;
     request?: typeof fetch;
     maxEntries?: number;
@@ -282,6 +293,7 @@ export class PageSourceStore {
     this.maxEntries = maxEntries;
     this.#demand = demand;
     this.#csvArrow = csvArrow;
+    this.tables = tables;
     this.#subscription = doc$.subscribe((doc) => {
       const next = projectSources(doc);
       this.#sources.update((current) => (sameSources(current, next) ? current : next));
@@ -301,12 +313,28 @@ export class PageSourceStore {
    *  source is there or it unsubscribes.
    */
   versions(ids: Iterable<string>): Observable<Record<string, ProjectedSource | null>> {
-    const list = [...new Set(ids)];
-    const versions$ = this.#sources.state$.pipe(
+    const all = [...new Set(ids)];
+    const tables = this.tables;
+    const live = tables ? all.filter(validTableId) : [];
+    const list = all.filter((id) => !live.includes(id));
+    const stored$ = this.#sources.state$.pipe(
       map((sources) =>
         Object.fromEntries(list.map((id) => [id, Object.hasOwn(sources, id) ? sources[id] : null])),
       ),
       distinctUntilChanged((a, b) => list.every((id) => sameVersion(a[id], b[id]))),
+    );
+    const live$: Observable<[string, ProjectedSource | null][]> =
+      tables && live.length
+        ? combineLatest(
+            live.map((id) =>
+              tables
+                .versions(id)
+                .pipe(map((version): [string, ProjectedSource | null] => [id, version])),
+            ),
+          )
+        : of([]);
+    const versions$ = combineLatest([stored$, live$]).pipe(
+      map(([stored, tables]) => ({ ...stored, ...Object.fromEntries(tables) })),
     );
     return new Observable((subscriber) => {
       let stop: (() => void) | null = null;
@@ -341,6 +369,12 @@ export class PageSourceStore {
   resolve(binding: SourceBindingInput | null | undefined): SourceVersion {
     if (this.#destroyed)
       throw new SourceUnavailable("This Page's sources are closed.", binding, "closed");
+    if (this.tables && binding && validTableId(binding.source_id)) {
+      const version = this.tables.current(binding.source_id);
+      if (!version) throw new SourceUnavailable(this.tables.missing(binding.source_id), binding);
+      const { source_id, asset_id, media_type, revision } = version;
+      return { source_id, asset_id, media_type, revision };
+    }
     if (binding && typeof binding.source_id === "string") {
       const sources = this.#sources.snapshot();
       if (!Object.hasOwn(sources, binding.source_id)) {
@@ -379,6 +413,11 @@ export class PageSourceStore {
         revision: null,
       };
     throw new SourceUnavailable("This table names no dataset.", binding);
+  }
+
+  /** A live table's rows as they are now, for a version of one, or undefined. */
+  columnsOf({ source_id: id }: SourceVersion) {
+    return this.tables && validTableId(id) ? this.tables.columns(id) : undefined;
   }
 
   /**

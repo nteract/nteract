@@ -318,6 +318,20 @@ button.page-rail-twist:hover {
   display: block;
 }
 
+/* The Project's tables, under its Pages. */
+.page-rail-group > h3 {
+  margin: 10px 0 4px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.page-rail-group > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .page-rail-empty {
   flex: none;
   margin: 4px 15px 48px;

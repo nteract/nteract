@@ -292,6 +292,13 @@ function watchHost(page, h) {
     await retire();
     trace.record({ type: "retireIndex" });
   };
+  for (const type of ["oweTables", "releaseTables"]) {
+    const run = page[type].bind(page);
+    page[type] = async (...args) => {
+      await run(...args);
+      trace.record({ type });
+    };
+  }
   const cacheTitle = Page.prototype.cacheTitle;
   page.cacheTitle = function (...args) {
     cacheTitle.call(this, ...args);

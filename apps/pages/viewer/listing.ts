@@ -51,6 +51,7 @@ export type ListingPageItem = {
   pending?: boolean;
   registered?: boolean;
   owned?: boolean;
+  tables?: readonly import("./project-tables.ts").ProjectTable[];
   [key: string]: unknown;
 };
 export type ListingProjectItem = {
@@ -687,6 +688,8 @@ export function pageRow(
     shared: page.shared === true,
     owner: held ? null : rowOwner(page.owner),
     role: held ? null : rowRole(page.role),
+    // The live tables on it, which only a Project's listing names.
+    ...(!held && page.tables?.length && { tables: page.tables }),
     local: local ? (page.pending ? "pending" : "copy") : null,
   };
 }

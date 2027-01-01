@@ -6,7 +6,7 @@
 // flag keeps using it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SERVER_SESSION_COOKIE } from "@nteract/session";
+import { serverSessionCookieName } from "@nteract/session";
 import { startLocalKiloHandoff } from "../scripts/fixtures/local-kilo-handoff.mjs";
 import { sqliteD1 } from "../test/sqlite-d1.mjs";
 import { authenticate } from "./auth.ts";
@@ -15,6 +15,11 @@ import { kiloClient } from "./kilo-config.ts";
 import { withPagesSecrets } from "./sts-secrets.ts";
 
 const origin = "http://127.0.0.1:9481";
+// The cookie name a local server at this origin uses.
+const SESSION_COOKIE = serverSessionCookieName({
+  NOTEBOOK_CLOUD_LOCAL_OIDC: "true",
+  NOTEBOOK_CLOUD_PUBLIC_ORIGIN: origin,
+});
 const audience = "pages-scoped-test";
 const KEYRING = JSON.stringify({ active: "k1", keys: { k1: "s".repeat(32) } });
 const EXCHANGE_SCOPE = "web:pages-auth.exchange";
@@ -120,7 +125,7 @@ async function deployment(t, { secrets, env = {} }) {
       enter: started.enter,
       session: done.headers
         .getSetCookie()
-        .find((value) => value.startsWith(`${SERVER_SESSION_COOKIE}=`))
+        .find((value) => value.startsWith(`${SESSION_COOKIE}=`))
         .split(";", 1)[0],
     };
   };

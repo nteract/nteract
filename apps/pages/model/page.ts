@@ -48,7 +48,8 @@ import { deleteTableRows, insertTableRows } from "./table-rows.ts";
 import { deleteListItems, insertListItems } from "./list-items.ts";
 import { REFUSED_FIELDS, setNode } from "./set-node.ts";
 import { listStartWarning } from "./list-start-warning.ts";
-import { insertOperation, insertedTypes, validAlignment } from "./node-registry.ts";
+import { insertOperation, insertedTypes, markerType, validAlignment } from "./node-registry.ts";
+import { validTableId } from "../shared/tables.ts";
 import { RESERVED_VIEW_IDS, VIEW_BLOCK, VIEW_ID_PATTERN, validViewId } from "../shared/views.ts";
 import { forOperation, refused } from "./edit-refusals.ts";
 import type { PageDoc } from "../types/pages.d.ts";
@@ -290,6 +291,32 @@ export function insertedViews(operations: readonly Input[]) {
   }
   return views;
 }
+/** The ids of the live tables a Page's dataframes show, each once. */
+export const placedTables = (doc: PageDoc): string[] => placedIds(doc, tablesIn);
+/** The ids of the views placed in a Page, in order, each once. */
+export const placedViews = (doc: PageDoc): string[] => placedIds(doc, viewsIn);
+
+function placedIds(doc: PageDoc, idsIn: (spans: readonly A.Span[]) => string[]): string[] {
+  const ids = orderedBlockIds(doc).flatMap((blockId) =>
+    idsIn(A.spans(doc.blocks[blockId] as A.Doc<unknown>, ["richText"])),
+  );
+  return [...new Set(ids)];
+}
+/** The attribute `name` of each `type` marker among `spans`. */
+function markerAttributes(spans: readonly A.Span[], type: string, name: string): unknown[] {
+  return spans.flatMap((span) => {
+    if (span.type !== "block" || markerType(span.value) !== type) return [];
+    const value = ((span.value.attrs ?? {}) as Record<string, unknown>)[name];
+    return [A.isImmutableString(value) ? String(value) : value];
+  });
+}
+const viewsIn = (spans: readonly A.Span[]) =>
+  markerAttributes(spans, VIEW_BLOCK, "view_id").filter(validViewId);
+/** The ids of the live tables that dataframes among `spans` read. */
+const tablesIn = (spans: readonly A.Span[]) =>
+  markerAttributes(spans, DATAFRAME_BLOCK, "binding")
+    .map((binding) => String((binding as { source_id?: unknown } | undefined)?.source_id))
+    .filter(validTableId);
 /** The stored assets a batch's node-creating operations name, for the host
  * to check before the change (`apply` can't await). Each operation is
  * validated first; an invalid one throws. Driven by insertOperation in
@@ -917,18 +944,25 @@ function deleteNode(
   const type = readKind(trees[0].nodes[first.index]);
   let count = 0;
   const removed = new Set<string>();
+  const tables = new Set<string>();
   for (const [i, segment] of segments.entries()) {
     const { key } = segment;
     const tree = trees[i];
+    const held = tablesIn(reads.spans(key));
     A.splice(doc, textPath(key), segment.start, segment.end - segment.start);
     count += segment.count;
     touched.push(key);
     if (!doc.blocks[key].richText.length) {
       if (retireEmptied(doc, key, across)) removed.add(key);
       reads.wrote(key);
+      for (const id of held) tables.add(id);
       continue;
     }
     reads.wrote(key);
+    if (held.length) {
+      const left = tablesIn(reads.spans(key));
+      for (const id of held) if (!left.includes(id)) tables.add(id);
+    }
     // Removing whole top-level nodes keeps the tree valid; check it anyway,
     // so a malformed result can never be committed.
     const result = reads.tree(key);
@@ -972,6 +1006,9 @@ function deleteNode(
       deleted: count,
     }),
     type,
+    // The live tables whose dataframes went, for the host to take off the Page
+    // (worker/table-tools.ts unplaceDeletedTables).
+    ...(tables.size && { table_ids: [...tables] }),
   };
 }
 export function applyPageOperation(doc: Doc, options: EditOptions) {
