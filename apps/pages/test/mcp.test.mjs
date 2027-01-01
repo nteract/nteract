@@ -69,6 +69,13 @@ const TOOL_CATALOG_BUDGET = 24_750;
 const SHARING_CATALOG_BUDGET = 26_250;
 const INSTRUCTIONS_BUDGET = 1_400;
 
+test("set_view_state guidance distinguishes view persistence keys from channel value", () => {
+  const edit = tools.find((tool) => tool.name === "edit_page");
+  const state = edit.description.split("\n").find((line) => line.startsWith("set_view_state:"));
+  assert.match(state, /view_id: .*persistence keys/);
+  assert.match(state, /channel: .*patch:\{value:.*reset:\["value"\]/);
+});
+
 test("the tool catalog and instructions fit their budgets", async () => {
   for (const descriptor of listedTools({ PAGES_RENDER_LINKS: "true" }, opted)) {
     assert.equal(typeof descriptor.title, "string", `${descriptor.name} title`);

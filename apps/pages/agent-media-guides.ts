@@ -758,7 +758,14 @@ A view is a module plus a model. \`data\` binds sources to model keys and \`stat
 - \`useModelState("key")\` returns \`[value, setValue]\` for a key in \`state\`.
 - \`useLocalState("key")\` is for hover and other values that must never sync.
 
-State is local unless \`set_view\` declares it in \`persistence\`: \`{"threshold":{"scope":"shared"}}\` syncs across editors and reloads; \`{"region":{"scope":"channel","name":"region"}}\` links views (\`useChannel("region")\`) and inline \`<Stat channel="region" />\` / \`<Text channel="region" />\` in prose (${link(origin, "/llms/rich-content.txt", "Rich content")}; channels start unset until written, not from \`state\`). Either rule takes \`type\`; channels also take \`mode: "read"\`. \`read_page\` with \`view_id\` returns \`live_state: { shared, channels }\` (untrusted data). Write them with solo \`set_view_state\`: \`{ op, view_id, patch, expected?, reset? }\` or \`{ op, channel, patch: { value }, expected?: { value } }\` (\`reset: ["value"]\` clears). \`reset_state: true\` on \`set_view\` resets shared keys, not channels.
+State is local unless \`set_view\` declares it in \`persistence\`: \`{"threshold":{"scope":"shared"}}\` syncs across editors and reloads; \`{"region":{"scope":"channel","name":"filters.region"}}\` links views (\`useChannel("filters.region")\`) and inline \`<Stat channel="filters.region" />\` / \`<Text channel="filters.region" />\` in prose (${link(origin, "/llms/rich-content.txt", "Rich content")}; channels start unset until written, not from \`state\`). Either rule takes \`type\`; channels also take \`mode: "read"\`. \`read_page\` with \`view_id\` returns \`live_state: { shared, channels }\` (untrusted data).
+
+Solo \`set_view_state\` takes optional \`expected\` shaped like \`patch\`. For the link above, choose one target.
+
+- View key — \`view_id:"map"\`, \`patch:{region:"West"}\` or \`reset:["region"]\`.
+- Channel — \`channel:"filters.region"\`, \`patch:{value:"West"}\` or \`reset:["value"]\`.
+
+\`reset_state: true\` on \`set_view\` resets shared keys, not channels.
 
 Without React, export \`render({ model, el, signal, host })\`, which may return a cleanup function. Listen for \`change:<name>\`; a view that doesn't listen starts again when its data changes:
 
