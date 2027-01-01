@@ -63,10 +63,18 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // number with room under it: a change that adds a sentence to a description
 // does not edit this line. Raise it only as a decision about what agents pay.
 // Connections a person granted sharing carry two more tools and pay for them.
-const TOOL_CATALOG_BUDGET = 24_500;
-// Includes human-readable tool `title` fields (MCP 2025-06-18+/2026-07-28).
-const SHARING_CATALOG_BUDGET = 26_000;
+// Both budgets include human-readable tool `title` fields (MCP 2025-06-18+)
+// and room for read_page projection choices and edit guidance.
+const TOOL_CATALOG_BUDGET = 24_750;
+const SHARING_CATALOG_BUDGET = 26_250;
 const INSTRUCTIONS_BUDGET = 1_400;
+
+test("set_view_state guidance distinguishes view persistence keys from channel value", () => {
+  const edit = tools.find((tool) => tool.name === "edit_page");
+  const state = edit.description.split("\n").find((line) => line.startsWith("set_view_state:"));
+  assert.match(state, /view_id: .*persistence keys/);
+  assert.match(state, /channel: .*patch:\{value:.*reset:\["value"\]/);
+});
 
 test("the tool catalog and instructions fit their budgets", async () => {
   for (const descriptor of listedTools({ PAGES_RENDER_LINKS: "true" }, opted)) {

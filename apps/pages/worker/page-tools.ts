@@ -8,9 +8,16 @@ import { requireSupportedSchema } from "../model/schema-features.ts";
 import { applyComment } from "../model/comments.ts";
 import { guardCommentIntent, passageComment } from "../model/comment-guard.ts";
 import { authorOf } from "../model/author.ts";
-import { checkValidatedSources, setSources, validatedSourceBatch } from "../model/sources-doc.ts";
+import {
+  checkValidatedSources,
+  pendingDerivations,
+  setSources,
+  validatedSourceBatch,
+  type ComputedDerivation,
+} from "../model/sources-doc.ts";
 import { checkViewBindings, readView, setView, validateViewOperation } from "../model/view-doc.ts";
 import { createModuleReader, sourceImportWarnings, viewImportCheck } from "./view-imports.ts";
+import { computeDerivations } from "./derived-sources.ts";
 import { inlineSourceArguments, storeInlineSources } from "./inline-sources.ts";
 import type { SourceBytesCache } from "./source-bytes.ts";
 import { MAX_VIEWS, validViewId } from "../shared/views.ts";
@@ -384,6 +391,11 @@ export async function writeComment(
  * be stored, after the source revisions, the other assets and the caller's
  * access are checked, and before its own asset is read back or the intent
  * journaled.
+ *
+ * `prepare` also computes the derived sources the batch defines or feeds
+ * (derived-sources.ts), so an input and its results change together. A
+ * definition that gives no result is refused; an input that stops giving one
+ * is written, and its derived source reports the problem.
  */
 export async function writeSources(
   host: PageToolsHost,
@@ -399,6 +411,7 @@ export async function writeSources(
   }
 
   const mediaTypes = new Map<string, string>();
+  let derived: ComputedDerivation[] = [];
   let importWarnings: Awaited<ReturnType<typeof sourceImportWarnings>> = [];
   // Stored on the source as its writer's agent, so the retry fingerprint
   // covers it, as a comment's does.
@@ -535,6 +548,24 @@ export async function writeSources(
           sourcesDoc: handle.doc(),
           readImports: moduleReader(host),
         });
+        // The batch's derived sources, and each source derived from one it
+        // changes. Results are stored before the change that names them.
+        const pending = pendingDerivations(handle.doc(), checkedBatch.operations, (op) => {
+          const assetId = resolvedCopies.get(op.source_id)?.asset_id ?? op.asset_id;
+          const mediaType = assetId === undefined ? undefined : mediaTypes.get(assetId);
+          if (assetId === undefined || mediaType === undefined)
+            throw Error("A source's asset has no checked media type");
+          return { asset_id: assetId, media_type: mediaType };
+        });
+        if (pending.length) {
+          loadedPageValue(host.policy, "access policy").account(await host.identify(request), true);
+          derived = await computeDerivations(pending, {
+            bucket: host.env.PAGES_ASSETS,
+            pageId: loadedPageValue(host.metadata, "metadata").pageId,
+          });
+          for (const { result } of derived)
+            if ("asset_id" in result) mediaTypes.set(result.asset_id, result.media_type);
+        }
         // Access can change while the asset records are read.
         loadedPageValue(host.policy, "access policy").account(await host.identify(request), true);
         await host.sourcesEvent({ type: "create", recorded: recordNamesSources(host.metadata) });
@@ -546,6 +577,7 @@ export async function writeSources(
               mediaTypes,
               by: authorOf(publicIdentity(identity), agent),
               resolvedCopies: parseSourceCopies(body.source_copies),
+              derived,
             }).map((edit, index) =>
               importWarnings[index]?.length ? { ...edit, warnings: importWarnings[index] } : edit,
             ),

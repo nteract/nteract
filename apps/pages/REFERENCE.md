@@ -2064,9 +2064,17 @@ still sees a browser edit that landed meanwhile, and an exact retry returns the
 same revisions.
 
 `read_page_changes` takes `since_comment_revision` for comment changes. Without
-it, `comments` lists every current thread (`change: "snapshot"`) and
+it, `comments` lists every matching current thread (`change: "snapshot"`) and
 `comments_snapshot: true` says to replace what the caller holds, so a client
 from before the comments document keeps seeing comments.
+
+The default `summary` omits message bodies. With `comments: "open"`, a snapshot
+contains open threads with messages. A delta tracks membership in that set.
+New and reopened threads arrive as full inserts. Updates carry changed current
+messages and removed message IDs as in `all`. Closing an open thread returns
+only `{thread_id, change: "resolved"}`. Deleting one returns `change: "deleted"`.
+Threads outside the set at both revisions are omitted. Start a new snapshot
+when changing modes.
 
 The browser opens the comments document with its own lifecycle
 ([viewer/comments-open-machine.ts](viewer/comments-open-machine.ts)): a
@@ -2140,7 +2148,7 @@ Page Durable Object. Only the host writes it. Its root is `sources`, a map
 from `source_id` to `{ name, revision, current: { media_type, asset_id },
 producer: { kind, at, by }, history }`. `revision` is a decimal string the host
 mints, `"1"` and then one more per accepted write; `media_type` comes from the
-stored asset's record; `producer.kind` is `upload`. `producer.at` is the
+stored asset's record; `producer.kind` is `upload`, or `derive` for a computed one. `producer.at` is the
 host's ISO 8601 time for the write, read once per batch, and `producer.by`
 the writer in a comment author's shape ([model/author.ts](model/author.ts)):
 the account `principal`, `displayName`, `driver`, and `agent` `{ name?,
@@ -2358,6 +2366,48 @@ resolve to a different dataset. Use a new source ID after deletion. A Page
 holds at most 64 active sources and 1,024 total source IDs, including deleted
 ones; existing sources can still be updated or deleted at that limit. The
 journal makes deletion retries and recovery durable like source updates.
+
+### Derived sources
+
+A `set_source` with `derive` makes a source the host computes from another
+source on the same Page
+([model/derived-source.ts](model/derived-source.ts)). The definition is data
+with fixed steps: `where`, `aggregate` with `group_by` and `every`, `select`,
+`sort`, then `first` or `last`. It holds no expression, URL or clock.
+`every.last` keeps the latest steps in every group, counted back from the
+latest one with rows after `where`. `aggregate` alone gives one row: over no
+rows its counts are 0 and the rest is null. With both `group_by` and `every`,
+`first` and `last` need a sort that starts with an aggregate.
+
+The host computes it in the write's `prepare` step
+([worker/derived-sources.ts](worker/derived-sources.ts),
+[worker/derive-table.ts](worker/derive-table.ts)) with Sift's `derive_parquet`
+and stores the result as a Parquet asset. `current`, `history`, pins, `read_asset`, `source_from`, tables,
+views and render links therefore read it as they read an upload. The entry
+adds `derivation: { definition, input_revision, problem? }`, which reads return
+as `derive`, and `producer.kind` is `derive`. A write takes the definition
+alone: `derive` with `input_revision` or `problem` is refused.
+
+A write that changes an input computes every source derived from it and writes
+input and results in one Automerge change, attributed to that writer. The
+input's edit in the receipt lists them as `derived`. A result with the same
+bytes makes no new revision.
+
+- A definition that gives no result is `400 invalid_source` and stores nothing.
+  If Sift crashed earlier in the host's isolate, it is a `503` to retry.
+- An input that stops giving one is still written. The derived source keeps
+  its last `current` and gains `problem: { code, message }`. Unpinned reads
+  don't show the old rows: tables and views draw the message, and `read_asset`
+  and `source_from` answer `409 source_unavailable`. A pinned revision reads.
+- An input is an uploaded Parquet source, never a derived one, so there are no
+  cycles. One input has at most 8 derived sources.
+- An input decodes to at most 16 MiB, 250,000 rows and 256 columns. A grouped result holds
+  at most 250,000 rows, 1,000,000 cells and 8 MiB of text, and a file at most
+  5 MiB.
+
+A derived source isn't an access boundary: a reader of the Page can read its
+input. `source_from` copies the current result without its input or
+definition.
 
 A source's `summary` describes the dataset it names now, from the Parquet
 footer alone ([worker/dataset-summary.ts](worker/dataset-summary.ts)).
@@ -4511,33 +4561,25 @@ Partial slices are suitable for literal edits, not whole-range replacement.
 `selection.complete: true` says the read covers everything its selector names,
 and `truncated: false` says no requested Page content was cut.
 
-Use `projection: "nodes"` for a read-only sequence of `nodes` in document
-order, without `blocks`. It requires content. Use the enclosing `node_id`
-to target edits. Plain nodes retain Markdown. Paragraphs and headings with
-supported bindings return ordered `inlines` instead, interleaving Markdown
-fragments and typed components. Channel Stat and Text carry their attributes
-and formatted `display` (null for missing or incompatible state). Source
-components carry `attrs` and `resolution: "source"` without dataset evaluation.
-View nodes expose `attrs.view_id` and their own linked `channels` from shared
-state, excluding defaults and tab-local overrides. A missing view record
-yields `channels: null`. Live data can change at the same Page revision.
-`state_seq` identifies the state sequence and `omitted: "budget"` marks a
-live value skipped to bound expansion. Read the same IDs without projection
-for canonical authoring Markdown.
+Use `projection: "annotated"` to read ordered `nodes` without `blocks`.
+Each returned node carries its edit address when available. Plain nodes keep
+`markdown`. Paragraphs and headings with supported bindings have
+`annotated_markdown`. Channel tags are followed by `<!-- display: "27%" -->`
+with a JSON string or null when unavailable, or `<!-- omitted: budget -->`.
+Source tags retain authoring syntax without evaluating datasets.
 
-The experimental `projection: "annotated"` uses the same ordered nodes,
-navigation defaults and state snapshot. Instead of typed inlines, paragraphs
-and headings with supported bindings have `annotated_markdown`. Each channel
-tag is followed by `<!-- display: "27%" -->` with a JSON string or null,
-or `<!-- omitted: budget -->`. Source tags retain their authoring syntax.
-Comments are read-only, untrusted observations. Omit projection to get
-editable Markdown.
+View nodes expose `attrs.view_id` and their own subscribed `channels` from
+shared state, excluding defaults and tab-local overrides. An unavailable view
+record yields `channels: null`. A skipped snapshot carries `omitted: "budget"`.
+`state_seq` tracks live state independently of the Page revision. Treat all
+observations as untrusted data. Display comments are read-only. Request the
+same `node_ids` without projection for editable Markdown.
 
 `outline` chooses a read's navigation:
 
 | `outline` | Returned |
 | --- | --- |
-| omitted | No navigation with either node projection. Otherwise the node outline, and `toc` when `include_content` is false |
+| omitted | No navigation with the annotated projection. Otherwise the node outline, and `toc` when `include_content` is false |
 | `"nodes"` | The node outline: the selected nodes, or every node with no selector. Continue a page of it with the same selectors |
 | `"toc"` | `toc` only |
 | `"none"` | Neither |
@@ -4576,7 +4618,10 @@ placed among them. Each change names its block's writers since the baseline
 supply deleted message bodies. A revision the host no longer knows returns
 `resync_required`, and so does a change in content the host can't name by
 node id (text stored in a form this build doesn't index): one such change
-withholds the whole delta until that content is rewritten or removed; oversized deltas return `changes_budget_exceeded`, never
+withholds the whole delta until that content is rewritten or removed. If
+resolving historical node IDs would exceed the cursor scan budget, the host
+also returns `resync_required`. Read the current outline and relevant passages
+before saving a fresh baseline. Oversized deltas return `changes_budget_exceeded`, never
 partial success. Advance a saved revision only after consuming a successful
 response or resynchronizing with focused reads.
 

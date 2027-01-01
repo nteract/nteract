@@ -340,6 +340,38 @@ test("a write from a mount of an earlier view revision is refused before it chan
   assert.equal((await write({ patch: { threshold: 0.6 } })).status, 200);
 });
 
+test("a view write with a channel-style key suggests writable view keys and can be retried", async (t) => {
+  const h = await stateHost(t);
+  const saved = await saveView(h, "scatter", {
+    state: { run: "private-default", locked: "hidden", local: false },
+    persistence: {
+      run: { scope: "channel", name: "selection.run", type: "string" },
+      locked: { scope: "channel", name: "locked.run", mode: "read", type: "string" },
+    },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const write = (fields) =>
+    h.edit(h.host, [{ op: "set_view_state", view_id: "scatter", ...fields }]);
+  assert.equal((await write({ patch: { run: "private-live" } })).status, 200);
+  const before = h.host.stateDoc().seq;
+  for (const fields of [
+    { reset: ["value"] },
+    { patch: { "selection.run": "next" } },
+    { patch: { run: "must-not-apply", bogus: "bad" } },
+  ]) {
+    const refused = await write(fields);
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.error, /patch or reset: \["run"\]/);
+    assert.doesNotMatch(refused.body.error, /private|locked|local|hidden|must-not-apply/);
+    const read = await h.tool(h.host, "read_page", { view_id: "scatter" });
+    assert.deepEqual(read.body.view.live_state.channels, { "selection.run": "private-live" });
+  }
+  assert.equal((await write({ reset: ["locked"] })).status, 403);
+  assert.equal(h.host.stateDoc().seq, before);
+  assert.equal((await write({ reset: ["run"] })).status, 200);
+  assert.equal(h.host.stateDoc().seq, before + 1);
+});
+
 test("direct channel writes are checked against the views that link the channel", async (t) => {
   const h = await stateHost(t);
   const saved = await saveView(h, "scatter", {

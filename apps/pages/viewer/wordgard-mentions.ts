@@ -5,7 +5,11 @@
 import { Observable, distinctUntilChanged, map, of } from "rxjs";
 import { Elt } from "wordgard/doc";
 import { Decoration, Widget } from "wordgard/editor";
-import { isMentionComponent, type PageComponent } from "../model/component-catalog.ts";
+import {
+  componentProblem,
+  isMentionComponent,
+  type PageComponent,
+} from "../model/component-catalog.ts";
 import { InlineComponent, parseComponentParam } from "../model/component-nodes.ts";
 import type { MentionShape } from "./component-data.ts";
 import type { PageMentionContext } from "./mention-context.ts";
@@ -142,27 +146,57 @@ export function drawMentionComponent(
   dom.appendChild(label);
 }
 
+/** Paint the `–` placeholder for a mention this build can't read (raw-synced
+ * attribute the Markdown path would refuse). Shaped like drawComponent's
+ * unavailable state. */
+export function drawUnavailableMention(dom: HTMLElement, component: PageComponent): void {
+  dom.dataset.state = "unavailable";
+  dom.dataset.component = component.name;
+  delete dom.dataset.mention;
+  delete dom.dataset.resolved;
+  delete dom.dataset.self;
+  dom.replaceChildren();
+  dom.setAttribute("role", "img");
+  const label = "This mention uses options this version of Pages can't read.";
+  dom.setAttribute("aria-label", label);
+  dom.title = label;
+  dom.textContent = "–";
+}
+
 type MentionWidgetValue = {
   param: string;
   mentions: PageMentionContext | null;
 };
 const liveMentions: WeakMap<Node, import("rxjs").Subscription> = new WeakMap();
 
+/** Draw one stored mention param into a fresh element: the chit, or the
+ * placeholder when raw sync stored an attribute this build can't read. */
+export function drawMentionParam(param: string, mentions: PageMentionContext | null): HTMLElement {
+  const dom = document.createElement("span");
+  dom.className = "pages-component-figure";
+  const component = parseComponentParam(param);
+  if (component && isMentionComponent(component.name)) {
+    if (componentProblem(component)) drawUnavailableMention(dom, component);
+    else drawMentionComponent(dom, component, buildMentionShape(component, mentions));
+  }
+  return dom;
+}
+
 const mentionWidget: Widget.Type<MentionWidgetValue> = Widget.define({
   eq: (a, b) => a.param === b.param && a.mentions === b.mentions,
   render({ param, mentions }) {
-    const dom = document.createElement("span");
-    dom.className = "pages-component-figure";
-    const component = parseComponentParam(param);
-    if (component && isMentionComponent(component.name)) {
-      drawMentionComponent(dom, component, buildMentionShape(component, mentions));
-    }
-    return dom;
+    return drawMentionParam(param, mentions);
   },
   connect({ param, mentions }, node) {
     const dom = node as HTMLElement;
     const component = parseComponentParam(param);
-    if (!component || !isMentionComponent(component.name) || liveMentions.has(dom)) return;
+    if (
+      !component ||
+      !isMentionComponent(component.name) ||
+      componentProblem(component) ||
+      liveMentions.has(dom)
+    )
+      return;
     liveMentions.set(
       dom,
       mentionView$(component, mentions).subscribe((view) => {

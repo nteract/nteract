@@ -6,7 +6,7 @@ import { validateCommentSpans } from "./comment-content.ts";
 import { commentDraftText } from "./comment-text.ts";
 import { commentPreviewText } from "./comment-read.ts";
 import { collectMarkdownUserMentions, collectDocumentMentions } from "./mention-refs.ts";
-import { comment, newCommentsDoc } from "./comments-test-support.mjs";
+import { comment, newCommentsDoc, corruptComponentEmbed } from "./comments-test-support.mjs";
 import { documentFeatures } from "./schema-features.ts";
 import { parseAgentMarkdown } from "./markdown-import.ts";
 import { cardContent, showsContent } from "./page-card.ts";
@@ -210,4 +210,44 @@ test("User and Agent mention components round-trip in prose, tables and comments
   const docMentions = collectDocumentMentions(pageDoc, deletedComments);
   assert.deepEqual([...docMentions.users], ["user:kilo:ada"]);
   assert.equal(docMentions.agents.size, 0);
+});
+
+test("a raw-synced invalid mention is refused in comments and ignored by mention refs", () => {
+  const pageDoc = A.change(
+    A.from(createPageData({ pageId: "55555555-5555-4555-8555-555555555555", title: "Raw" })),
+    (draft) => initializePage(draft, "Nothing to see here."),
+  );
+  const blockId = Object.keys(pageDoc.blocks)[0];
+  const author = { principal: "user:kilo:owner", displayName: "Owner", driver: "Browser" };
+  const add = () =>
+    comment(
+      pageDoc,
+      newCommentsDoc(pageDoc.page_id),
+      {
+        action: "add",
+        block_id: blockId,
+        body: 'Ping <Agent slug="laptop" owner="user:kilo:owner" /> please.',
+        body_format: "markdown",
+      },
+      author,
+    );
+  for (const attrs of [
+    { name: "Agent", owner: "user:kilo:owner", slug: "Bad_Slug!" },
+    { name: "Agent", owner: "not-a-principal", slug: "laptop" },
+    { name: "User", id: "ada" },
+  ]) {
+    const { comments, result } = add();
+    const corrupt = corruptComponentEmbed(comments, result, attrs);
+    const message = corrupt.threads[result.thread_id].messages[result.message_id];
+    const spans = A.spans(message, ["richText"]);
+    // The stored form is well-formed enough to keep its place...
+    assert.ok(
+      validComponent(spans.find((s) => s.type === "block" && s.value?.isEmbed).value.attrs),
+    );
+    // ...but admission refuses it and mention refs ignore it.
+    assert.throws(() => validateCommentSpans(spans));
+    const mentions = collectDocumentMentions(pageDoc, corrupt);
+    assert.equal(mentions.agents.size, 0, JSON.stringify(attrs));
+    assert.deepEqual([...mentions.users], [], JSON.stringify(attrs));
+  }
 });

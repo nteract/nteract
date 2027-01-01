@@ -1047,18 +1047,19 @@ function nodesMarkdown(nodes: readonly WordgardNode[]): string {
  */
 export const treeMarkdown = (doc: NodeContainer): string => nodesMarkdown(doc.content);
 
-/** Split at real component leaves while retaining one serializer's mark and
- * escaping context across the sentence. Literal component examples stay text. */
-export function componentInlines(
+/** Interleave observations at component leaves, keeping a single Markdown
+ * renderer for the node's marks and escaping. Literal examples stay text.
+ * Escape the authored fragments before adding the read-only comments. */
+export function annotatedMarkdown(
   node: WordgardNode,
-  describe: (component: PageComponent) => Record<string, unknown>,
+  observe: (component: PageComponent) => string,
 ) {
   if (!node.isPlot || !node.content.some((child) => child.type === InlineComponent)) return;
-  const parts: Record<string, unknown>[] = [];
+  const parts: string[] = [];
   let start = 0;
   function flush(state: State) {
-    const markdown = escapeLiteralSyntax(state.chunks.slice(start).join(""));
-    if (markdown) parts.push({ markdown });
+    parts.push(escapeLiteralSyntax(state.chunks.slice(start).join("")));
+    start = state.chunks.length;
   }
   const state = new State(
     BLOCK_NODES,
@@ -1072,18 +1073,17 @@ export function componentInlines(
           componentProblem(component)
         )
           return inlineComponent(s, item, ...rest);
-        flush(s);
-        parts.push(describe(component));
         s.write(componentMarkdown(component));
-        start = s.chunks.length;
+        flush(s);
+        if (component.attrs.channel) parts.push(observe(component));
       },
     },
     literalColorTag,
   );
-  state.renderInline(inlineItems(node.content), kind(node) !== "heading");
+  state.render(node, null, 0);
   if (!parts.length) return;
   flush(state);
-  return parts;
+  return parts.join("");
 }
 
 export const exportMarkdown = treeMarkdown;

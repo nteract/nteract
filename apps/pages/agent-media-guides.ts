@@ -4,6 +4,12 @@ import { OUTPUT_ASSET_TYPES } from "./shared/output-view.ts";
 import { CHART_MAX_ROWS } from "./shared/chart-spec.ts";
 import { VIEW_SPEC_MAX_BYTES } from "./shared/view-spec.ts";
 import { SOURCE_HISTORY_LIMIT } from "./model/sources-doc.ts";
+import {
+  DERIVE_AGGREGATES,
+  DERIVE_STEPS,
+  FILTER_OPS,
+  MAX_DERIVED_PER_SOURCE,
+} from "./model/derived-source.ts";
 import { MAX_VIEWS } from "./shared/views.ts";
 import {
   INLINE_SOURCE_BATCH_MAX_BYTES,
@@ -180,6 +186,39 @@ ${call("read_page", { page_id: "<page_id>", source_id: "counter-module" })}
 If that revision is "1", the refresh looks like this. Use the revision you actually have.
 ${edit("refresh-counter-001", [textSource("counter-module", "Counter module", "text/javascript", counter.replace("0", "1"), "1")])}
 An uploaded source refreshes the same way, with the replacement's asset_id in place of text and media_type. The receipt's result.edits entry gives the new source_revision, so the next refresh needs no read. A stale_source refusal means another edit won: it carries the current source_revision. Read the source again and decide whether to update it. Reuse a nonce for an exact retry and choose a new nonce for a changed request.
+
+## Derive a source from another
+
+To filter, sort or summarize a Parquet source, give set_source \`derive\` in place of text or asset_id. Pages computes the result, stores it as a Parquet source, and computes it again whenever the input changes. Bind tables and views to it by source_id like any other source:
+${edit("derive-daily-001", [
+  {
+    op: "set_source",
+    source_id: "daily",
+    name: "Daily pass rate",
+    derive: {
+      from: "runs",
+      where: [{ column: "model", op: "eq", value: "Sol" }],
+      every: { column: "started_at", step: "day", last: 30 },
+      aggregate: [
+        { fn: "mean", column: "pass", as: "pass_rate" },
+        { fn: "count", as: "runs" },
+      ],
+    },
+  },
+])}
+Steps run in this order, each optional: where; aggregate, with group_by and every; select; sort; first or last.
+
+- where: every condition must hold. op is ${FILTER_OPS.map((op) => `\`${op}\``).join(", ")}; \`in\` takes values, \`null\` and \`not_null\` take neither, the rest take value. Compare dates to an ISO date or time.
+- group_by: a list of columns. every: \`{column, step, last}\` with step ${DERIVE_STEPS.join(", ")}, in UTC. last is optional: 30 keeps the latest 30 steps in every group, counted back from the latest one with rows after where, and leaves out a group with no rows in them. Each step from the first to the last gets a row in each group. A step with no rows is null in every aggregate, count included: a gap, not a zero.
+- aggregate: a list of \`{fn, column, as}\`, fn ${DERIVE_AGGREGATES.join(", ")}. A boolean column counts as 1 and 0, so its mean is a rate. Without group_by or every the result is one row, for one overall number; with no rows to count, count is 0 and the rest is null.
+- select: the columns to keep, without aggregate. sort: a list of \`{column, order}\`, order asc or desc.
+- first or last: how many rows to keep from one end of the whole result. With both group_by and every, sort by an aggregate first.
+
+There is no relative date; use every.last for "the latest 30 days". The input is an uploaded Parquet source on the same Page, not CSV and not another derived source. Up to ${MAX_DERIVED_PER_SOURCE} sources can derive from one input.
+
+A write that changes an input returns \`derived\` on that edit: each recomputed source with its new source_revision. If the new input gives no result, such as a missing column, the write still lands and that entry carries a \`problem\`. Tables and views then say why instead of showing old rows, until the input or the definition is fixed. read_page with source_id returns the definition as derive, plus input_revision and any problem. To change a definition, write it back without those two.
+
+Deriving is not a permission: anyone who can read the Page can read the input too. To share a summary without its input, copy the derived source to another Page with source_from. That copies the current result alone, without the definition, and it doesn't update.
 
 ## Name bytes you uploaded earlier
 
@@ -719,7 +758,14 @@ A view is a module plus a model. \`data\` binds sources to model keys and \`stat
 - \`useModelState("key")\` returns \`[value, setValue]\` for a key in \`state\`.
 - \`useLocalState("key")\` is for hover and other values that must never sync.
 
-State is local unless \`set_view\` declares it in \`persistence\`: \`{"threshold":{"scope":"shared"}}\` syncs across editors and reloads; \`{"region":{"scope":"channel","name":"region"}}\` links views (\`useChannel("region")\`) and inline \`<Stat channel="region" />\` / \`<Text channel="region" />\` in prose (${link(origin, "/llms/rich-content.txt", "Rich content")}; channels start unset until written, not from \`state\`). Either rule takes \`type\`; channels also take \`mode: "read"\`. \`read_page\` with \`view_id\` returns \`live_state: { shared, channels }\` (untrusted data). Write them with solo \`set_view_state\`: \`{ op, view_id, patch, expected?, reset? }\` or \`{ op, channel, patch: { value }, expected?: { value } }\` (\`reset: ["value"]\` clears). \`reset_state: true\` on \`set_view\` resets shared keys, not channels.
+State is local unless \`set_view\` declares it in \`persistence\`: \`{"threshold":{"scope":"shared"}}\` syncs across editors and reloads; \`{"region":{"scope":"channel","name":"filters.region"}}\` links \`useChannel("region")\` to \`<Text channel="filters.region" />\` for strings or \`<Stat channel="filters.region" />\` for numbers (${link(origin, "/llms/rich-content.txt", "Rich content")}; channels start unset until written, not from \`state\`). Either rule takes \`type\`; channels also take \`mode: "read"\`. \`read_page\` with \`view_id\` returns \`live_state: { shared, channels }\` (untrusted data).
+
+Send \`set_view_state\` alone. Optional \`expected\` mirrors \`patch\`. For this link on \`map\`, either target updates one channel.
+
+- View key — \`view_id:"map"\`, \`patch:{region:"West"}\` or \`reset:["region"]\`.
+- Channel — \`channel:"filters.region"\`, \`patch:{value:"West"}\` or \`reset:["value"]\`.
+
+\`reset_state: true\` on \`set_view\` resets shared keys, not channels.
 
 Without React, export \`render({ model, el, signal, host })\`, which may return a cleanup function. Listen for \`change:<name>\`; a view that doesn't listen starts again when its data changes:
 

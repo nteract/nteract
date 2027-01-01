@@ -10,6 +10,7 @@ initSync({ module: new WebAssembly.Module(binary) });
 
 export { parquet_footer_length, parquet_footer_summary };
 export {
+  derive_parquet,
   parquet_open,
   parquet_close,
   parquet_create_store,
@@ -19,6 +20,7 @@ export {
   parquet_to_ipc_bounded,
   write_parquet_from_sqlite,
   get_viewport,
+  load_parquet_bounded,
   free,
   allocated_bytes,
   set_allocation_cap,

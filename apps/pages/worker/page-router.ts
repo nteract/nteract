@@ -470,7 +470,7 @@ async function pageProfileSubjects(
       if (typeof author?.actor?.id === "string" && author.actor.id.length > 0) {
         actors.add(normalizeAgentId(author.actor.id));
       }
-      if (isAgentAuthor(author) && typeof author?.principal === "string") {
+      if (isAgentAuthor(author) && !author?.actor?.id && typeof author?.principal === "string") {
         const label = agentProfileLabel({
           agentName: author.agent?.name,
           driver: author.driver,
@@ -1438,7 +1438,12 @@ export async function run(
             );
           resolvedSourceRevision = pinned.revision;
           assetId = pinned.asset_id;
-        }
+        } else if (source?.derive?.problem)
+          throw new HttpError(
+            409,
+            `${source.source_id} has no current result: ${source.derive.problem.message} Pass source_revision "${source.source_revision}" for the last one.`,
+            "source_unavailable",
+          );
         return json({
           page_id: host.metadata?.pageId,
           asset_id: assetId,

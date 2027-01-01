@@ -27,7 +27,7 @@
 
 use crate::column_stats::{file_column_stats, ColumnFileStats, ParquetFileStats};
 use crate::footer_thrift::{read_raw_footer, RawFooter};
-use crate::page_sizes::{admit_pages, Refusal, Scope};
+use crate::page_sizes::{Load, Refusal, Scope};
 use crate::store::{
     admit_parquet_footer, admit_parquet_footer_columns, append_batches_to_store, check_file_limit,
     collect_file_batches_into, empty_streaming_store, fixed_width_rows_within,
@@ -647,21 +647,31 @@ struct BudgetedBatches {
     stopped_by_bytes: bool,
 }
 
+/// Whether a type, or any type nested in it, is `wanted`.
+pub(crate) fn contains_type(data_type: &DataType, wanted: fn(&DataType) -> bool) -> bool {
+    let inside = |inner: &DataType| contains_type(inner, wanted);
+    wanted(data_type)
+        || match data_type {
+            DataType::List(field)
+            | DataType::LargeList(field)
+            | DataType::FixedSizeList(field, _)
+            | DataType::ListView(field)
+            | DataType::LargeListView(field)
+            | DataType::Map(field, _) => inside(field.data_type()),
+            DataType::Struct(fields) => fields.iter().any(|f| inside(f.data_type())),
+            DataType::Union(fields, _) => fields.iter().any(|(_, f)| inside(f.data_type())),
+            DataType::Dictionary(_, values) => inside(values),
+            DataType::RunEndEncoded(_, values) => inside(values.data_type()),
+            _ => false,
+        }
+}
+
+pub(crate) fn is_view(data_type: &DataType) -> bool {
+    matches!(data_type, DataType::Utf8View | DataType::BinaryView)
+}
+
 fn has_view_type(data_type: &DataType) -> bool {
-    match data_type {
-        DataType::Utf8View | DataType::BinaryView => true,
-        DataType::List(field)
-        | DataType::LargeList(field)
-        | DataType::FixedSizeList(field, _)
-        | DataType::ListView(field)
-        | DataType::LargeListView(field)
-        | DataType::Map(field, _) => has_view_type(field.data_type()),
-        DataType::Struct(fields) => fields.iter().any(|f| has_view_type(f.data_type())),
-        DataType::Union(fields, _) => fields.iter().any(|(_, f)| has_view_type(f.data_type())),
-        DataType::Dictionary(_, values) => has_view_type(values),
-        DataType::RunEndEncoded(_, values) => has_view_type(values.data_type()),
-        _ => false,
-    }
+    contains_type(data_type, is_view)
 }
 
 /// Copy every view array in `data`, at any depth, into buffers holding only
@@ -798,17 +808,22 @@ fn append_row_group(
         LimitOverflow::Error => Scope::Whole,
         LimitOverflow::Truncate => Scope::Prefix,
     };
-    let pages = Arc::new(reader.clone());
-    let groups = std::iter::once(index);
-    let batch_rows = match admit_pages(&pages, arrow.metadata(), groups, scope, limits, &usage) {
-        Ok(rows) => Some(rows),
+    let load = Load {
+        metadata: arrow.metadata(),
+        schema: arrow.schema(),
+        scope,
+        limits,
+        usage: &usage,
+    };
+    let plan = match load.admit(&Arc::new(reader.clone()), index..index + 1) {
+        Ok(plan) => Some(plan),
         // A preview that has rows already ends before this group.
         Err(Refusal::TooLarge(_)) if overflow == LimitOverflow::Truncate && usage.rows > 0 => None,
         Err(refusal) => return Err(refusal.into_message()),
     };
     let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(reader, arrow.clone())
         .with_row_groups(vec![index])
-        .with_batch_size(batch_rows.unwrap_or(1));
+        .with_batch_size(plan.as_ref().map_or(1, |plan| plan.batch_rows));
     let (batches, budget) = match overflow {
         LimitOverflow::Error => {
             let batch_reader = builder.build().map_err(|e| e.to_string())?;
@@ -843,7 +858,7 @@ fn append_row_group(
                 builder
             };
             let batch_reader = builder.build().map_err(|e| e.to_string())?;
-            let collected = if batch_rows.is_some() {
+            let collected = if plan.is_some() {
                 collect_budgeted_batches(batch_reader, limits, &mut usage)?
             } else {
                 BudgetedBatches {

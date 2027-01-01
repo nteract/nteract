@@ -12,6 +12,7 @@ import {
   listSources,
   readSource,
   setSources,
+  pendingDerivations,
   sourcesGenesis,
   validateSourceBatch,
   checkSources,
@@ -1205,4 +1206,85 @@ test("source_from validates cleanly and records upstream provenance through loca
   assert.equal(withoutUpstream.asset_id, third);
   assert.equal(Object.hasOwn(withoutUpstream, "upstream"), false);
   assert.equal(listSources(broken).length, 1);
+});
+
+test("a write refuses derived results computed for sources that have since changed", () => {
+  const assetOf = ({ asset_id }) => ({ asset_id, media_type: PARQUET });
+  const compute = (doc, operations) =>
+    pendingDerivations(doc, operations, assetOf).map((item) => ({
+      ...item,
+      result: { asset_id: third, media_type: PARQUET },
+    }));
+  const apply = (doc, operations, derived = compute(doc, operations)) =>
+    A.change(A.clone(doc), (draft) => {
+      setSources(draft, operations, { mediaTypes, by: OWNER, at: AT, derived });
+    });
+  const set = (source_id, source_revision, fields) => [
+    { op: "set_source", source_id, source_revision, ...fields },
+  ];
+  const derive = { from: "runs", last: 1 };
+  const alone = apply(A.clone(sourcesGenesis(uuid)), set("runs", null, { asset_id: first }));
+  const both = apply(alone, set("daily", null, { derive }));
+  const refresh = set("runs", "1", { asset_id: second });
+  const define = set("daily", null, { derive });
+  for (const [name, seen, now, operations] of [
+    ["a source derived from the input appeared", alone, both, refresh],
+    [
+      "the derived source became an upload",
+      both,
+      apply(both, set("daily", "1", { asset_id: second })),
+      refresh,
+    ],
+    [
+      "its definition changed",
+      both,
+      apply(both, set("daily", "1", { derive: { from: "runs", last: 2 } })),
+      refresh,
+    ],
+    [
+      "it was deleted",
+      both,
+      apply(both, [{ op: "delete_source", source_id: "daily", source_revision: "1" }]),
+      refresh,
+    ],
+    ["the input a definition reads moved on", alone, apply(alone, refresh), define],
+  ]) {
+    assert.ok(apply(seen, operations), name);
+    assert.throws(
+      () => apply(now, operations, compute(seen, operations)),
+      (error) => error.code === "stale_source" && /changed while/.test(error.message),
+      name,
+    );
+  }
+});
+
+test("writes by a build that doesn't know derivations never leave old rows current", () => {
+  const derive = { from: "runs", last: 1 };
+  let doc = write(A.clone(sourcesGenesis(uuid)), [op({ source_id: "runs" })]);
+  const operations = [{ op: "set_source", source_id: "daily", derive, source_revision: null }];
+  const derived = pendingDerivations(doc, operations, () => assert.fail("no upload")).map(
+    (item) => ({ ...item, result: { asset_id: third, media_type: PARQUET } }),
+  );
+  doc = A.change(doc, (draft) => {
+    setSources(draft, operations, { mediaTypes, by: OWNER, at: AT, derived });
+  });
+  assert.equal(readSource(doc, "daily").derive.problem, undefined);
+  // What such a build's upload writes.
+  const upload = (source, asset_id) =>
+    A.change(A.clone(doc), ({ sources }) => {
+      const entry = sources[source];
+      entry.revision = "2";
+      entry.current.asset_id = asset_id;
+      entry.producer.kind = "upload";
+      entry.history.push({ ...A.toJS(doc).sources[source].history[0], revision: "2", asset_id });
+    });
+  const refreshed = upload("runs", second);
+  assert.match(readSource(refreshed, "daily").derive.problem.message, /"runs" changed/);
+  assert.ok(listSources(refreshed).find((item) => item.source_id === "daily").derive.problem);
+  const replaced = upload("daily", second);
+  assert.equal(readSource(replaced, "daily").derive, undefined);
+  const refresh = [{ op: "set_source", source_id: "runs", asset_id: second, source_revision: "1" }];
+  const assetOf = ({ asset_id }) => ({ asset_id, media_type: PARQUET });
+  assert.equal(pendingDerivations(replaced, refresh, assetOf).length, 0);
+  assert.equal(pendingDerivations(doc, refresh, assetOf).length, 1);
 });

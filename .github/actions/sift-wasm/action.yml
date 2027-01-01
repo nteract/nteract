@@ -1,0 +1,58 @@
+name: Sift WASM
+description: >-
+  Put Sift's gitignored WASM in place for a job that builds or tests Pages. The
+  result is cached under a hash of everything it is built from, so a job needs
+  the Rust toolchain only when one of those files changed.
+
+  Sets PAGES_SIFT_WASM=prebuilt, which tells apps/pages/scripts/sift-wasm.mjs
+  to use these files without running cargo.
+
+inputs:
+  cache:
+    description: >-
+      Use cached output. Pass "false" where the WASM is published, so that it
+      is compiled from the checked-out commit in that job.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # The key covers apps/pages/scripts/source-fingerprint.mjs's Rust inputs
+    # and the recipe: xtask holds the wasm-pack flags.
+    - name: Restore Sift's WASM
+      id: cache
+      if: inputs.cache == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          crates/sift-wasm/pkg/
+          packages/sift/public/wasm/
+        key: sift-wasm-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'crates/sift-wasm/Cargo.toml', 'crates/sift-wasm/build.rs', 'crates/sift-wasm/src/**', 'crates/nteract-predicate/Cargo.toml', 'crates/nteract-predicate/src/**', 'crates/xtask/src/**', '.github/actions/sift-wasm/action.yml', '.github/actions/install-wasm-pack/action.yml') }}
+
+    - name: Install rust
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: dsherret/rust-toolchain-file@v1
+
+    # build-ui keeps this cache warm on main. Only it saves.
+    - name: Restore compiled Rust dependencies
+      if: inputs.cache == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ubuntu-build-ui
+        save-if: "false"
+
+    - name: Install wasm-pack
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: ./.github/actions/install-wasm-pack
+
+    - name: Build Sift's WASM
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo xtask artifacts ensure sift
+
+    - name: Use this WASM for Pages
+      shell: bash
+      run: |
+        test -s packages/sift/public/wasm/sift_wasm_bg.wasm
+        echo "PAGES_SIFT_WASM=prebuilt" >> "$GITHUB_ENV"

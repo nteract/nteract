@@ -1,7 +1,7 @@
 // Pure helpers to collect `<User id="..." />` and `<Agent slug="..." owner="..." />`
 // inline mention components from Automerge spans or projected Markdown.
 import * as A from "@automerge/automerge/slim";
-import { validComponent } from "./component-catalog.ts";
+import { componentProblem, validComponent } from "./component-catalog.ts";
 import { commentThreads, type CommentsDoc } from "./comments-doc.ts";
 import { markerType } from "./node-registry.ts";
 import { orderedBlockIds } from "./order.ts";
@@ -33,7 +33,9 @@ export function collectSpanMentions(
     if (span?.type !== "block" || span.value?.isEmbed !== true) continue;
     if (markerType(span.value) !== "component") continue;
     const component = validComponent(unwrapRawAttrs(span.value.attrs));
-    if (!component) continue;
+    // Raw sync can store an attribute the Markdown path would refuse; a
+    // mention that fails authored validation is no mention at all.
+    if (!component || componentProblem(component)) continue;
     if (component.name === "User" && component.attrs.id) {
       out.users.add(component.attrs.id);
     } else if (component.name === "Agent" && component.attrs.owner && component.attrs.slug) {

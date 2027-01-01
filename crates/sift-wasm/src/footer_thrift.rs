@@ -126,38 +126,132 @@ pub(crate) fn read_raw_footer(buf: &[u8]) -> Result<RawFooter, String> {
         buf,
         pos: 0,
         pending_bool: None,
+        skips_sets: false,
     };
     reader
         .file_metadata()
         .map_err(|e| format!("Could not parse Parquet footer: {e}"))
 }
 
-/// The fields of a `PageHeader` that say what the page decodes to.
-#[derive(Debug, Default, PartialEq, Eq)]
+/// What a `PageHeader` says the page decodes to.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RawPageHeader {
-    pub(crate) uncompressed: i32,
-    pub(crate) compressed: i32,
+    pub(crate) kind: PageKind,
+    pub(crate) uncompressed: u64,
+    pub(crate) compressed: u64,
     /// Values in the page; for a data page, nulls too.
-    pub(crate) values: i32,
-    pub(crate) dictionary: bool,
-    /// A data page whose values are dictionary indexes.
-    pub(crate) uses_dictionary: bool,
+    pub(crate) values: u64,
+    /// A data page's Thrift `Encoding`.
+    encoding: i32,
 }
 
-/// Thrift `PageType::DICTIONARY_PAGE`.
-const DICTIONARY_PAGE: i32 = 2;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PageKind {
+    Data,
+    Dictionary,
+    /// The decoder steps over it.
+    Index,
+}
+
+impl RawPageHeader {
+    /// A data page whose values are dictionary indexes.
+    pub(crate) fn uses_dictionary(&self) -> bool {
+        self.kind == PageKind::Data && DICTIONARY_ENCODINGS.contains(&self.encoding)
+    }
+
+    /// A data page whose values can share a prefix stored once.
+    pub(crate) fn shares_prefixes(&self) -> bool {
+        self.kind == PageKind::Data && self.encoding == DELTA_BYTE_ARRAY
+    }
+}
+
 /// Thrift `Encoding::PLAIN_DICTIONARY` and `RLE_DICTIONARY`.
 const DICTIONARY_ENCODINGS: [i32; 2] = [2, 8];
+/// Thrift `Encoding::DELTA_BYTE_ARRAY`.
+const DELTA_BYTE_ARRAY: i32 = 7;
 
-/// Read the page header at the start of `buf`, and its length in bytes.
-pub(crate) fn read_page_header(buf: &[u8]) -> Result<(RawPageHeader, usize), String> {
+/// Read the page header at the start of `chunk`, the rest of its column chunk,
+/// and the header's length in bytes. Rejects a header that would trap the page
+/// decoder, which parquet 54.3.1 does on a page type it doesn't know, level
+/// lengths that don't fit a version 2 page, and INT96 statistics longer than
+/// 12 bytes.
+pub(crate) fn read_page_header(
+    chunk: &[u8],
+    int96: bool,
+) -> Result<(RawPageHeader, usize), String> {
     let mut reader = Reader {
-        buf,
+        buf: chunk,
         pos: 0,
         pending_bool: None,
+        skips_sets: true,
     };
-    let header = reader.page_header()?;
+    let fields = reader
+        .page_header()
+        .map_err(|e| format!("Could not parse Parquet page header: {e}"))?;
+    let header = fields.check(int96, reader.remaining() as u64)?;
     Ok((header, reader.pos))
+}
+
+/// A `PageHeader` as written. The decoder picks a page's own header by its
+/// type, but reads all of them.
+#[derive(Default)]
+struct PageFields {
+    page_type: i32,
+    uncompressed: i32,
+    compressed: i32,
+    data: DataFields,
+    dictionary_values: i32,
+    data_v2: Option<DataFields>,
+}
+
+#[derive(Default)]
+struct DataFields {
+    values: i32,
+    encoding: i32,
+    /// Byte lengths of a version 2 page's levels.
+    levels: [i32; 2],
+    statistics: RawStatistics,
+}
+
+impl PageFields {
+    fn check(self, int96: bool, rest: u64) -> Result<RawPageHeader, String> {
+        let size = |bytes: i32| {
+            u64::try_from(bytes).map_err(|_| "Parquet page size is negative".to_string())
+        };
+        let (uncompressed, compressed) = (size(self.uncompressed)?, size(self.compressed)?);
+        if compressed > rest {
+            return Err("Parquet page ends after its column chunk".to_string());
+        }
+        // The decoder cuts these levels off any page that has this header.
+        if let Some(v2) = &self.data_v2 {
+            let levels = size(v2.levels[0])? + size(v2.levels[1])?;
+            if levels > compressed.min(uncompressed) {
+                return Err("Parquet page is shorter than its levels".to_string());
+            }
+        }
+        let data_v2 = self.data_v2.unwrap_or_default();
+        for data in [&self.data, &data_v2] {
+            let mut bounds = data.statistics.bound_lengths.iter().flatten();
+            if int96 && bounds.any(|length| *length != 12) {
+                return Err("Parquet page has malformed INT96 statistics".to_string());
+            }
+        }
+        // Thrift `PageType`.
+        let (kind, values, encoding) = match self.page_type {
+            0 => (PageKind::Data, self.data.values, self.data.encoding),
+            1 => (PageKind::Index, 0, 0),
+            2 => (PageKind::Dictionary, self.dictionary_values, 0),
+            3 => (PageKind::Data, data_v2.values, data_v2.encoding),
+            other => return Err(format!("Parquet page type {other} is not supported")),
+        };
+        Ok(RawPageHeader {
+            kind,
+            uncompressed,
+            compressed,
+            values: size(values)?,
+            encoding,
+        })
+    }
 }
 
 /// Locate the footer in a complete Parquet buffer and run the raw pre-pass.
@@ -217,7 +311,7 @@ enum Ty {
     Struct(S),
 }
 
-/// Structs reachable from `FileMetaData`.
+/// Structs reachable from `FileMetaData` and `PageHeader`.
 #[derive(Clone, Copy)]
 enum S {
     /// Every struct with no fields (`StringType`, `TypeDefinedOrder`, ...).
@@ -242,6 +336,10 @@ enum S {
     EncryptionWithColumnKey,
     ColumnOrder,
     EncryptionAlgorithm,
+    PageHeader,
+    DataPageHeader,
+    DictionaryPageHeader,
+    DataPageHeaderV2,
     /// `AesGcmV1` and `AesGcmCtrV1`.
     Aes,
 }
@@ -311,6 +409,18 @@ fn known_field(s: S, id: i16) -> Option<Ty> {
         (S::EncryptionAlgorithm, 1 | 2) => Struct(S::Aes),
         (S::Aes, 1 | 2) => Bytes,
         (S::Aes, 3) => Bool,
+        (S::PageHeader, 1..=4) => I32,
+        (S::PageHeader, 5) => Struct(S::DataPageHeader),
+        (S::PageHeader, 6) => Struct(S::Empty),
+        (S::PageHeader, 7) => Struct(S::DictionaryPageHeader),
+        (S::PageHeader, 8) => Struct(S::DataPageHeaderV2),
+        (S::DataPageHeader, 1..=4) => I32,
+        (S::DataPageHeader, 5) => Struct(S::Statistics),
+        (S::DictionaryPageHeader, 1 | 2) => I32,
+        (S::DictionaryPageHeader, 3) => Bool,
+        (S::DataPageHeaderV2, 1..=6) => I32,
+        (S::DataPageHeaderV2, 7) => Bool,
+        (S::DataPageHeaderV2, 8) => Struct(S::Statistics),
         _ => return None,
     })
 }
@@ -322,6 +432,9 @@ struct Reader<'a> {
     /// protocol, it waits here for the next `read_bool`, even when the
     /// generated code reads that field as another type.
     pending_bool: Option<bool>,
+    /// Page headers are read through the thrift crate's own protocol, which can
+    /// skip sets and maps. Parquet's, for footers, can't.
+    skips_sets: bool,
 }
 
 type R<T> = Result<T, String>;
@@ -401,6 +514,13 @@ impl<'a> Reader<'a> {
         }
     }
 
+    fn element_type(nibble: u8) -> R<u8> {
+        match nibble {
+            0x01 | 0x02 => Ok(wire::BOOL),
+            nibble => Self::wire_type(nibble),
+        }
+    }
+
     /// The next field's `(id, wire type)`, or `None` at the struct's stop.
     fn field_begin(&mut self, last_id: &mut i16) -> R<Option<(i16, u8)>> {
         let header = self.byte()?;
@@ -431,10 +551,7 @@ impl<'a> Reader<'a> {
 
     fn list_begin(&mut self) -> R<(u8, i32)> {
         let header = self.byte()?;
-        let element_type = match header & 0x0F {
-            0x01 | 0x02 => wire::BOOL,
-            nibble => Self::wire_type(nibble)?,
-        };
+        let element_type = Self::element_type(header & 0x0F)?;
         let short_count = header >> 4;
         let count = if short_count != 15 {
             i32::from(short_count)
@@ -483,6 +600,17 @@ impl<'a> Reader<'a> {
                 }
                 Ok(())
             }
+            wire::SET if self.skips_sets => self.skip(wire::LIST, depth),
+            wire::MAP if self.skips_sets => {
+                let count = self.varint()? as i32;
+                let types = if count == 0 { 0 } else { self.byte()? };
+                for _ in 0..count {
+                    for nibble in [types >> 4, types & 0x0F] {
+                        self.skip(Self::element_type(nibble)?, depth - 1)?;
+                    }
+                }
+                Ok(())
+            }
             wire::SET | wire::MAP => Err("thrift sets and maps are not supported".to_string()),
             other => Err(format!("cannot skip thrift type {other}")),
         }
@@ -522,37 +650,38 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn page_header(&mut self) -> R<RawPageHeader> {
-        let mut header = RawPageHeader::default();
+    fn page_header(&mut self) -> R<PageFields> {
+        let mut header = PageFields::default();
         let mut last_id = 0;
         while let Some((id, field_type)) = self.field_begin(&mut last_id)? {
             match id {
-                1 => header.dictionary = self.read_i32()? == DICTIONARY_PAGE,
+                1 => header.page_type = self.read_i32()?,
                 2 => header.uncompressed = self.read_i32()?,
                 3 => header.compressed = self.read_i32()?,
-                // `DataPageHeader`, `DictionaryPageHeader`, `DataPageHeaderV2`.
-                5 | 7 | 8 => {
-                    let (encoding, statistics) = match id {
-                        5 => (2, 5),
-                        8 => (4, 8),
-                        _ => (2, 0),
-                    };
-                    let mut last_id = 0;
-                    while let Some((field, field_type)) = self.field_begin(&mut last_id)? {
-                        if field == 1 {
-                            header.values = self.read_i32()?;
-                        } else if field == encoding {
-                            let encoding = self.read_i32()?;
-                            header.uses_dictionary =
-                                id != 7 && DICTIONARY_ENCODINGS.contains(&encoding);
-                        } else if field == statistics {
-                            self.known_struct(S::Statistics)?;
-                        } else {
-                            self.skip(field_type, MAX_SKIP_DEPTH)?;
-                        }
-                    }
+                5 => header.data = self.data_header(S::DataPageHeader)?,
+                7 => header.dictionary_values = self.data_header(S::DictionaryPageHeader)?.values,
+                8 => header.data_v2 = Some(self.data_header(S::DataPageHeaderV2)?),
+                _ => self.field(S::PageHeader, id, field_type)?,
+            }
+        }
+        Ok(header)
+    }
+
+    fn data_header(&mut self, s: S) -> R<DataFields> {
+        let mut header = DataFields::default();
+        let mut last_id = 0;
+        while let Some((id, field_type)) = self.field_begin(&mut last_id)? {
+            match (s, id) {
+                (_, 1) => header.values = self.read_i32()?,
+                (S::DataPageHeader, 2) | (S::DataPageHeaderV2, 4) => {
+                    header.encoding = self.read_i32()?;
                 }
-                _ => self.skip(field_type, MAX_SKIP_DEPTH)?,
+                (S::DataPageHeaderV2, 5) => header.levels[0] = self.read_i32()?,
+                (S::DataPageHeaderV2, 6) => header.levels[1] = self.read_i32()?,
+                (S::DataPageHeader, 5) | (S::DataPageHeaderV2, 8) => {
+                    header.statistics = self.statistics()?;
+                }
+                _ => self.field(s, id, field_type)?,
             }
         }
         Ok(header)

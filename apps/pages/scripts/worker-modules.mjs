@@ -14,10 +14,11 @@ export function checkerDefines() {
 // Automerge's workerd entry imports its binary; Pages' `#sift-wasm` imports
 // Sift's (worker/sift-wasm.workerd.ts). The browser copies of both are
 // separate hashed assets under public/ (scripts/build.mjs).
+// Each value is the directory that owns the binary, as its real path ends.
 /** @type {Readonly<Record<string, string>>} */
 const MODULE_SOURCES = Object.freeze({
-  "automerge.wasm": "@automerge/automerge/",
-  "sift.wasm": "@nteract/sift/",
+  "automerge.wasm": "/node_modules/@automerge/automerge/",
+  "sift.wasm": "/packages/sift/public/wasm/",
 });
 
 /** Every Worker module, by its file name in a build, a release and a stage. */
@@ -28,9 +29,7 @@ export const WORKER_MODULES = Object.freeze(Object.keys(MODULE_SOURCES));
  */
 export function workerModuleName(resolved) {
   const normalized = resolved.split(path.sep).join("/");
-  const name = WORKER_MODULES.find((file) =>
-    normalized.includes(`/node_modules/${MODULE_SOURCES[file]}`),
-  );
+  const name = WORKER_MODULES.find((file) => normalized.includes(MODULE_SOURCES[file]));
   if (!name) throw Error(`The Worker imports WASM no Worker module names: ${resolved}`);
   return name;
 }

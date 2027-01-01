@@ -138,6 +138,7 @@ for (const fails of [true, false])
           "model/document-types.ts",
           readFileSync(new URL("../model/document-types.ts", import.meta.url), "utf8"),
         );
+        write("scripts/sift-wasm.mjs", "export const ensureSiftWasm = () => {};");
         // The output frame's build is stubbed; the Worker's bytes land in dist.
         write(
           "scripts/build-output.mjs",

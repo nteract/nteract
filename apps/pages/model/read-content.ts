@@ -7,8 +7,7 @@ import { readableImageIds } from "./image-ids.ts";
 import { tableRowsInBlock } from "./table-rows.ts";
 import { listItemsInBlock } from "./list-items.ts";
 import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
-import { componentMarkdown } from "./component-nodes.ts";
-import { componentInlines } from "./markdown-serializer.ts";
+import { annotatedMarkdown } from "./markdown-serializer.ts";
 import type { PageComponent } from "./component-catalog.ts";
 import { readViewNode } from "../shared/views.ts";
 import { headingAnchorsByBlock } from "./heading-anchors.ts";
@@ -40,7 +39,7 @@ type ReadArgs = {
   search?: string[];
   context_nodes?: number;
   node_ids?: string[];
-  projection?: "nodes" | "annotated";
+  projection?: "annotated";
   outline?: OutlineMode;
 };
 /** What a read lists beside its content: nothing, every heading (`toc`), or
@@ -118,12 +117,8 @@ export function validateReadSelectors(input: unknown): asserts input is ReadArgs
   const args = input as Record<string, unknown> | undefined;
   if (!args || typeof args !== "object" || Array.isArray(args))
     invalid("Read arguments must be an object");
-  if (
-    args.projection !== undefined &&
-    args.projection !== "nodes" &&
-    args.projection !== "annotated"
-  )
-    invalid("projection must be nodes or annotated");
+  if (args.projection !== undefined && args.projection !== "annotated")
+    invalid("projection must be annotated");
   if (args.projection !== undefined && args.include_content === false)
     invalid("projection requires content");
   if (args.include_content !== undefined && typeof args.include_content !== "boolean")
@@ -738,31 +733,17 @@ function displayComment(value: Record<string, unknown>) {
   return "<!-- display: " + json + " -->";
 }
 
-function projectedBody(node: Node, mode: ReadArgs["projection"], live?: LiveRead) {
+function projectedBody(node: Node, live?: LiveRead) {
   const type = readKind(node);
   if (type === "view") {
     const view = readViewNode(node.tag.param);
     if (view) return live?.channels(view.view_id) ?? {};
   }
   if (type === "paragraph" || type === "heading") {
-    const inlines = componentInlines(node, (component) => {
-      const { name, attrs } = component;
-      const observation = attrs.channel
-        ? (live?.display(component) ?? { display: null })
-        : undefined;
-      if (mode === "annotated")
-        return {
-          markdown: componentMarkdown(component) + (observation ? displayComment(observation) : ""),
-        };
-      return observation
-        ? { type: name, ...attrs, ...observation }
-        : { type: name, attrs, resolution: "source" };
-    });
-    if (inlines && mode === "annotated") {
-      const prefix = type === "heading" ? "#".repeat(Number(node.tag.param)) + " " : "";
-      return { annotated_markdown: prefix + inlines.map((part) => part.markdown).join("") };
-    }
-    if (inlines) return { inlines };
+    const annotated = annotatedMarkdown(node, (component) =>
+      displayComment(live?.display(component) ?? { display: null }),
+    );
+    if (annotated !== undefined) return { annotated_markdown: annotated };
   }
   return { markdown: markdownFor([node]) };
 }
@@ -779,7 +760,7 @@ const namedNode = (
   node_id: entry.nodeId,
   type: readKind(entry.node),
   ...(mode
-    ? projectedBody(entry.node, mode, live)
+    ? projectedBody(entry.node, live)
     : { heading_path: [...entry.headingPath], markdown: markdownFor([entry.node]) }),
   ...nodeFields(entry.node, {
     pageId,
@@ -960,7 +941,7 @@ function selectedImageManifest(
 /** Pure projection of one captured Automerge document. The caller binds the
  * response to its heads and enforces response/outline budgets. No bytes are
  * silently omitted here. Wrapper-only options are deliberately ignored.
- * `nodes` is present for either node projection or when node_ids names a node, a table row or a list item. `viewSummary(view_id)` is
+ * `nodes` is present for the annotated projection or when node_ids names a node, a table row or a list item. `viewSummary(view_id)` is
  * the `{ title, media_type }` of one of the Page's views, or undefined.
  *
  * `outline` lists the selected nodes, or the whole Page's when nothing is

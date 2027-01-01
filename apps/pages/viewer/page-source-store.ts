@@ -45,6 +45,9 @@ export type ProjectedSource = Readonly<{
   media_type: string;
   revision: string;
   set_at: string;
+  /** Why a derived source has no current result; `asset_id` is then an older
+   * one, which only a pin reads. */
+  problem?: string;
   pins: Readonly<Record<string, ProjectedPin>>;
 }>;
 export type ProjectedSourcesMap = Readonly<Record<string, ProjectedSource>>;
@@ -54,6 +57,7 @@ export type SourceVersion = {
   media_type: string;
   revision: string | null;
   name?: string;
+  problem?: string;
 };
 export type SourceBindingInput = {
   source_id?: string;
@@ -126,6 +130,7 @@ export function projectSources(
       media_type: source.media_type,
       revision: source.source_revision,
       set_at: source.producer.at,
+      ...(source.derive?.problem && { problem: source.derive.problem.message }),
       pins: Object.freeze(
         Object.fromEntries(
           (source.history ?? []).map((state) => [
@@ -196,7 +201,8 @@ export const sameVersion = (
     a.asset_id === b.asset_id &&
     a.revision === b.revision &&
     a.media_type === b.media_type &&
-    a.name === b.name);
+    a.name === b.name &&
+    a.problem === b.problem);
 
 const sameSources = (a: ProjectedSourcesMap, b: ProjectedSourcesMap): boolean => {
   const keys = Object.keys(a);
@@ -208,8 +214,9 @@ const sameSources = (a: ProjectedSourcesMap, b: ProjectedSourcesMap): boolean =>
 
 /** A binding that names nothing this store can read. `reason` is
  * `missing` (the Page holds no such source), `revision` (the source's
- * history holds no such revision), `invalid` (the binding names nothing) or
- * `closed`. */
+ * history holds no such revision), `problem` (a derived source with no
+ * current result; the message says why), `invalid` (the binding names
+ * nothing) or `closed`. */
 export class SourceUnavailable extends Error {
   declare name;
   declare binding;
@@ -218,7 +225,7 @@ export class SourceUnavailable extends Error {
   constructor(
     message: string,
     binding: unknown,
-    reason: "missing" | "revision" | "invalid" | "closed" = "invalid",
+    reason: "missing" | "revision" | "problem" | "invalid" | "closed" = "invalid",
   ) {
     super(message);
     this.name = "SourceUnavailable";
@@ -356,8 +363,8 @@ export class PageSourceStore {
 
   /**
    * The version a binding reads now. Throws SourceUnavailable for a source
-   *  the Page doesn't hold, a pinned revision its history doesn't hold, and
-   *  an invalid binding.
+   *  the Page doesn't hold, a pinned revision its history doesn't hold, a
+   *  derived source with no current result, and an invalid binding.
    */
   resolve(binding: SourceBindingInput | null | undefined): SourceVersion {
     if (this.#destroyed)
@@ -394,6 +401,8 @@ export class PageSourceStore {
           revision: binding.revision,
         };
       }
+      if (source.problem !== undefined)
+        throw new SourceUnavailable(source.problem, binding, "problem");
       const { source_id, asset_id, media_type, revision } = source;
       return { source_id, asset_id, media_type, revision };
     }
@@ -595,6 +604,8 @@ function createResolver<T>(
       throw new SourceUnavailable("This table names no dataset.", version);
     if (!normalizedForm(version, { asCsv }))
       throw new SourceUnavailable(`This build can't show ${version.media_type}.`, version);
+    if (version.problem !== undefined)
+      throw new SourceUnavailable(version.problem, version, "problem");
     // One reader's abort leaves the shared download running for the others.
     const held = await forReader(bytes.bytesOf(version, { asCsv }), signal);
     if (signal?.aborted || bytes.signal.aborted) throw stopped();

@@ -17,6 +17,7 @@ export type FollowSourceOptions = {
     key: string,
     load: (() => Promise<unknown>) | null,
     version: SourceVersion | null,
+    problem?: string,
   ) => void;
   onDrawn?: (version: SourceVersion) => void;
 };
@@ -50,7 +51,7 @@ export const versionKey = (version: SourceVersion | null | undefined): string =>
  * version, including the one current on subscribe, calls `render(key, load,
  * version)`: `load()` resolves with that version's decoded table, which the
  * renderer then owns, and `version` null means the Page holds no such
- * source. `onDrawn(version)` runs when a version's table loaded.
+ * source, or a derived source with no current result: `problem` then says why. `onDrawn(version)` runs when a version's table loaded.
  *
  * A version's load is aborted when a newer version replaces it or the
  * follow is destroyed; a table decoded after that is freed by the resolver.
@@ -70,17 +71,20 @@ export function followSource({
   const subscription = sources
     .versions([id])
     .pipe(
-      map(() => {
+      map((): { version: SourceVersion | null; problem?: string } => {
         try {
-          return sources.resolve(binding);
+          return { version: sources.resolve(binding) };
         } catch (error) {
           if (!(error instanceof SourceUnavailable)) throw error;
-          return null;
+          return {
+            version: null,
+            ...(error.reason === "problem" && { problem: error.message }),
+          };
         }
       }),
-      distinctUntilChanged((a, b) => sameVersion(a, b)),
+      distinctUntilChanged((a, b) => sameVersion(a.version, b.version) && a.problem === b.problem),
     )
-    .subscribe((version) => {
+    .subscribe(({ version, problem }) => {
       current?.abort();
       const controller = new AbortController();
       current = controller;
@@ -95,7 +99,7 @@ export function followSource({
             return loaded.table;
           }
         : null;
-      render(versionKey(version), load, version);
+      render(versionKey(version), load, version, problem);
     });
   return {
     destroy() {

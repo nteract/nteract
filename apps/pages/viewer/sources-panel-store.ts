@@ -65,6 +65,7 @@ export type SourcesPanelItem = {
   src?: string;
   media_type?: string;
   source_revision?: string;
+  derive?: import("../model/derived-source.ts").SourceDerivation;
   producer?: Record<string, unknown>;
   history?: readonly Record<string, unknown>[];
   availability: "available" | "unreadable" | "missing";

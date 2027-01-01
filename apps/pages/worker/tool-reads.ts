@@ -280,13 +280,16 @@ async function sourcesRead(
 
 /**
  * `source` with `summary` (and `text` for text sources) after its media type:
- * the summary of the Parquet asset it names now, or null without one; inline
+ * the summary of the Parquet asset it names now, or null without one or when
+ * the source is derived and has a problem, since that asset is its last good
+ * result; inline
  * text for `INLINE_SOURCE_MEDIA_TYPES` when available.
  */
 async function withSummary(
   source: {
     asset_id: string;
     media_type: string;
+    derive?: { problem?: unknown };
     producer?: unknown;
     history?: unknown;
     history_truncated?: unknown;
@@ -298,7 +301,7 @@ async function withSummary(
 ) {
   const { producer, history, history_truncated, ...current } = source;
   const summary =
-    datasetSummary && source.media_type === PARQUET_MEDIA_TYPE
+    datasetSummary && source.media_type === PARQUET_MEDIA_TYPE && !source.derive?.problem
       ? await datasetSummary(source.asset_id)
       : null;
   const content =
@@ -422,8 +425,6 @@ function mentionedUsersInPayload(body: Record<string, unknown>): string[] {
   collectList(body.blocks, "markdown");
   collectList(body.nodes, "markdown");
   collectList(body.nodes, "annotated_markdown");
-  if (Array.isArray(body.nodes))
-    for (const node of body.nodes) collectList(node?.inlines, "markdown");
   collectList(body.footnotes, "markdown");
   if (Array.isArray(body.comments)) {
     for (const thread of body.comments) {

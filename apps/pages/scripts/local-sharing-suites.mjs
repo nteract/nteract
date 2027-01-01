@@ -44,6 +44,7 @@ export const DEFAULT_SUITE = Object.freeze({
 export const SUITES = Object.freeze(
   [
     { flag: "--sources-panel", script: "scripts/sources-panel-smoke.mjs" },
+    { flag: "--derived-sources", script: "scripts/derived-sources-smoke.mjs" },
     {
       flag: "--domain-view",
       script: "scripts/domain-sharing-smoke.mjs",
