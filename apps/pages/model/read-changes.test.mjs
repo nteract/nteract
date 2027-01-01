@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
-import { ATTRIBUTION_MAX_CHANGES, changeHistory, projectReadChanges } from "./read-changes.ts";
+import { ATTRIBUTION_MAX_CHANGES, projectReadChanges } from "./read-changes.ts";
 import { projectReadContent } from "./read-content.ts";
 import { setRichMarkdown, textPath } from "./richtext.ts";
 import { richFromSource } from "./richtext-test-support.mjs";
@@ -250,12 +250,13 @@ test("a change that replaces the blocks map writes every block the delta reports
   for (const change of result.changes) assert.deepEqual(change.written_by, [0]);
 });
 
-test("exactly ATTRIBUTION_MAX_CHANGES changes are attributed; one more comes whole, without writers", () => {
+test("exactly ATTRIBUTION_MAX_CHANGES changes are attributed; one more comes whole, without writers", (t) => {
   let doc = page();
   const before = A.getHeads(doc);
   doc = A.change(doc, (draft) =>
     replaceMatch(draft, "one", { match_text: "Second", replacement: "Late" }),
   );
+  const afterEdit = A.getHeads(doc);
   for (let n = 1; n < ATTRIBUTION_MAX_CHANGES; n++)
     doc = A.change(doc, (draft) => {
       draft.counter = n;
@@ -282,6 +283,7 @@ test("exactly ATTRIBUTION_MAX_CHANGES changes are attributed; one more comes who
   });
   assert.equal(A.getChangesSince(doc, before).length, ATTRIBUTION_MAX_CHANGES + 1);
   resolved = 0;
+  const bytes = t.mock.method(A.getBackend(doc), "getChanges");
   const past = read();
   assert.equal(past.attribution, "unavailable");
   assert.equal(past.attribution_reason, "too_many_changes");
@@ -290,7 +292,15 @@ test("exactly ATTRIBUTION_MAX_CHANGES changes are attributed; one more comes who
   assert.equal(past.changes.length, 1);
   assert.equal(past.changes[0].markdown, "Late paragraph.");
   assert.ok(!("written_by" in past.changes[0]));
-  assert.deepEqual(changeHistory(doc, before), { tooMany: true });
+  assert.equal(bytes.mock.callCount(), 0);
+  doc = A.change(doc, (draft) => {
+    draft.counter++;
+  });
+  const empty = projectReadChanges(doc, { since_heads: afterEdit }, undefined, { writerOf });
+  assert.deepEqual(empty.changes, []);
+  assert.equal(empty.attribution_reason, "too_many_changes");
+  assert.equal(empty.writers, undefined);
+  assert.equal(resolved, 0);
 });
 
 test("one native paragraph edit returns only its current Markdown and revision-bound address", () => {

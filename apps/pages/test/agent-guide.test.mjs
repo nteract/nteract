@@ -17,6 +17,7 @@ import { MOVE_STATUS } from "../worker/move-page.ts";
 import { HOST_REFUSAL_CODES } from "../worker/host-busy.ts";
 import { STATUS_FALLBACK_CODES } from "../worker/project-api.ts";
 import { READ_ERROR_CODES } from "../worker/tool-reads.ts";
+import { eventDescriptors } from "../worker/mcp-event-types.ts";
 import { CHANGE_ERROR_CODES } from "../worker/tool-changes.ts";
 import { COPY_ERROR_CODES } from "../worker/dataset-copies.ts";
 import { PRODUCT_NAME } from "../shared/product.ts";
@@ -324,6 +325,19 @@ test("guide has callers send their own nonce and name revisions, never heads or 
   // A write without a revision has no fence once its receipt is gone.
   assert.match(prose, /A write that names no revision has no fence/);
   assert.match(prose, /answers resync_required/);
+});
+
+test("the reading guide and page.updated distinguish current reads from catch-up", () => {
+  const reading = agentSubGuide("/llms/reading.txt", env).replace(/\s+/g, " ");
+  assert.match(reading, /routine edit.*`section`.*`search`.*`node_ids`.*`revision` to `edit_page`/);
+  assert.match(reading, /read_page_changes.*saved revision or their writers/);
+  assert.match(reading, /resync_required.*include_content: false.*revision.*node_ids/);
+  const event = eventDescriptors(env).find(({ name }) => name === "page.updated");
+  assert.match(event.description, /own edits.*editing the same Page/);
+  assert.match(
+    event.description,
+    /read_page .*revision.*read_page_changes.*saved revision.*writers/,
+  );
 });
 
 test("guide documents account-safe onboarding and truthful listing metadata", () => {

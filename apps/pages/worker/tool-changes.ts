@@ -1,5 +1,9 @@
 import * as A from "@automerge/automerge";
-import { changeHistory, commentsChangeMode, projectReadChanges } from "../model/read-changes.ts";
+import {
+  type ChangeWriter,
+  commentsChangeMode,
+  prepareReadChanges,
+} from "../model/read-changes.ts";
 import { MAX_READ_BYTES, budgetAdvice } from "./tool-reads.ts";
 import { fitActiveNodes } from "./active-nodes.ts";
 
@@ -14,9 +18,9 @@ export type ReadChangesOptions = {
     | boolean;
   commentsDoc?: A.Doc<Record<string, unknown>> | null;
   writers?: (
-    changes: A.DecodedChange[],
+    changes: ChangeWriter[],
   ) => Promise<
-    | ((change: A.DecodedChange) => Readonly<Record<string, unknown>> | null | undefined)
+    | ((change: ChangeWriter) => Readonly<Record<string, unknown>> | null | undefined)
     | null
     | undefined
   >;
@@ -45,11 +49,10 @@ const overBudget = (maxBytes: number) =>
  * (`revisions`, as readTool takes it); a handle it no longer holds is
  * `resync_required`. The result names the current revisions as handles.
  * Oversized results fail as a whole; current heads never imply a partial delta.
- * `writers(changes)` resolves the decoded changes since the baseline to a
+ * `writers(changes)` resolves writes to the reported blocks and title to a
  * function from one change to its writer (worker/host-writers.ts
  * resolveWriters); without it the result has no
- * attribution. The changes are decoded once, after the argument and revision
- * checks, and not at all past ATTRIBUTION_MAX_CHANGES.
+ * attribution. Project the complete delta before decoding or resolving writers.
  */
 export async function readChangesTool(
   doc: A.Doc<PageDoc>,
@@ -100,18 +103,11 @@ export async function readChangesTool(
           );
     // Every argument is refused before a change is decoded.
     const comments = commentsChangeMode(record.comments);
-    const history = writers ? changeHistory(doc, since) : undefined;
-    const resolve = writers && history?.changes ? await writers(history.changes) : undefined;
     const typedCommentsDoc = commentsDoc as unknown as
       | import("@automerge/automerge").Doc<import("../model/comments.ts").CommentsDoc>
       | null
       | undefined;
-    const {
-      since_heads: _since,
-      heads: _heads,
-      comment_heads: _commentHeads,
-      ...delta
-    } = projectReadChanges(
+    const prepared = prepareReadChanges(
       doc,
       {
         since_heads: since,
@@ -120,13 +116,16 @@ export async function readChangesTool(
         max_bytes: maxBytes,
       },
       typedCommentsDoc,
-      history
-        ? {
-            history,
-            writerOf: (change) => resolve?.(change) ?? null,
-          }
-        : {},
+      !!writers,
     );
+    const resolve =
+      prepared.changes?.length && writers ? await writers(prepared.changes) : undefined;
+    const {
+      since_heads: _since,
+      heads: _heads,
+      comment_heads: _commentHeads,
+      ...delta
+    } = prepared.finish(resolve ?? undefined);
     payload = { ...delta, since_revision: record.since_revision };
   } catch (error) {
     const changeError =

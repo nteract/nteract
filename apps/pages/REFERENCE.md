@@ -4047,9 +4047,13 @@ them; a purge deletes them with the rest of `plain/`. Nothing lists
 `plain/writer/` at startup or on connect: a change read resolves the
 changes in its delta, one storage read per distinct writer.
 
-`read_page_changes` checks its arguments and baseline, then decodes the
-changes since the baseline once, and takes each change's actor and `author`
-from that decode. A host-prefixed change resolves through the record its
+`read_page_changes` checks its arguments and baselines, then projects the
+net delta. An empty or comments-only result needs no decoded Page changes
+or writer lookups. The same holds when projection requires a resync or the
+delta alone already exceeds the byte budget. For a reportable block or
+title, the reader decodes the changes in range once and resolves writers
+only for changes that touched those blocks or the title, including writes
+that were later undone. A host-prefixed change resolves through the record its
 author names (`via: "tool"`), any other through its actor's claim
 (`via: "sync"`). A host claim, an unclaimed actor, a host change without an
 author and an author without a record are `{ recorded: false }`. A browser
@@ -4072,6 +4076,12 @@ whole, with `attribution: "unavailable"`, `attribution_reason:
 "too_many_changes"` and no writers. The read never fails for this. An agent
 that wants writers reads again from a newer baseline. Past the limit the read
 counts the changes but decodes none.
+
+Within that change count, an insertion or deletion can still expand to
+many operations. Before requesting change bytes for attribution, the reader
+adds up the operation ranges in Automerge change metadata since the baseline.
+Above `ATTRIBUTION_MAX_OPS` (262,144 operations) it returns `resync_required`
+with no delta. A newer baseline excludes older operations from that count.
 
 ### Page quotas
 
@@ -4376,7 +4386,9 @@ catalog an agent reads.
 
 `from: "people"` leaves out what agents write, so an agent that answers a
 comment does not wake itself. `page.updated` has no such filter, and its
-description tells the agent not to answer it by editing the same Page.
+description warns that editing the same Page in response can trigger a loop.
+Use a focused `read_page` for current content and its revision. Use
+`read_page_changes` for catch-up or authorship from a saved revision.
 
 Neither event is a log. A thread has one inbox row, so messages close together
 arrive as one event for the newest. A Page has one content time, reported at
@@ -4626,8 +4638,9 @@ supply deleted message bodies. A revision the host no longer knows returns
 `resync_required`, and so does a change in content the host can't name by
 node id (text stored in a form this build doesn't index): one such change
 withholds the whole delta until that content is rewritten or removed. If
-resolving historical node IDs would exceed the cursor scan budget, the host
-also returns `resync_required`. Read the current outline and relevant passages
+resolving historical node IDs would exceed the cursor scan budget or
+attribution would exceed the operation budget, the host also returns
+`resync_required`. Read the current outline and relevant passages
 before saving a fresh baseline. Oversized deltas return `changes_budget_exceeded`, never
 partial success. Advance a saved revision only after consuming a successful
 response or resynchronizing with focused reads.

@@ -185,7 +185,8 @@ const TYPES = {
     title: "Page updated",
     description:
       "The title or body of a Page you own changed. A Page being edited sends at most about one a minute, for its latest change. " +
-      "Your own edits count too: don't answer this event by editing the same Page. Read what changed with read_page_changes.",
+      "Your own edits count too. Don't answer this event by editing the same Page. " +
+      "Use read_page for the current passage and its revision. Use read_page_changes to catch up from a saved revision or identify writers.",
     inputSchema: {
       type: "object",
       properties: {
