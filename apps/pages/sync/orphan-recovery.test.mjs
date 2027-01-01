@@ -123,7 +123,19 @@ for (const reject of [false, true])
             .sort();
         assert.deepEqual(hashes(await reopened.document(id)), hashes(restored));
         assert.deepEqual(await h.durableHeads(id), A.getHeads(restored));
-      } else assert.deepEqual(await h.durableHeads(id), A.getHeads(remote));
+      } else {
+        assert.deepEqual(await h.durableHeads(id), A.getHeads(remote));
+        assert.ok(
+          A.hasHeads(restored, A.getHeads(remote)),
+          "missing host history reached the replica",
+        );
+        const refused = trace.findIndex((f) => f.code === "history_capacity");
+        assert.ok(refused >= 0);
+        assert.ok(
+          trace.slice(refused + 1).every((f) => f.direction === 1 || !f.changes),
+          "catch-up is read-only",
+        );
+      }
       A.free(restored);
     } finally {
       await b.close();
