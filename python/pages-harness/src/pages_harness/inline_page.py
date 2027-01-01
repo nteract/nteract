@@ -50,10 +50,12 @@ def _format_node_text(node: dict[str, Any]) -> str:
     if isinstance(node.get("markdown"), str):
         return node["markdown"]
     ntype = node.get("type")
-    attrs = node.get("attrs") if isinstance(node.get("attrs"), dict) else {}
+    raw_attrs = node.get("attrs")
+    attrs: dict[str, Any] = raw_attrs if isinstance(raw_attrs, dict) else {}
     if ntype == "view":
         vid = attrs.get("view_id") or ""
-        summary = node.get("summary") if isinstance(node.get("summary"), dict) else {}
+        raw_summary = node.get("summary")
+        summary: dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
         title = summary.get("title")
         parts = [f"View: {vid}"]
         if title:
@@ -64,7 +66,8 @@ def _format_node_text(node: dict[str, Any]) -> str:
             parts.append(f"omitted={node['omitted']}")
         return "[" + " | ".join(parts) + "]"
     if ntype == "dataframe":
-        binding = attrs.get("binding") if isinstance(attrs.get("binding"), dict) else {}
+        raw_binding = attrs.get("binding")
+        binding: dict[str, Any] = raw_binding if isinstance(raw_binding, dict) else {}
         ref = binding.get("source_id") or attrs.get("asset_id") or ""
         title = attrs.get("title") or ref
         return f"[Dataframe: {title} | {ref}]" if ref and title != ref else f"[Dataframe: {title}]"

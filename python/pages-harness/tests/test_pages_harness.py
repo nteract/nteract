@@ -350,6 +350,8 @@ def test_format_open_page_snapshot_supports_default_annotated_nodes() -> None:
 
 
 def test_live_table_adapter_supports_annotated_nodes_readback() -> None:
+    from typing import Any, cast
+
     from pages_harness.table_adapters import COLUMNS, LiveTableAdapter
 
     class FakeTools:
@@ -375,7 +377,7 @@ def test_live_table_adapter_supports_annotated_nodes_readback() -> None:
                 "rows": [],
             }
 
-    assert LiveTableAdapter().rows(FakeTools(), "p_live") == []
+    assert LiveTableAdapter().rows(cast(Any, FakeTools()), "p_live") == []
 
 
 def test_record_library_search_and_read(tmp_path: Path) -> None:
