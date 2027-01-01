@@ -763,7 +763,11 @@ test("a browser t: state write gets page_recovery_blocked while the page recover
   assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
   const peer = await h.connectPeer(h.host);
 
-  h.host.recoveryBlocked = { code: "page_recovery_blocked", pending: true, message: "A pending edit exceeds this Page's history capacity." };
+  h.host.recoveryBlocked = {
+    code: "page_recovery_blocked",
+    pending: true,
+    message: "A pending edit exceeds this Page's history capacity.",
+  };
   const blocked = await peer.sendState({
     view_id: "scatter",
     state_since: { threshold: 1 },
