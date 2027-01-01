@@ -1,0 +1,773 @@
+{
+  "vars": [
+    "seeded",
+    "sawOfferOk",
+    "configMissing",
+    "lastDbMutated",
+    "clock",
+    "lastToken",
+    "secret",
+    "org",
+    "lastAction",
+    "invitation",
+    "lastResponse",
+    "mbt::actionTaken",
+    "mbt::nondetPicks"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "seeded": false,
+      "sawOfferOk": false,
+      "configMissing": false,
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "0"
+      },
+      "lastToken": "",
+      "secret": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "org": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "lastAction": {
+        "tag": "ActNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "invitation": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "init",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "sc": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "tok": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "seeded": true,
+      "sawOfferOk": false,
+      "configMissing": false,
+      "lastDbMutated": true,
+      "clock": {
+        "#bigint": "0"
+      },
+      "lastToken": "",
+      "secret": {
+        "tag": "Some",
+        "value": {
+          "kind": {
+            "tag": "KindInvitation",
+            "value": {
+              "#tup": []
+            }
+          },
+          "expiresAt": {
+            "#bigint": "2"
+          },
+          "revokedAt": {
+            "tag": "None",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "org": {
+        "tag": "Some",
+        "value": {
+          "id": {
+            "#bigint": "1"
+          },
+          "name": "Acme"
+        }
+      },
+      "lastAction": {
+        "tag": "ActEnv",
+        "value": {
+          "#tup": []
+        }
+      },
+      "invitation": {
+        "tag": "Some",
+        "value": {
+          "invType": {
+            "tag": "InvMember",
+            "value": {
+              "#tup": []
+            }
+          },
+          "numInvites": {
+            "#bigint": "1"
+          },
+          "uses": {
+            "#bigint": "0"
+          },
+          "boundOrg": {
+            "tag": "Some",
+            "value": {
+              "orgId": {
+                "#bigint": "1"
+              },
+              "role": {
+                "tag": "OrgAdmin",
+                "value": {
+                  "#tup": []
+                }
+              }
+            }
+          }
+        }
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "seedScenario",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "sc": {
+          "tag": "Some",
+          "value": {
+            "tag": "SeedOrgAdmin",
+            "value": {
+              "#tup": []
+            }
+          }
+        },
+        "tok": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "seeded": true,
+      "sawOfferOk": false,
+      "configMissing": false,
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "1"
+      },
+      "lastToken": "",
+      "secret": {
+        "tag": "Some",
+        "value": {
+          "kind": {
+            "tag": "KindInvitation",
+            "value": {
+              "#tup": []
+            }
+          },
+          "expiresAt": {
+            "#bigint": "2"
+          },
+          "revokedAt": {
+            "tag": "None",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "org": {
+        "tag": "Some",
+        "value": {
+          "id": {
+            "#bigint": "1"
+          },
+          "name": "Acme"
+        }
+      },
+      "lastAction": {
+        "tag": "ActEnv",
+        "value": {
+          "#tup": []
+        }
+      },
+      "invitation": {
+        "tag": "Some",
+        "value": {
+          "invType": {
+            "tag": "InvMember",
+            "value": {
+              "#tup": []
+            }
+          },
+          "numInvites": {
+            "#bigint": "1"
+          },
+          "uses": {
+            "#bigint": "0"
+          },
+          "boundOrg": {
+            "tag": "Some",
+            "value": {
+              "orgId": {
+                "#bigint": "1"
+              },
+              "role": {
+                "tag": "OrgAdmin",
+                "value": {
+                  "#tup": []
+                }
+              }
+            }
+          }
+        }
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "advanceClock",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "sc": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "tok": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "seeded": true,
+      "sawOfferOk": false,
+      "configMissing": false,
+      "lastDbMutated": true,
+      "clock": {
+        "#bigint": "1"
+      },
+      "lastToken": "",
+      "secret": {
+        "tag": "Some",
+        "value": {
+          "kind": {
+            "tag": "KindInvitation",
+            "value": {
+              "#tup": []
+            }
+          },
+          "expiresAt": {
+            "#bigint": "2"
+          },
+          "revokedAt": {
+            "tag": "None",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "org": {
+        "tag": "Some",
+        "value": {
+          "id": {
+            "#bigint": "1"
+          },
+          "name": "Acme"
+        }
+      },
+      "lastAction": {
+        "tag": "ActEnv",
+        "value": {
+          "#tup": []
+        }
+      },
+      "invitation": {
+        "tag": "Some",
+        "value": {
+          "invType": {
+            "tag": "InvMember",
+            "value": {
+              "#tup": []
+            }
+          },
+          "numInvites": {
+            "#bigint": "1"
+          },
+          "uses": {
+            "#bigint": "1"
+          },
+          "boundOrg": {
+            "tag": "Some",
+            "value": {
+              "orgId": {
+                "#bigint": "1"
+              },
+              "role": {
+                "tag": "OrgAdmin",
+                "value": {
+                  "#tup": []
+                }
+              }
+            }
+          }
+        }
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "redeemExternally",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "sc": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "tok": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "seeded": true,
+      "sawOfferOk": false,
+      "configMissing": false,
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "2"
+      },
+      "lastToken": "",
+      "secret": {
+        "tag": "Some",
+        "value": {
+          "kind": {
+            "tag": "KindInvitation",
+            "value": {
+              "#tup": []
+            }
+          },
+          "expiresAt": {
+            "#bigint": "2"
+          },
+          "revokedAt": {
+            "tag": "None",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "org": {
+        "tag": "Some",
+        "value": {
+          "id": {
+            "#bigint": "1"
+          },
+          "name": "Acme"
+        }
+      },
+      "lastAction": {
+        "tag": "ActEnv",
+        "value": {
+          "#tup": []
+        }
+      },
+      "invitation": {
+        "tag": "Some",
+        "value": {
+          "invType": {
+            "tag": "InvMember",
+            "value": {
+              "#tup": []
+            }
+          },
+          "numInvites": {
+            "#bigint": "1"
+          },
+          "uses": {
+            "#bigint": "1"
+          },
+          "boundOrg": {
+            "tag": "Some",
+            "value": {
+              "orgId": {
+                "#bigint": "1"
+              },
+              "role": {
+                "tag": "OrgAdmin",
+                "value": {
+                  "#tup": []
+                }
+              }
+            }
+          }
+        }
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "advanceClock",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "sc": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "tok": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 5
+      },
+      "seeded": true,
+      "sawOfferOk": false,
+      "configMissing": false,
+      "lastDbMutated": true,
+      "clock": {
+        "#bigint": "2"
+      },
+      "lastToken": "",
+      "secret": {
+        "tag": "Some",
+        "value": {
+          "kind": {
+            "tag": "KindInvitation",
+            "value": {
+              "#tup": []
+            }
+          },
+          "expiresAt": {
+            "#bigint": "2"
+          },
+          "revokedAt": {
+            "tag": "None",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "org": {
+        "tag": "Some",
+        "value": {
+          "id": {
+            "#bigint": "1"
+          },
+          "name": "Acme"
+        }
+      },
+      "lastAction": {
+        "tag": "ActEnv",
+        "value": {
+          "#tup": []
+        }
+      },
+      "invitation": {
+        "tag": "Some",
+        "value": {
+          "invType": {
+            "tag": "InvMember",
+            "value": {
+              "#tup": []
+            }
+          },
+          "numInvites": {
+            "#bigint": "2"
+          },
+          "uses": {
+            "#bigint": "1"
+          },
+          "boundOrg": {
+            "tag": "Some",
+            "value": {
+              "orgId": {
+                "#bigint": "1"
+              },
+              "role": {
+                "tag": "OrgAdmin",
+                "value": {
+                  "#tup": []
+                }
+              }
+            }
+          }
+        }
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "raiseNumInvites",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "sc": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "tok": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 6
+      },
+      "seeded": true,
+      "sawOfferOk": false,
+      "configMissing": false,
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "2"
+      },
+      "lastToken": "tok_present",
+      "secret": {
+        "tag": "Some",
+        "value": {
+          "kind": {
+            "tag": "KindInvitation",
+            "value": {
+              "#tup": []
+            }
+          },
+          "expiresAt": {
+            "#bigint": "2"
+          },
+          "revokedAt": {
+            "tag": "None",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "org": {
+        "tag": "Some",
+        "value": {
+          "id": {
+            "#bigint": "1"
+          },
+          "name": "Acme"
+        }
+      },
+      "lastAction": {
+        "tag": "ActDenied",
+        "value": {
+          "tag": "DeniedExpired",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "invitation": {
+        "tag": "Some",
+        "value": {
+          "invType": {
+            "tag": "InvMember",
+            "value": {
+              "#tup": []
+            }
+          },
+          "numInvites": {
+            "#bigint": "2"
+          },
+          "uses": {
+            "#bigint": "1"
+          },
+          "boundOrg": {
+            "tag": "Some",
+            "value": {
+              "orgId": {
+                "#bigint": "1"
+              },
+              "role": {
+                "tag": "OrgAdmin",
+                "value": {
+                  "#tup": []
+                }
+              }
+            }
+          }
+        }
+      },
+      "lastResponse": {
+        "tag": "RespErr",
+        "value": {
+          "status": {
+            "#bigint": "403"
+          },
+          "code": {
+            "tag": "ErrInvalidInvitation",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "mbt::actionTaken": "preRegister",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "sc": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "tok": {
+          "tag": "Some",
+          "value": "tok_present"
+        }
+      }
+    }
+  ]
+}

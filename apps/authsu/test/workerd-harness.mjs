@@ -391,7 +391,10 @@ export async function withWorkerd(opts, fn) {
       () => stderr,
     );
     // Trigger D1 sqlite file creation once, then apply the flat schema via node:sqlite.
-    const unmigrated = await fetch(`${origin}/api/first-run`, { method: "POST" });
+    const unmigrated = await fetch(`${origin}/api/first-run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    });
     assert.equal(unmigrated.status, 503);
 
     const dbPath = findD1SqliteFile(projectDir);

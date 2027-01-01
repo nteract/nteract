@@ -5,6 +5,7 @@
 
 pub mod apierr;
 pub mod cors;
+pub mod strict;
 
 pub use apierr::{ApiError, ErrorKind};
 
@@ -190,6 +191,12 @@ pub struct RequestMeta {
     /// Cloudflare request ID (`Cf-Ray`), if present.
     #[serde(default)]
     pub cf_ray: Option<String>,
+    /// Client IP (`CF-Connecting-IP`), if present.
+    #[serde(default)]
+    pub cf_connecting_ip: Option<String>,
+    /// Cloudflare country code (`CF-IPCountry`), if present.
+    #[serde(default)]
+    pub cf_ipcountry: Option<String>,
     /// Request `User-Agent`, if present.
     #[serde(default)]
     pub user_agent: Option<String>,
@@ -209,6 +216,8 @@ impl RequestMeta {
             access_control_request_headers: None,
             authorization: Vec::new(),
             cf_ray: None,
+            cf_connecting_ip: None,
+            cf_ipcountry: None,
             user_agent: None,
         }
     }

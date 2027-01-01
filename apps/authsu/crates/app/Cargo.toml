@@ -12,11 +12,16 @@ authsu-http = { path = "../http" }
 authsu-input = { path = "../input" }
 authsu-policy = { path = "../policy" }
 authsu-store = { path = "../store" }
+base64 = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
+p256 = { workspace = true }
 rusqlite = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 
 [lints]
 workspace = true

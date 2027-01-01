@@ -6,6 +6,7 @@
 //!
 //! This crate has no dependency on `authsu-http`, `authsu-auth`, or features.
 
+pub mod accounts;
 pub mod firstrun;
 
 use std::borrow::Cow;
@@ -15,11 +16,19 @@ use std::pin::Pin;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use accounts::{
+    create_account_statements, decode_create_account, decode_invitation_offer,
+    decode_redeemable_invitation_type, invitation_offer_statement,
+    redeemable_invitation_type_statement, InvitationOffer, InvitedOrg, NewAccount,
+    RegisterAuditClient, CODE_INVITATION_CHECK_FAILED, CODE_INVITATION_CHECK_REJECTED,
+    CODE_REGISTRATION_ACCEPT_FAILED, CODE_REGISTRATION_ACCEPT_REJECTED, EVENT_ACCOUNT_REGISTER,
+};
 pub use authsu_policy::firstrun::FirstRunState;
 pub use firstrun::{
     decode_first_run_state, decode_promote_first_run, first_run_state_statement,
     promote_first_run_statements, PromoteFirstRunOutcome, CODE_FIRST_RUN_CHECK_FAILED,
-    CODE_FIRST_RUN_CHECK_REJECTED, FIRST_RUN_INVITATION_TTL_SECS, INVITATION_FIRST_RUN,
+    CODE_FIRST_RUN_CHECK_REJECTED, FIRST_RUN_INVITATION_LABEL, FIRST_RUN_INVITATION_TTL_SECS,
+    INVITATION_FIRST_RUN,
 };
 
 /// Failure returned by a [`BatchExec`] port implementation.
@@ -225,6 +234,52 @@ impl OpMeta {
         }
     }
 
+    /// Map a [`BatchExecError`] into a classified [`StoreError`] for a write
+    /// operation where `UNIQUE`, `PRIMARY KEY`, and `NOT NULL` are conflicts,
+    /// other constraint errors are defects, and transport/protocol errors are
+    /// transient unavailability.
+    #[must_use]
+    pub fn classify_write_error(self, err: BatchExecError) -> StoreError {
+        match err {
+            BatchExecError::Protocol(msg) => self.unavailable(msg),
+            BatchExecError::Database(raw) => match classify_sqlite_error(&raw) {
+                BatchFailure::Conflict(cause) => StoreError::Conflict { cause },
+                BatchFailure::Rejected(msg) => self.defect(msg),
+                BatchFailure::Unavailable(msg) => self.unavailable(msg),
+            },
+        }
+    }
+
+    /// Decode a single-statement read returning zero or one row.
+    pub fn decode_optional_single_row<T>(
+        self,
+        outcome: Result<Vec<BatchResult>, BatchExecError>,
+        decode: impl FnOnce(&mut RowDecoder<'_>) -> Result<T, RowDecodeError>,
+    ) -> Result<Option<T>, StoreError> {
+        let results = outcome.map_err(|err| self.classify_read_error(err))?;
+
+        let [result] = results.as_slice() else {
+            return Err(self.defect(format!(
+                "batch returned {} results, expected 1",
+                results.len()
+            )));
+        };
+
+        match result.rows.as_slice() {
+            [] => Ok(None),
+            [row] => {
+                let mut decoder = RowDecoder::new(row);
+                let value = decode(&mut decoder).map_err(|e| self.defect(e.to_string()))?;
+                decoder.finish().map_err(|e| self.defect(e.to_string()))?;
+                Ok(Some(value))
+            }
+            rows => Err(self.defect(format!(
+                "statement returned {} rows, expected 0 or 1",
+                rows.len()
+            ))),
+        }
+    }
+
     /// Decode a single-statement, single-row read batch outcome and verify that
     /// every column in the row was consumed.
     pub fn decode_single_row<T>(
@@ -313,6 +368,33 @@ impl<'a> RowDecoder<'a> {
         Ok((index, value))
     }
 
+    /// Decode a NOT NULL `TEXT` column.
+    pub fn text(&mut self) -> Result<String, RowDecodeError> {
+        let (index, value) = self.next_value()?;
+        match value {
+            SqlValue::Text(s) => Ok(s.clone()),
+            other => Err(RowDecodeError::TypeMismatch {
+                index,
+                expected: "text",
+                actual: other.kind().to_owned(),
+            }),
+        }
+    }
+
+    /// Decode a nullable `TEXT` column.
+    pub fn opt_text(&mut self) -> Result<Option<String>, RowDecodeError> {
+        let (index, value) = self.next_value()?;
+        match value {
+            SqlValue::Null => Ok(None),
+            SqlValue::Text(s) => Ok(Some(s.clone())),
+            other => Err(RowDecodeError::TypeMismatch {
+                index,
+                expected: "text or null",
+                actual: other.kind().to_owned(),
+            }),
+        }
+    }
+
     /// Decode a NOT NULL `INTEGER` column.
     pub fn integer(&mut self) -> Result<i64, RowDecodeError> {
         let (index, value) = self.next_value()?;
@@ -395,12 +477,22 @@ mod tests {
             SqlValue::Integer(42),
             SqlValue::Integer(0),
             SqlValue::Integer(1),
+            SqlValue::Text("hello".to_owned()),
+            SqlValue::Null,
         ];
         let mut dec = RowDecoder::new(&row);
         assert_eq!(dec.integer()?, 42);
         assert!(!dec.boolean()?);
         assert!(dec.boolean()?);
+        assert_eq!(dec.opt_text()?, Some("hello".to_owned()));
+        assert_eq!(dec.opt_text()?, None);
         dec.finish()?;
+
+        let mut bad_opt = RowDecoder::new(&[SqlValue::Integer(7)]);
+        assert!(matches!(
+            bad_opt.opt_text(),
+            Err(RowDecodeError::TypeMismatch { index: 0, .. })
+        ));
 
         let mut short = RowDecoder::new(&[SqlValue::Integer(1)]);
         assert!(short.boolean()?);
@@ -425,5 +517,86 @@ mod tests {
             Err(RowDecodeError::TypeMismatch { index: 0, .. })
         ));
         Ok(())
+    }
+
+    #[test]
+    fn classify_write_error_maps_all_failure_variants() {
+        use super::{BatchExecError, OpMeta, StoreError};
+
+        const OP: OpMeta = OpMeta {
+            failed_code: "op_failed",
+            rejected_code: "op_rejected",
+            unavailable_message: "try later",
+        };
+
+        let cases = [
+            (
+                "unique",
+                BatchExecError::Database("SQLITE_CONSTRAINT_UNIQUE: secrets.hash".to_owned()),
+                StoreError::Conflict {
+                    cause: "SQLITE_CONSTRAINT_UNIQUE: secrets.hash".to_owned(),
+                },
+            ),
+            (
+                "primary key",
+                BatchExecError::Database("SQLITE_CONSTRAINT_PRIMARYKEY: secrets.id".to_owned()),
+                StoreError::Conflict {
+                    cause: "SQLITE_CONSTRAINT_PRIMARYKEY: secrets.id".to_owned(),
+                },
+            ),
+            (
+                "not null",
+                BatchExecError::Database("SQLITE_CONSTRAINT_NOTNULL: invitations.type".to_owned()),
+                StoreError::Conflict {
+                    cause: "SQLITE_CONSTRAINT_NOTNULL: invitations.type".to_owned(),
+                },
+            ),
+            (
+                "check",
+                BatchExecError::Database("SQLITE_CONSTRAINT_CHECK: invitations".to_owned()),
+                StoreError::Defect {
+                    code: "op_rejected",
+                    cause: "SQLITE_CONSTRAINT_CHECK: invitations".to_owned(),
+                },
+            ),
+            (
+                "foreign key",
+                BatchExecError::Database("SQLITE_CONSTRAINT_FOREIGNKEY".to_owned()),
+                StoreError::Defect {
+                    code: "op_rejected",
+                    cause: "SQLITE_CONSTRAINT_FOREIGNKEY".to_owned(),
+                },
+            ),
+            (
+                "generic constraint",
+                BatchExecError::Database("SQLITE_CONSTRAINT: trigger".to_owned()),
+                StoreError::Defect {
+                    code: "op_rejected",
+                    cause: "SQLITE_CONSTRAINT: trigger".to_owned(),
+                },
+            ),
+            (
+                "transient db error",
+                BatchExecError::Database("D1_ERROR: overloaded".to_owned()),
+                StoreError::Unavailable {
+                    code: "op_failed",
+                    message: "try later",
+                    cause: "D1_ERROR: overloaded".to_owned(),
+                },
+            ),
+            (
+                "protocol error",
+                BatchExecError::Protocol("decode batch result".to_owned()),
+                StoreError::Unavailable {
+                    code: "op_failed",
+                    message: "try later",
+                    cause: "decode batch result".to_owned(),
+                },
+            ),
+        ];
+
+        for (name, input, expected) in cases {
+            assert_eq!(OP.classify_write_error(input), expected, "case {name:?}");
+        }
     }
 }

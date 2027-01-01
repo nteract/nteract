@@ -7,7 +7,17 @@ use std::fmt;
 use std::net::Ipv6Addr;
 use std::str::FromStr;
 
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
 use thiserror::Error;
+
+/// Worker secret holding the root HMAC key material.
+pub const SECRET_HMAC: &str = "AUTH_HMAC_SECRET";
+
+/// Shortest accepted `AUTH_HMAC_SECRET` in bytes.
+pub const MIN_SECRET_LEN: usize = 32;
+
+const REGISTRATION_CONTEXT: &str = "authsu/registration-challenge/v1";
 
 /// Worker secret holding the first-run invitation token.
 pub const SECRET_FIRST_RUN: &str = "FIRST_RUN_SECRET";
@@ -209,6 +219,93 @@ fn validate_port(port: &str) -> Result<(), OriginError> {
 pub fn allowed_ui_origin(env: &dyn Env) -> Option<Origin> {
     let raw = env.get(VAR_UI_ORIGIN)?;
     Origin::parse(&raw).ok()
+}
+
+/// WebAuthn relying party configuration derived from `UI_ORIGIN`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelyingParty {
+    /// RP ID (`UI_ORIGIN` hostname without scheme or port).
+    pub id: String,
+    /// Exact origin allowed for WebAuthn ceremonies (`UI_ORIGIN`).
+    pub origin: String,
+}
+
+/// Validated deployment configuration loaded per request for registration.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AppConfig {
+    /// Derived 32-byte HMAC key for registration challenges.
+    pub registration_key: [u8; 32],
+    /// Worker origin (`API_ORIGIN`).
+    pub api: Origin,
+    /// UI origin (`UI_ORIGIN`).
+    pub ui: Origin,
+    /// Relying party (`id = ui.host()`, `origin = ui.as_str()`).
+    pub rp: RelyingParty,
+    /// Display name shown by the browser (`ui.host()`).
+    pub rp_name: String,
+}
+
+impl fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppConfig")
+            .field("registration_key", &"[REDACTED]")
+            .field("api", &self.api)
+            .field("ui", &self.ui)
+            .field("rp", &self.rp)
+            .field("rp_name", &self.rp_name)
+            .finish()
+    }
+}
+
+/// Deployment configuration errors matching `internal/config/config.go`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ConfigError {
+    /// `AUTH_HMAC_SECRET` is unset or shorter than [`MIN_SECRET_LEN`].
+    #[error("signing secret is missing or too short")]
+    MissingSecret,
+    /// `API_ORIGIN` or `UI_ORIGIN` is missing or not a canonical bare origin.
+    #[error("{0}: origin configuration is missing or invalid")]
+    InvalidOrigin(&'static str),
+}
+
+/// Read and validate `AUTH_HMAC_SECRET`, `API_ORIGIN`, and `UI_ORIGIN` from `env`.
+pub fn load_config(env: &dyn Env) -> Result<AppConfig, ConfigError> {
+    let secret = env.get(SECRET_HMAC).ok_or(ConfigError::MissingSecret)?;
+    if secret.len() < MIN_SECRET_LEN {
+        return Err(ConfigError::MissingSecret);
+    }
+
+    let api = env
+        .get(VAR_API_ORIGIN)
+        .ok_or(ConfigError::InvalidOrigin(VAR_API_ORIGIN))?;
+    let api = Origin::parse(&api).map_err(|_| ConfigError::InvalidOrigin(VAR_API_ORIGIN))?;
+
+    let ui = env
+        .get(VAR_UI_ORIGIN)
+        .ok_or(ConfigError::InvalidOrigin(VAR_UI_ORIGIN))?;
+    let ui = Origin::parse(&ui).map_err(|_| ConfigError::InvalidOrigin(VAR_UI_ORIGIN))?;
+
+    let rp = RelyingParty {
+        id: ui.host().to_owned(),
+        origin: ui.as_str().to_owned(),
+    };
+    let rp_name = ui.host().to_owned();
+
+    Ok(AppConfig {
+        registration_key: derive_key(secret.as_bytes(), REGISTRATION_CONTEXT),
+        api,
+        ui,
+        rp,
+        rp_name,
+    })
+}
+
+fn derive_key(root: &[u8], context: &str) -> [u8; 32] {
+    // HMAC accepts any key length; `new_from_slice` is infallible for HMAC.
+    #[allow(clippy::expect_used)]
+    let mut mac = Hmac::<Sha256>::new_from_slice(root).expect("HMAC accepts any key length");
+    mac.update(context.as_bytes());
+    mac.finalize().into_bytes().into()
 }
 
 #[cfg(test)]
