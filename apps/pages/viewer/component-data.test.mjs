@@ -9,15 +9,12 @@ import {
   reduceSteps,
 } from "./component-data.ts";
 import { componentView$, drawComponent } from "./wordgard-components.ts";
-<<<<<<< HEAD
 import { createLocalViewState } from "./local-view-state.ts";
 import { clearLocalView, patchLocalView } from "./local-view-state-view.ts";
 import { channelStateKey } from "../shared/view-state.ts";
-=======
 import { ProfileClient } from "./profile-client.ts";
 import { createPageMentionContext } from "./mention-context.ts";
 import { agentPictureKey } from "../shared/agent-avatars.ts";
->>>>>>> 5ab5c28d9 (feat(pages): add inline User and Agent mention components)
 
 test("a channel Stat follows only its live numeric value, including zero and reset", () => {
   const stateDoc$ = new BehaviorSubject(undefined);
