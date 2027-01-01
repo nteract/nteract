@@ -4,9 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TABLE_LEASE_MS } from "../shared/table-frames.ts";
-import { sockets, tableStorage } from "./table-fixture.mjs";
+import { sockets, tableStorage, tableWorld } from "./table-fixture.mjs";
+import worker from "./index.ts";
 import { LiveTable } from "./table-host.ts";
-import { newTableId, placeInsertedTables, tableRoute, tableTool } from "./table-tools.ts";
+import { newTableId, placeInsertedTables, tableTool } from "./table-tools.ts";
 
 const page = (n) => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
 const [A, B, C] = [page(1), page(2), page(3)];
@@ -272,43 +273,44 @@ test("a create replay on another Page gets a conflict, not a placement", async (
 
 test("a tab gets the table and each change, and nothing once its lease is over", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
-  const w = world(t, { [A]: { ada: "write", rob: "read" }, [B]: { ada: "write" } });
-  const table_id = await w.make("ada", A);
+  const w = await tableWorld(t);
+  const A = await w.page("A");
+  const B = await w.page("B");
+  await w.role(A, "viewer", w.member);
+  const table_id = await w.makeOk("owner", A);
   const opened = sockets(t);
-  const open = async (who, query = "") => {
-    const path = `/api/tables/${table_id}/live`;
-    const request = new Request(`https://pages.test${path}${query}`, {
-      headers: { upgrade: "websocket", ...(who && { authorization: who }) },
-    });
-    await tableRoute(request, w.env, path, async () => 250);
-    return opened.at(-1);
-  };
+  const open = (who, query = "") => w.watch(opened, who, table_id, query);
   const kinds = ({ sent }) => sent.map((frame) => frame.t);
-  const rob = await open("rob", `?page=${A}`);
+  const rob = await open("member", `?page=${A}`);
   assert.deepEqual(kinds(rob), ["hello", "table", "rows", "ready"]);
   assert.deepEqual(
     [rob.sent[0].can_write, rob.sent[0].owner, rob.sent[0].can_open, rob.sent[0].placed],
     [false, false, true, true],
   );
-  const unplaced = await open("ada", `?page=${B}`);
+  const unplaced = await open("owner", `?page=${B}`);
   assert.deepEqual(
     [unplaced.sent[0].placed, unplaced.sent[0].owner],
     [false, true],
     "a pasted node says the Page doesn't show it",
   );
-  await w.tool("ada", "edit_table", { table_id, title: "Two" });
+  await w.edit("owner", table_id, { title: "Two" });
   assert.deepEqual(rob.sent.at(-1), { t: "change", seq: 2, change: { title: "Two" } });
-  assert.deepEqual(kinds(await open("rob", "?since=1")), ["hello", "missed", "ready"]);
-  assert.deepEqual(kinds(await open("rob", "?since=99")), ["hello", "table", "rows", "ready"]);
+  assert.deepEqual(kinds(await open("member", "?since=1")), ["hello", "missed", "ready"]);
+  assert.deepEqual(kinds(await open("member", "?since=99")), ["hello", "table", "rows", "ready"]);
 
   t.mock.timers.tick(TABLE_LEASE_MS);
   const before = rob.sent.length;
-  await w.tool("ada", "edit_table", { table_id, title: "Three" });
+  await w.edit("owner", table_id, { title: "Three" });
   assert.equal(rob.sent.length, before, "nothing after the lease");
   assert.equal(rob.closed, 4408);
 
-  const eve = await open("eve");
+  const eve = await open("stranger");
   assert.deepEqual([kinds(eve), eve.sent[0].status, eve.closed], [["refused"], 404, 4403]);
-  const nobody = await open(undefined);
-  assert.equal(nobody.sent[0].status, 401);
+  const nobody = await worker.fetch(
+    new Request(`https://pages.invalid/api/tables/${table_id}/live`, {
+      headers: { upgrade: "websocket" },
+    }),
+    w.env,
+  );
+  assert.equal(nobody.status, 401);
 });
