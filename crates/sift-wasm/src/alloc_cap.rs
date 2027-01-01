@@ -180,6 +180,15 @@ pub fn set_allocation_cap(bytes: f64) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Bytes that can still be allocated under the cap; everything when there is
+/// none. For work that can refuse with a reason instead of aborting.
+pub(crate) fn headroom() -> usize {
+    match ALLOCATOR.counter.cap.load(Ordering::Relaxed) {
+        0 => usize::MAX,
+        cap => cap.saturating_sub(ALLOCATOR.counter.live()),
+    }
+}
+
 /// Live heap bytes right now.
 #[wasm_bindgen]
 pub fn allocated_bytes() -> f64 {

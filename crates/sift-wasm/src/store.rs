@@ -29,8 +29,8 @@ const MAX_INLINE_BINARY_BYTES: usize = 512;
 
 /// A loaded dataset stored in WASM memory.
 pub(crate) struct DataStore {
-    schema: Option<Arc<arrow::datatypes::Schema>>,
-    batches: Vec<RecordBatch>,
+    pub(crate) schema: Option<Arc<arrow::datatypes::Schema>>,
+    pub(crate) batches: Vec<RecordBatch>,
     /// Prefix sum of batch row counts for O(log n) row→batch lookup
     batch_offsets: Vec<usize>,
     total_rows: usize,
@@ -469,7 +469,7 @@ pub(crate) fn batches_snapshot(handle: u32) -> Vec<RecordBatch> {
     })
 }
 
-fn with_store<F, R>(handle: u32, f: F) -> Result<R, String>
+pub(crate) fn with_store<F, R>(handle: u32, f: F) -> Result<R, String>
 where
     F: FnOnce(&DataStore) -> R,
 {
@@ -2292,7 +2292,7 @@ fn compact_nested_views(batch: &RecordBatch) -> Result<RecordBatch, String> {
 /// Fast path: a batch with no view types is returned as `batch.clone()`.
 ///
 /// See nteract/nteract#1853.
-fn downgrade_view_types(batch: &RecordBatch) -> Result<RecordBatch, String> {
+pub(crate) fn downgrade_view_types(batch: &RecordBatch) -> Result<RecordBatch, String> {
     use arrow::datatypes::{Field, Schema};
     use std::sync::Arc;
 

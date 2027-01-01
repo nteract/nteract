@@ -101,10 +101,10 @@ where
     }
 }
 
-/// Extract a single string value at `row` from a `Utf8`, `LargeUtf8`, or
+/// The string value at `row` of a `Utf8`, `LargeUtf8`, `Utf8View`, or
 /// dictionary-encoded-with-string-values column. Returns `None` for null,
-/// unhandled types, or a downcast mismatch.
-pub fn string_at(column: &dyn Array, row: usize) -> Option<String> {
+/// a null dictionary value, unhandled types, or a row past the end.
+pub fn str_at(column: &dyn Array, row: usize) -> Option<&str> {
     if row >= column.len() || column.is_null(row) {
         return None;
     }
@@ -112,37 +112,29 @@ pub fn string_at(column: &dyn Array, row: usize) -> Option<String> {
         DataType::Utf8 => column
             .as_any()
             .downcast_ref::<StringArray>()
-            .map(|a| a.value(row).to_string()),
+            .map(|a| a.value(row)),
         DataType::LargeUtf8 => column
             .as_any()
             .downcast_ref::<LargeStringArray>()
-            .map(|a| a.value(row).to_string()),
+            .map(|a| a.value(row)),
         DataType::Utf8View => column
             .as_any()
             .downcast_ref::<StringViewArray>()
-            .map(|a| a.value(row).to_string()),
+            .map(|a| a.value(row)),
         DataType::Dictionary(_, _) => {
-            let dict_arr = column.as_any_dictionary();
-            let keys = dict_arr.keys();
-            let values = dict_arr.values();
-            let key = dict_key_at(keys, row)?;
-            if let Some(str_values) = values.as_any().downcast_ref::<StringArray>() {
-                if key < str_values.len() {
-                    return Some(str_values.value(key).to_string());
-                }
-            } else if let Some(str_values) = values.as_any().downcast_ref::<LargeStringArray>() {
-                if key < str_values.len() {
-                    return Some(str_values.value(key).to_string());
-                }
-            } else if let Some(str_values) = values.as_any().downcast_ref::<StringViewArray>() {
-                if key < str_values.len() {
-                    return Some(str_values.value(key).to_string());
-                }
-            }
-            None
+            let dictionary = column.as_any_dictionary();
+            str_at(
+                dictionary.values().as_ref(),
+                dict_key_at(dictionary.keys(), row)?,
+            )
         }
         _ => None,
     }
+}
+
+/// [`str_at`], owned.
+pub fn string_at(column: &dyn Array, row: usize) -> Option<String> {
+    str_at(column, row).map(str::to_string)
 }
 
 #[cfg(test)]
