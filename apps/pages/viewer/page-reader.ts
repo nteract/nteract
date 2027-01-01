@@ -121,6 +121,7 @@ export async function openPageReader({
   signal,
   href = globalThis.location.href,
   catchUpMs = PAGE_READER_CATCH_UP_MS,
+  awaitState = false,
   connect = (url, init) => request(url, init),
 }: {
   pageId: string;
@@ -130,6 +131,7 @@ export async function openPageReader({
   signal: AbortSignal;
   href?: string;
   catchUpMs?: number;
+  awaitState?: boolean;
   connect?: (url: string, init: RequestInit) => Promise<unknown>;
 }): Promise<PageReader> {
   const answer = await connect(connectUrl(pageId), { signal });
@@ -154,6 +156,7 @@ export async function openPageReader({
     until,
     signal,
     catchUpMs,
+    awaitState,
   });
 }
 

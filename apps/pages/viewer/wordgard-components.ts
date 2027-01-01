@@ -223,15 +223,18 @@ export function drawComponent(dom: HTMLElement, component: PageComponent, view: 
   dom.dataset.component = component.name;
   if (view.state === "waiting") {
     dom.replaceChildren();
+    dom.setAttribute("role", "img");
     dom.setAttribute("aria-label", `${component.name} loading`);
     dom.removeAttribute("title");
     return;
   }
   const label = view.state === "drawn" ? view.shape.label : view.message;
   if (view.state === "drawn" && view.shape.kind === "text") {
+    dom.removeAttribute("role");
     dom.removeAttribute("aria-label");
     dom.removeAttribute("title");
   } else {
+    dom.setAttribute("role", "img");
     dom.setAttribute("aria-label", label);
     dom.title = label;
   }
@@ -265,7 +268,6 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
     const dom = document.createElement("span");
     dom.className = "pages-component-figure";
     const component = parseComponentParam(param);
-    if (component?.name !== "Text") dom.setAttribute("role", "img");
     if (component) drawComponent(dom, component, { state: "waiting" });
     return dom;
   },

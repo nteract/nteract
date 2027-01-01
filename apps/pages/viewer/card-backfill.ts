@@ -518,6 +518,7 @@ export async function backfillCard(
         signal,
         views: reader.views,
         sources: reader.sources,
+        stateDoc$: reader.stateDoc$,
         accept: acceptFirstScreen,
       });
     } catch (error) {
@@ -624,6 +625,7 @@ export function startCardBackfill({
           openPageReader({
             ...options,
             owner: true,
+            awaitState: true,
             until: async (doc) => (await pageCard(doc as never)).card_hash === cardHash,
           }),
         draw: (options) =>

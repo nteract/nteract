@@ -8,7 +8,7 @@ import {
   formatStat,
   reduceSteps,
 } from "./component-data.ts";
-import { componentView$ } from "./wordgard-components.ts";
+import { componentView$, drawComponent } from "./wordgard-components.ts";
 
 test("a channel Stat follows only its live numeric value, including zero and reset", () => {
   const stateDoc$ = new BehaviorSubject(undefined);
@@ -217,6 +217,53 @@ test("a column that can't be ordered is refused, and rows without a place are le
   };
   assert.deepEqual(componentRows(set, { by: "at" }), [2, 0]);
   assert.throws(() => componentRows(set, { by: "meta" }), /by can't order meta/);
+});
+
+test("a channel component without stateDoc$ reports unavailable immediately", () => {
+  const seen = [];
+  const sub = componentView$({ name: "Text", attrs: { channel: "team" } }, null).subscribe((view) =>
+    seen.push(view),
+  );
+  sub.unsubscribe();
+  assert.deepEqual(seen, [
+    { state: "unavailable", message: "This preview can't read shared state." },
+  ]);
+});
+
+test("drawComponent toggles role and aria-label across waiting, drawn and unavailable states", () => {
+  const attrs = new Map();
+  const dom = {
+    dataset: {},
+    textContent: "",
+    title: "",
+    replaceChildren() {
+      this.textContent = "";
+    },
+    setAttribute(name, value) {
+      attrs.set(name, value);
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+      if (name === "title") this.title = "";
+    },
+  };
+  const text = { name: "Text", attrs: { channel: "team" } };
+  drawComponent(dom, text, { state: "waiting" });
+  assert.equal(attrs.get("role"), "img");
+  assert.equal(attrs.get("aria-label"), "Text loading");
+  drawComponent(dom, text, {
+    state: "drawn",
+    shape: { kind: "text", text: "North", label: "North" },
+  });
+  assert.equal(attrs.has("role"), false);
+  assert.equal(attrs.has("aria-label"), false);
+  assert.equal(dom.title, "");
+  assert.equal(dom.textContent, "North");
+  drawComponent(dom, text, { state: "unavailable", message: "No text for channel team." });
+  assert.equal(attrs.get("role"), "img");
+  assert.equal(attrs.get("aria-label"), "No text for channel team.");
+  assert.equal(dom.title, "No text for channel team.");
+  assert.equal(dom.textContent, "–");
 });
 
 test("an integer too large to hold exactly is written rounded", () => {
