@@ -7,6 +7,7 @@ import { readableImageIds } from "./image-ids.ts";
 import { tableRowsInBlock } from "./table-rows.ts";
 import { listItemsInBlock } from "./list-items.ts";
 import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
+import { componentMarkdown } from "./component-nodes.ts";
 import { componentInlines } from "./markdown-serializer.ts";
 import type { PageComponent } from "./component-catalog.ts";
 import { readViewNode } from "../shared/views.ts";
@@ -39,7 +40,7 @@ type ReadArgs = {
   search?: string[];
   context_nodes?: number;
   node_ids?: string[];
-  projection?: "nodes";
+  projection?: "nodes" | "annotated";
   outline?: OutlineMode;
 };
 /** What a read lists beside its content: nothing, every heading (`toc`), or
@@ -117,9 +118,13 @@ export function validateReadSelectors(input: unknown): asserts input is ReadArgs
   const args = input as Record<string, unknown> | undefined;
   if (!args || typeof args !== "object" || Array.isArray(args))
     invalid("Read arguments must be an object");
-  if (args.projection !== undefined && args.projection !== "nodes")
-    invalid("projection must be nodes");
-  if (args.projection === "nodes" && args.include_content === false)
+  if (
+    args.projection !== undefined &&
+    args.projection !== "nodes" &&
+    args.projection !== "annotated"
+  )
+    invalid("projection must be nodes or annotated");
+  if (args.projection !== undefined && args.include_content === false)
     invalid("projection requires content");
   if (args.include_content !== undefined && typeof args.include_content !== "boolean")
     invalid("include_content must be a boolean");
@@ -722,7 +727,18 @@ export type LiveRead = {
   channels: (id: string) => Record<string, unknown>;
 };
 
-function projectedBody(node: Node, live?: LiveRead) {
+// A channel value is untrusted. Keep it within one HTML comment, even
+// when the label itself contains a terminator or looks like a mention.
+function displayComment(value: Record<string, unknown>) {
+  if (value.omitted) return "<!-- omitted: budget -->";
+  const json = JSON.stringify(value.display ?? null).replace(
+    /[<>]|-(?=-)/g,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+  return "<!-- display: " + json + " -->";
+}
+
+function projectedBody(node: Node, mode: ReadArgs["projection"], live?: LiveRead) {
   const type = readKind(node);
   if (type === "view") {
     const view = readViewNode(node.tag.param);
@@ -731,10 +747,21 @@ function projectedBody(node: Node, live?: LiveRead) {
   if (type === "paragraph" || type === "heading") {
     const inlines = componentInlines(node, (component) => {
       const { name, attrs } = component;
-      return attrs.channel
-        ? { type: name, ...attrs, ...(live?.display(component) ?? { display: null }) }
+      const observation = attrs.channel
+        ? (live?.display(component) ?? { display: null })
+        : undefined;
+      if (mode === "annotated")
+        return {
+          markdown: componentMarkdown(component) + (observation ? displayComment(observation) : ""),
+        };
+      return observation
+        ? { type: name, ...attrs, ...observation }
         : { type: name, attrs, resolution: "source" };
     });
+    if (inlines && mode === "annotated") {
+      const prefix = type === "heading" ? "#".repeat(Number(node.tag.param)) + " " : "";
+      return { annotated_markdown: prefix + inlines.map((part) => part.markdown).join("") };
+    }
     if (inlines) return { inlines };
   }
   return { markdown: markdownFor([node]) };
@@ -746,13 +773,13 @@ const namedNode = (
   entry: NodeEntry,
   pageId?: string,
   viewSummary?: ViewSummary,
-  asNodes = false,
+  mode?: ReadArgs["projection"],
   live?: LiveRead,
 ) => ({
   node_id: entry.nodeId,
   type: readKind(entry.node),
-  ...(asNodes
-    ? projectedBody(entry.node, live)
+  ...(mode
+    ? projectedBody(entry.node, mode, live)
     : { heading_path: [...entry.headingPath], markdown: markdownFor([entry.node]) }),
   ...nodeFields(entry.node, {
     pageId,
@@ -808,7 +835,7 @@ function namedEntries(
   pageId: string | undefined,
   viewSummary: ViewSummary | undefined,
   content: boolean,
-  asNodes: boolean,
+  mode: ReadArgs["projection"],
   live?: LiveRead,
 ) {
   const out = [];
@@ -816,7 +843,7 @@ function namedEntries(
   for (const entry of nodes) {
     if (named.nodes.has(entry.nodeId)) {
       found++;
-      if (content) out.push(namedNode(entry, pageId, viewSummary, asNodes, live));
+      if (content) out.push(namedNode(entry, pageId, viewSummary, mode, live));
     }
     const children = named.children.get(parentKey(entry.blockId, entry.nodeIndex));
     if (!children) continue;
@@ -933,7 +960,7 @@ function selectedImageManifest(
 /** Pure projection of one captured Automerge document. The caller binds the
  * response to its heads and enforces response/outline budgets. No bytes are
  * silently omitted here. Wrapper-only options are deliberately ignored.
- * `nodes` is present for projection:nodes or when node_ids names a node, a table row or a list item. `viewSummary(view_id)` is
+ * `nodes` is present for either node projection or when node_ids names a node, a table row or a list item. `viewSummary(view_id)` is
  * the `{ title, media_type }` of one of the Page's views, or undefined.
  *
  * `outline` lists the selected nodes, or the whole Page's when nothing is
@@ -959,7 +986,7 @@ export function projectReadContent(
       named.children.has(parentKey(entry.blockId, entry.nodeIndex)),
     chosen = selectedNodes(nodes, args, inScope),
     content = args.include_content !== false,
-    asNodes = args.projection === "nodes",
+    asNodes = args.projection !== undefined,
     outline =
       (!asNodes && args.outline === undefined) || args.outline === "nodes"
         ? chosen.nodes.map((entry) => outlineEntry(entry, doc.page_id, viewSummary))
@@ -972,7 +999,7 @@ export function projectReadContent(
       ? named.nodes.size + [...named.children.values()].reduce((n, ids) => n + ids.length, 0)
       : 0,
     selected = named
-      ? namedEntries(nodes, named, doc.page_id, viewSummary, content, asNodes, live)
+      ? namedEntries(nodes, named, doc.page_id, viewSummary, content, args.projection, live)
       : { entries: [], found: 0 };
   if (selected.found !== namedCount)
     missing("A node in node_ids has no id in this build's reading of its block");
@@ -1004,7 +1031,7 @@ export function projectReadContent(
       : asNodes
         ? {
             nodes: chosen.nodes.map((entry) =>
-              namedNode(entry, doc.page_id, viewSummary, true, live),
+              namedNode(entry, doc.page_id, viewSummary, args.projection, live),
             ),
           }
         : {}),

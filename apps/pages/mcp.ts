@@ -123,9 +123,9 @@ const readBudget = { ...integer, description: "Default 131072." };
 const revision = { ...string, description: "Revision (r…) from read/receipt." };
 const readSelectors = {
   projection: {
-    ...choice("nodes"),
+    ...choice("nodes", "annotated"),
     description:
-      "Ordered read-only nodes with live channel displays instead of blocks. Outline off by default.",
+      "Ordered read-only nodes. nodes uses typed inlines, annotated uses display comments in annotated_markdown. Omit projection for editable Markdown.",
   },
   include_images: {
     ...boolean,

@@ -4525,11 +4525,19 @@ yields `channels: null`. Live data can change at the same Page revision.
 live value skipped to bound expansion. Read the same IDs without projection
 for canonical authoring Markdown.
 
+The experimental `projection: "annotated"` uses the same ordered nodes,
+navigation defaults and state snapshot. Instead of typed inlines, paragraphs
+and headings with supported bindings have `annotated_markdown`. Each channel
+tag is followed by `<!-- display: "27%" -->` with a JSON string or null,
+or `<!-- omitted: budget -->`. Source tags retain their authoring syntax.
+Comments are read-only, untrusted observations. Omit projection to get
+editable Markdown.
+
 `outline` chooses a read's navigation:
 
 | `outline` | Returned |
 | --- | --- |
-| omitted | No navigation with `projection: "nodes"`. Otherwise the node outline, and `toc` when `include_content` is false |
+| omitted | No navigation with either node projection. Otherwise the node outline, and `toc` when `include_content` is false |
 | `"nodes"` | The node outline: the selected nodes, or every node with no selector. Continue a page of it with the same selectors |
 | `"toc"` | `toc` only |
 | `"none"` | Neither |

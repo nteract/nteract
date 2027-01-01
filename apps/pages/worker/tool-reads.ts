@@ -163,7 +163,7 @@ function validate(
   if (record.outline !== undefined && !OUTLINE_MODES.includes(record.outline as OutlineMode))
     invalid("outline must be none, toc or nodes");
   if (
-    ((record.projection === "nodes" && record.outline === undefined) ||
+    ((record.projection !== undefined && record.outline === undefined) ||
       record.outline === "none" ||
       record.outline === "toc") &&
     (record.outline_offset !== undefined || record.outline_limit !== undefined)
@@ -421,6 +421,7 @@ function mentionedUsersInPayload(body: Record<string, unknown>): string[] {
   };
   collectList(body.blocks, "markdown");
   collectList(body.nodes, "markdown");
+  collectList(body.nodes, "annotated_markdown");
   if (Array.isArray(body.nodes))
     for (const node of body.nodes) collectList(node?.inlines, "markdown");
   collectList(body.footnotes, "markdown");
@@ -538,7 +539,7 @@ export async function readTool(
   const project = (args: unknown) =>
     projectReadContent(doc, args, {
       ...summaries,
-      live: argObj.projection === "nodes" ? liveRead() : undefined,
+      live: argObj.projection !== undefined ? liveRead() : undefined,
       projection: contentProjection?.read(doc),
     });
   let settings = { maxBytes: DEFAULT_READ_BYTES, offset: 0, limit: 100 },
@@ -622,8 +623,8 @@ export async function readTool(
       payload = {
         page_id: doc.page_id,
         title: doc.title,
-        ...(argObj.projection === "nodes"
-          ? { projection: "nodes", state_seq: stateDoc?.seq ?? 0 }
+        ...(argObj.projection !== undefined
+          ? { projection: argObj.projection, state_seq: stateDoc?.seq ?? 0 }
           : { blocks: content.blocks }),
         ...(content.footnotes && { footnotes: content.footnotes }),
         ...(content.image_manifest && { image_manifest: content.image_manifest }),
