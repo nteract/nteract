@@ -723,15 +723,23 @@ Without React, export \`render({ model, el, signal, host })\`, which may return 
 
 \`\`\`js
 import * as Plot from "@observablehq/plot";
-export async function render({ model, el }) {
+export async function render({ model, el, signal }) {
   const draw = async () => {
-    const table = await model.get("activity").parquet();
-    el.replaceChildren(Plot.barY(table, { x: "day", y: "people" }).plot());
+    const file = model.get("activity");
+    const stale = () => signal.aborted || file !== model.get("activity");
+    try {
+      const table = await file.parquet();
+      if (!stale()) el.replaceChildren(Plot.barY(table, { x: "day", y: "people" }).plot());
+    } catch (error) {
+      if (!stale()) throw error;
+    }
   };
   model.on("change:activity", draw);
   await draw();
 }
 \`\`\`
+
+A newer file ends reads of the old one, so ignore a stale read's error. An uncaught error stops the view and shows its message.
 
 \`model.get(name)\` is a file: await \`.parquet()\`, \`.csv()\`, \`.json()\`, \`.text()\` or \`.arrayBuffer()\`. \`.csv()\` gives row objects; \`.parquet()\` gives a table that Plot takes directly, with \`toArray()\` for rows. Dates are Date objects, missing values are null, and 64-bit integers past ±(2^53 − 1) make a BigInt column. A table holds up to 250,000 rows and 256 columns. Whole-file reads are at most 5 MiB each and 32 MiB per view; \`.slice(start, end).arrayBuffer()\` reads only those bytes. Prefer Parquet over CSV, whose types are inferred (${link(origin, "/llms/assets-and-sources.txt", "formats and uploads")}). For an existing widget, \`stylesheet\`, \`as: "bytes"\` or child \`models\`, see ${link(origin, "/llms/anywidget.txt", "Anywidget")}.
 
@@ -795,7 +803,7 @@ export async function render({ model, el, signal }) {
   const svg = select(el).append("svg").style("width", "100%").attr("fill", "currentColor").attr("font-size", 12);
   let rows = [];
   const draw = () => {
-    const w = el.clientWidth || 540, left = 110, h = rows.length * 26 + 12;
+    const w = Math.max(300, el.clientWidth), left = 110, h = rows.length * 26 + 12;
     const x = scaleLinear([0, max(rows, (d) => d.value) || 1], [left, w - 42]);
     const y = scaleBand(rows.map((d) => d.label), [6, h - 6]).padding(0.24);
     svg.attr("viewBox", [0, 0, w, h].join(" "));
@@ -810,12 +818,17 @@ export async function render({ model, el, signal }) {
   };
   const load = async () => {
     const file = model.get("metrics");
-    const next = await file.csv(); // Parquet: (await file.parquet()).toArray()
-    if (signal.aborted || file !== model.get("metrics")) return; // a newer file arrived
-    rows = next.map((d) => ({ ...d, value: parseFloat(d.value) })).filter((d) => d.label && d.value >= 0);
-    draw();
+    const stale = () => signal.aborted || file !== model.get("metrics");
+    try {
+      const next = await file.csv(); // Parquet: (await file.parquet()).toArray()
+      if (stale()) return;
+      rows = next.map((d) => ({ ...d, value: parseFloat(d.value) })).filter((d) => d.label && d.value >= 0);
+      draw();
+    } catch (error) {
+      if (!stale()) throw error;
+    }
   };
-  model.on("change:metrics", () => load().catch(console.error));
+  model.on("change:metrics", load);
   const resize = new ResizeObserver(draw);
   resize.observe(el);
   signal.addEventListener("abort", () => resize.disconnect());

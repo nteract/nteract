@@ -82,6 +82,7 @@ test("prose, code and malformed ids are left alone", () => {
       "[View: constructor]",
       "[Dataframe: Notes; source: https://example.com/a.csv]",
       "[Dataframe: Q1; source: UPPER]",
+      "[Dataframe: Runs\u0007Q1; source: runs]",
       "[Dataframe: A] and [Dataframe: B; source: runs]",
       "[View: daily](https://example.com)",
       "- [View: daily]",

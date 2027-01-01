@@ -273,6 +273,59 @@ test("the views guide describes the frame, request rules and placement between p
     assert.ok(OUTPUT_STYLE_VARIABLES.includes(name), name);
 });
 
+// The frame fails a view on an unhandled rejection, and a listener's promise
+// has no one else to handle it (output-frame runtime.ts).
+test("the plain-JavaScript recipes survive overlapping data changes and surface a bad file", async () => {
+  const blocks = [...mediaGuide("/llms/views.txt", origin).matchAll(/```js\n([\s\S]*?)\n```/g)].map(
+    ([, code]) => code,
+  );
+  const recipes = blocks.filter((code) => code.includes("export async function render"));
+  assert.equal(recipes.length, 2);
+  // Stands for any library value: every property and call gives it back.
+  const any = new Proxy(function () {}, {
+    get: (_, key) => (key === "then" ? undefined : key === Symbol.toPrimitive ? () => "0" : any),
+    apply: () => any,
+  });
+  for (const code of recipes) {
+    const body = code
+      .replace(/^import .*$/gm, "")
+      .replace("export async function", "return async function");
+    const names = ["Plot", "max", "scaleBand", "scaleLinear", "select", "ResizeObserver"];
+    class Observer {
+      observe() {}
+      disconnect() {}
+    }
+    const render = new Function(...names, body)(any, any, any, any, any, Observer);
+    let drawn = 0;
+    const file = (read) => ({ csv: read, parquet: read });
+    const good = () =>
+      file(async () => ({
+        map: () => {
+          drawn++;
+          return [];
+        },
+      }));
+    let current = good();
+    let changed;
+    const lifetime = new AbortController();
+    const el = { clientWidth: 400, replaceChildren: () => drawn++ };
+    const model = { get: () => current, on: (_, listener) => (changed = listener) };
+    await render({ model, el, signal: lifetime.signal });
+    assert.equal(drawn, 1);
+    const pending = Promise.withResolvers();
+    current = file(() => pending.promise);
+    const superseded = changed();
+    current = good();
+    pending.reject(new DOMException("replaced", "AbortError"));
+    await Promise.all([superseded, changed()]);
+    assert.equal(drawn, 2, "only the newest file draws");
+    current = file(async () => Promise.reject(Error("bad file")));
+    await assert.rejects(changed(), /bad file/);
+    lifetime.abort();
+    await changed();
+  }
+});
+
 // An agent reads the whole guide before its first view, so its length is a
 // cost every view pays. Raise the budget only as a decision about that cost.
 test("the views guide fits its budget", () => {

@@ -31,7 +31,9 @@ function lineNode(text: string): { type: "view" | "dataframe"; attrs: object } |
   if (view_id) return validViewId(view_id) ? { type: "view", attrs: { view_id } } : null;
   const [, title, source_id, revision] = DATAFRAME_LINE.exec(text) ?? [];
   const binding = bindingOf({ source_id, ...(revision && { revision }) });
-  if (!binding || title.length > DATAFRAME_TITLE_MAX) return null;
+  // eslint-disable-next-line no-control-regex
+  if (!binding || title.length > DATAFRAME_TITLE_MAX || /[\u0000-\u001f\u007f]/.test(title))
+    return null;
   // "Table" is what a read shows for a dataframe with no title.
   return { type: "dataframe", attrs: { binding, ...(title !== "Table" && { title }) } };
 }
@@ -83,8 +85,9 @@ export function placeholderTextWarnings(
     // Most blocks hold no such line, and a block is costly to project.
     if (!MAY_HOLD_LINE.test(page.blocks[key]?.richText ?? "")) continue;
     try {
-      const { nodes } = surfaceRead(page.blocks[key]);
       const ids = nodeAddresses(page, key);
+      if (touched && !ids.some((id) => id && touched.has(id))) continue;
+      const { nodes } = surfaceRead(page.blocks[key]);
       if (ids.length !== nodes.length) continue;
       for (const [at, node] of nodes.entries()) {
         const id = ids[at];

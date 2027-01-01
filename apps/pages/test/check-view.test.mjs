@@ -267,6 +267,7 @@ test("check-view.mjs warns on leaked rAF/listeners and binds --bytes as a DataVi
          update();
          btn.click();
          model.send({ type: "ignored" });
+         model.send({ type: "ignored" });
          if (btn.textContent !== "Count: 1") throw new Error("Model update failed");
          el.append(btn);
          return () => { model.off("change:count", update); btn.remove(); };
@@ -283,6 +284,7 @@ test("check-view.mjs warns on leaked rAF/listeners and binds --bytes as a DataVi
   ]);
   assert.equal(rWidget.code, 0, rWidget.stderr + rWidget.stdout);
   assert.equal(JSON.parse(rWidget.stdout).ok, true);
+  assert.equal(rWidget.stderr.match(/model\.send\(\) has no backend/g)?.length, 1);
 });
 
 test("check-view.mjs offline stubs cover Plot and d3 named exports and DOM-backed d3 select/dropdowns", async (t) => {
