@@ -69,6 +69,12 @@ const TOOL_CATALOG_BUDGET = 24_750;
 const SHARING_CATALOG_BUDGET = 26_250;
 const INSTRUCTIONS_BUDGET = 1_400;
 
+test("set_source guidance distinguishes updates from new sources", () => {
+  const edit = tools.find((tool) => tool.name === "edit_page");
+  const source = edit.description.split("\n").find((line) => line.startsWith("set_source:"));
+  assert.match(source, /source_revision required on update/);
+});
+
 test("set_view_state guidance distinguishes view persistence keys from channel value", () => {
   const edit = tools.find((tool) => tool.name === "edit_page");
   const state = edit.description.split("\n").find((line) => line.startsWith("set_view_state:"));
