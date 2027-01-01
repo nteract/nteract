@@ -18,12 +18,18 @@ import { concat } from "./doc-store.ts";
 
 // Refusals that a resend of the same changes would meet again. Later rounds
 // acknowledge the host's history without advertising the refused heads.
+// A connection's principal and a document's type module are fixed while the
+// socket is open, so `invalid_principal` and `request_rejected` belong here;
+// a reconnect clears the latch.
 const TERMINAL_REFUSALS = new Set([
   "actor_claimed",
   "history_capacity",
   "invalid_block",
+  "invalid_principal",
   "malformed_change",
   "merge_conflict",
+  "outdated_form",
+  "request_rejected",
   "schema_unsupported",
   "unsupported_feature",
 ]);
