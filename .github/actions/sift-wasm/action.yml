@@ -28,7 +28,7 @@ runs:
         path: |
           crates/sift-wasm/pkg/
           packages/sift/public/wasm/
-        key: sift-wasm-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'crates/sift-wasm/Cargo.toml', 'crates/sift-wasm/src/**', 'crates/nteract-predicate/Cargo.toml', 'crates/nteract-predicate/src/**', 'crates/xtask/src/**', '.github/actions/sift-wasm/action.yml', '.github/actions/install-wasm-pack/action.yml') }}
+        key: sift-wasm-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'crates/sift-wasm/Cargo.toml', 'crates/sift-wasm/build.rs', 'crates/sift-wasm/src/**', 'crates/nteract-predicate/Cargo.toml', 'crates/nteract-predicate/src/**', 'crates/xtask/src/**', '.github/actions/sift-wasm/action.yml', '.github/actions/install-wasm-pack/action.yml') }}
 
     - name: Install rust
       if: steps.cache.outputs.cache-hit != 'true'
