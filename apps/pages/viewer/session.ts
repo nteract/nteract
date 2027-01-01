@@ -1579,6 +1579,7 @@ export class PageSession {
       reason === "access" &&
       this.replicaKey === undefined &&
       !this.localPage &&
+      !this.localCopyDiscarded &&
       this.#storedReplicaKey === undefined &&
       !live?.snapshot &&
       !live?.comments_snapshot &&
