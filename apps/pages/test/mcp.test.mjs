@@ -306,6 +306,41 @@ test("MCP tools declare every annotation hint, and each tool's hints are intende
   for (const tool of listed) assert.deepEqual(tool.annotations, intended[tool.name], tool.name);
 });
 
+test("MCP defaults content reads to annotated and keeps authoring and lookups distinct", async () => {
+  const read = tools.find((t) => t.name === "read_page");
+  assert.deepEqual(read.inputSchema.properties.projection.enum, ["annotated", "markdown"]);
+  for (const [input, expected] of [
+    [{}, { projection: "annotated" }],
+    [
+      { section: "Status", sources: true },
+      { section: "Status", sources: true, projection: "annotated" },
+    ],
+    [{ node_ids: ["n"], projection: "markdown" }, { node_ids: ["n"] }],
+    [{ projection: "markdown" }, {}],
+    [{ outline_limit: 3 }, { outline_limit: 3, projection: "annotated", outline: "nodes" }],
+    ...[
+      { include_content: false },
+      { sources: true },
+      { view_id: "v" },
+      { views: true, include_images: false },
+      { source_id: "s", max_bytes: 4096 },
+      { render: "link" },
+      { projection: "annotated" },
+      { projection: "unknown" },
+    ].map((args) => [args, args]),
+  ]) {
+    const seen = [];
+    await handleMcp(
+      request("tools/call", { name: "read_page", arguments: { page_id: pageId, ...input } }),
+      async (op, args) => {
+        seen.push(args);
+        return Response.json({ page_id: pageId });
+      },
+    );
+    assert.deepEqual(seen, [{ page_id: pageId, ...expected }]);
+  }
+});
+
 test("read_page lists render only where render links are on", () => {
   const renderOf = (list) =>
     list.find((tool) => tool.name === "read_page").inputSchema.properties.render;
@@ -506,7 +541,7 @@ test("every Page tool takes project_id in place of page_id for Project content",
     request("tools/call", { name: "read_page", arguments: args }),
     async (operation, received) => {
       assert.equal(operation, "read_page");
-      assert.deepEqual(received, args);
+      assert.deepEqual(received, { ...args, projection: "annotated" });
       return Response.json(body);
     },
   );
@@ -922,7 +957,10 @@ test("MCP advertises and forwards selective reads and read-only compact comments
       async (op, received) => {
         called = true;
         assert.equal(op, name);
-        assert.deepEqual(received, args);
+        assert.deepEqual(
+          received,
+          name === "read_page" ? { ...args, projection: "annotated" } : args,
+        );
         return Response.json({
           page_id: pageId,
           revision: "r1",
@@ -2068,7 +2106,9 @@ test("MCP treats empty strings as omitted for optional string arguments without 
     source_id: "",
     view_id: "",
   });
-  assert.deepEqual(seen, [{ operation: "read_page", args: { page_id: pageId } }]);
+  assert.deepEqual(seen, [
+    { operation: "read_page", args: { page_id: pageId, projection: "annotated" } },
+  ]);
 
   await call("get_access", { page_id: pageId, project_id: "" });
   assert.deepEqual(seen, [{ operation: "get_page_access", args: { page_id: pageId } }]);
