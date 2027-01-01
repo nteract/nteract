@@ -74,6 +74,7 @@ import {
   commentInboxExists,
   inboxArrivals,
   inboxPosition,
+  migrateCommentInbox,
   type InboxArrival,
 } from "./user-comment-inbox.ts";
 import { webhookDeliveryMachine } from "./webhook-delivery-machine.ts";
@@ -213,6 +214,7 @@ export class EventsHost {
         ...(withText && {
           author_name: (row.by_agent && row.author.agent?.name) || row.author.displayName,
           ...(row.quote && { quote: row.quote }),
+          ...(row.mentions.length && { mentions: row.mentions }),
           text: row.preview,
         }),
       },
@@ -248,11 +250,14 @@ export class EventsHost {
         }),
       );
     if (!commentInboxExists(this.storage)) return [];
+    migrateCommentInbox(this.storage);
     return inboxArrivals(this.storage, {
       after,
       pageId,
       pageIds: projectPages,
       people: args.from !== "anyone",
+      mention: args.mention ?? null,
+      agent: args.agent ?? null,
       limit,
     }).map((row) => ({
       owned: row.source === "owned",

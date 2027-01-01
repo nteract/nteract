@@ -569,6 +569,8 @@ export const tools: McpToolDescriptor[] = [
       before: { ...integer, description: "Queue: prior next_before." },
       limit: { ...integer, description: "Queue: 1-100." },
       wait_seconds: { ...integer, description: "Queue or page_id: await a thread, max 50." },
+      mention: { ...string, description: "Queue: @-handle." },
+      agent: { ...string, description: "Queue: @-handle or actor." },
     },
     ["page_id"],
     READ,
@@ -1032,7 +1034,14 @@ export const MCP_RENAMED_TOOLS: Readonly<Record<string, string>> = Object.freeze
  * them.
  */
 export const QUEUE_OPERATION = "list_comment_inbox";
-export const QUEUE_ARGUMENTS = Object.freeze(["after", "before", "limit", "wait_seconds"]);
+export const QUEUE_ARGUMENTS = Object.freeze([
+  "after",
+  "before",
+  "limit",
+  "wait_seconds",
+  "mention",
+  "agent",
+]);
 const WATCH_ARGUMENTS: readonly string[] = Object.freeze(["after", "wait_seconds"]);
 
 /**
@@ -1055,7 +1064,7 @@ function listPageComments(args: Record<string, unknown>): {
   }
   if (page && !queued.some((key) => WATCH_ARGUMENTS.includes(key)))
     refuse(
-      "list_page_comments takes limit and before with page_id only beside after or wait_seconds, to watch that Page",
+      "list_page_comments takes limit, before, mention, and agent with page_id only beside after or wait_seconds, to watch that Page",
     );
   const other = named.find((key) => key !== "page_id" && !QUEUE_ARGUMENTS.includes(key));
   if (other !== undefined)

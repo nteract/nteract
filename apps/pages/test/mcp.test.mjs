@@ -1948,13 +1948,15 @@ test("list_page_comments without a Page reads the agents queue, with links and n
   for (const [args, pattern] of [
     [
       { state: "open" },
-      /reads your queue and takes only after, before, limit, wait_seconds, not `state`/,
+      /reads your queue and takes only after, before, limit, wait_seconds, mention, agent, not `state`/,
     ],
     [{ node_id: "n1" }, /not `node_id`/],
     [{ thread_ids: ["thread-1"] }, /not `thread_ids`/],
     [{ view: "unread" }, /not `view`/],
     [{ page_id: pageId, limit: 5 }, /only beside after or wait_seconds/],
     [{ page_id: pageId, before: 5 }, /only beside after or wait_seconds/],
+    [{ page_id: pageId, mention: "laptop" }, /only beside after or wait_seconds/],
+    [{ page_id: pageId, agent: "laptop" }, /only beside after or wait_seconds/],
     [{ page_id: pageId, wait_seconds: 5, state: "all" }, /watches one Page.*not `state`/],
     [{ project_id: "prj_1", limit: 5 }, /with project_id/],
     [{ project_id: "prj_1", page_id: pageId, after: 5 }, /with project_id/],

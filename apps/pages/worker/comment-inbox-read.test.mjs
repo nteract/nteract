@@ -533,3 +533,80 @@ test("the Catalog's inbox lane takes only the inbox's operations", async (t) => 
   assert.equal((await send("list_pages")).status, 400);
   assert.equal((await send("list_comment_inbox")).status, 200);
 });
+
+test("list_page_comments queue filters by mention and agent over MCP", async (t) => {
+  const { w, push, create } = await inboxWorld(t);
+  const pageId = await create("Mentions");
+  const owner = person(w.owner);
+  const laptop = {
+    principal: w.owner,
+    displayName: "Owner",
+    driver: "API",
+    agent: { name: "Laptop" },
+  };
+  push(w.owner, pageId, [
+    thread("t-mention", "m-1", owner, {
+      opening: "@laptop check this",
+      last: {
+        message_id: "m-1",
+        created_at: "2026-12-31T12:00:00.000Z",
+        author: owner,
+        preview: "@laptop check this",
+        mentions: ["laptop"],
+      },
+    }),
+    thread("t-bound", "m-2", owner, {
+      opening: "Start",
+      message_count: 2,
+      actors: [owner, laptop],
+      last: {
+        message_id: "m-2",
+        created_at: "2026-12-31T12:01:00.000Z",
+        author: owner,
+        preview: "Follow-up",
+      },
+    }),
+    thread("t-other", "m-3", owner, {
+      opening: "Unrelated",
+      last: {
+        message_id: "m-3",
+        created_at: "2026-12-31T12:02:00.000Z",
+        author: owner,
+        preview: "Unrelated",
+      },
+    }),
+  ]);
+
+  const byMention = await w.mcp("owner", "list_page_comments", { mention: "@laptop" });
+  assert.equal(byMention.isError, false);
+  assert.deepEqual(
+    byMention.body.threads.map((row) => row.thread_id),
+    ["t-mention"],
+  );
+  assert.deepEqual(byMention.body.threads[0].last.mentions, ["laptop"]);
+
+  const byAgent = await w.mcp("owner", "list_page_comments", { agent: "laptop" });
+  assert.equal(byAgent.isError, false);
+  assert.deepEqual(byAgent.body.threads.map((row) => row.thread_id).sort(), [
+    "t-bound",
+    "t-mention",
+  ]);
+
+  const onPage = await w.mcp("owner", "list_page_comments", {
+    page_id: pageId,
+    after: 0,
+    mention: "laptop",
+  });
+  assert.equal(onPage.isError, false);
+  assert.deepEqual(
+    onPage.body.threads.map((row) => row.thread_id),
+    ["t-mention"],
+  );
+
+  const refused = await w.mcp("owner", "list_page_comments", {
+    mention: "laptop",
+    agent: "laptop",
+  });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.body.code, "invalid_comment_inbox");
+});

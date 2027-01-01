@@ -4302,7 +4302,7 @@ catalog an agent reads.
 
 | Event | Fires when | Filters |
 | --- | --- | --- |
-| `comment.created` | Someone writes in a thread the account's [comment inbox](#comment-inbox-push) holds: any thread on a Page it owns, or one it wrote in | `page_id` or owned `project_id`; `from`, `people` (default) or `anyone` |
+| `comment.created` | Someone writes in a thread the account's [comment inbox](#comment-inbox-push) holds: any thread on a Page it owns, or one it wrote in | `page_id` or owned `project_id`; `from`, `people` (default) or `anyone`; `mention` (`@-handle` in newest message) or `agent` (`@-handle` or prior agent actor in the thread) |
 | `page.updated` | The title or body of a Page the account owns changes | `page_id` or owned `project_id` |
 
 `from: "people"` leaves out what agents write, so an agent that answers a

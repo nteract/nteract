@@ -326,3 +326,31 @@ test("a participant who deletes their only message is sent a removal at a higher
     { page_id: pageId, acl_revision: 3, lifecycle_revision: 1, revision: 2 },
   );
 });
+
+test("inboxThreads extracts @-mentions from prose and skips code spans, code blocks and links", () => {
+  const c = conversation();
+  c.start("Plain note with alice@example.com and @nteract/pages", owner);
+  const rich = c.start(
+    "Hey **@Laptop** and @kilo_2 — ignore `@inline` and [@linked](https://example.com/@nope)\n\n```python\n@decorator\ndef f(): pass\n```\n\nAlso @laptop again.",
+    owner,
+    { body_format: "markdown" },
+  );
+  const many = c.start("@m1 @m2 @m3 @m4 @m5 @m6 @m7 @m8 @m9 @m10", owner);
+  const byId = new Map(inboxThreads(c.doc).map((row) => [row.thread_id, row]));
+  const plainRow = [...byId.values()].find(
+    (row) => row.thread_id !== rich.thread_id && row.thread_id !== many.thread_id,
+  );
+  assert.equal("mentions" in plainRow.last, false);
+  assert.deepEqual(byId.get(rich.thread_id).last.mentions, ["laptop", "kilo-2"]);
+  assert.equal(byId.get(many.thread_id).last.mentions.length, COMMENT_INBOX_BOUNDS.mentions);
+  assert.deepEqual(byId.get(many.thread_id).last.mentions, [
+    "m1",
+    "m2",
+    "m3",
+    "m4",
+    "m5",
+    "m6",
+    "m7",
+    "m8",
+  ]);
+});
