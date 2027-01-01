@@ -858,7 +858,7 @@ export class LiveTable {
     if (!validPageId(on)) throw new HttpError(400, "Invalid page_id", "invalid_table");
     const done = { ok: true, table_id: this.tableId };
     if (args.remove === true) {
-      const page = this.store.isOn(on) ? await this.#ask(request, on) : null;
+      const page = this.store.exists() && this.store.isOn(on) ? await this.#ask(request, on) : null;
       if (!page?.can_write) await this.#access(request, { need: "write" });
       if (on === this.store.home) return { ...done, home: true };
       this.store.unplace(on);
