@@ -304,6 +304,45 @@ def test_inline_page_tracker_snapshot_and_deltas() -> None:
     assert tracker.last_revision == "r11"
 
 
+def test_format_open_page_snapshot_supports_default_annotated_nodes() -> None:
+    from pages_harness.inline_page import format_open_page_snapshot
+
+    snap = format_open_page_snapshot(
+        {
+            "page_id": "p_live",
+            "title": "Perf",
+            "url": "http://localhost:9896/p/p_live/Perf",
+            "revision": "r4",
+            "comment_revision": "c1",
+            "state_seq": 2,
+            "nodes": [
+                {
+                    "node_id": "1@a",
+                    "type": "paragraph",
+                    "annotated_markdown": 'Drop <Stat channel="perf.drop" /> <!-- display: "27%" -->.',
+                },
+                {
+                    "node_id": "2@a",
+                    "type": "view",
+                    "attrs": {"view_id": "picker"},
+                    "summary": {"title": "Picker", "media_type": "text/javascript"},
+                    "channels": {"perf.drop": 0.27},
+                },
+                {
+                    "node_id": "3@a",
+                    "type": "dataframe",
+                    "attrs": {"binding": {"source_id": "tbl_1"}, "title": "Metrics"},
+                },
+            ],
+        }
+    )
+    assert '<!-- display: "27%" -->' in snap
+    assert '"node_id": "1@a"' in snap
+    assert '"state_seq": 2' in snap
+    assert '[View: picker | Picker | channels={"perf.drop": 0.27}]' in snap
+    assert "[Dataframe: Metrics | tbl_1]" in snap
+
+
 def test_record_library_search_and_read(tmp_path: Path) -> None:
     from pages_harness import READ_RECORD_TOOL_SCHEMA, SEARCH_RECORDS_TOOL_SCHEMA, RecordLibrary
 

@@ -91,7 +91,7 @@ async function apiTool(page, operation, args = {}) {
     throw Error(`${operation}: HTTP ${result.status} ${result.data.code ?? "unspecified"}`);
   return result.data;
 }
-const read = () => mcp(a, "read_page", { page_id: pageId });
+const read = () => mcp(a, "read_page", { page_id: pageId, projection: "markdown" });
 const presence = () => apiTool(a, "read_page_presence", { page_id: pageId });
 async function mutate(name, args) {
   return mcp(a, name, {
@@ -267,7 +267,7 @@ try {
     search: [anchorText],
     context_nodes: 0,
   });
-  const [targetNode] = baseline.blocks[0].nodes;
+  const targetNode = baseline.nodes[0].node_id;
   assert.ok(targetNode);
   const first = await apiTool(a, "report_page_progress", {
     page_id: pageId,

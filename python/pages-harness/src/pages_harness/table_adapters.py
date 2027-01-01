@@ -258,7 +258,8 @@ class LiveTableAdapter:
         table_id = tools.live_ids[page_id]
         # A table can outlive its block. A detached or substituted table is not a successful edit.
         page = tools.call("read_page", {"page_id": page_id, "comments": "none"})
-        frames = [e for e in page["outline"]["entries"] if e["type"] == "dataframe"]
+        entries = page.get("nodes") or (page.get("outline") or {}).get("entries") or []
+        frames = [e for e in entries if e["type"] == "dataframe"]
         if len(frames) != 1 or frames[0]["attrs"]["binding"].get("source_id") != table_id:
             raise PagesToolError("The Page no longer shows the original table exactly once")
         rows: list[Row] = []

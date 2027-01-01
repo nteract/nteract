@@ -330,7 +330,7 @@ export async function runOAuthSmoke({ origin, output, restart, ownerKey } = {}) 
         operations: [
           {
             op: "replace_match",
-            node_id: read.outline.entries[0].node_id,
+            node_id: read.nodes[0].node_id,
             match_text: "garden",
             replacement: text,
           },

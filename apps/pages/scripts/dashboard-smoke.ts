@@ -155,7 +155,7 @@ try {
     { page_id: quartzBoth.page_id, search: ["Quartz samples"], context_nodes: 0 },
     "editor",
   );
-  const quartzNodeId = readQuartz.blocks[0]?.nodes?.[0];
+  const quartzNodeId = readQuartz.nodes[0]?.node_id;
   assert.ok(quartzNodeId, "expected paragraph node in Quartz notes");
   await mcp(
     "manage_page_comment",
@@ -180,7 +180,7 @@ try {
     {
       page_id: quartzBoth.page_id,
       action: "add",
-      node_id: readFractures.blocks[0]?.nodes?.[0],
+      node_id: readFractures.nodes[0]?.node_id,
       selected_text: "clean fractures",
       revision: readFractures.revision,
       body: "Confirmed the ridge measurements and closed this thread.",

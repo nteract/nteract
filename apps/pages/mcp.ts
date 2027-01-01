@@ -123,9 +123,8 @@ const readBudget = { ...integer, description: "Default 131072." };
 const revision = { ...string, description: "Revision (r…) from read/receipt." };
 const readSelectors = {
   projection: {
-    ...choice("annotated"),
-    description:
-      "Nodes with read-only display comments and View channels. Omit projection for editable Markdown.",
+    ...choice("annotated", "markdown"),
+    description: "Default annotated: nodes with live values. Use markdown for edits of bound nodes.",
   },
   include_images: {
     ...boolean,
@@ -1179,6 +1178,40 @@ function stripEmptyOptionalStrings(
   return normalized;
 }
 
+// Only MCP content reads change. Resources and the host keep their authoring
+// format. Adding a projection to a source/view lookup would request the body.
+function mcpReadArguments(args: Record<string, unknown>) {
+  const { projection, ...rest } = args;
+  if (args.render !== undefined) return args;
+  if (projection === "markdown") return rest;
+  if (projection !== undefined || args.include_content === false) return args;
+  const {
+    page_id: _page,
+    project_id: _project,
+    sources,
+    source_id,
+    views,
+    view_id,
+    revision: _revision,
+    max_bytes: _budget,
+    include_images,
+    ...selectors
+  } = rest;
+  if (
+    (sources === true || source_id !== undefined || views === true || view_id !== undefined) &&
+    (include_images === undefined || include_images === false) &&
+    !Object.keys(selectors).length
+  )
+    return args;
+  // Pagination implies an outline even when the caller omitted its mode.
+  if (
+    args.outline === undefined &&
+    (args.outline_offset !== undefined || args.outline_limit !== undefined)
+  )
+    return { ...args, projection: "annotated", outline: "nodes" };
+  return { ...args, projection: "annotated" };
+}
+
 /**
  * Translate a consolidated MCP tool call into the underlying host operation
  * and arguments, or throw a 400 invalid_arguments refusal.
@@ -1197,6 +1230,7 @@ function translateMcpToolCall(
   }
   const name = descriptor.name;
   const args = stripEmptyOptionalStrings(descriptor, (rawArgs ?? {}) as Record<string, unknown>);
+  if (name === "read_page") return { operation: name, args: mcpReadArguments(args) };
   if (name === "list_page_comments") return listPageComments(args);
   if (name === "get_access" || name === "manage_access") {
     const hasPage = args["page_id"] !== undefined;

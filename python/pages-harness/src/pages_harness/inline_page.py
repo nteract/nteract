@@ -34,8 +34,37 @@ def _format_outline(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
             ]
         if isinstance(e.get("attrs"), dict) and e["attrs"]:
             row["attrs"] = e["attrs"]
+        if isinstance(e.get("summary"), dict) and e["summary"]:
+            row["summary"] = e["summary"]
+        if "channels" in e:
+            row["channels"] = e["channels"]
         compact.append(row)
     return compact
+
+
+def _format_node_text(node: dict[str, Any]) -> str:
+    if isinstance(node.get("annotated_markdown"), str):
+        return node["annotated_markdown"]
+    if isinstance(node.get("markdown"), str):
+        return node["markdown"]
+    ntype = node.get("type")
+    attrs = node.get("attrs") if isinstance(node.get("attrs"), dict) else {}
+    if ntype == "view":
+        vid = attrs.get("view_id") or ""
+        summary = node.get("summary") if isinstance(node.get("summary"), dict) else {}
+        title = summary.get("title")
+        parts = [f"View: {vid}"]
+        if title:
+            parts.append(str(title))
+        if isinstance(node.get("channels"), dict):
+            parts.append(f"channels={json.dumps(node['channels'], ensure_ascii=False)}")
+        return "[" + " | ".join(parts) + "]"
+    if ntype == "dataframe":
+        binding = attrs.get("binding") if isinstance(attrs.get("binding"), dict) else {}
+        ref = binding.get("source_id") or attrs.get("asset_id") or ""
+        title = attrs.get("title") or ref
+        return f"[Dataframe: {title} | {ref}]" if ref and title != ref else f"[Dataframe: {title}]"
+    return ""
 
 
 def format_open_page_snapshot(page: dict[str, Any]) -> str:
@@ -45,9 +74,15 @@ def format_open_page_snapshot(page: dict[str, Any]) -> str:
     crev = page.get("comment_revision") or ""
     url = page.get("url") or ""
     title = page.get("title") or ""
-    blocks = page.get("blocks") or []
-    full_md = "\n\n".join(str(b.get("markdown") or "") for b in blocks)
-    outline_entries = _format_outline(((page.get("outline") or {}).get("entries")) or [])
+    nodes = page.get("nodes")
+    if isinstance(nodes, list):
+        full_md = "\n\n".join(text for n in nodes if isinstance(n, dict) and (text := _format_node_text(n)))
+        raw_outline = ((page.get("outline") or {}).get("entries")) or nodes
+        outline_entries = _format_outline([e for e in raw_outline if isinstance(e, dict)])
+    else:
+        blocks = page.get("blocks") or []
+        full_md = "\n\n".join(str(b.get("markdown") or "") for b in blocks)
+        outline_entries = _format_outline(((page.get("outline") or {}).get("entries")) or [])
 
     meta: dict[str, Any] = {
         "page_id": pid,
@@ -57,6 +92,8 @@ def format_open_page_snapshot(page: dict[str, Any]) -> str:
         "comment_revision": crev,
         "outline": outline_entries,
     }
+    if page.get("state_seq") is not None:
+        meta["state_seq"] = page["state_seq"]
     if page.get("sources"):
         meta["sources"] = page["sources"]
     if page.get("views"):

@@ -150,7 +150,7 @@ try {
   const created = await mutate("create_page", { title: "Comments review QA", markdown });
   pageId = created.page_id;
   report.pageId = pageId;
-  const document = await call("read_page", { page_id: pageId });
+  const document = await call("read_page", { page_id: pageId, outline: "nodes", comments: "all" });
   // Thread IDs in document order: review opens on the first, J moves to the second.
   const threadIds = [];
   for (const [quote, index] of [

@@ -303,7 +303,10 @@ try {
   assert.equal(byteAsset.url, asset.asset_url);
   complete("Synthetic file handoff and API-key byte upload resolve to the same private asset");
 
-  const read = await call(ownerGrant.client, "read_page", { page_id: pageId });
+  const read = await call(ownerGrant.client, "read_page", {
+    page_id: pageId,
+    projection: "markdown",
+  });
   const insertion = {
     page_id: pageId,
     revision: read.revision,
@@ -332,7 +335,10 @@ try {
   assert.ok(Array.isArray(insertedImage.nodes));
   assert.notDeepEqual(inserted.revision, read.revision);
   assert.deepEqual(await call(ownerGrant.client, "edit_page", insertion), inserted);
-  const after = await call(ownerGrant.client, "read_page", { page_id: pageId });
+  const after = await call(ownerGrant.client, "read_page", {
+    page_id: pageId,
+    projection: "markdown",
+  });
   assert.equal(after.outline.entries[1].node_id, insertedImage.nodes[0]);
   assert.ok(after.blocks[0].markdown.includes(`![Imported private image](${asset.asset_url})`));
   assert.deepEqual(after.revision, inserted.revision);
