@@ -198,7 +198,7 @@ try {
   }
   complete("/ loads neither the editor nor the WASM for a signed-out visitor");
 
-  for (const list of ["/pages", "/projects", "/inbox"]) {
+  for (const list of ["/?show=owned", "/inbox"]) {
     const page = await fresh(storageState, NARROW);
     await page.goto(`${origin}${list}`, { waitUntil: "domcontentloaded" });
     const editorStart = await firstStart(page, editorChunk);
@@ -207,7 +207,7 @@ try {
     assert.ok(editorStart >= session.responseEnd, `${list}: the editor waits for the session`);
     assert.ok(wasmStart >= session.responseEnd, `${list}: and so does the WASM`);
     assert.equal(await preloadPriority(page), "low", `${list} asks for the WASM at low priority`);
-    if (list === "/pages") {
+    if (list === "/?show=owned") {
       const row = page.locator(".index-row-link, .index-card-link").first();
       await row.click();
       await expect(page).toHaveURL(/\/p\//, { timeout: 30000 });
@@ -217,11 +217,10 @@ try {
     assert.equal((await entries(page, wasm)).length, 1, `${list} downloads the WASM once`);
     await page.context().close();
   }
-  complete("/pages, /projects and /inbox start the editor for an account, and a row opens a Page");
+  complete("/?show=owned and /inbox start the editor for an account, and a row opens a Page");
 
   for (const [address, state] of [
-    ["/pages", undefined],
-    ["/projects", undefined],
+    ["/?show=owned", undefined],
     ["/inbox", undefined],
     ["/trash", storageState],
   ]) {

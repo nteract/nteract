@@ -339,7 +339,7 @@ export function projectLine(entry: Extract<HomeEntry<unknown>, { kind: "project"
 }
 
 /**
- * "12 Pages", "1 Page", or "50+ Pages" for a floor (project-covers.ts).
+ * "12 Pages", "1 Page", or "50+ Pages" for a floor.
  * Null when nothing is known: no row of the place has loaded and more could.
  */
 export function pageCountLabel({ count, exact }: HomeCount): string | null {

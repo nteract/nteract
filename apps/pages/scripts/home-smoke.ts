@@ -120,7 +120,7 @@ const LONG_PAGES = 51;
 /** The header's New menu and its choices (Page, Project). */
 const NEW_MENU = "header details.header-new > summary";
 const NEW_ITEMS = "header details.header-new .menu-popover button";
-const LOOSE_LIST = "/pages?show=owned&project=none";
+const LOOSE_LIST = "/?show=owned&project=none";
 
 // Pages that open with a picture: a loose Page, the only Page of a Project,
 // and the newest Page of a Project with two.
@@ -288,26 +288,6 @@ try {
       onPage: (p) => openPages.push(p),
       onError: (error) => report.errors.push(`${email}: ${error.message}`),
     });
-
-  /**
-   * /projects in `view`: `count` covers under the Home link, the heading and
-   * New Project, with nothing cut sideways. Captures it as `name`.
-   */
-  const projectsScreen = async (view: Page, name: string, count: number, first?: string) => {
-    if (new URL(view.url()).pathname !== "/projects") await view.goto(`${origin}/projects`);
-    const main = view.locator("main.projects-view");
-    await expect(main.getByRole("link", { name: "Home", exact: true })).toBeVisible();
-    const expectedHeading =
-      count > 0 ? `Projects ${count} ${count === 1 ? "Project" : "Projects"}` : "Projects";
-    await expect(main.getByRole("heading", { name: expectedHeading, exact: true })).toBeVisible();
-    await expect(main.getByRole("button", { name: "New Project", exact: true })).toBeVisible();
-    await expect(main.locator(".home-projects > li")).toHaveCount(count);
-    if (count === 0) await expect(main).toContainText("No Projects yet");
-    if (first) await expect(main.locator(".home-projects > li").first()).toContainText(first);
-    await view.waitForLoadState("networkidle");
-    assert.ok(await noSidewaysScroll(view), `no sideways overflow on /projects (${name})`);
-    await capture(view, name);
-  };
 
   /**
    * Home's previews in `view`, in the grid:
@@ -620,9 +600,9 @@ try {
   await home.getByRole("button", { name: "Grid view", exact: true }).click();
   complete("A Project's entry opens its listing, whose search stays inside it");
 
-  await page.goto(`${origin}/pages`);
+  await page.goto(`${origin}/?show=owned`);
   const allPages = page.locator("main.page-library");
-  await expect(allPages.getByRole("heading", { level: 1 })).toContainText("All Pages");
+  await expect(allPages.getByRole("heading", { level: 1 })).toContainText("Your Pages");
   await expect(allPages.getByRole("link", { name: "Home", exact: true })).toHaveAttribute(
     "href",
     "/",
@@ -635,7 +615,7 @@ try {
   await allPages.getByRole("link", { name: "Home", exact: true }).click();
   await expect(page).toHaveURL(`${origin}/`);
   await expect(home.getByRole("heading", { level: 1 })).toContainText("Home");
-  complete("/pages lists every Page, and Home returns");
+  complete("/?show=owned lists owned Pages, and Home returns");
 
   await page.keyboard.press("/");
   await page.keyboard.type("tide");
@@ -649,14 +629,11 @@ try {
   complete("A search at Home shows the list");
 
   await page.goto(`${origin}/projects`);
-  // Every Project, last active first, each with a count from its own request.
-  await projectsScreen(page, "projects-1280-light", projectCount, "Choir Parts");
-  const covers = page.locator("main.projects-view .home-projects > li");
-  await expect(covers.locator(".home-project-description").first()).toBeVisible();
-  await expect(covers.locator(".home-meta").first()).toContainText(/\d+ Pages?/);
-  await covers.first().getByRole("link").click();
-  await expect(page).toHaveURL(/\/\?project=prj_/);
-  complete("/projects shows every Project as a cover, which leads to its listing");
+  await expect(page).toHaveURL(`${origin}/`);
+  await expect(home.getByRole("heading", { level: 1 })).toContainText("Home");
+  await page.goto(`${origin}/pages`);
+  await expect(page).toHaveURL(`${origin}/`);
+  complete("Legacy /projects and /pages redirect to Home");
 
   for (const [scheme, width] of [
     ["dark", 1280],
@@ -712,19 +689,17 @@ try {
     }
     await capture(view, `home-${width}-${scheme}`);
     if (width === 390) {
-      await view.goto(`${origin}/pages`);
+      await view.goto(`${origin}/?show=owned`);
       await expect(view.locator("main").getByRole("heading", { level: 1 })).toContainText(
-        "All Pages",
+        "Your Pages",
       );
       await view.waitForLoadState("networkidle");
-      assert.ok(await noSidewaysScroll(view), `no sideways overflow on /pages at ${width}px`);
+      assert.ok(await noSidewaysScroll(view), `no sideways overflow on /?show=owned at ${width}px`);
       await capture(view, `all-pages-${width}-${scheme}`);
     }
-    if (width !== 768)
-      await projectsScreen(view, `projects-${width}-${scheme}`, projectCount, "Choir Parts");
     await view.context().close();
   }
-  complete("Home and /projects stack at 390px and read in dark");
+  complete("Home stacks at 390px and reads in dark");
 
   for (const [scheme, width] of [
     ["light", 1280],
@@ -739,7 +714,6 @@ try {
     await view.waitForLoadState("networkidle");
     assert.ok(await noSidewaysScroll(view), `no sideways overflow when empty at ${width}px`);
     await capture(view, `home-empty-${width}-${scheme}`);
-    await projectsScreen(view, `projects-empty-${width}-${scheme}`, 0);
     await looseScreen(view, `loose-empty-${width}-${scheme}`, 0);
     await view.context().close();
   }
@@ -796,7 +770,6 @@ try {
     for (const [scheme, width] of SCREENS) {
       const view = await open("bob@localhost", scheme, width);
       await expect(view.locator("main.library-home .home .home-project")).toHaveCount(1);
-      await projectsScreen(view, `projects-one-${width}-${scheme}`, 1, title);
       await view.context().close();
     }
   }
@@ -885,7 +858,7 @@ try {
     assert.ok(await noSidewaysScroll(view), `no sideways overflow at the limit at ${width}px`);
     await capture(view, `home-at-limit-${width}-${scheme}`);
     await view.getByRole("button", { name: "Review Pages", exact: true }).click();
-    await expect(view).toHaveURL(`${origin}/pages`);
+    await expect(view).toHaveURL(`${origin}/?show=owned`);
     // The list behind the button may still be loading through the route.
     await view.unrouteAll({ behavior: "ignoreErrors" });
     await view.context().close();

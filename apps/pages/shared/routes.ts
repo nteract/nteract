@@ -41,11 +41,9 @@ export type LibraryRequest = {
 };
 export type InboxView = "waiting" | "unread" | "open" | "resolved";
 export type PageRoute =
-  | { kind: "projects"; path: string }
   | { kind: "inbox"; inbox: InboxView; path: string }
   | { kind: "trash"; path: string }
   | { kind: "table"; tableId: string; path: string }
-  | { kind: "pages"; library: LibraryView; path: string }
   | { kind: "project"; projectId: string; path: string; slug: string | null }
   | { kind: "page"; pageId: string; path: string; slug: string | null }
   | { kind: "home"; library: LibraryView; path: string }
@@ -232,12 +230,8 @@ export const projectThreadUrl = (
   threadId: string,
 ): string => `${projectUrl(origin, project)}?thread=${encodeURIComponent(threadId)}`;
 
-// The index routes list what the account can open. /projects lists every
-// Project. The Pages library lists Pages at two addresses, / and /pages,
-// which show the same screen; each keeps its view in the address (below) so
-// Back, a reload and a shared link reproduce it.
-export const PROJECTS_PATH = "/projects";
-export const PAGES_PATH = "/pages";
+// Home (/) lists the account's Projects and Pages and keeps its view in the
+// address (below) so Back, a reload and a shared link reproduce it.
 /** list_pages accepts a query of at most this many UTF-16 code units. */
 export const PAGES_QUERY_MAX = 200;
 /**
@@ -409,8 +403,6 @@ export function libraryPath(
   return `${base}${url.search}`;
 }
 
-export const pagesPath = (query: string = ""): string => libraryPath(PAGES_PATH, { query });
-
 /**
  * A Project's listing: the library filtered to the Project's Pages, at Home's
  * address. Every link from a Project's name goes through here, so the
@@ -461,36 +453,27 @@ export const inboxPath = (view: unknown = INBOX_VIEWS[0]): string => {
 export const TRASH_PATH = "/trash";
 /**
  * Index routes render from the shell alone; the editor chunk waits until a
- * Page opens. Home (/) is the library too but starts the editor at boot,
- * since a Page usually opens next.
+ * Page opens. Home (/) is the library too and warms the editor once the
+ * account is known.
  */
 export const isIndexRoute = (
   route: PageRoute | null | undefined,
-): route is Extract<PageRoute, { kind: "projects" | "pages" | "inbox" | "trash" | "table" }> =>
-  route?.kind === "projects" ||
-  route?.kind === "pages" ||
-  route?.kind === "inbox" ||
-  route?.kind === "trash" ||
-  route?.kind === "table";
+): route is Extract<PageRoute, { kind: "inbox" | "trash" | "table" }> =>
+  route?.kind === "inbox" || route?.kind === "trash" || route?.kind === "table";
 /**
- * Both addresses of the Pages library.
+ * Whether `route` is the Pages library at Home (/).
  */
 export const isLibraryRoute = (
   route: PageRoute | null | undefined,
-): route is Extract<PageRoute, { kind: "home" | "pages" }> =>
-  route?.kind === "home" || route?.kind === "pages";
-/**
- * The path a library route keeps its view on.
- */
-export const libraryBase = (route: PageRoute | null | undefined): string =>
-  route?.kind === "pages" ? PAGES_PATH : "/";
+): route is Extract<PageRoute, { kind: "home" }> => route?.kind === "home";
 
 /** A live table's own address. */
 export const tablePath = (tableId: string): string => `/t/${tableId}`;
 
 export function readPageRoute(input: string | URL): PageRoute {
   const url = new URL(input, "https://pages.invalid");
-  if (/^\/projects\/?$/.test(url.pathname)) return { kind: "projects", path: PROJECTS_PATH };
+  if (/^\/projects\/?$/.test(url.pathname))
+    return { kind: "home", library: LIBRARY_DEFAULTS, path: "/" };
   if (/^\/inbox\/?$/.test(url.pathname)) {
     const inbox = normalizeInboxView(url.searchParams.get("view"));
     return { kind: "inbox", inbox, path: inboxPath(inbox) };
@@ -502,7 +485,7 @@ export function readPageRoute(input: string | URL): PageRoute {
   if (table) return { kind: "table", tableId: table[1], path: tablePath(table[1]) };
   if (/^\/pages\/?$/.test(url.pathname)) {
     const library = readLibraryView(url.searchParams);
-    return { kind: "pages", library, path: libraryPath(PAGES_PATH, library) };
+    return { kind: "home", library, path: libraryPath("/", library) };
   }
   const project = /^\/project\/([^/]+)(?:\/([^/]+))?\/?$/.exec(url.pathname);
   if (project) {

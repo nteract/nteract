@@ -135,7 +135,6 @@ export type LibrarySort = import("../shared/routes.ts").LibrarySort;
 export type LibraryView = import("../shared/routes.ts").LibraryView;
 export type LibraryViewInput = import("../shared/routes.ts").LibraryViewInput;
 export type DisplayMode = import("./display-mode.ts").DisplayMode;
-export type IndexKind = import("./IndexViews.tsx").IndexKind;
 export type LibraryRowProject = import("./library-groups.ts").LibraryRowProject;
 export type FoldKind = import("./library-folds.ts").FoldKind;
 export type FoldsByKind = import("./library-folds.ts").FoldsByKind;

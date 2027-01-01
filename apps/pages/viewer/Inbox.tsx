@@ -40,7 +40,6 @@ export type InboxRow = import("./comment-inbox.ts").InboxRow;
 export type ToolCall = import("./comment-inbox.ts").ToolCall;
 export type InboxCount = import("./comment-inbox-count.ts").InboxCount;
 export type InboxMarks = import("./comment-inbox-marks.ts").InboxMarks;
-export type IndexKind = import("./IndexViews.tsx").IndexKind;
 export type InboxGroup = ReturnType<typeof inboxGroups>[number];
 export type ShownInboxRow = ReturnType<typeof inboxRow>;
 export type InboxViewModel = ReturnType<typeof inboxView>;
@@ -53,7 +52,8 @@ export type InboxProps = {
   view?: unknown;
   count?: InboxCount | null;
   marks?: InboxMarks | null;
-  onNavigate: (kind: IndexKind) => void;
+  /** Go to Home. */
+  onHome?: () => void;
   onViewChange: (view: InboxView) => void;
   onOpen: (pageId: string, options: { slug: string | null; thread?: string }) => void;
   onError: (message: string) => void;
@@ -123,7 +123,7 @@ export function Inbox({
   view: shown,
   count = null,
   marks = null,
-  onNavigate,
+  onHome,
   onViewChange,
   onOpen,
   onError,
@@ -178,8 +178,8 @@ export function Inbox({
     <main className="page-library index-view inbox-view">
       <ListHeader
         title="Inbox"
-        showHome={Boolean(onNavigate)}
-        onHome={onNavigate ? () => onNavigate("pages") : undefined}
+        showHome={Boolean(onHome)}
+        onHome={onHome}
         headingClassName="inbox-heading"
       >
         {!view.unavailable && canWrite && (

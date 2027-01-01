@@ -427,7 +427,7 @@ try {
     await owner.goto(authorize.href, { waitUntil: "domcontentloaded", timeout: 60000 });
     await expect(owner.locator(".library-view")).toBeVisible({ timeout: 60000 });
     const landed = (await probe(owner)).titles;
-    await owner.goto(`${origin}/pages?grid=1`);
+    await owner.goto(`${origin}/?grid=1`);
     await expect(owner.getByRole("heading", { name: "Get started", exact: true })).toBeVisible({
       timeout: 30000,
     });
@@ -447,7 +447,7 @@ try {
     assert.ok(!Object.values(records).some((record) => record.principal === session));
     // Sign out through the app: every record goes.
     await owner.locator("summary[aria-label=Account]").click();
-    // Signing out loads /pages again, the address it is already at, so the
+    // Signing out loads / again, the address it is already at, so the
     // address can't tell the two documents apart. The old one may also draw the
     // signed-out screen before it goes: wait for the next one, then its screen.
     const reloaded = owner.waitForEvent("load", { timeout: 30000 });
@@ -456,7 +456,7 @@ try {
     await expect(owner.getByRole("link", { name: "Sign in", exact: true })).toBeVisible({
       timeout: 30000,
     });
-    assert.equal(owner.url(), `${origin}/pages`);
+    assert.equal(owner.url(), `${origin}/`);
     await expect
       .poll(async () => Object.keys(await deviceRecords(owner)), { timeout: 10000 })
       .toEqual([]);

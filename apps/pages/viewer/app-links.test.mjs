@@ -73,8 +73,8 @@ test("a plain link to any screen moves in place, with its query and heading", ()
   for (const [href, path] of [
     ["/", "/"],
     ["/?q=plan", "/?q=plan"],
-    ["/pages?sort=title", "/pages?sort=title"],
-    ["/projects", "/projects"],
+    ["/pages?sort=title", "/?sort=title"],
+    ["/projects", "/"],
     ["/inbox?view=open", "/inbox?view=open"],
     ["/trash", "/trash"],
   ]) {

@@ -15,7 +15,6 @@ import {
   pageRow,
   pagesRequest,
   projectTitles,
-  projectsRequest,
 } from "./listing.ts";
 import { SERVER_UNREACHABLE_ACTION } from "./alerts.ts";
 import { LISTING_CACHE_MAX_AGE_MS, ListingCache } from "./listing-cache.ts";
@@ -399,10 +398,6 @@ test("the request adapters page with cursors and search only where the API can",
     cursor: null,
   });
   await pagesRequest(call)({ params: { access: "shared", sort: "activity" }, cursor: null });
-  assert.deepEqual(await projectsRequest(call)({ params: { query: "ignored" }, cursor: "c" }), {
-    items: [{ project_id: "prj" }],
-    cursor: null,
-  });
   assert.deepEqual(calls, [
     ["list_pages", { limit: 50 }],
     ["list_pages", { limit: 50, include_cards: true }],
@@ -410,7 +405,6 @@ test("the request adapters page with cursors and search only where the API can",
     ["list_pages", { limit: 50, query: "road", cursor: "next" }],
     ["list_pages", { limit: 50, sort: "title", project_id: projectId }],
     ["list_pages", { limit: 50, access: "shared" }],
-    ["list_projects", { limit: 100, cursor: "c" }],
   ]);
 });
 
@@ -887,17 +881,6 @@ test("the request adapters carry each answer's account and quota, and can share 
     principal: "alice",
     quota: { limit: 10, count: 9 },
   });
-  let firsts = 0;
-  const first = async () => (firsts++, { projects: [{ project_id: "shared" }], next_cursor: "c" });
-  assert.deepEqual(await projectsRequest(call, { first })({ cursor: null }), {
-    items: [{ project_id: "shared" }],
-    cursor: "c",
-  });
-  assert.deepEqual(await projectsRequest(call, { first })({ cursor: "c" }), {
-    items: [{ project_id: "later" }],
-    cursor: null,
-  });
-  assert.equal(firsts, 1, "only the first page comes from the shared request");
 });
 
 test("a reply reports its quota only once the listing shows it", async () => {

@@ -64,7 +64,7 @@ const ALICE = { email: "alice@localhost", name: "Alice Example", initials: "AE" 
 const DEV = { email: "dev@localhost", name: "Local Developer", initials: "LD" };
 type Sharer = typeof ALICE;
 const SHARED = "/?show=shared";
-const LOOSE = "/pages?show=owned&project=none";
+const LOOSE = "/?show=owned&project=none";
 const VIEWS = [
   [1280, "light"],
   [1280, "dark"],
@@ -182,20 +182,20 @@ try {
       await expect(lists.getByRole("link", { name: "Trash" })).toHaveAttribute("href", "/trash");
       await shot("home");
 
-      await view.goto(`${origin}/pages`);
-      const all = counts.mine + counts.shared;
+      await view.goto(`${origin}/?show=owned`);
       // On a phone (<= 640px, matching get-started.css) the empty Get started
       // screen offers Blank Page above the fold.
-      if (all) await expect(main.locator(".library-list-note")).toHaveText(pages(all));
-      else {
+      if (counts.mine)
+        await expect(main.locator(".library-list-note")).toHaveText(pages(counts.mine));
+      else if (counts.shared === 0) {
         await expect(main).toContainText("Get started");
         if (width <= 640)
           await expect(main.getByRole("button", { name: "Blank Page" })).toBeVisible();
       }
-      await head("All Pages");
+      await head("Your Pages");
       await shot("all-pages");
 
-      await view.goto(`${origin}/pages?q=ledger`);
+      await view.goto(`${origin}/?q=ledger`);
       await head("Search results");
       if (counts.mine) await expect(main).toContainText("Shed ledger");
       else await expect(main).toContainText("No Pages match");
@@ -405,9 +405,9 @@ try {
   const segment = (name: string) =>
     view.getByRole("group", { name: "Sort" }).getByRole("button", { name, exact: true });
   for (const [name, address, sorted] of [
-    ["all-pages", "/pages", "/pages?sort=title"],
+    ["all-pages", "/?show=owned", "/?show=owned&sort=title"],
     ["loose", LOOSE, `${LOOSE}&sort=title`],
-    ["search", "/pages?q=ledger", "/pages?q=ledger&sort=title"],
+    ["search", "/?q=ledger", "/?q=ledger&sort=title"],
   ]) {
     for (const [width, scheme] of VIEWS) {
       await view.setViewportSize({ width, height: width < 600 ? 844 : 900 });
@@ -446,7 +446,7 @@ try {
   // The keyboard reaches both segments, and the focus ring is 1px.
   await view.setViewportSize({ width: 1280, height: 900 });
   await view.emulateMedia({ colorScheme: "light" });
-  await view.goto(`${origin}/pages`);
+  await view.goto(`${origin}/?show=owned`);
   await segment("Last activity").focus();
   await view.keyboard.press("Tab");
   await expect(segment("Title")).toBeFocused();
@@ -456,7 +456,7 @@ try {
   });
   assert.match(ring, /(^1px solid)|( 0px 0px 0px 1px)/, `Sort's focus ring: ${ring}`);
   await view.keyboard.press("Enter");
-  await expect(view).toHaveURL(`${origin}/pages?sort=title`);
+  await expect(view).toHaveURL(`${origin}/?show=owned&sort=title`);
   // With reduced motion the thumb moves at once.
   await view.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(
@@ -507,11 +507,11 @@ try {
   await expect(main.getByRole("button", { name: "Restore" })).toHaveCount(5);
   complete("Trash survives Back, Forward and a reload");
 
-  // All Pages keeps its display and grouping.
+  // Your Pages keeps its display and grouping.
   for (const [width, scheme] of VIEWS) {
     await view.setViewportSize({ width, height: width < 600 ? 844 : 900 });
     await view.emulateMedia({ colorScheme: scheme });
-    await view.goto(`${origin}/pages`);
+    await view.goto(`${origin}/?show=owned`);
     await view.getByRole("button", { name: "By Project" }).click();
     await expect(main).toContainText("Loose Pages");
     await expect(main).toContainText("Harvest Supper");
