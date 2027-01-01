@@ -11,9 +11,10 @@ use authsu_policy::firstrun::{
     decide_first_run, needs_secret_check, FirstRunDecision, FirstRunStatus,
 };
 use authsu_store::{
-    PromoteFirstRunOutcome, CODE_FIRST_RUN_CHECK_FAILED, FIRST_RUN_INVITATION_TTL_SECS,
+    PromoteFirstRunOutcome, StoreError, CODE_FIRST_RUN_CHECK_FAILED, FIRST_RUN_INVITATION_TTL_SECS,
 };
 use serde::Serialize;
+use uuid::Uuid;
 
 /// URL path of `POST /api/first-run`.
 pub const PATH: &str = "/api/first-run";
@@ -43,7 +44,7 @@ pub const ROUTE: RouteSpec<()> = RouteSpec {
     method: Method::Post,
     path: PATH,
     body_limit: BodyLimit::Default,
-    media: Media::None,
+    media: Media::Json,
     errors: ErrorFormat::Api,
     credential: Credential::None,
     handle: (),
@@ -109,11 +110,18 @@ pub async fn handle_post(ctx: &RequestContext<'_>) -> Result<Response, ApiError>
                     ApiError::new(ErrorKind::Internal, "clock_overflow", "internal error")
                         .with_cause("first-run invitation expiry overflowed i64")
                 })?;
+            let id = Uuid::now_v7().to_string();
             let outcome = ctx
                 .store
-                .promote_first_run_invitation(&token.hash(), now, expires_at)
+                .promote_first_run_invitation(&id, &token.hash(), now, expires_at)
                 .await
-                .map_err(map_store_error)?;
+                .map_err(|err| match err {
+                    StoreError::Conflict { cause } => {
+                        ApiError::new(ErrorKind::Conflict, CODE_BLOCKED, BLOCKED_MESSAGE)
+                            .with_cause(cause)
+                    }
+                    other => map_store_error(other),
+                })?;
             match outcome {
                 PromoteFirstRunOutcome::Created => Response::json(
                     201,

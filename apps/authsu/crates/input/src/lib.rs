@@ -6,17 +6,33 @@
 //! only receive validated values. Parsers refuse invalid input and never
 //! rewrite (no trimming, case-folding, or normalization).
 
+pub mod client;
 pub mod config;
+pub mod email;
+pub mod picture;
 pub mod secret;
+pub mod text;
 pub mod token;
+pub mod unicode;
 
 use thiserror::Error;
 
+pub use client::{Client, ClientFacts};
 pub use config::{
-    allowed_ui_origin, Env, Origin, OriginError, LOCAL_HOST, MAX_ORIGIN_LEN, SECRET_FIRST_RUN,
-    VAR_API_ORIGIN, VAR_UI_ORIGIN,
+    allowed_ui_origin, load_config, AppConfig, ConfigError, Env, Origin, OriginError, RelyingParty,
+    LOCAL_HOST, MAX_ORIGIN_LEN, MIN_SECRET_LEN, SECRET_FIRST_RUN, SECRET_HMAC, VAR_API_ORIGIN,
+    VAR_UI_ORIGIN,
+};
+pub use email::{Email, CODE_INVALID_EMAIL, MAX_EMAIL_BYTES};
+pub use picture::{default_picture_of, DEFAULT_MONOGRAM_THEME};
+pub use text::{
+    AccountName, OrgName, OrgNameChoice, CODE_INVALID_NAME, CODE_INVALID_ORG_NAME,
+    MAX_ACCOUNT_NAME_BYTES, MAX_ORG_NAME_RUNES,
 };
 pub use token::{first_run_secret, InvitationToken, CODE_INVALID_INVITATION};
+#[cfg(not(target_arch = "wasm32"))]
+pub use unicode::HostUnicode;
+pub use unicode::Unicode;
 
 /// Classified client input parse error (transport-agnostic; mapped to HTTP 400
 /// by `authsu-http`).

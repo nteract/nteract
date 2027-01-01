@@ -3,9 +3,11 @@
 //! Contains no business logic; it bridges Cloudflare JS Promises (D1, env) into
 //! `authsu-app`'s async platform ports.
 
-use authsu_app::auth::{BodyFuture, BodyReadError, Clock, ClockError, RequestBody};
+use authsu_app::auth::{
+    BodyFuture, BodyReadError, Clock, ClockError, Crypto, CryptoError, RequestBody,
+};
 use authsu_app::http::{RequestMeta, Response};
-use authsu_app::input::Env;
+use authsu_app::input::{Env, Unicode};
 use authsu_app::store::{BatchExec, BatchExecError, BatchFuture, BatchResult, Statement};
 use js_sys::{Function, Promise, Uint8Array};
 use wasm_bindgen::prelude::{wasm_bindgen, JsCast, JsValue};
@@ -150,14 +152,98 @@ impl JsResponse {
     }
 }
 
+struct JsCrypto {
+    random_bytes: Function,
+    validate_p256_point: Function,
+}
+
+impl Crypto for JsCrypto {
+    fn random_nonce(&self) -> Result<[u8; 32], CryptoError> {
+        let val = self
+            .random_bytes
+            .call1(&JsValue::NULL, &JsValue::from_f64(32.0))
+            .map_err(|err| CryptoError(js_error_string(err)))?;
+        let bytes: Uint8Array = val.dyn_into().map_err(|_| {
+            CryptoError("randomBytes callback did not return Uint8Array".to_owned())
+        })?;
+        if bytes.length() != 32 {
+            return Err(CryptoError(format!(
+                "randomBytes returned {} bytes, expected 32",
+                bytes.length()
+            )));
+        }
+        let mut out = [0u8; 32];
+        bytes.copy_to(&mut out);
+        Ok(out)
+    }
+
+    fn validate_p256_point(&self, x: &[u8; 32], y: &[u8; 32]) -> Result<(), CryptoError> {
+        let x_arr = Uint8Array::from(x.as_slice());
+        let y_arr = Uint8Array::from(y.as_slice());
+        self.validate_p256_point
+            .call2(&JsValue::NULL, &x_arr, &y_arr)
+            .map(|_| ())
+            .map_err(|err| CryptoError(js_error_string(err)))
+    }
+}
+
+struct JsUnicode {
+    normalize_nfc: Function,
+    char_flags: Function,
+}
+
+impl JsUnicode {
+    fn flags(&self, ch: char) -> u32 {
+        let mut buf = [0u8; 4];
+        let s = ch.encode_utf8(&mut buf);
+        self.char_flags
+            .call1(&JsValue::NULL, &JsValue::from_str(s))
+            .ok()
+            .and_then(|v| v.as_f64())
+            .map_or(0, |v| {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                {
+                    v as u32
+                }
+            })
+    }
+}
+
+impl Unicode for JsUnicode {
+    fn normalize_nfc(&self, s: &str) -> String {
+        self.normalize_nfc
+            .call1(&JsValue::NULL, &JsValue::from_str(s))
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default()
+    }
+
+    fn is_format(&self, ch: char) -> bool {
+        self.flags(ch) & 1 != 0
+    }
+
+    fn is_space_separator(&self, ch: char) -> bool {
+        self.flags(ch) & 2 != 0
+    }
+
+    fn is_letter_or_digit(&self, ch: char) -> bool {
+        self.flags(ch) & 4 != 0
+    }
+}
+
 /// Handle an incoming HTTP request asynchronously via `authsu-app`.
 #[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
 pub async fn handle_fetch(
     request_meta_json: String,
     exec_batch: Function,
     getenv: Function,
     read_body: Function,
     now_unix: Function,
+    random_bytes: Function,
+    validate_p256_point: Function,
+    normalize_nfc: Function,
+    char_flags: Function,
 ) -> Result<JsResponse, JsValue> {
     let meta: RequestMeta = serde_json::from_str(&request_meta_json)
         .map_err(|err| JsValue::from_str(&err.to_string()))?;
@@ -165,7 +251,15 @@ pub async fn handle_fetch(
     let db = JsBatchExec(exec_batch);
     let env = JsEnv(getenv);
     let clock = JsClock(now_unix);
-    let inner = authsu_app::handle_fetch(&meta, &body, &db, &env, &clock).await;
+    let crypto = JsCrypto {
+        random_bytes,
+        validate_p256_point,
+    };
+    let unicode = JsUnicode {
+        normalize_nfc,
+        char_flags,
+    };
+    let inner = authsu_app::handle_fetch(&meta, &body, &db, &env, &clock, &crypto, &unicode).await;
     Ok(JsResponse { inner })
 }
 

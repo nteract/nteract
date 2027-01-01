@@ -1,3 +1,22 @@
 # Include rules for running <repo_root>/../authsu/e2e against the built Rust/WASM Worker.
 # One Go regexp per line (joined with | into -run); # starts a comment.
-^TestFirstRun
+^TestBndHealthz$
+^TestSchema
+^TestFirstRunStateMachine$
+^TestFirstRunBootstrapCreatesTheInvitation$
+^TestFirstRunRequestShapes$
+^TestFirstRunSecretHashCollisionIsAConflict$
+^TestFirstRunDeadInvitationCannotRegister$
+^TestFirstRunConcurrentBootstrapsCreateOneInvitation$
+^TestFirstRunFailedBootstrapLeavesNothingBehind$
+^TestFirstRunRegistrationIgnoresUnpromotedSecret$
+^TestRegistrationBegin$
+^TestRegistrationBeginParsesInputs$
+^TestRegistrationBeginHonoursInvitationTimes$
+^TestRegistrationNullBodyQuirk$
+^TestRegistrationPasskeyRefusals$
+^TestRegistrationMethodsAndMedia$
+^TestRegistrationChallengeRefusals$
+^TestRegistrationChallengeEncodings$
+^TestRegistrationParity$
+^TestRegistrationParityAccepted$

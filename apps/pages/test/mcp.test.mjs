@@ -69,6 +69,22 @@ const TOOL_CATALOG_BUDGET = 24_750;
 const SHARING_CATALOG_BUDGET = 26_250;
 const INSTRUCTIONS_BUDGET = 1_400;
 
+test("read_asset and replace_match name the IDs agents need", () => {
+  const asset = tools.find((tool) => tool.name === "read_asset");
+  assert.match(asset.description, /exactly one asset_id or source_id.*read_page sources:true/);
+  const edit = tools.find((tool) => tool.name === "edit_page");
+  assert.match(edit.description, /replace_match: node_id \+ match_text/);
+});
+
+test("read_page points agents to live values and keeps authoring reads explicit", () => {
+  const read = tools.find((tool) => tool.name === "read_page");
+  assert.match(read.description, /live values.*projection: "annotated"/);
+  assert.match(
+    read.inputSchema.properties.projection.description,
+    /Default annotated.*Use markdown for edits/,
+  );
+});
+
 test("set_source guidance distinguishes updates from new sources", () => {
   const edit = tools.find((tool) => tool.name === "edit_page");
   const source = edit.description.split("\n").find((line) => line.startsWith("set_source:"));

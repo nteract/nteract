@@ -1,6 +1,6 @@
 // @ts-check
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -32,8 +32,14 @@ if (process.env.PREBUILT !== "1") {
   await rm(path.join(pkgDir, ".gitignore"), { force: true });
 }
 
-await rm(distDir, { recursive: true, force: true });
 await mkdir(distDir, { recursive: true });
+// Preserve workerd's local persistent state (dist/.cloudflare) across rebuilds.
+for (const entry of await readdir(distDir)) {
+  if (entry === ".cloudflare") {
+    continue;
+  }
+  await rm(path.join(distDir, entry), { recursive: true, force: true });
+}
 
 /** @type {import("esbuild").Plugin} */
 const copyWasmPlugin = {
@@ -58,6 +64,7 @@ await build({
   platform: "browser",
   target: "es2022",
   conditions: ["workerd"],
+  external: ["node:*"],
   outfile: path.join(distDir, "index.js"),
   plugins: [copyWasmPlugin],
 });
