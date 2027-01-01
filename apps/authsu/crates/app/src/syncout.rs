@@ -14,7 +14,7 @@ use std::fmt;
 
 use authsu_input::{app_audience, load_signing_key_der, Env, Origin, VAR_API_ORIGIN};
 use authsu_store::{PendingProfile, Store, StoreError, SubjectKind};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use thiserror::Error;
 
 use crate::outbox::{
@@ -332,7 +332,7 @@ where
 }
 
 /// Structured operational log entry produced during dispatch or scheduled drain.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncLogEvent {
     /// Stable log code (always [`CODE_SYNC_FAILED`] for sync failures).
     pub code: String,
@@ -368,7 +368,7 @@ impl DispatchLog for &SyncLogCollector {
 }
 
 /// Outcome returned by executing a [`SyncTask`] or scheduled drain pass.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DispatchReport {
     /// Markers accepted by the queue and cleared.
     pub sent: usize,

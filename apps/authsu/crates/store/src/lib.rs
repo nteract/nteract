@@ -14,7 +14,6 @@ use std::borrow::Cow;
 use std::future::Future;
 use std::pin::Pin;
 
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use accounts::{
@@ -77,8 +76,7 @@ impl<'a> Store<'a> {
 }
 
 /// A single bound SQL value passed to or returned from D1/SQLite.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SqlValue {
     /// SQL `NULL`.
     Null,
@@ -107,7 +105,7 @@ impl SqlValue {
 }
 
 /// One parameterized SQL statement in a D1 batch.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Statement {
     /// Parameterized SQL query using `?` placeholders.
     pub query: Cow<'static, str>,
@@ -127,13 +125,11 @@ impl Statement {
 }
 
 /// Outcome of executing a single statement within a D1 batch.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BatchResult {
     /// Number of rows inserted, updated, or deleted.
-    #[serde(default)]
     pub changes: i64,
     /// Returned rows in column order.
-    #[serde(default)]
     pub rows: Vec<Vec<SqlValue>>,
 }
 

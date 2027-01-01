@@ -11,7 +11,7 @@ pub use apierr::{ApiError, ErrorKind};
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// Default maximum request body and query string size in bytes (1 MiB).
 pub const DEFAULT_MAX_BODY: usize = 1 << 20;
@@ -164,41 +164,31 @@ const fn clamp_body_limit(n: usize) -> usize {
 ///
 /// The request body is intentionally excluded here so routes that reject a
 /// request during precheck (or take no body) never read or buffer it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestMeta {
     /// HTTP method (e.g. `"GET"`).
     pub method: String,
     /// URL pathname (e.g. `"/api/first-run"`).
     pub path: String,
     /// Raw URL query string without the leading `'?'`.
-    #[serde(default)]
     pub raw_query: String,
     /// Value of the `Origin` header, if present.
-    #[serde(default)]
     pub origin: Option<String>,
     /// `Content-Type` values; the Worker may combine duplicate wire headers.
-    #[serde(default)]
     pub content_types: Vec<String>,
     /// Value of `Access-Control-Request-Method` (for CORS preflight).
-    #[serde(default)]
     pub access_control_request_method: Option<String>,
     /// Value of `Access-Control-Request-Headers` (for CORS preflight).
-    #[serde(default)]
     pub access_control_request_headers: Option<String>,
     /// `Authorization` values; the Worker may combine duplicate wire headers.
-    #[serde(default)]
     pub authorization: Vec<String>,
     /// Cloudflare request ID (`Cf-Ray`), if present.
-    #[serde(default)]
     pub cf_ray: Option<String>,
     /// Client IP (`CF-Connecting-IP`), if present.
-    #[serde(default)]
     pub cf_connecting_ip: Option<String>,
     /// Cloudflare country code (`CF-IPCountry`), if present.
-    #[serde(default)]
     pub cf_ipcountry: Option<String>,
     /// Request `User-Agent`, if present.
-    #[serde(default)]
     pub user_agent: Option<String>,
 }
 
@@ -233,7 +223,7 @@ impl RequestMeta {
 ///
 /// Carried back to the Worker runtime for `console.error` logging; never sent
 /// to HTTP clients.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogEvent {
     /// Stable error code (including internal codes redacted from the client).
     pub code: String,

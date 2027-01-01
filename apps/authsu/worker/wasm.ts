@@ -3,6 +3,8 @@
 // wasm-bindgen glue synchronously.
 import wasmModule from "../target/pkg/authsu_worker_bg.wasm";
 import {
+  type JsBatchResults,
+  JsRequestMeta,
   type JsSyncTask,
   handle_fetch,
   handle_scheduled,
@@ -12,4 +14,11 @@ import {
 
 initSync({ module: wasmModule });
 
-export { type JsSyncTask, handle_fetch, handle_scheduled, run_dispatch_task };
+export {
+  type JsBatchResults,
+  JsRequestMeta,
+  type JsSyncTask,
+  handle_fetch,
+  handle_scheduled,
+  run_dispatch_task,
+};

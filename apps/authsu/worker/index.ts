@@ -9,83 +9,77 @@ import {
 } from "node:crypto";
 import type { D1Database, ExecutionContext, ScheduledController } from "@cloudflare/workers-types";
 import type { Env } from "./types.d.ts";
-import { type JsSyncTask, handle_fetch, handle_scheduled, run_dispatch_task } from "./wasm.ts";
+import {
+  type JsBatchResults,
+  JsRequestMeta,
+  type JsSyncTask,
+  handle_fetch,
+  handle_scheduled,
+  run_dispatch_task,
+} from "./wasm.ts";
 
-type SqlValue =
-  | { type: "null" }
-  | { type: "integer"; value: number }
-  | { type: "real"; value: number }
-  | { type: "text"; value: string }
-  | { type: "blob"; value: number[] };
+type SqlStatementTuple = [query: string, args: unknown[]];
 
-interface Statement {
-  query: string;
-  args: SqlValue[];
-}
-
-interface BatchResult {
-  changes: number;
-  rows: SqlValue[][];
-}
-
-interface LogEvent {
-  code: string;
-  status: number;
-  method: string;
-  path: string;
-  ray?: string | null;
-  detail: string;
-}
-
-function unwrapSqlArg(arg: SqlValue): unknown {
-  switch (arg.type) {
-    case "null":
-      return null;
-    case "integer":
-    case "real":
-    case "text":
-      return arg.value;
-    case "blob":
-      return new Uint8Array(arg.value);
-  }
-}
-
-function wrapSqlValue(value: unknown): SqlValue {
+function pushSqlValue(out: JsBatchResults, value: unknown): void {
   if (value === null || value === undefined) {
-    return { type: "null" };
+    out.pushNull();
+    return;
   }
   if (typeof value === "number") {
     if (Number.isInteger(value) && Number.isSafeInteger(value)) {
-      return { type: "integer", value };
+      out.pushInt(value);
+    } else {
+      out.pushReal(value);
     }
-    return { type: "real", value };
+    return;
   }
   if (typeof value === "string") {
-    return { type: "text", value };
+    out.pushText(value);
+    return;
   }
   if (value instanceof Uint8Array) {
-    return { type: "blob", value: Array.from(value) };
+    out.pushBlob(value);
+    return;
   }
   if (value instanceof ArrayBuffer) {
-    return { type: "blob", value: Array.from(new Uint8Array(value)) };
+    out.pushBlob(new Uint8Array(value));
+    return;
   }
   if (Array.isArray(value)) {
-    return { type: "blob", value: value.map(Number) };
+    const bytes = new Uint8Array(value.length);
+    for (let i = 0; i < value.length; i++) {
+      const n = value[i];
+      if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 255) {
+        throw new Error(`SQL blob array element out of byte range: ${String(n)}`);
+      }
+      bytes[i] = n;
+    }
+    out.pushBlob(bytes);
+    return;
   }
-  return { type: "text", value: String(value) };
+  out.pushText(String(value));
 }
 
-async function executeBatchJson(db: D1Database, statementsJson: string): Promise<string> {
-  const statements = JSON.parse(statementsJson) as Statement[];
-  const prepared = statements.map((stmt) =>
-    db.prepare(stmt.query).bind(...stmt.args.map(unwrapSqlArg)),
-  );
-  const raw = await db.batch<Record<string, unknown>>(prepared);
-  const results: BatchResult[] = raw.map((res) => ({
-    changes: typeof res.meta?.changes === "number" ? res.meta.changes : 0,
-    rows: (res.results ?? []).map((row) => Object.values(row).map(wrapSqlValue)),
-  }));
-  return JSON.stringify(results);
+async function executeBatch(
+  db: D1Database,
+  statements: SqlStatementTuple[],
+  out: JsBatchResults,
+): Promise<void> {
+  try {
+    const prepared = statements.map(([query, args]) => db.prepare(query).bind(...args));
+    const raw = await db.batch<Record<string, unknown>>(prepared);
+    for (const res of raw) {
+      out.pushResult(typeof res.meta?.changes === "number" ? res.meta.changes : 0);
+      for (const row of res.results ?? []) {
+        out.pushRow();
+        for (const value of Object.values(row)) {
+          pushSqlValue(out, value);
+        }
+      }
+    }
+  } finally {
+    out.free();
+  }
 }
 
 function readEnv(env: Env): (name: string) => string | undefined {
@@ -96,26 +90,26 @@ function readEnv(env: Env): (name: string) => string | undefined {
   };
 }
 
-function extractRequestMeta(request: Request) {
+function extractRequestMeta(request: Request): JsRequestMeta {
   const url = new URL(request.url);
   const rawQuery = url.search.startsWith("?") ? url.search.slice(1) : "";
   const contentType = request.headers.get("content-type");
   const authorization = request.headers.get("authorization");
 
-  return {
-    method: request.method,
-    path: url.pathname,
-    raw_query: rawQuery,
-    origin: request.headers.get("origin"),
-    content_types: contentType === null ? [] : [contentType],
-    access_control_request_method: request.headers.get("access-control-request-method"),
-    access_control_request_headers: request.headers.get("access-control-request-headers"),
-    authorization: authorization === null ? [] : [authorization],
-    cf_ray: request.headers.get("cf-ray"),
-    cf_connecting_ip: request.headers.get("cf-connecting-ip"),
-    cf_ipcountry: request.headers.get("cf-ipcountry"),
-    user_agent: request.headers.get("user-agent"),
-  };
+  return new JsRequestMeta(
+    request.method,
+    url.pathname,
+    rawQuery,
+    request.headers.get("origin") ?? undefined,
+    contentType === null ? [] : [contentType],
+    request.headers.get("access-control-request-method") ?? undefined,
+    request.headers.get("access-control-request-headers") ?? undefined,
+    authorization === null ? [] : [authorization],
+    request.headers.get("cf-ray") ?? undefined,
+    request.headers.get("cf-connecting-ip") ?? undefined,
+    request.headers.get("cf-ipcountry") ?? undefined,
+    request.headers.get("user-agent") ?? undefined,
+  );
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -192,11 +186,6 @@ async function readBodyWithin(request: Request, limit: number): Promise<Uint8Arr
     offset += chunk.byteLength;
   }
   return out;
-}
-
-interface SyncLogEvent {
-  code: string;
-  detail: string;
 }
 
 interface PreparedRs256Key {
@@ -277,24 +266,21 @@ function signRs256(prepared: PreparedRs256Key, claimsJson: string): string {
   return `${signingInput}.${toBase64Url(new Uint8Array(sig.buffer, sig.byteOffset, sig.byteLength))}`;
 }
 
-function logSyncEvents(rawJson: string): void {
-  const events = JSON.parse(rawJson) as SyncLogEvent[];
-  for (const event of events) {
-    console.error(`event failed: code=${event.code} err=${event.detail}`);
-  }
+function logSyncEvent(code: string, detail: string): void {
+  console.error(`event failed: code=${code} err=${detail}`);
 }
 
 async function runTask(task: JsSyncTask, env: Env): Promise<void> {
   const report = await run_dispatch_task(
     task,
-    (statementsJson: string) => executeBatchJson(env.DB, statementsJson),
+    (statements: SqlStatementTuple[], out: JsBatchResults) => executeBatch(env.DB, statements, out),
     readEnv(env),
     (body: string) => env.SYNC_QUEUE.send(body, { contentType: "text" }),
     (der: Uint8Array) => prepareRs256Key(der),
     (prepared: PreparedRs256Key, claimsJson: string) => signRs256(prepared, claimsJson),
   );
   try {
-    logSyncEvents(report.logEventsJson());
+    report.forEachLogEvent(logSyncEvent);
   } finally {
     report.free();
   }
@@ -303,14 +289,14 @@ async function runTask(task: JsSyncTask, env: Env): Promise<void> {
 async function runScheduled(cron: string, env: Env): Promise<void> {
   const report = await handle_scheduled(
     cron,
-    (statementsJson: string) => executeBatchJson(env.DB, statementsJson),
+    (statements: SqlStatementTuple[], out: JsBatchResults) => executeBatch(env.DB, statements, out),
     readEnv(env),
     (body: string) => env.SYNC_QUEUE.send(body, { contentType: "text" }),
     (der: Uint8Array) => prepareRs256Key(der),
     (prepared: PreparedRs256Key, claimsJson: string) => signRs256(prepared, claimsJson),
   );
   try {
-    logSyncEvents(report.logEventsJson());
+    report.forEachLogEvent(logSyncEvent);
     if (report.failed > 0) {
       throw new Error(`some profile changes were not delivered: ${report.failed} failed`);
     }
@@ -322,8 +308,9 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const res = await handle_fetch(
-      JSON.stringify(extractRequestMeta(request)),
-      (statementsJson: string) => executeBatchJson(env.DB, statementsJson),
+      extractRequestMeta(request),
+      (statements: SqlStatementTuple[], out: JsBatchResults) =>
+        executeBatch(env.DB, statements, out),
       readEnv(env),
       (limit: number) => readBodyWithin(request, limit),
       () => Math.floor(Date.now() / 1000),
@@ -333,12 +320,20 @@ export default {
       (ch: string) => charFlags(ch),
     );
     try {
-      const logEvents = JSON.parse(res.logEventsJson()) as LogEvent[];
-      for (const event of logEvents) {
-        console.error(
-          `request failed: code=${event.code} status=${event.status} method=${event.method} path=${event.path} ray=${event.ray ?? ""} err=${event.detail}`,
-        );
-      }
+      res.forEachLogEvent(
+        (
+          code: string,
+          status: number,
+          method: string,
+          path: string,
+          ray: string | null,
+          detail: string,
+        ) => {
+          console.error(
+            `request failed: code=${code} status=${status} method=${method} path=${path} ray=${ray ?? ""} err=${detail}`,
+          );
+        },
+      );
 
       const dispatchTasks = res.takeDispatchTasks();
       for (const task of dispatchTasks) {
@@ -346,9 +341,9 @@ export default {
       }
 
       const headers = new Headers();
-      for (const [name, value] of JSON.parse(res.headersJson()) as [string, string][]) {
+      res.forEachHeader((name: string, value: string) => {
         headers.append(name, value);
-      }
+      });
 
       const body = res.body;
       return new Response(body.byteLength > 0 ? body : null, {
