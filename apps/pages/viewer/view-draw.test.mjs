@@ -9,8 +9,8 @@ import { BehaviorSubject } from "rxjs";
 import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { checkChartSpec } from "../shared/chart-spec.ts";
-import { PageSourceStore } from "./page-source-store.ts";
-import { VIEW_STATUS, createViewDraw, viewNote } from "./view-draw.ts";
+import { PageSourceStore, SourceUnavailable } from "./page-source-store.ts";
+import { VIEW_STATUS, createViewDraw, viewNote, viewPlan } from "./view-draw.ts";
 import { VIEW_MEDIA_TYPE } from "./view-store.ts";
 
 const PAGE = "0b9f2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
@@ -509,4 +509,24 @@ test("failed loads are released, through repeated failures and destroy", async (
   assert.equal(f.draw.loads, 1, "the newest load runs");
   f.draw.destroy();
   assert.equal(f.draw.loads, 0);
+});
+
+test("a chart's plan changes with the problem its derived source reports", () => {
+  const view = { view_id: "v", revision: "1", data: { rows: { source_id: "daily" } } };
+  const plan = (message) =>
+    viewPlan(
+      view,
+      ["rows"],
+      {
+        resolve(binding) {
+          throw new SourceUnavailable(message, binding, "problem");
+        },
+      },
+      1,
+    );
+  const first = plan("There is no pass column.");
+  const second = plan("The pass column is text.");
+  assert.match(second.note, /"daily" has no data\. The pass column is text\./);
+  assert.notEqual(first.key, second.key);
+  assert.equal(first.key, plan("There is no pass column.").key);
 });

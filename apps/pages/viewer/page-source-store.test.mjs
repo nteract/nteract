@@ -620,7 +620,11 @@ test("a derived source with no current result says why, keeps its pins, and draw
           {
             source_id: "latest",
             definition,
-            input: { ...input, revision: "9", media_type: PARQUET_MEDIA_TYPE },
+            input: {
+              asset_id: input.asset_id,
+              revision: String(Number(input.source_revision ?? 0) + 1),
+              media_type: PARQUET_MEDIA_TYPE,
+            },
             defined: operations.length > 0,
             result,
           },

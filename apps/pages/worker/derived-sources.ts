@@ -15,6 +15,7 @@ import { HttpError } from "./auth.ts";
 import { deriveTables, type DerivedResult } from "./derive-table.ts";
 import { readBoundedBytes } from "./http-safety.ts";
 import { imageAssetKey, persistPageAsset } from "./image-assets.ts";
+import { siftTrapped } from "./sift-health.ts";
 
 export type AssetR2Bucket = import("./image-assets.ts").AssetR2Bucket;
 
@@ -50,6 +51,10 @@ export async function computeDerivations(
   }
   if (byAsset.size) {
     const sift = await import("#sift-wasm");
+    // Nothing is wrong with the definition, so its writer should retry. A
+    // refreshed input is still written, and its derived sources say why.
+    if (siftTrapped(sift) && pending.some((item) => item.defined))
+      throw new HttpError(503, "This Page can't compute sources right now. Try again later.");
     for (const [assetId, items] of byAsset) {
       const object = await bucket.get(imageAssetKey(pageId, assetId));
       if (!object) throw new HttpError(404, "Dataset not found in this Page", "dataset_not_found");

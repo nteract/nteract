@@ -145,15 +145,18 @@ export function viewPlan(
     }
     entries.push({ name, version });
   }
+  const note = viewNote(problems);
   const key = [
     `${view.view_id}#${serial}@${view.revision}`,
     ...entries.map(({ name, version }) => `${name}=${version ? versionKey(version) : "none"}`),
+    // A derived source's problem can change while its data stays absent.
+    ...(note ? [note] : []),
   ].join("|");
   return {
     key,
     view,
     entries,
-    note: viewNote(problems),
+    note,
     missing: problems.some((problem) => problem.reason === "missing"),
   };
 }

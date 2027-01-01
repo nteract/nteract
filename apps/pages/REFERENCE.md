@@ -2377,7 +2377,8 @@ The host computes it in the write's `prepare` step
 and stores the result as a Parquet asset. `current`, `history`, pins, `read_asset`, `source_from`, tables,
 views and render links therefore read it as they read an upload. The entry
 adds `derivation: { definition, input_revision, problem? }`, which reads return
-as `derive`, and `producer.kind` is `derive`.
+as `derive`, and `producer.kind` is `derive`. A write takes the definition
+alone: `derive` with `input_revision` or `problem` is refused.
 
 A write that changes an input computes every source derived from it and writes
 input and results in one Automerge change, attributed to that writer. The
@@ -2385,13 +2386,14 @@ input's edit in the receipt lists them as `derived`. A result with the same
 bytes makes no new revision.
 
 - A definition that gives no result is `400 invalid_source` and stores nothing.
+  If Sift crashed earlier in the host's isolate, it is a `503` to retry.
 - An input that stops giving one is still written. The derived source keeps
   its last `current` and gains `problem: { code, message }`. Unpinned reads
   don't show the old rows: tables and views draw the message, and `read_asset`
   and `source_from` answer `409 source_unavailable`. A pinned revision reads.
 - An input is an uploaded Parquet source, never a derived one, so there are no
   cycles. One input has at most 8 derived sources.
-- An input decodes to at most 16 MiB and 250,000 rows. A grouped result holds
+- An input decodes to at most 16 MiB, 250,000 rows and 256 columns. A grouped result holds
   at most 250,000 rows, 1,000,000 cells and 8 MiB of text, and a file at most
   5 MiB.
 

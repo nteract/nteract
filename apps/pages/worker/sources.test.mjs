@@ -1909,6 +1909,7 @@ test("an input that gives no result is written, and its derived source reports w
   assert.equal(edit.derived[0].problem.code, "missing_column");
   const broken = await h.source("daily");
   assert.match(broken.derive.problem.message, /no pass column.*at, passed/);
+  assert.equal(broken.summary, null, "the old result isn't summarized as current");
   // No unpinned read passes the old rows off as current; a pin still reads.
   const refused = await h.tool(h.host, "read_asset", { source_id: "daily" });
   assert.equal(refused.status, 409);
@@ -1969,6 +1970,23 @@ test("a definition that can't work is refused, and nothing is stored", async (t)
   // An upload over a derived source ends the derivation.
   await h.set([{ source_id: "daily", asset_id: runs, source_revision: "1" }]);
   assert.equal((await h.source("daily")).derive, undefined);
+});
+
+test("source writes sent together run one at a time, so results match the last input", async (t) => {
+  const h = await derivedHost(t);
+  const [one, two] = [
+    await h.store(runsParquet({ "2026-11-01": [true] })),
+    await h.store(runsParquet({ "2026-11-01": [false] })),
+  ];
+  await h.set([{ source_id: "runs", asset_id: one }]);
+  const [refreshed, defined] = await Promise.all([
+    h.setSource(h.host, [{ source_id: "runs", asset_id: two, source_revision: "1" }]),
+    h.setSource(h.host, [{ source_id: "daily", derive: DAILY }]),
+  ]);
+  assert.deepEqual([refreshed.status, defined.status], [200, 200]);
+  const daily = await h.source("daily");
+  assert.equal(daily.derive.input_revision, "2");
+  assert.deepEqual(h.rows(daily.asset_id), [["2026-11-01", 0]]);
 });
 
 test("a derived write that crashed after its journal entry replays the same result", async (t) => {

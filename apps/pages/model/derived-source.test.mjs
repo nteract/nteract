@@ -31,6 +31,10 @@ test("anything a definition doesn't declare is refused by name", () => {
     [{ from: "../runs" }, /derive.from must be a source_id/],
     [{ from: "https://example.com/a.parquet" }, /derive.from must be a source_id/],
     [{ from: "runs", sql: "select 1" }, /derive does not take sql/],
+    // What read_page adds to a definition, sent back.
+    [{ from: "runs", input_revision: "1" }, /Leave input_revision and problem out of derive/],
+    [{ from: "runs", select: ["\ud800"] }, /must name a column/],
+    [{ from: "runs", where: [{ column: "a", op: "eq", value: "\ud800" }] }, /well-formed Unicode/],
     [{ from: "runs", where: [] }, /derive.where must be a list of 1 to 8/],
     [{ from: "runs", where: [{ column: "a", op: "like", value: "b" }] }, /op must be one of eq/],
     [{ from: "runs", where: [{ column: "a", op: "null", value: 1 }] }, /op null takes no value/],

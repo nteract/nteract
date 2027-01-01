@@ -12,6 +12,7 @@ import {
   listSources,
   readSource,
   setSources,
+  pendingDerivations,
   sourcesGenesis,
   validateSourceBatch,
   checkSources,
@@ -1205,4 +1206,54 @@ test("source_from validates cleanly and records upstream provenance through loca
   assert.equal(withoutUpstream.asset_id, third);
   assert.equal(Object.hasOwn(withoutUpstream, "upstream"), false);
   assert.equal(listSources(broken).length, 1);
+});
+
+test("a write refuses derived results computed for sources that have since changed", () => {
+  const assetOf = ({ asset_id }) => ({ asset_id, media_type: PARQUET });
+  const compute = (doc, operations) =>
+    pendingDerivations(doc, operations, assetOf).map((item) => ({
+      ...item,
+      result: { asset_id: third, media_type: PARQUET },
+    }));
+  const apply = (doc, operations, derived = compute(doc, operations)) =>
+    A.change(A.clone(doc), (draft) => {
+      setSources(draft, operations, { mediaTypes, by: OWNER, at: AT, derived });
+    });
+  const set = (source_id, source_revision, fields) => [
+    { op: "set_source", source_id, source_revision, ...fields },
+  ];
+  const derive = { from: "runs", last: 1 };
+  const alone = apply(A.clone(sourcesGenesis(uuid)), set("runs", null, { asset_id: first }));
+  const both = apply(alone, set("daily", null, { derive }));
+  const refresh = set("runs", "1", { asset_id: second });
+  const define = set("daily", null, { derive });
+  for (const [name, seen, now, operations] of [
+    ["a source derived from the input appeared", alone, both, refresh],
+    [
+      "the derived source became an upload",
+      both,
+      apply(both, set("daily", "1", { asset_id: second })),
+      refresh,
+    ],
+    [
+      "its definition changed",
+      both,
+      apply(both, set("daily", "1", { derive: { from: "runs", last: 2 } })),
+      refresh,
+    ],
+    [
+      "it was deleted",
+      both,
+      apply(both, [{ op: "delete_source", source_id: "daily", source_revision: "1" }]),
+      refresh,
+    ],
+    ["the input a definition reads moved on", alone, apply(alone, refresh), define],
+  ]) {
+    assert.ok(apply(seen, operations), name);
+    assert.throws(
+      () => apply(now, operations, compute(seen, operations)),
+      (error) => error.code === "stale_source" && /changed while/.test(error.message),
+      name,
+    );
+  }
 });

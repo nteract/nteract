@@ -121,6 +121,9 @@ const FIELDS = [
   "last",
 ];
 
+/** What a read adds to a definition (SourceDerivation). */
+const READ_ONLY = ["input_revision", "problem"];
+
 export class DeriveInvalid extends Error {}
 
 const refuse = (message: string): never => {
@@ -132,6 +135,8 @@ const isMap = (value: unknown): value is Record<string, unknown> =>
 function fields(value: unknown, where: string, allowed: readonly string[]) {
   if (!isMap(value)) return refuse(`${where} must be an object`);
   const extra = Object.keys(value).find((key) => !allowed.includes(key));
+  if (extra !== undefined && where === "derive" && READ_ONLY.includes(extra))
+    refuse(`Leave ${READ_ONLY.join(" and ")} out of derive. Only reads return them.`);
   if (extra !== undefined)
     refuse(`${where} does not take ${extra.slice(0, 64)}. It takes ${allowed.join(", ")}.`);
   return value;
@@ -146,6 +151,7 @@ function column(value: unknown, where: string): string {
     typeof value !== "string" ||
     !value ||
     value.length > MAX_COLUMN_NAME ||
+    !value.isWellFormed() ||
     value === "__proto__"
   )
     return refuse(`${where} must name a column`);
@@ -156,6 +162,8 @@ function oneOf<T extends string>(value: unknown, where: string, values: readonly
   return value as T;
 }
 function filterValue(value: unknown, where: string): FilterValue {
+  if (typeof value === "string" && !value.isWellFormed())
+    refuse(`${where} must be well-formed Unicode`);
   if (typeof value === "string" || typeof value === "boolean" || Number.isFinite(value))
     return value as FilterValue;
   return refuse(`${where} must be a string, a number or a boolean`);

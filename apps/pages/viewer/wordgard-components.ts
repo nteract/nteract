@@ -37,6 +37,7 @@ import {
   type ComponentShape,
   type SparklineShape,
 } from "./component-data.ts";
+import { SourceUnavailable } from "./page-source-store.ts";
 import { observeNearViewport, type ViewportObserve } from "./wordgard-dataframes.ts";
 
 type PageSourceStore = import("./page-source-store.ts").PageSourceStore;
@@ -134,7 +135,10 @@ export function componentView$(
         catchError((error: unknown) =>
           of(
             unavailable(
-              error instanceof ComponentDataError ? error.message : `Couldn't read ${id}.`,
+              error instanceof ComponentDataError ||
+                (error instanceof SourceUnavailable && error.reason === "problem")
+                ? error.message
+                : `Couldn't read ${id}.`,
             ),
           ),
         ),

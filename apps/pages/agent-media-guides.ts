@@ -216,7 +216,7 @@ Steps run in this order, each optional: where; aggregate, with group_by and ever
 
 There is no relative date; use every.last for "the latest 30 days". The input is an uploaded Parquet source on the same Page, not CSV and not another derived source. Up to ${MAX_DERIVED_PER_SOURCE} sources can derive from one input.
 
-A write that changes an input returns \`derived\` on that edit: each recomputed source with its new source_revision. If the new input gives no result, such as a missing column, the write still lands and that entry carries a \`problem\`. Tables and views then say why instead of showing old rows, until the input or the definition is fixed. read_page with source_id returns the definition as derive.
+A write that changes an input returns \`derived\` on that edit: each recomputed source with its new source_revision. If the new input gives no result, such as a missing column, the write still lands and that entry carries a \`problem\`. Tables and views then say why instead of showing old rows, until the input or the definition is fixed. read_page with source_id returns the definition as derive, plus input_revision and any problem. To change a definition, write it back without those two.
 
 Deriving is not a permission: anyone who can read the Page can read the input too. To share a summary without its input, copy the derived source to another Page with source_from. That copies the current result alone, without the definition, and it doesn't update.
 

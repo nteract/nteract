@@ -801,6 +801,26 @@ export function setSources(
   if (!validWriter(by) || !validTime(at)) throw Error("A source write needs its writer and time");
   const { operations } = validatedSourceBatch(batch);
   const previousOf = checkValidatedSources(doc, operations);
+  const named = (op: SetSourceOperation) => {
+    const assetId = resolvedCopies?.get(op.source_id)?.asset_id ?? op.asset_id;
+    const mediaType = assetId === undefined ? undefined : mediaTypes.get(assetId);
+    if (assetId === undefined || mediaType === undefined)
+      throw Error("A source's asset has no checked media type");
+    return { asset_id: assetId, media_type: mediaType };
+  };
+  // `derived` was computed before this change. The Page queue keeps another
+  // source write from landing in between; this holds the rule without it.
+  const planOf = (items: readonly PendingDerivation[]) =>
+    JSON.stringify(
+      items.map(({ source_id, definition, input, defined }) => [
+        source_id,
+        definition,
+        input && [input.asset_id, input.media_type, input.revision],
+        defined,
+      ]),
+    );
+  if (planOf(pendingDerivations(doc, operations, named)) !== planOf(derived))
+    fail("stale_source", "This Page's sources changed while this write was computed. Try again.");
   if (!isMap(doc.sources)) doc.sources = {};
   const sources = doc.sources;
   /** Give source `id` its next revision, naming `current`. */
