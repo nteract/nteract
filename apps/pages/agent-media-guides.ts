@@ -786,6 +786,43 @@ function RankedBars() {
 export default { render: createRender(RankedBars) };
 \`\`\`
 
+For transitions, brushes or force layouts, let D3 own the DOM. Read the bound file from the model, bind its rows with \`.data(rows, key)\`, and join again when the source changes. The key keeps each row's element across updates:
+
+\`\`\`js
+import { max, scaleBand, scaleLinear, select } from "d3";
+
+export async function render({ model, el, signal }) {
+  const svg = select(el).append("svg").style("width", "100%").attr("fill", "currentColor").attr("font-size", 12);
+  let rows = [];
+  const draw = () => {
+    const w = el.clientWidth || 540, left = 110, h = rows.length * 26 + 12;
+    const x = scaleLinear([0, max(rows, (d) => d.value) || 1], [left, w - 42]);
+    const y = scaleBand(rows.map((d) => d.label), [6, h - 6]).padding(0.24);
+    svg.attr("viewBox", [0, 0, w, h].join(" "));
+    const bars = svg.selectAll("g").data(rows, (d) => d.label).join((enter) => {
+      const g = enter.append("g");
+      g.append("rect").attr("x", left).attr("rx", 3).attr("fill", "var(--primary)");
+      g.append("text").attr("x", left - 8).attr("dy", "1em").attr("text-anchor", "end").text((d) => d.label);
+      return g;
+    });
+    bars.attr("transform", (d) => "translate(0," + y(d.label) + ")");
+    bars.select("rect").attr("width", (d) => x(d.value) - left).attr("height", y.bandwidth());
+  };
+  const load = async () => {
+    const file = model.get("metrics");
+    const next = await file.csv(); // Parquet: (await file.parquet()).toArray()
+    if (signal.aborted || file !== model.get("metrics")) return; // a newer file arrived
+    rows = next.map((d) => ({ ...d, value: parseFloat(d.value) })).filter((d) => d.label && d.value >= 0);
+    draw();
+  };
+  model.on("change:metrics", () => load().catch(console.error));
+  const resize = new ResizeObserver(draw);
+  resize.observe(el);
+  signal.addEventListener("abort", () => resize.disconnect());
+  await load();
+}
+\`\`\`
+
 \`host.setTooltip?.(...)\` draws above the frame, so a short chart never clips it. Coordinates are the event's \`clientX\` and \`clientY\`; row keys and values are strings. Clear it with null.
 
 ## Match the Page appearance

@@ -278,7 +278,7 @@ test("the views guide describes the frame, request rules and placement between p
 test("the views guide fits its budget", () => {
   const guide = mediaGuide("/llms/views.txt", origin, { renderLinks: true });
   const words = guide.split(/\s+/).length;
-  assert.ok(words <= 2_000, `/llms/views.txt is ${words} words, over its budget of 2000.`);
+  assert.ok(words <= 2_300, `/llms/views.txt is ${words} words, over its budget of 2300.`);
 });
 
 test("every guide that describes data uploads says which format to choose, Parquet first", () => {
@@ -668,6 +668,9 @@ test("first 3800 chars of /llms/views.txt hold the whole Quick start", () => {
   // useModelState takes only a key (no unsupported defaultValue argument).
   assert.doesNotMatch(views, /useModelState\([^)]*,/);
   assert.match(views, /function RankedBars\(\)/);
+  // The imperative recipe shows bound rows joined by key, and joined again on a change.
+  assert.match(views, /\.data\(rows, \(d\) => d\.label\)\.join\(/);
+  assert.match(views, /model\.on\("change:metrics"/);
 });
 
 test("the anywidget guide says what save_changes persists and why send does nothing", () => {

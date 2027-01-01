@@ -722,17 +722,19 @@ test("check-view.mjs runs an @nteract/view component with createRender, useData,
     writeFileSync(file, text);
     return file;
   };
-  const data = {
-    results: csv("results.csv", "cost,score,active\n1,0.4,true\n2,0.9,false\n"),
-    activity: parquet,
-    metrics: csv(
-      "metrics.csv",
-      "label,value\nAlpha,42\nBeta,18\nLoss,-4\nBlank,\nBad,notanumber\n",
-    ),
-  };
-  assert.equal(examples.length, Object.keys(data).length);
-  for (const [i, [alias, file]] of Object.entries(data).entries()) {
-    const entry = path.join(dir, `guide-${alias}.js`);
+  const metrics = csv(
+    "metrics.csv",
+    "label,value\nAlpha,42\nBeta,18\nLoss,-4\nBlank,\nBad,notanumber\n",
+  );
+  const inputs = [
+    ["results", csv("results.csv", "cost,score,active\n1,0.4,true\n2,0.9,false\n")],
+    ["activity", parquet],
+    ["metrics", metrics], // JSX
+    ["metrics", metrics], // D3 data join
+  ];
+  assert.equal(examples.length, inputs.length);
+  for (const [i, [alias, file]] of inputs.entries()) {
+    const entry = path.join(dir, `guide-${i}.js`);
     writeFileSync(entry, examples[i][1]);
     const res = await runChecker(checker, [entry, "--data", `${alias}=${file}`, "--json"]);
     assert.equal(res.code, 0, `${alias} failed: ${res.stderr}${res.stdout}`);
