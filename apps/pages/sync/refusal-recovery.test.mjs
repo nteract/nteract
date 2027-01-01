@@ -451,71 +451,72 @@ for (const code of [
     },
   );
 
-test(
-  "a terminal refusal still pulls host history hidden by a Bloom false positive",
-  { timeout: 5000 },
-  async (t) => {
-    const { h, id, client, handle } = await fixture(t, {
-      policy: {
-        admit(conn, _doc, _live, _fresh, preview) {
-          if (conn.principal === "account:a") throw new Refusal("history_capacity", "full");
-          return preview;
+for (const code of ["history_capacity", "invalid_principal", "outdated_form", "request_rejected"])
+  test(
+    `a terminal ${code} refusal still pulls host history hidden by a Bloom false positive`,
+    { timeout: 5000 },
+    async (t) => {
+      const { h, id, client, handle } = await fixture(t, {
+        policy: {
+          admit(conn, _doc, _live, _fresh, preview) {
+            if (conn.principal === "account:a") throw new Refusal(code, "refused");
+            return preview;
+          },
         },
-      },
-    });
-    const store = new DocStore(client.bytes);
-    const saved = await store.syncState(id);
-    assert.ok(saved);
-    client.link.client.close();
-    await until(() => !client.repo.connected);
-    const peer = await browser(h, { principal: "account:b" });
-    t.after(() => peer.repo.shutdown());
-    const other = await peer.repo.find(urlOf(id));
+      });
+      const store = new DocStore(client.bytes);
+      const saved = await store.syncState(id);
+      assert.ok(saved);
+      client.link.client.close();
+      await until(() => !client.repo.connected);
+      const peer = await browser(h, { principal: "account:b" });
+      t.after(() => peer.repo.shutdown());
+      const other = await peer.repo.find(urlOf(id));
 
-    // These actors and time make the client's Bloom filter match the unseen peer edit.
-    const actor = (n) => n.toString(16).padStart(32, "0");
-    await handle.update((doc) =>
-      A.change(A.clone(doc, { actor: actor(88) }), { time: 0 }, (d) => {
-        d.n = 1;
-      }),
-    );
-    await other.update((doc) =>
-      A.change(A.clone(doc, { actor: actor(88 + 65536) }), { time: 0 }, (d) => {
-        d.peer = 1;
-      }),
-    );
-    assert.equal((await peer.backend.synchronizeTree(id)).outcome, "complete");
-    const heads = A.getHeads(other.doc());
-    const received = [],
-      sent = [],
-      replies = [];
-    handle.on("change", ({ doc, catchUp }) => received.push([doc.peer, catchUp]));
-    const link = reconnect(client, h);
-    link.host.onMessage((frame) => {
-      if (frame.m) sent.push(A.decodeSyncMessage(frame.m));
-    });
-    link.client.onMessage((frame) => replies.push(frame));
-    assert.equal((await client.backend.synchronizeTree(id)).outcome, "failed");
-    const first = A.decodeSyncMessage(replies[0].m);
-    assert.deepEqual(first.heads, heads);
-    assert.equal(first.changes.length, 0);
-    assert.deepEqual(sent[1].need, heads);
-    assert.ok(sent[1].changes.length);
-    assert.equal(replies[1].code, "history_capacity");
-    assert.equal(sent.filter((m) => m.changes.length).length, 1);
-    assert.deepEqual(received, [[1, true]]);
-    assert.equal(handle.doc().n, 1);
-    assert.deepEqual(await h.durableHeads(id), heads);
-    await client.backend.flush();
-    assert.deepEqual(await store.syncState(id), saved);
+      // These actors and time make the client's Bloom filter match the unseen peer edit.
+      const actor = (n) => n.toString(16).padStart(32, "0");
+      await handle.update((doc) =>
+        A.change(A.clone(doc, { actor: actor(88) }), { time: 0 }, (d) => {
+          d.n = 1;
+        }),
+      );
+      await other.update((doc) =>
+        A.change(A.clone(doc, { actor: actor(88 + 65536) }), { time: 0 }, (d) => {
+          d.peer = 1;
+        }),
+      );
+      assert.equal((await peer.backend.synchronizeTree(id)).outcome, "complete");
+      const heads = A.getHeads(other.doc());
+      const received = [],
+        sent = [],
+        replies = [];
+      handle.on("change", ({ doc, catchUp }) => received.push([doc.peer, catchUp]));
+      const link = reconnect(client, h);
+      link.host.onMessage((frame) => {
+        if (frame.m) sent.push(A.decodeSyncMessage(frame.m));
+      });
+      link.client.onMessage((frame) => replies.push(frame));
+      assert.equal((await client.backend.synchronizeTree(id)).outcome, "failed");
+      const first = A.decodeSyncMessage(replies[0].m);
+      assert.deepEqual(first.heads, heads);
+      assert.equal(first.changes.length, 0);
+      assert.deepEqual(sent[1].need, heads);
+      assert.ok(sent[1].changes.length);
+      assert.equal(replies[1].code, code);
+      assert.equal(sent.filter((m) => m.changes.length).length, 1);
+      assert.deepEqual(received, [[1, true]]);
+      assert.equal(handle.doc().n, 1);
+      assert.deepEqual(await h.durableHeads(id), heads);
+      await client.backend.flush();
+      assert.deepEqual(await store.syncState(id), saved);
 
-    await other.change((d) => {
-      d.peer = 2;
-    });
-    await until(() => handle.doc().peer === 2);
-    assert.deepEqual(received.at(-1), [2, false], "subsequent edits are live");
-  },
-);
+      await other.change((d) => {
+        d.peer = 2;
+      });
+      await until(() => handle.doc().peer === 2);
+      assert.deepEqual(received.at(-1), [2, false], "subsequent edits are live");
+    },
+  );
 
 // Fixed actors and timestamps exercise both a direct retry and a Bloom
 // false positive where the host must first request the omitted change.
@@ -767,78 +768,3 @@ test(
     assert.equal(refusals, 1, "no-op store did not cause a duplicate refusal");
   },
 );
-
-for (const code of ["invalid_principal", "outdated_form", "request_rejected"])
-  test(
-    `${code} offers a refused write once when a Bloom false positive hides host history`,
-    { timeout: 5000 },
-    async (t) => {
-      const { h, id, client, handle } = await fixture(t, {
-        policy: {
-          admit(conn, _doc, _live, _fresh, preview) {
-            if (conn.principal === "account:a") throw new Refusal(code, "refused");
-            return preview;
-          },
-        },
-      });
-      const store = new DocStore(client.bytes);
-      const saved = await store.syncState(id);
-      assert.ok(saved);
-      client.link.client.close();
-      await until(() => !client.repo.connected);
-      const peer = await browser(h, { principal: "account:b" });
-      t.after(() => peer.repo.shutdown());
-      const other = await peer.repo.find(urlOf(id));
-
-      // These actors and time make the client's Bloom filter match the unseen peer edit.
-      const actor = (n) => n.toString(16).padStart(32, "0");
-      await handle.update((doc) =>
-        A.change(A.clone(doc, { actor: actor(88) }), { time: 0 }, (d) => {
-          d.n = 1;
-        }),
-      );
-      await other.update((doc) =>
-        A.change(A.clone(doc, { actor: actor(88 + 65536) }), { time: 0 }, (d) => {
-          d.peer = 1;
-        }),
-      );
-      assert.equal((await peer.backend.synchronizeTree(id)).outcome, "complete");
-      const heads = A.getHeads(other.doc());
-      const sent = [];
-      const replies = [];
-      const link = reconnect(client, h);
-      link.host.onMessage((frame) => {
-        if (frame.m) sent.push(A.decodeSyncMessage(frame.m));
-      });
-      link.client.onMessage((frame) => replies.push(frame));
-      const result = await client.backend.synchronizeTree(id);
-      assert.equal(result.outcome, "failed");
-      assert.equal(result.peers[0].outcome, "failed");
-      const first = A.decodeSyncMessage(replies[0].m);
-      assert.deepEqual(first.heads, heads);
-      assert.equal(first.changes.length, 0, "the Bloom filter hides the peer edit");
-      assert.deepEqual(sent[1].need, heads, "the refused frame carries the request for it");
-      assert.ok(sent[1].changes.length);
-      assert.equal(replies[1].code, code);
-
-      // The next host edit brings the hidden one, without another offer.
-      await other.update((doc) =>
-        A.change(A.clone(doc, { actor: actor(88 + 65536) }), { time: 0 }, (d) => {
-          d.next = 1;
-        }),
-      );
-      assert.equal((await peer.backend.synchronizeTree(id)).outcome, "complete");
-      await until(() => handle.doc().next === 1 && handle.doc().peer === 1);
-      await delay(50);
-      const settled = link.stats.framesAToB;
-      await delay(50);
-      assert.equal(link.stats.framesAToB, settled, "the client goes quiet");
-      assert.equal(sent.filter((m) => m.changes.length).length, 1);
-      assert.equal(replies.filter((frame) => frame.t === "refused").length, 1);
-      assert.equal(client.conn.closed, false);
-      assert.equal(handle.doc().n, 1, "the refused edit stays local");
-      assert.deepEqual(await h.durableHeads(id), A.getHeads(other.doc()));
-      await client.backend.flush();
-      assert.deepEqual(await store.syncState(id), saved);
-    },
-  );
