@@ -11,6 +11,7 @@ import {
   agentProfileLabel,
   agentProfileSlug,
   isAgentAvatarId,
+  normalizeAgentSlug,
 } from "../shared/agent-avatars.ts";
 import { normalizeAgentIcon } from "../shared/client-provenance.ts";
 import { migrateSchema } from "./d1-schema.ts";
@@ -137,6 +138,67 @@ export async function withRegisteredAgentProfile<
     ...(profile.avatarUrl && { agentAvatar: profile.avatarUrl }),
     ...(!identity.agentIcon && profile.icon && { agentIcon: profile.icon }),
   };
+}
+
+export type RegisteredAgentLookup = {
+  displayName: string;
+  icon: string | null;
+  avatarUrl: string | null;
+};
+
+/**
+ * Batch-resolve registered agent profiles (`displayName`, `icon`, `avatarUrl`)
+ * for authorized `(principal, slug)` pairs on a Page, including avatarless
+ * profiles. Keyed by `agentPictureKey(principal, slug)`. Pure read-only SELECT.
+ */
+export async function lookupAgentProfiles(
+  db: PagesD1Database | undefined,
+  pairs: ReadonlyArray<{ principal: string; slug: string }>,
+): Promise<Map<string, RegisteredAgentLookup>> {
+  const result = new Map<string, RegisteredAgentLookup>();
+  if (!db || !pairs.length) return result;
+  const unique = new Map<string, { principal: string; slug: string }>();
+  for (const pair of pairs) {
+    const slug = normalizeAgentSlug(pair.slug);
+    const key = slug ? agentPictureKey(pair.principal, slug) : null;
+    if (slug && key && !unique.has(key)) unique.set(key, { principal: pair.principal, slug });
+  }
+  const list = [...unique.values()];
+  if (!list.length) return result;
+  try {
+    for (let offset = 0; offset < list.length; offset += MAX_LOOKUP_BATCH) {
+      const batch = list.slice(offset, offset + MAX_LOOKUP_BATCH);
+      const clauses = batch.map(() => "(principal = ? AND slug = ?)").join(" OR ");
+      const bindings = batch.flatMap((item) => [item.principal, item.slug]);
+      const { results } = await db
+        .prepare(
+          `SELECT principal, slug, display_name, icon, avatar_id
+           FROM pages_agent_profiles
+           WHERE ${clauses}`,
+        )
+        .bind(...bindings)
+        .all<{
+          principal: string;
+          slug: string;
+          display_name: string;
+          icon: string | null;
+          avatar_id: string | null;
+        }>();
+      for (const row of results ?? []) {
+        const key = agentPictureKey(row.principal, row.slug);
+        if (!key) continue;
+        result.set(key, {
+          displayName: row.display_name,
+          icon: row.icon ? (normalizeAgentIcon(row.icon) ?? null) : null,
+          avatarUrl:
+            row.avatar_id && isAgentAvatarId(row.avatar_id) ? agentAvatarPath(row.avatar_id) : null,
+        });
+      }
+    }
+  } catch {
+    // Profiles are optional; callers fall back to `@slug`.
+  }
+  return result;
 }
 
 /**

@@ -22,10 +22,12 @@ import {
 import {
   componentProblem,
   isKnownComponent,
+  isMentionComponent,
   type PageComponent,
 } from "../model/component-catalog.ts";
 import { InlineComponent, parseComponentParam } from "../model/component-nodes.ts";
 import { channelValue } from "../shared/view-state.ts";
+import type { PageMentionContext } from "./mention-context.ts";
 import type { StateDocStream } from "./wordgard-views.ts";
 import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import {
@@ -35,6 +37,7 @@ import {
   inlineText,
   type ColumnSet,
   type ComponentShape,
+  type MentionShape,
   type SparklineShape,
 } from "./component-data.ts";
 import { observeNearViewport, type ViewportObserve } from "./wordgard-dataframes.ts";
@@ -75,6 +78,74 @@ const columns$ = (
     return () => abort.abort();
   });
 
+function buildMentionShape(
+  component: PageComponent,
+  mentions: PageMentionContext | null,
+): MentionShape {
+  if (component.name === "Agent") {
+    const slug = component.attrs.slug ?? "agent";
+    const owner = component.attrs.owner ?? "";
+    const resolved = mentions && owner ? mentions.resolveAgent(owner, slug) : null;
+    const text = resolved?.displayName || `@${slug}`;
+    return {
+      kind: "mention",
+      mentionKind: "agent",
+      text,
+      label: resolved ? `Agent ${resolved.displayName}` : `Agent @${slug}`,
+      imageUrl: resolved?.avatarUrl ?? null,
+      self: false,
+      resolved: Boolean(resolved),
+    };
+  }
+  const id = component.attrs.id ?? "";
+  const resolved = mentions && id ? mentions.resolveUser(id) : null;
+  const displayName = resolved?.displayName?.trim() || null;
+  const text = displayName || "@user";
+  const self = Boolean(
+    mentions?.inComment && id && mentions.viewerPrincipal && mentions.viewerPrincipal === id,
+  );
+  return {
+    kind: "mention",
+    mentionKind: "user",
+    text,
+    label: displayName ? `User ${displayName}` : "Mentioned user",
+    imageUrl: resolved?.imageUrl ?? null,
+    self,
+    resolved: Boolean(displayName),
+  };
+}
+
+function mentionView$(
+  component: PageComponent,
+  mentions: PageMentionContext | null,
+): Observable<ComponentView> {
+  if (!mentions) {
+    return of({ state: "drawn", shape: buildMentionShape(component, null) });
+  }
+  const subjectKey =
+    component.name === "Agent"
+      ? `agent:${component.attrs.owner ?? ""}:${component.attrs.slug ?? ""}`
+      : `user:${component.attrs.id ?? ""}`;
+  return new Observable<MentionShape>((subscriber) => {
+    const emit = () => {
+      const shape = buildMentionShape(component, mentions);
+      subscriber.next(shape);
+      if (!shape.resolved) mentions.ensureSubject(subjectKey);
+    };
+    emit();
+    return mentions.subscribe(emit);
+  }).pipe(
+    distinctUntilChanged(
+      (a, b) =>
+        a.text === b.text &&
+        a.imageUrl === b.imageUrl &&
+        a.self === b.self &&
+        a.resolved === b.resolved,
+    ),
+    map((shape): ComponentView => ({ state: "drawn", shape })),
+  );
+}
+
 /** What `component` shows, now and as its source changes. */
 export function componentView$(
   component: PageComponent,
@@ -83,10 +154,12 @@ export function componentView$(
     near$ = of(true),
     decoder = loadDecoder,
     stateDoc$ = null,
+    mentions = null,
   }: {
     near$?: Observable<unknown>;
     decoder?: () => Promise<Decode>;
     stateDoc$?: StateDocStream | null;
+    mentions?: PageMentionContext | null;
   } = {},
 ): Observable<ComponentView> {
   const { name, attrs } = component;
@@ -95,6 +168,9 @@ export function componentView$(
   // Drawing without an attribute this build can't read could show a wrong value.
   if (componentProblem(component))
     return of(unavailable(`This ${name} uses options this version of Pages can't read.`));
+  if (isMentionComponent(name)) {
+    return mentionView$(component, mentions);
+  }
   if (Object.hasOwn(attrs, "channel")) {
     const { channel, format } = attrs;
     if (!stateDoc$) return of(unavailable("This preview can't read shared state."));
@@ -216,16 +292,72 @@ export function sparklineSvg({ type, points }: SparklineShape): SVGSVGElement {
   return svg;
 }
 
+function mentionGlyphSvg(mentionKind: "user" | "agent"): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "pages-mention-glyph");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.4");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  path.setAttribute(
+    "d",
+    mentionKind === "agent"
+      ? "M8 2.2v2M4 5.2h8a1.5 1.5 0 0 1 1.5 1.5v4.6A1.5 1.5 0 0 1 12 12.8H4a1.5 1.5 0 0 1-1.5-1.5V6.7A1.5 1.5 0 0 1 4 5.2ZM6.2 8.8h.01M9.8 8.8h.01"
+      : "M8 8a2.6 2.6 0 1 0 0-5.2A2.6 2.6 0 0 0 8 8ZM3.2 13.4a4.8 4.8 0 0 1 9.6 0",
+  );
+  svg.appendChild(path);
+  return svg;
+}
+
 /** Puts `view` in `dom`. Waiting keeps the reserved space, so a drawing that
  * arrives doesn't move the sentence's height. */
 export function drawComponent(dom: HTMLElement, component: PageComponent, view: ComponentView) {
   dom.dataset.state = view.state;
   dom.dataset.component = component.name;
+  delete dom.dataset.mention;
+  delete dom.dataset.self;
+  delete dom.dataset.resolved;
   if (view.state === "waiting") {
     dom.replaceChildren();
     dom.setAttribute("role", "img");
     dom.setAttribute("aria-label", `${component.name} loading`);
     dom.removeAttribute("title");
+    return;
+  }
+  if (view.state === "drawn" && view.shape.kind === "mention") {
+    const shape = view.shape;
+    dom.dataset.mention = shape.mentionKind;
+    dom.dataset.resolved = shape.resolved ? "true" : "false";
+    if (shape.self) dom.dataset.self = "true";
+    dom.removeAttribute("role");
+    dom.setAttribute("aria-label", shape.label);
+    dom.removeAttribute("title");
+    dom.replaceChildren();
+    if (shape.imageUrl) {
+      const img = document.createElement("img");
+      img.className = "pages-mention-avatar";
+      img.src = shape.imageUrl;
+      img.alt = "";
+      img.setAttribute("aria-hidden", "true");
+      img.addEventListener(
+        "error",
+        () => {
+          img.replaceWith(mentionGlyphSvg(shape.mentionKind));
+        },
+        { once: true },
+      );
+      dom.appendChild(img);
+    } else {
+      dom.appendChild(mentionGlyphSvg(shape.mentionKind));
+    }
+    const label = document.createElement("span");
+    label.className = "pages-mention-label";
+    label.textContent = shape.text;
+    dom.appendChild(label);
     return;
   }
   const label = view.state === "drawn" ? view.shape.label : view.message;
@@ -255,6 +387,7 @@ type WidgetValue = {
   sources: PageSourceStore | null;
   eager: boolean;
   stateDoc$: StateDocStream | null;
+  mentions: PageMentionContext | null;
 };
 const live: WeakMap<Node, import("rxjs").Subscription> = new WeakMap();
 
@@ -263,15 +396,24 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
     a.param === b.param &&
     a.sources === b.sources &&
     a.eager === b.eager &&
-    a.stateDoc$ === b.stateDoc$,
-  render({ param }) {
+    a.stateDoc$ === b.stateDoc$ &&
+    a.mentions === b.mentions,
+  render({ param, mentions }) {
     const dom = document.createElement("span");
     dom.className = "pages-component-figure";
     const component = parseComponentParam(param);
-    if (component) drawComponent(dom, component, { state: "waiting" });
+    if (component) {
+      drawComponent(
+        dom,
+        component,
+        isMentionComponent(component.name)
+          ? { state: "drawn", shape: buildMentionShape(component, mentions) }
+          : { state: "waiting" },
+      );
+    }
     return dom;
   },
-  connect({ param, sources, eager, stateDoc$ }, node) {
+  connect({ param, sources, eager, stateDoc$, mentions }, node) {
     const dom = node as HTMLElement;
     const component = parseComponentParam(param);
     if (!component || live.has(dom)) return;
@@ -279,7 +421,9 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
       dom,
       componentView$(component, sources, {
         stateDoc$,
-        near$: eager ? of(true) : near$(dom, observeNearViewport),
+        mentions,
+        near$:
+          eager || isMentionComponent(component.name) ? of(true) : near$(dom, observeNearViewport),
       }).subscribe((view) => {
         // Moving the node reconnects it: keep its drawing while it waits.
         if (view.state === "waiting" && dom.dataset.state === "drawn") return;
@@ -293,13 +437,19 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
   },
 });
 
-/** Editor config that draws inline components from Page sources or shared channels.
+/** Editor config that draws inline components from Page sources, shared channels, or Page profiles.
  * `eager` reads them at once, for a shell nobody scrolls. */
 export const wordgardComponents = ({
   sources = null,
   eager = false,
   stateDoc$ = null,
-}: { sources?: PageSourceStore | null; eager?: boolean; stateDoc$?: StateDocStream | null } = {}) =>
+  mentions = null,
+}: {
+  sources?: PageSourceStore | null;
+  eager?: boolean;
+  stateDoc$?: StateDocStream | null;
+  mentions?: PageMentionContext | null;
+} = {}) =>
   Decoration.Tag.shape.derived(
     InlineComponent,
     () => (tag) => {
@@ -313,7 +463,7 @@ export const wordgardComponents = ({
           ...(weight ? { "data-weight": weight } : {}),
           ...(color ? { "data-pages-icon-color": color } : {}),
         },
-        [componentWidget.of({ param, sources, eager, stateDoc$ })],
+        [componentWidget.of({ param, sources, eager, stateDoc$, mentions })],
       );
     },
     { atom: true },

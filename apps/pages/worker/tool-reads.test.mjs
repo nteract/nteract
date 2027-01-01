@@ -1277,3 +1277,54 @@ test("navigation shrinks before a fitting read is refused", async (t) => {
   assert.equal(search.body.selection.matched_nodes, 60);
   assert.ok(search.body.matches.length > 0 && search.body.matches.length < 60);
 });
+
+test("read_page resolves <User /> profiles map and drops it first when max_bytes is tight", async (t) => {
+  const ada = "user:kilo:ada";
+  const { doc, revisions } = fixture(t, `Keep assigned to <User id="${ada}" />.`);
+  const called = [];
+  const resolveMentionProfiles = async (principals) => {
+    called.push([...principals]);
+    return { [ada]: "Ada Lovelace" };
+  };
+  const ok = await readTool(
+    doc,
+    "read_page",
+    { comments: "none" },
+    { revisions, resolveMentionProfiles },
+  );
+  assert.equal(ok.status, 200);
+  assert.deepEqual(called, [[ada]]);
+  assert.deepEqual(ok.body.profiles, { [ada]: "Ada Lovelace" });
+
+  // A Page with no <User /> never calls resolveMentionProfiles and omits profiles.
+  const plain = fixture(t, "Keep text with no mentions here.");
+  let plainCalled = false;
+  const plainRead = await readTool(
+    plain.doc,
+    "read_page",
+    { comments: "none" },
+    {
+      revisions: plain.revisions,
+      resolveMentionProfiles: async () => {
+        plainCalled = true;
+        return {};
+      },
+    },
+  );
+  assert.equal(plainCalled, false);
+  assert.equal("profiles" in plainRead.body, false);
+
+  // When max_bytes is tight (at the 4096-byte floor), profiles is dropped before outline/content fails.
+  const padded = fixture(t, `Keep assigned to <User id="${ada}" />. ${"word ".repeat(520)}`);
+  const tight = await readTool(
+    padded.doc,
+    "read_page",
+    { comments: "none", max_bytes: 4096 },
+    {
+      revisions: padded.revisions,
+      resolveMentionProfiles: async () => ({ [ada]: "A".repeat(1200) }),
+    },
+  );
+  assert.equal(tight.status, 200);
+  assert.equal("profiles" in tight.body, false);
+});

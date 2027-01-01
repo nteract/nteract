@@ -33,6 +33,14 @@ const source: ComponentAttrSpec = Object.freeze({
   pattern: new RegExp(SOURCE_ID_PATTERN),
 });
 const color: ComponentAttrSpec = Object.freeze({ values: ICON_COLORS });
+const principal: ComponentAttrSpec = Object.freeze({
+  required: true,
+  pattern: /^user:[^\s:"<>|]+:[^\s"<>|]+$/,
+});
+const agentSlug: ComponentAttrSpec = Object.freeze({
+  required: true,
+  pattern: /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/,
+});
 
 export const STAT_AGGREGATES = Object.freeze([
   "last",
@@ -85,7 +93,21 @@ export const COMPONENTS: Readonly<Record<string, Readonly<Record<string, Compone
       weight,
       color,
     }),
+    User: Object.freeze({
+      id: principal,
+    }),
+    Agent: Object.freeze({
+      slug: agentSlug,
+      owner: principal,
+    }),
   });
+
+/** Mention components that may appear in comments as well as Page prose and tables. */
+export const MENTION_COMPONENTS = Object.freeze(["User", "Agent"] as const);
+const MENTION_SET: ReadonlySet<string> = new Set(MENTION_COMPONENTS);
+
+/** Whether `name` is an inline mention component (`<User />` or `<Agent />`). */
+export const isMentionComponent = (name: string): boolean => MENTION_SET.has(name);
 
 const NAME = /^[A-Z][A-Za-z0-9]{0,63}$/;
 const ATTR = /^[a-z][a-z0-9_-]{0,63}$/;

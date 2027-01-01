@@ -1,6 +1,7 @@
 import type { RoomReadProjection } from "../model/room-read-projection.ts";
 import { footnoteDefinitions, referencedFootnotes } from "../model/footnotes.ts";
 import * as A from "@automerge/automerge";
+import { collectMarkdownUserMentions } from "../model/mention-refs.ts";
 import { orderedBlockIds } from "../model/order.ts";
 import {
   agentBlock,
@@ -56,6 +57,7 @@ export type OutlinePage = {
 export type ReadToolOptions = {
   viewSnapshot?: import("../shared/view-snapshot.ts").ViewSnapshot;
   activeNodes?: import("./active-nodes.ts").ActiveNodeSummary;
+  resolveMentionProfiles?: (principals: readonly string[]) => Promise<Record<string, string>>;
   revisions: RevisionTable;
   contentProjection?: RoomReadProjection;
   recovery?: unknown;
@@ -400,6 +402,38 @@ function viewsRead(
  * `getPresence(doc)`, while anyone is on the Page, with passage text only for
  * the blocks it returns whole (read-presence.ts).
  */
+function mentionedUsersInPayload(body: Record<string, unknown>): string[] {
+  const texts: string[] = [];
+  const collectList = (items: unknown, field: string) => {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (item && typeof item === "object") {
+        const value = (item as Record<string, unknown>)[field];
+        if (typeof value === "string") texts.push(value);
+      }
+    }
+  };
+  collectList(body.blocks, "markdown");
+  collectList(body.nodes, "markdown");
+  collectList(body.footnotes, "markdown");
+  if (Array.isArray(body.comments)) {
+    for (const thread of body.comments) {
+      if (!thread || typeof thread !== "object") continue;
+      const t = thread as Record<string, unknown>;
+      if (typeof t.quote === "string") texts.push(t.quote);
+      if (Array.isArray(t.messages)) {
+        for (const msg of t.messages) {
+          if (msg && typeof msg === "object") {
+            const b = (msg as Record<string, unknown>).body;
+            if (typeof b === "string") texts.push(b);
+          }
+        }
+      }
+    }
+  }
+  return collectMarkdownUserMentions(texts);
+}
+
 export async function readTool(
   doc: A.Doc<PageDoc>,
   operation: string,
@@ -419,6 +453,7 @@ export async function readTool(
     viewSnapshot,
     datasetSummary,
     sourceText,
+    resolveMentionProfiles,
   }: ReadToolOptions = {} as ReadToolOptions,
 ): Promise<{ status: number; body: Record<string, unknown>; heads: string[] }> {
   // Capture every owner before the first await. These versions are a read
@@ -614,6 +649,17 @@ export async function readTool(
     ...common,
     ...(operation === "read_page" && status === 200 && activeNodes),
   };
+  if (
+    status === 200 &&
+    resolveMentionProfiles &&
+    (operation === "read_page" || operation === "list_page_comments")
+  ) {
+    const mentioned = mentionedUsersInPayload(body);
+    if (mentioned.length > 0) {
+      const profiles = await resolveMentionProfiles(mentioned).catch(() => ({}));
+      if (Object.keys(profiles).length > 0) body.profiles = profiles;
+    }
+  }
   if (legacy) return { status, body, heads };
   // Reserve room for the public URL added by the MCP transport.
 
@@ -643,6 +689,7 @@ export async function readTool(
     comments_bytes: bytes(body.comments),
   };
   fitActiveNodes(body, fits);
+  if (!fits(body) && body.profiles) delete body.profiles;
   // Shorten only what the response marks as shortened, least wanted first,
   // before refusing a read: the paginated outline, a toc the caller didn't
   // name, search matches, then a source's dataset summary and inline text.

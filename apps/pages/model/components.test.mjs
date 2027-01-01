@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage } from "./page.ts";
+import { validateCommentSpans } from "./comment-content.ts";
+import { commentDraftText } from "./comment-text.ts";
+import { commentPreviewText } from "./comment-read.ts";
+import { collectMarkdownUserMentions, collectDocumentMentions } from "./mention-refs.ts";
+import { comment, newCommentsDoc } from "./comments-test-support.mjs";
 import { documentFeatures } from "./schema-features.ts";
 import { parseAgentMarkdown } from "./markdown-import.ts";
 import { cardContent, showsContent } from "./page-card.ts";
@@ -106,4 +111,103 @@ test("a figure holds its place in a loading Page and a card, and the card asks f
   assert.match(JSON.stringify(card.blocks), /"data-component":"Stat"/);
   assert.equal(card.rich, true);
   assert.equal(showsContent(["p", {}, ["span", { "data-component": "Stat" }]]), true);
+});
+
+test("User and Agent mention components round-trip in prose, tables and comments, and never mark cards rich", () => {
+  const source = [
+    'Assigned to <User id="user:kilo:ada" /> and <Agent slug="laptop-bot" owner="user:kilo:ada" />.',
+    "",
+    "| Task | Owner |",
+    "| --- | --- |",
+    '| Ship | <User id="user:kilo:ada" /> |',
+  ].join("\n");
+  assert.equal(roundTrip(source), source);
+
+  for (const bad of [
+    "<User />",
+    '<User id="" />',
+    '<User id="ada" />',
+    '<User id="user:kilo" />',
+    '<User id="user:kilo:ada" extra="1" />',
+    '<Agent slug="laptop" />',
+    '<Agent slug="Bad_Slug" owner="user:kilo:ada" />',
+    '<Agent slug="-bad" owner="user:kilo:ada" />',
+    '<Agent slug="laptop" owner="not-a-principal" />',
+  ]) {
+    assert.equal(parseComponentTag(bad), null, bad);
+    assert.throws(() => parseAgentMarkdown(bad), bad);
+  }
+
+  // Comments accept <User /> and <Agent /> mentions, but refuse data components.
+  const commentMarkdown =
+    'Ping <User id="user:kilo:ada" /> and <Agent slug="laptop" owner="user:kilo:ada" /> please.';
+  const pageDoc = A.change(
+    A.from(createPageData({ pageId: "44444444-4444-4444-8444-444444444444", title: "Mentions" })),
+    (draft) => initializePage(draft, 'Owner <User id="user:kilo:ada" />'),
+  );
+  // Mention chits draw neutrally in cards and do not require a stored card picture.
+  assert.equal(cardContent(pageDoc).rich, false);
+
+  const blockId = Object.keys(pageDoc.blocks)[0];
+  const { comments: commentsDoc, result: created } = comment(
+    pageDoc,
+    newCommentsDoc(pageDoc.page_id),
+    { action: "add", block_id: blockId, body: commentMarkdown, body_format: "markdown" },
+    { principal: "user:kilo:owner", displayName: "Owner", driver: "Browser" },
+  );
+  const message = commentsDoc.threads[created.thread_id].messages[created.message_id];
+  assert.equal(commentDraftText(A.spans(message, ["richText"])), "Ping @user and @laptop please.");
+  assert.equal(commentPreviewText(message), "Ping @user and @laptop please.");
+
+  // Data components are still refused in comment Markdown.
+  const emptyComments = newCommentsDoc(pageDoc.page_id);
+  const author = { principal: "user:kilo:owner", displayName: "Owner", driver: "Browser" };
+  assert.throws(() =>
+    comment(
+      pageDoc,
+      emptyComments,
+      { action: "add", block_id: blockId, body: '<Stat source="runs" column="pass" />' },
+      author,
+    ),
+  );
+  assert.throws(() =>
+    comment(
+      pageDoc,
+      emptyComments,
+      { action: "add", block_id: blockId, body: '<Sparkline source="runs" column="pass" />' },
+      author,
+    ),
+  );
+  assert.throws(() =>
+    comment(
+      pageDoc,
+      emptyComments,
+      { action: "add", block_id: blockId, body: '<Text channel="demo.team" />' },
+      author,
+    ),
+  );
+
+  // Native span admission also refuses data components in comments while allowing mention components.
+  const statSpans = encode(parseAgentMarkdown('<Stat source="runs" column="pass" />'));
+  assert.throws(() => validateCommentSpans(statSpans), /not data components/);
+  const userSpans = encode(parseAgentMarkdown('<User id="user:kilo:ada" />'));
+  assert.doesNotThrow(() => validateCommentSpans(userSpans));
+
+  // Direct mention-refs extraction: skips escaped literals, caps at max, and ignores deleted comments.
+  assert.deepEqual(
+    collectMarkdownUserMentions(
+      [
+        '<User id="user:kilo:a" /> and \\<User id="user:kilo:escaped" /> and <User id="user:kilo:b" />',
+      ],
+      1,
+    ),
+    ["user:kilo:a"],
+  );
+  const deletedComments = A.change(commentsDoc, (draft) => {
+    draft.threads[created.thread_id].messages[created.message_id].deletedAt =
+      "2027-01-01T00:00:00.000Z";
+  });
+  const docMentions = collectDocumentMentions(pageDoc, deletedComments);
+  assert.deepEqual([...docMentions.users], ["user:kilo:ada"]);
+  assert.equal(docMentions.agents.size, 0);
 });

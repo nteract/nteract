@@ -2,6 +2,7 @@
 // types and the span codec live in model/wordgard-doc.ts, which the Worker
 // shares; this module re-exports them and adds the editor's DOM-only helpers.
 import { parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
+import { isMentionComponent } from "../model/component-catalog.ts";
 import { DATAFRAME_ATTR, plainAttrs } from "../model/wordgard-doc.ts";
 import { VIEW_ATTR } from "../shared/views.ts";
 import {
@@ -123,7 +124,12 @@ export const pastedPageHTML = (
  * composer that can't hold a view.
  */
 function viewsAsText(html: string, parser: DOMParser): string {
-  if (!html.includes(VIEW_ATTR) && !/data-pages-tex/i.test(html)) return html;
+  if (
+    !html.includes(VIEW_ATTR) &&
+    !/data-pages-tex/i.test(html) &&
+    !html.includes("data-pages-component")
+  )
+    return html;
   const doc = parser.parseFromString(html, "text/html");
   const figures = doc.body.querySelectorAll(`figure[${VIEW_ATTR}]`);
   for (const equation of doc.body.querySelectorAll("[data-pages-tex]")) {
@@ -133,6 +139,17 @@ function viewsAsText(html: string, parser: DOMParser): string {
       p.textContent = tex;
       equation.replaceWith(p);
     } else equation.replaceWith(doc.createTextNode(tex));
+  }
+  for (const node of doc.body.querySelectorAll("span[data-pages-component]")) {
+    let keep = false;
+    try {
+      const parsed = JSON.parse(node.getAttribute("data-pages-component") ?? "") as unknown;
+      keep =
+        Array.isArray(parsed) && typeof parsed[0] === "string" && isMentionComponent(parsed[0]);
+    } catch {
+      keep = false;
+    }
+    if (!keep) node.replaceWith(doc.createTextNode(node.textContent ?? ""));
   }
   for (const figure of figures) {
     const text = doc.createElement("p");

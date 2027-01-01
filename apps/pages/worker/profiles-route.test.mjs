@@ -7,6 +7,7 @@ import worker from "./index.ts";
 import { WRITER_PREFIX } from "./host-writers.ts";
 import { handleKiloSignIn } from "./kilo-handoff.ts";
 import { PROFILE_NAMESPACE, profileSubjectKey, upsertProfile } from "./profiles-store.ts";
+import { agentPictureKey } from "../shared/agent-avatars.ts";
 import { world } from "./projects-fixture.mjs";
 
 const BINDING = "__Host-pages_kilo_handoff";
@@ -590,4 +591,145 @@ test("POST /api/pages/:id/profiles degrades gracefully on D1 outage", async (t) 
   const body = await res.json();
   assert.ok(Object.keys(body.subjects).length >= 1);
   assert.deepEqual(body.profiles, {});
+});
+
+test("POST /api/pages/:id/profiles resolves mentioned authorized users without leaking unmentioned members, and scopes Agent profiles", async (t) => {
+  const { w, owner, pageId, pagesOrigin } = await setupWorld(t);
+  const ownerPrincipal = "user:kilo:person%3Aowner";
+  const member = "user:kilo:person%3Amember";
+  const unmentionedMember = "user:kilo:person%3Aquiet";
+  const stranger = "user:kilo:person%3Astranger";
+
+  // Grant direct viewer access to both member and unmentionedMember.
+  const viewer = await signInKilo(w, {
+    id: "person:member",
+    email: "member@example.test",
+    name: "Mentioned Member",
+  });
+  await signInKilo(w, {
+    id: "person:quiet",
+    email: "quiet@example.test",
+    name: "Quiet Member",
+  });
+  await upsertProfile(
+    w.env.DB,
+    {
+      namespace: PROFILE_NAMESPACE.USER,
+      subjectId: stranger,
+      displayName: "Stranger Danger",
+      imageUrl: "https://avatars.example/stranger.png",
+    },
+    1_000,
+  );
+  // Register an agent profile owned by the Page owner via the real HTTP route.
+  const putAgent = await worker.fetch(
+    new Request(new URL("/api/agents/laptop", pagesOrigin), {
+      method: "PUT",
+      headers: owner.headers,
+      body: JSON.stringify({ display_name: "Laptop Bot", icon: "bot" }),
+    }),
+    w.env,
+  );
+  assert.equal(putAgent.status, 201, await putAgent.clone().text());
+
+  const tool = async (headers, operation, args) => {
+    const res = await worker.fetch(
+      new Request(new URL("/api/tools", pagesOrigin), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ operation, arguments: args }),
+      }),
+      w.env,
+    );
+    return { status: res.status, body: await res.json() };
+  };
+
+  // Grant direct viewer access to both member and unmentionedMember via the real sharing flow.
+  const shareMember = await tool(owner.headers, "manage_page_access", {
+    page_id: pageId,
+    action: "set_role",
+    principal: member,
+    role: "viewer",
+    expected_revision: 0,
+    nonce: w.key(),
+  });
+  assert.equal(shareMember.status, 200);
+  const shareQuiet = await tool(owner.headers, "manage_page_access", {
+    page_id: pageId,
+    action: "set_role",
+    principal: unmentionedMember,
+    role: "viewer",
+    expected_revision: 1,
+    nonce: w.key(),
+  });
+  assert.equal(shareQuiet.status, 200);
+
+  // Write prose mentioning: member (authorized), stranger (unauthorized), and owner's agent `laptop`.
+  const read1 = await tool(owner.headers, "read_page", { page_id: pageId, include_content: false });
+  const editRes = await tool(owner.headers, "edit_page", {
+    page_id: pageId,
+    revision: read1.body.revision,
+    nonce: "mention-profiles-edit",
+    operations: [
+      {
+        op: "insert_markdown",
+        markdown: `Owner <User id="${member}" />, stranger <User id="${stranger}" />, agent <Agent slug="laptop" owner="${ownerPrincipal}" />.`,
+      },
+    ],
+  });
+  assert.equal(editRes.status, 200);
+
+  // Viewer calls POST /api/pages/:id/profiles:
+  // - Gets mentioned authorized `member`, NEVER unmentionedMember, NEVER stranger.
+  // - Does NOT get owner's private agent profile `laptop` because `laptop` hasn't commented!
+  const viewerRes = await worker.fetch(
+    new Request(new URL(`/api/pages/${pageId}/profiles`, pagesOrigin), {
+      method: "POST",
+      headers: viewer.headers,
+      body: "{}",
+    }),
+    w.env,
+  );
+  assert.equal(viewerRes.status, 200);
+  const viewerBody = await viewerRes.json();
+  assert.ok(viewerBody.subjects[`user:${member}`], "mentioned member resolves");
+  assert.equal(
+    viewerBody.subjects[`user:${unmentionedMember}`],
+    undefined,
+    "unmentioned member not leaked",
+  );
+  assert.equal(viewerBody.subjects[`user:${stranger}`], undefined, "stranger not leaked");
+  assert.equal(
+    viewerBody.agentProfiles,
+    undefined,
+    "other user's uncommented agent profile not leaked",
+  );
+
+  // Owner calls POST /api/pages/:id/profiles: gets their OWN mentioned agent profile `laptop`.
+  const ownerRes = await worker.fetch(
+    new Request(new URL(`/api/pages/${pageId}/profiles`, pagesOrigin), {
+      method: "POST",
+      headers: owner.headers,
+      body: "{}",
+    }),
+    w.env,
+  );
+  assert.equal(ownerRes.status, 200);
+  const ownerBody = await ownerRes.json();
+  const laptopKey = agentPictureKey(ownerPrincipal, "laptop");
+  assert.deepEqual(ownerBody.agentProfiles?.[laptopKey], {
+    displayName: "Laptop Bot",
+    icon: "bot",
+    avatarUrl: null,
+  });
+
+  // `read_page` returns a resolved `profiles` map only for mentioned authorized users.
+  const pageRead = await tool(viewer.headers, "read_page", {
+    page_id: pageId,
+    comments: "none",
+  });
+  assert.equal(pageRead.status, 200);
+  assert.deepEqual(pageRead.body.profiles, {
+    [member]: "Mentioned Member",
+  });
 });

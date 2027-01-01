@@ -14,7 +14,16 @@ export type SparklineShape = Readonly<{
 }>;
 export type StatShape = Readonly<{ kind: "stat"; text: string; label: string }>;
 export type TextShape = Readonly<{ kind: "text"; text: string; label: string }>;
-export type ComponentShape = SparklineShape | StatShape | TextShape;
+export type MentionShape = Readonly<{
+  kind: "mention";
+  mentionKind: "user" | "agent";
+  text: string;
+  label: string;
+  imageUrl: string | null;
+  self: boolean;
+  resolved: boolean;
+}>;
+export type ComponentShape = SparklineShape | StatShape | TextShape | MentionShape;
 
 /** Keep a bound label in the surrounding sentence, even for multiline input. */
 export function inlineText(value: unknown): string | undefined {

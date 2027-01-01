@@ -94,6 +94,8 @@ const ellipsis = (text: string, max: number): string =>
 export function plainText(markdown: unknown): string {
   return String(markdown ?? "")
     .replace(/```[\s\S]*?```/g, " ")
+    .replace(/<Agent\b[^>]*\bslug="([a-z0-9-]+)"[^>]*\/>/g, "@$1")
+    .replace(/<User\b[^>]*\/>/g, "@user")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/<\/?mark[^>]*>/g, "")

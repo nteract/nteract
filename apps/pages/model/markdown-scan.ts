@@ -4,7 +4,7 @@
 import { inlineEquation, installMathRules } from "./markdown-math.ts";
 import MarkdownIt from "markdown-it";
 import { ICON_TAG } from "./icon-nodes.ts";
-import { COMPONENT_TAG } from "./component-nodes.ts";
+import { COMPONENT_TAG, MENTION_COMPONENT_TAG } from "./component-nodes.ts";
 import { colorTag, splitCells, tokenizer } from "./markdown-tokenizer.ts";
 
 export type LossyConstruct = import("./markdown-tokenizer.ts").LossyConstruct;
@@ -305,10 +305,12 @@ export function scanMarkdown(
       const tag = text.slice(at, end);
       const color = colorTag(tag)?.markup === tag;
       const tableBreak = inTable && TABLE_BREAK.exec(tag)?.[0].length === tag.length;
+      const mentionTag = MENTION_COMPONENT_TAG.exec(tag)?.[0].length === tag.length;
       const iconTag =
-        !includeMath &&
-        (ICON_TAG.exec(tag)?.[0].length === tag.length ||
-          COMPONENT_TAG.exec(tag)?.[0].length === tag.length);
+        mentionTag ||
+        (!includeMath &&
+          (ICON_TAG.exec(tag)?.[0].length === tag.length ||
+            COMPONENT_TAG.exec(tag)?.[0].length === tag.length));
       if (!color && !tableBreak && !iconTag) found.push({ construct: "html", start: at, end });
       at = text.indexOf("<", end);
     }
@@ -483,7 +485,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   "invalid-component": {
     name: "A component with a missing, unknown or invalid attribute",
     advice:
-      'Use <Sparkline source="runs" column="pass" /> or <Stat source="runs" column="pass" agg="mean" />, where source is a source_id on this Page, or <Stat channel="demo.count" /> or <Text channel="demo.team" /> for shared values. To write literal text, escape < as \\<.',
+      'Use <Sparkline source="runs" column="pass" />, <Stat source="runs" column="pass" agg="mean" />, <Stat channel="demo.count" />, <Text channel="demo.team" />, <User id="user:..." />, or <Agent slug="laptop" owner="user:..." />. To write literal text, escape < as \\<.',
   },
   "empty-link": {
     name: "A link with no text",
@@ -502,7 +504,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   html: {
     name: "HTML",
     advice:
-      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Stat source="..." column="..." />, <Stat channel="..." />, <Text channel="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
+      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Stat source="..." column="..." />, <Stat channel="..." />, <Text channel="..." />, <User id="..." />, <Agent slug="..." owner="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
   },
 };
 

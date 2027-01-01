@@ -4,6 +4,7 @@
 import { Elt, Leaf, parse } from "wordgard/doc";
 import {
   COMPONENTS,
+  MENTION_COMPONENTS,
   componentProblem,
   validComponent,
   type PageComponent,
@@ -35,8 +36,13 @@ export const componentMarkdown = ({ name, attrs }: PageComponent): string =>
   `<${[name, ...Object.entries(attrs).map(([key, value]) => `${key}="${value}"`)].join(" ")} />`;
 
 const NAMES = Object.keys(COMPONENTS).join("|");
+const MENTION_NAMES = MENTION_COMPONENTS.join("|");
 /** Matches a self-closing tag of a known component at the start of a string. */
 export const COMPONENT_TAG = new RegExp(`^<(?:${NAMES})(?=[ \\t\\r\\n/])[^>\\r\\n]*/>`);
+/** Matches a self-closing mention component tag (`<User />` or `<Agent />`), admitted in comments. */
+export const MENTION_COMPONENT_TAG = new RegExp(
+  `^<(?:${MENTION_NAMES})(?=[ \\t\\r\\n/])[^>\\r\\n]*/>`,
+);
 /** The `<` of literal text that would otherwise read as a component's tag. */
 export const COMPONENT_OPEN = new RegExp(`<(?=(?:${NAMES})(?=[ \\t\\r\\n/]))`, "g");
 

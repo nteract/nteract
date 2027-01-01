@@ -354,3 +354,58 @@ test("inboxThreads extracts @-mentions from prose and skips code spans, code blo
     "m8",
   ]);
 });
+
+test("<User /> comment mentions notify direct active members, fail closed on strangers, and keep previews readable", () => {
+  const c = conversation();
+  const member = "user:test:member";
+  const revoked = "user:test:revoked";
+  const stranger = "user:test:stranger";
+  const mentioned = c.act(
+    {
+      block_id,
+      body: `Assigned <User id="${member}" /> and <User id="${revoked}" /> and <User id="${stranger}" /> with <Agent slug="laptop" owner="${owner.principal}" /> and <Agent slug="other-bot" owner="${member}" />`,
+      body_format: "markdown",
+    },
+    owner,
+  );
+  // A plain-text message that merely contains `<User ... />` must not notify anyone.
+  c.act({ block_id, body: `Literal <User id="${member}" />`, body_format: "plain" }, owner);
+  const threads = inboxThreads(c.doc);
+  const row = threads.find((t) => t.thread_id === mentioned.thread_id);
+  assert.equal(
+    row.last.preview,
+    "Assigned @user and @user and @user with @laptop and @other-bot",
+  );
+  assert.equal(row.opening, "Assigned @user and @user and @user with @laptop and @other-bot");
+  // Structured `<Agent />` feeds `last.mentions` only for the author's own agent.
+  assert.deepEqual(row.last.mentions, ["laptop"]);
+
+  const meta = active({
+    [member]: { role: "commenter", generation: 1 },
+    [revoked]: { role: "none", generation: 2 },
+  });
+  const recipients = inboxRecipients(meta, threads);
+  assert.deepEqual(recipients, [
+    { principal: owner.principal, source: "owned" },
+    { principal: member, source: "shared" },
+  ]);
+
+  const memberPush = inboxPush(
+    {
+      pageId,
+      title: "Plan",
+      threads,
+      aclRevision: 1,
+      lifecycleRevision: 1,
+      state: { revision: 1 },
+    },
+    { principal: member, source: "shared" },
+  );
+  // Member receives only the structured mention thread (not the plain literal one), with participating: true and no mentionedUsers leaked on the wire.
+  assert.deepEqual(
+    memberPush.threads.map((t) => t.thread_id),
+    [mentioned.thread_id],
+  );
+  assert.equal(memberPush.threads[0].participating, true);
+  assert.equal("mentionedUsers" in memberPush.threads[0], false);
+});
