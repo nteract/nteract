@@ -311,9 +311,15 @@ export function readTargets(
   ].filter((entry): entry is { key: string; start: number; end: number } => Boolean(entry));
 
   const targets: AgentPresenceTarget[] = [];
-  for (const { key, start: from, end } of passages) {
+  for (let i = 0; i < passages.length; i++) {
     if (targets.length >= AGENT_PRESENCE.maxTargets) break;
-    let start = from;
+    const { key } = passages[i];
+    let { start, end } = passages[i];
+    // A section is contiguous. Group its projected nodes by block before
+    // applying the same target limit as a block-based read.
+    if (args.section !== undefined && !blocks.length) {
+      while (passages[i + 1]?.key === key) end = passages[++i].end;
+    }
     // A node starts on its native block marker, which an editor places at
     // the end of the previous paragraph. Start on the node's first character.
     while (start < end && doc.blocks[key].richText[start] === "\ufffc") start++;

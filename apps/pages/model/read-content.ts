@@ -727,7 +727,8 @@ export type LiveRead = {
 function displayComment(value: Record<string, unknown>) {
   if (value.omitted) return "<!-- omitted: budget -->";
   const json = JSON.stringify(value.display ?? null).replace(
-    /[<>]|-(?=-)/g,
+    // Keep inline code and link scanning from masking the comment terminator.
+    /[<>\x60\x5b\x5d]|-(?=-)/g,
     (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
   );
   return "<!-- display: " + json + " -->";

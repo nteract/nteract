@@ -148,6 +148,54 @@ test("annotated reads place safe observations next to bindings and leave authori
   );
 });
 
+for (const [value, suffix] of [
+  ["a`b", " then `code`"],
+  ["](a 'b", " then ' end"],
+  ["x--><span>", " then $x$"],
+]) {
+  test("annotated write-back with punctuation is rejected before" + suffix, async (t) => {
+    const { doc, comments, revisions } = fixture(t, 'Keep <Text channel="perf.metric" />' + suffix);
+    const { body } = await readTool(
+      doc,
+      "read_page",
+      { projection: "annotated" },
+      {
+        commentsDoc: comments,
+        revisions,
+        stateDoc: { seq: 1, values: { "channel/perf.metric/1": JSON.stringify(value) } },
+      },
+    );
+    const { node_id, annotated_markdown } = body.nodes[0];
+    const json = annotated_markdown.split("<!-- display: ")[1].split(" -->")[0];
+    assert.equal(JSON.parse(json), value);
+    assert.throws(
+      () =>
+        A.change(doc, (draft) =>
+          applyPageOperation(draft, {
+            operation: "edit_page",
+            arguments: {
+              operations: [{ op: "replace_nodes", node_id, markdown: annotated_markdown }],
+            },
+          }),
+        ),
+      { code: "unsupported_markdown" },
+    );
+  });
+}
+
+test("annotated section reads mark the same passages as ordinary section reads", async (t) => {
+  const { doc } = fixture(t, "# First\n\nKeep\n\nTwo\n\nThree\n\nFour\n\n# Next\n\nOutside");
+  const args = { section: "First" };
+  const normal = readTargets(doc, args, (await read(doc, args)).body);
+  const projected = readTargets(
+    doc,
+    args,
+    (await read(doc, { ...args, projection: "annotated" })).body,
+  );
+  assert.equal(normal.length, 1);
+  assert.deepEqual(projected, normal);
+});
+
 test("writing back an observed value rejects the entire batch, then a canonical edit stays live", async (t) => {
   const { doc, comments, revisions } = fixture(
     t,
