@@ -1,10 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PLAIN_STORAGE_FORMATS, RECORD_STORAGE_MODES } from "../shared/record-storage.ts";
-import { sourceFingerprint } from "./source-fingerprint.mjs";
+import { SIFT_INPUTS, sourceFingerprint } from "./source-fingerprint.mjs";
 
 test("artifact fingerprints need source only; builds also reject missing or stale installed code", (t) => {
   const root = mkdtempSync(path.join(tmpdir(), "pages-artifact-fingerprint-"));
@@ -184,6 +192,21 @@ test("fingerprint covers the source of Sift's generated stylesheet and WASM, not
     assert.notEqual(next.sha256, last.sha256, file);
     last = next;
   }
+});
+
+test("every directory Sift's stylesheet takes classes from is in the fingerprint", () => {
+  const root = path.resolve(import.meta.dirname, "../../..");
+  const src = path.join(root, "packages/sift/src");
+  const sheets = readdirSync(src, { recursive: true }).filter((file) => file.endsWith(".css"));
+  const scanned = sheets.flatMap((file) => {
+    const sheet = path.join(src, file);
+    return [...readFileSync(sheet, "utf8").matchAll(/@source\s+["']([^"']+)["']/g)].map(
+      ([, source]) => path.relative(root, path.resolve(path.dirname(sheet), source)),
+    );
+  });
+  assert.ok(scanned.length > 0);
+  for (const source of [path.relative(root, src), ...scanned])
+    assert.ok(SIFT_INPUTS.includes(source), source);
 });
 
 test("the build receipt lists every record storage mode the Worker opens", () => {

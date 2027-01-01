@@ -33,7 +33,7 @@ const repository = (app) =>
 // (packages/sift/scripts/compile-css.mjs scans these directories for classes)
 // and its WASM (SIFT_WASM_INPUTS in crates/xtask/src/main.rs, plus the
 // toolchain). Both are built, not committed, so the source stands in for them.
-const SIFT_INPUTS = [
+export const SIFT_INPUTS = [
   "packages/sift/package.json",
   "packages/sift/scripts/compile-css.mjs",
   "packages/sift/src",
