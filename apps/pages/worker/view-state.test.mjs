@@ -354,11 +354,17 @@ test("a view write with a channel-style key suggests writable view keys and can 
     h.edit(h.host, [{ op: "set_view_state", view_id: "scatter", ...fields }]);
   assert.equal((await write({ patch: { run: "private-live" } })).status, 200);
   const before = h.host.stateDoc().seq;
-  for (const fields of [{ reset: ["value"] }, { patch: { "selection.run": "next" } }]) {
+  for (const fields of [
+    { reset: ["value"] },
+    { patch: { "selection.run": "next" } },
+    { patch: { run: "must-not-apply", bogus: "bad" } },
+  ]) {
     const refused = await write(fields);
     assert.equal(refused.status, 400);
     assert.match(refused.body.error, /patch or reset: \["run"\]/);
-    assert.doesNotMatch(refused.body.error, /private|locked|local|hidden/);
+    assert.doesNotMatch(refused.body.error, /private|locked|local|hidden|must-not-apply/);
+    const read = await h.tool(h.host, "read_page", { view_id: "scatter" });
+    assert.deepEqual(read.body.view.live_state.channels, { "selection.run": "private-live" });
   }
   assert.equal((await write({ reset: ["locked"] })).status, 403);
   assert.equal(h.host.stateDoc().seq, before);
