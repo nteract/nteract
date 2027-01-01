@@ -1,18 +1,33 @@
 /**
  * Automerge document module helpers for `pages.state` (format 1).
- * Host-authored via `admitTrusted`; browsers sync read-only.
+ * Shared across editors over PlainSync (`STATE_MODULE`) and MCP `set_view_state`.
  */
 import * as A from "@automerge/automerge/slim";
-import { VIEW_STATE_FORMAT, type PreparedStateMutation } from "../shared/view-state.ts";
+import {
+  VIEW_STATE_FORMAT,
+  type PreparedStateMutation,
+  type ViewStateDocShape,
+} from "../shared/view-state.ts";
 
 export * from "../shared/view-state.ts";
 
 export interface ViewStateDoc {
   format: number;
-  /** Counts the mutations this document holds, so an HTTP answer can be ordered
-   * against a synced copy. Only the host writes it. */
+  /** Genesis-only legacy field kept at 0 so the fixed genesis hash stays unchanged.
+   * Use `stateSeq(doc)` to observe the monotonic mutation count across peers. */
   seq: number;
   values: Record<string, A.ImmutableString | string>;
+}
+
+/** Monotonic state sequence number for `read_page(projection: "annotated")`.
+ * For Automerge `pages.state` documents, counts committed changes past the
+ * fixed genesis so concurrent browser and host writes advance monotonically
+ * without LWW conflicts on a shared `seq` scalar. Plain-object test fixtures
+ * fall back to `doc.seq`. */
+export function stateSeq(doc: ViewStateDocShape | null | undefined): number {
+  if (!doc) return 0;
+  if (A.isAutomerge(doc)) return Math.max(0, A.stats(doc).numChanges - 1);
+  return typeof doc.seq === "number" ? doc.seq : 0;
 }
 
 function genesisActor(uuid: string): string {
@@ -34,16 +49,16 @@ export function stateGenesis(uuid: string): A.Doc<ViewStateDoc> {
   );
 }
 
-/** Apply a prepared state mutation onto a mutable Automerge `ViewStateDoc` and
- * advance `seq`. A mutation with nothing to write leaves the document as it is. */
+/** Apply a prepared state mutation onto a mutable Automerge `ViewStateDoc`.
+ * Only modifies `doc.values` so browser changes never emit `_root` operations.
+ * A mutation with nothing to write leaves the document as it is. */
 export function applyPreparedStateMutation(
   doc: ViewStateDoc,
   prepared: Pick<PreparedStateMutation, "sets" | "deletes">,
 ): void {
   const sets = Object.entries(prepared.sets);
   if (sets.length === 0 && prepared.deletes.length === 0) return;
-  if (!doc.values) doc.values = {};
-  for (const key of prepared.deletes) delete doc.values[key];
-  for (const [key, encoded] of sets) doc.values[key] = new A.ImmutableString(encoded);
-  doc.seq = (doc.seq ?? 0) + 1;
+  const values = doc.values;
+  for (const key of prepared.deletes) delete values[key];
+  for (const [key, encoded] of sets) values[key] = new A.ImmutableString(encoded);
 }

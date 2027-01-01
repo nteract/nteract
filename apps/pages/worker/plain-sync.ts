@@ -360,12 +360,14 @@ export class PlainSync {
     onActors = () => {},
     onJoined = () => {},
     onWrite = () => {},
+    stateHost,
   }: {
     storage: PagesDurableObjectStorage;
     policy: DocumentPolicy;
     modules?: readonly Readonly<DocumentModule>[];
     now?: () => number;
     pageFeatures?: () => string[];
+    stateHost?: import("./document-modules.ts").StateModuleHost;
     onRefused?: (
       conn: PlainConnection,
       refusal: Refusal,
@@ -409,6 +411,7 @@ export class PlainSync {
     const family: DocumentModuleHost = {
       isBlocked: (principal) => this.blocked.has(principal),
       block: (principal, code) => this.#block(principal, code),
+      ...(stateHost && { state: stateHost }),
     };
     this.host = new SyncHost({
       bytes: new PlainByteStore(storage),

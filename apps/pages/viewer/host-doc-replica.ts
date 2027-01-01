@@ -21,9 +21,13 @@ export type HostDocOpenState = import("./host-doc-open-machine.ts").HostDocOpenS
 export type HostDocOpenEvent = import("./host-doc-open-machine.ts").HostDocOpenEvent;
 export type HostDocOpenEffect = import("./host-doc-open-machine.ts").HostDocOpenEffect;
 export type HostDocHandle = {
+  documentId?: string;
   doc(): Record<string, unknown> | undefined;
-  on(event: "change", handler: () => void): void;
-  off?(event: "change", handler: () => void): void;
+  ackedDoc?(): Record<string, unknown> | undefined;
+  hasUnackedLocalChanges?(): boolean;
+  change?(callback: (doc: Record<string, unknown>) => void): Promise<void>;
+  on(event: "change" | "acked", handler: () => void): void;
+  off?(event: "change" | "acked", handler: () => void): void;
 };
 export type HostDocReplicaOptions = {
   find: (
@@ -35,6 +39,7 @@ export type HostDocReplicaOptions = {
   derive?: () => string | Promise<string>;
   scheduler?: SchedulerLike;
   lookupTimeout?: number;
+  onAckedChange?: () => void;
 };
 
 /** How long the host may take to answer a lookup before it counts as
@@ -52,11 +57,22 @@ export class HostDocReplica {
    * Emits synchronously on subscribe. */
   doc$ = this.#doc.asObservable();
 
+  #ackedDoc: BehaviorSubject<Record<string, unknown> | undefined> = new BehaviorSubject(
+    undefined as Record<string, unknown> | undefined,
+  );
+  #ackedDoc$ = this.#ackedDoc.asObservable();
+
   #handle: HostDocHandle | undefined;
 
   #found: HostDocHandle | undefined;
 
   #onChange: (() => void) | undefined;
+
+  #onAcked: (() => void) | undefined;
+
+  #onAckedChange: (() => void) | undefined;
+
+  #readyWaiters: Array<(ready: boolean) => void> = [];
 
   #lookup: AbortController | undefined;
   /** The running lookup's timeout; a cancelled lookup's goes with it. */
@@ -105,6 +121,7 @@ export class HostDocReplica {
     derive,
     scheduler = asyncScheduler,
     lookupTimeout = LOOKUP_TIMEOUT_MS,
+    onAckedChange,
   }: HostDocReplicaOptions) {
     this.#find = find;
     this.#linked = linked;
@@ -112,11 +129,74 @@ export class HostDocReplica {
     this.#derive = derive;
     this.#scheduler = scheduler;
     this.#lookupTimeout = lookupTimeout;
+    this.#onAckedChange = onAckedChange;
+  }
+
+  /** Host-confirmed projection of the open document, excluding unacked local edits. */
+  get ackedDoc$() {
+    return this.#ackedDoc$;
   }
 
   /** The open document's value, or undefined. */
   get doc() {
     return this.#doc.getValue();
+  }
+
+  /** The open document's host-confirmed value, or undefined. */
+  get ackedDoc() {
+    return this.#ackedDoc.getValue();
+  }
+
+  /** Document ID of the currently open handle, if any. */
+  documentId(): string | undefined {
+    const state = this.state$.snapshot();
+    if ("id" in state && typeof state.id === "string") return state.id;
+    return this.#handle?.documentId;
+  }
+
+  isReady(): boolean {
+    return this.#handle !== undefined;
+  }
+
+  hasUnacked(): boolean {
+    return Boolean(this.#handle?.hasUnackedLocalChanges?.());
+  }
+
+  /** Mutate this replica synchronously via its underlying `ClientHandle`.
+   * Returns `null` when the handle is not open yet. */
+  change(callback: (doc: Record<string, unknown>) => void): Promise<void> | null {
+    if (!this.#handle?.change) return null;
+    const settled = this.#handle.change(callback);
+    this.#onAckedChange?.();
+    return settled;
+  }
+
+  /** Wait until this replica installs an open handle (`true`) or stops (`false`). */
+  whenReady(signal?: AbortSignal): Promise<boolean> {
+    if (this.#handle !== undefined) return Promise.resolve(true);
+    if (signal?.aborted) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const finish = (ready: boolean) => {
+        const idx = this.#readyWaiters.indexOf(finish);
+        if (idx >= 0) this.#readyWaiters.splice(idx, 1);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(ready);
+      };
+      const onAbort = () => finish(false);
+      this.#readyWaiters.push(finish);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  #resolveWaiters(ready: boolean) {
+    if (!this.#readyWaiters.length) return;
+    for (const waiter of this.#readyWaiters.splice(0)) waiter(ready);
+  }
+
+  #emitAckedDoc() {
+    const handle = this.#handle;
+    const next = handle ? (handle.ackedDoc ? handle.ackedDoc() : handle.doc()) : undefined;
+    if (next !== this.#ackedDoc.getValue()) this.#ackedDoc.next(next);
   }
 
   /**
@@ -319,15 +399,31 @@ export class HostDocReplica {
     if (!handle) return;
     this.#handle = handle;
     this.#onChange = () => {
-      if (this.#handle === handle) this.#doc.next(handle.doc());
+      if (this.#handle === handle) {
+        this.#doc.next(handle.doc());
+        this.#emitAckedDoc();
+      }
+    };
+    this.#onAcked = () => {
+      if (this.#handle === handle) {
+        this.#emitAckedDoc();
+        this.#onAckedChange?.();
+      }
     };
     handle.on("change", this.#onChange);
+    handle.on("acked", this.#onAcked);
     this.#doc.next(handle.doc());
+    this.#emitAckedDoc();
+    this.#resolveWaiters(true);
   }
 
   #uninstall() {
     if (this.#handle && this.#onChange) this.#handle.off?.("change", this.#onChange);
-    this.#handle = this.#onChange = undefined;
+    if (this.#handle && this.#onAcked) this.#handle.off?.("acked", this.#onAcked);
+    this.#handle = this.#onChange = this.#onAcked = undefined;
     if (this.#doc.getValue() !== undefined) this.#doc.next(undefined);
+    if (this.#ackedDoc.getValue() !== undefined) this.#ackedDoc.next(undefined);
+    const stateName = this.state$.snapshot().name;
+    if (stateName === "closed" || stateName === "retired") this.#resolveWaiters(false);
   }
 }

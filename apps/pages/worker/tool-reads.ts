@@ -19,6 +19,7 @@ import { listSources, readSource } from "../model/sources-doc.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 import { readView, viewSummary } from "../model/view-doc.ts";
+import { stateSeq } from "../model/view-state-doc.ts";
 import {
   channelValue,
   readViewLiveState,
@@ -625,7 +626,7 @@ export async function readTool(
         page_id: doc.page_id,
         title: doc.title,
         ...(argObj.projection !== undefined
-          ? { projection: argObj.projection, state_seq: stateDoc?.seq ?? 0 }
+          ? { projection: argObj.projection, state_seq: stateSeq(stateDoc) }
           : { blocks: content.blocks }),
         ...(content.footnotes && { footnotes: content.footnotes }),
         ...(content.image_manifest && { image_manifest: content.image_manifest }),

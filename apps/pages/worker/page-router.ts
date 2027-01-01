@@ -297,10 +297,6 @@ export interface PageRouterHost {
   observeMemberName(identity: PageIdentity): Promise<void>;
   sourcesView(): ReturnType<HostHandle["doc"]> | undefined;
   stateDoc(): import("../model/view-state-doc.ts").ViewStateDoc | undefined;
-  mutateViewState(
-    identity: PageIdentity,
-    request: import("../model/view-state-doc.ts").StatePatchRequest,
-  ): Promise<unknown>;
   writeViewState(request: Request, identity: PageIdentity, body: PageToolCall): Promise<unknown>;
   viewDocumentIds(): Record<string, string>;
   profiles(): Record<string, unknown>;
@@ -1151,15 +1147,6 @@ export async function run(
       if (state !== "active" || host.recoveryBlocked || args.principal !== identity.principal)
         throw new HttpError(403, "Cannot save figure preview");
       return await saveViewSnapshot(host, request, args, prepared?.snapshotImage);
-    }
-    if (url.pathname === "/internal/view-state" && request.method === "POST") {
-      const args = prepared?.args ?? (await pageArguments(request));
-      return json(
-        await host.mutateViewState(
-          identity,
-          args as import("../model/view-state-doc.ts").StatePatchRequest,
-        ),
-      );
     }
     if (url.pathname === "/internal/table-access") {
       // A live table on this Page asks what the caller may do here

@@ -90,6 +90,7 @@ export interface PageToolsHost {
   readonly views?: Map<string, ViewEntry>;
   readonly activity?: PageActivity;
   commentsView(): ReturnType<HostHandle["doc"]> | undefined;
+  recoverState(): Promise<void>;
   flush(): Promise<void>;
   sourcesDocumentId(): Promise<string>;
   sourcesView(): ReturnType<HostHandle["doc"]> | undefined;
@@ -880,7 +881,7 @@ export async function writeViewState(
     doc: () => stateHandle!.doc(),
     update: (fn, options) => stateHandle!.update(fn, options),
   };
-  return await derivedMutation({
+  const receipt = await derivedMutation({
     storage: host.ctx.storage,
     hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
     handle,
@@ -892,17 +893,11 @@ export async function writeViewState(
     identity,
     agent,
     beforeNewIntent: async () => {
-      if (host.pageEditable())
-        await recoverDocumentMutations(
-          host.ctx.storage,
-          stateHandle!,
-          () => host.flush(),
-          STATE_MODULE.kind,
-        );
+      if (host.pageEditable()) await host.recoverState();
     },
     guard: (input) => {
       requireSupportedSchema(loadedPageValue(host.handle, "document handle").doc());
-      host.chargeStateRate(identity.principal, req.view_id ?? req.channel ?? "page");
+      host.chargeStateRate(identity.principal, req.view_id ? `view:${req.view_id}` : "channels");
       try {
         prepareStateMutation(host.stateDoc(), req, viewMeta, channelRules);
       } catch (error) {
@@ -942,4 +937,10 @@ export async function writeViewState(
     },
     flush: () => host.flush(),
   });
+  if (host.pageEditable()) {
+    try {
+      await host.recoverState();
+    } catch {}
+  }
+  return receipt;
 }

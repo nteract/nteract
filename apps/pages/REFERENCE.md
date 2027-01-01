@@ -2607,9 +2607,16 @@ relabels the view in place, and a rewrite that changes only the view's
 revision or writer does nothing visible
 ([viewer/module-view.ts](viewer/module-view.ts) `planChange`). A data
 change that fails to load leaves the frame and its earlier data in place and
-says so beside the view. `save_changes()` sends changes to root keys
-declared in `persistence`. Editors save to the Page's shared `pages.state`.
-Viewers and commenters explore in their own tab. Their selections update
+says so beside the view. `save_changes()` sends changes to root keys declared in `persistence`. Editors
+write directly to the Page's shared `pages.state` Automerge document over
+PlainSync (leading-edge at 0 ms, 80 ms trailing coalesce window for drags), so
+linked views and inline channel components update synchronously while the Page
+host admits changes (`STATE_MODULE`, [model/state-shape.ts](model/state-shape.ts))
+against per-key `state_since` generations, cross-view channel type rules, byte
+quotas, and per-frame rate limits. Refused state writes are non-fatal and roll
+the local `pages.state` replica back to host-acked heads with a fresh actor,
+reapplying unrelated valid edits. Viewers and commenters explore in their own
+tab. Their selections update
 linked views and inline channel components. Affected view headers say
 “This tab only”. Editor changes still arrive for values the reader hasn't
 changed. A reader's selections stay in place until they use Reset on the

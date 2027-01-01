@@ -74,6 +74,8 @@ const chunkKey = (id: string, seq: number): string => `sync/${id}/c/${seq}`;
 
 const syncStateKey = (id: string): string => `sync/${id}/s`;
 
+const ackedHeadsKey = (id: string): string => `sync/${id}/a`;
+
 const EMPTY: Readonly<DocManifest> = Object.freeze({
   version: 2 as const,
   seq: 0,
@@ -250,6 +252,7 @@ export class DocStore {
     await this.#bytes.remove(manifestKey(id));
     this.#manifests.set(id, null);
     await this.#bytes.remove(syncStateKey(id));
+    await this.#bytes.remove(ackedHeadsKey(id));
     await this.#reclaim(
       id,
       [m.snapshot, ...m.chunks].filter((o): o is ObjectDescriptor => o !== null),
@@ -261,8 +264,26 @@ export class DocStore {
     return (await this.#bytes.load(syncStateKey(id))) ?? null;
   }
 
-  async saveSyncState(id: string, bytes: Uint8Array): Promise<void> {
-    await this.#bytes.saveMany([[syncStateKey(id), bytes]]);
+  async saveSyncState(
+    id: string,
+    bytes: Uint8Array,
+    ackedHeads?: readonly string[] | null,
+  ): Promise<void> {
+    const entries: Array<[string, Uint8Array]> = [[syncStateKey(id), bytes]];
+    if (ackedHeads && ackedHeads.length > 0) {
+      entries.push([ackedHeadsKey(id), cbor.encode([...ackedHeads])]);
+    }
+    await this.#bytes.saveMany(entries);
+  }
+
+  async ackedHeads(id: string): Promise<string[] | null> {
+    const raw = await this.#bytes.load(ackedHeadsKey(id));
+    if (!raw) return null;
+    try {
+      const decoded = cbor.decode(raw);
+      if (Array.isArray(decoded) && decoded.every((h) => typeof h === "string")) return decoded;
+    } catch {}
+    return null;
   }
 
   async #commit(id: string, next: DocManifest, entries: ReadonlyArray<ByteStoreEntry>) {

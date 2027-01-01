@@ -13,6 +13,7 @@ import {
   prepareStateMutation,
   readViewLiveState,
   stateGenesis,
+  stateSeq,
   validChannelName,
   validatePersistence,
   viewStateKey,
@@ -261,19 +262,49 @@ test("prepareStateMutation enforces patch byte cap (4 KiB) and per-view byte cap
   );
 });
 
-test("applyPreparedStateMutation advances seq once per mutation and not at all for a no-op", async () => {
+test("stateSeq advances monotonically per Automerge change without LWW conflict and stays flat on no-op", async () => {
   const vm = meta();
   let doc = stateGenesis(await stateDocUuid(PAGE_ID));
+  assert.equal(stateSeq(doc), 0);
   const apply = (request) => {
     const prepared = prepareStateMutation(doc, { view_id: "explorer", ...request }, vm);
     doc = A.change(doc, (d) => applyPreparedStateMutation(d, prepared));
-    return doc.seq;
+    return stateSeq(doc);
   };
   assert.equal(apply({ patch: { threshold: 0.8, selectedRun: "r1" } }), 1);
   const heads = A.getHeads(doc);
   assert.equal(apply({ patch: { threshold: 0.8 } }), 1);
   assert.deepEqual(A.getHeads(doc), heads, "a no-op writes no change");
   assert.equal(apply({ reset: ["threshold"] }), 2);
+
+  // Two concurrent peers writing different keys both advance stateSeq cleanly.
+  const peerA = A.change(A.clone(doc), (d) => {
+    const p = prepareStateMutation(
+      d,
+      { view_id: "explorer", patch: { threshold: 0.6 } },
+      vm,
+      undefined,
+      {
+        pruneObsolete: false,
+      },
+    );
+    applyPreparedStateMutation(d, p);
+  });
+  const peerB = A.change(A.clone(doc), (d) => {
+    const p = prepareStateMutation(
+      d,
+      { view_id: "explorer", patch: { selectedRun: "r2" } },
+      vm,
+      undefined,
+      {
+        pruneObsolete: false,
+      },
+    );
+    applyPreparedStateMutation(d, p);
+  });
+  const merged = A.merge(peerA, peerB);
+  assert.equal(stateSeq(merged), 4);
+  assert.equal(stateSeq({ seq: 7, values: {} }), 7);
 });
 
 test("a key in both patch and reset is refused", async () => {

@@ -52,6 +52,7 @@ export type ReloadGateSession = {
   pageId: string;
   hidden?: boolean;
   recoveryPending?: boolean;
+  hasUnsentViewState?: () => boolean;
   alive: boolean;
   saveState: ReloadSaveStatus;
   savedHeads?: readonly string[] | null;
@@ -218,7 +219,7 @@ const keyOf = (session: ReloadGateSession) => `${session.identity?.principal}:${
 function pendingOf(session: ReloadGateSession) {
   if (session.hidden) return false;
   try {
-    return !!session.recoveryPending;
+    return !!session.recoveryPending || !!session.hasUnsentViewState?.();
   } catch {
     return false;
   }

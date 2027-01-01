@@ -336,13 +336,22 @@ test("a chart that throws while tearing down still lets go of its view", async (
   assert.deepEqual(p.views.open, [], "the slot freed");
 });
 
-test("view embeds pass localViewState for non-editors, saveViewState for editors, and neither on explicit read-only stateDoc$", async (t) => {
+test("view embeds pass localViewState for non-editors, writeViewState for editors, and neither on explicit read-only stateDoc$", async (t) => {
   const { window } = new JSDOM("<!doctype html><body></body>");
   t.after(() => window.close());
   const hostDoc$ = new BehaviorSubject(undefined);
   const localViewState = createLocalViewState(hostDoc$);
   const demand = () => () => {};
-  const saveViewState = async () => ({ status: "ok" });
+  const writeViewState = {
+    doc: () => hostDoc$.value,
+    isReady: () => true,
+    whenReady: async () => true,
+    change: () => Promise.resolve(),
+    flush: () => {},
+    mountedViews: new Set(),
+    trackView: () => {},
+    registerReapply: () => {},
+  };
   const domFrame = () => ({
     dom: window.document.createElement("section"),
     canvas: window.document.createElement("div"),
@@ -350,14 +359,14 @@ test("view embeds pass localViewState for non-editors, saveViewState for editors
     announce: window.document.createElement("span"),
   });
 
-  // Viewer/commenter session: receives localViewState + merged doc$, never saveViewState.
+  // Viewer/commenter session: receives localViewState + merged doc$, never writeViewState.
   const viewer = fixture({
     frame: domFrame(),
     session: {
       canWrite: false,
       viewState: { doc$: hostDoc$, demand },
       localViewState,
-      saveViewState,
+      writeViewState,
     },
   });
   viewer.lifecycle.connect();
@@ -366,25 +375,25 @@ test("view embeds pass localViewState for non-editors, saveViewState for editors
   await flush();
   assert.equal(viewer.mounts[0].attrs.localViewState, localViewState);
   assert.equal(viewer.mounts[0].attrs.stateDoc$, localViewState.doc$);
-  assert.equal(viewer.mounts[0].attrs.saveViewState, undefined);
+  assert.equal(viewer.mounts[0].attrs.writeViewState, undefined);
   viewer.lifecycle.disconnect();
   viewer.advance(PARK);
 
-  // Editor session: receives saveViewState, never localViewState.
+  // Editor session: receives writeViewState + live Automerge doc$, never localViewState.
   const editor = fixture({
     frame: domFrame(),
     session: {
       canWrite: true,
       viewState: { doc$: hostDoc$, demand },
       localViewState,
-      saveViewState,
+      writeViewState,
     },
   });
   editor.lifecycle.connect();
   editor.near(true);
   editor.advance(DELAY);
   await flush();
-  assert.equal(typeof editor.mounts[0].attrs.saveViewState, "function");
+  assert.equal(editor.mounts[0].attrs.writeViewState, writeViewState);
   assert.equal(editor.mounts[0].attrs.localViewState, undefined);
   assert.equal(editor.mounts[0].attrs.stateDoc$, hostDoc$);
   editor.lifecycle.disconnect();
@@ -394,7 +403,7 @@ test("view embeds pass localViewState for non-editors, saveViewState for editors
     const card = fixture({
       frame: domFrame(),
       card: true,
-      session: { canWrite, viewState: { doc$: hostDoc$, demand }, localViewState, saveViewState },
+      session: { canWrite, viewState: { doc$: hostDoc$, demand }, localViewState, writeViewState },
     });
     card.lifecycle.connect();
     card.near(true);
@@ -402,7 +411,7 @@ test("view embeds pass localViewState for non-editors, saveViewState for editors
     await flush();
     assert.equal(card.mounts[0].attrs.stateDoc$, hostDoc$);
     assert.equal(card.mounts[0].attrs.localViewState, undefined);
-    assert.equal(card.mounts[0].attrs.saveViewState, undefined);
+    assert.equal(card.mounts[0].attrs.writeViewState, undefined);
     card.lifecycle.disconnect();
     card.advance(PARK);
   }
@@ -415,7 +424,7 @@ test("view embeds pass localViewState for non-editors, saveViewState for editors
       canWrite: false,
       viewState: { doc$: hostDoc$, demand },
       localViewState,
-      saveViewState,
+      writeViewState,
     },
   });
   render.lifecycle.connect();
@@ -424,7 +433,7 @@ test("view embeds pass localViewState for non-editors, saveViewState for editors
   await flush();
   assert.equal(render.mounts[0].attrs.stateDoc$, hostDoc$);
   assert.equal(render.mounts[0].attrs.localViewState, undefined);
-  assert.equal(render.mounts[0].attrs.saveViewState, undefined);
+  assert.equal(render.mounts[0].attrs.writeViewState, undefined);
   render.lifecycle.disconnect();
   render.advance(PARK);
 });

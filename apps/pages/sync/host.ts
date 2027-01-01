@@ -280,6 +280,7 @@ const ACTOR_PREFIX = "actor/";
 const WRITE_ROLES: Record<string, readonly string[]> = {
   page: ["owner", "editor"],
   comments: ["owner", "editor", "commenter"],
+  state: ["owner", "editor"],
 };
 
 const READ_ROLES: readonly string[] = ["owner", "editor", "commenter", "viewer"];

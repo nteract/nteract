@@ -891,6 +891,13 @@ export class PageSession {
     this.viewState = new HostDocReplica({
       ...lookups,
       derive: async () => derivedDocumentId(await stateDocUuid(pageId)),
+      onAckedChange: () => {
+        if (!this.viewState.hasUnacked()) {
+          this.#clearStateRetry();
+          this.#stateReappliedFrontier = null;
+        }
+        this.emit();
+      },
     });
     this.localViewState = createLocalViewState(this.viewState.doc$);
     this.views = new ViewReplicas({
@@ -1002,36 +1009,135 @@ export class PageSession {
     this.tables.connected();
   }
 
-  /** Send an authenticated shared view state mutation to `PageHost`. */
-  async saveViewState(
-    patchRequest: import("../shared/view-state.ts").StatePatchRequest,
-    options?: { keepalive?: boolean },
-  ): Promise<import("./view-state-bridge.ts").SavePatchOutcome> {
-    if (!this.canWrite) return { status: "refused" };
-    try {
-      // `request()` resolves with parsed JSON on 2xx and throws with `.status`
-      // on non-2xx responses.
-      const body = (await request(`/api/pages/${encodeURIComponent(this.pageId)}/view-state`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(patchRequest),
-        ...(options?.keepalive ? { keepalive: true } : {}),
-      })) as {
-        live_state?: import("../shared/view-state.ts").LiveViewState;
-        state_seq?: number;
-      } | null;
-      return {
-        status: "ok",
-        ...(body?.live_state ? { live_state: body.live_state } : {}),
-        ...(typeof body?.state_seq === "number" ? { state_seq: body.state_seq } : {}),
-      };
-    } catch (error) {
-      const status = (error as { status?: number } | null)?.status;
-      // Network errors (no HTTP status), 429, and 5xx are transient/retryable;
-      // 4xx validation/permission errors are permanent refusals.
-      if (status === undefined || status === 429 || status >= 500) return { status: "retryable" };
-      return { status: "refused" };
+  #stateRetryTimer: Subscription | undefined;
+  #stateRetryAttempts = 0;
+  #stateReappliedFrontier: string | null = null;
+  #hadWriteAuthority = false;
+  #stateViews = new Set<import("../shared/view-state.ts").ViewStateMeta>();
+  #stateWriters = new Set<{ flush: () => void; hasPending: () => boolean }>();
+  #stateReapply: ((beforeDoc: ClientDoc, ackedDoc: ClientDoc) => ClientDoc | void) | undefined;
+
+  #clearStateRetry() {
+    this.#stateRetryTimer?.unsubscribe();
+    this.#stateRetryTimer = undefined;
+    this.#stateRetryAttempts = 0;
+  }
+
+  #hasBufferedStateWrites() {
+    for (const writer of this.#stateWriters) {
+      if (writer.hasPending()) return true;
     }
+    return false;
+  }
+
+  #flushStateWriters() {
+    for (const writer of this.#stateWriters) writer.flush();
+  }
+
+  /** Whether this editor has local `pages.state` changes not yet host-acked
+   * (including edits still buffered while editing is paused for a reload). */
+  hasUnsentViewState() {
+    const authorized = Boolean(this.credentialCanWrite && this.access?.canWrite);
+    return authorized && (this.viewState.hasUnacked() || this.#hasBufferedStateWrites());
+  }
+
+  /** Writable PlainSync handle adapter passed to mounted editor views. */
+  readonly writeViewState: import("./state-writer.ts").ViewStateWriteHost = {
+    doc: () =>
+      this.viewState.doc as import("../shared/view-state.ts").ViewStateDocShape | undefined,
+    isReady: () => this.viewState.isReady(),
+    whenReady: (signal) => this.viewState.whenReady(signal),
+    change: (callback) => {
+      if (!this.canWrite) return null;
+      const stored = this.viewState.change(
+        callback as unknown as (doc: Record<string, unknown>) => void,
+      );
+      if (!stored) return null;
+      const receipt = this.receiptState;
+      Promise.resolve(stored).catch((error) => {
+        if (
+          !this.alive ||
+          !receipt ||
+          receipt !== this.receiptState ||
+          receipt.revision !== this.receiptRevision
+        )
+          return;
+        const message = error instanceof Error ? error.message : String(error);
+        this.localProblem = message;
+        this.problem = message;
+        this.showReceiptState();
+      });
+      return stored;
+    },
+    flush: () => this.outbound.flush(),
+    mountedViews: this.#stateViews,
+    trackView: (view, signal) => {
+      if (signal.aborted) return;
+      this.#stateViews.add(view);
+      signal.addEventListener("abort", () => this.#stateViews.delete(view), { once: true });
+    },
+    registerWriter: (writer, signal) => {
+      if (signal.aborted) return;
+      this.#stateWriters.add(writer);
+      signal.addEventListener("abort", () => this.#stateWriters.delete(writer), { once: true });
+    },
+    registerReapply: (fn) => {
+      this.#stateReapply = fn as (beforeDoc: ClientDoc, ackedDoc: ClientDoc) => ClientDoc | void;
+    },
+  };
+
+  #handleStateRefusal(stateDocId: string, evidence: SyncRefusalEvent) {
+    const backend = this.backend;
+    if (!backend) return;
+    // SyncClient owns dependency recovery; rolling back here would discard the
+    // history being recovered.
+    if (evidence.code === "missing_dependencies") return;
+    if (
+      evidence.code === "state_rate_limited" ||
+      evidence.code === "page_recovery_blocked" ||
+      evidence.code === "io"
+    ) {
+      const delays = [250, 500, 1000, 2000, 4000];
+      const attempt = this.#stateRetryAttempts;
+      if (attempt >= delays.length) return;
+      this.#stateRetryAttempts = attempt + 1;
+      this.#stateRetryTimer?.unsubscribe();
+      this.#stateRetryTimer = timer(delays[attempt], this.scheduler).subscribe(() => {
+        this.#stateRetryTimer = undefined;
+        if (!this.alive || this.hidden || this.backend !== backend) return;
+        void backend.synchronizeTree(stateDocId).catch(() => {});
+      });
+      return;
+    }
+    const contentRefusal =
+      evidence.code === "invalid_state" ||
+      evidence.code === "state_stale_view" ||
+      evidence.code === "state_too_large";
+    const terminalRollback =
+      contentRefusal ||
+      evidence.code === "history_capacity" ||
+      evidence.code === "schema_unsupported" ||
+      evidence.code === "unsupported_feature" ||
+      evidence.code === "malformed_change" ||
+      evidence.code === "actor_claimed" ||
+      evidence.code === "invalid_principal" ||
+      evidence.code === "merge_conflict" ||
+      evidence.code === "outdated_form" ||
+      evidence.code === "request_rejected" ||
+      evidence.code === "host_only";
+    if (!terminalRollback) return;
+    this.#clearStateRetry();
+    // Allow at most one reapply attempt per host-acked frontier so a stale
+    // mount or unmounted consumer rule can never spin refuse -> rollback -> reapply.
+    const frontier = backend.ackedHeads(stateDocId)?.join(",") ?? "";
+    const allowReapply = contentRefusal && this.#stateReappliedFrontier !== frontier;
+    if (allowReapply) this.#stateReappliedFrontier = frontier;
+    const reapply = allowReapply ? this.#stateReapply : undefined;
+    queueMicrotask(() => {
+      if (!this.alive || this.backend !== backend) return;
+      backend.rollbackToAcked(stateDocId, reapply ? { reapply } : undefined);
+      this.emit();
+    });
   }
   get alive() {
     return isLive(this.phase$.snapshot());
@@ -1198,7 +1304,7 @@ export class PageSession {
   #saved() {
     if (this.hidden) return true;
     try {
-      return !this.recoveryPending;
+      return !this.recoveryPending && !this.hasUnsentViewState();
     } catch {
       return false;
     }
@@ -1208,10 +1314,15 @@ export class PageSession {
    * CLOSE_DRAIN_MS. Offline or failed states end the wait; the final
    * checkpoint keeps the edits. */
   drainBeforeClose() {
+    this.#flushStateWriters();
     const settled = () => {
       const phase = this.phase$.snapshot();
       if (phase.name !== "draining" || phase.reason) return true;
-      return this.#saved() || !drainingStatus(this.statusId);
+      if (this.#saved()) return true;
+      // Keep draining for unacked pages.state edits even if prose/comments
+      // already read "saved", as long as the link is live.
+      if (this.hasUnsentViewState() && this.statusId === "saved") return false;
+      return !drainingStatus(this.statusId);
     };
     const changes$ = merge(
       this.phase$.state$,
@@ -1423,6 +1534,7 @@ export class PageSession {
     // capture or the archive. Their synced bytes stay in the replica's
     // database, as the Page's and comments' do.
     this.sources.retire();
+    this.#clearStateRetry();
     this.viewState.retire();
     this.views.retire();
     this.tables.close();
@@ -1789,7 +1901,24 @@ export class PageSession {
     // document's own stamp gates only comments.
     const pageContent = enabled && !!this.pageSchemaGate.editable && formatAllowed;
     const commentsContent = pageContent && !!this.commentsSchemaGate.editable;
-    this.canWrite = pageContent && !!this.credentialCanWrite && !!this.access?.canWrite;
+    const hasWriteAuthority = Boolean(this.credentialCanWrite && this.access?.canWrite);
+    const prevWriteAuthority = this.#hadWriteAuthority;
+    this.#hadWriteAuthority = hasWriteAuthority;
+    this.canWrite = pageContent && hasWriteAuthority;
+    // Roll back unacked pages.state edits only on confirmed loss of write
+    // authority — never when editing is temporarily paused (e.g. reload gate).
+    if (prevWriteAuthority && !hasWriteAuthority && this.viewState.hasUnacked()) {
+      const stateDocId = this.viewState.documentId();
+      const backend = this.backend;
+      if (stateDocId && backend) {
+        queueMicrotask(() => {
+          if (this.backend === backend && !this.#hadWriteAuthority && this.viewState.hasUnacked()) {
+            backend.rollbackToAcked(stateDocId);
+            this.emit();
+          }
+        });
+      }
+    }
     // Comments are written to the comments document, so they wait until the
     // install adopts the handle (`commentsView` live, never during `installing`)
     // and the Page's stamp says comments moved.
@@ -2113,6 +2242,11 @@ export class PageSession {
   }
   observeRefusal(evidence: SyncRefusalEvent) {
     if (!this.alive || this.hidden || !evidence.correlated) return;
+    const stateDocId = this.viewState.documentId();
+    if (!evidence.fatal && stateDocId && evidence.doc === treeIdForDocument(stateDocId)) {
+      this.#handleStateRefusal(stateDocId, evidence);
+      return;
+    }
     this.refusalEvidence = evidence;
     if (
       evidence.code === "schema_unsupported" &&
@@ -4440,6 +4574,7 @@ export class PageSession {
       // The replica goes, and with it any comments, sources or view lookup.
       this.commentsOpen({ type: "close" });
       this.sources.close();
+      this.#clearStateRetry();
       this.viewState.close();
       this.views.close();
       this.tables.close();
