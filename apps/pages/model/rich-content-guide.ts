@@ -50,7 +50,7 @@ export const BLOCK_SYNTAX: readonly (readonly [string, string])[] = Object.freez
   ],
   [
     "component",
-    '<Sparkline source="…" column="…" /> (optional by; where="column=value"; type="line|bar"; color) and <Stat source="…" column="…" agg="last|first|mean|median|sum|min|max|count" /> (optional by, where, format="number|compact|percent|usd", color) inline figures that follow a Parquet or CSV source on this Page',
+    '<Sparkline source="…" column="…" /> (optional by; where="column=value"; type="line|bar"; color) and <Stat source="…" column="…" agg="last|first|mean|median|sum|min|max|count" /> (optional by, where, format="number|compact|percent|usd", color) inline figures that follow a Parquet or CSV source on this Page. <Text source="runs" column="model" /> selects the last nonblank string (optional agg="first|last", by, where). <Stat channel="demo.count" /> and <Text channel="demo.team" /> follow a shared number or string instead of a source (no column, agg, by or where). Missing or mismatched values draw a dash. Both inherit typography and accept weight="bold|normal" and color. Stat also accepts format',
   ],
   ["code-block", "fenced code blocks with a language"],
 ]);
@@ -172,14 +172,14 @@ Write \`Result.[^timing]\` with a separate one-line definition \`[^timing]: Note
 Mermaid diagrams render from the code block's source when people view the Page; the rendered SVG is never stored. Upload images to the Page and place them with \`insert_image\` (see /llms/images-and-datasets.txt). Its optional \`dark_asset_id\` names a second image uploaded to the same Page. \`summary.images\` includes bounded \`src\`, \`dark_src\`, \`asset_id\`, \`dark_asset_id\`, \`alt\`, \`title\`, optional \`align\`, and \`node_id\` facts; \`images_truncated\` or \`truncated\` signals omitted data. An image's \`node_id\` names its inline marker, not the top-level node holding it—pass it to \`edit_page\` \`set_image\` at the current revision to change a source or metadata (\`dark_asset_id: null\` removes the alternate).
 
 ### Native nodes without Markdown
-Pages stores native nodes, not Markdown. Some nodes have no Markdown form: ${NODE_OPERATIONS.map(([, text]) => text).join("; ")} (see /llms/images-and-datasets.txt and /llms/views.txt). They read back as a line of their own: a dataframe as a labeled link, a view as \`[View: <view_id>]\`. Markdown never creates or copies them, and \`replace_nodes\` refuses with \`markdownless_node\` any range holding a dataframe, view, aside, or unknown node—exclude it or manage it with \`insert_node\`, \`move_nodes\`, \`set_node\`, and \`delete_node\`.
+Pages stores native nodes, not Markdown. Some nodes have no Markdown form: ${NODE_OPERATIONS.map(([, text]) => text).join("; ")} (see /llms/images-and-datasets.txt and /llms/views.txt). They read back as a line of their own: a source-bound dataframe as \`[Dataframe: <title>; source: <source_id>]\` (an asset-bound one as a labeled link), a view as \`[View: <view_id>]\`. Markdown never creates or copies them, and \`replace_nodes\` refuses with \`markdownless_node\` any range holding a dataframe, view, aside, or unknown node—exclude it or manage it with \`insert_node\`, \`move_nodes\`, \`set_node\`, and \`delete_node\`.
 
 See /llms/reading.txt for \`node_id\` stability and typed outline fields (\`type\`, \`attrs\`, \`summary\`).
 
 ### Targeted edits
 ${richEditOperations()}
 
-For new JavaScript, save a module view with \`set_view\` and place it with \`insert_node\` (\`module\` is a JS source, \`data\` binds ranged files, \`imports\` names shared JS sources). See /llms/libraries.txt (or \`read_page\` with \`views: true\`) for host libraries, /llms/views.txt for a working example, and /llms/anywidget.txt for model-backed widgets.
+For interactive charts or controls, save a JavaScript view with \`set_view\` and place it with \`insert_node\` (\`module\` is a JS source, \`data\` binds sources, \`imports\` names shared JS sources). See /llms/views.txt for a working example, /llms/libraries.txt (or \`read_page\` with \`views: true\`) for host libraries, and /llms/anywidget.txt to bring an existing AFM widget.
 
 Targeted operations keep comment anchors and untouched characters in place—prefer \`replace_match\`, \`format_match\`, and \`set_node\` over \`replace_nodes\` for small changes.
 `;

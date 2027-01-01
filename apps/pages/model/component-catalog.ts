@@ -15,6 +15,7 @@
 // `source` names one of the Page's named sources (sources-doc.ts). It gives no
 // access: the reader's own session fetches the bytes.
 import { SOURCE_ID_PATTERN } from "../shared/sources.ts";
+import { validChannelName } from "../shared/view-state.ts";
 import { ICON_COLORS } from "./icon-catalog.ts";
 
 export type ComponentAttrs = Readonly<Record<string, string>>;
@@ -45,6 +46,15 @@ export const STAT_AGGREGATES = Object.freeze([
 ] as const);
 export const STAT_FORMATS = Object.freeze(["number", "compact", "percent", "usd"] as const);
 
+const format = Object.freeze({ values: STAT_FORMATS });
+const weight = Object.freeze({ values: Object.freeze(["normal", "bold"]) });
+const channel = Object.freeze({ required: true });
+const CHANNEL_COMPONENTS: Readonly<Record<string, Readonly<Record<string, ComponentAttrSpec>>>> =
+  Object.freeze({
+    Stat: Object.freeze({ channel, format, weight, color }),
+    Text: Object.freeze({ channel, weight, color }),
+  });
+
 /** Each component's attributes, in the order Markdown writes them. */
 export const COMPONENTS: Readonly<Record<string, Readonly<Record<string, ComponentAttrSpec>>>> =
   Object.freeze({
@@ -62,7 +72,17 @@ export const COMPONENTS: Readonly<Record<string, Readonly<Record<string, Compone
       agg: Object.freeze({ values: STAT_AGGREGATES }),
       by: text,
       where,
-      format: Object.freeze({ values: STAT_FORMATS }),
+      format,
+      weight,
+      color,
+    }),
+    Text: Object.freeze({
+      source,
+      column: Object.freeze({ required: true }),
+      agg: Object.freeze({ values: Object.freeze(["first", "last"]) }),
+      by: text,
+      where,
+      weight,
       color,
     }),
   });
@@ -103,9 +123,15 @@ export function validComponent(raw: unknown): PageComponent | null {
   return { name, attrs: ordered(name, rest as Record<string, string>) };
 }
 
+function attributeSpecs(name: string, attrs: ComponentAttrs) {
+  return Object.hasOwn(attrs, "channel") && Object.hasOwn(CHANNEL_COMPONENTS, name)
+    ? CHANNEL_COMPONENTS[name]
+    : COMPONENTS[name];
+}
+
 /** Declared attributes in catalog order, then any others by name. */
 function ordered(name: string, attrs: Record<string, string>): ComponentAttrs {
-  const declared = known(name) ? Object.keys(COMPONENTS[name]) : [];
+  const declared = known(name) ? Object.keys(attributeSpecs(name, attrs)) : [];
   const rank = (key: string) => {
     const at = declared.indexOf(key);
     return at < 0 ? declared.length : at;
@@ -120,7 +146,9 @@ export function componentProblem(component: PageComponent): string | null {
   const { name, attrs } = component;
   if (!known(name))
     return `There is no <${name} /> component. Use ${Object.keys(COMPONENTS).join(" or ")}.`;
-  const specs = COMPONENTS[name];
+  const specs = attributeSpecs(name, attrs);
+  if (specs.channel && !validChannelName(attrs.channel))
+    return `<${name} /> needs a valid channel name.`;
   for (const key of Object.keys(attrs))
     if (!Object.hasOwn(specs, key))
       return `<${name} /> has no ${key} attribute. It takes ${Object.keys(specs).join(", ")}.`;

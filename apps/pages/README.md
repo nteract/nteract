@@ -86,7 +86,7 @@ the main viewer or Worker bundles.
 
 - **Cross-origin iframe isolation:** Charts run inside the same
   `sandbox="allow-scripts"` cross-origin `@nteract/output-frame` iframe as
-  module and anywidget views, using `vega-interpreter` under the frame's
+  JavaScript views, using `vega-interpreter` under the frame's
   no-`eval` CSP and denying external URL loads.
 - **Interactive charts:** Full Vega-Lite v6 interactivity is supported,
   including `params` (point and interval selections, `bind: "scales"` pan/zoom,
@@ -112,6 +112,18 @@ component's attributes, `viewer/component-data.ts` computes what it shows, and
 
 - **Data:** `source` is a Parquet or CSV source on the same Page, read with the
   reader's own session. The tag grants no access.
+- **Text:** `<Text source="runs" column="model" by="day" />` shows the last
+  nonblank string. Use `agg="first"` for the first or `where="team=North"` to
+  filter. `<Text channel="demo.team" />` follows a shared string. Values are
+  plain text, with whitespace collapsed. Missing or mismatched values draw a dash.
+- **Typography:** Text and Stat inherit the surrounding prose, heading or table
+  style. Both accept `weight="bold"`, `weight="normal"` and semantic `color`.
+  Use a heading for a prominent number, e.g. `## <Stat channel="demo.count" /> launches`.
+- **Shared numbers:** `<Stat channel="demo.count" format="compact" />` follows
+  the numeric value of a channel in this Page’s `pages.state` document. Set it
+  from a linked view or with `set_view_state`. A missing, reset or nonnumeric
+  value draws a dash. A view’s local default does not initialize the channel.
+  A channel Stat accepts `format`, `weight` and `color`.
 - **Storage:** every component is one `component` embed holding a name and flat
   string attributes, under the single `components` schema feature. Markdown
   writes accept only cataloged names and attributes. A stored name or
@@ -126,7 +138,7 @@ The **Sources** item in the **…** menu and source names under a Page's title
 open a read-only source inspector (sharing the comments dock on desktop, or a
 sheet on phones). Selecting a source shows a preview (schema from footer
 metadata in a narrow pane, or a Sift table when wider), live metadata, retained
-revisions, and placed tables or views (including anywidget inputs) with jumps
+revisions, and placed tables or views (including view inputs) with jumps
 to each placement. The preview stays visible when switching between Connections
 and Revisions, and search appears when a Page has multiple sources. Run
 `pnpm run e2e -- sources-panel` to verify it against a local host.

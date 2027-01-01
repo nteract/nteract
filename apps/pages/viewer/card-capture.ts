@@ -33,6 +33,8 @@ import {
   Subject,
   Subscription,
   debounceTime,
+  defer,
+  finalize,
   fromEvent,
   merge,
   switchMap,
@@ -94,6 +96,7 @@ export type CardCaptureSessionLike = {
   hidden?: boolean;
   views?: import("./wordgard-views.ts").ViewReplicasLike | null;
   pageSources?: import("./page-source-store.ts").PageSourceStore | null;
+  viewState?: import("./session.ts").PageSession["viewState"];
   subscribe: (listener: () => void) => () => void;
 };
 export type CardCaptureBrowserLike = {
@@ -621,12 +624,16 @@ export function captureCards(
         // The document may have moved on since the hash was built; draw only
         // the first screen that hash names.
         if ((await hashOf(doc)) !== hash) throw Error("The first screen changed");
+        const viewState = session.viewState;
         const images = await shell.renderCardImages({
           doc,
           pageId,
           signal,
           views: session.views ?? null,
           sources: session.pageSources ?? null,
+          stateDoc$: viewState
+            ? defer(() => viewState.doc$.pipe(finalize(viewState.demand())))
+            : null,
         });
 
         let stored: string | null = null;

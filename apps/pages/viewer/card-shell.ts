@@ -19,7 +19,7 @@
 // image. `renderCardImages` composes them for both themes, for a caller that
 // stores the picture: it stops before the raster when a widget is unfinished
 // or a view failed (`unfinishedFirstScreen`), and when the caller's `accept`
-// declines (card-backfill.ts). An executable view (module or anywidget) draws
+// declines (card-backfill.ts). An executable view draws
 // its title, unless the caller passes `snapshotRasterizer`: then it runs in
 // its output frame and draws a snapshot. Only the backfill passes it.
 //
@@ -29,7 +29,18 @@
 // never drawn onto a canvas: it becomes a transparent pixel.
 import * as A from "@automerge/automerge/slim";
 import { Wordgard } from "wordgard/editor";
-import { filter, firstValueFrom, from, fromEvent, interval, race, take, timer } from "rxjs";
+import {
+  defer,
+  filter,
+  finalize,
+  firstValueFrom,
+  from,
+  fromEvent,
+  interval,
+  race,
+  take,
+  timer,
+} from "rxjs";
 import { cardContent } from "../model/page-card.ts";
 import { textPath } from "../model/richtext-format.ts";
 import { decode } from "./wordgard-model.ts";
@@ -223,6 +234,7 @@ function mountShell(
     theme,
     views,
     sources,
+    stateDoc$ = null,
     snapshotRasterizer = null,
   }: {
     blocks: readonly ShellBlock[];
@@ -230,6 +242,7 @@ function mountShell(
     theme: CardTheme;
     views: Parameters<typeof readOnlyPageConfig>[0]["views"];
     sources: Parameters<typeof readOnlyPageConfig>[0]["sources"];
+    stateDoc$?: Parameters<typeof readOnlyPageConfig>[0]["stateDoc$"];
     snapshotRasterizer?: SnapshotRasterizer | null;
   },
 ): HTMLElement {
@@ -258,6 +271,7 @@ function mountShell(
           eagerDataframes: true,
           views,
           sources,
+          stateDoc$,
           snapshotRasterizer,
         }),
         Wordgard.editorAttributes.of({ class: "wordgard-document" }),
@@ -481,6 +495,7 @@ export async function mountFirstScreen(
     signal,
     views = null,
     sources = null,
+    stateDoc$ = null,
     snapshotRasterizer = null,
   }: {
     doc: A.Doc<import("../types/pages.d.ts").PageDoc>;
@@ -489,6 +504,7 @@ export async function mountFirstScreen(
     signal: AbortSignal;
     views?: Parameters<typeof readOnlyPageConfig>[0]["views"];
     sources?: Parameters<typeof readOnlyPageConfig>[0]["sources"];
+    stateDoc$?: Parameters<typeof readOnlyPageConfig>[0]["stateDoc$"];
     snapshotRasterizer?: SnapshotRasterizer | null;
   },
 ): Promise<{ shell: HTMLElement; report: FirstScreenWidget[] }> {
@@ -500,6 +516,7 @@ export async function mountFirstScreen(
     theme,
     views,
     sources,
+    stateDoc$,
     snapshotRasterizer,
   });
   await widgetsReady(shell, signal);
@@ -564,6 +581,7 @@ export async function renderCardImages({
   signal,
   views = null,
   sources = null,
+  stateDoc$ = null,
   themes = ["light", "dark"],
   accept = () => true,
   snapshotRasterizer = null,
@@ -573,6 +591,7 @@ export async function renderCardImages({
   signal: AbortSignal;
   views?: Parameters<typeof readOnlyPageConfig>[0]["views"];
   sources?: Parameters<typeof readOnlyPageConfig>[0]["sources"];
+  stateDoc$?: Parameters<typeof readOnlyPageConfig>[0]["stateDoc$"];
   themes?: readonly CardTheme[];
   accept?: (report: FirstScreenWidget[], theme: CardTheme) => true | string;
   snapshotRasterizer?: SnapshotRasterizer | null;
@@ -590,6 +609,7 @@ export async function renderCardImages({
         signal,
         views,
         sources,
+        stateDoc$,
         snapshotRasterizer,
       });
       const verdict = unfinishedFirstScreen(report) ?? accept(report, theme);
@@ -608,8 +628,11 @@ export async function previewScreen(
   session: import("./session.ts").PageSession,
   signal: AbortSignal,
 ) {
-  const { doc, pageId, views, pageSources } = session;
+  const { doc, pageId, views, pageSources, viewState } = session;
   if (!doc || doc.page_id !== pageId) throw Error("Open the Page to capture its first screen.");
+  const stateDoc$ = viewState
+    ? defer(() => viewState.doc$.pipe(finalize(viewState.demand())))
+    : null;
   const theme = themeStore.getSnapshot().resolved;
   const frame = await openCardFrame(signal);
   try {
@@ -620,6 +643,7 @@ export async function previewScreen(
       theme,
       views,
       sources: pageSources,
+      stateDoc$,
     });
     return await rasterizeFirstScreen(frame, shell, signal, theme, 2);
   } finally {
