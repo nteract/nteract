@@ -1,7 +1,15 @@
-import { createPublicKey, randomBytes } from "node:crypto";
-import type { D1Database, ScheduledController } from "@cloudflare/workers-types";
+import { Buffer } from "node:buffer";
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  createSign,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
+import type { D1Database, ExecutionContext, ScheduledController } from "@cloudflare/workers-types";
 import type { Env } from "./types.d.ts";
-import { handle_fetch, handle_scheduled } from "./wasm.ts";
+import { type JsSyncTask, handle_fetch, handle_scheduled, run_dispatch_task } from "./wasm.ts";
 
 type SqlValue =
   | { type: "null" }
@@ -186,8 +194,133 @@ async function readBodyWithin(request: Request, limit: number): Promise<Uint8Arr
   return out;
 }
 
+interface SyncLogEvent {
+  code: string;
+  detail: string;
+}
+
+interface PreparedRs256Key {
+  key: ReturnType<typeof createPrivateKey>;
+  kid: string;
+}
+
+const MIN_RSA_MODULUS_BITS = 2048;
+const MAX_RSA_MODULUS_BITS = 4096;
+const RSA_EXPONENT = 65537n;
+const KID_DIGEST_BYTES = 8;
+const TEXT_ENCODER = new TextEncoder();
+
+function fromBase64Url(input: string): Uint8Array {
+  const padded = input.replace(/-/g, "+").replace(/_/g, "/");
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + "=".repeat(padLen));
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+interface CachedRs256Key {
+  derDigest: Buffer;
+  prepared: PreparedRs256Key;
+}
+
+// Single-entry isolate cache keyed by SHA-256 of the PKCS#8 DER bytes so key
+// rotation invalidates automatically without holding a duplicate copy of the
+// raw private key bytes in memory.
+let cachedRs256Key: CachedRs256Key | null = null;
+
+function prepareRs256Key(pkcs8Der: Uint8Array): PreparedRs256Key {
+  const derDigest = createHash("sha256").update(pkcs8Der).digest();
+  if (
+    cachedRs256Key !== null &&
+    cachedRs256Key.derDigest.byteLength === derDigest.byteLength &&
+    timingSafeEqual(cachedRs256Key.derDigest, derDigest)
+  ) {
+    return cachedRs256Key.prepared;
+  }
+
+  const key = createPrivateKey({ key: Buffer.from(pkcs8Der), format: "der", type: "pkcs8" });
+  if (key.asymmetricKeyType !== "rsa") {
+    throw new Error("is not an RSA key");
+  }
+  const bits = key.asymmetricKeyDetails?.modulusLength;
+  if (bits === undefined || bits < MIN_RSA_MODULUS_BITS || bits > MAX_RSA_MODULUS_BITS) {
+    throw new Error(`must be ${MIN_RSA_MODULUS_BITS} to ${MAX_RSA_MODULUS_BITS} bits`);
+  }
+  if (key.asymmetricKeyDetails?.publicExponent !== RSA_EXPONENT) {
+    throw new Error(`must have the public exponent ${RSA_EXPONENT.toString()}`);
+  }
+  // Export only the public key JWK so private RSA scalars (d, p, q, dp, dq, qi)
+  // are never materialized in a JS heap object.
+  const jwk = createPublicKey(key).export({ format: "jwk" });
+  if (typeof jwk.n !== "string" || jwk.n.length === 0) {
+    throw new Error("missing RSA modulus");
+  }
+  const digest = createHash("sha256").update(fromBase64Url(jwk.n)).digest();
+  const kid = toBase64Url(new Uint8Array(digest.buffer, digest.byteOffset, KID_DIGEST_BYTES));
+  const prepared: PreparedRs256Key = { key, kid };
+  cachedRs256Key = { derDigest, prepared };
+  return prepared;
+}
+
+function signRs256(prepared: PreparedRs256Key, claimsJson: string): string {
+  const header = `{"alg":"RS256","kid":"${prepared.kid}","typ":"JWT"}`;
+  const signingInput = `${toBase64Url(TEXT_ENCODER.encode(header))}.${toBase64Url(
+    TEXT_ENCODER.encode(claimsJson),
+  )}`;
+  const signer = createSign("RSA-SHA256");
+  signer.update(signingInput);
+  signer.end();
+  const sig = signer.sign(prepared.key);
+  return `${signingInput}.${toBase64Url(new Uint8Array(sig.buffer, sig.byteOffset, sig.byteLength))}`;
+}
+
+function logSyncEvents(rawJson: string): void {
+  const events = JSON.parse(rawJson) as SyncLogEvent[];
+  for (const event of events) {
+    console.error(`event failed: code=${event.code} err=${event.detail}`);
+  }
+}
+
+async function runTask(task: JsSyncTask, env: Env): Promise<void> {
+  const report = await run_dispatch_task(
+    task,
+    (statementsJson: string) => executeBatchJson(env.DB, statementsJson),
+    readEnv(env),
+    (body: string) => env.SYNC_QUEUE.send(body, { contentType: "text" }),
+    (der: Uint8Array) => prepareRs256Key(der),
+    (prepared: PreparedRs256Key, claimsJson: string) => signRs256(prepared, claimsJson),
+  );
+  try {
+    logSyncEvents(report.logEventsJson());
+  } finally {
+    report.free();
+  }
+}
+
+async function runScheduled(cron: string, env: Env): Promise<void> {
+  const report = await handle_scheduled(
+    cron,
+    (statementsJson: string) => executeBatchJson(env.DB, statementsJson),
+    readEnv(env),
+    (body: string) => env.SYNC_QUEUE.send(body, { contentType: "text" }),
+    (der: Uint8Array) => prepareRs256Key(der),
+    (prepared: PreparedRs256Key, claimsJson: string) => signRs256(prepared, claimsJson),
+  );
+  try {
+    logSyncEvents(report.logEventsJson());
+    if (report.failed > 0) {
+      throw new Error(`some profile changes were not delivered: ${report.failed} failed`);
+    }
+  } finally {
+    report.free();
+  }
+}
+
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const res = await handle_fetch(
       JSON.stringify(extractRequestMeta(request)),
       (statementsJson: string) => executeBatchJson(env.DB, statementsJson),
@@ -207,6 +340,11 @@ export default {
         );
       }
 
+      const dispatchTasks = res.takeDispatchTasks();
+      for (const task of dispatchTasks) {
+        ctx.waitUntil(runTask(task, env));
+      }
+
       const headers = new Headers();
       for (const [name, value] of JSON.parse(res.headersJson()) as [string, string][]) {
         headers.append(name, value);
@@ -222,7 +360,7 @@ export default {
     }
   },
 
-  scheduled(controller: ScheduledController, _env: Env): void {
-    handle_scheduled(controller.cron);
+  scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
+    ctx.waitUntil(runScheduled(controller.cron, env));
   },
 };

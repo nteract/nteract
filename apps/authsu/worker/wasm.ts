@@ -2,8 +2,14 @@
 // Import the precompiled module bundled beside index.js and initialize the
 // wasm-bindgen glue synchronously.
 import wasmModule from "../target/pkg/authsu_worker_bg.wasm";
-import { handle_fetch, handle_scheduled, initSync } from "../target/pkg/authsu_worker.js";
+import {
+  type JsSyncTask,
+  handle_fetch,
+  handle_scheduled,
+  initSync,
+  run_dispatch_task,
+} from "../target/pkg/authsu_worker.js";
 
 initSync({ module: wasmModule });
 
-export { handle_fetch, handle_scheduled };
+export { type JsSyncTask, handle_fetch, handle_scheduled, run_dispatch_task };

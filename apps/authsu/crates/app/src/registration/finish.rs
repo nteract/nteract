@@ -12,6 +12,9 @@ use authsu_store::{NewAccount, RegisterAuditClient, StoreError};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::outbox::{NoopNotifySink, NotifySink};
+use crate::syncout::ProfileSubject;
+
 use super::{
     load_registration_config, not_redeemable, Ceremony, CHALLENGE_TTL_SECS, CODE_ACCEPT_FAILED,
     CODE_INVALID_CHALLENGE, CODE_INVALID_CREDENTIAL, MAX_FINISH_BODY, PATH_FINISH,
@@ -257,8 +260,18 @@ fn audit_client(ctx: &RequestContext<'_>) -> RegisterAuditClient {
     }
 }
 
-/// Handle `POST /api/register/finish`.
+/// Handle `POST /api/register/finish` without emitting post-response sync tasks.
 pub async fn handle_finish(ctx: &RequestContext<'_>, body: &[u8]) -> Result<Response, ApiError> {
+    handle_finish_with_notify(ctx, body, &NoopNotifySink).await
+}
+
+/// Handle `POST /api/register/finish` and emit post-commit profile-sync
+/// notifications for the created user and personal organization (if any).
+pub async fn handle_finish_with_notify(
+    ctx: &RequestContext<'_>,
+    body: &[u8],
+    notify: &dyn NotifySink<ProfileSubject>,
+) -> Result<Response, ApiError> {
     let now = ctx.clock.now_unix().map_err(map_clock_error)?;
     let parsed: FinishBody = decode_body(body, &FINISH_SCHEMA)?;
     let cmd = Ceremony::parse(
@@ -340,13 +353,18 @@ pub async fn handle_finish(ctx: &RequestContext<'_>, body: &[u8]) -> Result<Resp
         audit_client: audit_client(ctx),
     };
 
-    ctx.store.create_account(&account).await.map_err(|err| {
+    let created = ctx.store.create_account(&account).await.map_err(|err| {
         if let StoreError::Conflict { cause } = err {
             ApiError::new(ErrorKind::Conflict, CODE_ACCEPT_FAILED, DESC_CONFLICT).with_cause(cause)
         } else {
             map_store_error(err)
         }
     })?;
+
+    notify.notify_one(ProfileSubject::user(user_id.clone()));
+    if let Some(personal_org_id) = created.personal_org_id {
+        notify.notify_one(ProfileSubject::org(personal_org_id));
+    }
 
     Response::json(201, &FinishResponse { user_id, role })
 }

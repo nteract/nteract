@@ -7,6 +7,8 @@ use std::fmt;
 use std::net::Ipv6Addr;
 use std::str::FromStr;
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use thiserror::Error;
@@ -21,6 +23,19 @@ const REGISTRATION_CONTEXT: &str = "authsu/registration-challenge/v1";
 
 /// Worker secret holding the first-run invitation token.
 pub const SECRET_FIRST_RUN: &str = "FIRST_RUN_SECRET";
+
+/// Worker secret holding the base64url PKCS#8 DER RSA private key used for
+/// OAuth tokens and signed event-queue messages.
+pub const SECRET_OAUTH_SIGNING_KEY: &str = "OAUTH_SIGNING_KEY";
+
+/// Maximum accepted encoded character length of `OAUTH_SIGNING_KEY`.
+pub const MAX_SIGNING_KEY_CHARS: usize = 8192;
+
+/// Production Pages application origin (used as the event audience).
+pub const PRODUCTION_APP_ORIGIN: &str = "https://app.susu.dev";
+
+/// Local development Pages application origin (used when `API_ORIGIN` is local).
+pub const DEVELOPMENT_APP_ORIGIN: &str = "http://localhost:9894";
 
 /// Worker variable holding this Worker's own origin.
 pub const VAR_API_ORIGIN: &str = "API_ORIGIN";
@@ -300,6 +315,115 @@ pub fn load_config(env: &dyn Env) -> Result<AppConfig, ConfigError> {
     })
 }
 
+/// Select the canonical application audience for `api_origin`.
+///
+/// Matches `internal/audience.Select(apiOrigin).App()` in the Go oracle:
+/// `http://localhost[:port]` selects [`DEVELOPMENT_APP_ORIGIN`]; every other
+/// valid origin selects [`PRODUCTION_APP_ORIGIN`].
+#[must_use]
+pub const fn app_audience(api_origin: &Origin) -> &'static str {
+    if api_origin.is_local() {
+        DEVELOPMENT_APP_ORIGIN
+    } else {
+        PRODUCTION_APP_ORIGIN
+    }
+}
+
+/// Errors returned when reading or decoding `OAUTH_SIGNING_KEY`.
+///
+/// Messages never include any portion of the configured secret value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum SigningKeyError {
+    /// `OAUTH_SIGNING_KEY` is unset or empty.
+    #[error("oauth signing key is missing or invalid: OAUTH_SIGNING_KEY: is not set")]
+    Missing,
+    /// Value exceeds [`MAX_SIGNING_KEY_CHARS`] or contains CR/LF.
+    #[error(
+        "oauth signing key is missing or invalid: OAUTH_SIGNING_KEY: is not one line of at most {MAX_SIGNING_KEY_CHARS} characters"
+    )]
+    InvalidLine,
+    /// Value is not canonical unpadded base64url.
+    #[error(
+        "oauth signing key is missing or invalid: OAUTH_SIGNING_KEY: is not base64url without padding"
+    )]
+    InvalidEncoding,
+    /// Decoded bytes are not a single DER-encoded PKCS#8 `SEQUENCE` with no trailing data.
+    #[error(
+        "oauth signing key is missing or invalid: OAUTH_SIGNING_KEY: is not a canonical PKCS#8 DER sequence"
+    )]
+    InvalidDer,
+}
+
+/// Read `OAUTH_SIGNING_KEY` lazily from `env` and decode its PKCS#8 DER bytes.
+pub fn load_signing_key_der(env: &dyn Env) -> Result<Vec<u8>, SigningKeyError> {
+    let raw = env
+        .get(SECRET_OAUTH_SIGNING_KEY)
+        .ok_or(SigningKeyError::Missing)?;
+    decode_signing_key_der(&raw)
+}
+
+/// Strictly decode an encoded `OAUTH_SIGNING_KEY` value into PKCS#8 DER bytes.
+///
+/// Rejects empty strings, values longer than [`MAX_SIGNING_KEY_CHARS`], CR/LF,
+/// padded or non-canonical base64url, and trailing bytes after the outer DER
+/// `SEQUENCE`. RSA modulus bounds and public exponent are verified by the
+/// platform crypto signer port.
+pub fn decode_signing_key_der(value: &str) -> Result<Vec<u8>, SigningKeyError> {
+    if value.is_empty() {
+        return Err(SigningKeyError::Missing);
+    }
+    if value.len() > MAX_SIGNING_KEY_CHARS || value.contains(['\r', '\n']) {
+        return Err(SigningKeyError::InvalidLine);
+    }
+    let der = URL_SAFE_NO_PAD
+        .decode(value.as_bytes())
+        .map_err(|_| SigningKeyError::InvalidEncoding)?;
+    validate_single_der_sequence(&der)?;
+    Ok(der)
+}
+
+/// Verify that `der` is exactly one canonical DER `SEQUENCE` with definite
+/// minimal-length encoding and zero trailing bytes.
+fn validate_single_der_sequence(der: &[u8]) -> Result<(), SigningKeyError> {
+    let (&tag, rest) = der.split_first().ok_or(SigningKeyError::InvalidDer)?;
+    if tag != 0x30 {
+        return Err(SigningKeyError::InvalidDer);
+    }
+    let (&len_byte, rest) = rest.split_first().ok_or(SigningKeyError::InvalidDer)?;
+    let (content_len, content) = if len_byte & 0x80 == 0 {
+        (usize::from(len_byte), rest)
+    } else {
+        let len_octets = usize::from(len_byte & 0x7f);
+        if len_octets == 0 || len_octets > std::mem::size_of::<usize>() {
+            return Err(SigningKeyError::InvalidDer);
+        }
+        if rest.len() < len_octets {
+            return Err(SigningKeyError::InvalidDer);
+        }
+        let (len_bytes, tail) = rest.split_at(len_octets);
+        // Canonical DER forbids leading zero length octets and short lengths
+        // encoded in long form (< 128).
+        if len_bytes[0] == 0 {
+            return Err(SigningKeyError::InvalidDer);
+        }
+        let mut length = 0usize;
+        for &byte in len_bytes {
+            length = length
+                .checked_shl(8)
+                .and_then(|v| v.checked_add(usize::from(byte)))
+                .ok_or(SigningKeyError::InvalidDer)?;
+        }
+        if length < 128 {
+            return Err(SigningKeyError::InvalidDer);
+        }
+        (length, tail)
+    };
+    if content.len() != content_len {
+        return Err(SigningKeyError::InvalidDer);
+    }
+    Ok(())
+}
+
 fn derive_key(root: &[u8], context: &str) -> [u8; 32] {
     // HMAC accepts any key length; `new_from_slice` is infallible for HMAC.
     #[allow(clippy::expect_used)]
@@ -403,5 +527,101 @@ mod tests {
 
         let bad_env = SingleEnv(VAR_UI_ORIGIN, "http://evil.example".to_owned());
         assert_eq!(allowed_ui_origin(&bad_env), None);
+    }
+
+    #[test]
+    fn app_audience_selects_dev_or_prod() -> Result<(), super::OriginError> {
+        let prod = Origin::parse("https://auth.susu.dev")?;
+        assert_eq!(super::app_audience(&prod), super::PRODUCTION_APP_ORIGIN);
+
+        let local = Origin::parse("http://localhost:8787")?;
+        assert_eq!(super::app_audience(&local), super::DEVELOPMENT_APP_ORIGIN);
+
+        let local_default = Origin::parse("http://localhost")?;
+        assert_eq!(
+            super::app_audience(&local_default),
+            super::DEVELOPMENT_APP_ORIGIN
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn decode_signing_key_der_validates_strictly() {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine as _;
+
+        // Short-form DER SEQUENCE containing 2 bytes (0x01, 0x02).
+        let short_seq = [0x30u8, 0x02, 0x01, 0x02];
+        let encoded_short = URL_SAFE_NO_PAD.encode(short_seq);
+        assert_eq!(
+            super::decode_signing_key_der(&encoded_short),
+            Ok(short_seq.to_vec())
+        );
+
+        // Long-form DER SEQUENCE with 128 content bytes.
+        let mut long_seq = vec![0x30u8, 0x81, 0x80];
+        long_seq.extend(std::iter::repeat_n(0xaa, 128));
+        let encoded_long = URL_SAFE_NO_PAD.encode(&long_seq);
+        assert_eq!(super::decode_signing_key_der(&encoded_long), Ok(long_seq));
+
+        // Empty / line / length rejections.
+        assert_eq!(
+            super::decode_signing_key_der(""),
+            Err(super::SigningKeyError::Missing)
+        );
+        assert_eq!(
+            super::decode_signing_key_der(&format!("{encoded_short}\n")),
+            Err(super::SigningKeyError::InvalidLine)
+        );
+        assert_eq!(
+            super::decode_signing_key_der(&format!("{encoded_short}\r")),
+            Err(super::SigningKeyError::InvalidLine)
+        );
+        assert_eq!(
+            super::decode_signing_key_der(&"A".repeat(super::MAX_SIGNING_KEY_CHARS + 1)),
+            Err(super::SigningKeyError::InvalidLine)
+        );
+
+        // Padding and non-base64url rejections.
+        assert_eq!(
+            super::decode_signing_key_der(&format!("{encoded_short}==")),
+            Err(super::SigningKeyError::InvalidEncoding)
+        );
+        assert_eq!(
+            super::decode_signing_key_der("@@@"),
+            Err(super::SigningKeyError::InvalidEncoding)
+        );
+
+        // Wrong tag, trailing byte, truncated, indefinite length, non-minimal length.
+        let mut trailing = short_seq.to_vec();
+        trailing.push(0x00);
+        assert_eq!(
+            super::validate_single_der_sequence(&[]),
+            Err(super::SigningKeyError::InvalidDer)
+        );
+        let bad_der_cases = [
+            vec![0x31, 0x02, 0x01, 0x02],
+            trailing,
+            vec![0x30, 0x03, 0x01, 0x02],
+            vec![0x30, 0x80, 0x00, 0x00],
+            vec![0x30, 0x81, 0x02, 0x01, 0x02],
+            vec![0x30, 0x82, 0x00, 0x80],
+        ];
+        for bad in bad_der_cases {
+            let encoded = URL_SAFE_NO_PAD.encode(&bad);
+            assert_eq!(
+                super::decode_signing_key_der(&encoded),
+                Err(super::SigningKeyError::InvalidDer),
+                "expected InvalidDer for {bad:?}"
+            );
+        }
+
+        // Load from Env.
+        let env = SingleEnv(super::SECRET_OAUTH_SIGNING_KEY, encoded_short);
+        assert_eq!(super::load_signing_key_der(&env), Ok(short_seq.to_vec()));
+        assert_eq!(
+            super::load_signing_key_der(&SingleEnv("OTHER", "x".to_owned())),
+            Err(super::SigningKeyError::Missing)
+        );
     }
 }

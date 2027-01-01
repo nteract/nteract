@@ -12,7 +12,9 @@
 
 pub mod firstrun;
 pub mod health;
+pub mod outbox;
 pub mod registration;
+pub mod syncout;
 
 pub use authsu_auth as auth;
 pub use authsu_http as http;
@@ -30,8 +32,27 @@ use authsu_http::{ApiError, ErrorKind, RequestMeta, Response};
 use authsu_input::{Env, Unicode};
 use authsu_store::{BatchExec, Store};
 
+use outbox::{DispatchTask, NotifySink, QueueProducer, TaskCollector};
+use syncout::{run_sync_task, DispatchReport, JwsSigner, ProfileSubject, SyncLogEvent, SyncTask};
+
+/// Cron expression registered in `wrangler.jsonc` for periodic profile-sync drains.
+pub const SYNC_CRON: &str = "*/10 * * * *";
+
+/// Log code emitted when `handle_scheduled` receives an unrecognized cron expression.
+pub const CODE_UNKNOWN_CRON: &str = "unknown_cron";
+
 static ROUTES: OnceLock<Result<RouteTable<RouteId>, RouteTableError>> = OnceLock::new();
 static CORS_PATHS: CorsPaths = CorsPaths::EMPTY;
+
+/// HTTP response paired with any post-response background dispatch tasks to
+/// schedule after the response returns (`ctx.waitUntil`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchOutcome {
+    /// Completed HTTP response.
+    pub response: Response,
+    /// Post-commit queue dispatch tasks to run asynchronously after the response.
+    pub tasks: Vec<SyncTask>,
+}
 
 macro_rules! define_routes {
     ($( $id:ident => ($spec:expr, $handler:path $(, $mode:ident)?) ),* $(,)?) => {
@@ -52,17 +73,21 @@ macro_rules! define_routes {
             id: RouteId,
             ctx: &RequestContext<'_>,
             body: Vec<u8>,
+            notify: &dyn NotifySink<ProfileSubject>,
         ) -> Result<Response, ApiError> {
             match id {
-                $( RouteId::$id => define_routes!(@call $handler, ctx, body $(, $mode)?), )*
+                $( RouteId::$id => define_routes!(@call $handler, ctx, body, notify $(, $mode)?), )*
             }
         }
     };
-    (@call $handler:path, $ctx:expr, $body:expr) => {
+    (@call $handler:path, $ctx:expr, $body:expr, $notify:expr) => {
         $handler($ctx).await
     };
-    (@call $handler:path, $ctx:expr, $body:expr, with_body) => {
+    (@call $handler:path, $ctx:expr, $body:expr, $notify:expr, with_body) => {
         $handler($ctx, &$body).await
+    };
+    (@call $handler:path, $ctx:expr, $body:expr, $notify:expr, with_body_and_notify) => {
+        $handler($ctx, &$body, $notify).await
     };
 }
 
@@ -71,7 +96,7 @@ define_routes! {
     FirstRun => (firstrun::ROUTE, firstrun::handle_post),
     PreRegister => (registration::ROUTE_PRE_REGISTER, registration::handle_pre_register, with_body),
     RegisterBegin => (registration::ROUTE_BEGIN, registration::handle_begin, with_body),
-    RegisterFinish => (registration::ROUTE_FINISH, registration::handle_finish, with_body),
+    RegisterFinish => (registration::ROUTE_FINISH, registration::handle_finish_with_notify, with_body_and_notify),
 }
 
 /// Build and validate the service's full route table.
@@ -101,6 +126,23 @@ pub async fn handle_fetch(
     crypto: &dyn Crypto,
     unicode: &dyn Unicode,
 ) -> Response {
+    handle_fetch_with_tasks(req, body, db, env, clock, crypto, unicode)
+        .await
+        .response
+}
+
+/// Handle a single incoming HTTP request and return any post-response
+/// background dispatch tasks scheduled by committed writes.
+#[allow(clippy::too_many_arguments)]
+pub async fn handle_fetch_with_tasks(
+    req: &RequestMeta,
+    body: &dyn RequestBody,
+    db: &dyn BatchExec,
+    env: &dyn Env,
+    clock: &dyn Clock,
+    crypto: &dyn Crypto,
+    unicode: &dyn Unicode,
+) -> FetchOutcome {
     handle_fetch_with_routes(
         route_table(),
         &CORS_PATHS,
@@ -115,7 +157,8 @@ pub async fn handle_fetch(
     .await
 }
 
-/// Handle a single incoming HTTP request against an explicit route table and CORS config.
+/// Handle a single incoming HTTP request against an explicit route table and
+/// CORS config, returning both the response and any post-response dispatch tasks.
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_fetch_with(
     routes: &RouteTable<RouteId>,
@@ -127,7 +170,7 @@ pub async fn handle_fetch_with(
     clock: &dyn Clock,
     crypto: &dyn Crypto,
     unicode: &dyn Unicode,
-) -> Response {
+) -> FetchOutcome {
     handle_fetch_with_routes(
         Ok(routes),
         paths,
@@ -153,11 +196,15 @@ async fn handle_fetch_with_routes(
     clock: &dyn Clock,
     crypto: &dyn Crypto,
     unicode: &dyn Unicode,
-) -> Response {
+) -> FetchOutcome {
     match cors::evaluate(req, paths, env) {
-        CorsDecision::ShortCircuit(response) => response,
+        CorsDecision::ShortCircuit(response) => FetchOutcome {
+            response,
+            tasks: Vec::new(),
+        },
         CorsDecision::Continue(cors_headers) => {
-            let mut resp = match routes {
+            let collector = TaskCollector::new();
+            let mut response = match routes {
                 Ok(routes) => {
                     let ctx = RequestContext {
                         req,
@@ -167,7 +214,11 @@ async fn handle_fetch_with_routes(
                         unicode,
                         store: Store::new(db),
                     };
-                    routes.dispatch(&ctx, body, dispatch_route).await
+                    routes
+                        .dispatch(&ctx, body, |id, ctx, body| {
+                            dispatch_route(id, ctx, body, &collector)
+                        })
+                        .await
                 }
                 Err(error) => Response::from_error(
                     req,
@@ -175,14 +226,47 @@ async fn handle_fetch_with_routes(
                         .with_cause(error.to_string()),
                 ),
             };
-            cors::apply_headers(&mut resp, cors_headers);
-            resp
+            cors::apply_headers(&mut response, cors_headers);
+            FetchOutcome {
+                response,
+                tasks: collector.into_tasks(),
+            }
         }
     }
 }
 
-/// Handle a scheduled cron trigger.
-pub fn handle_scheduled(_cron: &str) {}
+/// Handle a scheduled cron trigger by dispatching on `cron`.
+///
+/// Recognized triggers:
+/// - [`SYNC_CRON`] (`"*/10 * * * *"`): runs one bounded oldest-first drain pass
+///   over `profile_pending`.
+///
+/// Unrecognized cron expressions return a failed report with [`CODE_UNKNOWN_CRON`]
+/// instead of silently running the wrong job.
+pub async fn handle_scheduled<Q, S>(
+    cron: &str,
+    db: &dyn BatchExec,
+    queue: Q,
+    env: &dyn Env,
+    signer: &S,
+) -> DispatchReport
+where
+    Q: QueueProducer,
+    S: JwsSigner,
+{
+    match cron {
+        SYNC_CRON => run_sync_task(&DispatchTask::Drain, Store::new(db), queue, env, signer).await,
+        other => DispatchReport {
+            sent: 0,
+            superseded: 0,
+            failed: 1,
+            log_events: vec![SyncLogEvent {
+                code: CODE_UNKNOWN_CRON.to_owned(),
+                detail: format!("unrecognized cron trigger: {other:?}"),
+            }],
+        },
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -254,12 +338,14 @@ mod tests {
             &HostCrypto,
             &HostUnicode,
         ));
-        let Poll::Ready(response) = future
+        let Poll::Ready(outcome) = future
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
         else {
             return Err("request unexpectedly suspended");
         };
+        let response = outcome.response;
+        assert!(outcome.tasks.is_empty());
         assert_eq!(response.status, 500);
         assert_eq!(
             response.body,

@@ -8,7 +8,9 @@ use authsu_app::auth::{
 };
 use authsu_app::http::{RequestMeta, Response};
 use authsu_app::input::{Env, Unicode};
-use authsu_app::store::{BatchExec, BatchExecError, BatchFuture, BatchResult, Statement};
+use authsu_app::outbox::{PortFuture, QueueProducer};
+use authsu_app::store::{BatchExec, BatchExecError, BatchFuture, BatchResult, Statement, Store};
+use authsu_app::syncout::{DispatchReport, JwsSignError, JwsSigner, PreparedJwsKey, SyncTask};
 use js_sys::{Function, Promise, Uint8Array};
 use wasm_bindgen::prelude::{wasm_bindgen, JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -119,6 +121,7 @@ fn js_error_string(val: JsValue) -> String {
 #[wasm_bindgen]
 pub struct JsResponse {
     inner: Response,
+    dispatch_tasks: Vec<SyncTask>,
 }
 
 #[wasm_bindgen]
@@ -149,6 +152,124 @@ impl JsResponse {
     pub fn log_events_json(&self) -> Result<String, JsValue> {
         serde_json::to_string(&self.inner.log_events)
             .map_err(|err| JsValue::from_str(&err.to_string()))
+    }
+
+    /// Take opaque post-response dispatch task handles, each intended for its
+    /// own `ctx.waitUntil` Promise via [`run_dispatch_task`].
+    #[wasm_bindgen(js_name = takeDispatchTasks)]
+    pub fn take_dispatch_tasks(&mut self) -> Vec<JsSyncTask> {
+        self.dispatch_tasks
+            .drain(..)
+            .map(|inner| JsSyncTask { inner })
+            .collect()
+    }
+}
+
+/// Opaque post-response dispatch task passed from [`JsResponse::take_dispatch_tasks`]
+/// back into [`run_dispatch_task`] without crossing JSON/serde.
+#[wasm_bindgen]
+pub struct JsSyncTask {
+    inner: SyncTask,
+}
+
+/// Outcome of executing one background dispatch task or scheduled drain pass.
+#[wasm_bindgen]
+pub struct JsDispatchReport {
+    inner: DispatchReport,
+}
+
+#[wasm_bindgen]
+impl JsDispatchReport {
+    /// Number of markers accepted by the queue and cleared.
+    #[wasm_bindgen(getter)]
+    #[must_use]
+    pub fn sent(&self) -> usize {
+        self.inner.sent
+    }
+
+    /// Number of markers accepted by the queue that were already cleared or superseded.
+    #[wasm_bindgen(getter)]
+    #[must_use]
+    pub fn superseded(&self) -> usize {
+        self.inner.superseded
+    }
+
+    /// Number of markers or reads that failed and remain pending.
+    #[wasm_bindgen(getter)]
+    #[must_use]
+    pub fn failed(&self) -> usize {
+        self.inner.failed
+    }
+
+    /// Structured sync error logs serialized as JSON `SyncLogEvent[]`.
+    #[wasm_bindgen(js_name = logEventsJson)]
+    pub fn log_events_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.inner.log_events)
+            .map_err(|err| JsValue::from_str(&err.to_string()))
+    }
+}
+
+struct JsQueueProducer(Function);
+
+impl QueueProducer for &JsQueueProducer {
+    type Error = String;
+
+    fn send<'a>(&'a self, body: &'a str) -> PortFuture<'a, Result<(), Self::Error>> {
+        Box::pin(async move {
+            let promise_val = self
+                .0
+                .call1(&JsValue::NULL, &JsValue::from_str(body))
+                .map_err(js_error_string)?;
+            let promise: Promise = promise_val
+                .dyn_into()
+                .map_err(|_| "queue send callback did not return a Promise".to_owned())?;
+            JsFuture::from(promise).await.map_err(js_error_string)?;
+            Ok(())
+        })
+    }
+}
+
+struct JsJwsSigner {
+    prepare: Function,
+    sign: Function,
+}
+
+struct JsPreparedJwsKey<'a> {
+    handle: JsValue,
+    sign: &'a Function,
+}
+
+impl PreparedJwsKey for JsPreparedJwsKey<'_> {
+    fn sign_rs256(&self, claims_json: &str) -> Result<String, JwsSignError> {
+        let val = self
+            .sign
+            .call2(
+                &JsValue::NULL,
+                &self.handle,
+                &JsValue::from_str(claims_json),
+            )
+            .map_err(|err| JwsSignError(js_error_string(err)))?;
+        val.as_string()
+            .ok_or_else(|| JwsSignError("signRs256 callback did not return a string".to_owned()))
+    }
+}
+
+impl JwsSigner for JsJwsSigner {
+    type Key<'a>
+        = JsPreparedJwsKey<'a>
+    where
+        Self: 'a;
+
+    fn prepare_pkcs8_rsa(&self, pkcs8_der: &[u8]) -> Result<Self::Key<'_>, JwsSignError> {
+        let bytes = Uint8Array::from(pkcs8_der);
+        let handle = self
+            .prepare
+            .call1(&JsValue::NULL, &bytes)
+            .map_err(|err| JwsSignError(js_error_string(err)))?;
+        Ok(JsPreparedJwsKey {
+            handle,
+            sign: &self.sign,
+        })
     }
 }
 
@@ -259,12 +380,55 @@ pub async fn handle_fetch(
         normalize_nfc,
         char_flags,
     };
-    let inner = authsu_app::handle_fetch(&meta, &body, &db, &env, &clock, &crypto, &unicode).await;
-    Ok(JsResponse { inner })
+    let outcome =
+        authsu_app::handle_fetch_with_tasks(&meta, &body, &db, &env, &clock, &crypto, &unicode)
+            .await;
+    Ok(JsResponse {
+        inner: outcome.response,
+        dispatch_tasks: outcome.tasks,
+    })
+}
+
+/// Execute one opaque post-response queue dispatch task emitted by [`handle_fetch`].
+#[wasm_bindgen]
+pub async fn run_dispatch_task(
+    task: JsSyncTask,
+    exec_batch: Function,
+    getenv: Function,
+    queue_send: Function,
+    prepare_rs256_key: Function,
+    sign_rs256: Function,
+) -> JsDispatchReport {
+    let db = JsBatchExec(exec_batch);
+    let env = JsEnv(getenv);
+    let queue = JsQueueProducer(queue_send);
+    let signer = JsJwsSigner {
+        prepare: prepare_rs256_key,
+        sign: sign_rs256,
+    };
+    let inner =
+        authsu_app::syncout::run_sync_task(&task.inner, Store::new(&db), &queue, &env, &signer)
+            .await;
+    JsDispatchReport { inner }
 }
 
 /// Dispatch a scheduled cron trigger into `authsu-app`.
 #[wasm_bindgen]
-pub fn handle_scheduled(cron: &str) {
-    authsu_app::handle_scheduled(cron);
+pub async fn handle_scheduled(
+    cron: String,
+    exec_batch: Function,
+    getenv: Function,
+    queue_send: Function,
+    prepare_rs256_key: Function,
+    sign_rs256: Function,
+) -> JsDispatchReport {
+    let db = JsBatchExec(exec_batch);
+    let env = JsEnv(getenv);
+    let queue = JsQueueProducer(queue_send);
+    let signer = JsJwsSigner {
+        prepare: prepare_rs256_key,
+        sign: sign_rs256,
+    };
+    let inner = authsu_app::handle_scheduled(&cron, &db, &queue, &env, &signer).await;
+    JsDispatchReport { inner }
 }

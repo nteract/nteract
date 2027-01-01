@@ -10,11 +10,12 @@ use authsu_app::http::RequestMeta;
 use authsu_app::input::{
     HostUnicode, InvitationToken, SECRET_FIRST_RUN, SECRET_HMAC, VAR_API_ORIGIN, VAR_UI_ORIGIN,
 };
+use authsu_app::outbox::DispatchTask;
 use authsu_app::policy::registration::InvitationType;
 use authsu_app::store::{
-    NewAccount, RegisterAuditClient, Store, StoreError, CODE_INVITATION_CHECK_REJECTED,
+    NewAccount, RegisterAuditClient, Store, StoreError, SubjectKind, CODE_INVITATION_CHECK_REJECTED,
 };
-use authsu_app::{firstrun, handle_fetch, registration};
+use authsu_app::{firstrun, handle_fetch, handle_fetch_with_tasks, registration};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use common::{
@@ -387,7 +388,7 @@ fn bound_org_invitations_and_invitation_time_predicates() -> TestResult {
         let ch = bj["publicKey"]["challenge"]
             .as_str()
             .ok_or("missing challenge")?;
-        let finish_resp = block_on(handle_fetch(
+        let finish_outcome = block_on(handle_fetch_with_tasks(
             &post_json(registration::PATH_FINISH),
             &BytesBody(serde_json::to_vec(&make_finish_body(
                 secret,
@@ -404,9 +405,17 @@ fn bound_org_invitations_and_invitation_time_predicates() -> TestResult {
             &HostCrypto,
             &HostUnicode,
         ))?;
+        let finish_resp = finish_outcome.response;
         assert_eq!(finish_resp.status, 201);
         let fj: Value = serde_json::from_slice(&finish_resp.body)?;
         let uid = fj["userId"].as_str().ok_or("missing userId")?;
+        // Bound-org invitations do not insert a personal org, so only the user
+        // notification task should be emitted.
+        assert_eq!(finish_outcome.tasks.len(), 1);
+        assert!(matches!(
+            &finish_outcome.tasks[0],
+            DispatchTask::Direct { key } if key.kind == SubjectKind::User && key.id == uid
+        ));
         assert_eq!(fj["role"], "member");
 
         let is_admin: i64 = conn.query_row(

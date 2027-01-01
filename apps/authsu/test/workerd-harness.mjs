@@ -117,6 +117,53 @@ import authsu from "./index.js";
 
 const gates = new Map();
 const liveEnvOverrides = new Map();
+const queueMessages = [];
+let lastWaitUntilResults = [];
+let queueFailNext = 0;
+
+function makeTestQueue() {
+  return {
+    async send(body, options) {
+      if (queueFailNext > 0) {
+        queueFailNext--;
+        throw new Error("SYNC_QUEUE unavailable");
+      }
+      queueMessages.push({ body, contentType: options?.contentType ?? null });
+    },
+    async sendBatch(messages) {
+      for (const msg of messages) {
+        await this.send(msg.body, msg);
+      }
+    },
+  };
+}
+
+function makeExecContext() {
+  const tasks = [];
+  return {
+    ctx: {
+      waitUntil(promise) {
+        tasks.push(Promise.resolve(promise));
+      },
+      passThroughOnException() {},
+    },
+    async flush() {
+      const results = [];
+      while (tasks.length > 0) {
+        const batch = tasks.splice(0, tasks.length);
+        for (const p of batch) {
+          try {
+            await p;
+            results.push({ ok: true });
+          } catch (err) {
+            results.push({ ok: false, error: err instanceof Error ? err.message : String(err) });
+          }
+        }
+      }
+      return results;
+    },
+  };
+}
 
 function decodeEnvOverrides(encoded) {
   const binary = atob(encoded);
@@ -183,6 +230,34 @@ export default {
       }
       return Response.json({ ok: true });
     }
+    if (url.pathname === "/__quint/queue" && request.method === "GET") {
+      return Response.json({ messages: queueMessages });
+    }
+    if (url.pathname === "/__quint/queue/reset" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      queueMessages.length = 0;
+      queueFailNext = typeof body.failNext === "number" ? body.failNext : 0;
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === "/__quint/waituntil" && request.method === "POST") {
+      return Response.json({ results: lastWaitUntilResults });
+    }
+    if (url.pathname === "/__quint/scheduled" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const cron = typeof body.cron === "string" ? body.cron : "*/10 * * * *";
+      const scheduledEnv = { ...env, SYNC_QUEUE: makeTestQueue() };
+      for (const [key, value] of liveEnvOverrides.entries()) {
+        if (value === null) {
+          delete scheduledEnv[key];
+        } else {
+          scheduledEnv[key] = value;
+        }
+      }
+      const exec = makeExecContext();
+      authsu.scheduled({ cron, scheduledTime: Date.now(), noRetry() {} }, scheduledEnv, exec.ctx);
+      const results = await exec.flush();
+      return Response.json({ results });
+    }
     if (url.pathname === "/__quint/await" && request.method === "POST") {
       const rid = url.searchParams.get("req");
       if (!rid) {
@@ -237,7 +312,7 @@ export default {
       db = makeGatedDb(env.DB, gate);
     }
 
-    const baseEnv = { ...env, DB: db };
+    const baseEnv = { ...env, DB: db, SYNC_QUEUE: env.SYNC_QUEUE ?? makeTestQueue() };
     let nextEnv = baseEnv;
     if (encodedEnv) {
       const overrides = decodeEnvOverrides(encodedEnv);
@@ -269,8 +344,11 @@ export default {
     }
 
     const cleanRequest = new Request(request, { headers });
+    const exec = makeExecContext();
     try {
-      return await authsu.fetch(cleanRequest, nextEnv);
+      const response = await authsu.fetch(cleanRequest, nextEnv, exec.ctx);
+      lastWaitUntilResults = await exec.flush();
+      return response;
     } finally {
       if (gate && reqId) {
         gate.status = "done";

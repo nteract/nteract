@@ -8,6 +8,7 @@
 
 pub mod accounts;
 pub mod firstrun;
+pub mod profile_pending;
 
 use std::borrow::Cow;
 use std::future::Future;
@@ -19,7 +20,7 @@ use thiserror::Error;
 pub use accounts::{
     create_account_statements, decode_create_account, decode_invitation_offer,
     decode_redeemable_invitation_type, invitation_offer_statement,
-    redeemable_invitation_type_statement, InvitationOffer, InvitedOrg, NewAccount,
+    redeemable_invitation_type_statement, CreatedAccount, InvitationOffer, InvitedOrg, NewAccount,
     RegisterAuditClient, CODE_INVITATION_CHECK_FAILED, CODE_INVITATION_CHECK_REJECTED,
     CODE_REGISTRATION_ACCEPT_FAILED, CODE_REGISTRATION_ACCEPT_REJECTED, EVENT_ACCOUNT_REGISTER,
 };
@@ -29,6 +30,12 @@ pub use firstrun::{
     promote_first_run_statements, PromoteFirstRunOutcome, CODE_FIRST_RUN_CHECK_FAILED,
     CODE_FIRST_RUN_CHECK_REJECTED, FIRST_RUN_INVITATION_LABEL, FIRST_RUN_INVITATION_TTL_SECS,
     INVITATION_FIRST_RUN,
+};
+pub use profile_pending::{
+    ack_profile_statement, decode_ack_profile, decode_pending_profiles, decode_profile_pending,
+    pending_profiles_statement, profile_pending_statement, PendingProfile, SubjectKind,
+    CODE_PROFILE_ACK_FAILED, CODE_PROFILE_ACK_REJECTED, CODE_PROFILE_PENDING_FAILED,
+    CODE_PROFILE_PENDING_REJECTED, SUBJECT_AGENT, SUBJECT_ORG, SUBJECT_USER,
 };
 
 /// Failure returned by a [`BatchExec`] port implementation.
@@ -307,6 +314,32 @@ impl OpMeta {
         let value = decode(&mut decoder).map_err(|e| self.defect(e.to_string()))?;
         decoder.finish().map_err(|e| self.defect(e.to_string()))?;
         Ok(value)
+    }
+
+    /// Decode a single-statement read returning zero or more rows and verify that
+    /// every column in every row was consumed.
+    pub fn decode_rows<T>(
+        self,
+        outcome: Result<Vec<BatchResult>, BatchExecError>,
+        mut decode: impl FnMut(&mut RowDecoder<'_>) -> Result<T, RowDecodeError>,
+    ) -> Result<Vec<T>, StoreError> {
+        let results = outcome.map_err(|err| self.classify_read_error(err))?;
+
+        let [result] = results.as_slice() else {
+            return Err(self.defect(format!(
+                "batch returned {} results, expected 1",
+                results.len()
+            )));
+        };
+
+        let mut out = Vec::with_capacity(result.rows.len());
+        for row in &result.rows {
+            let mut decoder = RowDecoder::new(row);
+            let value = decode(&mut decoder).map_err(|e| self.defect(e.to_string()))?;
+            decoder.finish().map_err(|e| self.defect(e.to_string()))?;
+            out.push(value);
+        }
+        Ok(out)
     }
 }
 
