@@ -9,6 +9,7 @@ import { collectMarkdownUserMentions, collectDocumentMentions } from "./mention-
 import { comment, newCommentsDoc, corruptComponentEmbed } from "./comments-test-support.mjs";
 import { documentFeatures } from "./schema-features.ts";
 import { parseAgentMarkdown } from "./markdown-import.ts";
+import { parseInlineMarkdown } from "./markdown-inline.ts";
 import { cardContent, showsContent } from "./page-card.ts";
 import { renderNode } from "./page-preview.ts";
 import { treeMarkdown } from "./markdown-serializer.ts";
@@ -105,9 +106,17 @@ test("authored components take only declared attributes and values", () => {
     ),
   );
   assert.throws(() => parseAgentMarkdown('~~**<Stat source="runs" column="pass" />**~~'));
+  assert.throws(() => parseAgentMarkdown('**Before __<Stat channel="demo.count" />__ after**'));
   assert.throws(() => parseAgentMarkdown('**<Sparkline source="runs" column="pass" />**'));
   assert.throws(() => parseAgentMarkdown('**<User id="user:kilo:ada" />**'));
   assert.throws(() => parseAgentMarkdown('**<Agent id="agent:kilo:reviewer" />**'));
+  assert.throws(() => parseInlineMarkdown('**<Stat channel="demo.count" />**'));
+  assert.throws(() => parseAgentMarkdown('**<User id="user:kilo:ada" />**', { commentBody: true }));
+  // In comment bodies, Stat/Text tags are not tokenized as components at all.
+  assert.equal(
+    treeMarkdown(parseAgentMarkdown('**<Stat channel="demo.count" />**', { commentBody: true })),
+    '**\\<Stat channel="demo.count" />**',
+  );
   assert.equal(validComponent({ name: "Stat", column: 'a"b' }), null);
   assert.equal(validComponent({ name: "Stat", column: { nested: true } }), null);
 });
@@ -117,10 +126,9 @@ test("bold Markdown around Stat or Text desugars to weight=bold without altering
     roundTrip('<Text channel="demo.team" /> and <Stat channel="demo.count" />'),
     '<Text channel="demo.team" /> and <Stat channel="demo.count" />',
   );
-  assert.equal(
-    roundTrip('**<Stat source="runs" column="pass" />**'),
-    '<Stat source="runs" column="pass" weight="bold" />',
-  );
+  const boldStat = roundTrip('**<Stat source="runs" column="pass" />**');
+  assert.equal(boldStat, '<Stat source="runs" column="pass" weight="bold" />');
+  assert.equal(roundTrip(boldStat), boldStat);
   assert.equal(
     roundTrip('__<Stat source="runs" column="pass" />__'),
     '<Stat source="runs" column="pass" weight="bold" />',
@@ -141,10 +149,14 @@ test("bold Markdown around Stat or Text desugars to weight=bold without altering
     roundTrip('**Total: <Stat channel="demo.count" /> items**'),
     '**Total:** <Stat channel="demo.count" weight="bold" /> **items**',
   );
-  assert.equal(
-    roundTrip('| Metric |\n| --- |\n| **<Stat channel="demo.count" />** |'),
-    '| Metric |\n| --- |\n| <Stat channel="demo.count" weight="bold" /> |',
+  const mixedTable = roundTrip(
+    '| Metric |\n| --- |\n| **Total: <Stat channel="demo.count" />** (*live*) |',
   );
+  assert.equal(
+    mixedTable,
+    '| Metric |\n| --- |\n| **Total:** <Stat channel="demo.count" weight="bold" /> (*live*) |',
+  );
+  assert.equal(roundTrip(mixedTable), mixedTable);
 });
 
 test("literal text that looks like a component stays text", () => {

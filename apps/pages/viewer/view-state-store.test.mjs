@@ -242,14 +242,16 @@ test("ViewStateClient.reset clears replica state without completing observables 
     },
   });
 
-  // Resetting an untouched client is a no-op (no duplicate emission or callback).
+  // A waiter registered before reset stays pending and resolves true after post-reset seed.
   const initialSeen = seen.length;
+  const preResetWaiter = client.whenReady();
   client.reset();
   assert.equal(seen.length, initialSeen);
   assert.equal(ackedNotifications, 0);
 
   // Seed, connect, commit a write that enters retry_waiting, then reset (simulating #rekey).
   client.seed({ seq: 2, values: { [K_A]: "1" } });
+  assert.equal(await preResetWaiter, true);
   client.onConnected(true);
   client.onFrame({ t: "state", doc: DOC, seq: 2, values: { [K_A]: "1" } });
   assert.equal(
@@ -274,7 +276,8 @@ test("ViewStateClient.reset clears replica state without completing observables 
   assert.equal(client.doc, undefined);
   assert.equal(client.ackedDoc, undefined);
 
-  // A second reset on already-reset state is a no-op.
+  // A waiter registered before a second reset stays alive and resolves true once seeded.
+  const readyAcrossReset = client.whenReady();
   const afterFirstResetSeen = seen.length;
   const afterFirstResetAcked = ackedNotifications;
   client.reset();
@@ -285,10 +288,8 @@ test("ViewStateClient.reset clears replica state without completing observables 
   scheduler.flush();
   assert.equal(sent.length, 1);
 
-  // A waiter registered before seed resolves true after the post-reset seed arrives.
-  const readyPromise = client.whenReady();
   client.seed({ seq: 1, values: { [K_A]: "10" } });
-  assert.equal(await readyPromise, true);
+  assert.equal(await readyAcrossReset, true);
   assert.equal(client.isReady(), true);
   assert.equal(client.doc?.values?.[K_A], "10");
 
@@ -303,8 +304,11 @@ test("ViewStateClient.reset clears replica state without completing observables 
   assert.ok(sent[1].r > firstR, "nextR stays monotonic across reset");
   assert.equal(client.doc?.values?.[K_B], "5");
 
-  // Terminal close still completes doc$ and rejects further events, including reset().
+  // Terminal close resolves pending waiters false, completes doc$, and rejects reset/seed.
+  client.reset();
+  const waiterClosedByClose = client.whenReady();
   client.close();
+  assert.equal(await waiterClosedByClose, false);
   assert.equal(completed, true);
   assert.equal(client.isReady(), false);
   assert.equal(await client.whenReady(), false);

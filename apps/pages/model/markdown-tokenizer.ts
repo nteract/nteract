@@ -622,7 +622,7 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
         const component = parseComponentParam(child.content);
         if (
           otherDepth === 0 &&
-          strongDepth > 0 &&
+          strongDepth === 1 &&
           component &&
           componentSupportsWeight(component)
         ) {

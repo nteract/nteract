@@ -766,6 +766,8 @@ export class PageSession {
   // can grow while it runs, so only closeSettled() waits on it.
   #closing?: Promise<void | PageSession>;
   #released?: Promise<void>;
+  #storedReplicaKey?: string;
+  #storedGrantRevision?: number;
   /** Advances when this session's local copy stops being its own: a
    * retirement starts, or the replica is released or replaced. */
   #localEpoch = 0;
@@ -1566,21 +1568,33 @@ export class PageSession {
     await this.closeSettled().catch(() => {});
   }
   /** Write `live` and the stored checkpoint to the recovery archive and leave
-   * the marker for `reason` (retireLocalPage). The grant is the replica key
-   * this session opened under and the access revision it last held, or the
-   * refusal's own revision when the host sent one: a checkpoint from a newer
-   * grant stays. The live copy carries both documents: the Page and its
+   * the marker for `reason` (retireLocalPage). The grant uses this session's
+   * open replica key, falling back to any stored copy read at startup or the
+   * current access key; a cold access refusal that never held a local copy
+   * sets `expectAbsent` so it cannot overwrite a live checkpoint written by
+   * another tab. The live copy carries both documents: the Page and its
    * comments, unsent comments included. */
-  #storedReplicaKey?: string;
   retireLocal(reason: "access" | "deleted", live?: Recovery) {
+    const expectAbsent =
+      reason === "access" &&
+      this.replicaKey === undefined &&
+      !this.localPage &&
+      this.#storedReplicaKey === undefined &&
+      !live?.snapshot &&
+      !live?.comments_snapshot &&
+      !live?.comment_drafts?.length;
+    const revision = Number.isSafeInteger(this.access?.revision)
+      ? this.access?.revision
+      : this.#storedGrantRevision;
     return retireLocalPage(this.identity, this.pageId, {
       reason,
+      expectAbsent,
       grant:
         this.replicaKey ??
         this.localPage?.replicaKey ??
         this.#storedReplicaKey ??
         replicaKey(this.access, this.credentialCanWrite),
-      revision: Number.isSafeInteger(this.access?.revision) ? this.access?.revision : undefined,
+      revision,
       snapshot: live?.snapshot,
       title: live?.title,
       drafts: live?.comment_drafts,
@@ -2425,6 +2439,10 @@ export class PageSession {
       markers: true,
     });
     this.#storedReplicaKey = stored?.replicaKey;
+    this.#storedGrantRevision =
+      typeof stored?.grant_revision === "number" && Number.isSafeInteger(stored.grant_revision)
+        ? stored.grant_revision
+        : undefined;
     // A marker (retireLocalPage) means this browser's copy is in the recovery
     // archive. Nothing local renders: the host decides, and a host-verified
     // open replaces an access marker.
