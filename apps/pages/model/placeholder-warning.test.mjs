@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import * as A from "@automerge/automerge";
 import { nodeAddresses } from "./addresses.ts";
 import { touchedEditNodeIds } from "./mermaid-warning.ts";
-import { applyPageOperation, createPageData, initializePage, projectPage } from "./page.ts";
+import {
+  applyPageOperation,
+  createPageData,
+  initializePage,
+  projectPage,
+  validateNodeInsertion,
+} from "./page.ts";
 import { placeholderTextWarnings } from "./placeholder-warning.ts";
 
 const page = (markdown) =>
@@ -36,20 +42,34 @@ test("a read's view or dataframe line written as Markdown is named, escaped or n
   assert.match(warnings[2].suggested_action, /"type":"dataframe"/);
 });
 
+const suggested = ({ suggested_action }) =>
+  suggested_action
+    .match(/\{"op".*\}(?=\. )/)[0]
+    .split(" and then ")
+    .map((json) => JSON.parse(json));
+
 test("the suggested operations put the view where the text was", () => {
   const doc = page("Intro\n\n[View: daily]\n\nAfter");
-  const [warning] = placeholderTextWarnings(doc);
-  const operations = [...warning.suggested_action.matchAll(/\{"op".*?\}(?= and then|\.)/g)].map(
-    ([json]) => JSON.parse(json),
-  );
-  assert.deepEqual(
-    operations.map(({ op }) => op),
-    ["insert_node", "delete_node"],
-  );
-  const fixed = edit(doc, operations);
+  const fixed = edit(doc, suggested(placeholderTextWarnings(doc)[0]));
   const [block] = projectPage(fixed.doc).blocks;
   assert.equal(block.markdown, "Intro\n\n\\[View: daily\\]\n\nAfter");
   assert.deepEqual(placeholderTextWarnings(fixed.doc), [], "a placed view is not text");
+});
+
+test("a dataframe's suggestion keeps its source, pin and title, and is accepted", () => {
+  const doc = page("[Dataframe: Runs; source: runs @ 3]\n\n[Dataframe: Table; source: scores]");
+  const [pinned, untitled] = placeholderTextWarnings(doc).map((warning) => suggested(warning)[0]);
+  assert.deepEqual(pinned.attrs, { binding: { source_id: "runs", revision: "3" }, title: "Runs" });
+  assert.deepEqual(untitled.attrs, { binding: { source_id: "scores" } });
+  for (const operation of [pinned, untitled]) validateNodeInsertion(operation);
+});
+
+test("replacing nodes with a placeholder line is caught", () => {
+  const start = page("Old text");
+  const { doc, result } = edit(start, [
+    { op: "replace_nodes", node_id: ids(start)[0], markdown: "[View: daily]" },
+  ]);
+  assert.equal(placeholderTextWarnings(doc, touchedEditNodeIds(result)).length, 1);
 });
 
 test("prose, code and malformed ids are left alone", () => {
@@ -59,6 +79,10 @@ test("prose, code and malformed ids are left alone", () => {
       "`[View: daily]`",
       "```\n[View: daily]\n```",
       "[View: Not An Id]",
+      "[View: constructor]",
+      "[Dataframe: Notes; source: https://example.com/a.csv]",
+      "[Dataframe: Q1; source: UPPER]",
+      "[Dataframe: A] and [Dataframe: B; source: runs]",
       "[View: daily](https://example.com)",
       "- [View: daily]",
     ].join("\n\n"),

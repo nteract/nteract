@@ -519,7 +519,11 @@ export async function documentMutation({
         heads,
         changes,
         ...(companionEntry && { companion: companionEntry }),
-        receipt: { page_id: pageId, result: result ?? null },
+        receipt: {
+          page_id: pageId,
+          result: result ?? null,
+          ...(warnings.length ? { warnings } : {}),
+        },
       };
       assertIntentSize(key, [...changes, ...(companionChanges ?? [])], {
         fingerprint: entry.fingerprint,

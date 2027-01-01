@@ -1,5 +1,7 @@
-import { VIEW_ID_PATTERN } from "../shared/views.ts";
-import { addressIndex, nodeAddresses } from "./addresses.ts";
+import { DATAFRAME_TITLE_MAX } from "../shared/dataset-assets.ts";
+import { bindingOf } from "../shared/sources.ts";
+import { validViewId } from "../shared/views.ts";
+import { nodeAddresses } from "./addresses.ts";
 import { readChildren, readKind } from "./native-read.ts";
 import { orderedBlockIds } from "./order.ts";
 import { surfaceRead } from "./page-surface-read.ts";
@@ -19,8 +21,20 @@ const MAX_WARNINGS = 16;
 const MAX_TEXT = 200;
 // The lines a read shows for a placed view and a source-bound dataframe
 // (shared/views.ts viewLine, shared/dataset-assets.ts dataframeLine).
-const VIEW_LINE = new RegExp(`^\\[View: (${VIEW_ID_PATTERN.replace(/^\^|\$$/g, "")})\\]$`);
-const DATAFRAME_LINE = /^\[Dataframe: .+; source: \S+(?: @ \S+)?\]$/;
+const VIEW_LINE = /^\[View: ([^\s\]]+)\]$/;
+const DATAFRAME_LINE = /^\[Dataframe: ([^\]]+); source: ([^\s\]]+)(?: @ ([^\s\]]+))?\]$/;
+const MAY_HOLD_LINE = /\[(?:View|Dataframe): /;
+
+/** The node a read's line stands for, as insert_node takes it, or null. */
+function lineNode(text: string): { type: "view" | "dataframe"; attrs: object } | null {
+  const view_id = VIEW_LINE.exec(text)?.[1];
+  if (view_id) return validViewId(view_id) ? { type: "view", attrs: { view_id } } : null;
+  const [, title, source_id, revision] = DATAFRAME_LINE.exec(text) ?? [];
+  const binding = bindingOf({ source_id, ...(revision && { revision }) });
+  if (!binding || title.length > DATAFRAME_TITLE_MAX) return null;
+  // "Table" is what a read shows for a dataframe with no title.
+  return { type: "dataframe", attrs: { binding, ...(title !== "Table" && { title }) } };
+}
 
 function placeholder(node: WordgardNode, node_id: string): PlaceholderTextWarning | null {
   if (readKind(node) !== "paragraph") return null;
@@ -28,19 +42,22 @@ function placeholder(node: WordgardNode, node_id: string): PlaceholderTextWarnin
   // Marked text, such as inline code, is prose about the line.
   if (children.length !== 1 || !children[0].isText || children[0].marks.length) return null;
   const text = String(children[0].param).trim();
-  const view = VIEW_LINE.exec(text);
-  if (!view && !DATAFRAME_LINE.test(text)) return null;
-  const type = view ? "view" : "dataframe";
-  const attrs = view ? `{"view_id":"${view[1]}"}` : '{"binding":{"source_id":"<source_id>"}}';
+  const insert = lineNode(text);
+  if (!insert) return null;
+  const operations = [
+    { op: "insert_node", ...insert, after_node_id: node_id },
+    { op: "delete_node", node_id },
+  ].map((operation) => JSON.stringify(operation));
   return {
     code: "placeholder_text",
     node_id,
     text: text.slice(0, MAX_TEXT),
     suggested_action:
-      `This paragraph is plain text, not a ${type}: Markdown can't place one. In one edit_page batch, send ` +
-      `{"op":"insert_node","type":"${type}","attrs":${attrs},"after_node_id":"${node_id}"} and then ` +
-      `{"op":"delete_node","node_id":"${node_id}"}.` +
-      (view ? " If the view isn't saved yet, save it with set_view first." : ""),
+      `This paragraph is plain text, not a ${insert.type}: Markdown can't place one. In one edit_page batch, send ` +
+      `${operations.join(" and then ")}. ` +
+      (insert.type === "view"
+        ? "If the view isn't saved yet, save it with set_view first."
+        : "If the source isn't saved yet, save it with set_source first."),
   };
 }
 
@@ -56,14 +73,16 @@ export function placeholderTextWarnings(
   const page = doc as import("@automerge/automerge/slim").Doc<PageDoc> | null | undefined;
   const warnings: PlaceholderTextWarning[] = [];
   if (!page?.blocks || touched?.size === 0) return warnings;
+  let keys: string[];
   try {
-    let keys = orderedBlockIds(page);
-    if (touched) {
-      const index = addressIndex(page);
-      const holding = new Set([...touched].map((id) => index.find(id)?.key));
-      keys = keys.filter((key) => holding.has(key));
-    }
-    for (const key of keys) {
+    keys = orderedBlockIds(page);
+  } catch {
+    return warnings;
+  }
+  for (const key of keys) {
+    // Most blocks hold no such line, and a block is costly to project.
+    if (!MAY_HOLD_LINE.test(page.blocks[key]?.richText ?? "")) continue;
+    try {
       const { nodes } = surfaceRead(page.blocks[key]);
       const ids = nodeAddresses(page, key);
       if (ids.length !== nodes.length) continue;
@@ -74,9 +93,9 @@ export function placeholderTextWarnings(
         if (warning) warnings.push(warning);
         if (warnings.length === MAX_WARNINGS) return warnings;
       }
+    } catch {
+      // A block this build can't project gets no advice; later ones still do.
     }
-  } catch {
-    // Content this build can't project gets no advice; the write stands.
   }
   return warnings;
 }
