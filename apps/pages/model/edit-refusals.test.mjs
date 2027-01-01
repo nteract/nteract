@@ -140,6 +140,20 @@ test("a batch-level refusal names no operation", () => {
   assert.equal(error.editAt, undefined);
 });
 
+test("a serialized batch explains the array requirement without blaming an operation", () => {
+  const doc = page(SOURCE);
+  for (const [operations, message] of [
+    [JSON.stringify([lead]), /JSON array.*JSON string/],
+    [null, /array of up to 100 operations/],
+    [Array(101).fill(lead), /up to 100 operations/],
+  ]) {
+    const error = refusal(doc, operations);
+    assert.equal(refusalReason(error), "batch_invalid");
+    assert.equal(error.editAt, undefined);
+    assert.match(error.message, message);
+  }
+});
+
 test("coded refusals from inside a batch name their operation too", () => {
   const doc = page(SOURCE);
   const [, , , list] = nodeAddresses(doc, KEY);
