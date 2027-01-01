@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+
 from pages_harness.ephemeral_workerd import (
     _COMPOSITE,
     _WORD,

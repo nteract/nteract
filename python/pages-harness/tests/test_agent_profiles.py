@@ -13,8 +13,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-import pages_harness
 import pytest
+
+import pages_harness
 from pages_harness import (
     AGENT_AVATAR_MAX_BYTES,
     AGENT_AVATAR_MAX_DIMENSION,

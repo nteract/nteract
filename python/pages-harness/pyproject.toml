@@ -7,12 +7,18 @@ name = "pages-harness"
 version = "0.1.0"
 description = "Shared Pages MCP + Monty execution harness emitting nteract OutputManifest envelopes for evals, SFT, GRPO, and local agents."
 readme = "README.md"
-license = { text = "BSD-3-Clause" }
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
     "pydantic-monty>=1.0.0",
     "pyarrow>=18.0.0",
     "duckdb>=1.2.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
 ]
 
 [project.optional-dependencies]

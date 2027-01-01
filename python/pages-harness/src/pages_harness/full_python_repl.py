@@ -26,10 +26,10 @@ FULL_PYTHON_TOOL_SCHEMA: dict[str, Any] = {
     "function": {
         "name": "run_python",
         "description": (
-            "Execute Python 3 in an isolated sandbox with `polars`, `pandas`, `numpy`, `duckdb`, "
-            "`pyarrow`, `csv`, `json`, `statistics`, `math`, and `matplotlib` (when installed) "
-            "available (20s timeout, no network). "
-            "All attached Page datasets are mounted read-only under "
+            "Execute Python 3 in a temporary subprocess (`python -I`, 20s timeout; trusted code "
+            "only — not OS- or network-sandboxed) with installed packages such as `polars`, "
+            "`pandas`, `numpy`, `duckdb`, `pyarrow`, `csv`, `json`, `statistics`, `math`, and "
+            "`matplotlib`. Attached Page datasets are copied into "
             "`./data/<source_id>.parquet` (or `.csv`/`.json`). "
             "Print results cleanly to stdout; `display(...)` and open `matplotlib` figures are "
             "captured in execution order."

@@ -50,7 +50,7 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["runtimed", "nteract", "prewarm", "safari_timeline"]
+known-first-party = ["runtimed", "nteract", "prewarm", "pages_harness", "safari_timeline"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["SIM105", "SIM117"]
@@ -61,6 +61,7 @@ dev = [
     "gremlin ; sys_platform == 'darwin'",
     "dx",
     "nteract-kernel-launcher",
+    "pages-harness",
     "safari-timeline",
     "pandas",
     "polars>=1.39.3",
@@ -98,6 +99,7 @@ extra-paths = [
     "python/gremlin/src",
     "python/prewarm/src",
     "python/dx/src",
+    "python/pages-harness/src",
     "python/safari-timeline/src",
     # nteract-kernel-launcher is a single top-level .py file, no src/ layout
     "python/nteract-kernel-launcher",
@@ -125,12 +127,16 @@ include = ["python/gremlin/**"]
 [tool.ty.overrides.rules]
 unresolved-import = "ignore"
 
+# local_mcp and render_inspect optionally import extras (mcp/anyio on Linux, playwright).
 [[tool.ty.overrides]]
-# Optional runtime extras (mcp, anyio, playwright) are not in the default dev group.
-include = ["python/pages-harness/**"]
+include = [
+    "python/pages-harness/src/pages_harness/local_mcp.py",
+    "python/pages-harness/src/pages_harness/render_inspect.py",
+]
 
 [tool.ty.overrides.rules]
 unresolved-import = "ignore"
+
 # nteract_kernel_launcher uses function-attribute idempotency tags
 # (`hook._nteract_installed = True`). ruff's B010 refactors away the
 # alternative `setattr(...)` form, so we can't mask this on the call

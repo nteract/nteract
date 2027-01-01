@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+
 from pages_harness import table_eval as te
 from pages_harness.table_adapters import TABLE_ADAPTERS, PagesToolError, PagesTools, SeededTable
 from pages_harness.table_tasks import PROSE, TABLE_TASKS, TableScore, post, same_cell, score_rows

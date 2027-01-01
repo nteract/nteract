@@ -550,5 +550,5 @@ def load_or_login_pages_oauth(
 
     raise RuntimeError(
         f"No valid OAuth token for {norm_origin} in {path}. "
-        "Run `pages-voice-scribe --login` or pass `--pages-token`."
+        f"Run `pages-agents list --login --origin {norm_origin}` or pass `--pages-token`."
     )

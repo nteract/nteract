@@ -511,7 +511,7 @@ def build_parser() -> argparse.ArgumentParser:
         "set", help="Create or update an agent profile (and optionally upload its avatar)"
     )
     _add_common_flags(p_set, suppress_defaults=True)
-    p_set.add_argument("slug", help="Canonical agent slug (e.g. voice-scribe, chalkie)")
+    p_set.add_argument("slug", help="Canonical agent slug (e.g. data-analyst, pageling)")
     p_set.add_argument(
         "--name", dest="display_name", default=None, help="Display name (<= 80 UTF-8 bytes)"
     )

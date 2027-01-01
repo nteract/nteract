@@ -4,6 +4,7 @@ import copy
 import json
 
 import pytest
+
 from pages_harness import (
     MontyExtension,
     MontyRepl,

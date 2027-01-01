@@ -19,8 +19,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
-import pages_harness
 import pytest
+
+import pages_harness
 from pages_harness import (
     DEFAULT_AGENT_NAME,
     DEFAULT_MCP_DRIVER,
@@ -831,6 +832,7 @@ def test_view_check_cache_key_varies_by_origin_dist_and_receipt(
     assert k_receipt_v2 != k_origin1
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_sync_check_view_atomic_and_run_check_view_json(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1774,6 +1776,7 @@ def test_check_view_retry_shares_short_timeout(
         assert "empty_exit_zero" not in result
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_check_view_retries_truncated_utf8(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     checker = tmp_path / "check-view.mjs"
     checker.write_text(

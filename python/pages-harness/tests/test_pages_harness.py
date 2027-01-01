@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
 from pages_harness import MontyRepl, bind_local_files, extract_json_result
 
 
@@ -592,6 +593,7 @@ def test_full_python_repl_output_manifest_and_isolation(tmp_path: Path) -> None:
 def test_pyodide_repl_stateful_parquet_and_output_manifest(tmp_path: Path) -> None:
     import pyarrow as pa
     import pyarrow.parquet as pq
+
     from pages_harness import PyodideRepl
 
     pq_path = tmp_path / "metrics.parquet"
@@ -974,6 +976,7 @@ def test_monty_composable_extensions_injection(tmp_path: Path) -> None:
 def test_pyodide_repl_monty_extension_parity(tmp_path: Path) -> None:
     import pyarrow as pa
     import pyarrow.parquet as pq
+
     from pages_harness import (
         MontyExtension,
         PyodideRepl,

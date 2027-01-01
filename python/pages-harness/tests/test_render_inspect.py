@@ -7,8 +7,9 @@ import json
 from pathlib import Path
 from typing import Any, cast
 
-import pages_harness
 import pytest
+
+import pages_harness
 from pages_harness import (
     INSPECT_RENDER_LINK_TOOL_SCHEMA,
     HeadlessRenderVerifier,
