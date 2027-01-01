@@ -788,3 +788,130 @@ time.sleep(30)
     assert not any(th.is_alive() for th in t_missing._threads)
     assert time.monotonic() - t0 < 1.5
     t_missing.stop(timeout_s=1.0)
+
+
+def test_resolve_scribe_and_gardener_credential_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for var in (
+        "PAGES_SCRIBE_BASE_URL",
+        "PAGES_SCRIBE_MODEL",
+        "PAGES_SCRIBE_API_KEY",
+        "PAGES_GARDENER_BASE_URL",
+        "PAGES_GARDENER_MODEL",
+        "PAGES_GARDENER_API_KEY",
+        "MTPLX_BASE_URL",
+        "MTPLX_MODEL",
+        "TINKER_MODEL",
+        "TINKER_API_KEY",
+        "OPENAI_API_KEY",
+        "KILO_GATEWAY_API_KEY",
+        "KILO_API_KEY",
+        "KILO_ORGANIZATION_ID",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    # 1. --scribe local with a non-loopback --scribe-url or MTPLX_BASE_URL requires an API key.
+    with pytest.raises(RuntimeError, match="Explicit API key required"):
+        voice.resolve_scribe_endpoint(
+            "local",
+            url_override="https://custom.example.com/v1",
+            model_override="m1",
+            kilo_token="k-secret",
+        )
+    monkeypatch.setenv("MTPLX_BASE_URL", "https://remote-mtplx.example.com/v1")
+    with pytest.raises(RuntimeError, match="Explicit API key required"):
+        voice.resolve_scribe_endpoint("local", kilo_token="k-secret")
+    monkeypatch.delenv("MTPLX_BASE_URL")
+
+    # Lookalike or non-HTTPS Kilo URLs never receive kilo_token.
+    for bad_url in ("https://api.kilo.ai.evil.com/v1", "http://api.kilo.ai/api/gateway"):
+        with pytest.raises(RuntimeError, match="Explicit API key required"):
+            voice.resolve_scribe_endpoint(
+                "opus", url_override=bad_url, kilo_token="k-secret", kilo_org="org-1"
+            )
+
+    # Kilo preset fails fast when kilo_token is missing (never forwards OPENAI_API_KEY).
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-only")
+    with pytest.raises(RuntimeError, match="Kilo Gateway API key required"):
+        voice.resolve_scribe_endpoint("opus", kilo_token="")
+    monkeypatch.delenv("OPENAI_API_KEY")
+
+    # 2. Gardener never inherits PAGES_SCRIBE_API_KEY / BASE_URL / MODEL.
+    monkeypatch.setenv("PAGES_SCRIBE_API_KEY", "scribe-only-secret")
+    monkeypatch.setenv("PAGES_SCRIBE_BASE_URL", "https://scribe.example.com/v1")
+    monkeypatch.setenv("PAGES_SCRIBE_MODEL", "scribe-only-model")
+
+    with pytest.raises(RuntimeError, match="Explicit API key required"):
+        voice.resolve_gardener_endpoint(
+            "opus",
+            url_override="https://gardener.example.com/v1",
+            kilo_token="k-secret",
+            kilo_org="org-1",
+        )
+
+    g_url, g_model, g_key, g_org, g_eff = voice.resolve_gardener_endpoint(
+        "neon", kilo_token="k-tok", kilo_org="org-2", effort="high"
+    )
+    assert g_url == voice.KILO_GATEWAY_CHAT_URL
+    assert g_model == "google/gemini-4-neon"
+    assert g_key == "k-tok"
+    assert g_org == "org-2"
+    assert g_eff == "high"
+
+    g_url2, g_model2, g_key2, g_org2, _ = voice.resolve_gardener_endpoint(
+        "custom-gardener",
+        url_override="https://gardener.example.com/v1",
+        api_key_override="gardener-secret",
+        kilo_token="k-tok",
+    )
+    assert g_url2 == "https://gardener.example.com/v1/chat/completions"
+    assert g_model2 == "custom-gardener"
+    assert g_key2 == "gardener-secret"
+    assert g_org2 == ""
+
+    # 3. _load_kilo_auth honors KILO_GATEWAY_API_KEY + KILO_ORGANIZATION_ID and explicit auth_path.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert voice._load_kilo_auth() == ("", "")
+
+    monkeypatch.setenv("KILO_GATEWAY_API_KEY", "kg-env-key")
+    monkeypatch.setenv("KILO_ORGANIZATION_ID", "org-env")
+    assert voice._load_kilo_auth() == ("kg-env-key", "org-env")
+
+    custom_auth = tmp_path / "custom-auth.json"
+    custom_auth.write_text(
+        json.dumps({"kilo": {"access": "file-tok", "accountId": "file-org"}}), encoding="utf-8"
+    )
+    assert voice._load_kilo_auth(custom_auth) == ("file-tok", "file-org")
+    assert voice._load_kilo_auth(tmp_path / "missing-auth.json") == ("", "")
+
+
+def test_main_validates_gemini_stt_credentials_before_starting_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for var in ("KILO_GATEWAY_API_KEY", "KILO_API_KEY", "KILO_ORGANIZATION_ID"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    popen = Mock()
+    monkeypatch.setattr(voice.subprocess, "Popen", popen)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "pages-voice-scribe",
+            "--page-id",
+            "page-1234",
+            "--pages-token",
+            "fake-pages-tok",
+            "--scribe",
+            "local",
+            "--stt",
+            "gemini",
+            "--log-dir",
+            str(tmp_path),
+        ],
+    )
+    with pytest.raises(RuntimeError, match="Kilo Gateway API key required for --stt gemini"):
+        voice.main()
+    popen.assert_not_called()

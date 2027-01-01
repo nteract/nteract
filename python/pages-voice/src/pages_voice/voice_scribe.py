@@ -1562,16 +1562,32 @@ def make_openai_scribe_call(
 
 
 def _load_kilo_auth(auth_path: Path | None = None) -> tuple[str, str]:
-    p = (
-        auth_path.expanduser()
-        if auth_path is not None
-        else (Path.home() / ".local" / "share" / "kilo" / "auth.json")
+    env_org = os.environ.get("KILO_ORGANIZATION_ID", "").strip()
+    if auth_path is not None:
+        p = auth_path.expanduser()
+        if not p.is_file():
+            return "", ""
+        data = json.loads(p.read_text("utf-8"))
+        kilo = data.get("kilo") or {}
+        key = str(kilo.get("access") or "").strip()
+        org = str(kilo.get("accountId") or kilo.get("orgId") or "").strip()
+        return key, org or (env_org if key else "")
+
+    env_key = (
+        os.environ.get("KILO_GATEWAY_API_KEY", "").strip()
+        or os.environ.get("KILO_API_KEY", "").strip()
     )
+    if env_key:
+        return env_key, env_org
+
+    p = Path.home() / ".local" / "share" / "kilo" / "auth.json"
     if not p.is_file():
-        return os.environ.get("KILO_API_KEY", ""), ""
+        return "", ""
     data = json.loads(p.read_text("utf-8"))
     kilo = data.get("kilo") or {}
-    return str(kilo.get("access") or ""), str(kilo.get("accountId") or kilo.get("orgId") or "")
+    key = str(kilo.get("access") or "").strip()
+    org = str(kilo.get("accountId") or kilo.get("orgId") or "").strip()
+    return key, org or (env_org if key else "")
 
 
 def _read_kilo_mcp_auth_readonly(server_key: str = "pages") -> tuple[str, str]:
@@ -1626,6 +1642,18 @@ def _normalize_chat_completions_url(raw_url: str) -> str:
     return f"{url}/chat/completions"
 
 
+def _is_loopback_url(url: str) -> bool:
+    return urllib.parse.urlparse(url).hostname in {"127.0.0.1", "localhost", "::1"}
+
+
+def _is_kilo_gateway_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url)
+    return parsed.scheme == "https" and parsed.hostname in {
+        "api.kilo.ai",
+        "ai-gateway.kilo.ai",
+    }
+
+
 def resolve_scribe_endpoint(
     preset: str = "opus",
     *,
@@ -1635,11 +1663,13 @@ def resolve_scribe_endpoint(
     effort: str | None = None,
     kilo_token: str = "",
     kilo_org: str = "",
+    env_prefix: str = "PAGES_SCRIBE",
 ) -> tuple[str, str, str, str, str]:
-    """Resolve `(api_url, model_id, api_key, org_id, reasoning_effort)` for a scribe call.
+    """Resolve `(api_url, model_id, api_key, org_id, reasoning_effort)` for a scribe/gardener call.
 
     Env fallbacks (when CLI flags are omitted):
-    - `PAGES_SCRIBE_BASE_URL` / `PAGES_SCRIBE_MODEL` / `PAGES_SCRIBE_API_KEY`
+    - `{env_prefix}_BASE_URL` / `{env_prefix}_MODEL` / `{env_prefix}_API_KEY`
+      (`PAGES_SCRIBE_*` for the scribe, `PAGES_GARDENER_*` for the gardener)
     - `MTPLX_BASE_URL` / `MTPLX_MODEL` (for `--scribe local`)
     - `TINKER_MODEL` / `TINKER_API_KEY` (for `--scribe pageling`)
     """
@@ -1648,10 +1678,11 @@ def resolve_scribe_endpoint(
             f"Unknown scribe preset {preset!r}; expected one of {tuple(SCRIBE_PRESETS)}"
         )
     base_url, default_model, provider = SCRIBE_PRESETS[preset]
+    flag_prefix = "--gardener" if env_prefix == "PAGES_GARDENER" else "--scribe"
 
-    env_url = os.environ.get("PAGES_SCRIBE_BASE_URL", "").strip()
-    env_model = os.environ.get("PAGES_SCRIBE_MODEL", "").strip()
-    env_key = os.environ.get("PAGES_SCRIBE_API_KEY", "").strip()
+    env_url = os.environ.get(f"{env_prefix}_BASE_URL", "").strip()
+    env_model = os.environ.get(f"{env_prefix}_MODEL", "").strip()
+    env_key = os.environ.get(f"{env_prefix}_API_KEY", "").strip()
 
     chosen_url = url_override.strip() or env_url
     if not chosen_url and provider == "local":
@@ -1669,8 +1700,8 @@ def resolve_scribe_endpoint(
 
     if not chosen_model:
         raise RuntimeError(
-            f"No model configured for --scribe {preset}. "
-            "Pass --scribe-model <model> or set PAGES_SCRIBE_MODEL (or TINKER_MODEL)."
+            f"No model configured for {flag_prefix} {preset}. "
+            f"Pass {flag_prefix}-model <model> or set {env_prefix}_MODEL (or TINKER_MODEL)."
         )
 
     explicit_key = api_key_override.strip() or env_key
@@ -1681,25 +1712,28 @@ def resolve_scribe_endpoint(
         org_id = ""
         if not api_key:
             raise RuntimeError(
-                "TINKER_API_KEY env var (or --scribe-api-key) required for --scribe pageling"
+                f"TINKER_API_KEY env var (or {flag_prefix}-api-key) required "
+                f"for {flag_prefix} pageling"
             )
-    elif provider == "local" or urllib.parse.urlparse(api_url).hostname in {
-        "127.0.0.1",
-        "localhost",
-        "::1",
-    }:
+    elif _is_loopback_url(api_url):
         api_key = os.environ.get("OPENAI_API_KEY", "").strip()
         org_id = ""
-    elif chosen_url and not api_url.startswith("https://api.kilo.ai/"):
+    elif _is_kilo_gateway_url(api_url):
+        api_key, org_id = kilo_token.strip(), kilo_org.strip()
+        if not api_key:
+            raise RuntimeError(
+                f"Kilo Gateway API key required for {api_url!r}: "
+                "set KILO_GATEWAY_API_KEY (or KILO_API_KEY), pass --kilo-auth <path>, "
+                f"or pass {flag_prefix}-api-key / {env_prefix}_API_KEY."
+            )
+    else:
         api_key = os.environ.get("OPENAI_API_KEY", "").strip()
         org_id = ""
         if not api_key:
             raise RuntimeError(
                 f"Explicit API key required for custom non-loopback endpoint {api_url!r}: "
-                "pass --scribe-api-key or set PAGES_SCRIBE_API_KEY / OPENAI_API_KEY."
+                f"pass {flag_prefix}-api-key or set {env_prefix}_API_KEY / OPENAI_API_KEY."
             )
-    else:
-        api_key, org_id = kilo_token, kilo_org
 
     if effort is not None and effort.strip() != "":
         resolved_effort = effort.strip()
@@ -1709,6 +1743,39 @@ def resolve_scribe_endpoint(
         resolved_effort = "low"
 
     return api_url, chosen_model, api_key, org_id, resolved_effort
+
+
+def resolve_gardener_endpoint(
+    gardener_model: str,
+    *,
+    url_override: str = "",
+    api_key_override: str = "",
+    effort: str = "medium",
+    kilo_token: str = "",
+    kilo_org: str = "",
+) -> tuple[str, str, str, str, str]:
+    """Resolve gardener endpoint without inheriting `PAGES_SCRIBE_*` env vars."""
+    gm_raw = gardener_model.strip()
+    if gm_raw in SCRIBE_PRESETS:
+        return resolve_scribe_endpoint(
+            gm_raw,
+            url_override=url_override,
+            api_key_override=api_key_override,
+            effort=effort,
+            kilo_token=kilo_token,
+            kilo_org=kilo_org,
+            env_prefix="PAGES_GARDENER",
+        )
+    return resolve_scribe_endpoint(
+        "opus",
+        model_override=gm_raw,
+        url_override=url_override,
+        api_key_override=api_key_override,
+        effort=effort,
+        kilo_token=kilo_token,
+        kilo_org=kilo_org,
+        env_prefix="PAGES_GARDENER",
+    )
 
 
 def _scribe_worker(
@@ -1835,7 +1902,12 @@ def main() -> None:
     parser.add_argument(
         "--gardener-url",
         default="",
-        help="Optional OpenAI-compatible URL for --gardener-model (defaults to Kilo Gateway)",
+        help="Optional OpenAI-compatible URL for --gardener-model (or PAGES_GARDENER_BASE_URL)",
+    )
+    parser.add_argument(
+        "--gardener-api-key",
+        default="",
+        help="Optional explicit API key for --gardener-model (or PAGES_GARDENER_API_KEY)",
     )
     parser.add_argument(
         "--gardener-effort",
@@ -1996,6 +2068,46 @@ def main() -> None:
         parser.error("Pass --page-id <id> (or --login / --list-devices).")
 
     kilo_tok, kilo_org = _load_kilo_auth(args.kilo_auth)
+
+    api_url, model_id, scribe_key, scribe_org, scribe_effort = resolve_scribe_endpoint(
+        args.scribe,
+        model_override=args.scribe_model,
+        url_override=args.scribe_url,
+        api_key_override=args.scribe_api_key,
+        effort=args.effort or None,
+        kilo_token=kilo_tok,
+        kilo_org=kilo_org,
+    )
+
+    gardener_call: Callable[[list[dict[str, Any]], list[dict[str, Any]]], dict[str, Any]] | None = (
+        None
+    )
+    gardener_model_id = ""
+    if args.gardener_model.strip():
+        g_url, g_model, g_key, g_org, g_eff = resolve_gardener_endpoint(
+            args.gardener_model,
+            url_override=args.gardener_url,
+            api_key_override=args.gardener_api_key,
+            effort=args.gardener_effort,
+            kilo_token=kilo_tok,
+            kilo_org=kilo_org,
+        )
+        gardener_model_id = g_model
+        gardener_call = make_openai_scribe_call(
+            api_url=g_url,
+            api_key=g_key,
+            model=g_model,
+            org_id=g_org,
+            reasoning_effort=g_eff,
+        )
+
+    if not args.replay_transcript and args.stt == "gemini" and not kilo_tok:
+        raise RuntimeError(
+            "Kilo Gateway API key required for --stt gemini: "
+            "set KILO_GATEWAY_API_KEY (or KILO_API_KEY), pass --kilo-auth <path>, "
+            "or use --stt local."
+        )
+
     refresh_fn: Callable[[], str] | None = None
     if args.pages_token:
         mcp_url, pages_tok = f"{args.origin.rstrip('/')}/mcp", args.pages_token
@@ -2028,48 +2140,6 @@ def main() -> None:
             return fresh
 
         refresh_fn = _refresh_standalone
-
-    api_url, model_id, scribe_key, scribe_org, scribe_effort = resolve_scribe_endpoint(
-        args.scribe,
-        model_override=args.scribe_model,
-        url_override=args.scribe_url,
-        api_key_override=args.scribe_api_key,
-        effort=args.effort or None,
-        kilo_token=kilo_tok,
-        kilo_org=kilo_org,
-    )
-
-    gardener_call: Callable[[list[dict[str, Any]], list[dict[str, Any]]], dict[str, Any]] | None = (
-        None
-    )
-    gardener_model_id = ""
-    if args.gardener_model.strip():
-        gm_raw = args.gardener_model.strip()
-        if gm_raw in SCRIBE_PRESETS:
-            g_url, g_model, g_key, g_org, g_eff = resolve_scribe_endpoint(
-                gm_raw,
-                url_override=args.gardener_url,
-                effort=args.gardener_effort,
-                kilo_token=kilo_tok,
-                kilo_org=kilo_org,
-            )
-        else:
-            g_url, g_model, g_key, g_org, g_eff = resolve_scribe_endpoint(
-                "opus",
-                model_override=gm_raw,
-                url_override=args.gardener_url,
-                effort=args.gardener_effort,
-                kilo_token=kilo_tok,
-                kilo_org=kilo_org,
-            )
-        gardener_model_id = g_model
-        gardener_call = make_openai_scribe_call(
-            api_url=g_url,
-            api_key=g_key,
-            model=g_model,
-            org_id=g_org,
-            reasoning_effort=g_eff,
-        )
 
     mcp = StreamableHttpPagesMCP(
         mcp_url,
