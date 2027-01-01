@@ -2366,8 +2366,8 @@ rows its counts are 0 and the rest is null. With both `group_by` and `every`,
 
 The host computes it in the write's `prepare` step
 ([worker/derived-sources.ts](worker/derived-sources.ts),
-[worker/derive-table.ts](worker/derive-table.ts)) and stores the result as a
-Parquet asset. `current`, `history`, pins, `read_asset`, `source_from`, tables,
+[worker/derive-table.ts](worker/derive-table.ts)) with Sift's `derive_parquet`
+and stores the result as a Parquet asset. `current`, `history`, pins, `read_asset`, `source_from`, tables,
 views and render links therefore read it as they read an upload. The entry
 adds `derivation: { definition, input_revision, problem? }`, which reads return
 as `derive`, and `producer.kind` is `derive`.
@@ -2385,7 +2385,8 @@ bytes makes no new revision.
 - An input is an uploaded Parquet source, never a derived one, so there are no
   cycles. One input has at most 8 derived sources.
 - An input decodes to at most 16 MiB and 250,000 rows. A grouped result holds
-  at most 250,000 rows and 1,000,000 cells, and a file at most 5 MiB.
+  at most 250,000 rows, 1,000,000 cells and 8 MiB of text, and a file at most
+  5 MiB.
 
 A derived source isn't an access boundary: a reader of the Page can read its
 input. `source_from` copies the current result without its input or

@@ -8,6 +8,7 @@ initSync({ module: siftModule });
 
 export { parquet_footer_length, parquet_footer_summary };
 export {
+  derive_parquet,
   parquet_open,
   parquet_close,
   parquet_create_store,
@@ -15,10 +16,7 @@ export {
   parquet_row_group_ranges,
   parquet_append_row_group,
   get_viewport,
-  get_viewport_by_indices,
   load_parquet_bounded,
-  num_rows,
-  write_parquet_ipc,
   free,
   allocated_bytes,
   set_allocation_cap,
