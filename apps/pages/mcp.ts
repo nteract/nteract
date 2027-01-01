@@ -125,7 +125,7 @@ const readSelectors = {
   projection: {
     ...choice("annotated"),
     description:
-      "Ordered nodes with read-only display comments and View channels. Omit projection for editable Markdown.",
+      "Nodes with read-only display comments and View channels. Omit projection for editable Markdown.",
   },
   include_images: {
     ...boolean,
@@ -515,7 +515,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "read_page",
-    "Read Page or Project content, outline, comments, sources, or views. Pass page_id or project_id, never both. /llms/reading.txt.",
+    'Read content, outline, comments, sources or views. Pass page_id or project_id, never both. /llms/reading.txt. For current live values, use projection: "annotated".',
     {
       page_id: page,
       ...readSelectors,

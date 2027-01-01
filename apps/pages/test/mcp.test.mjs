@@ -76,6 +76,15 @@ test("read_asset and replace_match name the IDs agents need", () => {
   assert.match(edit.description, /replace_match: node_id \+ match_text/);
 });
 
+test("read_page points agents to live values and keeps authoring reads explicit", () => {
+  const read = tools.find((tool) => tool.name === "read_page");
+  assert.match(read.description, /live values.*projection: "annotated"/);
+  assert.match(
+    read.inputSchema.properties.projection.description,
+    /Omit projection for editable Markdown/,
+  );
+});
+
 test("set_source guidance distinguishes updates from new sources", () => {
   const edit = tools.find((tool) => tool.name === "edit_page");
   const source = edit.description.split("\n").find((line) => line.startsWith("set_source:"));
