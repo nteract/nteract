@@ -238,7 +238,7 @@ const editOperation = {
     asset_from: { ...string, description: "Source Page/Project ID for asset_id." },
     source_from: {
       type: "object",
-      description: "Copy another Project's or Page's source.",
+      description: "Copy a source from project_id or page_id.",
       properties: {
         project_id: string,
         page_id: string,

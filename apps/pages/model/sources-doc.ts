@@ -435,10 +435,36 @@ export function checkSourceFrom(value: unknown): SourceFromRef {
 }
 
 /**
+ * A source's derivation, if it is derived now. A build from before derived
+ * sources can write this document during a rollback. It knows neither field,
+ * so it can replace a derived source with an upload and leave the derivation
+ * behind, or change an input and compute nothing. The producer tells the
+ * first apart, and the input's revision the second.
+ */
+function currentDerivation(
+  entry: Record<string, unknown>,
+  sources: Record<string, unknown>,
+): SourceDerivation | undefined {
+  if (!isMap(entry.producer) || entry.producer.kind !== "derive") return undefined;
+  const derive = storedDerivation(entry.derivation);
+  if (!derive || derive.problem) return derive;
+  const input = Object.hasOwn(sources, derive.from) ? sources[derive.from] : undefined;
+  if (isMap(input) && input.revision === derive.input_revision) return derive;
+  return {
+    ...derive,
+    problem: {
+      code: "unreadable_input",
+      message: `Its input "${derive.from}" changed and this source wasn't computed again. Set the input again to compute it.`,
+    },
+  };
+}
+
+/**
  * One stored source as an agent reads it, or an invalid_source refusal for
  * a record no host write produces.
  */
-function project(id: string, entry: unknown): SourceRecord {
+function project(id: string, sources: Record<string, unknown>): SourceRecord {
+  const entry = sources[id];
   const current = isMap(entry) ? entry.current : undefined;
   const producer = isMap(entry) ? entry.producer : undefined;
   if (
@@ -460,7 +486,7 @@ function project(id: string, entry: unknown): SourceRecord {
     const stored = storedUpstreamOf(entry.upstream);
     if (stored) upstream = { ...stored, modified: current.asset_id !== stored.asset_id };
   }
-  const derive = storedDerivation(entry.derivation);
+  const derive = currentDerivation(entry, sources);
   const by = writerCopy(producer.by);
   const history = historyOf(entry.history, {
     revision: entry.revision,
@@ -501,7 +527,7 @@ export function readSource(
   const sources = sourceMap(doc);
   if (!Object.hasOwn(sources, sourceId) || sources[sourceId]?.deleted === true)
     fail("source_not_found", "No source with this ID on this Page");
-  return project(sourceId, sources[sourceId]);
+  return project(sourceId, sources);
 }
 
 /**
@@ -541,7 +567,7 @@ export function listSources(
         history_truncated: _truncated,
         derive,
         ...source
-      } = project(id, sources[id]);
+      } = project(id, sources);
       if (!derive) return source;
       const { from, input_revision, problem } = derive;
       return { ...source, derive: { from, input_revision, ...(problem && { problem }) } };
@@ -931,7 +957,7 @@ export function setSources(
   for (const computed of derived) {
     if (computed.defined) continue;
     const { source_id: id, result, definition } = computed;
-    const previous = project(id, sources[id]);
+    const previous = project(id, sources);
     const derivation = derivationOf(computed);
     // The same result is not a new revision, so nothing that reads it redraws.
     const unchanged = "problem" in result || result.asset_id === previous.asset_id;
@@ -1026,7 +1052,7 @@ function readable(
 ): SourceRecord | null {
   if (!Object.hasOwn(sources, id) || sources[id]?.deleted === true) return null;
   try {
-    return project(id, sources[id]);
+    return project(id, sources);
   } catch {
     return null;
   }
@@ -1121,7 +1147,7 @@ export function checkValidatedSources(
       fail("source_not_found", "This source was deleted; create a source with a new ID", {
         source_id: id,
       });
-    const previous = Object.hasOwn(sources, id) ? project(id, sources[id]) : null;
+    const previous = Object.hasOwn(sources, id) ? project(id, sources) : null;
     const expected = op.source_revision ?? null;
     if (!previous && expected !== null)
       fail(
