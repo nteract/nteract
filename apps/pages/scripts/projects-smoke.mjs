@@ -1165,13 +1165,6 @@ try {
     title: "Field notes " + Date.now(),
     nonce: crypto.randomUUID(),
   });
-  const alpha = await ok("editor", "create_page", {
-    title: "Alpha survey",
-    markdown: "Sites to visit.",
-    project_id: aliceProject.project_id,
-    nonce: crypto.randomUUID(),
-  });
-  assert.equal(alpha.project_id, aliceProject.project_id);
   const zeta = await ok("editor", "create_page", {
     title: "Zeta loose note",
     markdown: "Outside any Project.",
@@ -1198,6 +1191,17 @@ try {
       ],
     });
   }
+  // Alpha is created after Zeta's edit so it is the most recently active
+  // row: group sections follow the sort, so under Last activity the Project
+  // group leads and Loose Pages follows. The folded-group tab check below
+  // needs a heading after the Project group.
+  const alpha = await ok("editor", "create_page", {
+    title: "Alpha survey",
+    markdown: "Sites to visit.",
+    project_id: aliceProject.project_id,
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(alpha.project_id, aliceProject.project_id);
   const shots = output;
   const library = alice.locator(".library-results");
   const rowLink = (name) => library.getByRole("link", { name, exact: true });
@@ -1540,7 +1544,9 @@ try {
   await expect(alice.locator("html")).toHaveClass(/dark/);
   await expect(heading("Today")).toBeVisible({ timeout: 60000 });
   await groupControl("By Project").click();
-  await expect(heading("Shared with you")).toBeVisible();
+  // Your Pages groups only the account's own rows: the retired All Pages
+  // view was what showed a Shared with you group here.
+  await expect(heading("Loose Pages")).toBeVisible();
   await alice.screenshot({ path: `${shots}/library-desktop-dark.png` });
   await alice.emulateMedia({ colorScheme: "light" });
   // The shortcut opens on the grid, and the library's address drops it.
@@ -1562,7 +1568,9 @@ try {
   await expect(alice.locator(".index-grid")).toHaveCount(0);
   complete("?grid=1 opens the library on the grid");
   await alice.reload();
-  await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
+  // Your Pages shows no Shared with you group; the Project and Loose Pages
+  // groups are what the grouped view lists.
+  await expect(heading("Loose Pages")).toBeVisible({ timeout: 60000 });
   await expect(aliceDisplay.getByRole("button", { name: "List view" })).toHaveAttribute(
     "aria-pressed",
     "true",
