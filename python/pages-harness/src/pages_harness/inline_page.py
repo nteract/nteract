@@ -38,6 +38,8 @@ def _format_outline(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
             row["summary"] = e["summary"]
         if "channels" in e:
             row["channels"] = e["channels"]
+        if "omitted" in e:
+            row["omitted"] = e["omitted"]
         compact.append(row)
     return compact
 
@@ -58,6 +60,8 @@ def _format_node_text(node: dict[str, Any]) -> str:
             parts.append(str(title))
         if isinstance(node.get("channels"), dict):
             parts.append(f"channels={json.dumps(node['channels'], ensure_ascii=False)}")
+        elif node.get("omitted"):
+            parts.append(f"omitted={node['omitted']}")
         return "[" + " | ".join(parts) + "]"
     if ntype == "dataframe":
         binding = attrs.get("binding") if isinstance(attrs.get("binding"), dict) else {}
@@ -76,7 +80,8 @@ def format_open_page_snapshot(page: dict[str, Any]) -> str:
     title = page.get("title") or ""
     nodes = page.get("nodes")
     if isinstance(nodes, list):
-        full_md = "\n\n".join(text for n in nodes if isinstance(n, dict) and (text := _format_node_text(n)))
+        parts = [text for n in nodes if isinstance(n, dict) and (text := _format_node_text(n))]
+        full_md = "\n\n".join(parts)
         raw_outline = ((page.get("outline") or {}).get("entries")) or nodes
         outline_entries = _format_outline([e for e in raw_outline if isinstance(e, dict)])
     else:

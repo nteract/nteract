@@ -307,6 +307,7 @@ def test_inline_page_tracker_snapshot_and_deltas() -> None:
 def test_format_open_page_snapshot_supports_default_annotated_nodes() -> None:
     from pages_harness.inline_page import format_open_page_snapshot
 
+    annotated = 'Drop <Stat channel="perf.drop" /> <!-- display: "27%" -->.'
     snap = format_open_page_snapshot(
         {
             "page_id": "p_live",
@@ -316,11 +317,7 @@ def test_format_open_page_snapshot_supports_default_annotated_nodes() -> None:
             "comment_revision": "c1",
             "state_seq": 2,
             "nodes": [
-                {
-                    "node_id": "1@a",
-                    "type": "paragraph",
-                    "annotated_markdown": 'Drop <Stat channel="perf.drop" /> <!-- display: "27%" -->.',
-                },
+                {"node_id": "1@a", "type": "paragraph", "annotated_markdown": annotated},
                 {
                     "node_id": "2@a",
                     "type": "view",
@@ -330,6 +327,13 @@ def test_format_open_page_snapshot_supports_default_annotated_nodes() -> None:
                 },
                 {
                     "node_id": "3@a",
+                    "type": "view",
+                    "attrs": {"view_id": "chart"},
+                    "summary": {"title": "Chart", "media_type": "text/javascript"},
+                    "omitted": "budget",
+                },
+                {
+                    "node_id": "4@a",
                     "type": "dataframe",
                     "attrs": {"binding": {"source_id": "tbl_1"}, "title": "Metrics"},
                 },
@@ -339,8 +343,39 @@ def test_format_open_page_snapshot_supports_default_annotated_nodes() -> None:
     assert '<!-- display: "27%" -->' in snap
     assert '"node_id": "1@a"' in snap
     assert '"state_seq": 2' in snap
+    assert '"omitted": "budget"' in snap
     assert '[View: picker | Picker | channels={"perf.drop": 0.27}]' in snap
+    assert "[View: chart | Chart | omitted=budget]" in snap
     assert "[Dataframe: Metrics | tbl_1]" in snap
+
+
+def test_live_table_adapter_supports_annotated_nodes_readback() -> None:
+    from pages_harness.table_adapters import COLUMNS, LiveTableAdapter
+
+    class FakeTools:
+        live_ids = {"p_live": "tbl_live"}
+
+        def call(self, name: str, args: dict) -> dict:
+            if name == "read_page":
+                return {
+                    "page_id": args["page_id"],
+                    "nodes": [
+                        {
+                            "node_id": "1@a",
+                            "type": "dataframe",
+                            "attrs": {"binding": {"source_id": "tbl_live"}},
+                        }
+                    ],
+                }
+            assert name == "read_table" and args["table_id"] == "tbl_live"
+            return {
+                "columns": [
+                    {"column_id": c["id"], "name": c["name"], "type": c["type"]} for c in COLUMNS
+                ],
+                "rows": [],
+            }
+
+    assert LiveTableAdapter().rows(FakeTools(), "p_live") == []
 
 
 def test_record_library_search_and_read(tmp_path: Path) -> None:
