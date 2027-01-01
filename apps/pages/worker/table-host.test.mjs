@@ -12,6 +12,8 @@ import { newTableId, placeInsertedTables, tableTool } from "./table-tools.ts";
 
 const page = (n) => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
 const [A, B, C] = [page(1), page(2), page(3)];
+const PROJ = "prj_11111111-2222-4333-8444-555555555555";
+const CONTENT = "cccccccc-2222-4222-8222-333333333333";
 const signal = new AbortController().signal;
 
 /** Pages, each naming who may read or write it, and the tables they reach. */
@@ -23,6 +25,11 @@ function world(t, pages) {
     PAGES: {
       getByName: (id) => ({
         fetch: async (request) => {
+          if (
+            request.method === "POST" &&
+            new URL(request.url).pathname === "/internal/content-target"
+          )
+            return Response.json({ ok: true });
           const who = request.headers.get("authorization");
           asked.push(id);
           const held = await pages[id];
@@ -46,7 +53,17 @@ function world(t, pages) {
         },
       }),
     },
-    // Every Page is ada's, in no Project.
+    PROJECTS: {
+      getByName: () => ({
+        fetch: async (request) => {
+          const path = new URL(request.url).pathname;
+          if (path === "/internal/space/read") return Response.json({ ok: true });
+          if (path === "/internal/space/content")
+            return Response.json({ owner: "ada", page_id: CONTENT });
+          return Response.json({ error: "not found" }, { status: 404 });
+        },
+      }),
+    },
     CATALOGS: {
       getByName: () => ({
         fetch: async (request) => {
@@ -55,6 +72,14 @@ function world(t, pages) {
           if (fault) {
             catalogFaults.delete(path);
             return Response.json({ error: "Down" }, { status: 503 });
+          }
+          if (path === "/internal/location") {
+            const body = await request.json();
+            return Response.json({
+              ok: true,
+              complete: true,
+              space_id: pages[body.page_id]?.project ?? null,
+            });
           }
           return Response.json({ ok: true, complete: true, space_id: null });
         },
@@ -310,6 +335,36 @@ test("a retried create naming another Page is refused while the first one is unf
   assert.equal(cross.code, "nonce_conflict");
   const same = await w.tool("ada", "edit_table", { page_id: A, ...body });
   assert.equal(same.status, 200);
+});
+
+test("an interrupted create on a project's child Page retries the child, and nothing else", async (t) => {
+  const w = world(t, {
+    [A]: { ada: "write", project: PROJ },
+    [B]: { ada: "write", project: PROJ },
+    [CONTENT]: { ada: "write" },
+  });
+  const body = { nonce: "child-create", title: "T", columns: [{ column_id: "name" }] };
+  const create = (target) => w.tool("ada", "edit_table", { ...target, ...body });
+  w.catalogFaults.set("/internal/table-slot", "503");
+  assert.equal((await create({ page_id: A })).status, 503);
+  const [[tableId, host]] = w.tables;
+  const life = host.store.life();
+  assert.equal(life.name, "creating");
+  assert.equal(life.page_id, CONTENT);
+  const redirected = await create({ project_id: PROJ });
+  assert.equal(redirected.status, 409);
+  assert.equal(redirected.code, "nonce_conflict");
+  const resumed = await create({ page_id: A });
+  assert.equal(resumed.status, 200);
+  assert.equal(resumed.table_id, tableId);
+  for (const target of [{ page_id: CONTENT }, { page_id: B }, { project_id: PROJ }]) {
+    const refused = await create(target);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.code, "nonce_conflict");
+  }
+  const again = await create({ page_id: A });
+  assert.equal(again.status, 200);
+  assert.equal(again.table_id, tableId);
 });
 
 test("a create replay on another Page gets a conflict, not a placement", async (t) => {

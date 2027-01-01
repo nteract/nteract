@@ -534,9 +534,14 @@ export class LiveTable {
     // A refused edit is refused before anything is reserved for it.
     this.store.rehearse(edit, by);
 
-    // A create sent again goes on where the first one began.
+    // A Project child's request Page can differ from the table's home.
     const { name: _name, ...begun } = life;
-    if ("page_id" in begun && begun.page_id !== args.page_id)
+    if (
+      "page_id" in begun &&
+      (begun.digest !== undefined
+        ? begun.digest !== receipt.digest
+        : begun.page_id !== args.page_id)
+    )
       throw new HttpError(409, "That nonce was used for a different Page", "nonce_conflict");
     const belongs = "page_id" in begun ? (begun as TableHome) : await this.#homeFor(request, page);
     const home =
@@ -552,6 +557,7 @@ export class LiveTable {
       claim: crypto.randomUUID(),
       owner: home.owner,
       page_id: belongs.page_id,
+      digest: receipt.digest,
       ...(belongs.project_id && { project_id: belongs.project_id }),
     });
     if (step.rejected === "releasing") throw unavailable("This table is being cleared. Try again.");

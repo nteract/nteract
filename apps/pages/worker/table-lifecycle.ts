@@ -49,12 +49,12 @@ export type TableDeletion = { owner: string; key: string; digest: string; pages:
 export type TableHome = { page_id: string; project_id?: string };
 export type TableLife =
   | { name: "absent" }
-  | ({ name: "creating" } & TableHome & Claimed)
+  | ({ name: "creating"; digest?: string } & TableHome & Claimed)
   | ({ name: "live" } & Claimed)
   | ({ name: "releasing"; gone: boolean; deletion?: TableDeletion } & Claimed)
   | { name: "deleted"; deletion?: TableDeletion };
 export type TableLifeEvent =
-  | ({ type: "create" } & TableHome & Claimed)
+  | ({ type: "create"; digest?: string } & TableHome & Claimed)
   | { type: "reserved" }
   | { type: "refused" }
   | { type: "held" }
@@ -86,17 +86,23 @@ function transition(state: TableLife, event: TableLifeEvent): Result {
           claim: event.claim,
           owner: event.owner,
           page_id: event.page_id,
+          ...(event.digest !== undefined && { digest: event.digest }),
           ...(event.project_id && { project_id: event.project_id }),
         },
         effects: [{ type: "reserve" }],
       };
     case "creating":
       switch (event.type) {
-        case "create":
+        case "create": {
+          const sameRequest =
+            state.digest !== undefined && event.digest !== undefined
+              ? event.digest === state.digest
+              : event.page_id === state.page_id;
           // Its first claim stands: the Catalog may hold a slot under it.
-          return event.page_id === state.page_id
+          return sameRequest
             ? { state, effects: [{ type: "reserve" }] }
             : reject(state, "another-page");
+        }
         case "reserved":
           return { state, effects: [{ type: "hold" }] };
         case "refused":
