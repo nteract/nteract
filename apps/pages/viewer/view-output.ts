@@ -15,12 +15,7 @@ export type ViewOutputOptions = {
   sourcesAnswer$?: Observable<import("./page-source-store.ts").SourcesAnswerState>;
   stateDoc$?: Observable<import("../shared/view-state.ts").ViewStateDocShape | undefined> | null;
   demandState?: (() => () => void) | null;
-  saveViewState?:
-    | ((
-        request: import("../shared/view-state.ts").StatePatchRequest,
-        options?: { keepalive?: boolean },
-      ) => Promise<import("./view-state-bridge.ts").SavePatchOutcome>)
-    | null;
+  writeViewState?: import("./state-writer.ts").ViewStateWriteHost | null;
   localViewState?: import("./local-view-state.ts").LocalViewState | null;
   pageId?: string;
   comments?: import("./embed-discussion.ts").EmbedComments | null;

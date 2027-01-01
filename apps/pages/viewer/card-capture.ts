@@ -632,7 +632,9 @@ export function captureCards(
           views: session.views ?? null,
           sources: session.pageSources ?? null,
           stateDoc$: viewState
-            ? defer(() => viewState.doc$.pipe(finalize(viewState.demand())))
+            ? defer(() =>
+                (viewState.ackedDoc$ ?? viewState.doc$).pipe(finalize(viewState.demand())),
+              )
             : null,
         });
 

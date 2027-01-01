@@ -243,12 +243,9 @@ export function viewLifecycle({
                   : {}),
               ...(!stateDoc$ &&
                 !card &&
-                session?.saveViewState &&
+                session?.writeViewState &&
                 session.canWrite && {
-                  saveViewState: (
-                    req: import("../shared/view-state.ts").StatePatchRequest,
-                    opts?: { keepalive?: boolean },
-                  ) => session.saveViewState!(req, opts),
+                  writeViewState: session.writeViewState,
                 }),
               ...(localViewState && { localViewState }),
               ...(comments && {

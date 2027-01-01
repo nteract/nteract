@@ -2,6 +2,11 @@ import { blockChangeRefusal } from "../model/block-shape.ts";
 import { commentsGenesis } from "../model/comments-doc.ts";
 import { documentFeatures } from "../model/schema-features.ts";
 import { sourcesGenesis } from "../model/sources-doc.ts";
+import {
+  extractStateTargets,
+  stateChangeRefusal,
+  type StateAdmissionHost,
+} from "../model/state-shape.ts";
 import { stateGenesis } from "../model/view-state-doc.ts";
 import { viewGenesis } from "../model/view-doc.ts";
 import { SOURCES_LABEL, STATE_LABEL, VIEW_LABEL } from "../shared/document-ids.ts";
@@ -13,9 +18,18 @@ export type HostAutomergeDoc = import("../sync/host.ts").HostAutomergeDoc;
 export type HostConnection = import("../sync/host.ts").HostConnection;
 export type HostDocument = import("../sync/host.ts").HostDocument;
 export type ActorPrincipalLookup = import("../sync/host.ts").ActorPrincipalLookup;
+export type StateModuleHost = StateAdmissionHost & {
+  /** True while a deferred `set_view_state` journal intent awaits recovery. */
+  pendingRecovery(): boolean;
+  /** True when the Page is not active or is recovery-blocked. */
+  blocked?(): boolean;
+  /** Charge per-frame state rate limits; returns tripped scope or null. */
+  chargeRate(principal: string, targets: readonly string[]): "view" | "principal" | "page" | null;
+};
 export type DocumentModuleHost = {
   isBlocked: (principal: string) => boolean;
   block: (principal: string, code: string) => void;
+  state?: StateModuleHost;
 };
 export type DocumentModule = {
   type: "pages.page" | "pages.comments" | "pages.sources" | "pages.view" | "pages.state";
@@ -209,8 +223,10 @@ export const VIEW_MODULE = Object.freeze({
 } satisfies Readonly<DocumentModule>);
 
 /** Shared live view state and cross-view channels for one Page
- * (model/view-state-doc.ts): written by the host alone via authenticated state
- * commands or edit_page set_view_state; read-only to browsers over PlainSync.
+ * (model/view-state-doc.ts): written by editors directly over PlainSync and by
+ * agents via edit_page set_view_state. Viewers, commenters, and render sockets
+ * have writes stripped unrefused; invalid editor frames are refused non-fatally
+ * so the Page's shared socket stays open for prose and comments.
  * @satisfies {Readonly<DocumentModule>}
  */
 export const STATE_MODULE = Object.freeze({
@@ -219,11 +235,35 @@ export const STATE_MODULE = Object.freeze({
   revisionLetter: null,
   revisionNoun: "view state",
   revisionField: null,
-  writeAccess: null,
-  deniedWrites: "refuse" as const,
+  writeAccess: true as const,
+  deniedWrites: "strip" as const,
   writeAction: null,
   hostMessages: false,
   derived: Object.freeze({ label: STATE_LABEL, genesis: stateGenesis }),
+  admit(conn, _doc, live, fresh, preview, _actorPrincipal, host) {
+    const stateHost = host.state;
+    if (!stateHost)
+      throw new Refusal("host_only", "View state admission is unavailable.", { fatal: false });
+    if (stateHost.pendingRecovery())
+      throw new Refusal("page_recovery_blocked", "A pending view-state edit is recovering.", {
+        fatal: false,
+      });
+    if (stateHost.blocked?.())
+      throw new Refusal("request_rejected", "Cannot update view state on this Page.", {
+        fatal: false,
+      });
+    const principal = typeof conn.principal === "string" ? conn.principal : "unknown";
+    const tripped = stateHost.chargeRate(principal, extractStateTargets(fresh));
+    if (tripped)
+      throw new Refusal(
+        "state_rate_limited",
+        `Too many view state updates (${tripped} rate limit).`,
+        { fatal: false },
+      );
+    const refused = stateChangeRefusal(live, preview, fresh, stateHost);
+    if (refused) throw new Refusal(refused.code, refused.message, { fatal: false });
+    return preview;
+  },
 } satisfies Readonly<DocumentModule>);
 
 /**

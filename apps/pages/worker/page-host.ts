@@ -12,11 +12,7 @@ import { prepareQueuedPagesSecrets } from "./sts-secrets.ts";
 import { pageDocument } from "./page-document.ts";
 import type { DurableObjectState, WebSocket as WorkerSocket } from "@cloudflare/workers-types";
 import * as A from "@automerge/automerge";
-import {
-  documentFeatures,
-  requireSupportedSchema,
-  unsupportedFeatures,
-} from "../model/schema-features.ts";
+import { documentFeatures, unsupportedFeatures } from "../model/schema-features.ts";
 import { commentsMigrated } from "../model/comments.ts";
 import { SourceBytesCache } from "./source-bytes.ts";
 import { viewDocUuid } from "../shared/document-ids.ts";
@@ -67,7 +63,6 @@ import {
   errorResponse,
   logFailure,
   json,
-  requireWrite,
   withDomainAccess,
 } from "./auth.ts";
 import { SOCKET_JOINED_PREFIX } from "./hibernation.ts";
@@ -83,12 +78,8 @@ import {
 } from "./document-modules.ts";
 import { StateRateLimiter } from "./state-rate-limiter.ts";
 import {
-  applyPreparedStateMutation,
   channelTypeRules,
-  prepareStateMutation,
-  readViewLiveState,
   viewStateMetaFromRecord,
-  type StatePatchRequest,
   type ViewStateDoc,
 } from "../model/view-state-doc.ts";
 import { readView } from "../model/view-record.ts";
@@ -1794,84 +1785,30 @@ export class Page {
     );
   }
 
-  /**
-   * Browser state mutation path (`POST /api/pages/<id>/view-state`).
-   * Enforces edit authority, rate limits, persistence rules, per-key expected
-   * fences, and byte caps before mutating Automerge via `admitTrusted`.
-   */
-  async mutateViewState(identity: PageIdentity, request: StatePatchRequest) {
-    requireWrite(identity);
-    loadedPageValue(this.policy, "access policy").account(identity, true);
-    if (pageState(this.metadata) !== "active" || this.recoveryBlocked)
-      throw new HttpError(403, "Cannot update view state on this Page");
-    this.chargeStateRate(identity.principal, request.view_id ?? request.channel ?? "page");
-    requireSupportedSchema(loadedPageValue(this.handle, "document handle").doc());
-    // Recover any deferred pending `pages.state` journal intents before
-    // preparing a browser state write so a smaller browser patch cannot
-    // overtake an unrecovered intent and fork `seq`.
-    if (this.stateHandle && this.recoveredState !== this.stateHandle) {
-      try {
-        await recoverDocumentMutations(
-          this.ctx.storage,
-          this.stateHandle,
-          () => this.flush(),
-          STATE_MODULE.kind,
-        );
-        this.recoveredState = this.stateHandle;
-      } catch (error) {
-        if (isHistoryCapacityError(error))
-          throw new HttpError(
-            409,
-            "A pending view-state edit exceeds history capacity.",
-            "page_recovery_blocked",
-          );
-        throw error;
-      }
-    }
-    const viewRecord =
-      request.view_id !== undefined
-        ? readView(this.viewDoc(request.view_id), request.view_id)
-        : undefined;
-    // A mount keeps writing until it is torn down, which can be after a newer
-    // revision of its view landed with new types or generations.
-    if (
-      request.view_revision !== undefined &&
-      viewRecord &&
-      request.view_revision !== viewRecord.revision
-    )
-      throw new HttpError(409, "View changed before this state update.", "state_stale_view");
-    const viewMeta = viewRecord ? viewStateMetaFromRecord(viewRecord) : undefined;
-    const channelRules = (name: string) => this.channelTypeRules(name);
-    let prepared;
-    try {
-      prepared = prepareStateMutation(this.stateDoc(), request, viewMeta, channelRules);
-    } catch (error) {
-      const e = error as { status?: number; code?: string; message?: string };
-      throw new HttpError(
-        e.status ?? 400,
-        e.message ?? "Invalid view state update",
-        e.code ?? "invalid_state",
-      );
-    }
-    if (prepared.changed) {
-      const handle = await this.ensureStateDocument();
-      await handle.update((doc) =>
-        A.change(doc, (draft) =>
-          applyPreparedStateMutation(draft as unknown as ViewStateDoc, prepared),
-        ),
-      );
-      await this.flush();
-    }
-    const live_state = viewMeta ? readViewLiveState(this.stateDoc(), viewMeta) : undefined;
-    return {
-      ok: true,
-      changed: prepared.changed,
-      state_seq: this.stateDoc()?.seq ?? 0,
-      ...(live_state ? { live_state } : {}),
-    };
+  /** Recover any pending `pages.state` journal intents and clear the recovery barrier. */
+  async recoverState() {
+    if (!this.stateHandle || this.recoveredState === this.stateHandle) return;
+    await recoverDocumentMutations(
+      this.ctx.storage,
+      this.stateHandle,
+      () => this.flush(),
+      STATE_MODULE.kind,
+    );
+    this.recoveredState = this.stateHandle;
   }
 
-  /** Charge the per-view/principal/Page state rate limiter, throwing 429 if exceeded. */
+  /** View persistence metadata for `viewId`, or undefined if not served. */
+  stateViewMeta(viewId: string) {
+    try {
+      const view = readView(this.viewDoc(viewId), viewId);
+      return view ? viewStateMetaFromRecord(view) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Charge the per-view/principal/Page state rate limiter for an MCP write,
+   * throwing 429 if exceeded. */
   chargeStateRate(principal: string, target: string) {
     this.stateRate ??= new StateRateLimiter();
     const tripped = this.stateRate.charge(principal, String(target));
@@ -1881,6 +1818,12 @@ export class Page {
         `Too many view state updates (${tripped} rate limit).`,
         "state_rate_limited",
       );
+  }
+
+  /** Charge the per-frame state rate limiter for a PlainSync browser write. */
+  chargeStateFrame(principal: string, targets: readonly string[]) {
+    this.stateRate ??= new StateRateLimiter();
+    return this.stateRate.chargeFrame(principal, targets);
   }
 
   /** The views the host lists (VIEW_KEY_PREFIX), `[view_id, format]` by
@@ -2122,6 +2065,22 @@ export class Page {
       storage: ctx.storage,
       policy,
       pageFeatures: () => (this.handle ? documentFeatures(this.handle.doc()) : []),
+      stateHost: {
+        viewMeta: (viewId) => this.stateViewMeta(viewId),
+        channelTypeRules: (name) => this.channelTypeRules(name),
+        pendingRecovery: () => {
+          const pending = Boolean(this.stateHandle && this.recoveredState !== this.stateHandle);
+          if (pending && this.pageEditable()) {
+            // Heal the recovery barrier asynchronously after `admit` exits the
+            // state doc's serialized queue so browser retries clear without
+            // waiting for another MCP write.
+            this.ctx.waitUntil(Promise.resolve().then(() => this.recoverState().catch(() => {})));
+          }
+          return pending;
+        },
+        blocked: () => pageState(this.metadata) !== "active" || Boolean(this.recoveryBlocked),
+        chargeRate: (principal, targets) => this.chargeStateFrame(principal, targets),
+      },
       onRefused: (conn, refusal, { doc, repeats }) => {
         if (conn.trusted) return logFailure(refusal, "plain-host-write");
         logSyncRefused({
@@ -3083,9 +3042,12 @@ export class Page {
     try {
       return await pageTools.writeViewState(this, request, identity, body);
     } catch (error) {
-      // A rejected put can still leave a durable intent. Replaying an older
-      // receipt cannot prove it settled, so only recovery restores the proof.
-      this.recoveredState = undefined;
+      // A 4xx validation/conflict/rate-limit refusal throws before journaling
+      // an intent. Only an unexpected or 5xx failure after storage I/O may
+      // have left a pending journal entry requiring recovery.
+      if (!(error instanceof HttpError) || error.status >= 500) {
+        this.recoveredState = undefined;
+      }
       throw error;
     }
   }

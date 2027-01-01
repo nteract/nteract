@@ -1,15 +1,21 @@
-// Host-authored shared view state (`pages.state`), `/internal/view-state`,
+// Realtime shared view state (`pages.state`) over PlainSync, `STATE_MODULE.admit`,
 // `edit_page` `set_view_state`, `read_page(view_id)` `live_state`, restarts,
 // and rate limits over real PlainSync + in-memory DO storage.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as A from "@automerge/automerge";
 import { createAuthFixture } from "../auth-fixtures.mjs";
 import { Storage, pageId } from "./trash-fixture.mjs";
 import { Page } from "./index.ts";
 import { StateRateLimiter } from "./state-rate-limiter.ts";
-import { DocStore } from "../sync/doc-store.ts";
+import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
+import { SyncClient } from "../sync/client.ts";
+import { framePipe } from "../sync/wire.ts";
 import { derivedDocumentId, stateDocUuid } from "../shared/document-ids.ts";
 import { treeOf } from "./plain-sync.ts";
+import { stateSeq } from "../model/view-state-doc.ts";
+import { channelStateKey, viewStateKey } from "../shared/view-state.ts";
+import { stringifyAutomergeUrl } from "../shared/automerge-url.ts";
 
 async function stateHost(t) {
   const auth = await createAuthFixture();
@@ -109,19 +115,58 @@ async function stateHost(t) {
     httpMetadata: { contentType: "text/javascript" },
     customMetadata: { page_id: pageId, hash: modHash },
   });
-  return { host, storage, page, call, tool, edit, ownerToken, viewerToken, modHash };
+
+  const ownerPrincipal = "user:anaconda-fixture:fixture-user";
+  let peerSeq = 0;
+  const connectPeer = async (
+    targetHost,
+    { principal = ownerPrincipal, role = "editor", onRefusal } = {},
+  ) => {
+    const stateDocId = derivedDocumentId(await stateDocUuid(pageId));
+    const refusals = [];
+    const client = await SyncClient.load({
+      store: new DocStore(new MemoryByteStore()),
+      peerId: `peer-${++peerSeq}`,
+      scheduleLocalSync: (_id, start) => start(),
+      onRefusal: (r) => {
+        refusals.push(r);
+        onRefusal?.(r);
+      },
+    });
+    const link = framePipe();
+    const isViewer = role === "viewer";
+    const identity = {
+      principal,
+      credentialType: "api-key",
+      canWrite: !isViewer,
+      canComment: !isViewer,
+      expiresAt: Date.now() + 60_000,
+    };
+    const conn = targetHost.plain.accept(null, identity, {
+      transport: link.host,
+      senderId: `peer-${peerSeq}`,
+      features: ["comments-doc"],
+      formats: [{ type: "pages.state", format: 1 }],
+      ...(isViewer && { readOnly: true }),
+    });
+    client.addConnection(link.client, { hostId: targetHost.plain.host.hostId });
+    t.after(async () => {
+      link.client.close();
+      await client.shutdown();
+    });
+    const handle = await client.find(stringifyAutomergeUrl({ documentId: stateDocId }));
+    assert.equal((await client.synchronizeTree(stateDocId)).outcome, "complete");
+    return { client, handle, link, conn, refusals, stateDocId };
+  };
+
+  return { host, storage, page, call, tool, edit, ownerToken, viewerToken, modHash, connectPeer };
 }
 
-test("set_view with persistence creates pages.state; /internal/view-state and set_view_state sync across views and restarts", async (t) => {
+test("set_view with persistence creates pages.state; PlainSync writes and set_view_state sync across peers, views, and restarts", async (t) => {
   const h = await stateHost(t);
 
   const src = await h.edit(h.host, [
-    {
-      op: "set_source",
-      source_id: "mod",
-      name: "mod.js",
-      asset_id: h.modHash,
-    },
+    { op: "set_source", source_id: "mod", name: "mod.js", asset_id: h.modHash },
   ]);
   assert.equal(src.status, 200, JSON.stringify(src.body));
 
@@ -165,32 +210,61 @@ test("set_view with persistence creates pages.state; /internal/view-state and se
   ]);
   assert.equal(v2.status, 200, JSON.stringify(v2.body));
 
-  // Connect advertises the state document for read-only browser sync.
+  // Connect advertises the state document for browser sync.
   const conn = await h.call(h.host, "/api/connect");
   assert.equal(conn.status, 200);
   assert.equal(conn.body.documents.state.type, "pages.state");
   assert.equal(conn.body.documents.state.format, 1);
 
-  // Read-only credential cannot mutate view state.
-  const viewerAttempt = await h.call(
-    h.host,
-    "/internal/view-state",
-    { view_id: "scatter", patch: { threshold: 0.9 } },
-    h.viewerToken,
-  );
-  assert.equal(viewerAttempt.status, 403);
-
-  // Editor updates shared key + linked channel via /internal/view-state.
-  const b1 = await h.call(h.host, "/internal/view-state", {
+  // Legacy HTTP route `/internal/view-state` is gone.
+  const gone = await h.call(h.host, "/internal/view-state", {
     view_id: "scatter",
-    patch: { threshold: 0.75, selectedRun: "run-14" },
+    patch: { threshold: 0.9 },
   });
-  assert.equal(b1.status, 200, JSON.stringify(b1.body));
-  assert.equal(b1.body.changed, true);
-  assert.deepEqual(b1.body.live_state, {
-    shared: { threshold: 0.75 },
-    channels: { "selection.run": "run-14" },
+  assert.equal(gone.status, 404);
+
+  // Connect Editor A, Editor B, and a Viewer over PlainSync.
+  const editorA = await h.connectPeer(h.host, { role: "editor" });
+  const editorB = await h.connectPeer(h.host, { role: "editor" });
+  const viewer = await h.connectPeer(h.host, { role: "viewer" });
+
+  // Viewer writes to pages.state are stripped unrefused; host doc is unchanged.
+  const kThresh = viewStateKey("scatter", "root", "threshold", 1);
+  const kRun = channelStateKey("selection.run", 1);
+  const strippedBefore = h.host.plain.host.stats.stripped;
+  const viewerDoc = A.change(A.clone(viewer.handle.doc()), (d) => {
+    d.values[kThresh] = new A.ImmutableString("0.99");
   });
+  let viewerState = A.initSyncState();
+  const sendViewer = (r, m) =>
+    new Promise((resolve) => {
+      viewer.link.client.onMessage((frame) => {
+        if (frame.t === "sync" && frame.r === r) resolve(frame);
+      });
+      viewer.link.client.send({ t: "sync", doc: treeOf(viewer.stateDocId), m, r });
+    });
+  let viewerMsg;
+  [viewerState, viewerMsg] = A.generateSyncMessage(viewerDoc, viewerState);
+  const r1 = await sendViewer(998, viewerMsg);
+  if (r1.m) [, viewerState] = A.receiveSyncMessage(viewerDoc, viewerState, r1.m);
+  [viewerState, viewerMsg] = A.generateSyncMessage(viewerDoc, viewerState);
+  if (viewerMsg) await sendViewer(999, viewerMsg);
+  assert.ok(h.host.plain.host.stats.stripped > strippedBefore, "viewer write was stripped");
+  assert.equal(h.host.stateDoc().values[kThresh], undefined);
+  assert.deepEqual(viewer.refusals, []);
+  assert.equal(viewer.conn.closed, false);
+
+  // Editor A writes shared key + linked channel directly over PlainSync.
+  await editorA.handle.change((d) => {
+    d.values[kThresh] = new A.ImmutableString("0.75");
+    d.values[kRun] = new A.ImmutableString('"run-14"');
+  });
+  assert.equal((await editorA.client.synchronizeTree(editorA.stateDocId)).outcome, "complete");
+
+  // Editor B receives the broadcast over PlainSync automatically.
+  assert.equal((await editorB.client.synchronizeTree(editorB.stateDocId)).outcome, "complete");
+  assert.equal(String(editorB.handle.doc().values[kThresh]), "0.75");
+  assert.equal(String(editorB.handle.doc().values[kRun]), '"run-14"');
 
   // Companion view reading the same channel sees the live value via read_page.
   const readSummary = await h.tool(h.host, "read_page", { view_id: "summary" });
@@ -199,14 +273,6 @@ test("set_view with persistence creates pages.state; /internal/view-state and se
     shared: {},
     channels: { "selection.run": "run-14" },
   });
-
-  // Read-only channel link refuses writes with 403 state_read_only.
-  const ro = await h.call(h.host, "/internal/view-state", {
-    view_id: "summary",
-    patch: { selectedRun: "run-99" },
-  });
-  assert.equal(ro.status, 403);
-  assert.match(ro.body.error, /read-only channel link/);
 
   // Agent updates shared state via solo edit_page set_view_state with expected fence.
   const agentWrite = await h.edit(
@@ -264,7 +330,7 @@ test("set_view with persistence creates pages.state; /internal/view-state and se
   assert.deepEqual(warning?.keys, ["selectedRun"]);
 });
 
-test("StateRateLimiter enforces per-view, per-principal, and per-Page bursts and refills over time", () => {
+test("StateRateLimiter enforces per-view, per-principal, and per-Page bursts and chargeFrame charges principal/page once", () => {
   const limiter = new StateRateLimiter(
     {
       viewRate: 5,
@@ -280,6 +346,22 @@ test("StateRateLimiter enforces per-view, per-principal, and per-Page bursts and
   assert.equal(limiter.charge("u1", "v1", 1000), null);
   assert.equal(limiter.charge("u1", "v1", 1000), "view");
   assert.equal(limiter.charge("u1", "v1", 1250), null);
+
+  // One frame touching two views charges principal and page only once.
+  const frameLimiter = new StateRateLimiter(
+    {
+      viewRate: 5,
+      viewBurst: 5,
+      principalRate: 10,
+      principalBurst: 2,
+      pageRate: 30,
+      pageBurst: 2,
+    },
+    2000,
+  );
+  assert.equal(frameLimiter.chargeFrame("u1", ["view:a", "view:b"], 2000), null);
+  assert.equal(frameLimiter.chargeFrame("u1", ["view:a", "view:b"], 2000), null);
+  assert.equal(frameLimiter.chargeFrame("u1", ["view:a", "view:b"], 2000), "principal");
 });
 
 /** Save view `view_id` over the fixture's module, creating the module's source first. */
@@ -301,26 +383,63 @@ const THRESHOLD = {
   persistence: { threshold: { scope: "shared", type: "number" } },
 };
 
-test("each applied write answers with the state document's next seq", async (t) => {
+test("stateSeq advances monotonically across PlainSync browser writes and MCP set_view_state", async (t) => {
   const h = await stateHost(t);
   assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
-  const write = (body) => h.call(h.host, "/internal/view-state", { view_id: "scatter", ...body });
-  const seq = async (body) => (await write(body)).body.state_seq;
-  assert.equal(await seq({ patch: { threshold: 0.8 } }), 1);
-  assert.equal(await seq({ patch: { threshold: 0.8 } }), 1, "a no-op keeps the seq");
+  const peer = await h.connectPeer(h.host);
+  const k = viewStateKey("scatter", "root", "threshold", 1);
+
+  assert.equal(stateSeq(h.host.stateDoc()), 0);
+  await peer.handle.change((d) => {
+    d.values[k] = new A.ImmutableString("0.8");
+  });
+  assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+  assert.equal(stateSeq(h.host.stateDoc()), 1);
+
   const agent = await h.edit(h.host, [
     { op: "set_view_state", view_id: "scatter", patch: { threshold: 0.9 } },
   ]);
   assert.equal(agent.status, 200, JSON.stringify(agent.body));
-  assert.equal(h.host.stateDoc().seq, 2, "an agent's write counts too");
-  assert.equal(await seq({ reset: ["threshold"] }), 3);
+  assert.equal(stateSeq(h.host.stateDoc()), 2);
+
+  await peer.client.synchronizeTree(peer.stateDocId);
+  await peer.handle.change((d) => {
+    delete d.values[k];
+  });
+  assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+  assert.equal(stateSeq(h.host.stateDoc()), 3);
+
+  // A refused MCP set_view_state (400/409 expected conflict) never trips the
+  // recovery barrier or blocks subsequent browser PlainSync writes.
+  const conflict = await h.edit(h.host, [
+    {
+      op: "set_view_state",
+      view_id: "scatter",
+      patch: { threshold: 0.4 },
+      expected: { threshold: 0.123 },
+    },
+  ]);
+  assert.equal(conflict.status, 409);
+  await peer.handle.change((d) => {
+    d.values[k] = new A.ImmutableString("0.65");
+  });
+  assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+  assert.equal(String(h.host.stateDoc().values[k]), "0.65");
 });
 
-test("a write from a mount of an earlier view revision is refused before it changes anything", async (t) => {
+test("stale generation writes over PlainSync are refused non-fatally and leave the socket open", async (t) => {
   const h = await stateHost(t);
   assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
-  const write = (body) => h.call(h.host, "/internal/view-state", { view_id: "scatter", ...body });
-  assert.equal((await write({ view_revision: "1", patch: { threshold: 0.8 } })).status, 200);
+  const peer = await h.connectPeer(h.host);
+  const gen1 = viewStateKey("scatter", "root", "threshold", 1);
+  const gen2 = viewStateKey("scatter", "root", "threshold", 2);
+
+  await peer.handle.change((d) => {
+    d.values[gen1] = new A.ImmutableString("0.8");
+  });
+  assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+
+  // reset_state advances threshold to generation 2.
   const moved = await saveView(h, "scatter", {
     ...THRESHOLD,
     view_revision: "1",
@@ -328,16 +447,24 @@ test("a write from a mount of an earlier view revision is refused before it chan
   });
   assert.equal(moved.status, 200, JSON.stringify(moved.body));
 
-  const before = h.host.stateDoc().seq;
-  for (const body of [{ patch: { threshold: 0.9 } }, { reset: ["threshold"] }]) {
-    const stale = await write({ view_revision: "1", ...body });
-    assert.equal(stale.status, 409);
-    assert.equal(stale.body.error, "View changed before this state update.");
-  }
-  assert.equal(h.host.stateDoc().seq, before);
-  assert.equal((await write({ view_revision: "2", patch: { threshold: 0.7 } })).status, 200);
-  // A writer that names no revision is not fenced.
-  assert.equal((await write({ patch: { threshold: 0.6 } })).status, 200);
+  // A stale mount writing generation 1 gets non-fatal state_stale_view and rolls back cleanly.
+  const seqBefore = stateSeq(h.host.stateDoc());
+  await peer.handle.change((d) => {
+    d.values[gen1] = new A.ImmutableString("0.9");
+  });
+  await peer.client.synchronizeTree(peer.stateDocId);
+  assert.equal(peer.refusals.at(-1)?.code, "state_stale_view");
+  assert.equal(peer.conn.closed, false, "state refusal must never close the shared socket");
+  assert.equal(stateSeq(h.host.stateDoc()), seqBefore);
+
+  // Roll back and write generation 2: succeeds cleanly on the same socket.
+  assert.equal(peer.client.rollbackToAcked(peer.stateDocId), true);
+  assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+  await peer.handle.change((d) => {
+    d.values[gen2] = new A.ImmutableString("0.7");
+  });
+  assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+  assert.equal(String(h.host.stateDoc().values[gen2]), "0.7");
 });
 
 test("a view write with a channel-style key suggests writable view keys and can be retried", async (t) => {
@@ -353,7 +480,7 @@ test("a view write with a channel-style key suggests writable view keys and can 
   const write = (fields) =>
     h.edit(h.host, [{ op: "set_view_state", view_id: "scatter", ...fields }]);
   assert.equal((await write({ patch: { run: "private-live" } })).status, 200);
-  const before = h.host.stateDoc().seq;
+  const before = stateSeq(h.host.stateDoc());
   for (const fields of [
     { reset: ["value"] },
     { patch: { "selection.run": "next" } },
@@ -367,29 +494,48 @@ test("a view write with a channel-style key suggests writable view keys and can 
     assert.deepEqual(read.body.view.live_state.channels, { "selection.run": "private-live" });
   }
   assert.equal((await write({ reset: ["locked"] })).status, 403);
-  assert.equal(h.host.stateDoc().seq, before);
+  assert.equal(stateSeq(h.host.stateDoc()), before);
   assert.equal((await write({ reset: ["run"] })).status, 200);
-  assert.equal(h.host.stateDoc().seq, before + 1);
+  assert.equal(stateSeq(h.host.stateDoc()), before + 1);
 });
 
-test("direct channel writes are checked against the views that link the channel", async (t) => {
+test("channel type rules across unmounted views are enforced on both PlainSync browser writes and MCP writes", async (t) => {
   const h = await stateHost(t);
   const saved = await saveView(h, "scatter", {
     state: { run: null },
     persistence: { run: { scope: "channel", name: "selection.run", type: "string" } },
   });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
-  const browser = (value) =>
-    h.call(h.host, "/internal/view-state", { channel: "selection.run", patch: { value } });
-  const agent = (value) =>
-    h.edit(h.host, [{ op: "set_view_state", channel: "selection.run", patch: { value } }]);
-  for (const write of [browser, agent]) {
-    const refused = await write(7);
-    assert.equal(refused.status, 400, JSON.stringify(refused.body));
-    assert.match(refused.body.error, /must be string, received number/);
-    const accepted = await write(`run-${write.name}`);
-    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
-  }
+  const peer = await h.connectPeer(h.host);
+  const kRun = channelStateKey("selection.run", 1);
+
+  // Invalid type over PlainSync is refused non-fatally with invalid_state.
+  await peer.handle.change((d) => {
+    d.values[kRun] = new A.ImmutableString("7");
+  });
+  await peer.client.synchronizeTree(peer.stateDocId);
+  assert.equal(peer.refusals.at(-1)?.code, "invalid_state");
+  assert.equal(peer.conn.closed, false);
+
+  // Roll back and write a valid string over PlainSync.
+  assert.equal(peer.client.rollbackToAcked(peer.stateDocId), true);
+  assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+  await peer.handle.change((d) => {
+    d.values[kRun] = new A.ImmutableString('"run-browser"');
+  });
+  assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+  assert.equal(String(h.host.stateDoc().values[kRun]), '"run-browser"');
+
+  // Agent channel write also enforces type rules.
+  const badAgent = await h.edit(h.host, [
+    { op: "set_view_state", channel: "selection.run", patch: { value: 7 } },
+  ]);
+  assert.equal(badAgent.status, 400);
+  assert.match(badAgent.body.error, /must be string, received number/);
+  const goodAgent = await h.edit(h.host, [
+    { op: "set_view_state", channel: "selection.run", patch: { value: "run-agent" } },
+  ]);
+  assert.equal(goodAgent.status, 200, JSON.stringify(goodAgent.body));
 });
 
 test("pages.state is served only once its marker is durable, and a failed create starts over", async (t) => {
@@ -434,92 +580,50 @@ test("a stored pages.state in another format lets the Page open and refuses set_
   assert.deepEqual(await h.storage.get("host/state"), { format: 2 });
 });
 
-test("channel alias overlap and view-scoped cross-view channel types are rejected", async (t) => {
-  const h = await stateHost(t);
-  assert.equal(
-    (
-      await saveView(h, "typed", {
-        state: { score: 0.5 },
-        persistence: {
-          score: { scope: "channel", name: "eval.score", mode: "read", type: "number" },
-        },
-      })
-    ).status,
-    200,
-  );
-  assert.equal(
-    (
-      await saveView(h, "writer", {
-        state: { a: null, b: null },
-        persistence: {
-          a: { scope: "channel", name: "eval.score", mode: "read-write" },
-          b: { scope: "channel", name: "eval.score", mode: "read-write" },
-        },
-      })
-    ).status,
-    200,
-  );
-  const badType = await h.call(h.host, "/internal/view-state", {
-    view_id: "writer",
-    patch: { a: "93%" },
-  });
-  assert.equal(badType.status, 400);
-  const aliasOverlap = await h.call(h.host, "/internal/view-state", {
-    view_id: "writer",
-    patch: { a: 0.9 },
-    reset: ["b"],
-  });
-  assert.equal(aliasOverlap.status, 400);
-});
-
-test("browser patches only scan the journal after an interrupted state write on the same host", async (t) => {
+test("PlainSync browser writes enforce StateRateLimiter with non-fatal state_rate_limited without closing the socket", async (t) => {
   const h = await stateHost(t);
   assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
-  const patch = (threshold) => ({ view_id: "scatter", patch: { threshold } });
-  const write = (host, value) => h.call(host, "/internal/view-state", patch(value));
-  const edit = (value, nonce) => h.edit(h.host, [{ op: "set_view_state", ...patch(value) }], nonce);
-  assert.equal((await edit(0.1, "first")).status, 200);
-  const lists = t.mock.method(h.storage, "list").mock;
-  const scans = () =>
-    lists.calls.filter(({ arguments: [opts] }) => opts?.prefix === "host/operation/").length;
-  assert.equal((await write(h.host, 0.2)).body.state_seq, 2);
-  assert.equal(scans(), 0);
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  h.host.stateRate = new StateRateLimiter(
+    {
+      viewRate: 5,
+      viewBurst: 2,
+      principalRate: 10,
+      principalBurst: 10,
+      pageRate: 30,
+      pageBurst: 30,
+    },
+    clock,
+  );
+  const peer = await h.connectPeer(h.host);
+  const k = viewStateKey("scatter", "root", "threshold", 1);
 
-  const put = h.storage.put.bind(h.storage);
-  h.storage.put = async (key, value) => {
-    await put(key, value);
-    if (
-      typeof key === "object" &&
-      Object.values(key).some((entry) => entry?.doc === "state" && entry.pending)
-    )
-      throw new Error("lost state journal acknowledgement");
-  };
-  assert.equal((await edit(0.3, "interrupted")).status, 500);
-  h.storage.put = put;
-  assert.equal((await edit(0.1, "first")).status, 200);
-  lists.resetCalls();
-  assert.equal((await write(h.host, 0.4)).body.state_seq, 4);
-  assert.equal(scans(), 1);
-  const retry = await edit(0.3, "interrupted");
-  assert.equal(retry.status, 200, JSON.stringify(retry.body));
-  assert.equal(h.host.stateDoc().seq, 4, "retry replays the receipt without another edit");
-  assert.equal((await write(h.host, 0.5)).body.state_seq, 5);
-  assert.equal(scans(), 1);
+  for (const val of ["0.1", "0.2"]) {
+    await peer.handle.change((d) => {
+      d.values[k] = new A.ImmutableString(val);
+    });
+    assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+  }
+  await peer.handle.change((d) => {
+    d.values[k] = new A.ImmutableString("0.3");
+  });
+  await peer.client.synchronizeTree(peer.stateDocId);
+  assert.equal(peer.refusals.at(-1)?.code, "state_rate_limited");
+  assert.equal(peer.conn.closed, false);
 
-  const restarted = h.page();
-  assert.equal((await h.tool(restarted, "read_page")).status, 200);
-  lists.resetCalls();
-  assert.equal((await write(restarted, 0.6)).body.state_seq, 6);
-  assert.equal(scans(), 0);
+  // After a token refills (+250ms), retrying the exact same sync round succeeds without rollback!
+  clock += 250;
+  assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+  assert.equal(String(h.host.stateDoc().values[k]), "0.3");
 });
 
-test("pages.state boot capacity deferral preserves completed replays, blocks overtaking browser writes, and recovers monotonically", async (t) => {
+test("pages.state boot capacity deferral blocks overtaking PlainSync browser writes without deadlocking and recovers monotonically", async (t) => {
   const h = await stateHost(t);
   assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
   const stateTree = treeOf(derivedDocumentId(await stateDocUuid(pageId)));
 
   const r0 = await h.tool(h.host, "read_page", {});
-  // Complete one set_view_state (seq -> 1).
   const firstStateArgs = {
     revision: r0.body.revision,
     nonce: "state-completed-1",
@@ -527,7 +631,7 @@ test("pages.state boot capacity deferral preserves completed replays, blocks ove
   };
   const first = await h.tool(h.host, "edit_page", firstStateArgs);
   assert.equal(first.status, 200, JSON.stringify(first.body));
-  assert.equal(h.host.stateDoc().seq, 1);
+  assert.equal(stateSeq(h.host.stateDoc()), 1);
 
   // Interrupt a second set_view_state right after journaling its pending entry.
   const origPut = h.storage.put.bind(h.storage);
@@ -579,18 +683,18 @@ test("pages.state boot capacity deferral preserves completed replays, blocks ove
   assert.equal(replayed.status, 200, JSON.stringify(replayed.body));
   assert.deepEqual(replayed.body, first.body);
 
-  // Browser state write cannot overtake the deferred state intent and fork seq,
-  // and repeated attempts are still charged against the state rate limiter
-  // before scanning the operation journal. Freeze Date.now during the burst so
-  // slow CI runners never replenish a token mid-burst.
-  let clock = Date.now();
-  t.mock.method(Date, "now", () => clock);
-  const overtaken = await h.call(restarted, "/internal/view-state", {
-    view_id: "scatter",
-    patch: { threshold: 0.9 },
+  // While still capped at 16 MiB, a browser write is blocked by history_capacity;
+  // once capacity frees BEFORE recovery runs, pendingRecovery() blocks it with
+  // non-fatal page_recovery_blocked (no deadlock, socket stays open).
+  const peer = await h.connectPeer(restarted);
+  const k = viewStateKey("scatter", "root", "threshold", 1);
+  const browserChannel = channelStateKey("browser.recovery", 1);
+  await peer.handle.change((d) => {
+    d.values[browserChannel] = new A.ImmutableString('"ok"');
   });
-  assert.equal(overtaken.status, 409, JSON.stringify(overtaken.body));
-  assert.equal(overtaken.body.code, "page_recovery_blocked");
+  await peer.client.synchronizeTree(peer.stateDocId);
+  assert.equal(peer.refusals.at(-1)?.code, "history_capacity");
+  assert.equal(peer.conn.closed, false);
 
   const blockedTool = await h.tool(restarted, "edit_page", {
     ...firstStateArgs,
@@ -599,40 +703,31 @@ test("pages.state boot capacity deferral preserves completed replays, blocks ove
   assert.equal(blockedTool.status, 409);
   assert.equal(blockedTool.body.code, "page_recovery_blocked");
 
-  // Exhaust the per-view burst limiter (10) against the deferred state intent:
-  // the 11th attempt must be rejected with 429 without scanning the journal.
-  for (let i = 0; i < 9; i++) {
-    const blocked = await h.call(restarted, "/internal/view-state", {
-      view_id: "scatter",
-      patch: { threshold: 0.9 },
-    });
-    assert.equal(blocked.status, 409);
-  }
-  let listed = 0;
-  const origList = h.storage.list.bind(h.storage);
-  h.storage.list = async (...args) => {
-    listed++;
-    return origList(...args);
-  };
-  const throttled = await h.call(restarted, "/internal/view-state", {
-    view_id: "scatter",
-    patch: { threshold: 0.9 },
-  });
-  h.storage.list = origList;
-  assert.equal(throttled.status, 429, JSON.stringify(throttled.body));
-  assert.equal(listed, 0, "rate-limited request returns 429 before scanning the journal");
-
-  // Once capacity returns and one token replenishes (+250 ms), retrying on the
-  // same host recovers the pending intent inline before applying the browser
-  // write (seq 1 -> 2 -> 3).
+  // Capacity frees before recovery runs: roll back history_capacity latch and retry;
+  // pendingRecovery() STILL blocks overtaking browser writes with page_recovery_blocked.
   capped = false;
-  clock += 250;
-  const recovered = await h.call(restarted, "/internal/view-state", {
-    view_id: "scatter",
-    patch: { threshold: 0.9 },
+  assert.equal(peer.client.rollbackToAcked(peer.stateDocId), true);
+  await peer.handle.change((d) => {
+    d.values[browserChannel] = new A.ImmutableString('"ok"');
   });
-  assert.equal(recovered.status, 200, JSON.stringify(recovered.body));
-  assert.equal(recovered.body.state_seq, 3);
+  await peer.client.synchronizeTree(peer.stateDocId);
+  assert.equal(peer.refusals.at(-1)?.code, "page_recovery_blocked");
+  assert.equal(peer.conn.closed, false);
+
+  // Once MCP write triggers recovery, the pending intent replays first and
+  // the browser's retry lands cleanly without rollback (seq 1 -> 2 -> 3).
+  const recoveredTool = await h.tool(restarted, "edit_page", {
+    revision: r0.body.revision,
+    nonce: "state-pending-2",
+    operations: [{ op: "set_view_state", view_id: "scatter", patch: { threshold: 0.8 } }],
+  });
+  assert.equal(recoveredTool.status, 200, JSON.stringify(recoveredTool.body));
+  assert.equal(stateSeq(restarted.stateDoc()), 2);
+
+  assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+  assert.equal(stateSeq(restarted.stateDoc()), 3);
+  assert.equal(String(restarted.stateDoc().values[k]), "0.8");
+  assert.equal(String(restarted.stateDoc().values[browserChannel]), '"ok"');
 });
 
 test("pending set_view_state retry under an unsupported Page stamp returns 409 unsupported_schema_feature", async (t) => {
@@ -668,7 +763,6 @@ test("pending set_view_state retry under an unsupported Page stamp returns 409 u
   await h.host.flush();
 
   const restarted = h.page();
-  assert.equal((await h.tool(restarted, "read_page", {})).status, 200);
   const retried = await h.tool(restarted, "edit_page", stateArgs);
   assert.equal(retried.status, 409, JSON.stringify(retried.body));
   assert.equal(retried.body.code, "unsupported_schema_feature");

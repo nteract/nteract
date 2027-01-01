@@ -291,8 +291,19 @@ export function viewStateMetaFromRecord(view: {
   };
 }
 
+/** Keys from a view's `persistence` map that this view is allowed to write. */
+export function writablePersistedKeys(persistence: PersistenceMap): string[] {
+  return Object.entries(persistence)
+    .filter(([, rule]) => rule.scope === "shared" || rule.mode !== "read")
+    .map(([key]) => key);
+}
+
 /** Whether a persisted key takes null: its default is null, or it declares no type. */
-function keyAllowsNull(viewMeta: ViewStateMeta, key: string, rule: PersistenceRule): boolean {
+export function keyAllowsNull(
+  viewMeta: ViewStateMeta,
+  key: string,
+  rule: PersistenceRule,
+): boolean {
   return viewMeta.state[key] === null || rule.type === undefined || rule.type === "any";
 }
 
@@ -437,6 +448,7 @@ export function prepareStateMutation(
   request: StatePatchRequest,
   viewMeta?: ViewStateMeta,
   channelRules?: readonly ChannelTypeRule[] | ((channelName: string) => readonly ChannelTypeRule[]),
+  options?: { pruneObsolete?: boolean },
 ): PreparedStateMutation {
   const values = stateDoc?.values ?? {};
   const sets: Record<string, string> = {};
@@ -529,11 +541,10 @@ export function prepareStateMutation(
     const patchEntries = Object.entries(patch);
     if (patchEntries.length + resetKeys.length === 0)
       fail("invalid_state", "Provide at least one key in patch or reset.");
-    if (patchEntries.length + resetKeys.length > STATE_LIMITS.MAX_PATCH_KEYS)
-      fail(
-        "invalid_state",
-        `A state patch can update at most ${STATE_LIMITS.MAX_PATCH_KEYS} keys at once.`,
-      );
+    const maxKeys =
+      patchEntries.length === 0 ? STATE_LIMITS.MAX_PERSISTED_KEYS : STATE_LIMITS.MAX_PATCH_KEYS;
+    if (patchEntries.length + resetKeys.length > maxKeys)
+      fail("invalid_state", `A state patch can update at most ${maxKeys} keys at once.`);
     for (const key of resetKeys) {
       if (typeof key !== "string") fail("invalid_state", "reset entries must be key names.");
       if (Object.hasOwn(patch, key))
@@ -557,19 +568,23 @@ export function prepareStateMutation(
         });
     };
 
-    // Prune unreachable old-generation keys for this view so resets / type
-    // changes / removed keys never permanently consume the 32 KiB / 256 KiB caps.
-    const liveViewKeys = new Set<string>();
-    for (const [key, rule] of Object.entries(viewMeta.persistence)) {
-      if (rule.scope === "shared")
-        liveViewKeys.add(
-          viewStateKey(viewMeta.view_id, modelId, key, viewMeta.state_since[key] ?? 1),
-        );
-    }
-    const viewPrefix = `view/${viewMeta.view_id}/`;
-    for (const existingKey of Object.keys(values)) {
-      if (existingKey.startsWith(viewPrefix) && !liveViewKeys.has(existingKey)) {
-        deletes.push(existingKey);
+    // Host writes prune unreachable old-generation keys for this view so resets /
+    // type changes / removed keys never permanently consume the 32 KiB / 256 KiB
+    // caps. Browser writes pass `pruneObsolete: false` so a stale tab cannot
+    // delete a newer generation committed by another editor.
+    if (options?.pruneObsolete !== false) {
+      const liveViewKeys = new Set<string>();
+      for (const [key, rule] of Object.entries(viewMeta.persistence)) {
+        if (rule.scope === "shared")
+          liveViewKeys.add(
+            viewStateKey(viewMeta.view_id, modelId, key, viewMeta.state_since[key] ?? 1),
+          );
+      }
+      const viewPrefix = `view/${viewMeta.view_id}/`;
+      for (const existingKey of Object.keys(values)) {
+        if (existingKey.startsWith(viewPrefix) && !liveViewKeys.has(existingKey)) {
+          deletes.push(existingKey);
+        }
       }
     }
 
@@ -653,9 +668,21 @@ export function prepareStateMutation(
     }
   }
 
-  // Enforce per-view (32 KiB) and per-Page (256 KiB) live byte caps.
+  // Enforce per-view (32 KiB) and per-Page (256 KiB) live byte caps,
+  // allowing a mutation that strictly reduces an already-over-quota document
+  // so resets can always recover.
   const simulated = new Map<string, number>();
-  for (const [k, v] of Object.entries(values)) simulated.set(k, storedByteSize(v));
+  let livePageBytes = 0;
+  const liveViewBytes = new Map<string, number>();
+  for (const [k, v] of Object.entries(values)) {
+    const size = storedByteSize(v);
+    simulated.set(k, size);
+    livePageBytes += size;
+    if (k.startsWith("view/")) {
+      const vid = k.slice(5, k.indexOf("/", 5));
+      liveViewBytes.set(vid, (liveViewBytes.get(vid) ?? 0) + size);
+    }
+  }
   for (const k of deletes) simulated.delete(k);
   for (const [k, v] of Object.entries(sets)) simulated.set(k, encoder.encode(v).byteLength);
 
@@ -668,10 +695,10 @@ export function prepareStateMutation(
       viewBytes.set(vid, (viewBytes.get(vid) ?? 0) + size);
     }
   }
-  if (pageBytes > STATE_LIMITS.MAX_PAGE_BYTES)
+  if (pageBytes > STATE_LIMITS.MAX_PAGE_BYTES && pageBytes >= livePageBytes)
     fail("state_too_large", `Page state exceeds ${STATE_LIMITS.MAX_PAGE_BYTES} bytes.`, 413);
   for (const [vid, size] of viewBytes) {
-    if (size > STATE_LIMITS.MAX_VIEW_BYTES)
+    if (size > STATE_LIMITS.MAX_VIEW_BYTES && size >= (liveViewBytes.get(vid) ?? 0))
       fail(
         "state_too_large",
         `View "${vid}" state exceeds ${STATE_LIMITS.MAX_VIEW_BYTES} bytes.`,

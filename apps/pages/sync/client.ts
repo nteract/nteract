@@ -29,11 +29,14 @@ const TERMINAL_REFUSALS = new Set([
   "history_capacity",
   "invalid_block",
   "invalid_principal",
+  "invalid_state",
   "malformed_change",
   "merge_conflict",
   "outdated_form",
   "request_rejected",
   "schema_unsupported",
+  "state_stale_view",
+  "state_too_large",
   "unsupported_feature",
 ]);
 
@@ -164,6 +167,7 @@ export type ClientHandleEventMap = {
     sender: SyncPeer;
     message: unknown;
   };
+  acked: { handle: ClientHandle; heads: string[] };
   delete: { handle: ClientHandle };
 };
 
@@ -172,6 +176,8 @@ export type ClientHandleListener = (payload: unknown) => void;
 export type TreeState = {
   id: string;
   doc: ClientDoc | null;
+  /** Last host-confirmed frontier (`frame.heads`) fully present in `doc`. */
+  ackedHeads: string[] | null;
   persisted: boolean;
   failure: unknown;
   refusedTerminal: boolean;
@@ -245,6 +251,24 @@ export class ClientHandle {
   heads(): string[] {
     const current = this.doc();
     return current ? A.getHeads(current) : [];
+  }
+
+  ackedHeads(): string[] | null {
+    if (this.#deleted) return null;
+    return this.#client.ackedHeads(this.documentId);
+  }
+
+  hasUnackedLocalChanges(): boolean {
+    if (this.#deleted) return false;
+    return this.#client.hasUnackedLocalChanges(this.documentId);
+  }
+
+  ackedDoc(): ClientDoc | undefined {
+    const current = this.doc();
+    if (!current) return undefined;
+    const heads = this.ackedHeads();
+    if (heads && heads.length > 0 && A.hasHeads(current, heads)) return A.view(current, heads);
+    return undefined;
   }
 
   /**
@@ -392,6 +416,7 @@ export class SyncClient {
       const tree = this.#tree(id);
       tree.persisted = true;
       tree.sync.state = decodeSyncState(await this.#store.syncState(id));
+      tree.ackedHeads = await this.#store.ackedHeads(id);
       const joined = concat(
         [stored.snapshot, ...stored.chunks].filter((part): part is Uint8Array => part !== null),
       );
@@ -1117,7 +1142,136 @@ export class SyncClient {
     }
     tree.sync.inbound = inboundSyncStep(tree.sync.inbound, frame, tree.doc);
     if (frame.m) this.#receive(tree, frame.m);
+    if (frame.has !== false && Array.isArray(frame.heads) && frame.heads.length > 0) {
+      this.#recordAckedHeads(tree, frame.heads);
+    }
     if ((reply || frame.m) && !isHeld(tree)) this.#kick(tree, tree.sync.again);
+  }
+
+  #recordAckedHeads(tree: TreeState, heads: readonly string[]) {
+    const sorted = [...heads].sort();
+    if (!tree.doc || !A.hasHeads(tree.doc, sorted)) return;
+    if (
+      tree.ackedHeads &&
+      tree.ackedHeads.length === sorted.length &&
+      tree.ackedHeads.every((h, i) => h === sorted[i])
+    ) {
+      return;
+    }
+    tree.ackedHeads = sorted;
+    for (const handle of Array.from(tree.handles))
+      handle._emit("acked", { handle, heads: [...sorted] });
+  }
+
+  /** Last host-confirmed frontier fully present in this tree, if known. */
+  ackedHeads(rawId: string | Uint8Array): string[] | null {
+    const id = treeIdForDocument(rawId);
+    const tree = this.#trees.get(id);
+    return tree?.ackedHeads ? [...tree.ackedHeads] : null;
+  }
+
+  /** True when the local tree contains Automerge changes not yet in `ackedHeads`. */
+  hasUnackedLocalChanges(rawId: string | Uint8Array): boolean {
+    const id = treeIdForDocument(rawId);
+    const tree = this.#trees.get(id);
+    if (!tree?.doc || tree.deleted) return false;
+    if (tree.ackedHeads && tree.ackedHeads.length > 0 && A.hasHeads(tree.doc, tree.ackedHeads)) {
+      return A.getChangesSince(tree.doc, tree.ackedHeads).length > 0;
+    }
+    return tree.dirty;
+  }
+
+  /**
+   * Explicit rollback transition for a tree whose local changes were refused or
+   * stripped (e.g. `pages.state`). Clones `A.view(doc, ackedHeads)` with a fresh
+   * actor ID, optionally reapplies still-valid independent changes, compacts the
+   * local `DocStore` to purge refused chunks across reloads, clears refusal/sync
+   * latches, notifies handles, and kicks a fresh sync round.
+   *
+   * Never invoke synchronously from inside `onRefusal`; schedule via
+   * `queueMicrotask` or an async boundary so `#onFrame` finishes first.
+   */
+  rollbackToAcked(
+    rawId: string | Uint8Array,
+    options?: { reapply?: (beforeDoc: ClientDoc, ackedDoc: ClientDoc) => ClientDoc | void },
+  ): boolean {
+    if (this.#closed) return false;
+    const id = treeIdForDocument(rawId);
+    const tree = this.#trees.get(id);
+    if (!tree?.doc || tree.deleted) return false;
+    const before = tree.doc;
+    const targetHeads =
+      tree.ackedHeads && tree.ackedHeads.length > 0 && A.hasHeads(before, tree.ackedHeads)
+        ? [...tree.ackedHeads]
+        : null;
+
+    this.#opts.syncTimer.clear(tree.sync.timer);
+    tree.sync.inflight = null;
+    tree.sync.inflightLocalSeq = null;
+    tree.sync.again = false;
+    tree.refusedTerminal = false;
+    tree.sync.recovery = "ready";
+    tree.sync.state = A.initSyncState();
+    tree.localWriteSeq++;
+
+    if (!targetHeads) {
+      tree.doc = null;
+      tree.persisted = false;
+      tree.dirty = false;
+      tree.ackedHeads = null;
+      void this.#enqueue(tree, () => this.#store.remove(tree.id)).catch(() => {});
+      if (tree.handles.size) {
+        const info: ClientPatchInfo = {
+          before,
+          after: null as unknown as ClientDoc,
+          source: "rollback",
+        };
+        for (const handle of Array.from(tree.handles)) {
+          handle._snapshotDoc(null);
+          handle._emit("change", {
+            handle,
+            doc: null as unknown as ClientDoc,
+            patches: [],
+            patchInfo: info,
+          });
+        }
+      }
+      if (this.#conn && !isHeld(tree)) this.#kick(tree, true);
+      return true;
+    }
+
+    // Fresh actor ID: never reuse the refused actor+seq, which could collide
+    // with a change whose ack was lost in transit.
+    let rolledBack = A.clone(A.view(before, targetHeads));
+    if (options?.reapply) {
+      const reapplied = options.reapply(before, rolledBack);
+      if (reapplied) rolledBack = reapplied;
+    }
+    tree.doc = rolledBack;
+    tree.persisted = true;
+    const heads = [...A.getHeads(rolledBack)].sort();
+    tree.dirty = A.getChangesSince(rolledBack, targetHeads).length > 0;
+    const save = A.save(rolledBack);
+    const emptySync = A.encodeSyncState(A.initSyncState());
+    void this.#enqueue(tree, async () => {
+      await this.#store.compact(tree.id, save, heads);
+      await this.#store.saveSyncState(tree.id, emptySync, targetHeads);
+    }).catch(() => {});
+
+    if (tree.handles.size) {
+      const info: ClientPatchInfo = {
+        before,
+        after: rolledBack,
+        source: "rollback",
+      };
+      for (const handle of Array.from(tree.handles)) {
+        handle._snapshotDoc(rolledBack);
+        handle._emit("change", { handle, doc: rolledBack, patches: [], patchInfo: info });
+        if (!tree.dirty) handle._emit("acked", { handle, heads: [...targetHeads] });
+      }
+    }
+    if (this.#conn && !isHeld(tree)) this.#kick(tree, true);
+    return true;
   }
 
   /**
@@ -1202,7 +1356,10 @@ export class SyncClient {
   #saveSyncState(tree: TreeState) {
     if (!tree.persisted) return;
     const encoded = A.encodeSyncState(tree.sync.state);
-    void this.#enqueue(tree, () => this.#store.saveSyncState(tree.id, encoded)).catch(() => {});
+    const acked = tree.ackedHeads ? [...tree.ackedHeads] : null;
+    void this.#enqueue(tree, () => this.#store.saveSyncState(tree.id, encoded, acked)).catch(
+      () => {},
+    );
   }
 
   #synchronize(
@@ -1298,6 +1455,7 @@ export class SyncClient {
       tree = {
         id: canonical,
         doc: null,
+        ackedHeads: null,
         persisted: false,
         failure: null,
         refusedTerminal: false,

@@ -305,6 +305,6 @@ test("viewLifecycle forwards explicit stateDoc$ without session or write access"
   assert.equal(lifecycle.state, "mounted");
   assert.equal(received.stateDoc$, stateDoc$);
   assert.equal(received.demandState, undefined);
-  assert.equal(received.saveViewState, undefined);
+  assert.equal(received.writeViewState, undefined);
   lifecycle.disconnect();
 });

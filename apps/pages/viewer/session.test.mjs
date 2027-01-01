@@ -962,20 +962,132 @@ test("session tracks thread activity stale/expiry transitions and browser commen
   assert.equal(session.threadActivity.size, 0, "5m expiry clears thread activity");
 });
 
-test("saveViewState passes the host's live state and its seq on", async (t) => {
+test("session rolls back pages.state on terminal refusal, retries on state_rate_limited, and rolls back on permission downgrade", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const session = new PageSession("fixture");
   session.canWrite = true;
-  const live_state = { shared: { threshold: 0.8 }, channels: {} };
-  const sent = [];
-  let answer = { ok: true, changed: true, state_seq: 3, live_state };
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    sent.push([String(url), JSON.parse(init.body)]);
-    return Response.json(answer);
+  session.credentialCanWrite = true;
+  session.access = { canWrite: true, canComment: true };
+  session.state = "open";
+  const stateDocId = "3a".repeat(32);
+
+  let unacked = true;
+  const rollbacks = [];
+  const syncCalls = [];
+  session.viewState = {
+    documentId: () => stateDocId,
+    hasUnacked: () => unacked,
+    retire: () => {},
+    close: () => {},
+  };
+  session.backend = {
+    ackedHeads: () => ["head-1"],
+    rollbackToAcked: (id, opts) => {
+      rollbacks.push({ id, hasReapply: Boolean(opts?.reapply) });
+      if (!opts?.reapply) unacked = false;
+      return true;
+    },
+    synchronizeTree: async (binary) => {
+      syncCalls.push(binary);
+      return { outcome: "complete" };
+    },
+  };
+  session.updateCapabilities();
+  const dummyReapply = () => {};
+  session.writeViewState.registerReapply(dummyReapply);
+
+  // Unsent pages.state edits keep session unsaved until acked.
+  assert.equal(session.hasUnsentViewState(), true);
+
+  // pauseEdits("reload") MUST NOT discard unsent pages.state edits or clear hasUnsentViewState.
+  session.pauseEdits("reload", true);
+  await Promise.resolve();
+  assert.equal(rollbacks.length, 0);
+  assert.equal(session.hasUnsentViewState(), true);
+  session.pauseEdits("reload", false);
+
+  // missing_dependencies is owned by SyncClient and never triggers rollback.
+  session.observeRefusal({
+    doc: stateDocId,
+    code: "missing_dependencies",
+    message: "missing deps",
+    fatal: false,
+    correlated: true,
+    at: Date.now(),
   });
-  const write = { view_id: "chart", view_revision: "2", patch: { threshold: 0.8 } };
-  assert.deepEqual(await session.saveViewState(write), { status: "ok", live_state, state_seq: 3 });
-  assert.deepEqual(sent, [["/api/pages/fixture/view-state", write]]);
-  // A host that doesn't number its state leaves the field out.
-  answer = { ok: true, changed: true, live_state };
-  assert.deepEqual(await session.saveViewState(write), { status: "ok", live_state });
+  await Promise.resolve();
+  assert.equal(rollbacks.length, 0);
+
+  // Non-fatal state_rate_limited and io schedule bounded retries without rolling back.
+  session.observeRefusal({
+    doc: stateDocId,
+    code: "state_rate_limited",
+    message: "rate limited",
+    fatal: false,
+    correlated: true,
+    at: Date.now(),
+  });
+  await Promise.resolve();
+  assert.equal(rollbacks.length, 0);
+  assert.equal(session.refusalEvidence, undefined);
+  t.mock.timers.tick(250);
+  assert.equal(syncCalls.length, 1);
+
+  session.observeRefusal({
+    doc: stateDocId,
+    code: "io",
+    message: "transient storage failure",
+    fatal: false,
+    correlated: true,
+    at: Date.now(),
+  });
+  await Promise.resolve();
+  assert.equal(rollbacks.length, 0);
+  t.mock.timers.tick(500);
+  assert.equal(syncCalls.length, 2);
+
+  // Terminal state_stale_view reapplies AT MOST ONCE per acked frontier, then
+  // falls back to plain rollback to prevent an unbounded refuse->reapply loop.
+  session.observeRefusal({
+    doc: stateDocId,
+    code: "state_stale_view",
+    message: "stale",
+    fatal: false,
+    correlated: true,
+    at: Date.now(),
+  });
+  await Promise.resolve();
+  assert.deepEqual(rollbacks, [{ id: stateDocId, hasReapply: true }]);
+
+  session.observeRefusal({
+    doc: stateDocId,
+    code: "state_stale_view",
+    message: "stale again",
+    fatal: false,
+    correlated: true,
+    at: Date.now(),
+  });
+  await Promise.resolve();
+  assert.deepEqual(rollbacks.at(-1), { id: stateDocId, hasReapply: false });
+  assert.equal(session.hasUnsentViewState(), false);
+
+  // Capacity refusal rolls back WITHOUT reapply.
+  unacked = true;
+  session.observeRefusal({
+    doc: stateDocId,
+    code: "history_capacity",
+    message: "full",
+    fatal: false,
+    correlated: true,
+    at: Date.now(),
+  });
+  await Promise.resolve();
+  assert.deepEqual(rollbacks.at(-1), { id: stateDocId, hasReapply: false });
+
+  // Confirmed loss of write authority (access.canWrite: true -> false) triggers pure rollback.
+  unacked = true;
+  session.access = { canWrite: false, canComment: false };
+  session.updateCapabilities();
+  await Promise.resolve();
+  assert.deepEqual(rollbacks.at(-1), { id: stateDocId, hasReapply: false });
 });

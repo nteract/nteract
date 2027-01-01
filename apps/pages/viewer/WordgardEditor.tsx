@@ -273,13 +273,13 @@ export type WordgardReplica = {
     doc$: import("rxjs").Observable<
       import("../shared/view-state.ts").ViewStateDocShape | undefined
     >;
+    ackedDoc$?: import("rxjs").Observable<
+      import("../shared/view-state.ts").ViewStateDocShape | undefined
+    >;
     demand: () => () => void;
   } | null;
   localViewState?: import("./local-view-state.ts").LocalViewState | null;
-  saveViewState?: (
-    request: import("../shared/view-state.ts").StatePatchRequest,
-    options?: { keepalive?: boolean },
-  ) => Promise<import("./view-state-bridge.ts").SavePatchOutcome>;
+  writeViewState?: import("./state-writer.ts").ViewStateWriteHost | null;
   sync$?: {
     state$: import("rxjs").Observable<{ link?: string } | null | undefined>;
   } | null;

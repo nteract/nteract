@@ -30,15 +30,15 @@ import { checkViewSpec } from "../shared/view-spec.ts";
 import {
   effectiveViewModelState,
   viewStateMetaFromRecord,
-  type StatePatchRequest,
+  writablePersistedKeys,
   type ViewStateDocShape,
 } from "../shared/view-state.ts";
 import {
-  createViewStateBridge,
-  writablePersistedKeys,
-  type BridgeWrite,
-  type SavePatchOutcome,
-} from "./view-state-bridge.ts";
+  createViewStateWriter,
+  reapplyValidStateKeys,
+  type ViewStateWriteHost,
+  type ViewStateWriter,
+} from "./state-writer.ts";
 import { createWideToggle } from "./wide-blocks.ts";
 import { VEGA_CHART_LIBRARY } from "../shared/widget-imports.ts";
 import {
@@ -156,9 +156,7 @@ export type AnywidgetMountOptions = {
   sourcesAnswer$?: Observable<SourcesAnswerState>;
   stateDoc$?: Observable<ViewStateDocShape | undefined> | null;
   demandState?: (() => () => void) | null;
-  saveViewState?:
-    | ((request: StatePatchRequest, options?: { keepalive?: boolean }) => Promise<SavePatchOutcome>)
-    | null;
+  writeViewState?: ViewStateWriteHost | null;
   localViewState?: LocalViewState | null;
   frameUrl?: string;
   mountOutput?: typeof mountModuleOutput;
@@ -320,7 +318,7 @@ export function mount(
     sourcesAnswer$ = of("known"),
     stateDoc$ = null,
     demandState = null,
-    saveViewState = null,
+    writeViewState = null,
     localViewState = null,
     frameUrl = metaContent(container.ownerDocument, "pages-output-frame-url") ?? OUTPUT_FRAME_URL,
     mountOutput = mountModuleOutput,
@@ -453,7 +451,7 @@ export function mount(
       : theme.getSnapshot().resolved;
   const currentHostContext = () => ({
     ...readHostContext(root, resolvedTheme()),
-    canSave: Boolean(saveViewState),
+    canSave: Boolean(writeViewState),
   });
 
   let caption: HTMLParagraphElement | null = null;
@@ -917,9 +915,11 @@ export function mount(
                           recovery?.unsubscribe();
                           let stateSub: import("rxjs").Subscription | null = null;
                           let releaseStateDemand: (() => void) | null = null;
-                          let stateBridge: ReturnType<typeof createViewStateBridge> | null = null;
+                          let stateWriter: ViewStateWriter | null = null;
                           let onPageHide: (() => void) | null = null;
-                          // Register teardown before acquiring state demand, bridge, or listeners
+                          let onVisibilityChange: (() => void) | null = null;
+                          let writingLocal = false;
+                          // Register teardown before acquiring state demand, writer, or listeners
                           // so early returns (card) or mount throws cannot leak resources.
                           controller.signal.addEventListener(
                             "abort",
@@ -927,10 +927,12 @@ export function mount(
                               stateSub?.unsubscribe();
                               localNotice.textContent = "";
                               localNotice.className = "sr-only";
-                              stateBridge?.flush();
-                              stateBridge?.close();
+                              stateWriter?.flush();
+                              stateWriter?.close();
                               if (onPageHide)
                                 doc.defaultView?.removeEventListener("pagehide", onPageHide);
+                              if (onVisibilityChange)
+                                doc.removeEventListener("visibilitychange", onVisibilityChange);
                               releaseStateDemand?.();
                               localBadge.hidden = true;
                               resetStateButton.hidden = true;
@@ -945,19 +947,29 @@ export function mount(
                               ? writablePersistedKeys(viewMeta.persistence)
                               : [];
                           const canLocalSave =
-                            !saveViewState &&
+                            !writeViewState &&
                             Boolean(localViewState) &&
                             persistedKeys.length > 0 &&
                             !card;
                           const activeStateDoc$ =
-                            !saveViewState && localViewState ? localViewState.doc$ : stateDoc$;
+                            !writeViewState && localViewState ? localViewState.doc$ : stateDoc$;
+                          if (hasPersistence && writeViewState && !card) {
+                            writeViewState.trackView(viewMeta, controller.signal);
+                            writeViewState.registerReapply((beforeDoc, ackedDoc) =>
+                              reapplyValidStateKeys(
+                                beforeDoc,
+                                ackedDoc,
+                                writeViewState.mountedViews,
+                              ),
+                            );
+                          }
                           // An untyped control can send a value before a typed
                           // consumer scrolls into view. Explain the correction
                           // at that consumer until the next local selection.
                           const corrected =
                             hasPersistence &&
                             localViewState &&
-                            !saveViewState &&
+                            !writeViewState &&
                             !card &&
                             trackLocalView(localViewState, viewMeta, controller.signal)
                               ? localViewState.currentOverlay()
@@ -996,20 +1008,11 @@ export function mount(
                                 libraryIntegrity: readyIntegrity,
                               }),
                           };
-                          const skippedRemote = new Set<string>();
-                          const pushPersisted = (
-                            persisted: Record<string, unknown>,
-                            onlySkipped = false,
-                          ) => {
+                          const pushPersisted = (persisted: Record<string, unknown>) => {
                             const patch: Record<string, unknown> = {};
                             let count = 0;
                             for (const [k, v] of Object.entries(persisted)) {
-                              if (onlySkipped && !skippedRemote.has(k)) continue;
-                              if (stateBridge?.hasLocalKey(k)) {
-                                if (!onlySkipped) skippedRemote.add(k);
-                                continue;
-                              }
-                              skippedRemote.delete(k);
+                              if (stateWriter?.hasLocalKey(k)) continue;
                               patch[k] = v;
                               count++;
                             }
@@ -1019,89 +1022,34 @@ export function mount(
                             const next = effectiveViewModelState(nextDoc, viewMeta);
                             currentDirtyKeys = next.dirtyKeys;
                             updateResetButton();
-                            pushPersisted(next.persisted, false);
+                            if (!writingLocal) pushPersisted(next.persisted);
                           };
-                          const persistedFromLiveState = (
-                            live: import("../shared/view-state.ts").LiveViewState,
-                          ): Record<string, unknown> => {
-                            const persisted: Record<string, unknown> = {};
-                            for (const [key, rule] of Object.entries(viewMeta.persistence)) {
-                              const override =
-                                rule.scope === "channel"
-                                  ? Object.hasOwn(live.channels, rule.name)
-                                    ? live.channels[rule.name]
-                                    : undefined
-                                  : Object.hasOwn(live.shared, key)
-                                    ? live.shared[key]
-                                    : undefined;
-                              persisted[key] =
-                                override !== undefined ? override : viewMeta.state[key];
-                            }
-                            return persisted;
-                          };
-                          const saveWrite = async (
-                            { patch = {}, reset = [] }: BridgeWrite,
-                            opts?: { keepalive?: boolean },
-                          ): Promise<SavePatchOutcome> => {
-                            if (!saveViewState) return { status: "refused" };
-                            const writes: { key: string; value?: unknown; reset: boolean }[] = [
-                              ...reset.map((key) => ({ key, reset: true })),
-                              ...Object.entries(patch).map(([key, value]) => ({
-                                key,
-                                value,
-                                reset: false,
-                              })),
-                            ];
-                            let last: SavePatchOutcome = { status: "ok" };
-                            for (let i = 0; i < writes.length; i += 16) {
-                              const chunk = writes.slice(i, i + 16);
-                              const sets = chunk.filter((write) => !write.reset);
-                              const resets = chunk.filter((write) => write.reset);
-                              // `latest$` holds the newest revision with this mount's code
-                              // and generations: a title change keeps the mount and its
-                              // right to write, a remount leaves it behind.
-                              last = await saveViewState(
-                                {
-                                  view_id: plan.view.view_id,
-                                  view_revision: latest$.value.view.revision,
-                                  ...(sets.length && {
-                                    patch: Object.fromEntries(
-                                      sets.map(({ key, value }) => [key, value]),
-                                    ),
-                                  }),
-                                  ...(resets.length && { reset: resets.map(({ key }) => key) }),
-                                },
-                                opts,
-                              );
-                              if (last.status !== "ok") return last;
-                            }
-                            return last;
-                          };
-                          if (persistedKeys.length > 0 && saveViewState && !card) {
-                            stateBridge = createViewStateBridge({
+                          if (persistedKeys.length > 0 && writeViewState && !card) {
+                            stateWriter = createViewStateWriter({
+                              viewMeta,
                               persistence: viewMeta.persistence,
-                              canWrite: true,
-                              send: saveWrite,
-                              onSettled: (reason, liveState, ackSeq) => {
-                                if (reason === "ack") {
-                                  // The answer and the synced document arrive in either
-                                  // order. Skipped keys take the newer of the two.
-                                  const latestStateSeq = latestStateDoc?.seq ?? 0;
-                                  const ackIsNewest =
-                                    liveState && ackSeq !== undefined && ackSeq >= latestStateSeq;
-                                  pushPersisted(
-                                    ackIsNewest
-                                      ? persistedFromLiveState(liveState)
-                                      : effectiveViewModelState(latestStateDoc, viewMeta).persisted,
-                                    true,
-                                  );
-                                  return;
-                                }
-                                pushRemoteState(latestStateDoc);
+                              host: writeViewState,
+                              onWriteStart: () => {
+                                writingLocal = true;
+                              },
+                              onWriteEnd: () => {
+                                writingLocal = false;
+                              },
+                              onRejected: () => {
+                                // The frame already mutated its local model before save_changes().
+                                // Restore the last accepted values when local validation refuses it.
+                                pushPersisted(
+                                  effectiveViewModelState(latestStateDoc, viewMeta).persisted,
+                                );
                               },
                             });
-                            onPageHide = () => stateBridge?.flush({ unloading: true });
+                            writeViewState.registerWriter?.(stateWriter, controller.signal);
+                            onPageHide = () => stateWriter?.flush();
+                            onVisibilityChange = () => {
+                              if (doc.visibilityState === "hidden") stateWriter?.flush();
+                            };
                             doc.defaultView?.addEventListener("pagehide", onPageHide);
+                            doc.addEventListener("visibilitychange", onVisibilityChange);
                           }
                           let currentDirtyKeys = initialEffective?.dirtyKeys ?? [];
                           const updateResetButton = () => {
@@ -1110,7 +1058,7 @@ export function mount(
                               resetStateButton.hidden = true;
                               return;
                             }
-                            if (saveViewState) {
+                            if (writeViewState) {
                               localBadge.hidden = true;
                               resetStateButton.title = "Reset shared view state to defaults";
                               resetStateButton.setAttribute(
@@ -1144,25 +1092,20 @@ export function mount(
                           };
                           updateResetButton();
                           resetStateButton.onclick =
-                            saveViewState && !card
+                            writeViewState && !card
                               ? () => {
-                                  // An edit still on its way isn't in the synced document,
-                                  // so its key isn't dirty there yet.
+                                  // An edit buffered in the coalesce window isn't in `pages.state`
+                                  // yet, so include keys held locally by `stateWriter`.
                                   const keys = persistedKeys.filter(
                                     (key) =>
                                       currentDirtyKeys.includes(key) ||
-                                      stateBridge?.hasLocalKey(key),
+                                      stateWriter?.hasLocalKey(key),
                                   );
                                   if (keys.length === 0) return;
-                                  if (!stateBridge) {
-                                    void saveWrite({ reset: keys });
-                                    return;
-                                  }
-                                  // The frame still shows the edits this drops. The reset's
-                                  // answer puts the defaults back, even for a key the host
-                                  // never stored and so won't sync a change for.
-                                  for (const key of keys) skippedRemote.add(key);
-                                  stateBridge.reset(keys);
+                                  stateWriter?.reset(keys);
+                                  const defaults: Record<string, unknown> = {};
+                                  for (const key of keys) defaults[key] = viewMeta.state[key];
+                                  outputHandle?.setState(defaults);
                                 }
                               : canLocalSave
                                 ? () => {
@@ -1203,10 +1146,10 @@ export function mount(
                             libraryOrigin,
                             runtime: frameRuntime,
                             hostContext: currentHostContext(),
-                            ...(stateBridge
+                            ...(stateWriter
                               ? {
                                   persistedKeys,
-                                  onStateSave: (patch) => stateBridge?.propose(patch),
+                                  onStateSave: (patch) => stateWriter?.propose(patch),
                                 }
                               : canLocalSave
                                 ? {

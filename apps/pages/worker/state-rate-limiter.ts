@@ -18,12 +18,12 @@ export interface StateRateLimits {
 }
 
 export const DEFAULT_STATE_RATE_LIMITS: Readonly<StateRateLimits> = Object.freeze({
-  viewRate: 5,
-  viewBurst: 10,
-  principalRate: 10,
-  principalBurst: 20,
-  pageRate: 30,
-  pageBurst: 60,
+  viewRate: 15,
+  viewBurst: 30,
+  principalRate: 25,
+  principalBurst: 50,
+  pageRate: 60,
+  pageBurst: 120,
 });
 
 export class StateRateLimiter {
@@ -37,13 +37,10 @@ export class StateRateLimiter {
     this.#page = { tokens: limits.pageBurst, lastMs: now };
   }
 
-  #consume(bucket: Bucket, rate: number, burst: number, now: number): boolean {
+  #refill(bucket: Bucket, rate: number, burst: number, now: number): void {
     const elapsed = Math.max(0, (now - bucket.lastMs) / 1000);
     bucket.tokens = Math.min(burst, bucket.tokens + elapsed * rate);
     bucket.lastMs = now;
-    if (bucket.tokens < 1) return false;
-    bucket.tokens -= 1;
-    return true;
   }
 
   #get(map: Map<string, Bucket>, key: string, burst: number, now: number): Bucket {
@@ -82,14 +79,30 @@ export class StateRateLimiter {
     target: string,
     now = Date.now(),
   ): "view" | "principal" | "page" | null {
-    const v = this.#get(this.#views, target, this.#limits.viewBurst, now);
-    const p = this.#get(this.#principals, principal, this.#limits.principalBurst, now);
-    const vOk = this.#consume(v, this.#limits.viewRate, this.#limits.viewBurst, now);
-    const pOk = this.#consume(p, this.#limits.principalRate, this.#limits.principalBurst, now);
-    const pageOk = this.#consume(this.#page, this.#limits.pageRate, this.#limits.pageBurst, now);
-    if (!vOk) return "view";
-    if (!pOk) return "principal";
-    if (!pageOk) return "page";
+    return this.chargeFrame(principal, [target], now);
+  }
+
+  /** Charge once per sync frame: principal and Page are charged once, and each
+   * distinct touched target (`view:<id>` or `"channels"`) is charged once. */
+  chargeFrame(
+    principal: string,
+    targets: readonly string[],
+    now = Date.now(),
+  ): "view" | "principal" | "page" | null {
+    const { viewBurst, viewRate, principalBurst, principalRate, pageBurst, pageRate } =
+      this.#limits;
+    const uniqueTargets = targets.length <= 1 ? targets : [...new Set(targets)];
+    const viewBuckets = uniqueTargets.map((t) => this.#get(this.#views, t, viewBurst, now));
+    const p = this.#get(this.#principals, principal, principalBurst, now);
+    this.#refill(this.#page, pageRate, pageBurst, now);
+    this.#refill(p, principalRate, principalBurst, now);
+    for (const v of viewBuckets) this.#refill(v, viewRate, viewBurst, now);
+    if (viewBuckets.some((v) => v.tokens < 1)) return "view";
+    if (p.tokens < 1) return "principal";
+    if (this.#page.tokens < 1) return "page";
+    for (const v of viewBuckets) v.tokens -= 1;
+    p.tokens -= 1;
+    this.#page.tokens -= 1;
     return null;
   }
 }
