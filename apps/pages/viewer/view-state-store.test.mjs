@@ -216,3 +216,104 @@ test("ViewStateClient full host snapshot overwrites confirmed state and clears d
   assert.deepEqual(client.ackedDoc?.values, {});
   client.close();
 });
+
+test("ViewStateClient.reset clears replica state without completing observables or breaking post-rekey writes", async () => {
+  const scheduler = new VirtualTimeScheduler();
+  const sent = [];
+  let ackedNotifications = 0;
+  const client = new ViewStateClient({
+    send: (r, op) => {
+      sent.push({ r, op });
+      return true;
+    },
+    scheduler,
+    writeAuthority: true,
+    onAckedChange: () => {
+      ackedNotifications++;
+    },
+  });
+
+  const seen = [];
+  let completed = false;
+  const sub = client.doc$.subscribe({
+    next: (doc) => seen.push(doc),
+    complete: () => {
+      completed = true;
+    },
+  });
+
+  // A waiter registered before reset stays pending and resolves true after post-reset seed.
+  const initialSeen = seen.length;
+  const preResetWaiter = client.whenReady();
+  client.reset();
+  assert.equal(seen.length, initialSeen);
+  assert.equal(ackedNotifications, 0);
+
+  // Seed, connect, commit a write that enters retry_waiting, then reset (simulating #rekey).
+  client.seed({ seq: 2, values: { [K_A]: "1" } });
+  assert.equal(await preResetWaiter, true);
+  client.onConnected(true);
+  client.onFrame({ t: "state", doc: DOC, seq: 2, values: { [K_A]: "1" } });
+  assert.equal(
+    client.commit({ view_id: "v", patch: { a: 2 } }, { sets: { [K_A]: "2" }, deletes: [] }),
+    true,
+  );
+  const firstR = sent[0].r;
+  client.onFrame({
+    t: "state",
+    doc: DOC,
+    r: firstR,
+    error: { code: "state_rate_limited", message: "slow down" },
+  });
+  assert.equal(client.hasPending(), true);
+  const settledPromise = client.whenSettled();
+
+  client.reset();
+  await settledPromise;
+  assert.equal(completed, false, "reset must not complete doc$");
+  assert.equal(client.isReady(), false);
+  assert.equal(client.hasPending(), false);
+  assert.equal(client.doc, undefined);
+  assert.equal(client.ackedDoc, undefined);
+
+  // A waiter registered before a second reset stays alive and resolves true once seeded.
+  const readyAcrossReset = client.whenReady();
+  const afterFirstResetSeen = seen.length;
+  const afterFirstResetAcked = ackedNotifications;
+  client.reset();
+  assert.equal(seen.length, afterFirstResetSeen);
+  assert.equal(ackedNotifications, afterFirstResetAcked);
+
+  // Flushing virtual timers must not resend the cancelled pre-reset retry.
+  scheduler.flush();
+  assert.equal(sent.length, 1);
+
+  client.seed({ seq: 1, values: { [K_A]: "10" } });
+  assert.equal(await readyAcrossReset, true);
+  assert.equal(client.isReady(), true);
+  assert.equal(client.doc?.values?.[K_A], "10");
+
+  // Reconnect + join snapshot + commit uses a strictly monotonic request id `r`.
+  client.onConnected(true);
+  client.onFrame({ t: "state", doc: DOC, seq: 1, values: { [K_A]: "10" } });
+  assert.equal(
+    client.commit({ view_id: "v", patch: { b: 5 } }, { sets: { [K_B]: "5" }, deletes: [] }),
+    true,
+  );
+  assert.equal(sent.length, 2);
+  assert.ok(sent[1].r > firstR, "nextR stays monotonic across reset");
+  assert.equal(client.doc?.values?.[K_B], "5");
+
+  // Terminal close resolves pending waiters false, completes doc$, and rejects reset/seed.
+  client.reset();
+  const waiterClosedByClose = client.whenReady();
+  client.close();
+  assert.equal(await waiterClosedByClose, false);
+  assert.equal(completed, true);
+  assert.equal(client.isReady(), false);
+  assert.equal(await client.whenReady(), false);
+  client.reset();
+  client.seed({ seq: 99, values: { [K_A]: "99" } });
+  assert.equal(client.isReady(), false);
+  sub.unsubscribe();
+});

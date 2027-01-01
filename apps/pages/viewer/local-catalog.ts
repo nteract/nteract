@@ -366,6 +366,7 @@ export async function retireLocalPage(
     drafts,
     grant,
     revision,
+    expectAbsent,
     comments_snapshot: commentsSnapshot,
     comments_document_id: commentsDocumentId,
   }: {
@@ -375,6 +376,7 @@ export async function retireLocalPage(
     drafts?: unknown[];
     grant?: string;
     revision?: number;
+    expectAbsent?: boolean;
     comments_snapshot?: string;
     comments_document_id?: string;
   } = {},
@@ -406,7 +408,8 @@ export async function retireLocalPage(
           !!previous &&
           !previous.deleted &&
           !previous.revoked &&
-          (order === 1 ||
+          (Boolean(expectAbsent) ||
+            order === 1 ||
             (order === null &&
               Boolean(previous.replicaKey) &&
               Boolean(grant) &&

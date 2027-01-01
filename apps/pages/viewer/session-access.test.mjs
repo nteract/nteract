@@ -926,3 +926,180 @@ for (const projection of ["offscreen", "pending", "ready"]) {
     );
   }
 }
+
+test("cold first open through real openConnection initializes the host-verified replica once and keeps viewState live", async (t) => {
+  for (const role of ["owner", "viewer"]) {
+    const canWrite = role === "owner";
+    const expectedKey = canWrite ? "1:writer" : "1:reader";
+    const pageId = crypto.randomUUID();
+    const documentId = "a".repeat(32);
+    const auth = authentication();
+    const server = A.change(
+      A.from(createPageData({ pageId, title: `Cold ${role}` })),
+      initializePage,
+    );
+    t.after(() => A.free(server));
+
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json({
+        identity: auth.identity,
+        access: access(role, 1, 1),
+        documentId,
+        serverSenderId: "host-1",
+        activityEpoch: "epoch-1",
+        syncUrl: "wss://pages.test/sync",
+        view_state: { seq: 1, values: { "channel/demo.total/1": "7" } },
+      }),
+    );
+
+    const session = new PageSession(pageId, {
+      authentication: auth,
+      refreshSession: async () => auth,
+    });
+    t.after(() => session.close());
+
+    const initializedKeys = [];
+    let released = 0;
+    const sent = [];
+    session.initializeLocal = async (key) => {
+      initializedKeys.push(key);
+      session.replicaKey = key;
+      session.backend = {
+        addConnection: () => {},
+        sendState: (docId, r, op) => {
+          sent.push({ docId, r, op });
+          return true;
+        },
+        close: async () => {},
+      };
+      session.repo = {
+        flush: async () => {},
+        find: async () => ({ doc: () => server, documentId, on() {} }),
+      };
+    };
+    session.releaseLocal = async () => {
+      released++;
+    };
+    session.queueSaved = () => {};
+    session.openPlainConnection = async () => {
+      session.viewState.onConnected(canWrite);
+    };
+
+    let completed = false;
+    let lastValue;
+    const state$ = canWrite ? session.viewState.doc$ : session.localViewState.doc$;
+    const sub = state$.subscribe({
+      next: (doc) => {
+        lastValue = doc?.values?.["channel/demo.total/1"];
+      },
+      complete: () => {
+        completed = true;
+      },
+    });
+    t.after(() => sub.unsubscribe());
+
+    await session.start();
+    clearInterval(session.presenceTimer);
+    session.viewState.onFrame({
+      t: "state",
+      doc: documentId,
+      seq: 1,
+      values: { "channel/demo.total/1": "7" },
+    });
+
+    assert.deepEqual(
+      initializedKeys,
+      [expectedKey],
+      `${role} cold open opens ${expectedKey} once without a throwaway reader replica`,
+    );
+    assert.equal(released, 0, `${role} cold open does not tear down an initial replica`);
+    assert.equal(completed, false, `${role} state stream stays open`);
+    assert.equal(session.viewState.isReady(), true);
+    assert.equal(lastValue, "7");
+
+    if (canWrite) {
+      assert.equal(
+        session.writeViewState.commit(
+          { view_id: "controls", patch: { total: 8 } },
+          { sets: { "channel/demo.total/1": "8" }, deletes: [] },
+        ),
+        true,
+      );
+      assert.equal(sent.length, 1);
+      assert.equal(lastValue, "8");
+    } else {
+      assert.equal(
+        session.localViewState.update((prev) => ({ ...prev, "channel/demo.total/1": "9" })),
+        true,
+      );
+      assert.equal(lastValue, "9");
+      assert.equal(sent.length, 0);
+    }
+  }
+});
+
+test("reset-marker cold open initializes once and advances the marker only when the grant key changes", async (t) => {
+  for (const scenario of [
+    { name: "unchanged grant", nextAccess: access("viewer", 2, 2), expectedKey: "2:reader" },
+    { name: "changed grant", nextAccess: access("editor", 3, 3), expectedKey: "3:writer" },
+  ]) {
+    const pageId = crypto.randomUUID();
+    const documentId = "b".repeat(32);
+    const auth = authentication();
+    const server = A.change(
+      A.from(createPageData({ pageId, title: scenario.name })),
+      initializePage,
+    );
+    t.after(() => A.free(server));
+
+    const previous = {
+      principal: auth.identity.principal,
+      page_id: pageId,
+      title: "Old",
+      document_id: documentId,
+      replicaKey: "1:writer",
+      access: access("editor", 1, 1),
+      snapshot: encodeSnapshot(A.save(server)),
+    };
+    await writeLocalPage(auth.identity, previous);
+    await prepareLocalPageReload(auth.identity, previous, access("viewer", 2, 2), "2:reader");
+    const markerBefore = await readLocalPage(auth.identity, pageId);
+    assert.equal(markerBefore?.resetReplica, true);
+    assert.equal(markerBefore?.replicaKey, "2:reader");
+
+    const session = new PageSession(pageId, {
+      authentication: auth,
+      refreshSession: async () => auth,
+    });
+    t.after(() => session.close());
+
+    const initializedKeys = [];
+    let released = 0;
+    session.initializeLocal = async (key) => {
+      initializedKeys.push(key);
+      session.replicaKey = key;
+      session.backend = { addConnection: () => {}, close: async () => {} };
+      session.repo = {
+        flush: async () => {},
+        find: async () => ({ doc: () => server, documentId, on() {} }),
+      };
+    };
+    session.releaseLocal = async () => {
+      released++;
+    };
+    session.queueSaved = () => {};
+    session.connect = async () => {
+      await session.acceptPageAccess(scenario.nextAccess);
+      session.connection = { documentId };
+    };
+
+    await session.start();
+    clearInterval(session.presenceTimer);
+
+    assert.deepEqual(initializedKeys, [scenario.expectedKey], scenario.name);
+    assert.equal(released, 0, `${scenario.name}: no throwaway release before first init`);
+    const after = await readLocalPage(auth.identity, pageId);
+    assert.equal(after?.replicaKey, scenario.expectedKey);
+    assert.equal(after?.resetReplica, undefined, "completed open replaces the reset marker");
+  }
+});

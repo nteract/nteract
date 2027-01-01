@@ -4,10 +4,12 @@
 import { NOTE_ID } from "./footnote-ref.ts";
 import { installMathRules } from "./markdown-math.ts";
 import { ICON_TAG, formatIconParam, parseIconTag } from "./icon-nodes.ts";
+import { componentSupportsWeight, validComponent } from "./component-catalog.ts";
 import {
   COMPONENT_TAG,
   MENTION_COMPONENT_TAG,
   formatComponentParam,
+  parseComponentParam,
   parseComponentTag,
 } from "./component-nodes.ts";
 import MarkdownIt from "markdown-it";
@@ -557,7 +559,6 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
     if (!env.pagesUsedDefinitions?.has(label)) lossy(env, "definition", offset);
   const marks = new Set([
     "link_open",
-    "strong_open",
     "em_open",
     "s_open",
     "pages_highlight_open",
@@ -604,17 +605,35 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
       cursor = at >= 0 && at < end ? at + 1 : cursor;
       return at >= 0 && at < end ? at : start;
     };
-    let depth = 0;
+    let strongDepth = 0;
+    let otherDepth = 0;
     const children = token.children ?? [];
     children.forEach((child, index) => {
       // Color and highlight tokens have nesting 0, so each close is matched by name.
-      if (marks.has(child.type)) depth++;
-      else if (marks.has(child.type.replace(/_close$/, "_open"))) depth--;
+      if (child.type === "strong_open") strongDepth++;
+      else if (child.type === "strong_close") strongDepth--;
+      else if (marks.has(child.type)) otherDepth++;
+      else if (marks.has(child.type.replace(/_close$/, "_open"))) otherDepth--;
+      const depth = strongDepth + otherDepth;
       if (child.type === "pages_inline_math" && depth > 0) lossy(env, "wrapped-math", find("$"));
       if (child.type === "pages_icon" && depth > 0) lossy(env, "wrapped-icon", find("<Icon"));
       if (child.type === "pages_invalid_icon") lossy(env, "invalid-icon", find("<Icon"));
-      if (child.type === "pages_component" && depth > 0)
-        lossy(env, "wrapped-component", find(child.markup));
+      if (child.type === "pages_component" && depth > 0) {
+        const component = parseComponentParam(child.content);
+        if (
+          otherDepth === 0 &&
+          strongDepth === 1 &&
+          component &&
+          componentSupportsWeight(component)
+        ) {
+          const weighted = component.attrs.weight
+            ? component
+            : validComponent({ ...component.attrs, weight: "bold", name: component.name });
+          if (weighted) child.content = formatComponentParam(weighted);
+        } else {
+          lossy(env, "wrapped-component", find(child.markup));
+        }
+      }
       if (child.type === "pages_invalid_component")
         lossy(env, "invalid-component", find(child.markup));
       if (child.type === "image" && depth > 0) lossy(env, "wrapped-image", find("!["));

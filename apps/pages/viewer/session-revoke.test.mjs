@@ -509,7 +509,7 @@ test("a re-grant opens the server's version, never the archived copy", async (t)
   t.after(() => session.close());
   await session.start();
   clearInterval(session.presenceTimer);
-  assert.deepEqual(keys, ["0:reader", "2:writer"], "the re-grant's replica, not the retired one");
+  assert.deepEqual(keys, ["2:writer"], "the re-grant's replica, not the retired one");
   assert.equal(session.hidden, false);
   assert.equal(session.phase$.snapshot().name, "open");
   assert.equal(session.canWrite, true);
@@ -1696,4 +1696,107 @@ test("a revoked Page doesn't open its sources document on reopen", async (t) => 
   assert.equal(session.sources.state$.snapshot().name, "retired", "a hidden Page opens nothing");
   assert.equal(session.sources.doc, undefined);
   assert.deepEqual(session.pageSources.snapshot(), {});
+});
+
+test("a cold-open 403 racing with a concurrent grant (higher or same generation) does not overwrite it", async (t) => {
+  browser(t);
+  for (const concurrent of [
+    {
+      label: "higher generation member grant",
+      replicaKey: "1:writer",
+      grant_revision: 1,
+      access: { role: "editor", generation: 1, revision: 1, canRead: true, canWrite: true },
+    },
+    {
+      label: "same-generation link/company reader grant",
+      replicaKey: "0:reader",
+      grant_revision: 0,
+      access: { role: "viewer", generation: 0, revision: 0, canRead: true, canWrite: false },
+    },
+  ]) {
+    const auth = authentication();
+    const pageId = crypto.randomUUID();
+    const newerDoc = A.change(
+      A.from(createPageData({ pageId, title: `Live (${concurrent.label})` })),
+      initializePage,
+    );
+    t.after(() => A.free(newerDoc));
+
+    // Tab 1 starts cold (nothing in IndexedDB yet). While its /api/connect 403 is
+    // in flight, Tab 2 opens under a valid grant and persists a live checkpoint.
+    t.mock.method(globalThis, "fetch", async () => {
+      await writeLocalPage(auth.identity, {
+        principal: auth.identity.principal,
+        page_id: pageId,
+        title: `Live (${concurrent.label})`,
+        document_id: "doc-live",
+        replicaKey: concurrent.replicaKey,
+        grant_revision: concurrent.grant_revision,
+        access: concurrent.access,
+        snapshot: encodeSnapshot(A.save(newerDoc)),
+      });
+      return Response.json(
+        { error: "Document access denied", code: "page_access_denied" },
+        { status: 403 },
+      );
+    });
+
+    const session = new PageSession(pageId, {
+      authentication: auth,
+      refreshSession: async () => auth,
+    });
+    t.after(() => session.close());
+    await assert.rejects(() => session.start(), /Document access denied/);
+    await session.closeSettled();
+
+    const after = await readLocalPage(auth.identity, pageId, { markers: true });
+    assert.equal(
+      after?.revoked,
+      undefined,
+      `stale cold-open 403 must not revoke ${concurrent.label}`,
+    );
+    assert.equal(after?.replicaKey, concurrent.replicaKey);
+    assert.equal(after?.title, `Live (${concurrent.label})`);
+  }
+});
+
+test("an unreadable stored copy (keyed or legacy keyless) followed by 403 still writes the revocation marker", async (t) => {
+  browser(t);
+  for (const variant of [
+    { label: "2:writer", replicaKey: "2:writer", grant_revision: 4 },
+    { label: "legacy keyless", replicaKey: undefined, grant_revision: undefined },
+  ]) {
+    const auth = authentication();
+    const pageId = crypto.randomUUID();
+    await writeLocalPage(auth.identity, {
+      principal: auth.identity.principal,
+      page_id: pageId,
+      title: `Corrupt local copy (${variant.label})`,
+      document_id: "doc-corrupt",
+      ...(variant.replicaKey ? { replicaKey: variant.replicaKey } : {}),
+      ...(variant.grant_revision !== undefined ? { grant_revision: variant.grant_revision } : {}),
+      access: { role: "editor", generation: 2, revision: 4, canRead: true, canWrite: true },
+      snapshot: "not-a-valid-snapshot",
+    });
+    t.mock.method(
+      globalThis,
+      "fetch",
+      respond(403, { error: "Document access denied", code: "page_access_denied" }),
+    );
+    const session = new PageSession(pageId, {
+      authentication: auth,
+      refreshSession: async () => auth,
+    });
+    t.after(() => session.close());
+    await session.start();
+    await session.closeSettled();
+
+    assert.equal(session.revoked, true);
+    const after = await readLocalPage(auth.identity, pageId, { markers: true });
+    assert.equal(
+      after?.revoked,
+      true,
+      `discarded ${variant.label} entry must be marked revoked on 403`,
+    );
+  }
 });

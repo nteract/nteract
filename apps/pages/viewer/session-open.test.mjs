@@ -139,6 +139,13 @@ test("a cold lookup's DOMException timeout retries only after its replica identi
     };
   });
   t.mock.method(PageSession.prototype, "connect", async function () {
+    await this.acceptPageAccess({
+      role: "viewer",
+      generation: 0,
+      revision: 0,
+      canRead: true,
+      canWrite: false,
+    });
     this.connection = { documentId: "remote-document" };
   });
   t.mock.method(PageSession.prototype, "queueSaved", () => {});
@@ -204,6 +211,13 @@ test("a TimeoutError outside the cold lookup's own deadline is not normalized fo
     };
   });
   t.mock.method(PageSession.prototype, "connect", async function () {
+    await this.acceptPageAccess({
+      role: "viewer",
+      generation: 0,
+      revision: 0,
+      canRead: true,
+      canWrite: false,
+    });
     this.connection = { documentId: "remote-document" };
   });
   let attempts = 0;

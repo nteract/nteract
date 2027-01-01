@@ -63,6 +63,7 @@ export type ViewStateClientEvent =
     }
   | { type: "frame"; frame: StateWireFrame }
   | { type: "retry_timer"; r: number }
+  | { type: "reset" }
   | { type: "close" };
 
 export type ViewStateClientEffect =
@@ -71,6 +72,8 @@ export type ViewStateClientEffect =
   | { type: "cancel_retry"; r: number }
   | { type: "cancel_all_retries" }
   | { type: "notify_ready" };
+
+const EMPTY_VALUES: Readonly<Record<string, string>> = Object.freeze({});
 
 export function initialViewStateClientState(options?: {
   writeAuthority?: boolean;
@@ -81,7 +84,7 @@ export function initialViewStateClientState(options?: {
     hostSupportsState: false,
     writeAuthority: options?.writeAuthority ?? false,
     confirmedSeq: 0,
-    confirmedValues: Object.freeze({}),
+    confirmedValues: EMPTY_VALUES,
     nextR: 1,
     pending: [],
     closed: false,
@@ -402,6 +405,27 @@ export function viewStateClientStep(
       return { state: { ...state, pending: flushed.pending }, effects: flushed.effects };
     }
 
+    case "reset": {
+      if (
+        !state.ready &&
+        !state.connected &&
+        !state.hostSupportsState &&
+        state.confirmedSeq === 0 &&
+        state.confirmedValues === EMPTY_VALUES &&
+        state.pending.length === 0
+      ) {
+        return { state, effects: [] };
+      }
+      const hadTimers = state.pending.some((e) => e.status === "retry_waiting");
+      return {
+        state: {
+          ...initialViewStateClientState({ writeAuthority: state.writeAuthority }),
+          nextR: state.nextR,
+        },
+        effects: hadTimers ? [{ type: "cancel_all_retries" }] : [],
+      };
+    }
+
     case "close": {
       const hadTimers = state.pending.some((e) => e.status === "retry_waiting");
       return {
@@ -544,6 +568,11 @@ export class ViewStateClient {
     const beforeNextR = this.#state.nextR;
     this.#dispatch({ type: "commit", op, sets: delta.sets, deletes: delta.deletes });
     return this.#state.nextR !== beforeNextR;
+  }
+
+  /** Drop replica-scoped state during rekey while keeping observables and ready waiters alive. */
+  reset(): void {
+    this.#dispatch({ type: "reset" });
   }
 
   close(): void {
