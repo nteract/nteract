@@ -5,4 +5,5 @@
 //! (`specs/verus/`) and audited with `cargo tree -p authsu-policy`.
 
 pub mod firstrun;
+pub mod outbox;
 pub mod registration;

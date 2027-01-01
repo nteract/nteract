@@ -1018,4 +1018,67 @@ mod tests {
             Err("invalid_json")
         );
     }
+
+    #[test]
+    fn neg_zero_integer_and_null_vec_elements() {
+        #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+        struct GoLike {
+            #[serde(default, deserialize_with = "super::null_as_zero_i64")]
+            n: i64,
+            #[serde(default, deserialize_with = "super::null_as_empty_vec")]
+            items: Vec<String>,
+        }
+
+        let got = decode_body::<GoLike>(br#"{"n":0,"items":["usb"]}"#, &ANY);
+        assert_eq!(
+            got.map_err(|e| e.code),
+            Ok(GoLike {
+                n: 0,
+                items: vec!["usb".to_owned()],
+            })
+        );
+
+        let outer_null = decode_body::<GoLike>(br#"{"n":null,"items":null}"#, &ANY);
+        assert_eq!(outer_null.map_err(|e| e.code), Ok(GoLike::default()));
+
+        for (name, input, want) in [
+            (
+                "neg zero -0",
+                br#"{"n":-0}"#.as_slice(),
+                "invalid_field_type",
+            ),
+            (
+                "float -0.0",
+                br#"{"n":-0.0}"#.as_slice(),
+                "invalid_field_type",
+            ),
+            (
+                "exp -0e0",
+                br#"{"n":-0e0}"#.as_slice(),
+                "invalid_field_type",
+            ),
+            ("invalid -00", br#"{"n":-00}"#.as_slice(), "invalid_json"),
+            (
+                "null in items",
+                br#"{"items":["usb",null]}"#.as_slice(),
+                "invalid_field_type",
+            ),
+            (
+                "int in items",
+                br#"{"items":[5]}"#.as_slice(),
+                "invalid_field_type",
+            ),
+        ] {
+            assert_eq!(
+                decode_body::<GoLike>(input, &ANY).map_err(|e| e.code),
+                Err(want),
+                "case {name:?}"
+            );
+        }
+
+        assert_eq!(
+            decode_body::<Sample>(br#"{"code":-0}"#, &SAMPLE_SCHEMA).map_err(|e| e.code),
+            Err("invalid_field_type")
+        );
+    }
 }

@@ -19,8 +19,10 @@ use thiserror::Error;
 
 pub use client::{Client, ClientFacts};
 pub use config::{
-    allowed_ui_origin, load_config, AppConfig, ConfigError, Env, Origin, OriginError, RelyingParty,
-    LOCAL_HOST, MAX_ORIGIN_LEN, MIN_SECRET_LEN, SECRET_FIRST_RUN, SECRET_HMAC, VAR_API_ORIGIN,
+    allowed_ui_origin, app_audience, decode_signing_key_der, load_config, load_signing_key_der,
+    AppConfig, ConfigError, Env, Origin, OriginError, RelyingParty, SigningKeyError,
+    DEVELOPMENT_APP_ORIGIN, LOCAL_HOST, MAX_ORIGIN_LEN, MAX_SIGNING_KEY_CHARS, MIN_SECRET_LEN,
+    PRODUCTION_APP_ORIGIN, SECRET_FIRST_RUN, SECRET_HMAC, SECRET_OAUTH_SIGNING_KEY, VAR_API_ORIGIN,
     VAR_UI_ORIGIN,
 };
 pub use email::{Email, CODE_INVALID_EMAIL, MAX_EMAIL_BYTES};

@@ -9,7 +9,7 @@ mod finish;
 mod preregister;
 
 pub use begin::{handle_begin, ROUTE_BEGIN};
-pub use finish::{handle_finish, ROUTE_FINISH};
+pub use finish::{handle_finish, handle_finish_with_notify, ROUTE_FINISH};
 pub use preregister::{handle_pre_register, ROUTE_PRE_REGISTER};
 
 use authsu_auth::RequestContext;

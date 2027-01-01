@@ -85,6 +85,17 @@ await writeFile(
           migrations_dir: "../migrations",
         },
       ],
+      queues: {
+        producers: [
+          {
+            queue: "authsu-sync",
+            binding: "SYNC_QUEUE",
+          },
+        ],
+      },
+      triggers: {
+        crons: ["*/10 * * * *"],
+      },
       vars: {
         API_ORIGIN: "http://localhost:8787",
         UI_ORIGIN: "http://localhost:3000",
