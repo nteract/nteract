@@ -27,11 +27,12 @@
 
 use crate::column_stats::{file_column_stats, ColumnFileStats, ParquetFileStats};
 use crate::footer_thrift::{read_raw_footer, RawFooter};
+use crate::page_sizes::{admit_pages, Refusal, Scope};
 use crate::store::{
     admit_parquet_footer, admit_parquet_footer_columns, append_batches_to_store, check_file_limit,
     collect_file_batches_into, empty_streaming_store, fixed_width_rows_within,
     minimum_fixed_width_bytes, next_handle, parquet_footer_rows, set_store_schema, with_stores,
-    FileLimits, FileUsage, PARQUET_BATCH_ROWS,
+    FileLimits, FileUsage,
 };
 use arrow::array::{Array, ArrayData, ArrayRef, BinaryViewArray, StringViewArray};
 use arrow::datatypes::DataType;
@@ -114,7 +115,7 @@ impl ParquetFile {
 /// Byte range of a column chunk, validated. The parquet crate keeps these as
 /// signed thrift values and `byte_range()` asserts on negatives, so a hostile
 /// footer must be rejected here rather than trapping the module.
-fn chunk_range(
+pub(crate) fn chunk_range(
     column: &parquet::file::metadata::ColumnChunkMetaData,
 ) -> Result<(u64, u64), String> {
     if column.data_page_offset() < 0 {
@@ -793,9 +794,21 @@ fn append_row_group(
         total_rows,
         reader,
     } = plan;
+    let scope = match overflow {
+        LimitOverflow::Error => Scope::Whole,
+        LimitOverflow::Truncate => Scope::Prefix,
+    };
+    let pages = Arc::new(reader.clone());
+    let groups = std::iter::once(index);
+    let batch_rows = match admit_pages(&pages, arrow.metadata(), groups, scope, limits, &usage) {
+        Ok(rows) => Some(rows),
+        // A preview that has rows already ends before this group.
+        Err(Refusal::TooLarge(_)) if overflow == LimitOverflow::Truncate && usage.rows > 0 => None,
+        Err(refusal) => return Err(refusal.into_message()),
+    };
     let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(reader, arrow.clone())
         .with_row_groups(vec![index])
-        .with_batch_size(PARQUET_BATCH_ROWS as usize);
+        .with_batch_size(batch_rows.unwrap_or(1));
     let (batches, budget) = match overflow {
         LimitOverflow::Error => {
             let batch_reader = builder.build().map_err(|e| e.to_string())?;
@@ -830,7 +843,14 @@ fn append_row_group(
                 builder
             };
             let batch_reader = builder.build().map_err(|e| e.to_string())?;
-            let collected = collect_budgeted_batches(batch_reader, limits, &mut usage)?;
+            let collected = if batch_rows.is_some() {
+                collect_budgeted_batches(batch_reader, limits, &mut usage)?
+            } else {
+                BudgetedBatches {
+                    batches: Vec::new(),
+                    stopped_by_bytes: wanted_rows > 0,
+                }
+            };
             let decoded_rows: u64 = collected
                 .batches
                 .iter()
@@ -890,7 +910,7 @@ pub fn parquet_close(file: u32) {
 
 /// A `ChunkReader` over a sparse set of byte ranges from a larger file.
 /// Reads must fall entirely inside one fetched range.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct RangeSetReader {
     file_len: u64,
     /// Sorted by offset, non-overlapping.
@@ -1010,7 +1030,7 @@ impl ChunkReader for RangeSetReader {
 mod tests {
     use super::*;
     use crate::column_stats::StatValue;
-    use crate::store::{free, get_cell_string, is_null, num_rows};
+    use crate::store::{free, get_cell_string, is_null, num_rows, PARQUET_BATCH_ROWS};
     use crate::test_footers::{
         annotated_root_footer, group_footer, int96_footer, parquet_with_footer_total,
         primitive_map_entry_footer, thrift_footer, ROOT_MAP_OR_LIST_ANNOTATIONS,
@@ -1293,6 +1313,54 @@ mod tests {
             .finish()
             .unwrap();
         out
+    }
+
+    #[test]
+    fn an_empty_row_group_with_no_bytes_appends_no_rows() {
+        use parquet::file::metadata::{FileMetaData, ParquetMetaDataWriter};
+        let column: ArrayRef = Arc::new(Int64Array::from_iter_values(0..8));
+        let batch = RecordBatch::try_from_iter([("n", column)]).unwrap();
+        let file = parquet_bytes(&batch, 8);
+        let start = file.len() - FOOTER_SIZE - footer_metadata_length(&file).unwrap();
+        let metadata =
+            ParquetMetaDataReader::decode_metadata(&file[start..file.len() - FOOTER_SIZE]).unwrap();
+        let group = metadata.row_group(0).clone();
+        let chunk = group.column(0).clone().into_builder();
+        let chunk = chunk
+            .set_num_values(0)
+            .set_total_compressed_size(0)
+            .set_total_uncompressed_size(0);
+        let group = group
+            .into_builder()
+            .set_num_rows(0)
+            .set_column_metadata(vec![chunk.build().unwrap()])
+            .build()
+            .unwrap();
+        let schema = metadata.file_metadata().schema_descr_ptr();
+        let empty = ParquetMetaData::new(
+            FileMetaData::new(1, 0, None, None, schema, None),
+            vec![group],
+        );
+        let mut out = file[..start].to_vec();
+        let mut tail = Vec::new();
+        ParquetMetaDataWriter::new(&mut tail, &empty)
+            .finish()
+            .unwrap();
+        out.extend_from_slice(&tail);
+
+        for truncate in [false, true] {
+            let handle = if truncate {
+                open_truncating(&out, limits()).unwrap()
+            } else {
+                open_from_tail(&out, 64, limits()).unwrap()
+            };
+            let store = create_store(handle).unwrap();
+            let ranges = row_group_ranges(handle, 0).unwrap();
+            assert_eq!(ranges[1], 0.0);
+            assert_eq!(append_row_group(handle, store, 0, &ranges, &[]), Ok(0));
+            free(store);
+            parquet_close(handle);
+        }
     }
 
     #[test]
@@ -1996,6 +2064,38 @@ mod tests {
         assert!(error.contains("cannot hold the first"), "{error}");
         assert_eq!(num_rows(store).unwrap(), 0);
         assert_eq!(retained_bytes(handle), 0);
+        free(store);
+        parquet_close(handle);
+    }
+
+    #[test]
+    fn truncate_reports_a_corrupt_page_after_rows_it_kept() {
+        let properties = parquet::file::properties::WriterProperties::builder()
+            .set_dictionary_enabled(false)
+            .set_max_row_group_size(4)
+            .build();
+        let column: ArrayRef = Arc::new(Int64Array::from_iter_values(0..8));
+        let batch = RecordBatch::try_from_iter([("n", column)]).unwrap();
+        let mut file = Vec::new();
+        let mut writer =
+            parquet::arrow::ArrowWriter::try_new(&mut file, batch.schema(), Some(properties))
+                .unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+
+        let handle = open_truncating(&file, limits()).unwrap();
+        let store = create_store(handle).unwrap();
+        let first = row_group_ranges(handle, 0).unwrap();
+        append_row_group(handle, store, 0, &first, &fetch_ranges(&file, &first)).unwrap();
+        let second = row_group_ranges(handle, 1).unwrap();
+        let mut data = fetch_ranges(&file, &second);
+        // A data page (field 1 is 0), then its decoded size as a zigzag
+        // varint, whose low bit is the sign.
+        assert_eq!(data[..3], [0x15, 0x00, 0x15]);
+        data[3] |= 1;
+        let error = append_row_group(handle, store, 1, &second, &data).unwrap_err();
+        assert!(error.contains("size is negative"), "{error}");
+        assert_eq!(num_rows(store).unwrap(), 4);
         free(store);
         parquet_close(handle);
     }
