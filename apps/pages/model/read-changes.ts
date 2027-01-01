@@ -134,9 +134,10 @@ function options(args: unknown): {
 }
 
 // A historical getCursor scans up to the requested offset. Older/imported
-// blocks can be much larger than today's append limit. Bound the temporary
-// key array and the cumulative work of individual lookups independently.
-const MAX_MARKER_KEY_LENGTH = 128 * 1024;
+// blocks can be much larger than today's append limit. Gate bulk reads on
+// UTF-16 length (zero-width marks can add keys), and budget direct scans
+// across all blocks in the historical projection.
+const MAX_BULK_TEXT_LENGTH = 128 * 1024;
 const MAX_CURSOR_SCAN_UNITS = 2 * 1024 * 1024;
 class CursorScanLimit extends Error {}
 
@@ -155,7 +156,7 @@ function markerCursors(
     if (scan.remaining < 0) throw new CursorScanLimit();
     return text.cursorAt;
   };
-  if (addresses.nodes.length < 8 || addresses.length > MAX_MARKER_KEY_LENGTH) return direct();
+  if (addresses.nodes.length < 8 || addresses.length > MAX_BULK_TEXT_LENGTH) return direct();
   const backend = A.getBackend(doc);
   const keys = backend.keys(text.objectId, A.getHeads(doc));
   const markers = new Map<number, A.Cursor>();

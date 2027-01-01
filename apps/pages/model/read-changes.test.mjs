@@ -465,6 +465,25 @@ test("oversized cursor scans request a new baseline without returning a partial 
   assert.deepEqual(read(live, A.getHeads(live)).changes, []);
 });
 
+test("direct cursor scans share one budget across historical blocks", () => {
+  // Each block exceeds the bulk-read threshold and costs about 1.33M
+  // prefix units. Either fits alone, but the pair exceeds the 2M budget.
+  const markdown = Array.from({ length: 20 }, () => "x".repeat(7000)).join("\n\n");
+  const one = page(markdown);
+  const two = A.change(A.clone(one), (draft) => {
+    draft.blocks.two = { position: new A.RawString("a1"), markdown };
+    richFromSource(draft, "two");
+  });
+  const live = A.change(two, (draft) => {
+    draft.title = "Updated";
+  });
+  assert.throws(() => read(live, A.getHeads(two)), errorCode(409, "resync_required"));
+  const single = A.change(one, (draft) => {
+    draft.title = "Updated";
+  });
+  assert.equal(read(single, A.getHeads(one)).title_changed, true);
+});
+
 test("replaced native text objects retain the original deletion cursors without a fork", (t) => {
   let doc = page();
   const before = A.getHeads(doc);
