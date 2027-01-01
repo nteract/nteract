@@ -216,6 +216,16 @@ def test_resolve_scribe_endpoint_local_tinker_and_overrides(
     assert org2 == ""
     assert eff2 == "low"
 
+    # Custom non-loopback endpoint never forwards Kilo credentials implicitly.
+    with pytest.raises(RuntimeError, match="Explicit API key required"):
+        resolve_scribe_endpoint(
+            "opus",
+            url_override="https://custom.example.com/v1",
+            model_override="custom-model",
+            kilo_token="k-secret",
+            kilo_org="org-1",
+        )
+
     # Kilo preset routes with kilo token/org.
     url3, model3, key3, org3, eff3 = resolve_scribe_endpoint(
         "opus", kilo_token="k-tok", kilo_org="org-1", effort="medium"
@@ -269,7 +279,7 @@ def test_voice_scribe_coordinator_inline_deltas_and_replay() -> None:
         ring.append(
             TranscriptEvent(
                 ts=1000.0 + i,
-                speaker="Kyle",
+                speaker="Alice",
                 text=f"Utterance number {i} about architecture",
             )
         )
@@ -344,12 +354,12 @@ def test_voice_scribe_coordinator_inline_deltas_and_replay() -> None:
     events = [
         TranscriptEvent(
             ts=1000.0,
-            speaker="Kyle",
+            speaker="Alice",
             text="Let's split the voice listener and background scribe.",
         ),
         TranscriptEvent(
             ts=1008.0,
-            speaker="Owen",
+            speaker="Bob",
             text="Yes, put that in the diagram so we can review it.",
             explicit_cue=True,
         ),
@@ -364,7 +374,7 @@ def test_voice_scribe_coordinator_inline_deltas_and_replay() -> None:
         if calls == 1:
             u_text = messages[-1]["content"]
             assert "<open_page" in u_text
-            assert "Kyle:" in u_text and "Owen:" in u_text
+            assert "Alice:" in u_text and "Bob:" in u_text
             return {
                 "choices": [
                     {

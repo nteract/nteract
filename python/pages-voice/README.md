@@ -22,9 +22,11 @@ uv pip install \
   "pages-voice @ git+https://github.com/nteract/nteract.git#subdirectory=python/pages-voice"
 ```
 
-## CLI Usage
+## Requirements & CLI Usage
 
-Both CLIs default to `PAGES_ORIGIN` or `https://pages.kiloapps.io` (override with `--origin`) and authenticate via `--pages-token` or standalone OAuth 2.1 (`~/.config/pages-harness/oauth.json`, mode `0600`). Live microphone capture on macOS requires `ffmpeg` (`avfoundation`); offline replay (`--replay-transcript`) and `--text-only` work on any platform.
+- **Platform:** POSIX (`macOS` / `Linux`; `pages_oauth` uses `fcntl` for credential file locking). Live microphone capture uses `ffmpeg` (`avfoundation` on macOS); `--replay-transcript` and `--text-only` work on macOS and Linux (still requiring Pages MCP access and a configured LLM endpoint).
+- **Credentials:** Pages auth defaults to `PAGES_ORIGIN` or `https://pages.kiloapps.io` (override with `--origin`) via `--pages-token` or standalone OAuth 2.1 (`~/.config/pages-harness/oauth.json`, mode `0600`). Model calls use `KILO_GATEWAY_API_KEY` / `~/.local/share/kilo/auth.json` (`--kilo-auth`), `OPENAI_BASE_URL` + `OPENAI_API_KEY`, or `--scribe-url` + `--scribe-api-key` (loopback servers require no key).
+- **Optional external tools:** `--stt local` and `--experimental-speak` shell out to an optional local `voice` CLI on `PATH`.
 
 ### Live Voice Scribe (`pages-voice-scribe`)
 

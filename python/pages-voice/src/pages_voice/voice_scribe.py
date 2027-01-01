@@ -483,6 +483,7 @@ class DualStreamGeminiTransport:
         self._threads: list[threading.Thread] = []
         self._procs_lock = threading.Lock()
         self._procs: list[subprocess.Popen[bytes]] = []
+        self._active_streams = 0
         self._clips = threading.Condition()
         self._closed = False
         self._clip_seq = 0
@@ -621,6 +622,7 @@ class DualStreamGeminiTransport:
                 proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             except FileNotFoundError as exc:
                 logger.error("ffmpeg binary not found for %s (%s): %s", speaker, device_spec, exc)
+                self._mark_stream_ended()
                 return
             except OSError as exc:
                 logger.warning("Failed to start ffmpeg for %s (%s): %s", speaker, device_spec, exc)
@@ -692,8 +694,17 @@ class DualStreamGeminiTransport:
                 return
             backoff = min(self.max_reconnect_backoff_s, backoff * 2.0)
 
+    def _mark_stream_ended(self) -> None:
+        with self._procs_lock:
+            self._active_streams = max(0, self._active_streams - 1)
+            none_left = self._active_streams == 0
+        if none_left and not self._stop.is_set():
+            self._q.put(None)
+
     def start(self) -> None:
         self._stop.clear()
+        with self._procs_lock:
+            self._active_streams = len(self.streams)
         for speaker, dev in self.streams:
             t = threading.Thread(target=self._capture_loop, args=(speaker, dev), daemon=True)
             t.start()
@@ -1680,8 +1691,13 @@ def resolve_scribe_endpoint(
         api_key = os.environ.get("OPENAI_API_KEY", "").strip()
         org_id = ""
     elif chosen_url and not api_url.startswith("https://api.kilo.ai/"):
-        api_key = os.environ.get("OPENAI_API_KEY", "").strip() or kilo_token
+        api_key = os.environ.get("OPENAI_API_KEY", "").strip()
         org_id = ""
+        if not api_key:
+            raise RuntimeError(
+                f"Explicit API key required for custom non-loopback endpoint {api_url!r}: "
+                "pass --scribe-api-key or set PAGES_SCRIBE_API_KEY / OPENAI_API_KEY."
+            )
     else:
         api_key, org_id = kilo_token, kilo_org
 

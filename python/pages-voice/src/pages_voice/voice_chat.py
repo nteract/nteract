@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 import wave
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -136,31 +137,44 @@ def strip_for_speech(text: str) -> str:
 def resolve_kilo_gateway_auth(
     profile: str = "kilo", auth_path: Path | None = None
 ) -> tuple[str, str, str]:
-    """Resolve `(api_url, api_key, org_id)` for `kilo` (`kilo-kilo`) or `anaconda` profile.
+    """Resolve `(api_url, api_key, org_id)` for Kilo Gateway or an explicit OpenAI-compatible URL.
 
-    Honors `KILO_GATEWAY_API_KEY` / `KILO_GATEWAY_BASE_URL` / `KILO_ORGANIZATION_ID`
-    when launched via `kilo-gateway-env`.
+    Provider credentials never cross boundaries:
+    - `KILO_GATEWAY_API_KEY` targets `KILO_GATEWAY_BASE_URL` (default Kilo Gateway).
+    - `OPENAI_API_KEY` is only used when `OPENAI_BASE_URL` is also set.
+    - Otherwise falls back to Kilo `auth.json` (`auth_path` or `~/.local/share/kilo/auth.json`).
     """
-    env_key = os.environ.get("KILO_GATEWAY_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
-    env_base = os.environ.get("KILO_GATEWAY_BASE_URL") or "https://ai-gateway.kilo.ai/api/v1"
-    env_org = os.environ.get("KILO_ORGANIZATION_ID") or ""
-    if env_key:
-        return f"{env_base.rstrip('/')}/chat/completions", env_key, env_org
+    del profile
+    kilo_key = os.environ.get("KILO_GATEWAY_API_KEY", "").strip()
+    kilo_base = (
+        os.environ.get("KILO_GATEWAY_BASE_URL", "").strip() or "https://ai-gateway.kilo.ai/api/v1"
+    )
+    kilo_org = os.environ.get("KILO_ORGANIZATION_ID", "").strip()
+    if kilo_key:
+        return f"{kilo_base.rstrip('/')}/chat/completions", kilo_key, kilo_org
 
-    if auth_path is not None:
-        resolved_path = auth_path
-    elif profile == "kilo":
-        resolved_path = Path.home() / ".kilo-profiles" / "kilo" / "data" / "kilo" / "auth.json"
-    else:
-        resolved_path = Path.home() / ".local" / "share" / "kilo" / "auth.json"
+    openai_base = os.environ.get("OPENAI_BASE_URL", "").strip()
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if openai_base:
+        if not openai_key and urllib.parse.urlparse(openai_base).hostname not in {
+            "127.0.0.1",
+            "localhost",
+            "::1",
+        }:
+            raise RuntimeError("OPENAI_API_KEY is required when OPENAI_BASE_URL is non-loopback.")
+        base = openai_base.rstrip("/")
+        url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+        return url, openai_key, ""
 
-    key, org = _load_kilo_auth(resolved_path)
+    key, org = _load_kilo_auth(auth_path)
     if not key:
+        target = auth_path or (Path.home() / ".local" / "share" / "kilo" / "auth.json")
         raise RuntimeError(
-            f"No Kilo Gateway key found in {resolved_path}. "
-            f"Run `kilo-{profile} auth login` or wrap with `kilo-gateway-env {profile} -- ...`."
+            f"No Kilo Gateway key found in {target}. "
+            "Set KILO_GATEWAY_API_KEY, pass --kilo-auth <path>, "
+            "or set OPENAI_BASE_URL + OPENAI_API_KEY."
         )
-    return f"{env_base.rstrip('/')}/chat/completions", key, org
+    return f"{kilo_base.rstrip('/')}/chat/completions", key, org
 
 
 def pcm16_to_wav_bytes(pcm: bytes, sample_rate: int = 16000) -> bytes:
@@ -494,12 +508,11 @@ def main(argv: list[str] | None = None) -> int:
         "--pages-token", default="", help="Optional explicit Pages MCP Bearer token"
     )
     parser.add_argument(
-        "--kilo-profile",
-        choices=["kilo", "anaconda"],
-        default="kilo",
-        help="Kilo Gateway profile for LLM calls (default: kilo)",
+        "--kilo-auth",
+        type=Path,
+        default=None,
+        help="Explicit Kilo auth.json path (default: ~/.local/share/kilo/auth.json)",
     )
-    parser.add_argument("--kilo-auth", type=Path, default=None, help="Explicit Kilo auth.json path")
     parser.add_argument(
         "--model",
         default="flash",
@@ -602,9 +615,7 @@ def main(argv: list[str] | None = None) -> int:
 
         refresh_fn = _refresh_own
 
-    api_url, api_key, org_id = resolve_kilo_gateway_auth(
-        profile=args.kilo_profile, auth_path=args.kilo_auth
-    )
+    api_url, api_key, org_id = resolve_kilo_gateway_auth(auth_path=args.kilo_auth)
     model_id = VOICE_CHAT_MODEL_PRESETS.get(args.model, args.model)
     model_fn = make_openai_scribe_call(
         api_url=api_url,
@@ -636,8 +647,7 @@ def main(argv: list[str] | None = None) -> int:
         "native-audio (WAV -> model)" if args.native_audio else "local-stt (voice converse)"
     )
     print(
-        f"[voice-chat] Connected to {origin}/p/{page_id} "
-        f"| model={model_id} ({args.kilo_profile}) | mode={mode_label}",
+        f"[voice-chat] Connected to {origin}/p/{page_id} | model={model_id} | mode={mode_label}",
         flush=True,
     )
     if not args.text_only:

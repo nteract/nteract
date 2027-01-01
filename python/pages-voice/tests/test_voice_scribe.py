@@ -773,7 +773,7 @@ time.sleep(30)
     assert t._procs == []
     assert t._q.get(timeout=1.0) is None
 
-    # Missing ffmpeg binary fails fast without spinning in reconnect backoff
+    # Missing ffmpeg binary fails fast AND terminates events() without hanging
     t_missing = voice.DualStreamGeminiTransport(
         streams=[("Room", ":1")],
         transcribe_fn=lambda wav, spk: "",
@@ -782,6 +782,7 @@ time.sleep(30)
     )
     t0 = time.monotonic()
     t_missing.start()
+    assert list(t_missing.events()) == []
     for th in t_missing._threads:
         th.join(timeout=2.0)
     assert not any(th.is_alive() for th in t_missing._threads)

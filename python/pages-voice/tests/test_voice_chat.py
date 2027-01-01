@@ -800,3 +800,39 @@ def test_model_request_effort(
         assert "temperature" not in payload
     else:
         assert payload["temperature"] == 0.2
+
+
+def test_resolve_kilo_gateway_auth_enforces_provider_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pages_voice import resolve_kilo_gateway_auth
+
+    for var in (
+        "KILO_GATEWAY_API_KEY",
+        "KILO_GATEWAY_BASE_URL",
+        "KILO_ORGANIZATION_ID",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    # OPENAI_API_KEY alone is NEVER forwarded to Kilo Gateway.
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-only")
+    with pytest.raises(RuntimeError, match="No Kilo Gateway key found"):
+        resolve_kilo_gateway_auth()
+
+    # OPENAI_BASE_URL + OPENAI_API_KEY targets the custom OpenAI endpoint cleanly.
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    url, key, org = resolve_kilo_gateway_auth()
+    assert url == "https://api.openai.com/v1/chat/completions"
+    assert key == "sk-openai-only"
+    assert org == ""
+
+    # KILO_GATEWAY_API_KEY takes precedence for Kilo Gateway.
+    monkeypatch.setenv("KILO_GATEWAY_API_KEY", "kg-key")
+    monkeypatch.setenv("KILO_ORGANIZATION_ID", "org-7")
+    url2, key2, org2 = resolve_kilo_gateway_auth()
+    assert url2 == "https://ai-gateway.kilo.ai/api/v1/chat/completions"
+    assert key2 == "kg-key"
+    assert org2 == "org-7"
