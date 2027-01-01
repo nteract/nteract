@@ -427,6 +427,71 @@ test("stateSeq advances monotonically across PlainSync browser writes and MCP se
   assert.equal(String(h.host.stateDoc().values[k]), "0.65");
 });
 
+// A final read alone cannot distinguish an untouched pair from a partial save
+// followed by a compensating write. Count committed pages.state changes too.
+for (const competingKey of ["label", "amount"]) {
+  test(`one guarded view patch saves both channels or neither when a peer changes ${competingKey}`, async (t) => {
+    const h = await stateHost(t);
+    const view_id = "review";
+    const initial = { label: "Draft", amount: 0 };
+    const saved = await saveView(h, view_id, {
+      state: initial,
+      persistence: {
+        label: { scope: "channel", name: "review.label", type: "string" },
+        amount: { scope: "channel", name: "review.amount", type: "number" },
+      },
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const read = async (host = h.host) => {
+      const result = await h.tool(host, "read_page", { view_id });
+      assert.equal(result.status, 200);
+      const channels = result.body.view.live_state.channels;
+      return { label: channels["review.label"], amount: channels["review.amount"] };
+    };
+    const update = (patch, expected) => ({ op: "set_view_state", view_id, patch, expected });
+    const pair = { label: "Review", amount: 13514 };
+    const before = stateSeq(h.host.stateDoc());
+    const split = await h.edit(h.host, [
+      update({ amount: pair.amount }, { amount: initial.amount }),
+      update({ label: pair.label }, { label: initial.label }),
+    ]);
+    assert.equal(split.status, 400);
+    assert.equal(stateSeq(h.host.stateDoc()), before);
+
+    const clean = await h.edit(h.host, [update(pair, initial)]);
+    assert.equal(clean.status, 200, JSON.stringify(clean.body));
+    const expected = await read();
+    assert.deepEqual(expected, pair);
+    assert.equal(stateSeq(h.host.stateDoc()), before + 1);
+
+    const peer = await h.connectPeer(h.host);
+    const value = competingKey === "label" ? "Second check" : 27500;
+    await peer.handle.change((doc) => {
+      doc.values[channelStateKey(`review.${competingKey}`)] = new A.ImmutableString(
+        JSON.stringify(value),
+      );
+    });
+    assert.equal((await peer.client.synchronizeTree(peer.stateDocId)).outcome, "complete");
+    const competing = { ...pair, [competingKey]: value };
+    assert.deepEqual(await read(), competing);
+    assert.equal(stateSeq(h.host.stateDoc()), before + 2);
+
+    // Check the stale key last, after the other key passed its guard.
+    const patch =
+      competingKey === "label"
+        ? { amount: 44306, label: "Approved" }
+        : { label: "Approved", amount: 44306 };
+    const rejected = await h.edit(h.host, [update(patch, expected)]);
+    assert.equal(rejected.status, 409);
+    assert.match(rejected.body.error, new RegExp(`"${competingKey}" changed`));
+    assert.deepEqual(await read(), competing);
+    assert.equal(stateSeq(h.host.stateDoc()), before + 2);
+    const restarted = h.page();
+    assert.deepEqual(await read(restarted), competing);
+    assert.equal(stateSeq(restarted.stateDoc()), before + 2);
+  });
+}
+
 test("stale generation writes over PlainSync are refused non-fatally and leave the socket open", async (t) => {
   const h = await stateHost(t);
   assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
