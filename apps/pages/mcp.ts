@@ -530,7 +530,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "read_asset",
-    "Inspect, preview or download a Page or Project asset or named source. Pass page_id or project_id, never both. Images return native content; large/unsupported previews return signed download URLs.",
+    "Inspect/preview/download one asset or source. Pass page_id or project_id + one asset_id or source_id (list sources: read_page sources:true). Images return native content; large previews return signed URLs.",
     {
       page_id: page,
       asset_id: string,
@@ -623,7 +623,7 @@ export const tools: McpToolDescriptor[] = [
   tool(
     "edit_page",
     "Atomic Page/Project edits (no H1 repeating title). Pass page_id or project_id, never both. /llms/editing.txt, /llms/views.txt.\n" +
-      "replace_match: match_text (plain text, no MD) + replacement|replacement_markdown (inline 1-line; blocks: replace_nodes); replace_nodes: {op, node_id, through_node_id?, markdown}.\n" +
+      "replace_match: node_id + match_text (plain text, no MD) + replacement|replacement_markdown (inline 1-line; blocks: replace_nodes); replace_nodes: {op, node_id, through_node_id?, markdown}.\n" +
       "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (no markdown). set_footnote: {op, note_id, markdown}.\n" +
       "set_source: {op, source_id, source_revision?, text|asset_id|derive|source_from:{project_id,source_id,revision:source_revision}, media_type} (source_revision required on update).\n" +
       "set_view: {op, view_id, title?, module|spec, data?, state?, persistence?, imports?, view_revision?} (solo; view_revision on update; /llms/figures.txt for Figure + FigureControls).\n" +
