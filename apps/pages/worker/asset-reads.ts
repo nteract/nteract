@@ -14,6 +14,7 @@ import { utf8Prefix } from "./host-support.ts";
 import { readImageBody } from "./image-assets.ts";
 
 export const ASSET_TEXT_MAX_BYTES = 64 * 1024;
+const SCOPE_HINT = "Keep the same page_id or project_id, never both.";
 export function assetReadArguments(args: Record<string, unknown>) {
   if (
     Object.keys(args).some(
@@ -27,14 +28,31 @@ export function assetReadArguments(args: Record<string, unknown>) {
           "max_bytes",
           "cursor",
         ].includes(k),
-    ) ||
-    Object.hasOwn(args, "asset_id") === Object.hasOwn(args, "source_id") ||
-    (Object.hasOwn(args, "asset_id") && !validAssetId(args.asset_id)) ||
-    (Object.hasOwn(args, "source_id") && !validSourceId(args.source_id))
+    )
   )
-    throw new HttpError(400, "Supply exactly one asset_id or source_id", "invalid_arguments");
+    throw new HttpError(400, "Unknown read_asset argument", "invalid_arguments");
+  const hasAsset = Object.hasOwn(args, "asset_id");
+  const hasSource = Object.hasOwn(args, "source_id");
+  if (hasAsset === hasSource)
+    throw new HttpError(
+      400,
+      `Supply exactly one asset_id or source_id. List sources with read_page(sources:true). ${SCOPE_HINT}`,
+      "invalid_arguments",
+    );
+  if (hasAsset && !validAssetId(args.asset_id))
+    throw new HttpError(
+      400,
+      `Invalid asset_id. Copy the asset_id from the upload or read_page response. For a named source, use source_id. ${SCOPE_HINT}`,
+      "invalid_arguments",
+    );
+  if (hasSource && !validSourceId(args.source_id))
+    throw new HttpError(
+      400,
+      `Invalid source_id. Copy the source_id from read_page(sources:true). ${SCOPE_HINT}`,
+      "invalid_arguments",
+    );
   if (args.source_revision !== undefined) {
-    if (!Object.hasOwn(args, "source_id"))
+    if (!hasSource)
       throw new HttpError(400, "source_revision requires source_id", "invalid_arguments");
     if (!validSourceRevision(args.source_revision))
       throw new HttpError(400, "Invalid source_revision", "invalid_arguments");
