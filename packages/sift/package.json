@@ -16,7 +16,8 @@
     "./style.css": "./src/style.css",
     "./handoff.css": "./src/handoff.css",
     "./sift.wasm": "./public/wasm/sift_wasm_bg.wasm",
-    "./wasm": "./public/wasm/sift_wasm.js"
+    "./wasm": "./public/wasm/sift_wasm.js",
+    "./compile-css": "./scripts/compile-css.mjs"
   },
   "publishConfig": {
     "main": "./lib/index.js",

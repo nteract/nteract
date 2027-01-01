@@ -143,6 +143,48 @@ test("fingerprint follows aliased shared UI primitives and notebook-tokens.css",
   assert.notEqual(sourceFingerprint(app, { root }).sha256, second.sha256);
 });
 
+test("fingerprint covers the source of Sift's generated stylesheet and WASM, not its npm CSV reader", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "pages-sift-fingerprint-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const app = path.join(root, "apps/pages");
+  const write = (file, value) => {
+    const absolute = path.join(root, file);
+    mkdirSync(path.dirname(absolute), { recursive: true });
+    writeFileSync(absolute, value);
+  };
+  write("apps/pages/package.json", "{}");
+  write("apps/pages/UPSTREAM.md", "");
+  write("apps/pages/viewer/csv.ts", 'import "@nteract/sift-csv";');
+  const inputs = [
+    "packages/sift/package.json",
+    "packages/sift/scripts/compile-css.mjs",
+    "packages/sift/src/table.ts",
+    "src/components/ui/popover.tsx",
+    "Cargo.lock",
+    "Cargo.toml",
+    "rust-toolchain.toml",
+    "crates/sift-wasm/Cargo.toml",
+    "crates/sift-wasm/src/store.rs",
+    "crates/nteract-predicate/Cargo.toml",
+    "crates/nteract-predicate/src/derive/mod.rs",
+  ];
+  for (const file of inputs) write(file, "");
+  // The binary is build output: hashing it would give one commit two build ids.
+  const generated = "packages/sift/public/wasm/sift_wasm_bg.wasm";
+  write(generated, "built");
+  assert.equal(sourceFingerprint(app, { root }).files["Cargo.lock"], undefined);
+
+  write("apps/pages/worker/sift.ts", 'import "@nteract/sift/wasm";');
+  let last = sourceFingerprint(app, { root });
+  assert.equal(last.files[generated], undefined);
+  for (const file of inputs) {
+    write(file, "// changed");
+    const next = sourceFingerprint(app, { root });
+    assert.notEqual(next.sha256, last.sha256, file);
+    last = next;
+  }
+});
+
 test("the build receipt lists every record storage mode the Worker opens", () => {
   assert.deepEqual([...RECORD_STORAGE_MODES], ["automerge"]);
   assert.deepEqual(PLAIN_STORAGE_FORMATS, ["doc-store-v2-host-actor-prefix"]);

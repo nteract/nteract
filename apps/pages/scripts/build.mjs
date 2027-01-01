@@ -7,6 +7,7 @@ import { checkerDefines, workerWasmPlugin } from "./worker-modules.mjs";
 import { mermaidSource } from "./browser-mermaid.mjs";
 import { wasmUrlDefine } from "./browser-wasm.mjs";
 import { siftCsvWasmPath, siftWasmPath } from "./browser-sift.mjs";
+import { ensureSiftWasm } from "./sift-wasm.mjs";
 import { formatsByType } from "../model/document-types.ts";
 import { sourceFingerprint, writeBuildReceipt } from "./source-fingerprint.mjs";
 import { OUTPUT_WORKER, releaseFilesOf } from "./stage-artifacts.mjs";
@@ -47,6 +48,7 @@ import { gzipSync } from "node:zlib";
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const dist = path.join(app, "dist");
+ensureSiftWasm();
 const expectedFingerprint = sourceFingerprint(app, { verifyInstalled: true }).sha256;
 // The Worker and viewer embed the same build id; shared/build-identity.ts
 // reads it. Keep the length aligned with writeBuildReceipt's build_id.

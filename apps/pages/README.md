@@ -145,7 +145,8 @@ and Revisions, and search appears when a Page has multiple sources. Run
 
 ## Run locally
 
-Use Node 22.18 or newer, Git and pnpm. Pages is a
+Use Node 22.18 or newer, Git, pnpm, and the Rust toolchain with `wasm-pack`
+([Contributing](../../CONTRIBUTING.md)). Pages is a
 package in the root pnpm workspace, so install from the repository root, then
 work from `apps/pages`:
 
@@ -158,7 +159,11 @@ pnpm run dev
 
 `pnpm install` installs the locked dependencies, including the pinned `workerd`
 that dev and the browser E2E run Pages on; without the filter it installs
-the whole workspace. Rebuild and restart dev after source changes. Dev
+the whole workspace. Pages uses `packages/sift` from this checkout, and its WASM
+is built, not committed. The build, typecheck and unit tests run
+`cargo xtask artifacts ensure sift` first, which compiles it when its Rust
+source changed and otherwise takes under a second. Rebuild and restart dev after
+source changes. Dev
 serves `http://localhost:9894`; `PAGES_PORT` picks another port.
 
 Several servers, such as one per worktree, can run at once. Give each its own
@@ -247,6 +252,9 @@ Any failure exits non-zero. `PAGES_E2E_RETRIES=1` reruns a failed suite once in
 a fresh fixture and reports a pass on retry as flaky; more flaky suites than
 `PAGES_E2E_MAX_FLAKY` (default 1) also fail the run. Each suite's result is
 appended to `results.jsonl` and `summary.json` as it finishes.
+
+The Pages workflows get Sift's WASM from `.github/actions/sift-wasm`, which
+caches it under a hash of its source. The release workflow compiles it instead.
 
 The Pages experiment workflow runs pnpm install, typecheck, the unit
 suite in shards, and the Pages build. One of its jobs builds and checks the

@@ -204,6 +204,14 @@ jobs:
               - "packages/output-frame/**"
               - "packages/session/**"
               - "packages/sharing-panel/**"
+              - "packages/sift/**"
+              - "crates/sift-wasm/**"
+              - "crates/nteract-predicate/**"
+              - "Cargo.lock"
+              - "Cargo.toml"
+              - "rust-toolchain.toml"
+              - ".github/actions/sift-wasm/**"
+              - ".github/actions/install-wasm-pack/**"
               - "src/components/ui/**"
               - "src/lib/utils.ts"
               - "src/styles/notebook-tokens.css"
@@ -448,6 +456,9 @@ jobs:
 
       - name: Install workspace dependencies for Pages
         run: pnpm install --frozen-lockfile --filter @nteract/pages...
+
+      - name: Put Sift's WASM in place
+        uses: ./.github/actions/sift-wasm
 
       - name: Typecheck Pages
         run: pnpm --dir apps/pages run typecheck
