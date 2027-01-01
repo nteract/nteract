@@ -1406,7 +1406,7 @@ try {
       .getByRole("link", { name: "Zeta loose note", exact: true }),
   ).toBeVisible();
   await alice.screenshot({ path: `${shots}/library-desktop-grouped-project.png` });
-  // Fold a Project group with a click and Loose Pages from the keyboard:
+  // Fold Loose Pages with a click and the Project from the keyboard:
   // their rows go, their counts stay, and the folds survive a reload.
   const groupToggle = (name) =>
     alice.locator(".library-group-toggle").filter({
@@ -1416,31 +1416,25 @@ try {
   const aliceCount = aliceGroup.locator(".library-group-count [aria-hidden=true]");
   await expect(aliceGroup).toHaveAttribute("aria-expanded", "true");
   const countOpen = await aliceCount.textContent();
-  await aliceGroup.click();
-  await expect(aliceGroup).toHaveAttribute("aria-expanded", "false");
-  await expect(rowLink("Alpha survey")).toBeHidden();
-  await expect(aliceCount).toHaveText(countOpen);
-  // A folded group's rows leave the tab order: Tab from its Show Project link
-  // reaches the next heading.
-  await alice
-    .locator(".library-group-heading")
-    .filter({ has: aliceGroup })
-    .getByRole("link", { name: `Show Project ${aliceProject.title}` })
-    .focus();
+  // Zeta has the latest edit. Folding its group takes its rows out of the tab order.
+  await groupToggle("Loose Pages").click();
+  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "false");
+  await expect(rowLink("Zeta loose note")).toBeHidden();
   await alice.keyboard.press("Tab");
-  await expect(groupToggle("Loose Pages")).toBeFocused();
+  await expect(aliceGroup).toBeFocused();
   assert.notEqual(
-    await groupToggle("Loose Pages").evaluate((element) => getComputedStyle(element).outlineStyle),
+    await aliceGroup.evaluate((element) => getComputedStyle(element).outlineStyle),
     "none",
     "a keyboard-focused heading shows its focus",
   );
   await alice.keyboard.press("Enter");
-  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "false");
-  await expect(rowLink("Zeta loose note")).toBeHidden();
+  await expect(aliceGroup).toHaveAttribute("aria-expanded", "false");
+  await expect(rowLink("Alpha survey")).toBeHidden();
+  await expect(aliceCount).toHaveText(countOpen);
   await alice.keyboard.press(" ");
-  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "true");
+  await expect(aliceGroup).toHaveAttribute("aria-expanded", "true");
   await alice.keyboard.press(" ");
-  await expect(groupToggle("Loose Pages")).toHaveAttribute("aria-expanded", "false");
+  await expect(aliceGroup).toHaveAttribute("aria-expanded", "false");
   await alice.mouse.move(0, 0);
   await still(alice);
   await alice.screenshot({ path: `${shots}/library-desktop-folded-light.png` });
@@ -1540,7 +1534,7 @@ try {
   await expect(alice.locator("html")).toHaveClass(/dark/);
   await expect(heading("Today")).toBeVisible({ timeout: 60000 });
   await groupControl("By Project").click();
-  await expect(heading("Shared with you")).toBeVisible();
+  await expect(heading("Loose Pages")).toBeVisible();
   await alice.screenshot({ path: `${shots}/library-desktop-dark.png` });
   await alice.emulateMedia({ colorScheme: "light" });
   // The shortcut opens on the grid, and the library's address drops it.
@@ -1562,7 +1556,7 @@ try {
   await expect(alice.locator(".index-grid")).toHaveCount(0);
   complete("?grid=1 opens the library on the grid");
   await alice.reload();
-  await expect(heading("Shared with you")).toBeVisible({ timeout: 60000 });
+  await expect(heading("Loose Pages")).toBeVisible({ timeout: 60000 });
   await expect(aliceDisplay.getByRole("button", { name: "List view" })).toHaveAttribute(
     "aria-pressed",
     "true",

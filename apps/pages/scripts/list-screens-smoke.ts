@@ -1,17 +1,17 @@
 // List screens E2E. One account goes from nothing, to one Page of each kind,
 // to many, and at each stage a real browser checks every list screen:
 //   1. Each starts with the Home link, then its heading, with no tab row and
-//      no Project chit bar: All Pages (/pages), a search, Shared with you
+//      no Project chit bar: Your Pages (/?show=owned), a search, Shared with you
 //      (/?show=shared), Loose Pages and Trash (/trash).
 //   2. Every screen has the dashboard's links (Home, Shared with you, Trash)
 //      with the current one marked, and each list's Home link returns.
 //   3. The header's New menu makes Pages and Projects; no list head does.
-//   4. All Pages keeps the list display and By Project, whose loose group is
+//   4. Your Pages keeps the list display and By Project, whose loose group is
 //      "Loose Pages". Shared with you offers no By Project.
 //   5. Trash opens from its address, survives a reload and Back leaves it.
 //   6. A Project filter (/pages?project=<id>) still opens from its address.
 //   7. An address that names nothing lands on Home with the notice.
-//   8. Sort is two segments on All Pages, Loose Pages and a search: a choice
+//   8. Sort is two segments on Your Pages, Loose Pages and a search: a choice
 //      is in the address and Back restores the other.
 //   9. Nothing overflows sideways at 390px.
 //  10. Shared with you shows its Pages by person: two local accounts share
@@ -185,7 +185,7 @@ try {
       await view.goto(`${origin}/?show=owned`);
       if (counts.mine)
         await expect(main.locator(".library-list-note")).toHaveText(pages(counts.mine));
-      else await expect(main).toContainText("No Pages yet.");
+      else await expect(main).toContainText("You have no Pages yet. Start one from New.");
       await head("Your Pages");
       await shot("all-pages");
 
@@ -548,7 +548,7 @@ try {
   for (const project of projects) {
     await expect(view.locator(`main.library-home a[href="/?project=${project}"]`)).toHaveCount(1);
   }
-  complete("All Pages groups by Project and lists; a Project filter and a bad address still open");
+  complete("Your Pages groups by Project and lists; a Project filter and a bad address still open");
 
   assert.deepEqual(report.errors, [], `unexpected pageerrors: ${report.errors.join("; ")}`);
   report.cleaned = true;

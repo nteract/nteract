@@ -83,8 +83,8 @@ const signIn = (email, viewport = { width: 1280, height: 900 }, options = {}) =>
     onError: (error) => report.errors.push(`${email}: ${error.stack}`),
   });
 
-async function openGrid(page) {
-  await page.goto(`${origin}/pages?grid=1`);
+async function openGrid(page, path = "/?grid=1") {
+  await page.goto(`${origin}${path}`);
   await page.evaluate(() => {
     localStorage.setItem("nteract.pages.view", "grid");
   });
@@ -287,7 +287,7 @@ try {
     { pageId, hash: image.card_hash },
   );
   assert.ok([403, 415].includes(memberUpload), String(memberUpload));
-  await openGrid(alice);
+  await openGrid(alice, "/?show=shared&group=none&grid=1");
   const memberCard = card(alice, TITLE).locator('img.page-card-image[data-theme="light"]');
   await expect(memberCard).toBeVisible({ timeout: 30000 });
   await expect.poll(() => memberCard.evaluate((img) => img.naturalWidth)).toBe(640);
@@ -302,8 +302,8 @@ try {
   await shoot(alice, "card-images-member.png");
   complete("The member's grid shows the image");
 
-  // Hold the first answer across a full navigation. The shared slot can
-  // paint from IndexedDB, but the separate image record cannot.
+  // Shared with you keeps thumbnails but not rows on device. Only the
+  // skeleton can paint until the fresh listing confirms access.
   const reload = Promise.withResolvers();
   const holdReload = async (route) => {
     if (route.request().postDataJSON()?.operation === "list_pages") await reload.promise;
@@ -321,7 +321,7 @@ try {
     await alice.reload();
     assert.equal((await request).headers()["x-pages-card-theme"], undefined);
     await alice.clock.resume();
-    await expect(alice.locator(".index-card-held").first()).toBeVisible();
+    await expect(alice.locator('main [role="status"] .index-grid')).toBeVisible();
     await expect(card(alice, TITLE)).toHaveCount(0);
     await expect(alice.locator("img.page-card-image")).toHaveCount(0);
   } finally {
@@ -376,6 +376,7 @@ try {
   await expect(alice.locator("main").getByRole("heading", { level: 1 })).toContainText(
     "Shared with you",
   );
+  await expect(alice.locator("main")).toContainText("Nothing is shared with you yet.");
   await expect(card(alice, TITLE)).toHaveCount(0);
   const revoked = await fetchImage(alice, image.light);
   assert.ok([403, 404].includes(revoked.status), JSON.stringify(revoked));
@@ -682,7 +683,7 @@ try {
   });
   const aliceUploads = uploads(alice);
   await alice.emulateMedia({ colorScheme: "light" });
-  await openGrid(alice);
+  await openGrid(alice, "/?show=shared&group=none&grid=1");
   await expect.poll(() => shownWidth(alice), { timeout: 30000 }).toBe(1280);
   await alice.waitForTimeout(8000);
   assert.deepEqual(aliceUploads, []);
