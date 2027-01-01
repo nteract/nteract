@@ -37,6 +37,7 @@ import { commentThreads } from "../model/comments-doc.ts";
 import { collectSpanMentions } from "../model/mention-refs.ts";
 import { markerType } from "../model/node-registry.ts";
 import { extractMentionsFromText } from "../shared/mentions.ts";
+import { normalizeAgentSlug } from "../shared/agent-avatars.ts";
 import { memberRow, pageState } from "./authz.ts";
 
 /**
@@ -199,7 +200,10 @@ export function extractCommentMentions(
     if (authorPrincipal && found.length < COMMENT_INBOX_BOUNDS.mentions) {
       const embeds = collectSpanMentions(spans);
       for (const { owner, slug } of embeds.agents.values()) {
-        if (owner !== authorPrincipal || seen.has(slug)) continue;
+        // Only a canonical handle can reach `thread.last.mentions`; the
+        // recipient refuses anything else, stalling the whole push.
+        if (owner !== authorPrincipal || normalizeAgentSlug(slug) !== slug || seen.has(slug))
+          continue;
         seen.add(slug);
         found.push(slug);
         if (found.length >= COMMENT_INBOX_BOUNDS.mentions) break;

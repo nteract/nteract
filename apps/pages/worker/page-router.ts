@@ -470,7 +470,7 @@ async function pageProfileSubjects(
       if (typeof author?.actor?.id === "string" && author.actor.id.length > 0) {
         actors.add(normalizeAgentId(author.actor.id));
       }
-      if (isAgentAuthor(author) && typeof author?.principal === "string") {
+      if (isAgentAuthor(author) && !author?.actor?.id && typeof author?.principal === "string") {
         const label = agentProfileLabel({
           agentName: author.agent?.name,
           driver: author.driver,
