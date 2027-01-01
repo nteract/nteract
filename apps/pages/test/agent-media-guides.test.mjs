@@ -327,8 +327,6 @@ test("the plain-JavaScript recipes survive overlapping data changes and surface 
   }
 });
 
-// An agent reads the whole guide before its first view, so its length is a
-// cost every view pays. Raise the budget only as a decision about that cost.
 test("the views guide uses the local alias for useChannel and the global name for inline bindings", () => {
   const guide = mediaGuide("/llms/views.txt", origin);
   assert.ok(guide.includes('{"region":{"scope":"channel","name":"filters.region"}}'));
@@ -341,6 +339,8 @@ test("the views guide uses the local alias for useChannel and the global name fo
   assert.ok(guide.includes('patch:{value:"West"}'));
 });
 
+// An agent reads the whole guide before its first view, so its length is a
+// cost every view pays. Raise the budget only as a decision about that cost.
 test("the views guide fits its budget", () => {
   const guide = mediaGuide("/llms/views.txt", origin, { renderLinks: true });
   const words = guide.split(/\s+/).length;
