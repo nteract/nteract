@@ -69,6 +69,15 @@ const TOOL_CATALOG_BUDGET = 24_750;
 const SHARING_CATALOG_BUDGET = 26_250;
 const INSTRUCTIONS_BUDGET = 1_400;
 
+test("read_page points agents to live values and keeps authoring reads explicit", () => {
+  const read = tools.find((tool) => tool.name === "read_page");
+  assert.match(read.description, /live values.*projection: "annotated"/);
+  assert.match(
+    read.inputSchema.properties.projection.description,
+    /Omit projection for editable Markdown/,
+  );
+});
+
 test("set_source guidance distinguishes updates from new sources", () => {
   const edit = tools.find((tool) => tool.name === "edit_page");
   const source = edit.description.split("\n").find((line) => line.startsWith("set_source:"));
