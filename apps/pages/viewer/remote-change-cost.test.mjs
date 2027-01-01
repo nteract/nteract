@@ -167,6 +167,13 @@ test("a remote change costs work in the blocks it touched, never a whole-documen
   // Discovery and the socket, as the host answers them. Receipts fail
   // offline: the work counted is the browser's, before the network.
   t.mock.method(PageSession.prototype, "connect", async function () {
+    await this.acceptPageAccess({
+      role: "owner",
+      revision: 0,
+      generation: 0,
+      canRead: true,
+      canWrite: true,
+    });
     this.connection = { documentId, serverSenderId: h.hostId, peerProfiles: {} };
     const link = framePipe();
     h.accept(link.host, {

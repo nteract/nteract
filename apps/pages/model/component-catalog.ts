@@ -151,6 +151,12 @@ function attributeSpecs(name: string, attrs: ComponentAttrs) {
     : COMPONENTS[name];
 }
 
+/** Whether `component` declares a `weight` attribute (`Stat` or `Text`). */
+export function componentSupportsWeight(component: PageComponent): boolean {
+  const specs = attributeSpecs(component.name, component.attrs);
+  return !!specs && Object.hasOwn(specs, "weight");
+}
+
 /** Declared attributes in catalog order, then any others by name. */
 function ordered(name: string, attrs: Record<string, string>): ComponentAttrs {
   const declared = known(name) ? Object.keys(attributeSpecs(name, attrs)) : [];

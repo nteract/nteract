@@ -491,7 +491,8 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   },
   "wrapped-component": {
     name: "A component inside a link or formatting",
-    advice: 'Keep the tag outside links and formatting. Use weight="bold" on Stat or Text.',
+    advice:
+      'Keep the tag outside links and formatting (only **bold** around Stat or Text is accepted, or set weight="bold").',
   },
   "invalid-component": {
     name: "A component with a missing, unknown or invalid attribute",

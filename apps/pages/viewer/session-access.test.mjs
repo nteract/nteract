@@ -926,3 +926,102 @@ for (const projection of ["offscreen", "pending", "ready"]) {
     );
   }
 }
+
+test("cold first open initializes the host-verified replica once and keeps viewState live for editors and readers", async (t) => {
+  for (const role of ["owner", "viewer"]) {
+    const canWrite = role === "owner";
+    const expectedKey = canWrite ? "1:writer" : "1:reader";
+    const pageId = crypto.randomUUID();
+    const documentId = `doc-${role}`;
+    const auth = authentication();
+    const server = A.change(
+      A.from(createPageData({ pageId, title: `Cold ${role}` })),
+      initializePage,
+    );
+    const session = new PageSession(pageId, {
+      authentication: auth,
+      refreshSession: async () => auth,
+    });
+    t.after(() => session.close());
+
+    const initializedKeys = [];
+    let released = 0;
+    const sent = [];
+    session.initializeLocal = async (key) => {
+      initializedKeys.push(key);
+      session.replicaKey = key;
+      session.backend = {
+        sendState: (docId, r, op) => {
+          sent.push({ docId, r, op });
+          return true;
+        },
+        close: async () => {},
+      };
+      session.repo = {
+        flush: async () => {},
+        find: async () => ({ doc: () => server, documentId, on() {} }),
+      };
+    };
+    session.releaseLocal = async () => {
+      released++;
+    };
+    session.queueSaved = () => {};
+    session.connect = async () => {
+      await session.acceptPageAccess(access(role, 1, 1));
+      session.connection = { documentId };
+      session.viewState.seed({ seq: 1, values: { "channel/demo.total/1": "7" } });
+      session.viewState.onConnected(canWrite);
+      session.viewState.onFrame({
+        t: "state",
+        doc: documentId,
+        seq: 1,
+        values: { "channel/demo.total/1": "7" },
+      });
+    };
+
+    let completed = false;
+    let lastValue;
+    const state$ = canWrite ? session.viewState.doc$ : session.localViewState.doc$;
+    const sub = state$.subscribe({
+      next: (doc) => {
+        lastValue = doc?.values?.["channel/demo.total/1"];
+      },
+      complete: () => {
+        completed = true;
+      },
+    });
+    t.after(() => sub.unsubscribe());
+
+    await session.start();
+    clearInterval(session.presenceTimer);
+
+    assert.deepEqual(
+      initializedKeys,
+      [expectedKey],
+      `${role} cold open opens ${expectedKey} once without a throwaway reader replica`,
+    );
+    assert.equal(released, 0, `${role} cold open does not tear down an initial replica`);
+    assert.equal(completed, false, `${role} state stream stays open`);
+    assert.equal(session.viewState.isReady(), true);
+    assert.equal(lastValue, "7");
+
+    if (canWrite) {
+      assert.equal(
+        session.writeViewState.commit(
+          { view_id: "controls", patch: { total: 8 } },
+          { sets: { "channel/demo.total/1": "8" }, deletes: [] },
+        ),
+        true,
+      );
+      assert.equal(sent.length, 1);
+      assert.equal(lastValue, "8");
+    } else {
+      assert.equal(
+        session.localViewState.update((prev) => ({ ...prev, "channel/demo.total/1": "9" })),
+        true,
+      );
+      assert.equal(lastValue, "9");
+      assert.equal(sent.length, 0);
+    }
+  }
+});

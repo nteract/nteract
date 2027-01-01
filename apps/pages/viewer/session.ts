@@ -1393,12 +1393,13 @@ export class PageSession {
     if (!archiving()) throw Error("Page closed");
     return this.dispatch({ type: "checkpointOk" }).done;
   }
-  #release() {
+  async #release() {
     this.#stop();
+    this.viewState.close();
     this.sourceStore?.destroy();
     this.checkpointSnapshot = this.checkpointHeads = this.writtenCheckpoint = undefined;
     this.commentsCheckpointSnapshot = this.commentsCheckpointHeads = undefined;
-    return this.releaseLocal();
+    await this.releaseLocal();
   }
   /** Register a source of unsent comment drafts, which live only in the UI.
    * `read()` returns `{ kind, body, quote?, thread_id? }` entries; a
@@ -1570,10 +1571,15 @@ export class PageSession {
    * refusal's own revision when the host sent one: a checkpoint from a newer
    * grant stays. The live copy carries both documents: the Page and its
    * comments, unsent comments included. */
+  #storedReplicaKey?: string;
   retireLocal(reason: "access" | "deleted", live?: Recovery) {
     return retireLocalPage(this.identity, this.pageId, {
       reason,
-      grant: this.replicaKey,
+      grant:
+        this.replicaKey ??
+        this.localPage?.replicaKey ??
+        this.#storedReplicaKey ??
+        replicaKey(this.access, this.credentialCanWrite),
       revision: Number.isSafeInteger(this.access?.revision) ? this.access?.revision : undefined,
       snapshot: live?.snapshot,
       title: live?.title,
@@ -1583,12 +1589,14 @@ export class PageSession {
     });
   }
   async #rekey({ access, key }: Rekey) {
-    if (this.localPage?.resetReplica) {
+    if (this.localPage?.resetReplica && this.localPage.replicaKey !== key) {
       // Another grant change can race the replacement's fetch. Advance only
       // its empty reset marker, never import retired history into this key.
       this.localPage = await prepareLocalPageReload(this.identity, this.localPage, access, key);
     }
-    await this.releaseLocal();
+    if (this.replicaKey !== undefined || this.repo || this.backend || this.storage || this.local) {
+      await this.releaseLocal();
+    }
     if (!this.alive) return;
     await this.initializeLocal(key);
   }
@@ -2416,6 +2424,7 @@ export class PageSession {
     const stored = await readLocalPage(this.identity, this.pageId, {
       markers: true,
     });
+    this.#storedReplicaKey = stored?.replicaKey;
     // A marker (retireLocalPage) means this browser's copy is in the recovery
     // archive. Nothing local renders: the host decides, and a host-verified
     // open replaces an access marker.
@@ -2450,14 +2459,12 @@ export class PageSession {
     this.access =
       this.localPage?.access ?? (creation || this.localPage ? ownerAccess() : undefined);
     this.updateCapabilities();
-    await this.initializeLocal(
-      this.localPage?.replicaKey ?? replicaKey(this.access, this.credentialCanWrite),
-    );
     // Whether this replica opens with edits of its own the host hasn't
     // confirmed (local-edits.ts). Only that, never a receipt that was merely
     // outstanding, makes the status say Saving.
     let unconfirmed;
     if (creation) {
+      await this.initializeLocal(replicaKey(this.access, this.credentialCanWrite));
       const doc = A.change(
         A.from(createPageData({ pageId: this.pageId, title: creation.title })),
         (draft) => initializePage(draft),
@@ -2501,6 +2508,9 @@ export class PageSession {
       });
       unconfirmed = true;
     } else if (this.localPage && !this.localPage.resetReplica) {
+      await this.initializeLocal(
+        this.localPage.replicaKey ?? replicaKey(this.access, this.credentialCanWrite),
+      );
       // Merge the checkpoint before exposing a handle; this also retries any
       // prefix left by an interrupted local import.
       await this.storeCheckpoint(
@@ -4501,7 +4511,7 @@ export class PageSession {
       // The replica goes, and with it any comments, sources or view lookup.
       this.commentsOpen({ type: "close" });
       this.sources.close();
-      this.viewState.close();
+      this.viewState.reset();
       this.views.close();
       this.tables.close();
       this.repo = this.backend = this.storage = this.local = undefined;

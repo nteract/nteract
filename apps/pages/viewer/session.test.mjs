@@ -1049,3 +1049,35 @@ test("session tracks unsent plain view-state writes, preserves them during pause
   assert.equal(session.hasUnsentViewState(), false);
   assert.equal(session.viewState.doc?.values?.[key], undefined);
 });
+
+test("releaseLocal resets viewState for #rekey while terminal session.close completes doc$", async () => {
+  const session = new PageSession("fixture");
+  session.canWrite = true;
+  session.credentialCanWrite = true;
+  session.access = { canWrite: true, canComment: true };
+  session.connection = { documentId: "doc-1" };
+  session.updateCapabilities();
+
+  let completed = false;
+  const values = [];
+  const sub = session.viewState.doc$.subscribe({
+    next: (doc) => values.push(doc?.values?.["channel/demo.total/1"]),
+    complete: () => {
+      completed = true;
+    },
+  });
+
+  // Simulate #rekey() calling releaseLocal() before the replacement replica seeds viewState.
+  await session.releaseLocal();
+  assert.equal(completed, false, "releaseLocal must keep viewState.doc$ open across rekey");
+
+  session.viewState.seed({ seq: 1, values: { "channel/demo.total/1": "42" } });
+  assert.equal(session.viewState.isReady(), true);
+  assert.equal(values.at(-1), "42");
+
+  // Terminal close completes doc$ and marks viewState closed.
+  await session.close();
+  assert.equal(completed, true, "session.close completes viewState.doc$");
+  assert.equal(session.viewState.isReady(), false);
+  sub.unsubscribe();
+});

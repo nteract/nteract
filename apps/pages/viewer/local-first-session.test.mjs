@@ -1240,6 +1240,13 @@ test("a local copy with no readable checkpoint is discarded, and the Page opens 
   t.mock.method(PageSession.prototype, "queueSaved", () => {});
   // Discovery and the socket, as the host answers them.
   t.mock.method(PageSession.prototype, "connect", async function () {
+    await this.acceptPageAccess({
+      role: "owner",
+      revision: 0,
+      generation: 0,
+      canRead: true,
+      canWrite: true,
+    });
     this.connection = { documentId, serverSenderId: h.hostId, peerProfiles: {} };
     attach(this, h);
   });

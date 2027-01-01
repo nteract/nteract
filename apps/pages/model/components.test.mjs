@@ -88,9 +88,63 @@ test("authored components take only declared attributes and values", () => {
     assert.equal(parseComponentTag(tag), null, tag);
     assert.throws(() => parseAgentMarkdown(tag), tag);
   }
-  assert.throws(() => parseAgentMarkdown('**<Stat source="runs" column="pass" />**'));
+  assert.throws(() => parseAgentMarkdown('*<Stat source="runs" column="pass" />*'));
+  assert.throws(() => parseAgentMarkdown('***<Stat source="runs" column="pass" />***'));
+  assert.throws(() =>
+    parseAgentMarkdown('[<Stat source="runs" column="pass" />](https://example.com)'),
+  );
+  assert.throws(() =>
+    parseAgentMarkdown('[**<Stat source="runs" column="pass" />**](https://example.com)'),
+  );
+  assert.throws(() =>
+    parseAgentMarkdown('**<mark data-color="yellow"><Stat source="runs" column="pass" /></mark>**'),
+  );
+  assert.throws(() =>
+    parseAgentMarkdown(
+      '**<span data-text-color="green"><Stat source="runs" column="pass" /></span>**',
+    ),
+  );
+  assert.throws(() => parseAgentMarkdown('~~**<Stat source="runs" column="pass" />**~~'));
+  assert.throws(() => parseAgentMarkdown('**<Sparkline source="runs" column="pass" />**'));
+  assert.throws(() => parseAgentMarkdown('**<User id="user:kilo:ada" />**'));
+  assert.throws(() => parseAgentMarkdown('**<Agent id="agent:kilo:reviewer" />**'));
   assert.equal(validComponent({ name: "Stat", column: 'a"b' }), null);
   assert.equal(validComponent({ name: "Stat", column: { nested: true } }), null);
+});
+
+test("bold Markdown around Stat or Text desugars to weight=bold without altering default weight", () => {
+  assert.equal(
+    roundTrip('<Text channel="demo.team" /> and <Stat channel="demo.count" />'),
+    '<Text channel="demo.team" /> and <Stat channel="demo.count" />',
+  );
+  assert.equal(
+    roundTrip('**<Stat source="runs" column="pass" />**'),
+    '<Stat source="runs" column="pass" weight="bold" />',
+  );
+  assert.equal(
+    roundTrip('__<Stat source="runs" column="pass" />__'),
+    '<Stat source="runs" column="pass" weight="bold" />',
+  );
+  assert.equal(
+    roundTrip('**<Text channel="demo.team" color="accent" />**'),
+    '<Text channel="demo.team" weight="bold" color="accent" />',
+  );
+  assert.equal(
+    roundTrip('**<Text channel="demo.team" weight="bold" color="accent" />**'),
+    '<Text channel="demo.team" weight="bold" color="accent" />',
+  );
+  assert.equal(
+    roundTrip('**<Text channel="demo.team" weight="normal" />**'),
+    '<Text channel="demo.team" weight="normal" />',
+  );
+  assert.equal(
+    roundTrip('**Total: <Stat channel="demo.count" /> items**'),
+    '**Total:** <Stat channel="demo.count" weight="bold" /> **items**',
+  );
+  assert.equal(
+    roundTrip('| Metric |\n| --- |\n| **<Stat channel="demo.count" />** |'),
+    '| Metric |\n| --- |\n| <Stat channel="demo.count" weight="bold" /> |',
+  );
 });
 
 test("literal text that looks like a component stays text", () => {
