@@ -252,6 +252,24 @@ test("a Page lists its tables, and history names who and can be undone", async (
     assert.equal((await w.tool("ada", "edit_table", { table_id, ...bad })).code, "invalid_table");
 });
 
+test("a create replay on another Page gets a conflict, not a placement", async (t) => {
+  const w = world(t, { [A]: { ada: "write" }, [B]: { ada: "write" } });
+  const body = {
+    nonce: "fixed-nonce",
+    title: "T",
+    columns: [{ column_id: "name" }],
+    upsert_rows: [{ row_id: "a", cells: { name: "A" } }],
+  };
+  const first = await w.tool("ada", "edit_table", { page_id: A, ...body });
+  assert.equal(first.status, 200);
+  const same = await w.tool("ada", "edit_table", { page_id: A, ...body });
+  assert.equal(same.status, 200);
+  assert.equal(same.table_id, first.table_id, "a retry of the same create replays its receipt");
+  const replay = await w.tool("ada", "edit_table", { page_id: B, ...body });
+  assert.equal(replay.status, 409);
+  assert.equal(replay.code, "nonce_conflict");
+});
+
 test("a tab gets the table and each change, and nothing once its lease is over", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
   const w = world(t, { [A]: { ada: "write", rob: "read" }, [B]: { ada: "write" } });

@@ -431,11 +431,17 @@ export class LiveTable {
     return failure ?? missing();
   }
 
-  #receipt = async (request: Request, args: Record<string, unknown>, actor: TableActor) => {
+  #receipt = async (
+    request: Request,
+    args: Record<string, unknown>,
+    actor: TableActor,
+    keepPageId = false,
+  ) => {
     if (args.nonce === undefined) return undefined;
     if (!validNonce(args.nonce))
       throw new HttpError(400, "nonce must be 1–128 characters", "invalid_nonce");
-    const { nonce, page_id: _page, ...rest } = args;
+    const { nonce, page_id, ...rest } = args;
+    if (keepPageId && page_id !== undefined) (rest as Record<string, unknown>).page_id = page_id;
     return {
       key: `${actor.principal}\0${nonce}`,
       digest: await fingerprint(new URL(request.url).pathname, rest, {
@@ -482,7 +488,7 @@ export class LiveTable {
     if (!page.can_write)
       throw new HttpError(403, "You can read this Page but not change it", "table_read_only");
     const { page_limit: limit, ...sent } = args;
-    const receipt = await this.#receipt(request, sent, page.actor);
+    const receipt = await this.#receipt(request, sent, page.actor, true);
     if (!receipt) throw new HttpError(400, "nonce is required", "invalid_nonce");
     const life = this.store.life();
     if (life.name === "live") {
