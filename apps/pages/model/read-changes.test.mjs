@@ -435,6 +435,36 @@ test("dense historical blocks resolve marker cursors in bulk across marks and su
   assert.ok(cursor.mock.callCount() < 4);
 });
 
+test("large historical blocks keep exact marker ids without repeated prefix scans", (t) => {
+  const doc = page(
+    Array.from({ length: 128 }, (_, i) => `**${i}** ${"x".repeat(300)}`).join("\n\n"),
+  );
+  const heads = A.getHeads(doc);
+  const original = nodeAddresses(doc, "one");
+  const live = A.change(doc, (draft) => {
+    delete draft.blocks.one;
+  });
+  const cursor = t.mock.method(A.getBackend(live), "getCursor");
+  const delta = read(live, heads);
+  assert.deepEqual(
+    delta.changes.map((entry) => entry.node_id),
+    original,
+  );
+  assert.equal(cursor.mock.callCount(), 0);
+});
+
+test("oversized cursor scans request a new baseline without returning a partial delta", (t) => {
+  const doc = page(Array.from({ length: 100 }, () => "x".repeat(1400)).join("\n\n"));
+  const heads = A.getHeads(doc);
+  const live = A.change(doc, (draft) => {
+    draft.title = "New title";
+  });
+  const cursor = t.mock.method(A.getBackend(live), "getCursor");
+  assert.throws(() => read(live, heads), errorCode(409, "resync_required"));
+  assert.equal(cursor.mock.callCount(), 0);
+  assert.deepEqual(read(live, A.getHeads(live)).changes, []);
+});
+
 test("replaced native text objects retain the original deletion cursors without a fork", (t) => {
   let doc = page();
   const before = A.getHeads(doc);

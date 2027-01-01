@@ -4,7 +4,7 @@ import * as A from "@automerge/automerge/slim";
 import { orderedBlockIds } from "./order.ts";
 import { projectReadComments } from "./read-comments.ts";
 import { nodeFields } from "./read-content.ts";
-import { historicalText, MAX_FLOW_BLOCK_LENGTH, textPath } from "./richtext-format.ts";
+import { historicalText, textPath } from "./richtext-format.ts";
 import { blockAddresses } from "./node-addresses.ts";
 import { addressedNodeIds, nodeIds } from "./node-ids.ts";
 import { readableImageIds } from "./image-ids.ts";
@@ -133,16 +133,29 @@ function options(args: unknown): {
   };
 }
 
-// A historical getCursor walks the text up to the requested offset. For
-// dense blocks, read the sequence once. Cap the temporary key array by
-// limiting this path to ordinary flow blocks, not arbitrary imported text.
+// A historical getCursor scans up to the requested offset. Older/imported
+// blocks can be much larger than today's append limit. Bound the temporary
+// key array and the cumulative work of individual lookups independently.
+const MAX_MARKER_KEY_LENGTH = 128 * 1024;
+const MAX_CURSOR_SCAN_UNITS = 2 * 1024 * 1024;
+class CursorScanLimit extends Error {}
+
 function markerCursors(
   doc: A.Doc<PageDoc>,
   text: ReturnType<typeof historicalText>,
   addresses: ReturnType<typeof blockAddresses>,
+  scan: { remaining: number },
 ) {
-  if (addresses.nodes.length < 8 || addresses.length > MAX_FLOW_BLOCK_LENGTH * 2)
+  const direct = () => {
+    // Charge the whole block before the first scan. A large baseline can
+    // otherwise spend seconds resolving ids that will never be returned.
+    for (const { at } of addresses.nodes) {
+      if (at !== null) scan.remaining -= at + 1;
+    }
+    if (scan.remaining < 0) throw new CursorScanLimit();
     return text.cursorAt;
+  };
+  if (addresses.nodes.length < 8 || addresses.length > MAX_MARKER_KEY_LENGTH) return direct();
   const backend = A.getBackend(doc);
   const keys = backend.keys(text.objectId, A.getHeads(doc));
   const markers = new Map<number, A.Cursor>();
@@ -160,15 +173,18 @@ function markerCursors(
     while (i < keys.length) {
       const key = keys[i++];
       try {
-        if (backend.objInfo(key).type !== "map") return text.cursorAt;
+        if (backend.objInfo(key).type !== "map") break;
         markers.set(offset, key);
         break;
       } catch {
         // Scalar and mark keys are not object IDs.
       }
     }
-    if (!markers.has(offset)) return text.cursorAt;
+    if (!markers.has(offset)) return direct();
     offset++;
+  }
+  for (const { at } of addresses.nodes) {
+    if (at !== null && !markers.has(at)) return direct();
   }
   return (at: number) => markers.get(at) ?? text.cursorAt(at);
 }
@@ -185,6 +201,7 @@ export function nativeNodes(
   doc: A.Doc<PageDoc>,
   blockId: string,
   headings: { level: number; text: string }[] | null,
+  scan = { remaining: MAX_CURSOR_SCAN_UNITS },
 ): NativeNodeEntry[] | null {
   // Automerge joins path segments with "/". A block with that literal in
   // its key needs the whole-block projection: a root-path cursor could
@@ -200,9 +217,11 @@ export function nativeNodes(
   let ids;
   try {
     addresses = blockAddresses(spans);
-    const cursorAt = baseline ? markerCursors(doc, baseline, addresses) : undefined;
+    const cursorAt = baseline ? markerCursors(doc, baseline, addresses, scan) : undefined;
     ids = nodeIds(doc, blockId, tree, addressedNodeIds(doc, path, addresses, cursorAt));
-  } catch {
+  } catch (error) {
+    // Let the projection request a fresh baseline, even for unchanged text.
+    if (error instanceof CursorScanLimit) throw error;
     return null;
   }
   const entries: NativeNodeEntry[] = tree.nodes.map((node, i) => ({
@@ -271,10 +290,11 @@ export function nativeNodes(
 function index(doc: A.Doc<PageDoc>, historical = false): Map<string, IndexedBlockEntry> {
   const headings: { level: number; text: string }[] | null = historical ? null : [];
 
+  const scan = { remaining: MAX_CURSOR_SCAN_UNITS };
   const blocks: Map<string, IndexedBlockEntry> = new Map();
   for (const id of orderedBlockIds(doc)) {
     const block = doc.blocks[id];
-    const nodes = nativeNodes(doc, id, headings);
+    const nodes = nativeNodes(doc, id, headings, scan);
     blocks.set(id, { block, pageId: doc.page_id, nodes });
     // A block without node ids can contain headings, but has no native
     // identity. Do not invent a heading path across that boundary.
