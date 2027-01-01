@@ -1,4 +1,5 @@
 import type { BootPreview } from "./boot-preview.ts";
+import { createLocalViewState, type LocalViewState } from "./local-view-state.ts";
 import { browserSessionResponse, publicIdentity } from "./response-values.ts";
 import { exceptionMessage } from "./error-message.ts";
 import * as A from "@automerge/automerge";
@@ -733,6 +734,8 @@ export class PageSession {
    * archive: the host holds all of it, and this replica never changes it. */
   sources;
   viewState;
+  /** Tab-local view-state overlay used when this reader cannot write `pages.state`. */
+  localViewState: LocalViewState;
   /** The Page's source store over `sources`, once something reads it. */
   sourceStore?: PageSourceStore;
   /** The Page's view documents on this replica, read-only
@@ -889,6 +892,7 @@ export class PageSession {
       ...lookups,
       derive: async () => derivedDocumentId(await stateDocUuid(pageId)),
     });
+    this.localViewState = createLocalViewState(this.viewState.doc$);
     this.views = new ViewReplicas({
       ...lookups,
       pageId,

@@ -51,6 +51,12 @@ import { viewDependencies } from "../shared/view-dependencies.ts";
 import { fetchOutputAsset } from "./output-assets.ts";
 import { mountModuleOutput, readHostContext } from "@nteract/output-frame";
 import { createOutputTooltip } from "./output-tooltip.ts";
+import type { LocalViewState } from "./local-view-state.ts";
+import {
+  clearLocalView,
+  localViewOverrideStatus,
+  patchLocalView,
+} from "./local-view-state-view.ts";
 import { loadFrameRuntime } from "./frame-runtime.ts";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
 import { embedDiscussion } from "./embed-discussion.ts";
@@ -152,6 +158,7 @@ export type AnywidgetMountOptions = {
   saveViewState?:
     | ((request: StatePatchRequest, options?: { keepalive?: boolean }) => Promise<SavePatchOutcome>)
     | null;
+  localViewState?: LocalViewState | null;
   frameUrl?: string;
   mountOutput?: typeof mountModuleOutput;
   frameRuntime?: string | (() => string | Promise<string>);
@@ -313,6 +320,7 @@ export function mount(
     stateDoc$ = null,
     demandState = null,
     saveViewState = null,
+    localViewState = null,
     frameUrl = metaContent(container.ownerDocument, "pages-output-frame-url") ?? OUTPUT_FRAME_URL,
     mountOutput = mountModuleOutput,
     // Resolves with the frame runtime's text, which the output host's
@@ -369,6 +377,35 @@ export function mount(
     title.textContent = name;
     root.setAttribute("aria-label", name);
   }
+  const localBadge = doc.createElement("span");
+  localBadge.className = "pages-view-local-badge";
+  localBadge.setAttribute("data-editor-chrome", "");
+  localBadge.setAttribute("role", "status");
+  localBadge.title =
+    "You have view-only access. Changes stay in this tab and are not saved to the Page.";
+  const localBadgeIcon = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  localBadgeIcon.setAttribute("viewBox", "0 0 24 24");
+  localBadgeIcon.setAttribute("fill", "none");
+  localBadgeIcon.setAttribute("stroke", "currentColor");
+  localBadgeIcon.setAttribute("stroke-width", "2");
+  localBadgeIcon.setAttribute("stroke-linecap", "round");
+  localBadgeIcon.setAttribute("stroke-linejoin", "round");
+  localBadgeIcon.setAttribute("aria-hidden", "true");
+  const localBadgePath = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  localBadgePath.setAttribute(
+    "d",
+    "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0",
+  );
+  const localBadgeCircle = doc.createElementNS("http://www.w3.org/2000/svg", "circle");
+  localBadgeCircle.setAttribute("cx", "12");
+  localBadgeCircle.setAttribute("cy", "12");
+  localBadgeCircle.setAttribute("r", "3");
+  localBadgeIcon.append(localBadgePath, localBadgeCircle);
+  const localBadgeLabel = doc.createElement("span");
+  localBadgeLabel.textContent = "Only visible to you";
+  localBadge.append(localBadgeIcon, localBadgeLabel);
+  localBadge.hidden = true;
+  if (!card) header.append(localBadge);
   const resetStateButton = doc.createElement("button");
   resetStateButton.type = "button";
   resetStateButton.className = "pages-view-reset";
@@ -429,6 +466,10 @@ export function mount(
         ? "dark"
         : "light"
       : theme.getSnapshot().resolved;
+  const currentHostContext = () => ({
+    ...readHostContext(root, resolvedTheme()),
+    canSave: Boolean(saveViewState),
+  });
 
   let caption: HTMLParagraphElement | null = null;
   const cardWaiting = () => {
@@ -637,7 +678,7 @@ export function mount(
                       let changes: import("rxjs").Subscription | undefined;
                       // Presentation changes do not change code/input identity.
                       const appearance = theme.subscribe(() =>
-                        outputHandle?.setHostContext(readHostContext(root, resolvedTheme())),
+                        outputHandle?.setHostContext(currentHostContext()),
                       );
                       button.disabled = true;
                       button.hidden = true;
@@ -890,6 +931,7 @@ export function mount(
                           controller.signal.throwIfAborted();
                           recovery?.unsubscribe();
                           let stateSub: import("rxjs").Subscription | null = null;
+                          let localOverlaySub: import("rxjs").Subscription | null = null;
                           let releaseStateDemand: (() => void) | null = null;
                           let stateBridge: ReturnType<typeof createViewStateBridge> | null = null;
                           let onPageHide: (() => void) | null = null;
@@ -899,11 +941,13 @@ export function mount(
                             "abort",
                             () => {
                               stateSub?.unsubscribe();
+                              localOverlaySub?.unsubscribe();
                               stateBridge?.flush();
                               stateBridge?.close();
                               if (onPageHide)
                                 doc.defaultView?.removeEventListener("pagehide", onPageHide);
                               releaseStateDemand?.();
+                              localBadge.hidden = true;
                               resetStateButton.hidden = true;
                               resetStateButton.onclick = null;
                             },
@@ -915,10 +959,17 @@ export function mount(
                             hasPersistence && !card
                               ? writablePersistedKeys(viewMeta.persistence)
                               : [];
+                          const canLocalSave =
+                            !saveViewState &&
+                            Boolean(localViewState) &&
+                            persistedKeys.length > 0 &&
+                            !card;
+                          const activeStateDoc$ =
+                            !saveViewState && localViewState ? localViewState.doc$ : stateDoc$;
                           let latestStateDoc: ViewStateDocShape | undefined;
-                          if (hasPersistence && stateDoc$) {
+                          if (hasPersistence && activeStateDoc$) {
                             releaseStateDemand = demandState?.() ?? null;
-                            const initialSub = stateDoc$.pipe(take(1)).subscribe((d) => {
+                            const initialSub = activeStateDoc$.pipe(take(1)).subscribe((d) => {
                               latestStateDoc = d;
                             });
                             initialSub.unsubscribe();
@@ -1053,8 +1104,38 @@ export function mount(
                           }
                           let currentDirtyKeys = initialEffective?.dirtyKeys ?? [];
                           const updateResetButton = () => {
-                            resetStateButton.hidden =
-                              card || !saveViewState || currentDirtyKeys.length === 0;
+                            if (card || !hasPersistence) {
+                              localBadge.hidden = true;
+                              resetStateButton.hidden = true;
+                              return;
+                            }
+                            if (saveViewState) {
+                              localBadge.hidden = true;
+                              resetStateButton.title = "Reset shared view state to defaults";
+                              resetStateButton.setAttribute(
+                                "aria-label",
+                                "Reset shared view state to defaults",
+                              );
+                              resetStateButton.hidden = currentDirtyKeys.length === 0;
+                              return;
+                            }
+                            if (localViewState) {
+                              const status = localViewOverrideStatus(
+                                localViewState.currentOverlay(),
+                                viewMeta,
+                              );
+                              localBadge.hidden = !status.any;
+                              resetStateButton.title =
+                                "Discard your local changes and return to the Page's saved state";
+                              resetStateButton.setAttribute(
+                                "aria-label",
+                                "Discard your local changes and return to the Page's saved state",
+                              );
+                              resetStateButton.hidden = !status.writable;
+                              return;
+                            }
+                            localBadge.hidden = true;
+                            resetStateButton.hidden = true;
                           };
                           updateResetButton();
                           resetStateButton.onclick =
@@ -1078,7 +1159,11 @@ export function mount(
                                   for (const key of keys) skippedRemote.add(key);
                                   stateBridge.reset(keys);
                                 }
-                              : null;
+                              : canLocalSave
+                                ? () => {
+                                    if (localViewState) clearLocalView(localViewState, viewMeta);
+                                  }
+                                : null;
                           // A card's frame mounts in the caller's own
                           // document, not the card's: the card shell is a
                           // same-origin child iframe, and the bootstrap
@@ -1104,11 +1189,21 @@ export function mount(
                             frameUrl,
                             libraryOrigin,
                             runtime: frameRuntime,
-                            hostContext: readHostContext(root, resolvedTheme()),
-                            ...(stateBridge && {
-                              persistedKeys,
-                              onStateSave: (patch) => stateBridge?.propose(patch),
-                            }),
+                            hostContext: currentHostContext(),
+                            ...(stateBridge
+                              ? {
+                                  persistedKeys,
+                                  onStateSave: (patch) => stateBridge?.propose(patch),
+                                }
+                              : canLocalSave
+                                ? {
+                                    persistedKeys,
+                                    onStateSave: (patch) => {
+                                      if (localViewState)
+                                        patchLocalView(localViewState, viewMeta, patch);
+                                    },
+                                  }
+                                : {}),
                             ...(hostTooltip && {
                               onTooltip(tooltip) {
                                 if (controller.signal.aborted || done) return;
@@ -1147,10 +1242,15 @@ export function mount(
                             plan: AnywidgetPlan;
                             names: readonly string[];
                           } = { plan, names: [] };
-                          if (hasPersistence && stateDoc$) {
-                            stateSub = stateDoc$.subscribe((nextDoc) => {
+                          if (hasPersistence && activeStateDoc$) {
+                            stateSub = activeStateDoc$.subscribe((nextDoc) => {
                               latestStateDoc = nextDoc;
                               pushRemoteState(nextDoc);
+                            });
+                          }
+                          if (!saveViewState && localViewState && hasPersistence && !card) {
+                            localOverlaySub = localViewState.overlay$.subscribe(() => {
+                              updateResetButton();
                             });
                           }
                           changes = latest$

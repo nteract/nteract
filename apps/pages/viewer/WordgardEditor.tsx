@@ -274,6 +274,7 @@ export type WordgardReplica = {
     >;
     demand: () => () => void;
   } | null;
+  localViewState?: import("./local-view-state.ts").LocalViewState | null;
   saveViewState?: (
     request: import("../shared/view-state.ts").StatePatchRequest,
     options?: { keepalive?: boolean },
@@ -742,7 +743,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
         wordgardComponents({
           sources: replica.pageSources ?? null,
           stateDoc$: viewState
-            ? defer(() => viewState.doc$.pipe(finalize(viewState.demand())))
+            ? defer(() =>
+                (replica.localViewState?.doc$ ?? viewState.doc$).pipe(finalize(viewState.demand())),
+              )
             : null,
         }),
         // Every view node draws its chart from the Page's view and source

@@ -9,6 +9,9 @@ import {
   reduceSteps,
 } from "./component-data.ts";
 import { componentView$, drawComponent } from "./wordgard-components.ts";
+import { createLocalViewState } from "./local-view-state.ts";
+import { clearLocalView, patchLocalView } from "./local-view-state-view.ts";
+import { channelStateKey } from "../shared/view-state.ts";
 
 test("a channel Stat follows only its live numeric value, including zero and reset", () => {
   const stateDoc$ = new BehaviorSubject(undefined);
@@ -276,4 +279,31 @@ test("an integer too large to hold exactly is written rounded", () => {
   assert.equal(stat({}), "9007.2T");
   assert.equal(stat({ where: "id=9007199254740993", agg: "count" }), "1");
   assert.equal(formatStat(Number.MAX_SAFE_INTEGER), "9,007,199,254,740,991");
+});
+
+test("inline channel components follow a viewer's tab-local overlay and snap back on reset", () => {
+  const hostDoc$ = new BehaviorSubject({
+    seq: 1,
+    values: { [channelStateKey("region")]: JSON.stringify("North") },
+  });
+  const local = createLocalViewState(hostDoc$);
+  const viewMeta = {
+    view_id: "controls",
+    revision: "1",
+    state: { region: "All" },
+    persistence: {
+      region: { scope: "channel", name: "region", type: "string", mode: "read-write" },
+    },
+    state_since: {},
+  };
+  const seen = [];
+  const sub = componentView$({ name: "Text", attrs: { channel: "region" } }, null, {
+    stateDoc$: local.doc$,
+  }).subscribe((view) => seen.push(view.shape?.text ?? view.state));
+
+  patchLocalView(local, viewMeta, { region: "South" });
+  clearLocalView(local, viewMeta);
+  sub.unsubscribe();
+
+  assert.deepEqual(seen, ["waiting", "North", "South", "North"]);
 });

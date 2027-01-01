@@ -2558,8 +2558,11 @@ revision or writer does nothing visible
 ([viewer/module-view.ts](viewer/module-view.ts) `planChange`). A data
 change that fails to load leaves the frame and its earlier data in place and
 says so beside the view. `save_changes()` publishes the changed root keys that
-`persistence` declares; every other key stays in the frame. `send()` warns once
-and delivers nothing.
+`persistence` declares (`pages.state` on the host when the reader can edit, or
+a tab-local overlay shared across linked views and inline channel components
+with an "Only visible to you" indicator and local Reset when the reader cannot;
+`host.getContext().canSave` reports which mode applies); every other key stays
+in the frame. `send()` warns once and delivers nothing.
 
 The reusable `@nteract/output-frame` package owns the sandbox, versioned
 MessagePort handshake, binary transport, local model registry, factory,

@@ -106,7 +106,7 @@ export const VIEW_RESERVE_PROPERTY = "--pages-view-reserve";
 export const viewEventReachesEditor = (event: Event): boolean =>
   !closestElement(
     event.target,
-    ".wordgard-diagram-actions, .pages-view-reset, .pages-anywidget-view > p, .pages-anywidget-view > button",
+    ".wordgard-diagram-actions, .pages-view-local-badge, .pages-view-reset, .pages-anywidget-view > p, .pages-anywidget-view > button",
   );
 
 /**
@@ -235,7 +235,7 @@ export function viewLifecycle({
                 ? { stateDoc$ }
                 : session?.viewState
                   ? {
-                      stateDoc$: session.viewState.doc$,
+                      stateDoc$: session.localViewState?.doc$ ?? session.viewState.doc$,
                       demandState: () => session.viewState!.demand(),
                     }
                   : {}),
@@ -246,6 +246,11 @@ export function viewLifecycle({
                     req: import("../shared/view-state.ts").StatePatchRequest,
                     opts?: { keepalive?: boolean },
                   ) => session.saveViewState!(req, opts),
+                }),
+              ...(!stateDoc$ &&
+                !session?.canWrite &&
+                session?.localViewState && {
+                  localViewState: session.localViewState,
                 }),
               ...(comments && {
                 comments: {

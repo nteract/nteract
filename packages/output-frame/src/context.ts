@@ -31,6 +31,7 @@ export const OUTPUT_STYLE_VARIABLES: readonly string[] = Object.freeze([
 export interface NormalizedHostContext {
   readonly theme: "light" | "dark";
   readonly styles: { readonly variables: Readonly<Record<string, string>> };
+  readonly canSave?: boolean;
 }
 
 export function normalizeHostContext(
@@ -38,6 +39,8 @@ export function normalizeHostContext(
 ): NormalizedHostContext {
   if (context?.theme !== "light" && context?.theme !== "dark")
     throw Error("The host must resolve its theme to light or dark.");
+  if (context.canSave !== undefined && typeof context.canSave !== "boolean")
+    throw Error("Invalid canSave host context flag.");
   const variables = Object.fromEntries(
     OUTPUT_STYLE_VARIABLES.flatMap((name) => {
       const value = context.styles?.variables?.[name];
@@ -50,6 +53,7 @@ export function normalizeHostContext(
   return Object.freeze({
     theme: context.theme,
     styles: Object.freeze({ variables: Object.freeze(variables) }),
+    ...(context.canSave !== undefined && { canSave: context.canSave }),
   });
 }
 

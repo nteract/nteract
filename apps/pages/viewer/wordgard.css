@@ -547,6 +547,7 @@
 }
 .pages-chart-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 24px;
@@ -614,6 +615,31 @@
 .pages-chart-header .wordgard-diagram-actions {
   position: static;
   margin-inline-start: auto;
+}
+.pages-chart-header .pages-view-local-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+  flex-shrink: 0;
+}
+.pages-chart-header .pages-view-local-badge[hidden] {
+  display: none;
+}
+.pages-chart-header .pages-view-local-badge svg {
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
 }
 .pages-chart-header .pages-view-reset {
   display: inline-flex;
@@ -2417,6 +2443,7 @@ span.unknown-node {
    the only action its row shows here. */
 .render-page .wordgard-diagram-actions:not(:has(> .wordgard-diagram-zoom:not([hidden]))),
 .render-page .wordgard-diagram-actions > :not(.wordgard-diagram-zoom),
+.render-page .pages-view-local-badge,
 .render-page .pages-view-reset {
   display: none;
 }
