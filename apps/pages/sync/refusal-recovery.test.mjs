@@ -301,7 +301,10 @@ for (const code of [
   "history_capacity_then_accept",
   "malformed_change",
   "invalid_block",
+  "invalid_principal",
   "merge_conflict",
+  "outdated_form",
+  "request_rejected",
   "schema_unsupported",
   "unsupported_feature",
   "io",
@@ -321,8 +324,11 @@ for (const code of [
         "actor_claimed",
         "history_capacity",
         "invalid_block",
+        "invalid_principal",
         "malformed_change",
         "merge_conflict",
+        "outdated_form",
+        "request_rejected",
         "schema_unsupported",
         "unsupported_feature",
       ].includes(policyCode);
@@ -445,71 +451,72 @@ for (const code of [
     },
   );
 
-test(
-  "a terminal refusal still pulls host history hidden by a Bloom false positive",
-  { timeout: 5000 },
-  async (t) => {
-    const { h, id, client, handle } = await fixture(t, {
-      policy: {
-        admit(conn, _doc, _live, _fresh, preview) {
-          if (conn.principal === "account:a") throw new Refusal("history_capacity", "full");
-          return preview;
+for (const code of ["history_capacity", "invalid_principal", "outdated_form", "request_rejected"])
+  test(
+    `a terminal ${code} refusal still pulls host history hidden by a Bloom false positive`,
+    { timeout: 5000 },
+    async (t) => {
+      const { h, id, client, handle } = await fixture(t, {
+        policy: {
+          admit(conn, _doc, _live, _fresh, preview) {
+            if (conn.principal === "account:a") throw new Refusal(code, "refused");
+            return preview;
+          },
         },
-      },
-    });
-    const store = new DocStore(client.bytes);
-    const saved = await store.syncState(id);
-    assert.ok(saved);
-    client.link.client.close();
-    await until(() => !client.repo.connected);
-    const peer = await browser(h, { principal: "account:b" });
-    t.after(() => peer.repo.shutdown());
-    const other = await peer.repo.find(urlOf(id));
+      });
+      const store = new DocStore(client.bytes);
+      const saved = await store.syncState(id);
+      assert.ok(saved);
+      client.link.client.close();
+      await until(() => !client.repo.connected);
+      const peer = await browser(h, { principal: "account:b" });
+      t.after(() => peer.repo.shutdown());
+      const other = await peer.repo.find(urlOf(id));
 
-    // These actors and time make the client's Bloom filter match the unseen peer edit.
-    const actor = (n) => n.toString(16).padStart(32, "0");
-    await handle.update((doc) =>
-      A.change(A.clone(doc, { actor: actor(88) }), { time: 0 }, (d) => {
-        d.n = 1;
-      }),
-    );
-    await other.update((doc) =>
-      A.change(A.clone(doc, { actor: actor(88 + 65536) }), { time: 0 }, (d) => {
-        d.peer = 1;
-      }),
-    );
-    assert.equal((await peer.backend.synchronizeTree(id)).outcome, "complete");
-    const heads = A.getHeads(other.doc());
-    const received = [],
-      sent = [],
-      replies = [];
-    handle.on("change", ({ doc, catchUp }) => received.push([doc.peer, catchUp]));
-    const link = reconnect(client, h);
-    link.host.onMessage((frame) => {
-      if (frame.m) sent.push(A.decodeSyncMessage(frame.m));
-    });
-    link.client.onMessage((frame) => replies.push(frame));
-    assert.equal((await client.backend.synchronizeTree(id)).outcome, "failed");
-    const first = A.decodeSyncMessage(replies[0].m);
-    assert.deepEqual(first.heads, heads);
-    assert.equal(first.changes.length, 0);
-    assert.deepEqual(sent[1].need, heads);
-    assert.ok(sent[1].changes.length);
-    assert.equal(replies[1].code, "history_capacity");
-    assert.equal(sent.filter((m) => m.changes.length).length, 1);
-    assert.deepEqual(received, [[1, true]]);
-    assert.equal(handle.doc().n, 1);
-    assert.deepEqual(await h.durableHeads(id), heads);
-    await client.backend.flush();
-    assert.deepEqual(await store.syncState(id), saved);
+      // These actors and time make the client's Bloom filter match the unseen peer edit.
+      const actor = (n) => n.toString(16).padStart(32, "0");
+      await handle.update((doc) =>
+        A.change(A.clone(doc, { actor: actor(88) }), { time: 0 }, (d) => {
+          d.n = 1;
+        }),
+      );
+      await other.update((doc) =>
+        A.change(A.clone(doc, { actor: actor(88 + 65536) }), { time: 0 }, (d) => {
+          d.peer = 1;
+        }),
+      );
+      assert.equal((await peer.backend.synchronizeTree(id)).outcome, "complete");
+      const heads = A.getHeads(other.doc());
+      const received = [],
+        sent = [],
+        replies = [];
+      handle.on("change", ({ doc, catchUp }) => received.push([doc.peer, catchUp]));
+      const link = reconnect(client, h);
+      link.host.onMessage((frame) => {
+        if (frame.m) sent.push(A.decodeSyncMessage(frame.m));
+      });
+      link.client.onMessage((frame) => replies.push(frame));
+      assert.equal((await client.backend.synchronizeTree(id)).outcome, "failed");
+      const first = A.decodeSyncMessage(replies[0].m);
+      assert.deepEqual(first.heads, heads);
+      assert.equal(first.changes.length, 0);
+      assert.deepEqual(sent[1].need, heads);
+      assert.ok(sent[1].changes.length);
+      assert.equal(replies[1].code, code);
+      assert.equal(sent.filter((m) => m.changes.length).length, 1);
+      assert.deepEqual(received, [[1, true]]);
+      assert.equal(handle.doc().n, 1);
+      assert.deepEqual(await h.durableHeads(id), heads);
+      await client.backend.flush();
+      assert.deepEqual(await store.syncState(id), saved);
 
-    await other.change((d) => {
-      d.peer = 2;
-    });
-    await until(() => handle.doc().peer === 2);
-    assert.deepEqual(received.at(-1), [2, false], "subsequent edits are live");
-  },
-);
+      await other.change((d) => {
+        d.peer = 2;
+      });
+      await until(() => handle.doc().peer === 2);
+      assert.deepEqual(received.at(-1), [2, false], "subsequent edits are live");
+    },
+  );
 
 // Fixed actors and timestamps exercise both a direct retry and a Bloom
 // false positive where the host must first request the omitted change.
