@@ -29,6 +29,11 @@ import { InlineComponent, parseComponentParam } from "../model/component-nodes.t
 import { channelValue } from "../shared/view-state.ts";
 import type { PageMentionContext } from "./mention-context.ts";
 import { buildMentionShape, drawMentionComponent, mentionView$ } from "./wordgard-mentions.ts";
+import {
+  componentClipboardExtensions,
+  componentShapeClipboardText,
+  componentViewClipboardText,
+} from "./component-clipboard.ts";
 import type { StateDocStream } from "./wordgard-views.ts";
 import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import {
@@ -269,14 +274,80 @@ const near$ = (dom: Element, observe: ViewportObserve) =>
     }),
   );
 
+type DrawnTracker = {
+  record(param: string, dom: Node, view: ComponentView): void;
+  delete(param: string, dom: Node): void;
+  viewFor(param: string): ComponentView | null;
+};
+
+function createDrawnTracker(): DrawnTracker {
+  const byParam = new Map<string, Map<Node, ComponentView>>();
+  return {
+    record(param, dom, view) {
+      let entries = byParam.get(param);
+      if (!entries) {
+        entries = new Map();
+        byParam.set(param, entries);
+      }
+      entries.set(dom, view);
+    },
+    delete(param, dom) {
+      const entries = byParam.get(param);
+      if (!entries) return;
+      entries.delete(dom);
+      if (!entries.size) byParam.delete(param);
+    },
+    viewFor(param) {
+      const entries = byParam.get(param);
+      if (!entries) return null;
+      let fallback: ComponentView | null = null;
+      for (const view of entries.values()) {
+        if (view.state === "drawn") return view;
+        if (view.state === "unavailable") fallback = view;
+        else if (!fallback) fallback = view;
+      }
+      return fallback;
+    },
+  };
+}
+
+function textForComponentParam(
+  param: string,
+  {
+    drawn,
+    sources,
+    stateDoc$,
+    mentions,
+  }: {
+    drawn: DrawnTracker;
+    sources: PageSourceStore | null;
+    stateDoc$: StateDocStream | null;
+    mentions: PageMentionContext | null;
+  },
+): string {
+  const component = parseComponentParam(param);
+  if (!component) return "";
+  if (!isKnownComponent(component.name) || componentProblem(component)) return "–";
+  if (isMentionComponent(component.name)) {
+    return componentShapeClipboardText(buildMentionShape(component, mentions));
+  }
+  const view = drawn.viewFor(param);
+  if (view) return componentViewClipboardText(view);
+  if (Object.hasOwn(component.attrs, "channel")) return stateDoc$ ? "" : "–";
+  return sources ? "" : "–";
+}
+
 type WidgetValue = {
   param: string;
   sources: PageSourceStore | null;
   eager: boolean;
   stateDoc$: StateDocStream | null;
   mentions: PageMentionContext | null;
+  decoder: () => Promise<Decode>;
+  drawn: DrawnTracker;
 };
 const live: WeakMap<Node, import("rxjs").Subscription> = new WeakMap();
+const lastDrawn: WeakMap<Node, ComponentView> = new WeakMap();
 
 const componentWidget: Widget.Type<WidgetValue> = Widget.define({
   eq: (a, b) =>
@@ -284,7 +355,9 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
     a.sources === b.sources &&
     a.eager === b.eager &&
     a.stateDoc$ === b.stateDoc$ &&
-    a.mentions === b.mentions,
+    a.mentions === b.mentions &&
+    a.decoder === b.decoder &&
+    a.drawn === b.drawn,
   render({ param, mentions }) {
     const dom = document.createElement("span");
     dom.className = "pages-component-figure";
@@ -300,27 +373,35 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
     }
     return dom;
   },
-  connect({ param, sources, eager, stateDoc$, mentions }, node) {
+  connect({ param, sources, eager, stateDoc$, mentions, decoder, drawn }, node) {
     const dom = node as HTMLElement;
     const component = parseComponentParam(param);
     if (!component || live.has(dom)) return;
     live.set(
       dom,
       componentView$(component, sources, {
+        decoder,
         stateDoc$,
         mentions,
         near$:
           eager || isMentionComponent(component.name) ? of(true) : near$(dom, observeNearViewport),
       }).subscribe((view) => {
         // Moving the node reconnects it: keep its drawing while it waits.
-        if (view.state === "waiting" && dom.dataset.state === "drawn") return;
+        if (view.state === "waiting" && dom.dataset.state === "drawn") {
+          const previous = lastDrawn.get(dom);
+          if (previous) drawn.record(param, dom, previous);
+          return;
+        }
+        lastDrawn.set(dom, view);
+        drawn.record(param, dom, view);
         drawComponent(dom, component, view);
       }),
     );
   },
-  disconnect(_value, dom) {
+  disconnect({ param, drawn }, dom) {
     live.get(dom)?.unsubscribe();
     live.delete(dom);
+    drawn.delete(param, dom);
   },
 });
 
@@ -331,27 +412,36 @@ export const wordgardComponents = ({
   eager = false,
   stateDoc$ = null,
   mentions = null,
+  decoder = loadDecoder,
 }: {
   sources?: PageSourceStore | null;
   eager?: boolean;
   stateDoc$?: StateDocStream | null;
   mentions?: PageMentionContext | null;
-} = {}) =>
-  Decoration.Tag.shape.derived(
-    InlineComponent,
-    () => (tag) => {
-      const param = String(tag.param);
-      const { color, weight } = parseComponentParam(param)?.attrs ?? {};
-      return Elt.mk(
-        "span",
-        {
-          class: "pages-component",
-          "data-pages-component": param,
-          ...(weight ? { "data-weight": weight } : {}),
-          ...(color ? { "data-pages-icon-color": color } : {}),
-        },
-        [componentWidget.of({ param, sources, eager, stateDoc$, mentions })],
-      );
-    },
-    { atom: true },
-  );
+  decoder?: () => Promise<Decode>;
+} = {}) => {
+  const drawn = createDrawnTracker();
+  return [
+    Decoration.Tag.shape.derived(
+      InlineComponent,
+      () => (tag) => {
+        const param = String(tag.param);
+        const { color, weight } = parseComponentParam(param)?.attrs ?? {};
+        return Elt.mk(
+          "span",
+          {
+            class: "pages-component",
+            "data-pages-component": param,
+            ...(weight ? { "data-weight": weight } : {}),
+            ...(color ? { "data-pages-icon-color": color } : {}),
+          },
+          [componentWidget.of({ param, sources, eager, stateDoc$, mentions, decoder, drawn })],
+        );
+      },
+      { atom: true },
+    ),
+    ...componentClipboardExtensions((param) =>
+      textForComponentParam(param, { drawn, sources, stateDoc$, mentions }),
+    ),
+  ];
+};
