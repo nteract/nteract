@@ -4,6 +4,7 @@ import { WRITTEN_FORMATS } from "../model/document-types.ts";
 import { BACKEND_LIMITS, assertStoredSize } from "../model/limits.ts";
 import { BUILD_FEATURES, missingFeatures, schemaUnsupported } from "../model/schema-features.ts";
 import { HostRepo, hostTreeOf } from "../sync/host-handle.ts";
+import { treeIdForDocument } from "../shared/automerge-url.ts";
 import { Refusal, SyncHost } from "../sync/host.ts";
 import { socketTransport } from "../sync/wire.ts";
 import {
@@ -360,14 +361,18 @@ export class PlainSync {
     onActors = () => {},
     onJoined = () => {},
     onWrite = () => {},
-    stateHost,
+    onStateFrame,
   }: {
     storage: PagesDurableObjectStorage;
     policy: DocumentPolicy;
     modules?: readonly Readonly<DocumentModule>[];
     now?: () => number;
     pageFeatures?: () => string[];
-    stateHost?: import("./document-modules.ts").StateModuleHost;
+    onStateFrame?: (
+      conn: PlainConnection,
+      doc: HostDocument,
+      frame: import("../sync/wire.ts").StateWireFrame,
+    ) => void;
     onRefused?: (
       conn: PlainConnection,
       refusal: Refusal,
@@ -411,7 +416,6 @@ export class PlainSync {
     const family: DocumentModuleHost = {
       isBlocked: (principal) => this.blocked.has(principal),
       block: (principal, code) => this.#block(principal, code),
-      ...(stateHost && { state: stateHost }),
     };
     this.host = new SyncHost({
       bytes: new PlainByteStore(storage),
@@ -421,6 +425,9 @@ export class PlainSync {
         denied: (conn, at) => this.#denied(conn, at),
         canRead: (conn, doc) => this.#canRead(conn, doc),
         canWrite: (conn, doc) => this.#canWrite(conn, doc),
+        ...(onStateFrame && {
+          state: (conn, doc, frame) => onStateFrame(conn as PlainConnection, doc, frame),
+        }),
         // A connection outside presence sends none: its frames are dropped.
         // Comment typing frames also require comment permission so a viewer
         // cannot spoof "typing…" in a thread.
@@ -587,6 +594,7 @@ export class PlainSync {
       readableKinds,
       readOnly,
       ephemeral,
+      stateFrames,
     }: {
       features?: string[];
       formats?: readonly unknown[];
@@ -595,6 +603,7 @@ export class PlainSync {
       readableKinds?: ReadonlySet<string>;
       readOnly?: boolean;
       ephemeral?: boolean;
+      stateFrames?: boolean;
     } = {},
   ): PlainConnection {
     const wireTransport =
@@ -626,6 +635,7 @@ export class PlainSync {
       ...(readableKinds && { readableKinds }),
       ...(readOnly === true && { readOnly }),
       ...(ephemeral === false && { ephemeral }),
+      ...(stateFrames !== undefined && { stateFrames }),
     });
     return conn;
   }
@@ -645,6 +655,7 @@ export class PlainSync {
       access,
       expiresAt,
       joined = [],
+      stateFrames,
     }: {
       identity: Partial<PagesCompactIdentity>;
       senderId: string;
@@ -653,6 +664,7 @@ export class PlainSync {
       access: Pick<ConnectionAccessShape, "role"> & Partial<ConnectionAccessShape>;
       expiresAt?: number;
       joined?: string[];
+      stateFrames?: boolean;
     },
   ): PlainConnection {
     const conn = this.host.accept(transport, {
@@ -668,6 +680,7 @@ export class PlainSync {
       expiresAt,
       rounds: ROUNDS_EMPTY,
       refusals: new Map(),
+      ...(stateFrames !== undefined && { stateFrames }),
     });
     this.host.rejoin(conn, joined);
     return conn;
@@ -708,6 +721,15 @@ export class PlainSync {
       conn.identity = renewed;
       conn.expiresAt = this.policy.leaseExpiresAt(renewed) ?? undefined;
     }
+  }
+
+  /** Send a plain view-state snapshot, delta, ack, or error frame. */
+  broadcastState(
+    docId: string,
+    payload: Omit<import("../sync/wire.ts").StateWireFrame, "t" | "doc" | "r">,
+    options?: { to?: PlainConnection; ackTo?: PlainConnection; r?: number },
+  ) {
+    this.host.broadcastState(treeIdForDocument(docId), payload, options);
   }
 
   /** Re-check every browser connection now (after an ACL change). */

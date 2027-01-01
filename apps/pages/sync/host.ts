@@ -54,6 +54,7 @@ export type ReceiveLimits = import("./receive-queue.ts").ReceiveLimits;
 export type ReceiveState = import("./receive-queue.ts").ReceiveState;
 export type ReceiveEvent = import("./receive-queue.ts").ReceiveEvent;
 export type WireFrame = import("./wire.ts").WireFrame;
+export type StateWireFrame = import("./wire.ts").StateWireFrame;
 export type SyncWireFrame = import("./wire.ts").SyncWireFrame;
 export type EphemeralWireFrame = import("./wire.ts").EphemeralWireFrame;
 export type EphemeralEnvelope = import("./wire.ts").EphemeralEnvelope;
@@ -117,6 +118,11 @@ export type HostConnectionIdentity = {
    * Unset, it takes part like any reader.
    */
   ephemeral?: boolean;
+  /**
+   * `false`: this connection's build does not speak `t: "state"` frames, so
+   * `broadcastState` skips it. Unset or `true` delivers state frames.
+   */
+  stateFrames?: boolean;
   [key: string]: unknown;
 };
 
@@ -219,6 +225,7 @@ export type SyncHostPolicy = {
   compactionFailed(doc: HostDocument, error: unknown, attempt: { failures: number }): void;
   released(conn: HostConnection): void;
   ephemeral?: (conn: HostConnection, doc: HostDocument, envelope: EphemeralEnvelope) => boolean;
+  state?: (conn: HostConnection, doc: HostDocument, frame: StateWireFrame) => void;
 };
 
 export type HostEventMap = {
@@ -280,7 +287,6 @@ const ACTOR_PREFIX = "actor/";
 const WRITE_ROLES: Record<string, readonly string[]> = {
   page: ["owner", "editor"],
   comments: ["owner", "editor", "commenter"],
-  state: ["owner", "editor"],
 };
 
 const READ_ROLES: readonly string[] = ["owner", "editor", "commenter", "viewer"];
@@ -774,10 +780,38 @@ export class SyncHost {
         });
   }
 
+  /**
+   * Send a plain view-state snapshot, delta, ack, or error frame to every
+   * joined reader of `id` (or one connection `to`) whose build speaks
+   * `t: "state"` frames. When `ackTo` and `r` are given, only `ackTo` receives
+   * `r` so the writer correlates its ack while other peers receive a fan-out.
+   */
+  broadcastState(
+    id: string,
+    payload: Omit<StateWireFrame, "t" | "doc" | "r">,
+    { to, ackTo, r }: { to?: HostConnection; ackTo?: HostConnection; r?: number } = {},
+  ) {
+    const doc = this.#docs.get(id);
+    if (!doc) return;
+    const recipients = to ? [to] : new Set<HostConnection>(doc.conns.keys());
+    if (!to && ackTo) (recipients as Set<HostConnection>).add(ackTo);
+    for (const conn of recipients) {
+      if (conn.closed || conn.stateFrames === false || !this.#deliverable(conn, doc)) continue;
+      const frame: StateWireFrame = {
+        t: "state",
+        doc: id,
+        ...payload,
+        ...(r !== undefined && (to === conn || ackTo === conn) ? { r } : {}),
+      };
+      conn.transport.send(frame);
+    }
+  }
+
   #onFrame(conn: HostConnection, frame: WireFrame) {
     const doc = this.#docs.get(frame.doc);
     if (!doc || !this.#readable(conn, doc)) {
       if (frame.t === "sync") this.#await(conn, frame.doc);
+      if (frame.t === "state") return;
       conn.transport.send({
         t: "sync",
         doc: frame.doc,
@@ -791,6 +825,10 @@ export class SyncHost {
     const denied = !conn.trusted && this.policy.denied(conn, this.now());
     if (denied) return this.#refuse(conn, doc, frame, denied);
     if (frame.t === "eph") return this.#ephemeral(conn, doc, frame);
+    if (frame.t === "state") {
+      this.policy.state?.(conn, doc, frame);
+      return;
+    }
     if (frame.t !== "sync") return;
     const received = this.now();
     if (conn.trusted) {

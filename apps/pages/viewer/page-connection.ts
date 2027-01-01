@@ -84,6 +84,7 @@ export function pageSyncAddress(
   // Plain Automerge sync (sync/wire.ts), the only sync the host speaks.
   address.searchParams.set("sync", "automerge");
   address.searchParams.set("formats", BUILD_FORMATS);
+  address.searchParams.set("view_state", "1");
   if (activityEpoch) address.searchParams.set("activity_epoch", activityEpoch);
   if (features.length) address.searchParams.set("schema_features", [...features].sort().join(","));
   return address;

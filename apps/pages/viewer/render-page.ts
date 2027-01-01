@@ -17,9 +17,9 @@
 // - connect: `GET /render/<page_id>/connect`, checked here: it names this
 //   Page, a document and the host, and grants no write.
 // - read: the Page reader's socket half (page-reader.ts `connectPageReader`)
-//   over `/render/<page_id>/sync`, until the Page, its sources document, and
-//   any `pages.state` document have answered. No Page session, nothing in
-//   browser storage.
+//   over `/render/<page_id>/sync`, until the Page and its sources document
+//   have answered (hydrating shared view state from the connect snapshot and
+//   live `t: "state"` frames). No Page session, nothing in browser storage.
 // - draw: every block, read-only (wordgard-page-config.ts with `card:
 //   false`), views live in their frames, views, dataframes and images at
 //   once, every asset through render-assets.ts. `?view=<view_id>` draws that

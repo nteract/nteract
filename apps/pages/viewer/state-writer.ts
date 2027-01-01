@@ -1,17 +1,15 @@
 /**
- * Explicit state machine and RxJS coalescer for browser writes to `pages.state`
- * over PlainSync. Lives in the lazy view chunk so `shared/view-state.ts` and
- * `model/view-state-doc.ts` stay off the home-route critical path.
+ * Explicit state machine and RxJS coalescer for browser view-state writes over
+ * the Page WebSocket (`t: "state"`). Lives in the lazy view chunk so
+ * `shared/view-state.ts` stays off the home-route critical path.
  *
- * Leading-edge writes commit immediately (0 ms) via `ClientHandle.change()`,
- * updating inline `<Stat />`/`<Text />` prose and sibling views synchronously.
- * A short trailing coalesce window (`coalesceMs`, default 80 ms) groups 60 Hz
- * slider drags into ~12 Automerge changes/sec, keeping `pages.state` well away
- * from the 16 MiB history cap while `OutboundSync` batches frames over WS.
+ * Leading-edge writes commit immediately (0 ms) via `ViewStateClient.commit()`,
+ * updating inline `<Stat />`/`<Text />` prose and sibling views synchronously
+ * while sending a single CBOR `t: "state"` frame. A short trailing coalesce
+ * window (`coalesceMs`, default 80 ms) groups 60 Hz slider drags into ~12
+ * frames/sec.
  */
-import * as A from "@automerge/automerge/slim";
 import { asyncScheduler, timer, type SchedulerLike, type Subscription } from "rxjs";
-import { applyPreparedStateMutation, type ViewStateDoc } from "../model/view-state-doc.ts";
 import {
   STATE_LIMITS,
   channelTypeRules,
@@ -21,6 +19,7 @@ import {
   type ViewStateDocShape,
   type ViewStateMeta,
 } from "../shared/view-state.ts";
+import type { StateWireOp } from "../sync/wire.ts";
 
 export interface StateWritePayload {
   patch?: Record<string, unknown>;
@@ -205,16 +204,16 @@ export interface ViewStateWriteHost {
   doc(): ViewStateDocShape | undefined;
   isReady(): boolean;
   whenReady(signal?: AbortSignal): Promise<boolean>;
-  change(callback: (doc: ViewStateDoc) => void): Promise<void> | null;
+  commit(
+    op: StateWireOp,
+    delta: { sets: Readonly<Record<string, string>>; deletes: readonly string[] },
+  ): boolean;
   flush(): void;
   readonly mountedViews: ReadonlySet<ViewStateMeta>;
   trackView(view: ViewStateMeta, signal: AbortSignal): void;
   registerWriter?(
     writer: { flush: () => void; hasPending: () => boolean },
     signal: AbortSignal,
-  ): void;
-  registerReapply(
-    fn: (beforeDoc: A.Doc<unknown>, ackedDoc: A.Doc<unknown>) => A.Doc<unknown> | void,
   ): void;
 }
 
@@ -270,7 +269,7 @@ export function createViewStateWriter(options: {
   persistence: PersistenceMap;
   host: Pick<
     ViewStateWriteHost,
-    "doc" | "isReady" | "whenReady" | "change" | "flush" | "mountedViews"
+    "doc" | "isReady" | "whenReady" | "commit" | "flush" | "mountedViews"
   >;
   coalesceMs?: number;
   scheduler?: SchedulerLike;
@@ -321,34 +320,66 @@ export function createViewStateWriter(options: {
       : write.reset?.length
         ? [{ reset: write.reset }]
         : [];
-    let rejected = false;
+    // Validate all chunks up front against a rolling snapshot so a failing
+    // later chunk never leaves an earlier chunk partially committed.
+    const baseDoc = host.doc();
+    let workingValues: Record<string, string> = {};
+    if (baseDoc?.values) {
+      for (const [k, v] of Object.entries(baseDoc.values)) workingValues[k] = String(v);
+    }
+    const planned: Array<{
+      op: StateWireOp;
+      sets: Readonly<Record<string, string>>;
+      deletes: readonly string[];
+    }> = [];
     for (const chunk of chunks) {
       let prepared;
       try {
         prepared = prepareStateMutation(
-          host.doc(),
+          { format: 1, seq: baseDoc?.seq ?? 0, values: workingValues },
           { view_id: viewMeta.view_id, ...chunk },
           viewMeta,
           channelRules,
           { pruneObsolete: false },
         );
       } catch {
-        rejected = true;
-        continue;
+        onRejected?.();
+        return;
       }
       if (!prepared.changed) continue;
+      workingValues = { ...workingValues };
+      for (const k of prepared.deletes) delete workingValues[k];
+      Object.assign(workingValues, prepared.sets);
+      const stateSince: Record<string, number> = {};
+      const touchedKeys = chunk.patch ? Object.keys(chunk.patch) : (chunk.reset ?? []);
+      for (const k of touchedKeys) {
+        if (Object.hasOwn(viewMeta.persistence, k)) {
+          stateSince[k] = viewMeta.state_since[k] ?? 1;
+        }
+      }
+      planned.push({
+        op: {
+          view_id: viewMeta.view_id,
+          ...(Object.keys(stateSince).length > 0 ? { state_since: stateSince } : {}),
+          ...chunk,
+        },
+        sets: prepared.sets,
+        deletes: prepared.deletes,
+      });
+    }
+    let rejected = false;
+    for (const item of planned) {
       onWriteStart?.();
-      let settled: Promise<void> | null;
+      let accepted: boolean;
       try {
-        settled = host.change((draft) => applyPreparedStateMutation(draft, prepared));
+        accepted = host.commit(item.op, { sets: item.sets, deletes: item.deletes });
       } finally {
         onWriteEnd?.();
       }
-      if (!settled) {
+      if (!accepted) {
         rejected = true;
-        continue;
+        break;
       }
-      void Promise.resolve(settled).catch(() => {});
     }
     if (rejected) onRejected?.();
   };
@@ -414,169 +445,4 @@ export function createViewStateWriter(options: {
       dispatch({ type: "close" });
     },
   };
-}
-
-/**
- * Reapply still-valid local edits from `beforeDoc` onto `ackedDoc` after a
- * rollback (e.g. a stale-generation refusal on View A must not discard valid
- * offline edits to View B or channels).
- */
-export function reapplyValidStateKeys(
-  beforeDoc: A.Doc<unknown>,
-  ackedDoc: A.Doc<unknown>,
-  mountedViews: ReadonlySet<ViewStateMeta>,
-): A.Doc<unknown> | void {
-  const beforeValues = ((beforeDoc as ViewStateDocShape).values ?? {}) as Record<
-    string,
-    { toString(): string } | string
-  >;
-  const ackedValues = ((ackedDoc as ViewStateDocShape).values ?? {}) as Record<
-    string,
-    { toString(): string } | string
-  >;
-  const viewsById = new Map<string, ViewStateMeta>();
-  for (const v of mountedViews) viewsById.set(v.view_id, v);
-  const rulesFor = (name: string) => channelTypeRules(mountedViews, name);
-
-  const validSets: Record<string, string> = {};
-  const validDeletes: string[] = [];
-
-  for (const [flatKey, raw] of Object.entries(beforeValues)) {
-    const beforeStr = String(raw);
-    const ackedRaw = ackedValues[flatKey];
-    if (ackedRaw !== undefined && String(ackedRaw) === beforeStr) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(beforeStr);
-    } catch {
-      continue;
-    }
-    if (flatKey.startsWith("channel/") && flatKey.endsWith("/1")) {
-      const name = flatKey.slice("channel/".length, -2);
-      try {
-        const prepared = prepareStateMutation(
-          ackedDoc as ViewStateDocShape,
-          { channel: name, value: parsed },
-          undefined,
-          rulesFor,
-          { pruneObsolete: false },
-        );
-        if (prepared.sets[flatKey] !== undefined) validSets[flatKey] = prepared.sets[flatKey];
-      } catch {}
-    } else if (flatKey.startsWith("view/")) {
-      const rest = flatKey.slice("view/".length);
-      const sep = rest.indexOf("/root/");
-      if (sep <= 0) continue;
-      const viewId = rest.slice(0, sep);
-      const tail = rest.slice(sep + "/root/".length);
-      const lastSlash = tail.lastIndexOf("/");
-      if (lastSlash <= 0) continue;
-      const key = tail.slice(0, lastSlash);
-      const gen = Number(tail.slice(lastSlash + 1));
-      const viewMeta = viewsById.get(viewId);
-      if (!viewMeta || (viewMeta.state_since[key] ?? 1) !== gen) continue;
-      try {
-        const prepared = prepareStateMutation(
-          ackedDoc as ViewStateDocShape,
-          { view_id: viewId, patch: { [key]: parsed } },
-          viewMeta,
-          rulesFor,
-          { pruneObsolete: false },
-        );
-        if (prepared.sets[flatKey] !== undefined) validSets[flatKey] = prepared.sets[flatKey];
-      } catch {}
-    }
-  }
-
-  for (const flatKey of Object.keys(ackedValues)) {
-    if (Object.hasOwn(beforeValues, flatKey)) continue;
-    if (flatKey.startsWith("channel/") && flatKey.endsWith("/1")) {
-      validDeletes.push(flatKey);
-    } else if (flatKey.startsWith("view/")) {
-      const rest = flatKey.slice("view/".length);
-      const sep = rest.indexOf("/root/");
-      if (sep <= 0) continue;
-      const viewId = rest.slice(0, sep);
-      const tail = rest.slice(sep + "/root/".length);
-      const lastSlash = tail.lastIndexOf("/");
-      if (lastSlash <= 0) continue;
-      const key = tail.slice(0, lastSlash);
-      const gen = Number(tail.slice(lastSlash + 1));
-      const viewMeta = viewsById.get(viewId);
-      if (viewMeta && (viewMeta.state_since[key] ?? 1) === gen) validDeletes.push(flatKey);
-    }
-  }
-
-  if (Object.keys(validSets).length === 0 && validDeletes.length === 0) return;
-
-  // Apply surviving edits cumulatively in host-legal changes (<= 16 keys and
-  // <= 4 KiB per change; <= 32 deletes per reset change) while checking
-  // cumulative byte quotas so replay never reconstructs an inadmissible change.
-  let current = ackedDoc as A.Doc<ViewStateDoc>;
-  for (let i = 0; i < validDeletes.length; i += STATE_LIMITS.MAX_PERSISTED_KEYS) {
-    const batch = validDeletes.slice(i, i + STATE_LIMITS.MAX_PERSISTED_KEYS);
-    current = A.change(current, (draft) => {
-      applyPreparedStateMutation(draft, { sets: {}, deletes: batch });
-    });
-  }
-
-  let runningPageBytes = Object.values(current.values ?? {}).reduce(
-    (sum, v) => sum + byteEncoder.encode(String(v)).byteLength,
-    0,
-  );
-  const runningViewBytes = new Map<string, number>();
-  for (const [k, v] of Object.entries(current.values ?? {})) {
-    if (k.startsWith("view/")) {
-      const vid = k.slice(5, k.indexOf("/", 5));
-      runningViewBytes.set(
-        vid,
-        (runningViewBytes.get(vid) ?? 0) + byteEncoder.encode(String(v)).byteLength,
-      );
-    }
-  }
-
-  const admissibleSets: [string, string][] = [];
-  for (const [flatKey, encoded] of Object.entries(validSets)) {
-    const prevRaw = current.values?.[flatKey];
-    const prevBytes = prevRaw === undefined ? 0 : byteEncoder.encode(String(prevRaw)).byteLength;
-    const nextBytes = byteEncoder.encode(encoded).byteLength;
-    const delta = nextBytes - prevBytes;
-    if (runningPageBytes + delta > STATE_LIMITS.MAX_PAGE_BYTES) continue;
-    let vid: string | null = null;
-    if (flatKey.startsWith("view/")) {
-      vid = flatKey.slice(5, flatKey.indexOf("/", 5));
-      if ((runningViewBytes.get(vid) ?? 0) + delta > STATE_LIMITS.MAX_VIEW_BYTES) continue;
-    }
-    runningPageBytes += delta;
-    if (vid) runningViewBytes.set(vid, (runningViewBytes.get(vid) ?? 0) + delta);
-    admissibleSets.push([flatKey, encoded]);
-  }
-
-  let batchSets: Record<string, string> = {};
-  let batchKeys = 0;
-  let batchBytes = 0;
-  const flushBatch = () => {
-    if (batchKeys === 0) return;
-    const sets = batchSets;
-    current = A.change(current, (draft) => {
-      applyPreparedStateMutation(draft, { sets, deletes: [] });
-    });
-    batchSets = {};
-    batchKeys = 0;
-    batchBytes = 0;
-  };
-  for (const [flatKey, encoded] of admissibleSets) {
-    const size = byteEncoder.encode(encoded).byteLength;
-    if (
-      batchKeys > 0 &&
-      (batchKeys >= STATE_LIMITS.MAX_PATCH_KEYS || batchBytes + size > STATE_LIMITS.MAX_PATCH_BYTES)
-    ) {
-      flushBatch();
-    }
-    batchSets[flatKey] = encoded;
-    batchKeys++;
-    batchBytes += size;
-  }
-  flushBatch();
-  return current as unknown as A.Doc<unknown>;
 }

@@ -34,15 +34,11 @@ import { DocStore, MemoryByteStore } from "../sync/doc-store.ts";
 import { socketTransport } from "../sync/wire.ts";
 import { BACKEND_LIMITS } from "../model/limits.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
-import {
-  derivedDocumentId,
-  sourcesDocUuid,
-  stateDocUuid,
-  viewDocumentId,
-} from "../shared/document-ids.ts";
+import { derivedDocumentId, sourcesDocUuid, viewDocumentId } from "../shared/document-ids.ts";
 import { admissionCloseOutcome } from "../shared/admission.ts";
 import { HostDocReplica } from "./host-doc-replica.ts";
 import { PageSourceStore, sourcesAnswer$ } from "./page-source-store.ts";
+import { ViewStateClient } from "./view-state-store.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { connectUrl } from "./early-session.ts";
 import { connectionAccess, pageSyncAddress, socketOpened } from "./page-connection.ts";
@@ -56,8 +52,7 @@ export type PageReader = {
   /** What the reader knows about the Page's sources document
    * (page-source-store.ts `sourcesAnswer$`), for views that draw from it. */
   sourcesAnswer$: import("rxjs").Observable<import("./page-source-store.ts").SourcesAnswerState>;
-  /** The Page's shared view state document (`pages.state`), or undefined when
-   * none exists or hasn't opened yet. */
+  /** The Page's shared view state map, or undefined when none was hydrated. */
   stateDoc$: import("rxjs").Observable<
     import("../shared/view-state.ts").ViewStateDocShape | undefined
   >;
@@ -102,6 +97,7 @@ export type PageReaderAnswer = {
   serverSenderId: string;
   documentId: string;
   documents?: unknown;
+  view_state?: { seq: number; values: Record<string, string> };
 };
 
 /**
@@ -175,8 +171,9 @@ export async function openPageReader({
  * no longer `unknown` (page-source-store.ts `sourcesAnswer`): open, settled
  * as none, or unreachable. Discovery that names the document starts its
  * lookup; discovery that names none answers at once. With `awaitState`, it
- * also discovers and waits the same way for `pages.state` when discovery
- * advertises one; without `awaitState`, `pages.state` is not looked up.
+ * hydrates shared view state from the connect answer's `view_state` snapshot
+ * and follows live `t: "state"` frames; without `awaitState`, view state is
+ * not hydrated.
  * Nothing but an abort bounds these waits: a lookup that keeps failing ends
  * `failed`, which reads as unreachable, and the caller's own deadline aborts
  * one that runs on.
@@ -229,10 +226,15 @@ export async function connectPageReader({
     ...lookups,
     derive: async () => derivedDocumentId(await sourcesDocUuid(pageId)),
   });
-  const viewState = new HostDocReplica({
-    ...lookups,
-    derive: async () => derivedDocumentId(await stateDocUuid(pageId)),
+  const viewState = new ViewStateClient({
+    send: () => false,
+    writeAuthority: false,
+    scheduler,
   });
+  if (awaitState && answer.view_state) {
+    viewState.seed(answer.view_state);
+  }
+  const offState = awaitState ? backend.onState((frame) => viewState.onFrame(frame)) : undefined;
   const views = new ViewReplicas({
     ...lookups,
     pageId,
@@ -245,15 +247,15 @@ export async function connectPageReader({
     demand: () => sources.demand(),
     ...(assetRequest && { request: assetRequest }),
   });
-  // The reader reads no stored copy, so its sources and state replicas are
-  // never `checked` and the link never decides their answer.
+  // The reader reads no stored copy, so its sources replica is never `checked`
+  // and the link never decides its answer.
   const answer$ = sourcesAnswer$(sources.state$.state$, of(null));
-  const stateAnswer$ = sourcesAnswer$(viewState.state$.state$, of(null));
   const disconnect = () => {
     linked = false;
+    offState?.();
     for (const socket of sockets) socket.close();
     sources.halt();
-    viewState.halt();
+    viewState.onDisconnected();
     views.halt();
   };
   let closed = false;
@@ -261,6 +263,7 @@ export async function connectPageReader({
     if (closed) return;
     closed = true;
     signal.removeEventListener("abort", close);
+    offState?.();
     store.destroy();
     views.close();
     viewState.close();
@@ -293,12 +296,6 @@ export async function connectPageReader({
     const handle = await backend.find(answer.documentId, { signal });
     signal.throwIfAborted();
     sources.discovered(answer as Parameters<HostDocReplica["discovered"]>[0]);
-    if (awaitState)
-      viewState.discovered(
-        answer as Parameters<HostDocReplica["discovered"]>[0],
-        "state",
-        "pages.state",
-      );
     views.connected();
 
     const caughtUp = async () => {
@@ -326,20 +323,10 @@ export async function connectPageReader({
     signal.throwIfAborted();
     const doc = handle.doc();
     if (!doc) throw new PageReaderRefused("unavailable", "The Page's document didn't load");
-    const waits: Promise<unknown>[] = [];
     if (awaitSources)
-      waits.push(
-        firstValueFrom(
-          race(answer$.pipe(filter((state) => state !== "unknown")), aborted$(signal)),
-        ),
+      await firstValueFrom(
+        race(answer$.pipe(filter((state) => state !== "unknown")), aborted$(signal)),
       );
-    if (awaitState)
-      waits.push(
-        firstValueFrom(
-          race(stateAnswer$.pipe(filter((state) => state !== "unknown")), aborted$(signal)),
-        ),
-      );
-    if (waits.length) await Promise.all(waits);
     signal.throwIfAborted();
     return {
       doc: doc as PageReaderDoc,

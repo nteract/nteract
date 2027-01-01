@@ -35,7 +35,6 @@ import {
 } from "../shared/view-state.ts";
 import {
   createViewStateWriter,
-  reapplyValidStateKeys,
   type ViewStateWriteHost,
   type ViewStateWriter,
 } from "./state-writer.ts";
@@ -955,13 +954,6 @@ export function mount(
                             !writeViewState && localViewState ? localViewState.doc$ : stateDoc$;
                           if (hasPersistence && writeViewState && !card) {
                             writeViewState.trackView(viewMeta, controller.signal);
-                            writeViewState.registerReapply((beforeDoc, ackedDoc) =>
-                              reapplyValidStateKeys(
-                                beforeDoc,
-                                ackedDoc,
-                                writeViewState.mountedViews,
-                              ),
-                            );
                           }
                           // An untyped control can send a value before a typed
                           // consumer scrolls into view. Explain the correction
@@ -1094,7 +1086,7 @@ export function mount(
                           resetStateButton.onclick =
                             writeViewState && !card
                               ? () => {
-                                  // An edit buffered in the coalesce window isn't in `pages.state`
+                                  // An edit buffered in the coalesce window hasn't committed
                                   // yet, so include keys held locally by `stateWriter`.
                                   const keys = persistedKeys.filter(
                                     (key) =>

@@ -10,11 +10,7 @@ import { PlainSync, treeOf } from "../worker/plain-sync.ts";
 import { BUILD_FEATURES } from "../model/schema-features.ts";
 import { readableFormats } from "../model/document-types.ts";
 import { sourcesGenesis } from "../model/sources-doc.ts";
-import {
-  applyPreparedStateMutation,
-  channelStateKey,
-  stateGenesis,
-} from "../model/view-state-doc.ts";
+import { channelStateKey } from "../shared/view-state.ts";
 import { until } from "../sync/test-helpers.mjs";
 import { LOOKUP_TIMEOUT_MS } from "./host-doc-replica.ts";
 import { retryDelay } from "./host-doc-open-machine.ts";
@@ -113,17 +109,7 @@ async function renderHost(t, { sources = false, state = null } = {}) {
     await plain.host.seed(treeOf(sourcesId), "sources", sourcesGenesis(uuid));
     documents.sources = { id: sourcesId, type: "pages.sources", format: 1 };
   }
-  if (state) {
-    const uuid = crypto.randomUUID();
-    const stateId = interpretAsDocumentId(
-      Uint8Array.from(Buffer.from(uuid.replaceAll("-", ""), "hex")),
-    );
-    const doc = A.change(stateGenesis(uuid), (draft) => {
-      applyPreparedStateMutation(draft, { sets: state, deletes: [] });
-    });
-    await plain.host.seed(treeOf(stateId), "state", doc);
-    documents.state = { id: stateId, type: "pages.state", format: 1 };
-  }
+  const view_state = state ? { seq: 1, values: { ...state } } : undefined;
   const opened = [];
   const sockets = [];
   // Frames the reader sends for a document in `held` wait here until the
@@ -178,13 +164,18 @@ async function renderHost(t, { sources = false, state = null } = {}) {
   const connect = (options = {}) =>
     connectPageReader({
       pageId: P1,
-      answer: { serverSenderId: "pages-host", documentId, documents },
+      answer: {
+        serverSenderId: "pages-host",
+        documentId,
+        documents,
+        ...(view_state && { view_state }),
+      },
       address: () =>
         pageSyncAddress(P1, "http://localhost:9894/", null, BUILD_FEATURES, `/render/${P1}/sync`),
       signal: new AbortController().signal,
       ...options,
     });
-  return { opened, sockets, connect, documents, held, release };
+  return { opened, sockets, connect, documents, held, release, plain, documentId };
 }
 /** The answer `answer$` holds now. */
 const current = (answer$) => {
@@ -206,7 +197,7 @@ test("connectPageReader reads the Page over the address and asset request it is 
     assert.equal(address.pathname, `/render/${P1}/sync`);
     assert.deepEqual(
       [...address.searchParams.keys()].sort(),
-      ["formats", "schema_features", "sync"],
+      ["formats", "schema_features", "sync", "view_state"],
       "the render socket's address names no page or sender",
     );
     // Disconnecting closes the socket and keeps the document and the store.
@@ -241,7 +232,7 @@ test("awaitSources resolves once the sources document is open, or at once when t
   }
 });
 
-test("awaitState resolves once pages.state is open, or at once when there is none", async (t) => {
+test("awaitState seeds view_state from connect answer and receives live WS deltas", async (t) => {
   const key = channelStateKey("region");
   const named = await renderHost(t, { state: { [key]: JSON.stringify("North") } });
   const early = await named.connect();
@@ -250,7 +241,7 @@ test("awaitState resolves once pages.state is open, or at once when there is non
     assert.equal(
       current(early.stateDoc$),
       undefined,
-      "without awaitState, pages.state is not read",
+      "without awaitState, view_state is not hydrated",
     );
   } finally {
     early.close();
@@ -258,45 +249,30 @@ test("awaitState resolves once pages.state is open, or at once when there is non
   const waited = await named.connect({ awaitState: true });
   try {
     assert.equal(String(current(waited.stateDoc$)?.values?.[key]), JSON.stringify("North"));
+    // Live delta broadcast over the render socket updates stateDoc$ immediately.
+    named.plain.broadcastState(named.documentId, {
+      seq: 2,
+      sets: { [key]: JSON.stringify("South") },
+    });
+    await until(() => current(waited.stateDoc$)?.values?.[key] === JSON.stringify("South"), {
+      label: "live state delta reaches render reader",
+    });
     waited.disconnect();
     assert.equal(
       String(current(waited.stateDoc$)?.values?.[key]),
-      JSON.stringify("North"),
-      "disconnect preserves the hydrated state document",
+      JSON.stringify("South"),
+      "disconnect preserves the hydrated state map",
     );
   } finally {
     waited.close();
   }
-  assert.equal(current(waited.stateDoc$), undefined, "close clears the hydrated state document");
+  assert.equal(current(waited.stateDoc$), undefined, "close clears the hydrated state map");
   const none = await (await renderHost(t)).connect({ awaitState: true });
   try {
     assert.equal(current(none.stateDoc$), undefined, "a Page with no state answers at once");
   } finally {
     none.close();
   }
-});
-
-test("an abort during the state wait rejects at once and leaves no timer armed", async (t) => {
-  const key = channelStateKey("region");
-  const host = await renderHost(t, { state: { [key]: JSON.stringify("North") } });
-  host.held.add(host.documents.state.id);
-  const scheduler = new VirtualTimeScheduler();
-  const controller = new AbortController();
-  let caughtUp = false;
-  const reading = host.connect({
-    awaitState: true,
-    signal: controller.signal,
-    scheduler,
-    until: () => (caughtUp = true),
-  });
-  await until(() => caughtUp, { label: "the Page document catches up" });
-  assert.equal(await outcome(reading), "pending", "the state lookup is held");
-  assert.ok(armed(scheduler) > 0, "the state lookup's deadline is armed");
-  controller.abort(new Error("gone"));
-  const result = await outcome(reading);
-  assert.match(String(result), /gone/, "the wait rejects with the abort's reason");
-  assert.equal(armed(scheduler), 0, "no lookup, retry or catch-up timer is left");
-  assert.equal(host.sockets[0].readyState, 3);
 });
 
 test("after disconnect, nothing the reader holds looks a document up again", async (t) => {

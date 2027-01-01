@@ -532,17 +532,17 @@ test("connect advertises documents.state once pages.state exists and keeps comme
   const answer = await body(response);
   assert.equal(answer.canWrite, false);
   assert.equal(Object.hasOwn(answer.documents, "comments"), false);
-  assert.equal(answer.documents.state?.type, "pages.state");
-  assert.equal(answer.documents.state?.format, 1);
-  assert.ok(typeof answer.documents.state?.id === "string" && answer.documents.state.id.length > 0);
-  // Matches the viewer's own connect descriptor for pages.state.
+  assert.equal(Object.hasOwn(answer.documents, "state"), false);
+  assert.equal(answer.view_state?.seq, 1);
+  assert.equal(answer.view_state?.values?.["channel/region/1"], JSON.stringify("North"));
+  // Matches the viewer's own connect view_state snapshot.
   const viewer = await w.page(pageId).fetch(
     new Request(`${origin}/api/connect?page=${pageId}`, {
       headers: { authorization: `Bearer ${w.token("owner")}` },
     }),
   );
   const full = await viewer.json();
-  assert.deepEqual(answer.documents.state, full.documents.state);
+  assert.deepEqual(answer.view_state, full.view_state);
 });
 
 test("a render cookie reads as its minter, whatever other credential the request carries", async (t) => {

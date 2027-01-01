@@ -1089,7 +1089,7 @@ const RENDER_METHODS: Readonly<Record<string, readonly string[]>> = Object.freez
 });
 /** The query parameters the Page host's sync reads (Page.connect,
  * requirePlainSyncClient), and the only ones a sync hop carries. */
-const RENDER_SYNC_PARAMS = Object.freeze(["sync", "formats", "schema_features"]);
+const RENDER_SYNC_PARAMS = Object.freeze(["sync", "formats", "schema_features", "view_state"]);
 
 /** The sync hop: an upgrade to the Page host's render socket carrying the
  * candidate session tokens and the sync parameters, and nothing else the

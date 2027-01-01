@@ -1487,21 +1487,13 @@ test("renderer dependencies stay inert until an executable view needs them, once
   second.destroy();
 });
 
-// A mounted view with two shared keys backed by a live Automerge `pages.state` document.
+// A mounted view with two shared keys backed by a live plain view-state map.
 async function mountSharedState(t, { threshold, cutoff } = {}) {
-  let currentDoc = A.change(A.init({ actor: "aa".repeat(16) }), { time: 0 }, (d) => {
-    d.format = 1;
-    d.seq = 0;
-    d.values = {};
-    if (threshold !== undefined)
-      d.values[viewStateKey("chart", "root", "threshold", 1)] = new A.ImmutableString(
-        JSON.stringify(threshold),
-      );
-    if (cutoff !== undefined)
-      d.values[viewStateKey("chart", "root", "cutoff", 1)] = new A.ImmutableString(
-        JSON.stringify(cutoff),
-      );
-  });
+  let currentDoc = { format: 1, seq: 0, values: {} };
+  if (threshold !== undefined)
+    currentDoc.values[viewStateKey("chart", "root", "threshold", 1)] = JSON.stringify(threshold);
+  if (cutoff !== undefined)
+    currentDoc.values[viewStateKey("chart", "root", "cutoff", 1)] = JSON.stringify(cutoff);
   const stateDoc$ = new BehaviorSubject(currentDoc);
   const mountedViews = new Set();
   let commits = 0;
@@ -1510,11 +1502,14 @@ async function mountSharedState(t, { threshold, cutoff } = {}) {
     doc: () => currentDoc,
     isReady: () => true,
     whenReady: async () => true,
-    change: (callback) => {
+    commit: (_op, delta) => {
       commits++;
-      currentDoc = A.change(currentDoc, callback);
+      const values = { ...currentDoc.values };
+      for (const k of delta.deletes) delete values[k];
+      Object.assign(values, delta.sets);
+      currentDoc = { format: 1, seq: currentDoc.seq + 1, values };
       stateDoc$.next(currentDoc);
-      return Promise.resolve();
+      return true;
     },
     flush: () => {
       flushes++;
@@ -1524,7 +1519,6 @@ async function mountSharedState(t, { threshold, cutoff } = {}) {
       mountedViews.add(view);
       signal.addEventListener("abort", () => mountedViews.delete(view), { once: true });
     },
-    registerReapply: () => {},
   };
   const mounted = mountModuleView(t, {
     fields: {
@@ -1562,12 +1556,12 @@ async function mountSharedState(t, { threshold, cutoff } = {}) {
   };
 }
 
-test("editor clicks commit directly to pages.state at 0ms, update linked views immediately, and coalesce rapid drags", async (t) => {
-  let currentDoc = A.change(A.init({ actor: "bb".repeat(16) }), { time: 0 }, (d) => {
-    d.format = 1;
-    d.seq = 0;
-    d.values = { [channelStateKey("confetti.total")]: new A.ImmutableString("10") };
-  });
+test("editor clicks commit directly at 0ms, update linked views immediately, and coalesce rapid drags", async (t) => {
+  let currentDoc = {
+    format: 1,
+    seq: 0,
+    values: { [channelStateKey("confetti.total")]: "10" },
+  };
   const stateDoc$ = new BehaviorSubject(currentDoc);
   const mountedViews = new Set();
   let commits = 0;
@@ -1575,11 +1569,14 @@ test("editor clicks commit directly to pages.state at 0ms, update linked views i
     doc: () => currentDoc,
     isReady: () => true,
     whenReady: async () => true,
-    change: (callback) => {
+    commit: (_op, delta) => {
       commits++;
-      currentDoc = A.change(currentDoc, callback);
+      const values = { ...currentDoc.values };
+      for (const k of delta.deletes) delete values[k];
+      Object.assign(values, delta.sets);
+      currentDoc = { format: 1, seq: currentDoc.seq + 1, values };
       stateDoc$.next(currentDoc);
-      return Promise.resolve();
+      return true;
     },
     flush: () => {},
     mountedViews,
@@ -1587,7 +1584,6 @@ test("editor clicks commit directly to pages.state at 0ms, update linked views i
       mountedViews.add(view);
       signal.addEventListener("abort", () => mountedViews.delete(view), { once: true });
     },
-    registerReapply: () => {},
   };
 
   const controls = mountModuleView(t, {
@@ -1667,7 +1663,7 @@ test("editor Reset overrides a coalesced pending edit and returns every shared k
 
 test("editor rollback emission from host reverts the mounted view to authoritative state", async (t) => {
   const f = await mountSharedState(t, { threshold: 0.7 });
-  const acked = A.clone(f.getDoc());
+  const acked = structuredClone(f.getDoc());
   f.edit({ threshold: 0.9 });
   assert.equal(f.shown().threshold, 0.9);
   // Host refusal triggers SyncClient rollback -> viewState.doc$ emits acked snapshot.

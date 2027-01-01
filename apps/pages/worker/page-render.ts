@@ -34,7 +34,7 @@ import {
   json,
   withDomainAccess,
 } from "./auth.ts";
-import { PAGE_MODULE, SOURCES_MODULE, STATE_MODULE, VIEW_MODULE } from "./document-modules.ts";
+import { PAGE_MODULE, SOURCES_MODULE, VIEW_MODULE } from "./document-modules.ts";
 import type { HOST_SENDER_ID } from "./plain-sync.ts";
 import { DocumentPolicy } from "./policy.ts";
 import { pageState } from "./access.ts";
@@ -68,7 +68,6 @@ const RENDER_READABLE_KINDS: ReadonlySet<string> = new Set([
   PAGE_MODULE.kind,
   SOURCES_MODULE.kind,
   VIEW_MODULE.kind,
-  STATE_MODULE.kind,
 ]);
 
 export interface PageRenderHost {
@@ -83,7 +82,6 @@ export interface PageRenderHost {
   readonly contentActivity?: ContentActivity;
   readonly policy?: DocumentPolicy;
   readonly sourcesUuid?: string;
-  readonly stateUuid?: string;
   readonly serverSenderId?: typeof HOST_SENDER_ID;
   readonly renderSessionPins: WeakMap<Request, string>;
   linkIdentity(request: Request): ReturnType<typeof authenticate>;
@@ -105,7 +103,7 @@ export interface PageRenderHost {
   connect(request: Request, identity: PageIdentity, terms?: SocketTerms): Response;
   renderSocketTerms(request: Request): SocketTerms;
   sourcesView(): unknown;
-  stateDoc(): unknown;
+  stateDoc(): import("../shared/view-state.ts").ViewStateSnapshot | undefined;
   viewDocumentIds(): Record<string, string>;
   viewReads(): Parameters<typeof requireView>[0];
 }
@@ -313,6 +311,7 @@ export async function render(host: PageRenderHost, request: Request, identity: P
     if (!validAssetId(args.asset_id)) throw new HttpError(400, "Invalid render reference");
     return json({ page_id: metadata.pageId });
   }
+  const stateSnapshot = host.stateDoc();
   return json({
     page_id: metadata.pageId,
     documentId: metadata.documentId,
@@ -324,10 +323,10 @@ export async function render(host: PageRenderHost, request: Request, identity: P
         ? derivedDocumentId(loadedPageValue(host.sourcesUuid, "sources UUID"))
         : undefined,
       host.viewDocumentIds(),
-      host.stateDoc()
-        ? derivedDocumentId(loadedPageValue(host.stateUuid, "state UUID"))
-        : undefined,
     ),
+    ...(stateSnapshot && {
+      view_state: { seq: stateSnapshot.seq, values: stateSnapshot.values },
+    }),
     recordStorage: "automerge",
     serverSenderId: host.serverSenderId,
     canWrite: false,

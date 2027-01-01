@@ -2568,8 +2568,8 @@ with no backend. Its stored spec holds the fields `set_view` takes:
 sources. `state` holds initial JSON values, and `data` binds up to 32 sources to
 model keys; one key is in at most one of them. A `data` key holds a file object,
 a `DataView` with `as: "bytes"`, or the parsed value with `as: "json"`.
-`persistence` declares the `state` keys stored in the Page's `pages.state`
-document ([shared/view-state.ts](shared/view-state.ts)).
+`persistence` declares the `state` keys stored in the Page's shared view-state
+map ([shared/view-state.ts](shared/view-state.ts)).
 
 Optional `models` maps up to 31 child ids to definitions with their own
 `module`, `stylesheet`, `state` and `data`. Reference one as `"anywidget:<id>"`
@@ -2608,14 +2608,16 @@ revision or writer does nothing visible
 ([viewer/module-view.ts](viewer/module-view.ts) `planChange`). A data
 change that fails to load leaves the frame and its earlier data in place and
 says so beside the view. `save_changes()` sends changes to root keys declared in `persistence`. Editors
-write directly to the Page's shared `pages.state` Automerge document over
-PlainSync (leading-edge at 0 ms, 80 ms trailing coalesce window for drags), so
-linked views and inline channel components update synchronously while the Page
-host admits changes (`STATE_MODULE`, [model/state-shape.ts](model/state-shape.ts))
-against per-key `state_since` generations, cross-view channel type rules, byte
-quotas, and per-frame rate limits. Refused state writes are non-fatal and roll
-the local `pages.state` replica back to host-acked heads with a fresh actor,
-reapplying unrelated valid edits. Viewers and commenters explore in their own
+apply an immediate optimistic local overlay (0 ms leading-edge, 80 ms trailing
+coalesce window for drags) and send a `t: "state"` frame over the Page's open
+WebSocket so linked views and inline channel components update synchronously.
+The Page host validates and persists live state as a plain bucketed Durable
+Object map (`host/view-state/`, [worker/view-state-store.ts](worker/view-state-store.ts))
+with O(live keys) storage and zero append-only history, enforcing per-key
+`state_since` generations, `view_revision` fences, cross-view channel type
+rules, byte quotas, and per-frame rate limits before broadcasting the delta to
+every connected reader. Refused writes are non-fatal and drop only the refused
+entry on the writer, leaving unrelated pending edits intact. Viewers and commenters explore in their own
 tab. Their selections update
 linked views and inline channel components. Affected view headers say
 “This tab only”. Editor changes still arrive for values the reader hasn't
@@ -5084,11 +5086,11 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   can't be a link token (padded, too long, or with a character outside
   base64url and `.`) answers 401 `render_link_invalid` before any Page host
   is asked.
-- **Reads.** `GET /render/<page_id>/connect` answers exactly `page_id`,
+- **Reads.** `GET /render/<page_id>/connect` answers `page_id`,
   `documentId`, `documents`, `recordStorage`, `serverSenderId`,
-  `canWrite: false` and `access: { canRead: true, canWrite: false,
-  canComment: false }`. `documents` names the content, sources, view and
-  (when present) shared view state (`pages.state`) documents, never the
+  `canWrite: false`, `access: { canRead: true, canWrite: false,
+  canComment: false }`, and (when present) the `view_state` snapshot.
+  `documents` names the content, sources and view documents, never the
   comments document. Nothing names the minter: no
   identity, role or grant. `GET` and `HEAD /render/<page_id>/assets/<asset_id>`
   answer a private image as the asset route does, ranges included. Each
@@ -5099,8 +5101,8 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   plain Automerge sync socket on the Page's own sync host
   ([`worker/plain-sync.ts`](worker/plain-sync.ts)), admitted by the cookie
   alone. A request without the upgrade answers 426. The gateway's hop
-  carries the session tokens and the `sync`, `formats` and
-  `schema_features` parameters, and nothing else the browser sent. The
+  carries the session tokens and the `sync`, `formats`, `schema_features` and
+  `view_state` parameters, and nothing else the browser sent. The
   host gives the socket a fresh sender id and ignores any `sender` the
   request names, so it never replaces another socket; a socket that asks
   for a render socket's id gets a fresh one. The client
@@ -5108,8 +5110,9 @@ runs only when `PAGES_RENDER_LINKS` is `true`
   comments format. The socket runs unqueued, as `/api/sync` does, after the
   host screens its session.
   - It reads the Page document, the sources document, the view documents
-    and `pages.state` (persisted shared and channel view-state values across
-    the Page, read-only). It is never served the comments document, whatever
+    and live `t: "state"` view-state frames (persisted shared and channel
+    view-state values across the Page, read-only). It is never served the
+    comments document, whatever
     formats it declares and whatever document id it asks for: the host
     answers such a frame with no data.
   - It takes no part in presence. It is not in `peerProfiles` or an
@@ -5198,9 +5201,10 @@ editor's chunk and adds no hashed file. Its lifecycle is
   reader's socket half (`connectPageReader` in
   [`viewer/page-reader.ts`](viewer/page-reader.ts)) over
   `/render/<page_id>/sync`, with no `PageSession`. It draws once the Page is
-  read and its sources document and (when advertised) `pages.state` document
-  are open, settled as none, or unreachable, so charts, views and tables draw
-  with their data and persisted state. Only the load deadline bounds that
+  read and its sources document is open, settled as none, or unreachable,
+  hydrating shared view state directly from the connect answer's `view_state`
+  and live `t: "state"` frames so charts, views and tables draw with their data
+  and persisted state. Only the load deadline bounds that
   wait. A reader that can't open fails as `reader_<reason>`.
 - **Load deadline.** The exchange, the connect read, the socket and the
   draw share 20 seconds. Past that the page fails with `render_timeout` and
