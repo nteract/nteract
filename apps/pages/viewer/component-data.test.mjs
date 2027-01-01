@@ -1,3 +1,4 @@
+import { SourceUnavailable } from "./page-source-store.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BehaviorSubject } from "rxjs";
@@ -170,6 +171,25 @@ test("a component with an attribute this build can't read draws no value", async
   ])
     componentView$(component, sources).subscribe((view) => seen.push(view.state));
   assert.deepEqual(seen, ["unavailable", "unavailable"]);
+});
+
+test("a component over a derived source with a problem says what it is", async () => {
+  const seen = [];
+  const version = { asset_id: "one", media_type: "text/csv", revision: "1" };
+  const refuse = (error) => ({
+    versions: () => new BehaviorSubject({ daily: version }),
+    sharedResolver: () => ({ load: () => Promise.reject(error) }),
+  });
+  const component = { name: "Stat", attrs: { source: "daily", column: "pass" } };
+  for (const error of [
+    new SourceUnavailable("There is no pass column.", version, "problem"),
+    new SourceUnavailable("internal detail", version),
+  ])
+    componentView$(component, refuse(error), { decoder: async () => null }).subscribe((view) =>
+      seen.push(view.message),
+    );
+  await settle();
+  assert.deepEqual(seen.filter(Boolean), ["There is no pass column.", "Couldn't read daily."]);
 });
 
 test("a component follows its source and keeps its drawing until the next one is ready", async () => {

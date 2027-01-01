@@ -879,3 +879,47 @@ test("page_id source_from hides unreadable vs absent Pages and refuses image byt
   assert.equal(collision.status, 400, JSON.stringify(collision.body));
   assert.equal(collision.body.code, "invalid_source");
 });
+
+test("a copied derived source brings its rows alone: not its input, not its definition", async (t) => {
+  const { w, bucket } = await setup(t);
+  const [from, to] = [(await w.createPage()).body.page_id, (await w.createPage()).body.page_id];
+  const { asset } = await persistPageAsset(bucket, { pageId: from, bytes: parquet });
+  const edit = async (page_id, operations) =>
+    w.call("owner", "edit_page", {
+      page_id,
+      revision: await readRev(w, "owner", { page_id }),
+      nonce: w.key(),
+      operations: operations.map((operation) => ({ op: "set_source", ...operation })),
+    });
+  const source = async (page_id, source_id) =>
+    (await w.call("owner", "read_page", { page_id, source_id })).body.source;
+  const made = await edit(from, [
+    { source_id: "events", asset_id: asset.asset_id },
+    { source_id: "days", derive: { from: "events", select: ["day"] } },
+  ]);
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const days = await source(from, "days");
+
+  const copy = { source_id: "days", source_from: { page_id: from, source_id: "days" } };
+  const copied = await edit(to, [copy]);
+  assert.equal(copied.status, 200, JSON.stringify(copied.body));
+  const landed = await source(to, "days");
+  assert.equal(landed.asset_id, days.asset_id);
+  assert.equal(landed.derive, undefined);
+  assert.equal(landed.upstream.source_id, "days");
+  assert.equal(bucket.objects.has(imageAssetKey(to, asset.asset_id)), false);
+
+  // A definition reads its own Page only: it can't name another Page's input.
+  const reach = await edit(to, [{ source_id: "all", derive: { from: "events", first: 1 } }]);
+  assert.equal(reach.status, 400);
+  assert.match(reach.body.error, /isn't a source on this Page/);
+
+  // With no current result there is nothing to copy, except a pinned one.
+  await edit(from, [{ op: "delete_source", source_id: "events", source_revision: "1" }]);
+  const next = { ...copy, source_revision: "1" };
+  const refused = await edit(to, [next]);
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.code, "source_unavailable");
+  const pinned = { ...next, source_from: { ...copy.source_from, revision: "1" } };
+  assert.equal((await edit(to, [pinned])).status, 200);
+});

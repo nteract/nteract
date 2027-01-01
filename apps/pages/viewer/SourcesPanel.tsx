@@ -654,6 +654,14 @@ export function SourcesPanel({ session, selection, onClose, onReveal }: SourcesP
                       <Timestamp value={producer?.at} />
                     </dd>
                   </div>
+                  {source.derive && (
+                    <div>
+                      <dt>Derived from</dt>
+                      <dd>
+                        <code>{source.derive.from}</code>
+                      </dd>
+                    </div>
+                  )}
                   <div>
                     <dt>Set by</dt>
                     <dd>
@@ -661,11 +669,18 @@ export function SourcesPanel({ session, selection, onClose, onReveal }: SourcesP
                     </dd>
                   </div>
                 </dl>
+                {source.derive?.problem && (
+                  <p className="sources-notice">
+                    This source has no current result. {source.derive.problem.message}
+                  </p>
+                )}
               </>
             )}
-            {!unavailable && source.media_type === PARQUET_MEDIA_TYPE && (
-              <SourcePreview key={source.source_id} session={session} source={source} />
-            )}
+            {!unavailable &&
+              !source.derive?.problem &&
+              source.media_type === PARQUET_MEDIA_TYPE && (
+                <SourcePreview key={source.source_id} session={session} source={source} />
+              )}
             {!unavailable &&
               Boolean(source.media_type) &&
               SOURCE_PREVIEW_TYPES.includes(source.media_type ?? "") && (

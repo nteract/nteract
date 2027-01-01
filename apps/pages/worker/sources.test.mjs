@@ -15,12 +15,20 @@ import { SOURCES_MODULE } from "./document-modules.ts";
 import { DEFAULT_READ_BYTES } from "./tool-reads.ts";
 import { Page } from "./index.ts";
 import { treeOf } from "./plain-sync.ts";
-import { tableFromArrays, tableToIPC } from "apache-arrow";
-import { write_parquet_ipc } from "@nteract/sift/wasm";
+import {
+  Bool,
+  Table,
+  TimestampMillisecond,
+  tableFromArrays,
+  tableFromIPC,
+  tableToIPC,
+  vectorFromArray,
+} from "apache-arrow";
+import { parquet_to_ipc_bounded, write_parquet_ipc } from "@nteract/sift/wasm";
 // Initializes Sift's WASM for write_parquet_ipc, as the host's summaries do.
 import "#sift-wasm";
 import { datasetSummaryKey } from "./dataset-summary.ts";
-import { imageAssetKey } from "./image-assets.ts";
+import { imageAssetKey, persistPageAsset } from "./image-assets.ts";
 
 const PARQUET = "application/vnd.apache.parquet";
 const first = "a".repeat(64),
@@ -91,7 +99,11 @@ async function sourcesHost(t, { profile, store = false } = {}) {
         get: async (key) => {
           const object = assets.objects.get(key);
           return object
-            ? { ...object, text: async () => new TextDecoder().decode(object.bytes) }
+            ? {
+                ...object,
+                body: new Blob([object.bytes]).stream(),
+                text: async () => new TextDecoder().decode(object.bytes),
+              }
             : null;
         },
       }),
@@ -1747,4 +1759,263 @@ test("inline module set_source warms DO cache so set_view import checks make 0 R
   });
   assert.equal(view.status, 200, JSON.stringify(view.body));
   assert.equal(getCalls, 0);
+});
+
+// Invented runs. `days` maps a date to that day's pass results.
+const runsParquet = (days, column = "pass") => {
+  const rows = Object.entries(days).flatMap(([day, passes]) => passes.map((pass) => [day, pass]));
+  return write_parquet_ipc(
+    tableToIPC(
+      new Table({
+        at: vectorFromArray(
+          rows.map(([day]) => new Date(`${day}T10:00:00Z`)),
+          new TimestampMillisecond("UTC"),
+        ),
+        [column]: vectorFromArray(
+          rows.map(([, pass]) => pass),
+          new Bool(),
+        ),
+      }),
+      "stream",
+    ),
+  );
+};
+const DAILY = {
+  from: "runs",
+  every: { column: "at", step: "day" },
+  aggregate: [{ fn: "mean", column: "pass", as: "pass_rate" }],
+  last: 2,
+};
+
+/** A Page host with a real asset store: `store(bytes)` uploads to it,
+ * `stored()` lists its datasets, `rows(asset_id)` decodes one, and
+ * `source(id)` reads a source. */
+async function derivedHost(t) {
+  const h = await sourcesHost(t, { store: true });
+  h.assets.head = async () => null;
+  const store = async (bytes) => {
+    const { asset } = await persistPageAsset(h.host.env.PAGES_ASSETS, { pageId, bytes });
+    return asset.asset_id;
+  };
+  const rows = (assetId) => {
+    const { bytes } = h.assets.objects.get(imageAssetKey(pageId, assetId));
+    return tableFromIPC(parquet_to_ipc_bounded(bytes, 1000, 10, 2 ** 20))
+      .toArray()
+      .map((row) => {
+        const { at, pass_rate } = row.toJSON();
+        return [new Date(at).toISOString().slice(0, 10), pass_rate];
+      });
+  };
+  const source = async (source_id) =>
+    (await h.tool(h.host, "read_page", { source_id })).body.source;
+  const set = async (operations) => {
+    const written = await h.setSource(h.host, operations);
+    assert.equal(written.status, 200, JSON.stringify(written.body));
+    return written.body.result.edits;
+  };
+  // Footer summaries are stored beside the datasets, in their own time.
+  const stored = () => [...h.assets.objects.keys()].filter((key) => !key.endsWith(".json"));
+  return { ...h, store, stored, rows, source, set };
+}
+
+test("a derived source is computed in the batch that defines it and reads as an ordinary source", async (t) => {
+  const h = await derivedHost(t);
+  const runs = await h.store(
+    runsParquet({ "2026-11-01": [true], "2026-11-02": [true, false], "2026-11-04": [true] }),
+  );
+  // The definition comes first in the batch and still reads its input.
+  const edits = await h.set([
+    { source_id: "daily", name: "Daily", derive: DAILY },
+    { source_id: "runs", asset_id: runs },
+  ]);
+  assert.deepEqual(edits, [
+    { op: "set_source", source_id: "daily", source_revision: "1" },
+    { op: "set_source", source_id: "runs", source_revision: "1" },
+  ]);
+  const daily = await h.source("daily");
+  assert.equal(daily.media_type, PARQUET);
+  assert.equal(daily.producer.kind, "derive");
+  assert.deepEqual(daily.derive, { ...DAILY, input_revision: "1" });
+  assert.deepEqual(h.rows(daily.asset_id), [
+    ["2026-11-03", null],
+    ["2026-11-04", 1],
+  ]);
+  const listed = await h.tool(h.host, "read_page", { sources: true });
+  assert.deepEqual(
+    listed.body.sources.map(({ source_id, derive }) => [source_id, derive]),
+    [
+      ["daily", { from: "runs", input_revision: "1" }],
+      ["runs", undefined],
+    ],
+  );
+  // read_asset, the agent's row preview, resolves the computed asset.
+  const asset = await h.tool(h.host, "read_asset", { source_id: "daily" });
+  assert.equal(asset.body.asset_id, daily.asset_id);
+});
+
+test("one change carries an input and its results, and the old result stays pinned", async (t) => {
+  const h = await derivedHost(t);
+  const before = await h.store(runsParquet({ "2026-11-01": [true] }));
+  await h.set([
+    { source_id: "runs", asset_id: before },
+    { source_id: "daily", derive: DAILY },
+  ]);
+  const old = await h.source("daily");
+  // Every state of the document a reader could sync after this write.
+  const states = [];
+  const doc = () => A.toJS(h.host.sourcesView()).sources;
+  const update = h.host.sourcesHandle.update.bind(h.host.sourcesHandle);
+  h.host.sourcesHandle.update = (...args) => {
+    const result = update(...args);
+    states.push(doc());
+    return result;
+  };
+  const after = await h.store(runsParquet({ "2026-11-01": [true], "2026-11-02": [false] }));
+  const [edit] = await h.set([{ source_id: "runs", asset_id: after, source_revision: "1" }]);
+  assert.deepEqual(edit.derived, [{ source_id: "daily", source_revision: "2" }]);
+  const daily = await h.source("daily");
+  assert.deepEqual(h.rows(daily.asset_id), [
+    ["2026-11-01", 1],
+    ["2026-11-02", 0],
+  ]);
+  assert.equal(daily.derive.input_revision, "2");
+  assert.equal(daily.history[0].asset_id, old.asset_id);
+  for (const { runs, daily: derived } of states)
+    assert.equal(runs.revision, derived.derivation.input_revision);
+  const pinned = await h.tool(h.host, "read_asset", { source_id: "daily", source_revision: "1" });
+  assert.equal(pinned.body.asset_id, old.asset_id);
+
+  // Another input with the same result is no new revision.
+  const same = await h.store(
+    runsParquet({ "2026-11-01": [true, true], "2026-11-02": [false, false] }),
+  );
+  const [quiet] = await h.set([{ source_id: "runs", asset_id: same, source_revision: "2" }]);
+  assert.deepEqual(quiet.derived, [{ source_id: "daily", source_revision: "2" }]);
+  assert.equal((await h.source("daily")).derive.input_revision, "3");
+});
+
+test("an input that gives no result is written, and its derived source reports why until it recovers", async (t) => {
+  const h = await derivedHost(t);
+  const good = await h.store(runsParquet({ "2026-11-01": [true] }));
+  const renamed = await h.store(runsParquet({ "2026-11-01": [true] }, "passed"));
+  await h.set([
+    { source_id: "runs", asset_id: good },
+    { source_id: "daily", derive: DAILY },
+  ]);
+  const old = await h.source("daily");
+  const [edit] = await h.set([{ source_id: "runs", asset_id: renamed, source_revision: "1" }]);
+  assert.equal((await h.source("runs")).asset_id, renamed);
+  assert.equal(edit.derived[0].source_revision, "1");
+  assert.equal(edit.derived[0].problem.code, "missing_column");
+  const broken = await h.source("daily");
+  assert.match(broken.derive.problem.message, /no pass column.*at, passed/);
+  assert.equal(broken.summary, null, "the old result isn't summarized as current");
+  // No unpinned read passes the old rows off as current; a pin still reads.
+  const refused = await h.tool(h.host, "read_asset", { source_id: "daily" });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.code, "source_unavailable");
+  const pinned = await h.tool(h.host, "read_asset", { source_id: "daily", source_revision: "1" });
+  assert.equal(pinned.body.asset_id, old.asset_id);
+
+  const [fixed] = await h.set([{ source_id: "runs", asset_id: good, source_revision: "2" }]);
+  assert.deepEqual(fixed.derived, [{ source_id: "daily", source_revision: "1" }]);
+  assert.equal((await h.source("daily")).derive.problem, undefined);
+
+  // CSV can't be read, and a deleted input can't come back under its ID.
+  const [csv] = await h.set([
+    { source_id: "runs", text: "at,pass\n", media_type: "text/csv", source_revision: "3" },
+  ]);
+  assert.equal(csv.derived[0].problem.code, "unsupported_input");
+  const [gone] = await h.set([{ op: "delete_source", source_id: "runs", source_revision: "4" }]);
+  assert.equal(gone.derived[0].problem.code, "missing_input");
+  assert.match((await h.source("daily")).derive.problem.message, /"runs" was deleted/);
+});
+
+test("a definition that can't work is refused, and nothing is stored", async (t) => {
+  const h = await derivedHost(t);
+  const runs = await h.store(runsParquet({ "2026-11-01": [true] }));
+  await h.set([
+    { source_id: "runs", asset_id: runs },
+    { source_id: "daily", derive: DAILY },
+    { source_id: "notes", text: "a\n1\n", media_type: "text/csv" },
+  ]);
+  const stored = h.stored();
+  for (const [operation, message] of [
+    [{ source_id: "loop", derive: { from: "loop", last: 1 } }, /derived from itself/],
+    [{ source_id: "next", derive: { from: "daily", last: 1 } }, /derived too.*"runs" instead/],
+    [{ source_id: "none", derive: { from: "gone", last: 1 } }, /isn't a source on this Page/],
+    [{ source_id: "text", derive: { from: "notes", last: 1 } }, /text\/csv.*reads Parquet/],
+    [{ source_id: "typo", derive: { from: "runs", select: ["pas"] } }, /no pas column.*at, pass/],
+    [{ source_id: "sql", derive: { from: "runs", sql: "select 1" } }, /does not take sql/],
+    [{ source_id: "both", asset_id: runs, derive: DAILY }, /cannot be combined/],
+    // A cycle in two steps: daily reads runs, so runs can't become derived.
+    [
+      { source_id: "runs", source_revision: "1", derive: { from: "notes", last: 1 } },
+      /daily is derived from runs/,
+    ],
+  ]) {
+    const refused = await h.setSource(h.host, [operation]);
+    assert.equal(refused.status, 400, JSON.stringify(refused.body));
+    assert.equal(refused.body.code, "invalid_source");
+    assert.match(refused.body.error, message);
+  }
+  assert.deepEqual(h.stored(), stored);
+
+  const more = Array.from({ length: 8 }, (_, i) => ({
+    source_id: `d${i}`,
+    derive: { from: "runs", first: i + 1 },
+  }));
+  const crowded = await h.setSource(h.host, more);
+  assert.match(crowded.body.error, /Up to 8 sources/);
+  // An upload over a derived source ends the derivation.
+  await h.set([{ source_id: "daily", asset_id: runs, source_revision: "1" }]);
+  assert.equal((await h.source("daily")).derive, undefined);
+});
+
+test("source writes sent together run one at a time, so results match the last input", async (t) => {
+  const h = await derivedHost(t);
+  const [one, two] = [
+    await h.store(runsParquet({ "2026-11-01": [true] })),
+    await h.store(runsParquet({ "2026-11-01": [false] })),
+  ];
+  await h.set([{ source_id: "runs", asset_id: one }]);
+  const [refreshed, defined] = await Promise.all([
+    h.setSource(h.host, [{ source_id: "runs", asset_id: two, source_revision: "1" }]),
+    h.setSource(h.host, [{ source_id: "daily", derive: DAILY }]),
+  ]);
+  assert.deepEqual([refreshed.status, defined.status], [200, 200]);
+  const daily = await h.source("daily");
+  assert.equal(daily.derive.input_revision, "2");
+  assert.deepEqual(h.rows(daily.asset_id), [["2026-11-01", 0]]);
+});
+
+test("a derived write that crashed after its journal entry replays the same result", async (t) => {
+  const h = await derivedHost(t);
+  const runs = await h.store(runsParquet({ "2026-11-01": [true] }));
+  await h.set([
+    { source_id: "runs", asset_id: runs },
+    { source_id: "daily", derive: DAILY },
+  ]);
+  const next = await h.store(runsParquet({ "2026-11-01": [false] }));
+  const { body } = await h.tool(h.host, "read_page", { include_content: false });
+  const request = {
+    revision: body.revision,
+    nonce: "derive-crash",
+    operations: [{ op: "set_source", source_id: "runs", asset_id: next, source_revision: "1" }],
+  };
+  h.storage.crashes.push({
+    test: (name, value) => name.startsWith("host/operation/") && value?.pending === true,
+    before: false,
+  });
+  assert.equal((await h.tool(h.host, "edit_page", request)).status, 500);
+  const stored = h.stored();
+  const host = h.page();
+  const retried = await h.tool(host, "edit_page", request);
+  assert.equal(retried.status, 200, JSON.stringify(retried.body));
+  assert.deepEqual(retried.body.result.edits[0].derived, [
+    { source_id: "daily", source_revision: "2" },
+  ]);
+  assert.deepEqual(h.stored(), stored, "the replay stores nothing");
+  const daily = (await h.tool(host, "read_page", { source_id: "daily" })).body.source;
+  assert.deepEqual(h.rows(daily.asset_id), [["2026-11-01", 0]]);
 });

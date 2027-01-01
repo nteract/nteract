@@ -216,7 +216,8 @@ test("published tool examples pass current source and view validators", () => {
                   }),
                 },
               });
-            } else validateSourceOperation({ ...hostOp, asset_id: "a".repeat(64) });
+            } else if (Object.hasOwn(hostOp, "derive")) validateSourceOperation(hostOp);
+            else validateSourceOperation({ ...hostOp, asset_id: "a".repeat(64) });
             sources++;
           } else if (op.op === "set_view") {
             validateViewOperation(op);

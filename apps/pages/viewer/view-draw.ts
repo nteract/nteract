@@ -23,7 +23,12 @@ export type SourcesAnswerState = import("./page-source-store.ts").SourcesAnswerS
 export type ViewDrawState = import("./view-draw-machine.ts").ViewDrawState;
 export type ViewDrawEvent = import("./view-draw-machine.ts").ViewDrawEvent;
 export type ViewDrawEffect = import("./view-draw-machine.ts").ViewDrawEffect;
-export type ViewProblem = { source_id: string; reason: string; revision?: string };
+export type ViewProblem = {
+  source_id: string;
+  reason: string;
+  revision?: string;
+  message?: string;
+};
 export type ViewPlanEntry = { name: string; version: SourceVersion | null };
 export type ViewDrawPlan = {
   key: string;
@@ -81,17 +86,24 @@ const quoted = (ids: readonly string[]): string =>
 /**
  * The one sentence a drawn chart carries when some of its data couldn't be
  * read, or null. `problems` lists `{ source_id, reason, revision? }`: a
- * source the Page doesn't hold (`missing`) or a pinned revision its history
+ * source the Page doesn't hold (`missing`), a derived source with no current
+ * result (`problem`, with its `message`) or a pinned revision its history
  * doesn't hold (`revision`). Removed sources come first.
  */
 export function viewNote(problems: readonly ViewProblem[]): string | null {
   const gone = [
-    ...new Set(problems.filter((p) => p.reason !== "revision").map((p) => p.source_id)),
+    ...new Set(
+      problems
+        .filter((p) => p.reason !== "revision" && p.reason !== "problem")
+        .map((p) => p.source_id),
+    ),
   ];
   if (gone.length)
     return gone.length === 1
       ? `This chart's source ${quoted(gone)} isn't on this Page.`
       : `This chart's sources ${quoted(gone)} aren't on this Page.`;
+  const derived = problems.find((p) => p.reason === "problem");
+  if (derived) return `This chart's source "${derived.source_id}" has no data. ${derived.message}`;
   const pinned = problems.find((p) => p.reason === "revision");
   return pinned
     ? `This chart's source "${pinned.source_id}" has no revision ${pinned.revision} on this Page.`
@@ -128,19 +140,23 @@ export function viewPlan(
         source_id: binding.source_id,
         reason: error.reason,
         ...(binding.revision && { revision: binding.revision }),
+        ...(error.reason === "problem" && { message: error.message }),
       });
     }
     entries.push({ name, version });
   }
+  const note = viewNote(problems);
   const key = [
     `${view.view_id}#${serial}@${view.revision}`,
     ...entries.map(({ name, version }) => `${name}=${version ? versionKey(version) : "none"}`),
+    // A derived source's problem can change while its data stays absent.
+    ...(note ? [note] : []),
   ].join("|");
   return {
     key,
     view,
     entries,
-    note: viewNote(problems),
+    note,
     missing: problems.some((problem) => problem.reason === "missing"),
   };
 }

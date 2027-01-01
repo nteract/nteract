@@ -238,8 +238,7 @@ const editOperation = {
     asset_from: { ...string, description: "Source Page/Project ID for asset_id." },
     source_from: {
       type: "object",
-      description:
-        "Copy named source from another Project or Page (project_id or page_id, never both).",
+      description: "Copy a source from project_id or page_id.",
       properties: {
         project_id: string,
         page_id: string,
@@ -248,9 +247,13 @@ const editOperation = {
       },
       required: ["source_id"],
     },
+    derive: {
+      type: "object",
+      description: "{from, where, ...}; /llms/assets-and-sources.txt.",
+    },
     replace_modified: {
       type: "boolean",
-      description: "set_source with source_from: overwrite locally modified copy.",
+      description: "source_from: overwrite a modified copy.",
     },
     source_id: string,
     name: string,
@@ -613,7 +616,7 @@ export const tools: McpToolDescriptor[] = [
     "Atomic Page/Project edits (no H1 repeating title). Pass page_id or project_id, never both. /llms/editing.txt, /llms/views.txt.\n" +
       "replace_match: match_text + replacement|replacement_markdown; replace_nodes: {op, node_id, through_node_id?, markdown}.\n" +
       "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (no markdown). set_footnote: {op, note_id, markdown}.\n" +
-      "set_source: {op, source_id, source_revision?, text|asset_id|source_from:{project_id,source_id,revision:source_revision}, media_type}.\n" +
+      "set_source: {op, source_id, source_revision?, text|asset_id|derive|source_from:{project_id,source_id,revision:source_revision}, media_type}.\n" +
       "set_view: {op, view_id, title?, module|spec, data?, state?, persistence?, imports?, view_revision?} (solo; /llms/figures.txt for Figure + FigureControls).\n" +
       "set_view_state: {op, view_id|channel, patch?, expected?, reset?}.\n" +
       "insert_node: {op, type: 'view'|'dataframe', attrs: {view_id} | {binding: {source_id}}, after_node_id?}",
