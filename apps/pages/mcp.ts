@@ -124,7 +124,8 @@ const revision = { ...string, description: "Revision (r…) from read/receipt." 
 const readSelectors = {
   projection: {
     ...choice("annotated", "markdown"),
-    description: "Default annotated: nodes with live values. Use markdown for edits of bound nodes.",
+    description:
+      "Default annotated: nodes with live values. Use markdown for edits of bound nodes.",
   },
   include_images: {
     ...boolean,
