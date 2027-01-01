@@ -186,6 +186,10 @@ impl ChunkSizes {
             .checked_sub(start)
             .ok_or("Parquet column chunk lies outside the file")?
             .min(length);
+        // A chunk of an empty row group has no bytes, so none are fetched.
+        if length == 0 {
+            return Ok(sizes);
+        }
         let chunk = reader
             .get_bytes(start, length as usize)
             .map_err(|e| e.to_string())?;

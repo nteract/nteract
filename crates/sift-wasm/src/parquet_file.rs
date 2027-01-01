@@ -1316,6 +1316,54 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_row_group_with_no_bytes_appends_no_rows() {
+        use parquet::file::metadata::{FileMetaData, ParquetMetaDataWriter};
+        let column: ArrayRef = Arc::new(Int64Array::from_iter_values(0..8));
+        let batch = RecordBatch::try_from_iter([("n", column)]).unwrap();
+        let file = parquet_bytes(&batch, 8);
+        let start = file.len() - FOOTER_SIZE - footer_metadata_length(&file).unwrap();
+        let metadata =
+            ParquetMetaDataReader::decode_metadata(&file[start..file.len() - FOOTER_SIZE]).unwrap();
+        let group = metadata.row_group(0).clone();
+        let chunk = group.column(0).clone().into_builder();
+        let chunk = chunk
+            .set_num_values(0)
+            .set_total_compressed_size(0)
+            .set_total_uncompressed_size(0);
+        let group = group
+            .into_builder()
+            .set_num_rows(0)
+            .set_column_metadata(vec![chunk.build().unwrap()])
+            .build()
+            .unwrap();
+        let schema = metadata.file_metadata().schema_descr_ptr();
+        let empty = ParquetMetaData::new(
+            FileMetaData::new(1, 0, None, None, schema, None),
+            vec![group],
+        );
+        let mut out = file[..start].to_vec();
+        let mut tail = Vec::new();
+        ParquetMetaDataWriter::new(&mut tail, &empty)
+            .finish()
+            .unwrap();
+        out.extend_from_slice(&tail);
+
+        for truncate in [false, true] {
+            let handle = if truncate {
+                open_truncating(&out, limits()).unwrap()
+            } else {
+                open_from_tail(&out, 64, limits()).unwrap()
+            };
+            let store = create_store(handle).unwrap();
+            let ranges = row_group_ranges(handle, 0).unwrap();
+            assert_eq!(ranges[1], 0.0);
+            assert_eq!(append_row_group(handle, store, 0, &ranges, &[]), Ok(0));
+            free(store);
+            parquet_close(handle);
+        }
+    }
+
+    #[test]
     fn hostile_footers_are_rejected_not_trapped() {
         let file = parquet_bytes(&fixture_batch(30), 10);
         let len = file.len() as u64;
