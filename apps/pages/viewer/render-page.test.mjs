@@ -278,6 +278,19 @@ const reader = (doc, { sources = null, stateDoc$ = of(undefined) } = {}) => {
   };
 };
 
+test("a read-only Page hydrates a channel Stat without a source or embedded view", async () => {
+  const opened = reader(pageDoc('Launches: <Stat channel="demo.count" />'), {
+    stateDoc$: of({ values: { "channel/demo.count/1": "42" } }),
+  });
+  const { report, document } = await render({
+    token: null,
+    routes: { [CONNECT]: ok(answer()) },
+    openReader: () => opened,
+  });
+  assert.equal(report.state, "settled");
+  assert.equal(document.querySelector(".pages-component-figure")?.textContent, "42");
+});
+
 test("the whole Page draws read-only with its title, settles and closes its socket", async () => {
   const opened = reader(pageDoc("## A heading\n\nSome text with a [link](https://example.com)."));
   const { report, document, root } = await render({

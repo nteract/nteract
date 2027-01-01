@@ -14,6 +14,7 @@ import {
   type ActiveMathEditorState,
 } from "./wordgard-math.ts";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { defer, finalize } from "rxjs";
 import { createPortal } from "react-dom";
 import * as A from "@automerge/automerge/slim";
 import { Wordgard, Decoration, KeyBinding } from "wordgard/editor";
@@ -637,6 +638,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       refused = 0,
       lastPresence = "",
       lastPresenceAt = 0;
+    const viewState = replica.viewState;
     const bound = createWordgardBinding(replica, id);
     binding.current = bound;
     const undoHistory = wordgardHistory();
@@ -737,7 +739,12 @@ export function WordgardEditor(props: WordgardEditorProps) {
           sources: replica.pageSources ?? null,
           binding: storedBinding,
         }),
-        wordgardComponents({ sources: replica.pageSources ?? null }),
+        wordgardComponents({
+          sources: replica.pageSources ?? null,
+          stateDoc$: viewState
+            ? defer(() => viewState.doc$.pipe(finalize(viewState.demand())))
+            : null,
+        }),
         // Every view node draws its chart from the Page's view and source
         // documents; the chart chunk loads near the viewport. Each embed
         // reserves the height this browser last drew its chart at, for this

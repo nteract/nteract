@@ -50,7 +50,7 @@ export const BLOCK_SYNTAX: readonly (readonly [string, string])[] = Object.freez
   ],
   [
     "component",
-    '<Sparkline source="…" column="…" /> (optional by; where="column=value"; type="line|bar"; color) and <Stat source="…" column="…" agg="last|first|mean|median|sum|min|max|count" /> (optional by, where, format="number|compact|percent|usd", color) inline figures that follow a Parquet or CSV source on this Page',
+    '<Sparkline source="…" column="…" /> (optional by; where="column=value"; type="line|bar"; color) and <Stat source="…" column="…" agg="last|first|mean|median|sum|min|max|count" /> (optional by, where, format="number|compact|percent|usd", color) inline figures that follow a Parquet or CSV source on this Page. <Text source="runs" column="model" /> selects the last nonblank string (optional agg="first|last", by, where). <Stat channel="demo.count" /> and <Text channel="demo.team" /> follow a shared number or string instead of a source (no column, agg, by or where). Missing or mismatched values draw a dash. Both inherit typography and accept weight="bold|normal" and color. Stat also accepts format',
   ],
   ["code-block", "fenced code blocks with a language"],
 ]);

@@ -1,5 +1,5 @@
 // Draws trusted inline components (model/component-catalog.ts) in the document
-// itself, with no iframe. The component names a source; this file fetches it as
+// itself, with no iframe. Channel values follow pages.state. Tables are fetched as
 // the signed-in reader through the Page's source store, so a component's text
 // carries no access and a reader who can't read the source sees no value.
 //
@@ -9,17 +9,30 @@
 // new one is ready.
 import { Elt } from "wordgard/doc";
 import { Decoration, Widget } from "wordgard/editor";
-import { Observable, catchError, map, of, startWith, switchMap, take } from "rxjs";
+import {
+  Observable,
+  catchError,
+  distinctUntilChanged,
+  map,
+  of,
+  startWith,
+  switchMap,
+  take,
+} from "rxjs";
 import {
   componentProblem,
   isKnownComponent,
   type PageComponent,
 } from "../model/component-catalog.ts";
 import { InlineComponent, parseComponentParam } from "../model/component-nodes.ts";
+import { channelValue } from "../shared/view-state.ts";
+import type { StateDocStream } from "./wordgard-views.ts";
 import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import {
   ComponentDataError,
   componentShape,
+  formatStat,
+  inlineText,
   type ColumnSet,
   type ComponentShape,
   type SparklineShape,
@@ -69,9 +82,11 @@ export function componentView$(
   {
     near$ = of(true),
     decoder = loadDecoder,
+    stateDoc$ = null,
   }: {
     near$?: Observable<unknown>;
     decoder?: () => Promise<Decode>;
+    stateDoc$?: StateDocStream | null;
   } = {},
 ): Observable<ComponentView> {
   const { name, attrs } = component;
@@ -80,6 +95,29 @@ export function componentView$(
   // Drawing without an attribute this build can't read could show a wrong value.
   if (componentProblem(component))
     return of(unavailable(`This ${name} uses options this version of Pages can't read.`));
+  if (Object.hasOwn(attrs, "channel")) {
+    const { channel, format } = attrs;
+    if (!stateDoc$) return of(unavailable("This preview can't read shared state."));
+    return near$.pipe(
+      take(1),
+      switchMap(() => stateDoc$),
+      map((doc) => channelValue(doc, channel)),
+      distinctUntilChanged(),
+      map((value): ComponentView => {
+        if (name === "Text") {
+          const text = inlineText(value);
+          return text
+            ? { state: "drawn", shape: { kind: "text", text, label: text } }
+            : unavailable(`No text for channel ${channel}.`);
+        }
+        if (typeof value !== "number" || !Number.isFinite(value))
+          return unavailable(`No numeric value for channel ${channel}.`);
+        const text = formatStat(value, format);
+        return { state: "drawn", shape: { kind: "stat", text, label: `${text}, ${channel}` } };
+      }),
+      startWith<ComponentView>({ state: "waiting" }),
+    );
+  }
   // A shell with no source store never gets one, so it must not look unfinished.
   if (!sources) return of(unavailable("This preview can't read the Page's data."));
   const id = attrs.source;
@@ -190,10 +228,15 @@ export function drawComponent(dom: HTMLElement, component: PageComponent, view: 
     return;
   }
   const label = view.state === "drawn" ? view.shape.label : view.message;
-  dom.setAttribute("aria-label", label);
-  dom.title = label;
+  if (view.state === "drawn" && view.shape.kind === "text") {
+    dom.removeAttribute("aria-label");
+    dom.removeAttribute("title");
+  } else {
+    dom.setAttribute("aria-label", label);
+    dom.title = label;
+  }
   if (view.state === "unavailable") dom.textContent = "–";
-  else if (view.shape.kind === "stat") dom.textContent = view.shape.text;
+  else if (view.shape.kind !== "sparkline") dom.textContent = view.shape.text;
   else dom.replaceChildren(sparklineSvg(view.shape));
 }
 
@@ -208,26 +251,32 @@ type WidgetValue = {
   param: string;
   sources: PageSourceStore | null;
   eager: boolean;
+  stateDoc$: StateDocStream | null;
 };
 const live: WeakMap<Node, import("rxjs").Subscription> = new WeakMap();
 
 const componentWidget: Widget.Type<WidgetValue> = Widget.define({
-  eq: (a, b) => a.param === b.param && a.sources === b.sources && a.eager === b.eager,
+  eq: (a, b) =>
+    a.param === b.param &&
+    a.sources === b.sources &&
+    a.eager === b.eager &&
+    a.stateDoc$ === b.stateDoc$,
   render({ param }) {
     const dom = document.createElement("span");
     dom.className = "pages-component-figure";
-    dom.setAttribute("role", "img");
     const component = parseComponentParam(param);
+    if (component?.name !== "Text") dom.setAttribute("role", "img");
     if (component) drawComponent(dom, component, { state: "waiting" });
     return dom;
   },
-  connect({ param, sources, eager }, node) {
+  connect({ param, sources, eager, stateDoc$ }, node) {
     const dom = node as HTMLElement;
     const component = parseComponentParam(param);
     if (!component || live.has(dom)) return;
     live.set(
       dom,
       componentView$(component, sources, {
+        stateDoc$,
         near$: eager ? of(true) : near$(dom, observeNearViewport),
       }).subscribe((view) => {
         // Moving the node reconnects it: keep its drawing while it waits.
@@ -242,25 +291,27 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
   },
 });
 
-/** Editor config that draws every inline component from the Page's sources.
+/** Editor config that draws inline components from Page sources or shared channels.
  * `eager` reads them at once, for a shell nobody scrolls. */
 export const wordgardComponents = ({
   sources = null,
   eager = false,
-}: { sources?: PageSourceStore | null; eager?: boolean } = {}) =>
+  stateDoc$ = null,
+}: { sources?: PageSourceStore | null; eager?: boolean; stateDoc$?: StateDocStream | null } = {}) =>
   Decoration.Tag.shape.derived(
     InlineComponent,
     () => (tag) => {
       const param = String(tag.param);
-      const color = parseComponentParam(param)?.attrs.color;
+      const { color, weight } = parseComponentParam(param)?.attrs ?? {};
       return Elt.mk(
         "span",
         {
           class: "pages-component",
           "data-pages-component": param,
+          ...(weight ? { "data-weight": weight } : {}),
           ...(color ? { "data-pages-icon-color": color } : {}),
         },
-        [componentWidget.of({ param, sources, eager })],
+        [componentWidget.of({ param, sources, eager, stateDoc$ })],
       );
     },
     { atom: true },

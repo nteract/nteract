@@ -2006,16 +2006,29 @@ wg-content sup[data-footnote-id]::after {
 
 /* Trusted inline components (wordgard-components.ts). A sparkline's box is
  * fixed, so its data arriving moves nothing. */
+.pages-component[data-weight="bold"] {
+  font-weight: bold;
+}
+.pages-component[data-weight="normal"] {
+  font-weight: normal;
+}
 .pages-component-figure {
   display: inline-block;
+}
+.pages-component-figure[data-component="Stat"] {
   font-variant-numeric: tabular-nums;
+}
+.pages-component-figure[data-component="Text"][data-state="drawn"] {
+  display: inline;
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
 }
 .pages-component-figure[data-component="Sparkline"] {
   width: 5em;
   height: 1em;
   vertical-align: -0.12em;
 }
-.pages-component-figure[data-component="Stat"][data-state="waiting"] {
+.pages-component-figure:is([data-component="Stat"], [data-component="Text"])[data-state="waiting"] {
   width: 2.5em;
   height: 0.8em;
 }

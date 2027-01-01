@@ -10,6 +10,30 @@ import {
 } from "./component-data.ts";
 import { componentView$ } from "./wordgard-components.ts";
 
+test("a channel Stat follows only its live numeric value, including zero and reset", () => {
+  const stateDoc$ = new BehaviorSubject(undefined);
+  const seen = [];
+  const sub = componentView$(
+    { name: "Stat", attrs: { channel: "demo.rate", format: "percent" } },
+    null,
+    { stateDoc$ },
+  ).subscribe((view) => seen.push(view.shape?.text ?? view.state));
+  for (const value of ["0", "0.25", "0.25", '"0.25"', "null", "1", undefined])
+    stateDoc$.next({ values: { "channel/demo.rate/1": value, "channel/other/1": "9" } });
+  sub.unsubscribe();
+  assert.equal(stateDoc$.observed, false);
+  assert.deepEqual(seen, [
+    "waiting",
+    "unavailable",
+    "0%",
+    "25%",
+    "unavailable",
+    "unavailable",
+    "100%",
+    "unavailable",
+  ]);
+});
+
 const set = {
   numRows: 5,
   columns: [
@@ -25,6 +49,47 @@ const set = {
   ],
 };
 const shape = (name, attrs) => componentShape({ name, attrs: { source: "runs", ...attrs } }, set);
+
+test("Text selects the first or last nonblank string after filtering and sorting", () => {
+  const data = {
+    numRows: 5,
+    columns: [
+      ...set.columns,
+      {
+        name: "label",
+        type: "string",
+        values: ["last", "first", "  ", "other", "ignored"],
+        nulls: Uint8Array.of(1, 1, 1, 1, 0),
+      },
+    ],
+  };
+  const read = (attrs) =>
+    componentShape({ name: "Text", attrs: { column: "label", by: "day", ...attrs } }, data).text;
+  assert.equal(read({ where: "model=a" }), "last");
+  assert.equal(read({ where: "model=a", agg: "first" }), "first");
+  assert.equal(read({ where: "model=b" }), "other");
+  assert.throws(() => read({ column: "day" }), /isn't text/);
+  assert.throws(() => read({ where: "model=z" }), /No label/);
+});
+
+test("Text follows string channels and treats markup as plain text", () => {
+  const stateDoc$ = new BehaviorSubject(undefined);
+  const seen = [];
+  const sub = componentView$({ name: "Text", attrs: { channel: "team" } }, null, {
+    stateDoc$,
+  }).subscribe((view) => seen.push(view.shape?.text ?? view.state));
+  for (const value of [" <b>Team</b>\n **A** ", 4, "   ", "North"])
+    stateDoc$.next({ values: { "channel/team/1": JSON.stringify(value) } });
+  sub.unsubscribe();
+  assert.deepEqual(seen, [
+    "waiting",
+    "unavailable",
+    "<b>Team</b> **A**",
+    "unavailable",
+    "unavailable",
+    "North",
+  ]);
+});
 
 test("a sparkline filters, orders and leaves a gap for a missing value", () => {
   assert.deepEqual(shape("Sparkline", { column: "pass", where: "model=a", by: "day" }).points, [
