@@ -1,0 +1,2286 @@
+{
+  "vars": [
+    "state",
+    "mbt::actionTaken",
+    "mbt::nondetPicks"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "state": {
+        "outbox": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "nextSeq": {
+          "#bigint": "1"
+        },
+        "latestSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "deliveredSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "sendCount": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "directSentCount": {
+          "#bigint": "0"
+        },
+        "retrySentCount": {
+          "#bigint": "0"
+        },
+        "messages": {
+          "#set": []
+        },
+        "directTasks": {
+          "#set": []
+        },
+        "directPhase": {
+          "tag": "DirIdle",
+          "value": {
+            "#tup": []
+          }
+        },
+        "drain": {
+          "phase": {
+            "tag": "DrIdle",
+            "value": {
+              "#tup": []
+            }
+          },
+          "snapshot": {
+            "#set": []
+          },
+          "ioFailures": {
+            "#bigint": "0"
+          },
+          "signerLoaded": false,
+          "signerLoadCount": {
+            "#bigint": "0"
+          },
+          "skippedBadInPass": false
+        },
+        "changesLeft": {
+          "#bigint": "2"
+        },
+        "faultsLeft": {
+          "#bigint": "2"
+        },
+        "badInjected": false,
+        "directFailedSubjs": {
+          "#set": []
+        },
+        "clearFailedSubjs": {
+          "#set": []
+        },
+        "lastAction": {
+          "tag": "ActNone",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "mbt::actionTaken": "init",
+      "mbt::nondetPicks": {
+        "subj": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "state": {
+        "outbox": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "1"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "nextSeq": {
+          "#bigint": "2"
+        },
+        "latestSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "1"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "deliveredSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "sendCount": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "directSentCount": {
+          "#bigint": "0"
+        },
+        "retrySentCount": {
+          "#bigint": "0"
+        },
+        "messages": {
+          "#set": []
+        },
+        "directTasks": {
+          "#set": [
+            {
+              "tag": "SubjOrg",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        },
+        "directPhase": {
+          "tag": "DirIdle",
+          "value": {
+            "#tup": []
+          }
+        },
+        "drain": {
+          "phase": {
+            "tag": "DrIdle",
+            "value": {
+              "#tup": []
+            }
+          },
+          "snapshot": {
+            "#set": []
+          },
+          "ioFailures": {
+            "#bigint": "0"
+          },
+          "signerLoaded": false,
+          "signerLoadCount": {
+            "#bigint": "0"
+          },
+          "skippedBadInPass": false
+        },
+        "changesLeft": {
+          "#bigint": "1"
+        },
+        "faultsLeft": {
+          "#bigint": "2"
+        },
+        "badInjected": false,
+        "directFailedSubjs": {
+          "#set": []
+        },
+        "clearFailedSubjs": {
+          "#set": []
+        },
+        "lastAction": {
+          "tag": "ActMutate",
+          "value": {
+            "tag": "SubjOrg",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "mbt::actionTaken": "mutateSubject",
+      "mbt::nondetPicks": {
+        "subj": {
+          "tag": "Some",
+          "value": {
+            "tag": "SubjOrg",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "state": {
+        "outbox": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "2"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "1"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "nextSeq": {
+          "#bigint": "3"
+        },
+        "latestSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "2"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "1"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "deliveredSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "sendCount": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "directSentCount": {
+          "#bigint": "0"
+        },
+        "retrySentCount": {
+          "#bigint": "0"
+        },
+        "messages": {
+          "#set": []
+        },
+        "directTasks": {
+          "#set": [
+            {
+              "tag": "SubjUser",
+              "value": {
+                "#tup": []
+              }
+            },
+            {
+              "tag": "SubjOrg",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        },
+        "directPhase": {
+          "tag": "DirIdle",
+          "value": {
+            "#tup": []
+          }
+        },
+        "drain": {
+          "phase": {
+            "tag": "DrIdle",
+            "value": {
+              "#tup": []
+            }
+          },
+          "snapshot": {
+            "#set": []
+          },
+          "ioFailures": {
+            "#bigint": "0"
+          },
+          "signerLoaded": false,
+          "signerLoadCount": {
+            "#bigint": "0"
+          },
+          "skippedBadInPass": false
+        },
+        "changesLeft": {
+          "#bigint": "0"
+        },
+        "faultsLeft": {
+          "#bigint": "2"
+        },
+        "badInjected": false,
+        "directFailedSubjs": {
+          "#set": []
+        },
+        "clearFailedSubjs": {
+          "#set": []
+        },
+        "lastAction": {
+          "tag": "ActMutate",
+          "value": {
+            "tag": "SubjUser",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "mbt::actionTaken": "mutateSubject",
+      "mbt::nondetPicks": {
+        "subj": {
+          "tag": "Some",
+          "value": {
+            "tag": "SubjUser",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "state": {
+        "outbox": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "2"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "1"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "nextSeq": {
+          "#bigint": "3"
+        },
+        "latestSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "2"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "1"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "deliveredSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "sendCount": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "directSentCount": {
+          "#bigint": "0"
+        },
+        "retrySentCount": {
+          "#bigint": "0"
+        },
+        "messages": {
+          "#set": []
+        },
+        "directTasks": {
+          "#set": [
+            {
+              "tag": "SubjUser",
+              "value": {
+                "#tup": []
+              }
+            },
+            {
+              "tag": "SubjOrg",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        },
+        "directPhase": {
+          "tag": "DirIdle",
+          "value": {
+            "#tup": []
+          }
+        },
+        "drain": {
+          "phase": {
+            "tag": "DrNext",
+            "value": {
+              "#tup": []
+            }
+          },
+          "snapshot": {
+            "#set": [
+              {
+                "subj": {
+                  "tag": "SubjOrg",
+                  "value": {
+                    "#tup": []
+                  }
+                },
+                "seq": {
+                  "#bigint": "1"
+                }
+              },
+              {
+                "subj": {
+                  "tag": "SubjUser",
+                  "value": {
+                    "#tup": []
+                  }
+                },
+                "seq": {
+                  "#bigint": "2"
+                }
+              }
+            ]
+          },
+          "ioFailures": {
+            "#bigint": "0"
+          },
+          "signerLoaded": false,
+          "signerLoadCount": {
+            "#bigint": "0"
+          },
+          "skippedBadInPass": false
+        },
+        "changesLeft": {
+          "#bigint": "0"
+        },
+        "faultsLeft": {
+          "#bigint": "2"
+        },
+        "badInjected": false,
+        "directFailedSubjs": {
+          "#set": []
+        },
+        "clearFailedSubjs": {
+          "#set": []
+        },
+        "lastAction": {
+          "tag": "ActDrainStart",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "mbt::actionTaken": "startDrain",
+      "mbt::nondetPicks": {
+        "subj": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "state": {
+        "outbox": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "2"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "1"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "nextSeq": {
+          "#bigint": "3"
+        },
+        "latestSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "2"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "1"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "deliveredSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "sendCount": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "directSentCount": {
+          "#bigint": "0"
+        },
+        "retrySentCount": {
+          "#bigint": "0"
+        },
+        "messages": {
+          "#set": []
+        },
+        "directTasks": {
+          "#set": [
+            {
+              "tag": "SubjUser",
+              "value": {
+                "#tup": []
+              }
+            },
+            {
+              "tag": "SubjOrg",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        },
+        "directPhase": {
+          "tag": "DirIdle",
+          "value": {
+            "#tup": []
+          }
+        },
+        "drain": {
+          "phase": {
+            "tag": "DrLoaded",
+            "value": {
+              "subj": {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              "seq": {
+                "#bigint": "1"
+              }
+            }
+          },
+          "snapshot": {
+            "#set": [
+              {
+                "subj": {
+                  "tag": "SubjUser",
+                  "value": {
+                    "#tup": []
+                  }
+                },
+                "seq": {
+                  "#bigint": "2"
+                }
+              }
+            ]
+          },
+          "ioFailures": {
+            "#bigint": "0"
+          },
+          "signerLoaded": true,
+          "signerLoadCount": {
+            "#bigint": "1"
+          },
+          "skippedBadInPass": false
+        },
+        "changesLeft": {
+          "#bigint": "0"
+        },
+        "faultsLeft": {
+          "#bigint": "2"
+        },
+        "badInjected": false,
+        "directFailedSubjs": {
+          "#set": []
+        },
+        "clearFailedSubjs": {
+          "#set": []
+        },
+        "lastAction": {
+          "tag": "ActDrainStart",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "mbt::actionTaken": "drainPickNext",
+      "mbt::nondetPicks": {
+        "subj": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 5
+      },
+      "state": {
+        "outbox": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "2"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "1"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "nextSeq": {
+          "#bigint": "3"
+        },
+        "latestSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "2"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "1"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "deliveredSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "sendCount": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "directSentCount": {
+          "#bigint": "0"
+        },
+        "retrySentCount": {
+          "#bigint": "0"
+        },
+        "messages": {
+          "#set": []
+        },
+        "directTasks": {
+          "#set": [
+            {
+              "tag": "SubjUser",
+              "value": {
+                "#tup": []
+              }
+            },
+            {
+              "tag": "SubjOrg",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        },
+        "directPhase": {
+          "tag": "DirIdle",
+          "value": {
+            "#tup": []
+          }
+        },
+        "drain": {
+          "phase": {
+            "tag": "DrNext",
+            "value": {
+              "#tup": []
+            }
+          },
+          "snapshot": {
+            "#set": [
+              {
+                "subj": {
+                  "tag": "SubjUser",
+                  "value": {
+                    "#tup": []
+                  }
+                },
+                "seq": {
+                  "#bigint": "2"
+                }
+              }
+            ]
+          },
+          "ioFailures": {
+            "#bigint": "1"
+          },
+          "signerLoaded": true,
+          "signerLoadCount": {
+            "#bigint": "1"
+          },
+          "skippedBadInPass": false
+        },
+        "changesLeft": {
+          "#bigint": "0"
+        },
+        "faultsLeft": {
+          "#bigint": "1"
+        },
+        "badInjected": false,
+        "directFailedSubjs": {
+          "#set": []
+        },
+        "clearFailedSubjs": {
+          "#set": []
+        },
+        "lastAction": {
+          "tag": "ActDrainFailSend",
+          "value": {
+            "subj": {
+              "tag": "SubjOrg",
+              "value": {
+                "#tup": []
+              }
+            },
+            "seq": {
+              "#bigint": "1"
+            }
+          }
+        }
+      },
+      "mbt::actionTaken": "failDrainSend",
+      "mbt::nondetPicks": {
+        "subj": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 6
+      },
+      "state": {
+        "outbox": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "2"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "1"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "nextSeq": {
+          "#bigint": "3"
+        },
+        "latestSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "2"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "1"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "deliveredSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "sendCount": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "directSentCount": {
+          "#bigint": "0"
+        },
+        "retrySentCount": {
+          "#bigint": "0"
+        },
+        "messages": {
+          "#set": []
+        },
+        "directTasks": {
+          "#set": [
+            {
+              "tag": "SubjUser",
+              "value": {
+                "#tup": []
+              }
+            },
+            {
+              "tag": "SubjOrg",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        },
+        "directPhase": {
+          "tag": "DirIdle",
+          "value": {
+            "#tup": []
+          }
+        },
+        "drain": {
+          "phase": {
+            "tag": "DrLoaded",
+            "value": {
+              "subj": {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              "seq": {
+                "#bigint": "2"
+              }
+            }
+          },
+          "snapshot": {
+            "#set": []
+          },
+          "ioFailures": {
+            "#bigint": "1"
+          },
+          "signerLoaded": true,
+          "signerLoadCount": {
+            "#bigint": "1"
+          },
+          "skippedBadInPass": false
+        },
+        "changesLeft": {
+          "#bigint": "0"
+        },
+        "faultsLeft": {
+          "#bigint": "1"
+        },
+        "badInjected": false,
+        "directFailedSubjs": {
+          "#set": []
+        },
+        "clearFailedSubjs": {
+          "#set": []
+        },
+        "lastAction": {
+          "tag": "ActDrainStart",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "mbt::actionTaken": "drainPickNext",
+      "mbt::nondetPicks": {
+        "subj": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 7
+      },
+      "state": {
+        "outbox": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "2"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "1"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "nextSeq": {
+          "#bigint": "3"
+        },
+        "latestSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "2"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "1"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "deliveredSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "sendCount": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "directSentCount": {
+          "#bigint": "0"
+        },
+        "retrySentCount": {
+          "#bigint": "0"
+        },
+        "messages": {
+          "#set": []
+        },
+        "directTasks": {
+          "#set": [
+            {
+              "tag": "SubjUser",
+              "value": {
+                "#tup": []
+              }
+            },
+            {
+              "tag": "SubjOrg",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        },
+        "directPhase": {
+          "tag": "DirIdle",
+          "value": {
+            "#tup": []
+          }
+        },
+        "drain": {
+          "phase": {
+            "tag": "DrNext",
+            "value": {
+              "#tup": []
+            }
+          },
+          "snapshot": {
+            "#set": []
+          },
+          "ioFailures": {
+            "#bigint": "2"
+          },
+          "signerLoaded": true,
+          "signerLoadCount": {
+            "#bigint": "1"
+          },
+          "skippedBadInPass": false
+        },
+        "changesLeft": {
+          "#bigint": "0"
+        },
+        "faultsLeft": {
+          "#bigint": "0"
+        },
+        "badInjected": false,
+        "directFailedSubjs": {
+          "#set": []
+        },
+        "clearFailedSubjs": {
+          "#set": []
+        },
+        "lastAction": {
+          "tag": "ActDrainFailSend",
+          "value": {
+            "subj": {
+              "tag": "SubjUser",
+              "value": {
+                "#tup": []
+              }
+            },
+            "seq": {
+              "#bigint": "2"
+            }
+          }
+        }
+      },
+      "mbt::actionTaken": "failDrainSend",
+      "mbt::nondetPicks": {
+        "subj": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 8
+      },
+      "state": {
+        "outbox": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "2"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "Some",
+                "value": {
+                  "#bigint": "1"
+                }
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "tag": "None",
+                "value": {
+                  "#tup": []
+                }
+              }
+            ]
+          ]
+        },
+        "nextSeq": {
+          "#bigint": "3"
+        },
+        "latestSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "2"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "1"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "deliveredSeq": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "sendCount": {
+          "#map": [
+            [
+              {
+                "tag": "SubjUser",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjOrg",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ],
+            [
+              {
+                "tag": "SubjBad",
+                "value": {
+                  "#tup": []
+                }
+              },
+              {
+                "#bigint": "0"
+              }
+            ]
+          ]
+        },
+        "directSentCount": {
+          "#bigint": "0"
+        },
+        "retrySentCount": {
+          "#bigint": "0"
+        },
+        "messages": {
+          "#set": []
+        },
+        "directTasks": {
+          "#set": [
+            {
+              "tag": "SubjUser",
+              "value": {
+                "#tup": []
+              }
+            },
+            {
+              "tag": "SubjOrg",
+              "value": {
+                "#tup": []
+              }
+            }
+          ]
+        },
+        "directPhase": {
+          "tag": "DirIdle",
+          "value": {
+            "#tup": []
+          }
+        },
+        "drain": {
+          "phase": {
+            "tag": "DrIdle",
+            "value": {
+              "#tup": []
+            }
+          },
+          "snapshot": {
+            "#set": []
+          },
+          "ioFailures": {
+            "#bigint": "0"
+          },
+          "signerLoaded": false,
+          "signerLoadCount": {
+            "#bigint": "0"
+          },
+          "skippedBadInPass": false
+        },
+        "changesLeft": {
+          "#bigint": "0"
+        },
+        "faultsLeft": {
+          "#bigint": "0"
+        },
+        "badInjected": false,
+        "directFailedSubjs": {
+          "#set": []
+        },
+        "clearFailedSubjs": {
+          "#set": []
+        },
+        "lastAction": {
+          "tag": "ActDrainEndCircuitBreak",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "mbt::actionTaken": "drainPickNext",
+      "mbt::nondetPicks": {
+        "subj": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    }
+  ]
+}
