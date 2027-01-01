@@ -723,7 +723,8 @@ export async function readWholePage(
       body = await fetchPage({ ...args, projection: "markdown" });
     } catch (error) {
       // Older source deployments only support authoring reads by omission.
-      if (field(error, "code") !== "invalid_read_selector") throw error;
+      const code = field(error, "code");
+      if (code !== "invalid_read_selector" && code !== "invalid_arguments") throw error;
       body = await fetchPage(args);
     }
     if (!Array.isArray(body.blocks))

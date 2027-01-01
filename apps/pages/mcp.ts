@@ -1186,14 +1186,14 @@ function mcpReadArguments(args: Record<string, unknown>) {
   if (projection === "markdown") return rest;
   if (projection !== undefined || args.include_content === false) return args;
   const {
-    page_id,
-    project_id,
+    page_id: _page,
+    project_id: _project,
     sources,
     source_id,
     views,
     view_id,
-    revision,
-    max_bytes,
+    revision: _revision,
+    max_bytes: _budget,
     include_images,
     ...selectors
   } = rest;
