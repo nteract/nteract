@@ -4676,6 +4676,7 @@ const SIFT_WASM_INPUTS: &[&str] = &[
     "Cargo.lock",
     "Cargo.toml",
     "crates/sift-wasm/Cargo.toml",
+    "crates/sift-wasm/build.rs",
     "crates/sift-wasm/src",
     "crates/nteract-predicate/Cargo.toml",
     "crates/nteract-predicate/src",

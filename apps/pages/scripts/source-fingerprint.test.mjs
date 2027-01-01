@@ -164,6 +164,7 @@ test("fingerprint covers the source of Sift's generated stylesheet and WASM, not
     "Cargo.toml",
     "rust-toolchain.toml",
     "crates/sift-wasm/Cargo.toml",
+    "crates/sift-wasm/build.rs",
     "crates/sift-wasm/src/store.rs",
     "crates/nteract-predicate/Cargo.toml",
     "crates/nteract-predicate/src/derive/mod.rs",

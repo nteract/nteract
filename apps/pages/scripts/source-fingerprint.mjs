@@ -42,6 +42,7 @@ const SIFT_INPUTS = [
   "Cargo.toml",
   "rust-toolchain.toml",
   "crates/sift-wasm/Cargo.toml",
+  "crates/sift-wasm/build.rs",
   "crates/sift-wasm/src",
   "crates/nteract-predicate/Cargo.toml",
   "crates/nteract-predicate/src",
