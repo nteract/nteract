@@ -41,7 +41,7 @@ pub const SYNC_MAX_IO_FAILURES: usize = 3;
 /// Log code emitted when a profile synchronization step fails.
 pub const CODE_SYNC_FAILED: &str = "profile_sync_failed";
 
-/// Validated limits for the profile-sync dispatcher (`batch = 100`, `max_io_failures = 3`).
+/// Validated limits for the profile-sync dispatcher (`batch = 400`, `max_io_failures = 3`).
 #[allow(clippy::panic)]
 pub const SYNC_LIMITS: PassLimits = match PassLimits::new(SYNC_BATCH, SYNC_MAX_IO_FAILURES) {
     Some(limits) => limits,

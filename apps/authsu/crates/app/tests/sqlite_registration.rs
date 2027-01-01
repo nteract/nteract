@@ -568,7 +568,7 @@ fn rejects_null_array_and_huge_number_bodies_and_unknown_invitation_type() -> Te
         "not_configured",
     );
 
-    // Null and array bodies fail normally as invalid_field_type (no null-body quirk).
+    // Null and array bodies fail as invalid_field_type.
     for path in [registration::PATH_BEGIN, registration::PATH_FINISH] {
         for raw in [b"null".as_slice(), b"[]".as_slice()] {
             let resp = block_on(handle_fetch(

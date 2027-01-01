@@ -332,8 +332,7 @@ const REGISTRATION_SCENARIOS = [
   },
   {
     name: "obsFinishExpiredChallenge400",
-    match: (states) =>
-      states.some((s) => asObj(s.lastAction)?.tag === "ActFinishExpiredChallenge"),
+    match: (states) => states.some((s) => asObj(s.lastAction)?.tag === "ActFinishExpiredChallenge"),
   },
   {
     name: "obsFailWriteUnavailable503",
