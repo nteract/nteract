@@ -1883,6 +1883,28 @@ test("read_asset retires the image tool and validates exclusive selectors", asyn
   }
 });
 
+test("read_asset recovery keeps the Page or Project scope when correcting a selector", async (t) => {
+  const { w, pageId } = await setup(t);
+  const { project_id } = await w.createProject("Assets");
+  const unknown = await w.mcp("owner", "read_asset", { page_id: pageId, filename: "sales.csv" });
+  assert.equal(unknown.body.code, "invalid_arguments");
+  assert.match(unknown.body.error, /has no argument .*filename/);
+  for (const scope of [{ page_id: pageId }, { project_id }]) {
+    for (const [selectors, message] of [
+      [{ source_id: "sales.csv" }, /Invalid source_id.*read_page.*sources:true/],
+      [{ asset_id: "sales.csv" }, /Invalid asset_id.*upload/],
+      [{ source_id: "sales.csv", asset_id: "bad" }, /exactly one asset_id or source_id/],
+      [{}, /exactly one asset_id or source_id/],
+    ]) {
+      const reply = await w.mcp("owner", "read_asset", { ...scope, ...selectors });
+      assert.equal(reply.isError, true);
+      assert.equal(reply.body.code, "invalid_arguments");
+      assert.match(reply.body.error, message);
+      assert.match(reply.body.error, /same page_id or project_id/);
+    }
+  }
+});
+
 test("signed downloads preserve original bytes, range validators and live Page access", async (t) => {
   const { w, pageId, bucket } = await setup(t);
   const stored = await upload(w, await issued(w, { page_id: pageId }));
