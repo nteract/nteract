@@ -13,7 +13,13 @@ export type SparklineShape = Readonly<{
   label: string;
 }>;
 export type StatShape = Readonly<{ kind: "stat"; text: string; label: string }>;
-export type ComponentShape = SparklineShape | StatShape;
+export type TextShape = Readonly<{ kind: "text"; text: string; label: string }>;
+export type ComponentShape = SparklineShape | StatShape | TextShape;
+
+/** Keep a bound label in the surrounding sentence, even for multiline input. */
+export function inlineText(value: unknown): string | undefined {
+  return typeof value === "string" ? value.replace(/\s+/gu, " ").trim() || undefined : undefined;
+}
 
 /** A component that can't be drawn from this data. `message` is for readers. */
 export class ComponentDataError extends Error {}
@@ -167,6 +173,17 @@ export function componentShape({ name, attrs }: PageComponent, set: ColumnSet): 
   const rows = componentRows(set, attrs);
   const { column: columnName, where } = attrs;
   const subject = where ? `${columnName} where ${where}` : columnName;
+  if (name === "Text") {
+    const column = columnNamed(set, columnName);
+    if (column.type !== "string") throw new ComponentDataError(`${columnName} isn't text.`);
+    if (attrs.agg !== "first") rows.reverse();
+    for (const row of rows) {
+      if (!present(column, row)) continue;
+      const text = inlineText(column.values[row]);
+      if (text) return { kind: "text", text, label: text };
+    }
+    throw new ComponentDataError(`No ${subject} text.`);
+  }
   if (name === "Stat" && attrs.agg === "count") {
     const column = columnNamed(set, columnName);
     const count = rows.filter((row) => present(column, row)).length;

@@ -19,9 +19,13 @@ test("components round-trip through Markdown and stored spans, in prose and tabl
   const source = [
     'Pass rate is <Stat source="runs" column="pass" agg="mean" format="percent" /> and climbing <Sparkline source="runs" column="pass" by="day" />.',
     "",
+    '## <Stat channel="demo.count" /> for <Text channel="demo.team" weight="normal" />',
+    "",
     "| Model | Trend |",
     "| --- | --- |",
     '| Sol | <Sparkline source="runs" column="pass" where="model=Sol" type="bar" color="success" /> |',
+    '| <Text source="runs" column="model" agg="first" by="day" weight="bold" /> | <Stat channel="demo.mean" weight="bold" /> |',
+    '| Live | <Stat channel="release.count" format="compact" color="success" /> |',
   ].join("\n");
   assert.equal(roundTrip(source), source);
   assert.equal(
@@ -54,6 +58,19 @@ test("a component from a newer build keeps its place and its attributes", () => 
 
 test("authored components take only declared attributes and values", () => {
   for (const tag of [
+    '<Text channel="team" source="runs" />',
+    '<Text channel="team" format="compact" />',
+    '<Text channel="team" weight="heavy" />',
+    '<Text source="runs" column="model" agg="sum" />',
+    '<Stat channel="count" weight="500" />',
+    '<Sparkline source="runs" column="pass" weight="bold" />',
+    '<Stat channel="count" source="runs" column="x" />',
+    '<Stat channel="count" agg="sum" />',
+    '<Stat channel="count" where="x=y" />',
+    '<Stat channel="count" by="x" />',
+    '<Stat channel="bad..name" />',
+    '<Stat channel="constructor" />',
+    '<Sparkline channel="count" />',
     '<Sparkline source="runs" />',
     '<Sparkline source="Runs!" column="pass" />',
     '<Sparkline source="runs" column="pass" onclick="x" />',

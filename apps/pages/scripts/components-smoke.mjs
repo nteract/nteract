@@ -37,6 +37,10 @@ const MARKDOWN = [
       `| ${model} | <Sparkline source="runs" column="pass" where="model=${model}" by="day" /> | <Stat source="runs" column="pass" where="model=${model}" by="day" format="percent" /> | <Stat source="runs" column="pass" where="model=${model}" agg="max" format="percent" /> | <Sparkline source="runs" column="cost" where="model=${model}" by="day" type="bar" color="muted" /> |`,
   ),
   "",
+  '## <Stat channel="demo.count" /> runs in <Text channel="demo.region" weight="normal" />',
+  "",
+  'Selected region: <Text channel="demo.region" weight="bold" color="info" />. Latest model: <Text source="runs" column="model" by="day" />.',
+  "",
   'A source that isn\'t here draws a dash with the reason on hover: <Sparkline source="nowhere" column="pass" />.',
 ].join("\n");
 
@@ -91,15 +95,46 @@ try {
   };
   await setRuns(DAYS);
 
-  await page.setViewportSize({ width: 1180, height: 760 });
+  await page.setViewportSize({ width: 1280, height: 760 });
   await page.goto(`${origin}/p/${pageId}`);
   const figures = page.locator(".pages-component-figure");
-  await expect(figures).toHaveCount(17);
-  await expect(page.locator('.pages-component-figure[data-state="drawn"]')).toHaveCount(16, {
+  await expect(figures).toHaveCount(21);
+  await expect(page.locator('.pages-component-figure[data-state="drawn"]')).toHaveCount(17, {
     timeout: 20_000,
   });
   await expect(figures.last()).toHaveAttribute("title", "This Page has no nowhere source.");
   assert.equal(await page.locator(".wordgard-document iframe").count(), 0, "no iframe");
+  // A Page with no module view still requests pages.state when the Stat mounts.
+  const shared = figures.nth(16);
+  await expect(shared).toHaveText("–");
+  const { revision } = await call("read_page", { page_id: pageId });
+  const update = async (change, channel = "demo.count") =>
+    call("edit_page", {
+      page_id: pageId,
+      revision,
+      nonce: randomUUID(),
+      operations: [{ op: "set_view_state", channel, ...change }],
+    });
+  await update({ patch: { value: 0 } });
+  await expect(shared).toHaveText("0");
+  await update({ patch: { value: 12 } });
+  await expect(shared).toHaveText("12");
+  const region = figures.nth(18);
+  await update({ patch: { value: "<b>West</b>" } }, "demo.region");
+  await expect(region).toHaveText("<b>West</b>");
+  await expect(region.locator("b")).toHaveCount(0);
+  await update({ patch: { value: "North America" } }, "demo.region");
+  await expect(figures.nth(17)).toHaveText("North America");
+  await expect(region).toHaveCSS("font-weight", "700");
+  await expect(figures.nth(17)).toHaveCSS("font-weight", "400");
+  await expect(figures.nth(19)).toHaveText("Luna");
+  const heading = page
+    .locator(".wordgard-document h2")
+    .filter({ has: page.locator(".pages-component-figure") });
+  await expect(shared).toHaveCSS(
+    "font-size",
+    await heading.evaluate((el) => getComputedStyle(el).fontSize),
+  );
   const count = figures.nth(3);
   await expect(count).toHaveText("42");
   await page.screenshot({ path: path.join(output, "components-light.png") });
@@ -118,6 +153,13 @@ try {
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(output, "components-phone.png") });
 
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(output, "components-phone-dark.png") });
+  await page.reload();
+  await expect(shared).toHaveText("12");
+  await update({ reset: ["value"] });
+  await expect(shared).toHaveText("–");
   const markdown = JSON.stringify(await call("read_page", { page_id: pageId }));
   assert.ok(markdown.includes("<Sparkline source="), "agents read the tag back");
   console.log(JSON.stringify({ page: `${origin}/p/${pageId}`, liveUpdateMs: live }));

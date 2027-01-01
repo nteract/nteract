@@ -314,6 +314,11 @@ export function channelTypeRules(views: Iterable<ViewStateMeta>, name: string): 
   return rules;
 }
 
+/** Read only the channel itself. Defaults belong to individual views. */
+export function channelValue(doc: ViewStateDocShape | undefined, name: string): unknown {
+  return decodeStoredValue(doc?.values?.[channelStateKey(name)]);
+}
+
 function decodeStoredValue(raw: { toString(): string } | string | undefined): unknown {
   if (raw === undefined) return undefined;
   const text = typeof raw === "string" ? raw : String(raw);

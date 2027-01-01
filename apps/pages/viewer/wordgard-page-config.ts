@@ -128,7 +128,7 @@ export function readOnlyPageConfig({
       sources,
       ...(assets && { request: assets.request }),
     }),
-    wordgardComponents({ sources, eager: eager || eagerDataframes }),
+    wordgardComponents({ sources, stateDoc$, eager: eager || eagerDataframes }),
     ...(views && sources
       ? [
           wordgardViews({
