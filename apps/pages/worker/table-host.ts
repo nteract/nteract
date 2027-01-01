@@ -431,11 +431,17 @@ export class LiveTable {
     return failure ?? missing();
   }
 
-  #receipt = async (request: Request, args: Record<string, unknown>, actor: TableActor) => {
+  #receipt = async (
+    request: Request,
+    args: Record<string, unknown>,
+    actor: TableActor,
+    keepPageId = false,
+  ) => {
     if (args.nonce === undefined) return undefined;
     if (!validNonce(args.nonce))
       throw new HttpError(400, "nonce must be 1–128 characters", "invalid_nonce");
-    const { nonce, page_id: _page, ...rest } = args;
+    const { nonce, page_id, ...rest } = args;
+    if (keepPageId && page_id !== undefined) (rest as Record<string, unknown>).page_id = page_id;
     return {
       key: `${actor.principal}\0${nonce}`,
       digest: await fingerprint(new URL(request.url).pathname, rest, {
@@ -482,16 +488,33 @@ export class LiveTable {
     if (!page.can_write)
       throw new HttpError(403, "You can read this Page but not change it", "table_read_only");
     const { page_limit: limit, ...sent } = args;
-    const receipt = await this.#receipt(request, sent, page.actor);
+    const receipt = await this.#receipt(request, sent, page.actor, true);
     if (!receipt) throw new HttpError(400, "nonce is required", "invalid_nonce");
     const life = this.store.life();
     if (life.name === "live") {
-      const answered = this.store.receipt(receipt);
-      if (answered) {
-        await this.#show(request, pageId);
-        return this.#answer(answered);
+      let answered: Committed | undefined;
+      try {
+        answered = this.store.receipt(receipt);
+      } catch (error) {
+        if (!(error instanceof TableRefusal)) throw error;
       }
-      throw new HttpError(409, "That table exists already", "nonce_conflict");
+      if (!answered) {
+        // Receipts written before page_id joined the digest replay only for
+        // the Page the table belongs to, never for somewhere new.
+        let legacy: Committed | undefined;
+        const legacyReceipt = await this.#receipt(request, sent, page.actor);
+        if (legacyReceipt) {
+          try {
+            legacy = this.store.receipt(legacyReceipt);
+          } catch (error) {
+            if (!(error instanceof TableRefusal)) throw error;
+          }
+        }
+        if (legacy && pageId === this.store.home) return this.#answer(legacy);
+        throw new HttpError(409, "That table exists already", "nonce_conflict");
+      }
+      await this.#show(request, pageId);
+      return this.#answer(answered);
     }
     if (life.name === "deleted" || (life.name === "releasing" && life.gone))
       throw new HttpError(
@@ -511,8 +534,15 @@ export class LiveTable {
     // A refused edit is refused before anything is reserved for it.
     this.store.rehearse(edit, by);
 
-    // A create sent again goes on where the first one began.
+    // A Project child's request Page can differ from the table's home.
     const { name: _name, ...begun } = life;
+    if (
+      "page_id" in begun &&
+      (begun.digest !== undefined
+        ? begun.digest !== receipt.digest
+        : begun.page_id !== args.page_id)
+    )
+      throw new HttpError(409, "That nonce was used for a different Page", "nonce_conflict");
     const belongs = "page_id" in begun ? (begun as TableHome) : await this.#homeFor(request, page);
     const home =
       belongs.page_id === page.page_id ? page : await this.#ask(request, belongs.page_id);
@@ -527,6 +557,7 @@ export class LiveTable {
       claim: crypto.randomUUID(),
       owner: home.owner,
       page_id: belongs.page_id,
+      digest: receipt.digest,
       ...(belongs.project_id && { project_id: belongs.project_id }),
     });
     if (step.rejected === "releasing") throw unavailable("This table is being cleared. Try again.");
@@ -852,7 +883,7 @@ export class LiveTable {
     if (!validPageId(on)) throw new HttpError(400, "Invalid page_id", "invalid_table");
     const done = { ok: true, table_id: this.tableId };
     if (args.remove === true) {
-      const page = this.store.isOn(on) ? await this.#ask(request, on) : null;
+      const page = this.store.exists() && this.store.isOn(on) ? await this.#ask(request, on) : null;
       if (!page?.can_write) await this.#access(request, { need: "write" });
       if (on === this.store.home) return { ...done, home: true };
       this.store.unplace(on);

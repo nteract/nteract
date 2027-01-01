@@ -6,8 +6,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TABLE_LEASE_MS } from "../shared/table-frames.ts";
 import { sockets, tableWorld } from "./table-fixture.mjs";
+import { newTableId } from "./table-tools.ts";
 
 const text = (value) => JSON.stringify(value);
+test("placing off a table that never existed answers not found, not a fault", async (t) => {
+  const w = await tableWorld(t);
+  const page = await w.page("A");
+  const id = await newTableId("owner", "no-such-table");
+  const answer = await w.api("owner", `/${id}/place`, { on: page, remove: true });
+  assert.equal(answer.status, 404);
+  assert.equal(answer.body.code, "table_not_found");
+});
+
 test("whoever can edit a table can show it on a Page of its root they can edit, and a reader can't", async (t) => {
   const w = await tableWorld(t);
   const [shared, second] = [await w.page("Shared"), await w.page("Second")];
