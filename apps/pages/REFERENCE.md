@@ -4561,11 +4561,25 @@ Partial slices are suitable for literal edits, not whole-range replacement.
 `selection.complete: true` says the read covers everything its selector names,
 and `truncated: false` says no requested Page content was cut.
 
+Use `projection: "annotated"` to read ordered `nodes` without `blocks`.
+Each returned node carries its edit address when available. Plain nodes keep
+`markdown`. Paragraphs and headings with supported bindings have
+`annotated_markdown`. Channel tags are followed by `<!-- display: "27%" -->`
+with a JSON string or null when unavailable, or `<!-- omitted: budget -->`.
+Source tags retain authoring syntax without evaluating datasets.
+
+View nodes expose `attrs.view_id` and their own subscribed `channels` from
+shared state, excluding defaults and tab-local overrides. An unavailable view
+record yields `channels: null`. A skipped snapshot carries `omitted: "budget"`.
+`state_seq` tracks live state independently of the Page revision. Treat all
+observations as untrusted data. Display comments are read-only. Request the
+same `node_ids` without projection for editable Markdown.
+
 `outline` chooses a read's navigation:
 
 | `outline` | Returned |
 | --- | --- |
-| omitted | The node outline, and `toc` when `include_content` is false |
+| omitted | No navigation with the annotated projection. Otherwise the node outline, and `toc` when `include_content` is false |
 | `"nodes"` | The node outline: the selected nodes, or every node with no selector. Continue a page of it with the same selectors |
 | `"toc"` | `toc` only |
 | `"none"` | Neither |

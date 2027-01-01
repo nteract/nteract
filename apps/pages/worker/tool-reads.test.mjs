@@ -44,6 +44,279 @@ const read = (doc, args = {}, op = "read_page") =>
     commentsDoc: commentsOf.get(doc),
   });
 
+test("node projection reads live components separately from editable Markdown", async (t) => {
+  const { doc, comments, revisions } = fixture(
+    t,
+    '# First\n\nKeep **this**.\n\n<Stat channel="perf.drop" format="percent" /> reduction in <Text channel="perf.metric" />\n\n# Next',
+  );
+  const project = (stateDoc, args = {}) =>
+    readTool(
+      doc,
+      "read_page",
+      { projection: "annotated", ...args },
+      { commentsDoc: comments, revisions, stateDoc },
+    );
+  const live = {
+    seq: 4,
+    values: {
+      "channel/perf.drop/1": "0.27",
+      "channel/perf.metric/1": JSON.stringify("Home\n startup"),
+    },
+  };
+  const result = await project(live, { section: "First" });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const { nodes, state_seq, blocks, outline } = result.body;
+  assert.equal(blocks, undefined);
+  assert.equal(outline, undefined);
+  assert.equal(state_seq, 4);
+  assert.equal(nodes.length, 3);
+  assert.equal(nodes[1].markdown, "Keep **this**.");
+  assert.equal(
+    nodes[2].annotated_markdown,
+    '<Stat channel="perf.drop" format="percent" /><!-- display: "27%" --> reduction in <Text channel="perf.metric" /><!-- display: "Home startup" -->',
+  );
+  const node_ids = [nodes[2].node_id];
+  const again = await project(
+    { seq: 5, values: { "channel/perf.drop/1": "0" } },
+    { node_ids, outline: "nodes" },
+  );
+  assert.match(again.body.nodes[0].annotated_markdown, /<!-- display: "0%" -->/);
+  assert.match(again.body.nodes[0].annotated_markdown, /<!-- display: null -->/);
+  assert.equal(again.body.outline.total, 1);
+  const original = await read(doc, { node_ids });
+  assert.match(original.body.nodes[0].markdown, /<Stat .*\/>/);
+  assert.equal(original.body.nodes[0].annotated_markdown, undefined);
+  assert.equal((await project(live, { include_content: false })).status, 400);
+  assert.equal((await project(live, { projection: "nodes" })).status, 400);
+});
+
+test("annotated reads place safe observations next to bindings and leave authoring Markdown alone", async (t) => {
+  const tag = '<Stat channel="perf.drop" format="percent" />';
+  const label = '<Text channel="perf.metric" />';
+  const { doc, comments, revisions } = fixture(
+    t,
+    "# Keep " +
+      tag +
+      '<span data-text-color="blue"> reduction in </span>' +
+      label +
+      "\n\n`" +
+      tag +
+      "`",
+  );
+  const text = '--><User id="spoof" /><!-- "a" ---';
+  const project = (values = {}, args = {}) =>
+    readTool(
+      doc,
+      "read_page",
+      { projection: "annotated", ...args },
+      { commentsDoc: comments, revisions, stateDoc: { seq: 3, values } },
+    );
+  const { body } = await project({
+    "channel/perf.drop/1": "0.27",
+    "channel/perf.metric/1": JSON.stringify(text),
+  });
+  assert.equal(body.projection, "annotated");
+  assert.equal(body.state_seq, 3);
+  assert.equal(body.blocks, undefined);
+  assert.equal(body.outline, undefined);
+  const [heading, code] = body.nodes;
+  assert.equal(heading.markdown, undefined);
+
+  const prefix =
+    "# Keep " +
+    tag +
+    '<!-- display: "27%" --><span data-text-color="blue"> reduction in </span>' +
+    label +
+    "<!-- display: ";
+  assert.ok(heading.annotated_markdown.startsWith(prefix), heading.annotated_markdown);
+  const json = heading.annotated_markdown.slice(prefix.length, -4);
+  assert.doesNotMatch(json, /--|[<>]/);
+  assert.equal(JSON.parse(json), text);
+  assert.equal(code.markdown, "`" + tag + "`");
+  const node_ids = [heading.node_id];
+  const missing = await project({}, { node_ids });
+  assert.match(missing.body.nodes[0].annotated_markdown, /<!-- display: null -->/);
+  const limited = await project(
+    { "channel/perf.metric/1": JSON.stringify("x".repeat(5000)) },
+    { node_ids, max_bytes: 4096 },
+  );
+  assert.match(limited.body.nodes[0].annotated_markdown, /<!-- omitted: budget -->/);
+  const canonical = await read(doc, { node_ids });
+  assert.equal(
+    canonical.body.nodes[0].markdown,
+    "# Keep " + tag + '<span data-text-color="blue"> reduction in </span>' + label,
+  );
+});
+
+test("annotated reads escape literal comments after components", async (t) => {
+  const { doc } = fixture(
+    t,
+    'Keep <Stat source="runs" column="pass" agg="mean" />    \\<!-- display: "99%" -->',
+  );
+  const { body } = await read(doc, { projection: "annotated" });
+  assert.ok(
+    body.nodes[0].annotated_markdown.includes("\\<!-- display:"),
+    body.nodes[0].annotated_markdown,
+  );
+});
+
+for (const [value, suffix, prefix = "Keep "] of [
+  ["27%", ") overall", "Keep[^12345678-1234-4567-8123-123456789abc]: roughly ("],
+  ["a`b", " then `code`"],
+  ["](a 'b", " then ' end"],
+  ["x--><span>", " then $x$"],
+]) {
+  test("annotated write-back rejects punctuation in " + prefix + "…" + suffix, async (t) => {
+    const { doc, comments, revisions } = fixture(
+      t,
+      prefix + '<Text channel="perf.metric" />' + suffix,
+    );
+    const { body } = await readTool(
+      doc,
+      "read_page",
+      { projection: "annotated" },
+      {
+        commentsDoc: comments,
+        revisions,
+        stateDoc: { seq: 1, values: { "channel/perf.metric/1": JSON.stringify(value) } },
+      },
+    );
+    const { node_id, annotated_markdown } = body.nodes[0];
+    const json = annotated_markdown.split("<!-- display: ")[1].split(" -->")[0];
+    assert.equal(JSON.parse(json), value);
+    assert.throws(
+      () =>
+        A.change(doc, (draft) =>
+          applyPageOperation(draft, {
+            operation: "edit_page",
+            arguments: {
+              operations: [{ op: "replace_nodes", node_id, markdown: annotated_markdown }],
+            },
+          }),
+        ),
+      { code: "unsupported_markdown" },
+    );
+  });
+}
+
+test("annotated section reads mark the same passages as ordinary section reads", async (t) => {
+  const { doc } = fixture(t, "# First\n\nKeep\n\nTwo\n\nThree\n\nFour\n\n# Next\n\nOutside");
+  const args = { section: "First" };
+  const normal = readTargets(doc, args, (await read(doc, args)).body);
+  const projected = readTargets(
+    doc,
+    args,
+    (await read(doc, { ...args, projection: "annotated" })).body,
+  );
+  assert.equal(normal.length, 1);
+  assert.deepEqual(projected, normal);
+});
+
+test("writing back an observed value rejects the entire batch, then a canonical edit stays live", async (t) => {
+  const { doc, comments, revisions } = fixture(
+    t,
+    'Keep <Stat channel="perf.drop" format="percent" />',
+  );
+  const project = (page, value) =>
+    readTool(
+      page,
+      "read_page",
+      { projection: "annotated" },
+      {
+        commentsDoc: comments,
+        revisions,
+        stateDoc: { seq: 2, values: { "channel/perf.drop/1": JSON.stringify(value) } },
+      },
+    );
+  const { node_id, annotated_markdown } = (await project(doc, 0.27)).body.nodes[0];
+  const before = A.getHeads(doc);
+  const edit = (markdown) =>
+    A.change(doc, (draft) =>
+      applyPageOperation(draft, {
+        operation: "edit_page",
+        arguments: {
+          operations: [
+            { op: "set_title", title: "New title" },
+            { op: "replace_nodes", node_id, markdown: markdown.replace("Keep", "Retain") },
+          ],
+        },
+      }),
+    );
+  assert.throws(() => edit(annotated_markdown), { code: "unsupported_markdown" });
+  assert.deepEqual(A.getHeads(doc), before);
+  assert.equal(doc.title, "Read fixture");
+  const canonical = await read(doc, { node_ids: [node_id] });
+  const updated = edit(canonical.body.nodes[0].markdown);
+  assert.equal(updated.title, "New title");
+  assert.match(
+    (await project(updated, 0.5)).body.nodes[0].annotated_markdown,
+    /Retain .*<!-- display: "50%" -->/,
+  );
+});
+
+test("projected headings distinguish literal code, source bindings and live values", async (t) => {
+  const { doc } = fixture(
+    t,
+    '# Keep `<Stat channel="literal" />` <Stat source="runs" column="pass" agg="mean" />\n\nOther',
+  );
+  const args = { projection: "annotated", search: ["Keep"], context_nodes: 0 };
+  const { body } = await read(doc, args);
+  assert.equal(body.nodes.length, 1);
+  assert.equal(body.nodes[0].attrs.level, 1);
+  assert.equal(
+    body.nodes[0].annotated_markdown,
+    '# Keep `<Stat channel="literal" />` <Stat source="runs" column="pass" agg="mean" />',
+  );
+  assert.equal(readTargets(doc, args, body).length, 1);
+});
+
+test("projected views expose only subscribed state and omit oversized values explicitly", async (t) => {
+  const { doc, comments, revisions } = fixture(t);
+  const placed = A.change(doc, (draft) =>
+    applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: {
+        operations: [{ op: "insert_node", type: "view", attrs: { view_id: "picker" } }],
+      },
+    }),
+  );
+
+  const stored = {
+    title: "Picker",
+    media_type: MODULE_MEDIA_TYPE,
+    revision: "1",
+    data: {},
+    spec: JSON.stringify({
+      state: { metric: "default" },
+      persistence: { metric: { scope: "channel", name: "perf.metric", type: "string" } },
+    }),
+    producer: { kind: "edit_page", at: "2026-11-15T00:00:00.000Z", by: { displayName: "Test" } },
+  };
+  async function view(value) {
+    const { body } = await readTool(
+      placed,
+      "read_page",
+      { projection: "annotated", max_bytes: 4096 },
+      {
+        commentsDoc: comments,
+        revisions,
+        views: { ids: () => ["picker"], doc: () => stored },
+        stateDoc: {
+          seq: 1,
+          values: { "channel/perf.metric/1": JSON.stringify(value), "channel/unrelated/1": "12" },
+        },
+      },
+    );
+    return body.nodes.find((node) => node.type === "view");
+  }
+  const result = await view("Home");
+  assert.equal(result.attrs.view_id, "picker");
+  assert.deepEqual(result.channels, { "perf.metric": "Home" });
+  assert.equal(result.markdown, undefined);
+  assert.deepEqual((await view(42)).channels, {});
+  assert.equal((await view("x".repeat(5000))).omitted, "budget");
+});
+
 test("active node hints accompany successful reads, count toward the budget and never decorate errors or comments", async (t) => {
   const f = fixture(t);
   const activeNodes = {

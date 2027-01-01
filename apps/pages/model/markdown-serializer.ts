@@ -21,6 +21,7 @@ import {
   componentMarkdown,
   parseComponentParam,
 } from "./component-nodes.ts";
+import { componentProblem, type PageComponent } from "./component-catalog.ts";
 import { escapeLiteralSyntax } from "./markdown-scan.ts";
 import { dataframeLabel, unknownNodeNotice } from "./richtext-notices.ts";
 import {
@@ -1045,5 +1046,49 @@ function nodesMarkdown(nodes: readonly WordgardNode[]): string {
  * holding a slice of one's top-level nodes).
  */
 export const treeMarkdown = (doc: NodeContainer): string => nodesMarkdown(doc.content);
+
+/** Interleave observations at component leaves, keeping a single Markdown
+ * renderer for the node's marks and escaping. Literal examples stay text.
+ * Escape the authored fragments before adding the read-only comments. */
+export function annotatedMarkdown(
+  node: WordgardNode,
+  observe: (component: PageComponent) => string,
+) {
+  if (!node.isPlot || !node.content.some((child) => child.type === InlineComponent)) return;
+  const parts: string[] = [];
+  let start = 0;
+  function flush(state: State) {
+    // A fragment following a component starts mid-line. Keep its leading
+    // spaces from being parsed as an indented code block.
+    const fragment = state.chunks.slice(start).join("");
+    parts.push(
+      start ? escapeLiteralSyntax("x" + fragment).slice(1) : escapeLiteralSyntax(fragment),
+    );
+    start = state.chunks.length;
+  }
+  const state = new State(
+    BLOCK_NODES,
+    {
+      ...INLINE_NODES,
+      inline_component(s, item, ...rest) {
+        const component = !item.isText && item.node.isLeaf && parseComponentParam(item.node.param);
+        if (
+          !component ||
+          !["Stat", "Text", "Sparkline"].includes(component.name) ||
+          componentProblem(component)
+        )
+          return inlineComponent(s, item, ...rest);
+        s.write(componentMarkdown(component));
+        flush(s);
+        if (component.attrs.channel) parts.push(observe(component));
+      },
+    },
+    literalColorTag,
+  );
+  state.render(node, null, 0);
+  if (!parts.length) return;
+  flush(state);
+  return parts.join("");
+}
 
 export const exportMarkdown = treeMarkdown;

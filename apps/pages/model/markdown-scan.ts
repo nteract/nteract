@@ -3,6 +3,7 @@
 // use. Works on source text and markdown-it block tokens only.
 import { inlineEquation, installMathRules } from "./markdown-math.ts";
 import MarkdownIt from "markdown-it";
+import { NOTE_ID } from "./footnote-ref.ts";
 import { ICON_TAG } from "./icon-nodes.ts";
 import { COMPONENT_TAG, MENTION_COMPONENT_TAG } from "./component-nodes.ts";
 import { colorTag, splitCells, tokenizer } from "./markdown-tokenizer.ts";
@@ -160,6 +161,16 @@ function maskDestinations(source: string, masked: Uint8Array) {
   for (let at = source.indexOf("]"); at >= 0; at = source.indexOf("]", at + 1)) {
     const next = source.charCodeAt(at + 1);
     if (masked[at] || (next !== 0x28 && next !== 0x3a)) continue;
+    // The inline tokenizer consumes canonical [^uuid] references before
+    // links. Parentheses and colons that follow them start ordinary prose.
+    const ref = at - 38;
+    if (
+      ref >= 0 &&
+      !masked[ref] &&
+      source.startsWith("[^", ref) &&
+      NOTE_ID.test(source.slice(ref + 2, at))
+    )
+      continue;
     const start = skipSpace(at + 2, 1);
     const destination = parseLinkDestination(
       source,

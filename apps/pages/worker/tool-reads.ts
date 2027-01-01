@@ -11,6 +11,7 @@ import {
   tableOfContents,
   validateReadSelectors,
   type OutlineMode,
+  type LiveRead,
 } from "../model/read-content.ts";
 import { projectReadComments } from "../model/read-comments.ts";
 import { documentFeatures } from "../model/schema-features.ts";
@@ -19,10 +20,12 @@ import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 import { readView, viewSummary } from "../model/view-doc.ts";
 import {
+  channelValue,
   readViewLiveState,
   viewStateMetaFromRecord,
   type ViewStateDocShape,
 } from "../shared/view-state.ts";
+import { formatStat, inlineText } from "../shared/component-values.ts";
 import { validViewId, viewType } from "../shared/views.ts";
 import { presenceFor } from "./read-presence.ts";
 import { fitActiveNodes } from "./active-nodes.ts";
@@ -91,6 +94,7 @@ const encoder = new TextEncoder();
 const bytes = (value: unknown) =>
   value === undefined ? 0 : encoder.encode(JSON.stringify(value)).byteLength;
 const selectorKeys = [
+  "projection",
   "node_ids",
   "section",
   "section_occurrence",
@@ -159,7 +163,9 @@ function validate(
   if (record.outline !== undefined && !OUTLINE_MODES.includes(record.outline as OutlineMode))
     invalid("outline must be none, toc or nodes");
   if (
-    (record.outline === "none" || record.outline === "toc") &&
+    ((record.projection !== undefined && record.outline === undefined) ||
+      record.outline === "none" ||
+      record.outline === "toc") &&
     (record.outline_offset !== undefined || record.outline_limit !== undefined)
   )
     invalid("outline_offset and outline_limit page the node outline; use them with outline:nodes");
@@ -418,6 +424,7 @@ function mentionedUsersInPayload(body: Record<string, unknown>): string[] {
   };
   collectList(body.blocks, "markdown");
   collectList(body.nodes, "markdown");
+  collectList(body.nodes, "annotated_markdown");
   collectList(body.footnotes, "markdown");
   if (Array.isArray(body.comments)) {
     for (const thread of body.comments) {
@@ -493,9 +500,47 @@ export async function readTool(
     viewSummary: (id: string) =>
       views?.ids().includes(id) ? viewSummary(views.doc(id), id) : undefined,
   };
+  // A single channel may occur hundreds of times. Bound expansion before
+  // serializing the response and keep live data out of the Page heads cache.
+  const liveRead = (): LiveRead => {
+    let remaining = settings.maxBytes;
+    const cache = new Map<string, Record<string, unknown>>();
+    function bounded(key: string, read: () => Record<string, unknown>) {
+      if (remaining <= 0) return { omitted: "budget" };
+      let value = cache.get(key);
+      if (!value) {
+        value = read();
+        cache.set(key, value);
+      }
+      remaining -= bytes(value);
+      return remaining < 0 ? { omitted: "budget" } : value;
+    }
+    return {
+      display({ name, attrs }) {
+        return bounded(JSON.stringify([name, attrs.channel, attrs.format]), () => {
+          const raw = channelValue(stateDoc ?? undefined, attrs.channel);
+          const display =
+            name === "Text"
+              ? inlineText(raw)
+              : typeof raw === "number" && Number.isFinite(raw)
+                ? formatStat(raw, attrs.format)
+                : undefined;
+          return { display: display ?? null };
+        });
+      },
+      channels(id) {
+        return bounded("view/" + id, () => {
+          const view = readView(capturedViews.get(id), id);
+          if (!view) return { channels: null };
+          return { channels: readViewLiveState(stateDoc, viewStateMetaFromRecord(view)).channels };
+        });
+      },
+    };
+  };
   const project = (args: unknown) =>
     projectReadContent(doc, args, {
       ...summaries,
+      live: argObj.projection !== undefined ? liveRead() : undefined,
       projection: contentProjection?.read(doc),
     });
   let settings = { maxBytes: DEFAULT_READ_BYTES, offset: 0, limit: 100 },
@@ -579,7 +624,9 @@ export async function readTool(
       payload = {
         page_id: doc.page_id,
         title: doc.title,
-        blocks: content.blocks,
+        ...(argObj.projection !== undefined
+          ? { projection: argObj.projection, state_seq: stateDoc?.seq ?? 0 }
+          : { blocks: content.blocks }),
         ...(content.footnotes && { footnotes: content.footnotes }),
         ...(content.image_manifest && { image_manifest: content.image_manifest }),
         ...(content.image_asset_ids && { image_asset_ids: content.image_asset_ids }),
