@@ -11,7 +11,10 @@ pub const CODE_FIRST_RUN_CHECK_FAILED: &str = "first_run_check_failed";
 pub const CODE_FIRST_RUN_CHECK_REJECTED: &str = "first_run_check_rejected";
 
 /// `invitations.type` value for the first-run bootstrap invitation.
-pub const INVITATION_FIRST_RUN: &str = "first_run";
+pub use authsu_policy::registration::INVITATION_FIRST_RUN;
+
+/// `invitations.label` value for the first-run bootstrap invitation.
+pub const FIRST_RUN_INVITATION_LABEL: &str = "First run: initial administrator";
 
 /// Default lifetime of a promoted first-run invitation (10 years in seconds).
 pub const FIRST_RUN_INVITATION_TTL_SECS: i64 = 10 * 365 * 24 * 60 * 60;
@@ -33,7 +36,7 @@ WHERE NOT EXISTS (SELECT 1 FROM users) \
 
 const PROMOTE_INVITATION_SQL: &str = "\
 INSERT INTO invitations (id, kind, type, label, num_invites, uses) \
-SELECT ?1, 'invitation', ?2, '', 1, 0 \
+SELECT ?1, 'invitation', ?2, ?3, 1, 0 \
 WHERE EXISTS (SELECT 1 FROM secrets WHERE id = ?1 AND kind = 'invitation') \
   AND NOT EXISTS (SELECT 1 FROM users) \
   AND NOT EXISTS (SELECT 1 FROM invitations)";
@@ -63,14 +66,16 @@ impl Store<'_> {
     }
 
     /// Atomically promote `token_hash` into a single-use `first_run` invitation
-    /// iff no users and no invitations exist.
+    /// iff no users and no invitations exist. `id` must be a freshly generated
+    /// UUIDv7, never derived from `token_hash`.
     pub async fn promote_first_run_invitation(
         &self,
+        id: &str,
         token_hash: &[u8; 32],
         created_at: i64,
         expires_at: i64,
     ) -> Result<PromoteFirstRunOutcome, StoreError> {
-        let stmts = promote_first_run_statements(token_hash, created_at, expires_at);
+        let stmts = promote_first_run_statements(id, token_hash, created_at, expires_at);
         let outcome = self.exec.exec(&stmts).await;
         decode_promote_first_run(outcome)
     }
@@ -87,18 +92,19 @@ pub fn first_run_state_statement() -> Statement {
 
 /// Build the two-statement atomic batch that promotes `token_hash` into a
 /// single-use `first_run` invitation iff no users and no invitations exist.
+/// `id` must be a freshly generated UUIDv7, never derived from `token_hash`.
 #[must_use]
 pub fn promote_first_run_statements(
+    id: &str,
     token_hash: &[u8; 32],
     created_at: i64,
     expires_at: i64,
 ) -> [Statement; 2] {
-    let id = uuid_from_hash(token_hash);
     [
         Statement::new(
             PROMOTE_SECRET_SQL,
             vec![
-                SqlValue::Text(id.clone()),
+                SqlValue::Text(id.to_owned()),
                 SqlValue::Blob(token_hash.to_vec()),
                 SqlValue::Integer(expires_at),
                 SqlValue::Integer(created_at),
@@ -107,8 +113,9 @@ pub fn promote_first_run_statements(
         Statement::new(
             PROMOTE_INVITATION_SQL,
             vec![
-                SqlValue::Text(id),
+                SqlValue::Text(id.to_owned()),
                 SqlValue::Text(INVITATION_FIRST_RUN.to_owned()),
+                SqlValue::Text(FIRST_RUN_INVITATION_LABEL.to_owned()),
             ],
         ),
     ]
@@ -134,11 +141,13 @@ pub fn decode_first_run_state(
 /// Decode the batch outcome of [`promote_first_run_statements`].
 ///
 /// Both statements must report either `(1, 1)` (created) or `(0, 0)` (skipped).
-/// Any partial change count or wrong batch length is treated as an internal defect.
+/// `UNIQUE`, `PRIMARY KEY`, and `NOT NULL` constraint failures are returned as
+/// [`StoreError::Conflict`]; any partial change count or wrong batch length is
+/// treated as an internal defect.
 pub fn decode_promote_first_run(
     outcome: Result<Vec<BatchResult>, BatchExecError>,
 ) -> Result<PromoteFirstRunOutcome, StoreError> {
-    let results = outcome.map_err(|err| FIRST_RUN_OP.classify_read_error(err))?;
+    let results = outcome.map_err(|err| FIRST_RUN_OP.classify_write_error(err))?;
     let [secret_res, inv_res] = results.as_slice() else {
         return Err(FIRST_RUN_OP.defect(format!(
             "promote batch returned {} results, expected 2",
@@ -154,17 +163,79 @@ pub fn decode_promote_first_run(
     }
 }
 
-/// Format the first 16 bytes of a 32-byte digest as a canonical lowercase UUID
-/// (`8-4-4-4-12` hex) satisfying `migrations/0001_schema.sql`'s UUID `CHECK`.
-fn uuid_from_hash(hash: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(36);
-    for (idx, byte) in hash.iter().take(16).enumerate() {
-        if matches!(idx, 4 | 6 | 8 | 10) {
-            out.push('-');
+#[cfg(test)]
+mod tests {
+    use super::{
+        decode_promote_first_run, CODE_FIRST_RUN_CHECK_FAILED, CODE_FIRST_RUN_CHECK_REJECTED,
+    };
+    use crate::{BatchExecError, StoreError};
+
+    #[test]
+    fn decode_promote_first_run_classifies_write_errors() {
+        let cases = [
+            (
+                "unique",
+                BatchExecError::Database("SQLITE_CONSTRAINT_UNIQUE: secrets.hash".to_owned()),
+                StoreError::Conflict {
+                    cause: "SQLITE_CONSTRAINT_UNIQUE: secrets.hash".to_owned(),
+                },
+            ),
+            (
+                "primary key",
+                BatchExecError::Database("SQLITE_CONSTRAINT_PRIMARYKEY: secrets.id".to_owned()),
+                StoreError::Conflict {
+                    cause: "SQLITE_CONSTRAINT_PRIMARYKEY: secrets.id".to_owned(),
+                },
+            ),
+            (
+                "not null",
+                BatchExecError::Database("SQLITE_CONSTRAINT_NOTNULL: invitations.type".to_owned()),
+                StoreError::Conflict {
+                    cause: "SQLITE_CONSTRAINT_NOTNULL: invitations.type".to_owned(),
+                },
+            ),
+            (
+                "check",
+                BatchExecError::Database("SQLITE_CONSTRAINT_CHECK: secrets".to_owned()),
+                StoreError::Defect {
+                    code: CODE_FIRST_RUN_CHECK_REJECTED,
+                    cause: "SQLITE_CONSTRAINT_CHECK: secrets".to_owned(),
+                },
+            ),
+            (
+                "foreign key",
+                BatchExecError::Database("SQLITE_CONSTRAINT_FOREIGNKEY".to_owned()),
+                StoreError::Defect {
+                    code: CODE_FIRST_RUN_CHECK_REJECTED,
+                    cause: "SQLITE_CONSTRAINT_FOREIGNKEY".to_owned(),
+                },
+            ),
+            (
+                "transient",
+                BatchExecError::Database("D1_ERROR: overloaded".to_owned()),
+                StoreError::Unavailable {
+                    code: CODE_FIRST_RUN_CHECK_FAILED,
+                    message: "first-run status is temporarily unavailable",
+                    cause: "D1_ERROR: overloaded".to_owned(),
+                },
+            ),
+            (
+                "protocol",
+                BatchExecError::Protocol("bad json".to_owned()),
+                StoreError::Unavailable {
+                    code: CODE_FIRST_RUN_CHECK_FAILED,
+                    message: "first-run status is temporarily unavailable",
+                    cause: "bad json".to_owned(),
+                },
+            ),
+        ];
+
+        for (name, input, expected) in cases {
+            assert_eq!(
+                decode_promote_first_run(Err(input)),
+                Err(expected),
+                "case {name:?}"
+            );
         }
-        out.push(HEX[usize::from(byte >> 4)] as char);
-        out.push(HEX[usize::from(byte & 0x0f)] as char);
     }
-    out
 }

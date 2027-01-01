@@ -4,6 +4,10 @@
 //! [`Credential`], [`Media`], [`BodyLimit`], and [`ErrorFormat`]. Rust enums
 //! make omitting a credential or handler unrepresentable at compile time.
 
+pub mod challenge;
+pub mod crypto;
+pub mod webauthn;
+
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -11,9 +15,13 @@ use std::pin::Pin;
 use authsu_http::{
     self, ApiError, BodyLimit, ErrorFormat, ErrorKind, Media, Method, RequestMeta, Response,
 };
-use authsu_input::Env;
+use authsu_input::{Env, Unicode};
 use authsu_store::{Store, StoreError};
 use thiserror::Error;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use crypto::HostCrypto;
+pub use crypto::{Crypto, CryptoError};
 
 /// Failure returned by a [`RequestBody`] port while reading a bounded body.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +83,10 @@ pub struct RequestContext<'a> {
     pub env: &'a dyn Env,
     /// Wall-clock Unix-seconds port.
     pub clock: &'a dyn Clock,
+    /// Platform crypto port (CSPRNG and P-256 curve validation).
+    pub crypto: &'a dyn Crypto,
+    /// Platform Unicode port (NFC normalization and General Category queries).
+    pub unicode: &'a dyn Unicode,
     /// Typed async database store.
     pub store: Store<'a>,
 }
@@ -255,8 +267,8 @@ impl<H: Copy> RouteTable<H> {
     }
 
     /// Resolve a request, enforce its body limit, and invoke `run` with the
-    /// matched handler key, turning any returned [`ApiError`] into a redacted
-    /// [`Response`].
+    /// matched handler key and read body bytes, turning any returned [`ApiError`]
+    /// into a redacted [`Response`].
     pub async fn dispatch<'a, 'b, F, Fut>(
         &self,
         ctx: &'a RequestContext<'b>,
@@ -264,12 +276,12 @@ impl<H: Copy> RouteTable<H> {
         run: F,
     ) -> Response
     where
-        F: FnOnce(H, &'a RequestContext<'b>) -> Fut,
+        F: FnOnce(H, &'a RequestContext<'b>, Vec<u8>) -> Fut,
         Fut: Future<Output = Result<Response, ApiError>>,
     {
         let result = match self.resolve(ctx) {
             Ok(spec) => match body.read(spec.body_limit.body_limit()).await {
-                Ok(_bytes) => run(spec.handle, ctx).await,
+                Ok(bytes) => run(spec.handle, ctx, bytes).await,
                 Err(BodyReadError::TooLarge) => Err(authsu_http::body_too_large_error()),
                 Err(BodyReadError::Failed(cause)) => {
                     Err(authsu_http::body_read_failed_error(cause))
