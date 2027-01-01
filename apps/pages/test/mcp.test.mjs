@@ -78,6 +78,7 @@ test("set_source guidance distinguishes updates from new sources", () => {
 test("set_view_state guidance distinguishes view persistence keys from channel value", () => {
   const edit = tools.find((tool) => tool.name === "edit_page");
   const state = edit.description.split("\n").find((line) => line.startsWith("set_view_state:"));
+  assert.match(state, /one op per call/);
   assert.match(state, /view_id: .*persistence keys/);
   assert.match(state, /channel: .*patch:\{value:.*reset:\["value"\]/);
 });

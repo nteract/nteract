@@ -12,6 +12,17 @@ function bucket(text, mime) {
     }),
   };
 }
+test("read_asset distinguishes selector count from filename and unknown argument mistakes", () => {
+  for (const [args, message] of [
+    [{}, /exactly one/],
+    [{ asset_id: asset, source_id: "sales" }, /exactly one/],
+    [{ asset_id: "sales.csv" }, /Invalid asset_id.*source_id/],
+    [{ source_id: "sales.csv" }, /Invalid source_id.*read_page/],
+    [{ source_id: "sales", extra: true }, /Unknown read_asset/],
+  ])
+    assert.throws(() => assetReadArguments(args), { code: "invalid_arguments", message });
+});
+
 test("UTF-8 previews keep character boundaries and leave CSV/JSON unparsed", async () => {
   for (const [text, mime] of [
     ["x,é\n1,2\n", "text/csv"],

@@ -27,12 +27,27 @@ export function assetReadArguments(args: Record<string, unknown>) {
           "max_bytes",
           "cursor",
         ].includes(k),
-    ) ||
-    Object.hasOwn(args, "asset_id") === Object.hasOwn(args, "source_id") ||
-    (Object.hasOwn(args, "asset_id") && !validAssetId(args.asset_id)) ||
-    (Object.hasOwn(args, "source_id") && !validSourceId(args.source_id))
+    )
   )
-    throw new HttpError(400, "Supply exactly one asset_id or source_id", "invalid_arguments");
+    throw new HttpError(400, "Unknown read_asset argument", "invalid_arguments");
+  if (Object.hasOwn(args, "asset_id") === Object.hasOwn(args, "source_id"))
+    throw new HttpError(
+      400,
+      "Supply exactly one asset_id or source_id. List sources with read_page(sources:true).",
+      "invalid_arguments",
+    );
+  if (Object.hasOwn(args, "asset_id") && !validAssetId(args.asset_id))
+    throw new HttpError(
+      400,
+      "Invalid asset_id. Copy the asset_id from the upload or read_page response. For a named source, use source_id instead.",
+      "invalid_arguments",
+    );
+  if (Object.hasOwn(args, "source_id") && !validSourceId(args.source_id))
+    throw new HttpError(
+      400,
+      "Invalid source_id. Copy source_id from read_page(sources:true), not the filename.",
+      "invalid_arguments",
+    );
   if (args.source_revision !== undefined) {
     if (!Object.hasOwn(args, "source_id"))
       throw new HttpError(400, "source_revision requires source_id", "invalid_arguments");
