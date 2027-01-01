@@ -86,13 +86,14 @@ test("POST /api/first-run promotes once and transitions through pending, blocked
 
       let db = openDb();
       try {
-        const row = /** @type {{ id: string, label: string, created_at: number, expires_at: number }} */ (
-          db
-            .prepare(
-              "SELECT i.id, i.label, s.created_at, s.expires_at FROM invitations i JOIN secrets s ON s.id = i.id AND s.kind = i.kind WHERE i.type = 'first_run'",
-            )
-            .get()
-        );
+        const row =
+          /** @type {{ id: string, label: string, created_at: number, expires_at: number }} */ (
+            db
+              .prepare(
+                "SELECT i.id, i.label, s.created_at, s.expires_at FROM invitations i JOIN secrets s ON s.id = i.id AND s.kind = i.kind WHERE i.type = 'first_run'",
+              )
+              .get()
+          );
         assert.ok(row, "expected promoted first_run invitation row");
         assert.equal(row.id.length, 36);
         assert.equal(row.id[14], "7", `expected UUIDv7 invitation id, got ${row.id}`);
