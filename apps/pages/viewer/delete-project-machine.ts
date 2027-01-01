@@ -17,6 +17,7 @@ export type ProjectDeletePreview = {
   }>;
   pending_invitations?: number;
   comment_count?: number | null;
+  live_tables?: import("./trash.ts").PurgeTables;
 };
 export type DeleteProjectState =
   | { name: "loading"; projectId: string; requestId: number }

@@ -203,7 +203,7 @@ export async function rememberPageLimit(host: CatalogCreationHost, limit: unknow
 
 /** The owner may be offline while an editor adds a Page. Only the email
  * fallback needs the owner's last listing; the principal is known here. */
-async function ownerPageLimit(host: CatalogCreationHost, owner: string) {
+export async function ownerPageLimit(host: CatalogCreationHost, owner: string) {
   const quota = await resolvePageQuota(host.env, { principal: owner, canWrite: false });
   if (quota.source === "principal") return quota.limit;
   return forwardedPageLimit(

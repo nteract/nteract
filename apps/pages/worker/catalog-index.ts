@@ -576,6 +576,27 @@ export const CATALOG_MIGRATIONS = Object.freeze([
       )`,
     ]),
   }),
+  // The live tables on each Page (table-index.ts). A projection: the normative
+  // source is each table's own object, `places` and `meta.title` in its SQLite
+  // (table-host.ts). Read only for Pages a listing has already checked the
+  // caller can open.
+  Object.freeze({
+    version: 11,
+    name: "page_tables",
+    statements: Object.freeze([
+      `CREATE TABLE IF NOT EXISTS pages_catalog_page_tables (
+        page_id TEXT NOT NULL,
+        table_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        -- The Project the table belongs to, or the Page when it belongs to one.
+        home TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (page_id, table_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS pages_catalog_page_tables_by_table
+        ON pages_catalog_page_tables (table_id)`,
+    ]),
+  }),
 ]);
 
 const DIRTY = "host/index/dirty";
@@ -1382,6 +1403,7 @@ function tombstoneStatements(
       .bind(pageId, owner, now, now, lifecycle),
     db.prepare("DELETE FROM pages_catalog_access WHERE page_id = ?").bind(pageId),
     db.prepare("DELETE FROM pages_catalog_page_blocks WHERE page_id = ?").bind(pageId),
+    db.prepare("DELETE FROM pages_catalog_page_tables WHERE page_id = ?").bind(pageId),
   ];
 }
 

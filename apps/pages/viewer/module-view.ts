@@ -699,6 +699,28 @@ export function mount(
                             form === "json" ? JSON.parse(new TextDecoder().decode(bytes)) : bytes;
                           return { value: { value }, size: bytes.byteLength };
                         }
+                        // A live table has its rows here, and no stored
+                        // file whose bytes could be read.
+                        if (sources.columnsOf(version)) {
+                          const noFile = () =>
+                            Promise.reject(
+                              Error(
+                                "A live table is rows, not a file. Read it with useData or parquet().",
+                              ),
+                            );
+                          const value: FileInput = {
+                            mimeType: version.media_type,
+                            byteLength: 0,
+                            read: noFile,
+                            bytes: noFile,
+                            columns: async () => {
+                              const table = sources.columnsOf(version);
+                              if (!table) throw Error("This live table can't be read now.");
+                              return table;
+                            },
+                          };
+                          return { value, size: 0 };
+                        }
                         const file = await openAssetByteSource(sources.pageId, version, {
                           signal,
                           request: sources.request,

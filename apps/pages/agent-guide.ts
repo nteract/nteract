@@ -1,3 +1,4 @@
+import { TABLE_LIMITS } from "./shared/tables.ts";
 import { metadataEgressConfigured } from "./worker/oauth-clients.ts";
 import { CHECK_VIEW_PATH, checkViewScript } from "./agent-check-view.ts";
 import { CLAUDE_PLUGIN_PATH, claudePluginEnabled } from "./claude-plugin.ts";
@@ -111,6 +112,12 @@ export const CORE_GUIDES = Object.freeze([
     title: "Editing, guarded writes and Trash",
     description:
       "create_page, edit_page operations, revisions, conflict scopes, nonces, titles, moving sections, and Trash.",
+  },
+  {
+    path: "/llms/tables.txt",
+    title: "Live tables",
+    description:
+      "read_table, edit_table and delete_table: rows by stable ID, typed columns, filters, upserts and patches.",
   },
   {
     path: "/llms/comments.txt",
@@ -272,6 +279,7 @@ ${guideEntry(origin, "/llms/connect.txt")}
 ### Core operations
 ${guideEntry(origin, "/llms/reading.txt")}
 ${guideEntry(origin, "/llms/tags.txt")}
+${guideEntry(origin, "/llms/tables.txt")}
 ${guideEntry(origin, "/llms/editing.txt")}
 ${guideEntry(origin, "/llms/comments.txt")}
 ${guideEntry(origin, "/llms/projects.txt")}
@@ -338,7 +346,7 @@ project_id instead of page_id:
 Content tools accept exactly one of page_id or project_id: read_page,
 read_asset, read_page_changes, edit_page, list_page_comments,
 manage_page_comment and create_page_asset_upload (the JSON API also accepts
-reply_page_comment). list_page_comments with neither reads your comment queue.
+reply_page_comment). read_table and edit_table take one too, or a table_id alone. list_page_comments with neither reads your comment queue.
 A project_id address needs read access to the Project and never widens it; the
 content document's own permissions still decide each operation. For retries,
 replace only the selector in the same payload position; keep all other
@@ -417,6 +425,7 @@ ${part.authErrorItems}
 - dataset_not_found (404): missing asset_id on this Page or asset_from source.
 - source_not_readable (403), not_a_dataset (415, Parquet only), dataset_too_large (413, >5 MiB), too_many_copies (400, max 8/batch).
 - Sources & views: invalid_source (400; JSON >1 MiB can 413), source_not_found (404), stale_source (409, returns current \`source_revision\`), modified_source (409, local edits; pass \`replace_modified: true\` to replace), invalid_view, unknown_source, unknown_source_revision, view_limit (400), view_not_found (404), stale_view (409), unknown_view (400), view_unavailable (503, retryable:true), document_conflict (409).
+- Live tables: invalid_table, invalid_cell, unknown_column (400), table_not_found, row_not_found, table_change_not_found (404), cell_changed, column_type_mismatch, table_full (409), table_deleted (410), table_too_large (413, read it in parts), table_quota_exceeded (409, \`limit\` and \`count\`), table_owner_quota_exceeded (409, \`limit\`), table_read_only, table_outside_project, table_delete_forbidden (403), table_rate_limited (429, retry after \`retry_after_ms\`), table_unavailable (503, retry). See /llms/tables.txt.
 - Uploads: unsupported_file_download_host (400), invalid_file_download_url (400; see \`/llms/assets-and-sources.txt\`), unsupported_media_type (415), request_canceled (408), upload_capability_expired (401), upload_capability_invalid (401), upload_mismatch (400).
 - Reads: invalid_read_selector, invalid_change_selector, read_target_not_found, ambiguous_section, comment_not_found, read_revision_changed, read_budget_exceeded, changes_budget_exceeded, read_metadata_budget_exceeded, mcp_request_id_too_large (413), search_unavailable (404, search off), search_scope_unavailable (404, Project not owned).
 - Sharing: company_email_proof_required (403), organization_proof_required (403), member_search_unavailable (404/503), member_not_found (404), link_audience_set (409).
@@ -1070,6 +1079,180 @@ reservations in the owned catalog slots. At the limit, create_page and
 restore_page return page_quota_exceeded — tell the person rather than retrying.`;
 }
 
+function tablesGuide({ origin }: GuideContext) {
+  return `# ${PRODUCT_NAME}: Live tables
+
+A live table is rows with stable IDs and typed columns, stored on its own. Any
+number of Pages can show it, and it has a page of its own at \`/t/<table_id>\`.
+Agents write it with \`edit_table\`. People read it, sort it and filter it, and
+can undo an edit from its history. Use one for a log or any data that grows a row
+at a time, so the Page doesn't grow with it, and for charts or views that follow
+it. Use a Markdown table for a few fixed rows, which people can edit in place, and
+a Parquet source for data that arrives whole.
+
+## Create and place
+
+Leave out \`table_id\`, and name the Page the table is for:
+
+\`\`\`json
+{"operation":"edit_table","arguments":{"page_id":"<page_id>","nonce":"<uuid>",
+ "title":"Evals","columns":[{"column_id":"name","name":"Name","type":"text"},
+ {"column_id":"score","name":"Score","type":"number"},{"column_id":"notes","name":"Notes","type":"markdown"}],
+ "upsert_rows":[{"row_id":"run-1","cells":{"name":"Baseline","score":0.71}}]}}
+\`\`\`
+
+The answer holds the new \`table_id\` (\`tbl_…\`). Place it on that Page with
+\`edit_page\`:
+
+\`\`\`json
+{"op":"insert_node","type":"dataframe","attrs":{"binding":{"source_id":"tbl_…"}},"after_node_id":"<node_id>"}
+\`\`\`
+
+Place it once. Later rows need only \`edit_table\`: every open Page shows them as
+they land. Rows show in table order, new ones last unless \`after_row_id\` says
+otherwise (null puts one first). Each reader can sort, filter and see column
+summaries. Markdown cells show their source text there, so keep them short.
+
+## Draw it your way
+
+A view reads a live table wherever it would read a source: send the \`table_id\` as
+\`source_id\`. Cards, a board, a timeline or a chart then follow every edit in
+place, with nothing to upload again.
+
+\`\`\`json
+{"op":"set_view","view_id":"scores","view_revision":null,"title":"Scores",
+ "spec":{"data":{"name":"runs"},"mark":"bar","encoding":{"x":{"field":"Name"},"y":{"field":"Score","type":"quantitative"}}},
+ "data":{"runs":{"source_id":"tbl_…"}}}
+\`\`\`
+
+In a JavaScript view, \`useData("runs")\` is an array of rows, and a new one after
+each edit:
+
+\`\`\`jsx
+import { createRender, useData } from "@nteract/view";
+export const render = createRender(function Runs() {
+  const rows = useData("runs");
+  return <div className="grid gap-3">{rows.map((row) => <article key={row.row_id}><h3>{row.Name}</h3><p>{row.Score}</p></article>)}</div>;
+});
+\`\`\`
+
+A row has \`row_id\`, then each column by its name, not its column_id. A name used
+twice gets a number (\`Score_2\`). Numbers, dates and checkboxes arrive as numbers,
+Dates and booleans, and an empty cell as null. Markdown is its source text. Leave
+out \`revision\` and \`as\`. A view only reads. The Page needs no dataframe of the
+table as well.
+
+A view or dataframe shows the table to that Page's readers.
+Only an open Page draws one: a preview made without opening it has no rows.
+
+## Who can see it
+
+A table belongs to the Project it is made in, or to its Page when that is in no
+Project. Whoever can read or edit there can read or edit the table, and the
+Project's or Page's owner owns it. Someone who can edit only that one Page of a
+Project makes a table that belongs to the Page.
+
+A table stays there. A Project's table shows only on that Project's Pages. A
+table on a Page in no Project shows only on its owner's other Pages in no Project.
+Anywhere else is refused with \`table_outside_project\`, for the owner too: make
+a table in that Project instead. A Page moved out of the Project stops showing the
+Project's tables.
+
+Within that, anyone who can edit a table can show it on a Page they can edit. That
+Page's readers then see it live and read-only. Say so to the person when the Page
+has readers the table doesn't. If you reach a table only through such a Page, send
+its \`page_id\` with the \`table_id\`.
+
+To stop showing it, delete its dataframe or view there with \`edit_page\`
+\`delete_node\`. That Page's readers lose it once nothing on the Page reads it. When
+no stored view reads it either, the answer lists the table in \`unshared_tables\`.
+The table stays where it belongs, and \`read_table\` with the \`project_id\` or
+\`page_id\` still lists it.
+
+An account can own as many live tables as Pages, counted apart. At the limit a
+create is refused with \`table_quota_exceeded\` (or
+\`table_owner_quota_exceeded\` on someone else's Page). Add rows or columns to a
+table that is there instead of making another.
+
+## Delete a table
+
+Only the table's owner can permanently delete it from every Page. Other readers
+and editors get \`table_delete_forbidden\`. Call \`delete_table\` with \`table_id\`
+and \`action: "preview"\`. Show the person the title, row_count and page_count.
+Only after they agree, send the same table_id with \`action: "confirm"\`, the
+unchanged \`preview_token\` and a new \`nonce\`. On \`purge_preview_invalid\`,
+preview again and ask again. Deletion cannot be undone.
+
+Trash keeps the table. Permanently deleting the Project or Page it belongs to
+deletes it too. Show the \`live_tables\` in a \`purge_page\` or \`delete_project\`
+preview: \`deleted\` names tables that go, \`staying\` those only shown there.
+Names are limited. Include deleted_total, staying_total and unchecked_total
+(tables that couldn't be checked).
+
+## Write rows
+
+Rows are addressed by \`row_id\`: letters, digits and \`_.:/-\`, up to 128
+characters. Use your data's own key. You don't need to read the table or name
+a Page revision first.
+
+- \`upsert_rows\` creates a missing row and merges cells into an existing one.
+- \`patch_rows\` merges cells and refuses a missing row with \`row_not_found\`.
+  \`expected: {"score": 0.71}\` on a patch refuses with \`cell_changed\` if
+  someone changed that cell since you read it. Send values as \`read_table\`
+  returns them: \`0.71\`, not \`"0.71"\`. It may name any column of the row,
+  written or not.
+- \`delete_rows\` takes row IDs. An ID already gone is ignored.
+
+A column you leave out of \`cells\` keeps its value, so another agent's edit to
+the rest of the row survives. \`null\` clears a cell. Cells that already
+hold your value are skipped, so resending a whole table writes only the
+differences. Send many rows in one edit: edits in quick succession are refused
+with \`table_rate_limited\`, and so is writing more than about
+${TABLE_LIMITS.rows.toLocaleString("en-US")} changed rows a minute to one table. A refused edit writes nothing.
+Wait \`retry_after_ms\`, then send the same one again. If you keep being refused,
+stop and check whether you are rewriting the same rows. The receipt counts rows
+\`inserted\`, \`updated\`, \`unchanged\` and \`deleted\`. One request is all or nothing, holds at most ${TABLE_LIMITS.requestRows} rows,
+and must be under 1 MiB.
+
+Column types: \`text\`, \`markdown\`, \`number\` (a JSON number), \`date\`
+(\`2026-01-31\`, or an ISO time), \`url\`, \`tag\` (one short label) and
+\`checkbox\` (a JSON boolean). Changing a column's type converts its values, and
+is refused with \`column_type_mismatch\` if one doesn't fit.
+
+A table holds up to ${TABLE_LIMITS.columns} columns, ${TABLE_LIMITS.rows.toLocaleString("en-US")} rows and ${TABLE_LIMITS.bytes / 2 ** 20} MiB of cells.
+
+Every edit is kept with who made it. \`read_table\` with \`history: 20\` lists the
+last 20, and \`edit_table\` with \`undo: <seq>\` takes one back. An edit of up to
+three rows lists them in \`rows\`. Values changed since that edit stay, and
+\`kept\` counts them.
+
+## Read rows
+
+\`read_table\` with a \`page_id\` alone lists the Page's tables and their columns.
+With a \`table_id\`, it needs no Page:
+
+\`\`\`json
+{"operation":"read_table","arguments":{"table_id":"tbl_…",
+ "where":[{"column_id":"score","op":"gte","value":"0.7"}],
+ "sort":[{"column_id":"score","descending":true}],"column_ids":["name","score"],"limit":20}}
+\`\`\`
+
+Every \`where\` condition must hold. \`search\` finds words in any cell. An empty
+cell is left out of \`cells\`. When \`next_offset\` is present, send it as
+\`offset\` for more; rows can shift between reads if the table changes.
+
+For a whole table in a data frame, \`GET /api/tables/<table_id>/rows.parquet\`
+or \`/rows.arrow\` (an Arrow IPC stream) with the same credential, as
+\`Authorization: Bearer\`. Columns have their names, after a \`row_id\` column. A
+name used twice gets a number (\`score_2\`). Send the \`ETag\` back as
+\`If-None-Match\` to get \`304\` until the table changes. Over
+${TABLE_LIMITS.wholeBytes / 2 ** 20} MiB of cells it answers \`table_too_large\`: page through \`read_table\`.
+
+\`read_page\` shows a placed table as \`[Dataframe: <title>; source: <table_id>]\`. Its rows are
+not in the Page's text, search or \`read_page_changes\`.
+${relatedGuides(origin, ["/llms/editing.txt", "/llms/errors.txt"])}`;
+}
+
 function tagsGuide({ origin, part }: GuideContext) {
   return `# ${PRODUCT_NAME}: Page tags
 
@@ -1131,7 +1314,8 @@ project_id_as_page_id or page_id_as_project_id, naming the right tool and argume
   holds a Page, even one in Trash, returns project_not_empty: move its Pages
   out, or trash and purge them, first. Call it with {"action": "preview"}: the
   result has title, collaborators who lose access, pending_invitations,
-  comment_count (null when Pages can't read the content's format) and a
+  comment_count (null when Pages can't read the content's format), live_tables
+  when applicable (which tables go and which stay), and a
   preview_token valid for ten minutes. Show that to the
   person and get confirmation. Then call {"action": "confirm"} with the
   unchanged preview_token and a nonce. A content edit, comment or
@@ -1226,10 +1410,10 @@ do; do not treat it as success.
   Trash are not listed.
 - restore_page returns the Page with the same page_id, content, comments and
   sharing. Collaborators regain their previous access.
-- purge_page deletes permanently and cannot be undone. Call it first with
-  {"action": "preview"}: the result has title, comment_count, collaborators who
-  lose access, and a preview_token valid for ten minutes. Show that to the person
-  and get confirmation. Then call {"action": "confirm"} with the unchanged
+- purge_page is permanent. First call {"action": "preview"} for title,
+  comment_count, collaborators who lose access, live_tables (if any go or stay),
+  and a preview_token valid for ten minutes. Show the preview and get consent.
+  Then call {"action": "confirm"} with the unchanged
   preview_token and a new nonce. An edit or
   sharing change after the preview returns purge_preview_invalid; preview again.
   Only trashed Pages can be purged (otherwise page_not_in_trash).
@@ -1709,6 +1893,8 @@ export function agentSubGuide(path: string, env: OnboardingEnvironment): string 
       return chatgptConnectGuide(ctx);
     case "/llms/reading.txt":
       return readingGuide(ctx);
+    case "/llms/tables.txt":
+      return tablesGuide(ctx);
     case "/llms/tags.txt":
       return tagsGuide(ctx);
     case "/llms/editing.txt":
@@ -2022,7 +2208,7 @@ does not decode the file on the server, so read the Parquet yourself when you
 need its rows, schema or row count; GET of asset_url with your bearer header
 returns the bytes. The table loads with the reader's own session.`,
     toolAnnotationsParagraph: `Tool annotations mark reads readOnlyHint, keyed writes idempotentHint, and
-manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
+delete_table, manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
 links and resources/read reads those URLs. API-key clients send an ${provider.label} API
 key; supported OAuth clients send a Pages access token. Both authenticate with
 Authorization: Bearer (see ${origin}/llms/connect.txt).`,
@@ -2405,7 +2591,7 @@ keeps using it, up to 30 days between uses. Do not send or search for any other
 credential. list_pages returns the account (principal, display_name). If the
 account is unexpected, check it with the human.`,
     toolAnnotationsParagraph: `Tool annotations mark reads readOnlyHint, keyed writes idempotentHint, and
-manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
+delete_table, manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
 links and resources/read reads those URLs. A supported OAuth client sends its
 access token as Authorization: Bearer.`,
     authErrorItems: `- auth_required (401): no credential was sent. Connect the MCP client by OAuth;
@@ -2581,7 +2767,7 @@ decode the file on the server, so read the Parquet yourself when you need its
 rows, schema or row count; an OAuth token cannot GET asset_url, so keep the
 source file. The table loads with the reader's own session.`,
     toolAnnotationsParagraph: `Tool annotations mark reads readOnlyHint, keyed writes idempotentHint, and
-manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
+delete_table, manage_access, delete_page, purge_page and delete_project destructiveHint. resources/list returns document
 links and resources/read reads those URLs. A supported OAuth client sends a
 Pages access token as Authorization: Bearer.`,
     opening: `Shared documents that people and agents edit together. Agents connect over MCP

@@ -26,6 +26,14 @@ export const PROJECT_CONTENT_OPERATIONS = new Set([
   "reply_page_comment",
 ]);
 
+/** Every tool whose project_id means a Project's own content. The table tools
+ * resolve it themselves (table-tools.ts), since a table is not in the Page. */
+export const CONTENT_SELECTOR_OPERATIONS: ReadonlySet<string> = new Set([
+  ...PROJECT_CONTENT_OPERATIONS,
+  "read_table",
+  "edit_table",
+]);
+
 export function contentSelector(args: Record<string, unknown>): string | null {
   const hasPage = Object.hasOwn(args, "page_id");
   const hasProject = Object.hasOwn(args, "project_id");

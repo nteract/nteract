@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readPageRoute, projectPath, writePageRoute } from "../shared/routes.ts";
+import { readPageRoute, projectPath, tablePath, writePageRoute } from "../shared/routes.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { VirtualTimeScheduler } from "rxjs";
@@ -16,6 +16,7 @@ import {
   projectTree,
   watchPageLocation,
 } from "./projects.ts";
+import { projectTables, tablePlace } from "./project-tables.ts";
 import { runPageCreation } from "./page-create-machine.ts";
 import { Breadcrumbs, ProjectChip } from "./ProjectView.tsx";
 import { ProjectPages } from "./ProjectPages.tsx";
@@ -475,4 +476,37 @@ test("a watcher stopped during a backoff never asks again", async () => {
   scheduler.flush();
   await settle();
   assert.equal(asks, 1, "the cancelled retry never fires");
+});
+
+test("a Project's tables list once each, in its Pages' order, with where they are", () => {
+  const table = (n, title) => ({ table_id: `tbl_${String(n).repeat(32)}`, title });
+  const [runs, papers, kit] = [table(1, "Eval runs"), table(2, "Papers"), table(3, "")];
+  const pages = [
+    { page_id: page(2), title: "Kit", parent_id: null, position: "a1", tables: [kit, runs] },
+    { page_id: page(1), title: "Notes", parent_id: null, position: "a0", tables: [papers, runs] },
+    { page_id: page(3), title: "Papers we like", parent_id: null, position: "a2" },
+  ];
+  const listed = (query) =>
+    projectTables(
+      projectTree(pages).map(({ page }) => page),
+      query,
+    ).map(({ table, pages }) => [table.table_id, tablePlace(pages)]);
+  assert.deepEqual(listed(), [
+    [papers.table_id, "Notes"],
+    [runs.table_id, "2 Pages"],
+    [kit.table_id, "Kit"],
+  ]);
+  assert.deepEqual(listed(" PAPER "), [[papers.table_id, "Notes"]], "Page titles don't match");
+  assert.deepEqual(listed("untitled"), [[kit.table_id, "Kit"]]);
+  assert.deepEqual(readPageRoute(tablePath(runs.table_id)), {
+    kind: "table",
+    tableId: runs.table_id,
+    path: `/t/${runs.table_id}`,
+  });
+  const line = (pages) =>
+    renderToStaticMarkup(
+      createElement(ProjectPages, { title: "Launch", pages, onOpen() {}, onOpenTable() {} }),
+    );
+  assert.match(line(pages), /3 Pages, 3 tables/);
+  assert.match(line([{ page_id: page(1), tables: [papers] }]), /1 Page, 1 table</);
 });

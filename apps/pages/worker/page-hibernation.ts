@@ -122,6 +122,8 @@ export interface PageHibernationHost {
   hasOpenSyncSockets(): boolean;
   alarmPass(): Promise<void>;
   cardDuePass(now: number): Promise<void>;
+  tablesDueAt(): Promise<number | null>;
+  releaseTables(): Promise<void>;
   scheduleNextAlarm(options?: { throwOnError?: boolean }): Promise<void>;
   renewProjectLease(): Promise<number | null>;
   ensureProjectLease(): ProjectLease;
@@ -440,12 +442,14 @@ export async function scheduleNextAlarm(
       expiresAt: entry.conn.expiresAt,
     });
   }
-  const target = nextAlarmAt({
+  const tablesAt = await host.tablesDueAt();
+  const next = nextAlarmAt({
     sockets,
     projectLeaseState: host.projectLease?.state ?? null,
     cardDueAt: host.cardDueAt ?? null,
     now: Date.now(),
   });
+  const target = tablesAt === null ? next : Math.min(tablesAt, next ?? tablesAt);
   await scheduleAlarmAt(host, target, throwOnError);
 }
 
@@ -953,6 +957,17 @@ function sweepAlarmDeadlines(host: PageHibernationHost, retryAt: number, closeBy
 export async function alarm(host: PageHibernationHost): Promise<void> {
   host.scheduledAlarmAt = undefined;
   await host.ready;
+  // A deleted Page has no sockets or card. All it can owe is telling its live
+  // tables (page-tables.ts), until none is left.
+  if (host.metadata && pageState(host.metadata) === "deleted") {
+    const at = await host.tablesDueAt();
+    if (at === null) return;
+    // The next try is armed first, so a failure here doesn't end them.
+    await scheduleAlarmAt(host, at, true);
+    await host.releaseTables();
+    if ((await host.tablesDueAt()) === null) await scheduleAlarmAt(host, null, true);
+    return;
+  }
   // Before the socket work and its backoff: a due card needs neither.
   try {
     await host.cardDuePass(Date.now());

@@ -10,6 +10,8 @@ import type { EmptyTrashPage } from "./empty-trash-machine.ts";
 import { ListSkeleton } from "./ListSkeleton.tsx";
 import { ListHeader } from "./IndexViews.tsx";
 import {
+  checkTrashTables,
+  type AskTrashedTables,
   confirmPurge,
   listTrash,
   previewPurge,
@@ -18,6 +20,7 @@ import {
   purgeGrant,
   restorePage,
   retirePurgedPage,
+  tableSummary,
   trashedDate,
 } from "./trash.ts";
 
@@ -41,6 +44,8 @@ export type TrashViewProps = {
   }) => Promise<void> | void;
   /** Go to Home (/). */
   onHome?: () => void;
+  /** Asks which live tables go with Pages in Trash. */
+  askTables: AskTrashedTables;
 };
 
 /**
@@ -58,6 +63,7 @@ export function TrashView({
   onPurged,
   onEmptied,
   onHome,
+  askTables,
 }: TrashViewProps) {
   const [pages, setPages] = useState(null as TrashedPage[] | null);
   const [error, setError] = useState("");
@@ -333,6 +339,7 @@ export function TrashView({
       {emptyPages && (
         <EmptyTrashDialog
           pages={emptyPages}
+          askTables={askTables}
           tool={tool}
           principal={principal}
           identity={identity}
@@ -394,6 +401,7 @@ const archiveFailureMessage = (count: number) =>
 
 type EmptyTrashDialogProps = {
   pages: readonly EmptyTrashPage[];
+  askTables: AskTrashedTables;
   tool: import("./trash.ts").ToolCaller;
   principal: string;
   identity: Parameters<typeof purgeGrant>[0];
@@ -408,6 +416,7 @@ type EmptyTrashDialogProps = {
 
 function EmptyTrashDialog({
   pages,
+  askTables,
   tool,
   principal,
   identity,
@@ -419,8 +428,12 @@ function EmptyTrashDialog({
   const [state, dispatch] = useContainerDialog(
     emptyTrashMachine.initialEmptyTrash(pages),
     (effect, send) => {
-      if (effect.type === "purgePage") {
-        void purgeOneTrashedPage(tool, identity, effect.pageId, principal).then(
+      if (effect.type === "checkTables") {
+        void checkTrashTables(effect.pageIds, askTables).then((tables) =>
+          send({ type: "checked", tables }),
+        );
+      } else if (effect.type === "purgePage") {
+        void purgeOneTrashedPage(tool, identity, effect.pageId, principal, effect.tables).then(
           (outcome) => {
             if (outcome.status === "deleted") {
               send({
@@ -469,7 +482,13 @@ function EmptyTrashDialog({
   if (state.name === "completed" || state.name === "dismissed") return null;
 
   const busy = state.name === "emptying";
-  const count = state.name === "confirming" ? state.pages.length : state.total;
+  const count = "pages" in state ? state.pages.length : state.total;
+  const tables = state.name === "confirming" ? state.tables : null;
+  const impact = tableSummary(tables?.summary);
+  if (tables?.uncheckedPages)
+    impact.push(
+      `${tables.uncheckedPages} ${tables.uncheckedPages === 1 ? "Page" : "Pages"} couldn't be checked for live tables. A Page that would delete one stays in Trash.`,
+    );
   const pageWord = state.name === "partial" && state.total === 1 ? "Page" : "Pages";
   const description =
     state.name === "partial" ? (
@@ -501,6 +520,18 @@ function EmptyTrashDialog({
       dispatch={dispatch}
     >
       <div className="container-form">
+        {state.name === "checking" && (
+          <p role="status" className="muted">
+            Checking for live tables…
+          </p>
+        )}
+        {impact.length > 0 && (
+          <ul className="dialog-impact-list">
+            {impact.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
         {state.name === "emptying" && (
           <p role="status" className="muted">
             Deleting{" "}
@@ -544,7 +575,7 @@ function EmptyTrashDialog({
             <Button
               type="button"
               variant="destructive"
-              disabled={busy}
+              disabled={state.name !== "confirming"}
               onClick={() => dispatch({ type: "confirm" })}
             >
               <Trash2 size={16} aria-hidden="true" /> {busy ? "Emptying…" : "Empty Trash"}

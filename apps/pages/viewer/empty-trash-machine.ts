@@ -1,5 +1,6 @@
 // Explicit state machine for EmptyTrashDialog (TrashView.tsx / ContainerDialog.tsx).
-// Purges all trashed Pages with bounded concurrency, prevents dismissal while
+// First asks which live tables would go too (`checking`), so the person is told
+// before confirming. Purges all trashed Pages with bounded concurrency, prevents dismissal while
 // writes are in flight, distinguishes skipped/already-deleted/failed outcomes,
 // and supports retrying retryable failures.
 
@@ -17,10 +18,14 @@ export type EmptyTrashFailure = {
   retryable: boolean;
 };
 
+type Tables = import("./trash.ts").TrashTables;
+
 export type EmptyTrashState =
-  | { name: "confirming"; pages: readonly EmptyTrashPage[] }
+  | { name: "checking"; pages: readonly EmptyTrashPage[] }
+  | { name: "confirming"; pages: readonly EmptyTrashPage[]; tables: Tables }
   | {
       name: "emptying";
+      tables: Tables;
       total: number;
       pending: readonly EmptyTrashPage[];
       inFlight: readonly EmptyTrashPage[];
@@ -31,6 +36,7 @@ export type EmptyTrashState =
     }
   | {
       name: "partial";
+      tables: Tables;
       total: number;
       deletedIds: readonly string[];
       failed: readonly EmptyTrashFailure[];
@@ -46,6 +52,7 @@ export type EmptyTrashState =
   | { name: "dismissed" };
 
 export type EmptyTrashEvent =
+  | { type: "checked"; tables: Tables }
   | { type: "confirm" }
   | { type: "retryFailed" }
   | { type: "pageSucceeded"; pageId: string; archiveFailed?: boolean }
@@ -54,7 +61,8 @@ export type EmptyTrashEvent =
   | { type: "close" };
 
 export type EmptyTrashEffect =
-  | { type: "purgePage"; pageId: string; title: string }
+  | { type: "checkTables"; pageIds: readonly string[] }
+  | { type: "purgePage"; pageId: string; title: string; tables: Tables }
   | { type: "syncPartial"; deletedIds: readonly string[] }
   | {
       type: "finish";
@@ -65,14 +73,17 @@ export type EmptyTrashEffect =
   | { type: "dismiss" };
 
 export function initialEmptyTrash(pages: readonly EmptyTrashPage[]): EmptyTrashState {
-  return { name: "confirming", pages };
+  return { name: "checking", pages };
 }
 
-export function openingEffects(_state: EmptyTrashState): EmptyTrashEffect[] {
-  return [];
+export function openingEffects(state: EmptyTrashState): EmptyTrashEffect[] {
+  return state.name === "checking"
+    ? [{ type: "checkTables", pageIds: state.pages.map(({ page_id }) => page_id) }]
+    : [];
 }
 
 function startBatch({
+  tables,
   pages,
   total,
   deletedIds,
@@ -81,6 +92,7 @@ function startBatch({
   skippedCount,
   concurrency,
 }: {
+  tables: Tables;
   pages: readonly EmptyTrashPage[];
   total: number;
   deletedIds: readonly string[];
@@ -95,6 +107,7 @@ function startBatch({
   return {
     state: {
       name: "emptying",
+      tables,
       total,
       pending,
       inFlight,
@@ -107,6 +120,7 @@ function startBatch({
       type: "purgePage",
       pageId: page.page_id,
       title: page.title,
+      tables,
     })),
   };
 }
@@ -125,6 +139,14 @@ export function transition(
     return {
       state: { name: "dismissed" },
       effects: [{ type: "dismiss" }],
+    };
+  }
+
+  if (state.name === "checking") {
+    if (event.type !== "checked") return { state, effects: [] };
+    return {
+      state: { name: "confirming", pages: state.pages, tables: event.tables },
+      effects: [],
     };
   }
 
@@ -149,6 +171,7 @@ export function transition(
       };
     }
     return startBatch({
+      tables: state.tables,
       pages: state.pages,
       total: state.pages.length,
       deletedIds: [],
@@ -169,6 +192,7 @@ export function transition(
     }
     if (retryable.length === 0) return { state, effects: [] };
     return startBatch({
+      tables: state.tables,
       pages: retryable,
       total: state.total,
       deletedIds: state.deletedIds,
@@ -240,6 +264,7 @@ export function transition(
     return {
       state: {
         name: "partial",
+        tables: state.tables,
         total: state.total,
         deletedIds,
         failed,
@@ -253,6 +278,7 @@ export function transition(
   return {
     state: {
       name: "emptying",
+      tables: state.tables,
       total: state.total,
       pending: nextPending,
       inFlight: nextInFlight,
@@ -262,7 +288,14 @@ export function transition(
       skippedCount,
     },
     effects: nextPage
-      ? [{ type: "purgePage", pageId: nextPage.page_id, title: nextPage.title }]
+      ? [
+          {
+            type: "purgePage",
+            pageId: nextPage.page_id,
+            title: nextPage.title,
+            tables: state.tables,
+          },
+        ]
       : [],
   };
 }

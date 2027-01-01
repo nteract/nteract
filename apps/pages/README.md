@@ -271,6 +271,7 @@ build-update check.
 | Browser uploads and image permissions | `node scripts/local-sharing-e2e.mjs --images` | Starts an isolated fixture |
 | MCP file import, insertion, and retries | `node scripts/local-sharing-e2e.mjs --mcp-images` | Starts an isolated fixture |
 | Collaborative checkboxes | `node scripts/local-sharing-e2e.mjs --task-lists` | Starts an isolated fixture |
+| Live tables: an agent's edits reaching two open tabs, a second Page, a chart and cards over the same rows, the table's own page with history and undo, 1,686 rows, deletion, and a phone | `node scripts/local-sharing-e2e.mjs --live-tables` | Starts an isolated fixture |
 | Admission codes, host restart, and reconnect to Saved | `node scripts/local-sharing-e2e.mjs --admission` | Starts and restarts an isolated fixture |
 | Reload prompt after a deploy under an open tab | `node scripts/local-sharing-e2e.mjs --build-update` | Starts an isolated fixture and swaps its build |
 | Trash, restore, and permanent deletion | `node scripts/local-sharing-e2e.mjs --trash` | Starts an isolated fixture |

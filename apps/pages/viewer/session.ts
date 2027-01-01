@@ -81,6 +81,8 @@ import {
   stateDocUuid,
   viewDocumentId as deriveViewDocumentId,
 } from "../shared/document-ids.ts";
+import { TableReplicas } from "./table-replicas.ts";
+import { liveTableSources } from "./table-source.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { fullStatus, overlayStatus, viewerSyncStatusMachine } from "./sync-status-machine.ts";
 import { FORMAT_GATE_INITIAL, PAGE_FORMAT_UNSUPPORTED, formatGateStep } from "./format-gate.ts";
@@ -736,6 +738,8 @@ export class PageSession {
   /** The Page's view documents on this replica, read-only
    * (view-replicas.ts). Like `sources`, they are the host's alone. */
   views;
+  /** The Page's live tables (table-replicas.ts). */
+  tables;
   /** What the status line says about receipts and the connection (see
    * sync-status-machine.ts). `status` renders it with the phase's pauses. */
   sync$ = new Store(viewerSyncStatusMachine.initial);
@@ -891,6 +895,7 @@ export class PageSession {
       viewDocumentId,
       closeDelay: VIEW_CLOSE_DELAY_MS,
     });
+    this.tables = new TableReplicas({ pageId, scheduler });
     this.recoveryCapture = new RecoveryCapture({
       capture: (id) => this.captureRecoveryCopy(id),
       persist: (copy) => saveRecoveryCopy({ principal: copy.principal }, copy),
@@ -971,6 +976,7 @@ export class PageSession {
       pageId: this.pageId,
       doc$: this.sources.doc$,
       demand: () => this.sources.demand(),
+      tables: liveTableSources(this.tables),
     });
     return this.sourceStore;
   }
@@ -989,6 +995,7 @@ export class PageSession {
     this.sources.discovered(this.connection);
     this.viewState.discovered(this.connection, "state", "pages.state");
     this.views.connected();
+    this.tables.connected();
   }
 
   /** Send an authenticated shared view state mutation to `PageHost`. */
@@ -1414,6 +1421,7 @@ export class PageSession {
     this.sources.retire();
     this.viewState.retire();
     this.views.retire();
+    this.tables.close();
     let live = this.closedRecovery;
     if (!live) {
       try {
@@ -4430,6 +4438,7 @@ export class PageSession {
       this.sources.close();
       this.viewState.close();
       this.views.close();
+      this.tables.close();
       this.repo = this.backend = this.storage = this.local = undefined;
       this.commentsHandle = this.pendingComments = undefined;
     }

@@ -20,6 +20,7 @@ import {
   timer,
 } from "rxjs";
 import { isExecutableView } from "../shared/output-view.ts";
+import { validTableId } from "../shared/tables.ts";
 import { viewDependencies } from "../shared/view-dependencies.ts";
 import { MAX_SNAPSHOT_BYTES, viewFingerprint, type ViewSnapshot } from "../shared/view-snapshot.ts";
 import type { WordgardReplica } from "./WordgardEditor.tsx";
@@ -192,6 +193,8 @@ function inputVersions(
   return defer(() => {
     if (projection.status !== "ready") return of(null);
     const ids = viewDependencies(projection.view).map(({ source }) => source.source_id);
+    // A live table's figure changes with every edit, so no picture of it is kept.
+    if (ids.some(validTableId)) return of(null);
     return sources.versions(ids).pipe(
       switchMap(() =>
         from(viewFingerprint(projection.view, (binding) => sources.resolve(binding))).pipe(

@@ -9,6 +9,7 @@ const PATHS = {
   ],
   copy: ["M9 9h11v11H9z", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"],
   check: ["m20 6-11 11-5-5"],
+  openPage: ["M7 7h10v10", "M7 17 17 7"],
   maximize: ["M15 3h6v6", "m21 3-7 7", "m3 21 7-7", "M9 21H3v-6"],
   expandWidth: [
     "M16 12h6",

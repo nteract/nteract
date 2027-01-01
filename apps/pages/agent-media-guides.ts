@@ -201,6 +201,8 @@ Pages copies the dataset to your Page under the same asset_id first. You need re
 
 A binding {"source_id":"counter-module"} follows current bytes. Adding "revision":"1" selects that retained source version. History holds the newest ${SOURCE_HISTORY_LIMIT} states: a pin is not a permanent archive. For a dataframe that must name immutable data directly, use its asset_id form.
 
+A live table's table_id works as a source_id in a view's data or a dataframe, without a revision: the picture follows each edit to its rows. See ${link(origin, "/llms/tables.txt", "Live tables")}.
+
 ## Images and theme matching
 
 ${VISUAL_CHOICE_ADVICE}

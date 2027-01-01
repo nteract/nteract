@@ -222,6 +222,13 @@ import { SOCIAL_CARD_PATH } from "../shared/social-card.ts";
 import { siteShellResponse, socialCard, socialCardResponse } from "./site-tags.ts";
 import { outputFrameAssets } from "./output-frame-config.ts";
 import { libraryCatalogResponse } from "./library-catalog.ts";
+import {
+  TABLE_OPERATIONS,
+  placeInsertedTables,
+  tableRoute,
+  tableTool,
+  unplaceDeletedTables,
+} from "./table-tools.ts";
 
 type Args = Record<string, unknown>;
 type Identity = Awaited<ReturnType<typeof authenticate>>;
@@ -291,6 +298,9 @@ const operations = new Set([
   "report_page_progress",
   ASSET_UPLOAD_OPERATION,
   "edit_page",
+  "read_table",
+  "edit_table",
+  "delete_table",
   "manage_page_comment",
   "reply_page_comment",
   "delete_page",
@@ -372,6 +382,10 @@ async function quotaFields(
   };
 }
 
+/** How many live tables the caller may own: as many as Pages. */
+const tableLimit = async (env: GatewayEnv, identity: Identity) =>
+  (await resolvePageQuota(env, identity)).limit;
+
 /** Create `principal`'s Catalog in the background, near this Worker and so near
  * them (catalog-recipients.ts). */
 function openInBackground(
@@ -452,6 +466,7 @@ const READ_OPERATIONS = [
   "read_page",
   "read_asset",
   "read_page_changes",
+  "read_table",
   "list_page_comments",
   "read_page_presence",
   "list_spaces",
@@ -586,6 +601,21 @@ async function invoke(
     );
     return response;
   }
+  if (TABLE_OPERATIONS.includes(operation))
+    return withinToolDeadline(
+      async (signal) =>
+        bufferedResponse(
+          await withRepeatSafety(
+            await tableTool(request, env, operation, args, identity.principal, signal, async () =>
+              tableLimit(env, identity),
+            ),
+            safeToRepeat(operation, args),
+            signal,
+          ),
+          signal,
+        ),
+      { safe: safeToRepeat(operation, args) },
+    );
   // A render link is for one Page, and its arguments name nothing else
   // (render-links.ts). With the feature off no Page host is asked; the host
   // checks the flag again. `render: undefined` is no render: the forwarded
@@ -688,6 +718,11 @@ async function invoke(
         );
       let response;
       if (operation === "edit_page") {
+        const inserted = args.operations;
+        const refused = await placeInsertedTables(request, env, pageId, inserted, signal, {
+          check: true,
+        });
+        if (refused) return bufferedResponse(refused, signal);
         const destination = { page_id: pageId, project_id: projectId ?? undefined };
         const sourceRefs = collectSourceCopies(args, destination);
         let hints;
@@ -773,6 +808,36 @@ async function invoke(
             ...projectContent,
             ...(sourceCopies && { source_copies: sourceCopies }),
           });
+        }
+        if (response.ok) {
+          const unplaced = await placeInsertedTables(request, env, pageId, inserted, signal);
+          // The same nonce again returns the edit's receipt and places the
+          // table. For any other refusal the node offers to share it.
+          if (unplaced && (unplaced.status >= 500 || unplaced.status === 429)) {
+            await response.body?.cancel();
+            return bufferedResponse(await withRepeatSafety(unplaced, safe, signal), signal);
+          }
+          await unplaced?.body?.cancel();
+          if (
+            Array.isArray(inserted) &&
+            inserted.some((op) => isMap(op) && op.op === "delete_node")
+          ) {
+            const { status } = response;
+            const receipt = responseRecord(await readResponseJson(response, signal));
+            const settled = await unplaceDeletedTables(
+              request,
+              env,
+              pageId,
+              receipt.result,
+              signal,
+            );
+            if (settled instanceof Response)
+              return bufferedResponse(await withRepeatSafety(settled, safe, signal), signal);
+            response = json(
+              { ...receipt, ...(settled.length && { unshared_tables: settled }) },
+              status,
+            );
+          }
         }
       } else response = await forward({});
       if (!response.ok || render || (operation !== "read_page" && !projectId))
@@ -2210,6 +2275,8 @@ const gateway = {
           forwarded(request, "/internal/view-state", await readJson(request)),
         );
       }
+      const table = await tableRoute(request, env, url.pathname);
+      if (table) return table;
       const cardImageRoute = url.pathname.match(
         /^\/api\/pages\/([^/]+)\/card-image(?:\/([^/]+))?$/,
       );

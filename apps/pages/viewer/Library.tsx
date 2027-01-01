@@ -188,6 +188,8 @@ export type LibraryProps = {
   creating?: boolean;
   onViewChange: (view: LibraryView, options?: LibraryViewChangeOptions) => void;
   onOpen: (pageId: string, options?: LibraryOpenOptions) => void;
+  /** Opens a live table on its own page. */
+  onOpenTable: (tableId: string) => void;
   onStarter?: (starter: StarterId) => Promise<void>;
   onCreate: () => void;
   onCreateInProject?: (projectId: string) => void;
@@ -297,6 +299,7 @@ export function Library({
   creating = false,
   onViewChange,
   onOpen,
+  onOpenTable,
   onStarter,
   onCreate,
   onCreateInProject,
@@ -1234,6 +1237,9 @@ export function Library({
         )}
         {matchingProjects.length > 0 && list && (
           <list.MatchingProjects projects={matchingProjects} onOpenProject={showProject} />
+        )}
+        {inProject && list && !params.query && (
+          <list.ProjectTables key={params.projectId} rows={visibleRows} onOpenTable={onOpenTable} />
         )}
         {/* Matches in Page text, above the title matches. */}
         {textSection && textModule && (

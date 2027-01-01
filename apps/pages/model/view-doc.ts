@@ -1,3 +1,4 @@
+import { validTableId } from "../shared/tables.ts";
 import { isExecutableView } from "../shared/output-view.ts";
 import { MODULE_FIELDS } from "../shared/module-view.ts";
 import { computeStateSince } from "../shared/view-state.ts";
@@ -394,6 +395,18 @@ export function checkViewBindings(
   sourcesDoc: SourcesDoc | A.Doc<SourcesDoc> | null | undefined,
 ): ViewRecord | undefined {
   for (const { source: binding, location, mediaType } of viewDependencies(op)) {
+    // The gateway has checked that the caller may show the table here
+    // (worker/table-tools.ts placeInsertedTables).
+    if (validTableId(binding.source_id)) {
+      if (mediaType || binding.revision !== undefined)
+        fail(
+          "invalid_view",
+          mediaType
+            ? `${location} must be ${mediaType}, and "${binding.source_id}" is a live table.`
+            : `${location} pins a revision, and a live table has only its rows now. Leave revision out.`,
+        );
+      continue;
+    }
     let source: SourceRecord;
     try {
       source = readSource(sourcesDoc, binding.source_id);
