@@ -124,8 +124,8 @@ test("a scripted session names everything by node_id, and nothing by a block's k
   };
 
   let read = await call("read_page", { comments: "all" });
-  const [first] = read.blocks;
-  assert.equal(first.node_id, undefined);
+  assert.equal(read.blocks, undefined);
+  assert.equal(read.projection, "annotated");
   const { outline } = await call("read_page", { include_content: false });
   assert.equal(outline.block_count, undefined);
   assert.equal(outline.entries[0].block, undefined);
@@ -175,7 +175,7 @@ test("a scripted session names everything by node_id, and nothing by a block's k
     ],
   );
   const itemId = read.nodes[1].items[0].node_id;
-  assert.equal(read.blocks.length, 0);
+  assert.equal(read.blocks, undefined);
 
   // Refusals name ids too, and block object ids are not accepted anywhere.
   const wrongKind = await call(

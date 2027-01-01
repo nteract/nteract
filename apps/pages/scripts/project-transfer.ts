@@ -715,17 +715,26 @@ export async function readWholePage(
   options: RetryOptions,
 ) {
   const call = (args: ToolArguments) =>
-    withRetries(() => client.call("read_page", args), options).then(readReply);
+    withRetries(() => client.call("read_page", args), options).then((body) => {
+      if (args.include_content !== false && !Array.isArray(body.blocks))
+        throw new TransferError("Expected editable Markdown blocks from read_page");
+      return readReply(body);
+    });
   const where = describe(address);
   for (let attempt = 0; attempt < 3; attempt++) {
     let read, blocks, comments;
     try {
-      read = await call({ ...address, comments: "summary", max_bytes: READ_BUDGET });
+      read = await call({
+        ...address,
+        projection: "markdown",
+        comments: "summary",
+        max_bytes: READ_BUDGET,
+      });
       blocks = read.blocks;
       comments = read.comments;
     } catch (error) {
       if (field(error, "code") !== "read_budget_exceeded") throw error;
-      read = await call({ ...address });
+      read = await call({ ...address, projection: "markdown" });
       blocks = read.blocks;
       comments = read.comments;
       read.outline = { entries: [], next_offset: 0 };

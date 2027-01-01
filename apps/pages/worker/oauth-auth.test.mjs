@@ -623,7 +623,7 @@ for (const scope of ["pages:read pages:write offline_access", "pages:read offlin
           "read_page",
           { node_ids: [node], comments: "none" },
           (body) => {
-            assert.equal(body.blocks.length, 0);
+            assert.equal(body.blocks, undefined);
             assert.equal(body.nodes.length, 1);
             assert.match(body.nodes[0].markdown, /Visible selected passage/);
             assert.doesNotMatch(

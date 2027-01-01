@@ -324,7 +324,7 @@ try {
   });
   pageId = created.page_id;
   report.pageId = pageId;
-  const document = await call("read_page", { page_id: pageId });
+  const document = await call("read_page", { page_id: pageId, outline: "nodes", comments: "all" });
   await mutate("manage_page_comment", {
     page_id: pageId,
     action: "add",

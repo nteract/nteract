@@ -151,7 +151,7 @@ try {
     markdown: "A passage for discussion.",
   });
   pageId = created.page_id;
-  const document = await call("read_page", { page_id: pageId });
+  const document = await call("read_page", { page_id: pageId, outline: "nodes", comments: "all" });
   report.pageId = pageId;
   const { result: legacy } = await mutate("manage_page_comment", {
     page_id: pageId,
@@ -264,7 +264,7 @@ try {
   await expect(documentText).toBeFocused();
   await expect
     .poll(async () =>
-      (await call("read_page", { page_id: pageId })).comments.some(
+      (await call("read_page", { page_id: pageId, comments: "all" })).comments.some(
         (t) => t.messages[0]?.body === "Inline note here",
       ),
     )
@@ -371,8 +371,9 @@ try {
     .poll(() => draftImage.evaluate((img) => img.complete && img.naturalWidth))
     .toBe(1400);
   assert.equal(
-    (await call("read_page", { page_id: pageId })).comments.find((t) => t.id === added.thread_id)
-      .messages.length,
+    (await call("read_page", { page_id: pageId, comments: "all" })).comments.find(
+      (t) => t.id === added.thread_id,
+    ).messages.length,
     1,
     "pasting an image never submits its parent comment form",
   );
@@ -400,11 +401,11 @@ try {
     .toBe(1400);
   await expect
     .poll(async () => {
-      const latest = await call("read_page", { page_id: pageId });
+      const latest = await call("read_page", { page_id: pageId, comments: "all" });
       return latest.comments.find((t) => t.id === added.thread_id).messages.length;
     })
     .toBe(2);
-  const latest = await call("read_page", { page_id: pageId });
+  const latest = await call("read_page", { page_id: pageId, comments: "all" });
   const reply = latest.comments.find((t) => t.id === added.thread_id).messages.at(-1);
   assert.equal(reply.body_format, "markdown");
   assert.match(reply.body, /Draft/);

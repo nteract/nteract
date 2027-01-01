@@ -18,6 +18,7 @@ import {
   STATE_VERSION,
   TransferError,
   bodyOperations,
+  readWholePage,
   bodyUnits,
   exportProject,
   fileStore,
@@ -319,7 +320,9 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
         ...(kind && { kind }),
         markdown,
       }));
-      args = rest;
+      args = { ...rest };
+      if (args.include_content !== false) assert.equal(args.projection, "markdown");
+      delete args.projection;
       if (Object.keys(args).length === 0)
         return {
           ok: true,
@@ -1029,6 +1032,14 @@ test("export does not flag a Page whose outline has only rich nodes", async () =
   assert.equal(bundle.pages.find((page) => page.title === "Alpha").preserved_markdown, false);
 });
 
+test("export refuses a nodes-only reply instead of writing a blank Page", async () => {
+  const reader = { call: async () => ({ revision: "r1", nodes: [{ markdown: "Keep" }] }) };
+  await assert.rejects(
+    readWholePage(reader, { page_id: "p" }, quick),
+    /Expected editable Markdown blocks/,
+  );
+});
+
 test("export reads an oversized Page through the unbounded read", async () => {
   const { source, project_id, alpha } = guideSource();
   source.oversize.add(alpha.page_id);
@@ -1040,7 +1051,12 @@ test("export reads an oversized Page through the unbounded read", async () => {
   assert.equal(entry.markdown, "First section.\n\n$$x$$");
   assert.equal(entry.preserved_markdown, true);
   assert.ok(
-    source.calls.some((call) => call.name === "read_page" && Object.keys(call.args).length === 1),
+    source.calls.some(
+      (call) =>
+        call.name === "read_page" &&
+        call.args.projection === "markdown" &&
+        Object.keys(call.args).length === 2,
+    ),
   );
 });
 

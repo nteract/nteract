@@ -241,7 +241,7 @@ try {
         operations: [
           {
             op: "replace_match",
-            node_id: read.blocks[0].nodes[0],
+            node_id: read.nodes[0].node_id,
             match_text: from,
             replacement: to,
           },

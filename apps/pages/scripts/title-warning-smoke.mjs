@@ -135,12 +135,12 @@ function mutationReceipt(value, title) {
   if (url !== undefined) assert.equal(url, pageUrl(origin, { page_id: value.page_id, title }));
   return receipt;
 }
-const read = () => mcp("read_page", { page_id: pageId });
+const read = () => mcp("read_page", { page_id: pageId, projection: "markdown" });
 /** The opening heading's node_id, from read_page's outline. */
 const openingHeading = async () =>
-  (await mcp("read_page", { page_id: pageId, comments: "none" })).outline.entries.find(
-    (entry) => entry.type === "heading",
-  )?.node_id;
+  (
+    await mcp("read_page", { page_id: pageId, comments: "none", outline: "nodes" })
+  ).outline.entries.find((entry) => entry.type === "heading")?.node_id;
 
 try {
   const authentication = await login();

@@ -1471,7 +1471,7 @@ Every top-level node and image has a node_id, shaped
 "<counter>@<actor hex>". Reads and receipts give them; never build one. An id
 names one thing in the whole Page, so it needs no block id beside it, and it
 stays the same while text around it changes. A node's id is its
-outline.entries[].node_id. An image's is its node_id in summary.images.
+nodes[].node_id or outline.entries[].node_id. An image's is its node_id in summary.images.
 
 Each field takes only the kinds named here. An insert's after_node_id takes
 a top-level node's id, which writes the new content directly after it. With
@@ -1556,11 +1556,11 @@ table's \`node_id\` in \`node_ids\` to read all rows.
 \`replace_nodes\` and \`move_nodes\` mint new \`node_id\`s for changed nodes while
 keeping untouched neighbors' ids.
 
-- **\`comments\`:** \`"none"\` for body work; selected reads default to \`"summary"\`
+- **\`comments\`:** \`"none"\` for body work; MCP content reads default to \`"summary"\`
   (counts + context, no bodies); \`"open"\`/\`"all"\` include messages. Deleted
   messages are body-free tombstones.
 - **\`max_bytes\`:** default 131072 (range 4096–262144) on explicit-option reads
-  (plain \`read_page({page_id})\` has no cap). Oversized reads return
+  (includes default MCP content reads). For an uncapped read use only the address and \`projection: "markdown"\` in MCP, or only the address over HTTP. Oversized reads return
   \`read_budget_exceeded\` with \`actual_bytes\`, \`max_allowed_bytes\`,
   \`breakdown\`, \`toc\` and the selection's \`outline\` (or
   \`read_metadata_budget_exceeded\` if even metadata doesn't fit). Navigation

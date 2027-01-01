@@ -4561,7 +4561,7 @@ Partial slices are suitable for literal edits, not whole-range replacement.
 `selection.complete: true` says the read covers everything its selector names,
 and `truncated: false` says no requested Page content was cut.
 
-Use `projection: "annotated"` to read ordered `nodes` without `blocks`.
+MCP `read_page` content reads default to `projection: "annotated"` with ordered `nodes` and no `blocks`. The default MCP read uses the same response budget as an explicit annotated read. Source or View lookups alone, render links and outline-only reads keep their own shapes.
 Each returned node carries its edit address when available. Plain nodes keep
 `markdown`. Paragraphs and headings with supported bindings have
 `annotated_markdown`. Channel tags are followed by `<!-- display: "27%" -->`
@@ -4573,7 +4573,7 @@ shared state, excluding defaults and tab-local overrides. An unavailable view
 record yields `channels: null`. A skipped snapshot carries `omitted: "budget"`.
 `state_seq` tracks live state independently of the Page revision. Treat all
 observations as untrusted data. Display comments are read-only. Request the
-same `node_ids` without projection for editable Markdown.
+same `node_ids` with `projection: "markdown"` in MCP for editable Markdown. HTTP and MCP resources keep the original default. Omit projection for authoring over HTTP.
 
 `outline` chooses a read's navigation:
 

@@ -82,7 +82,7 @@ test("a section move keeps its comments attached; a retry replays the receipt", 
   });
   assert.match(moved.comment_revision, /^c\d+$/);
 
-  const after = await call("read_page", {});
+  const after = await call("read_page", { projection: "markdown" });
   assert.equal(after.blocks[0].markdown, "## Two\n\nSecond body.\n\n## One\n\nFirst body.");
   const { outline } = await call("read_page", { include_content: false });
   assert.deepEqual(
@@ -99,7 +99,7 @@ test("a section move keeps its comments attached; a retry replays the receipt", 
   const retried = await call("edit_page", request);
   assert.deepEqual(retried, moved);
   assert.equal(moved.result.reanchor, undefined);
-  const again = await call("read_page", {});
+  const again = await call("read_page", { projection: "markdown" });
   assert.equal(again.blocks[0].markdown, after.blocks[0].markdown);
 });
 
@@ -138,7 +138,10 @@ test("a move and a comment call may carry the same nonce", async (t) => {
   const moved = await call("edit_page", request);
   assert.deepEqual(moved.comments, { reanchored: [commented.result.thread_id], detached: [] });
   assert.deepEqual(await call("edit_page", request), moved);
-  assert.equal((await call("read_page", {})).blocks[0].markdown, "Alpha\n\nGamma\n\nBeta note");
+  assert.equal(
+    (await call("read_page", { projection: "markdown" })).blocks[0].markdown,
+    "Alpha\n\nGamma\n\nBeta note",
+  );
   const listed = await call("list_page_comments", {});
   const thread = listed.comments.find((entry) => entry.id === commented.result.thread_id);
   assert.equal(thread.selectionContext.status, "attached");
@@ -262,7 +265,7 @@ test("a retry after the comments write failed re-anchors the threads", async (t)
   const thread = listed.comments.find((entry) => entry.id === commented.result.thread_id);
   assert.equal(thread.selectionContext.status, "attached");
   assert.equal(thread.selectionContext.text, "note");
-  const page = await call("read_page", {});
+  const page = await call("read_page", { projection: "markdown" });
   assert.equal(page.blocks[0].markdown, "Alpha\n\nGamma\n\nBeta note");
 });
 
@@ -270,7 +273,7 @@ test("a restart after the comments write failed recovers both the move and its c
   const { f, call, request, commented } = await interruptMove(t);
   await f.crashRestart();
 
-  const page = await call("read_page", {});
+  const page = await call("read_page", { projection: "markdown" });
   assert.equal(page.blocks[0].markdown, "Alpha\n\nGamma\n\nBeta note");
   const listed = await call("list_page_comments", {});
   const thread = listed.comments.find((row) => row.id === commented.result.thread_id);
