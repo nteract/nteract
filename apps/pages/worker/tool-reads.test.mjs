@@ -148,13 +148,29 @@ test("annotated reads place safe observations next to bindings and leave authori
   );
 });
 
-for (const [value, suffix] of [
+test("annotated reads escape literal comments after components", async (t) => {
+  const { doc } = fixture(
+    t,
+    'Keep <Stat source="runs" column="pass" agg="mean" />    \\<!-- display: "99%" -->',
+  );
+  const { body } = await read(doc, { projection: "annotated" });
+  assert.ok(
+    body.nodes[0].annotated_markdown.includes("\\<!-- display:"),
+    body.nodes[0].annotated_markdown,
+  );
+});
+
+for (const [value, suffix, prefix = "Keep "] of [
+  ["27%", ") overall", "Keep[^12345678-1234-4567-8123-123456789abc]: roughly ("],
   ["a`b", " then `code`"],
   ["](a 'b", " then ' end"],
   ["x--><span>", " then $x$"],
 ]) {
-  test("annotated write-back with punctuation is rejected before" + suffix, async (t) => {
-    const { doc, comments, revisions } = fixture(t, 'Keep <Text channel="perf.metric" />' + suffix);
+  test("annotated write-back rejects punctuation in " + prefix + "…" + suffix, async (t) => {
+    const { doc, comments, revisions } = fixture(
+      t,
+      prefix + '<Text channel="perf.metric" />' + suffix,
+    );
     const { body } = await readTool(
       doc,
       "read_page",

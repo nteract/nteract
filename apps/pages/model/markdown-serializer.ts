@@ -1058,7 +1058,12 @@ export function annotatedMarkdown(
   const parts: string[] = [];
   let start = 0;
   function flush(state: State) {
-    parts.push(escapeLiteralSyntax(state.chunks.slice(start).join("")));
+    // A fragment following a component starts mid-line. Keep its leading
+    // spaces from being parsed as an indented code block.
+    const fragment = state.chunks.slice(start).join("");
+    parts.push(
+      start ? escapeLiteralSyntax("x" + fragment).slice(1) : escapeLiteralSyntax(fragment),
+    );
     start = state.chunks.length;
   }
   const state = new State(
