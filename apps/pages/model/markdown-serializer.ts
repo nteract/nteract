@@ -21,6 +21,7 @@ import {
   componentMarkdown,
   parseComponentParam,
 } from "./component-nodes.ts";
+import { componentProblem, type PageComponent } from "./component-catalog.ts";
 import { escapeLiteralSyntax } from "./markdown-scan.ts";
 import { dataframeLabel, unknownNodeNotice } from "./richtext-notices.ts";
 import {
@@ -1045,5 +1046,44 @@ function nodesMarkdown(nodes: readonly WordgardNode[]): string {
  * holding a slice of one's top-level nodes).
  */
 export const treeMarkdown = (doc: NodeContainer): string => nodesMarkdown(doc.content);
+
+/** Split at real component leaves while retaining one serializer's mark and
+ * escaping context across the sentence. Literal component examples stay text. */
+export function componentInlines(
+  node: WordgardNode,
+  describe: (component: PageComponent) => Record<string, unknown>,
+) {
+  if (!node.isPlot || !node.content.some((child) => child.type === InlineComponent)) return;
+  const parts: Record<string, unknown>[] = [];
+  let start = 0;
+  function flush(state: State) {
+    const markdown = escapeLiteralSyntax(state.chunks.slice(start).join(""));
+    if (markdown) parts.push({ markdown });
+  }
+  const state = new State(
+    BLOCK_NODES,
+    {
+      ...INLINE_NODES,
+      inline_component(s, item, ...rest) {
+        const component = !item.isText && item.node.isLeaf && parseComponentParam(item.node.param);
+        if (
+          !component ||
+          !["Stat", "Text", "Sparkline"].includes(component.name) ||
+          componentProblem(component)
+        )
+          return inlineComponent(s, item, ...rest);
+        flush(s);
+        parts.push(describe(component));
+        s.write(componentMarkdown(component));
+        start = s.chunks.length;
+      },
+    },
+    literalColorTag,
+  );
+  state.renderInline(inlineItems(node.content), kind(node) !== "heading");
+  if (!parts.length) return;
+  flush(state);
+  return parts;
+}
 
 export const exportMarkdown = treeMarkdown;

@@ -44,6 +44,116 @@ const read = (doc, args = {}, op = "read_page") =>
     commentsDoc: commentsOf.get(doc),
   });
 
+test("node projection reads live components separately from editable Markdown", async (t) => {
+  const { doc, comments, revisions } = fixture(
+    t,
+    '# First\n\nKeep **this**.\n\n<Stat channel="perf.drop" format="percent" /> reduction in <Text channel="perf.metric" />\n\n# Next',
+  );
+  const project = (stateDoc, args = {}) =>
+    readTool(
+      doc,
+      "read_page",
+      { projection: "nodes", ...args },
+      { commentsDoc: comments, revisions, stateDoc },
+    );
+  const live = {
+    seq: 4,
+    values: {
+      "channel/perf.drop/1": "0.27",
+      "channel/perf.metric/1": JSON.stringify("Home\n startup"),
+    },
+  };
+  const result = await project(live, { section: "First" });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const { nodes, state_seq, blocks, outline } = result.body;
+  assert.equal(blocks, undefined);
+  assert.equal(outline, undefined);
+  assert.equal(state_seq, 4);
+  assert.equal(nodes.length, 3);
+  assert.equal(nodes[1].markdown, "Keep **this**.");
+  assert.deepEqual(nodes[2].inlines, [
+    { type: "Stat", channel: "perf.drop", format: "percent", display: "27%" },
+    { markdown: " reduction in " },
+    { type: "Text", channel: "perf.metric", display: "Home startup" },
+  ]);
+  const node_ids = [nodes[2].node_id];
+  const again = await project(
+    { seq: 5, values: { "channel/perf.drop/1": "0" } },
+    { node_ids, outline: "nodes" },
+  );
+  assert.equal(again.body.nodes[0].inlines[0].display, "0%");
+  assert.equal(again.body.nodes[0].inlines[2].display, null);
+  assert.equal(again.body.outline.total, 1);
+  const original = await read(doc, { node_ids });
+  assert.match(original.body.nodes[0].markdown, /<Stat .*\/>/);
+  assert.equal(original.body.nodes[0].inlines, undefined);
+  assert.equal((await project(live, { include_content: false })).status, 400);
+  assert.equal((await project(live, { projection: "other" })).status, 400);
+});
+
+test("projected headings distinguish literal code, source bindings and live values", async (t) => {
+  const { doc } = fixture(
+    t,
+    '# Keep `<Stat channel="literal" />` <Stat source="runs" column="pass" agg="mean" />\n\nOther',
+  );
+  const args = { projection: "nodes", search: ["Keep"], context_nodes: 0 };
+  const { body } = await read(doc, args);
+  assert.equal(body.nodes.length, 1);
+  assert.equal(body.nodes[0].attrs.level, 1);
+  assert.deepEqual(body.nodes[0].inlines, [
+    { markdown: 'Keep `<Stat channel="literal" />` ' },
+    { type: "Stat", attrs: { source: "runs", column: "pass", agg: "mean" }, resolution: "source" },
+  ]);
+  assert.equal(readTargets(doc, args, body).length, 1);
+});
+
+test("projected views expose only subscribed state and omit oversized values explicitly", async (t) => {
+  const { doc, comments, revisions } = fixture(t);
+  const placed = A.change(doc, (draft) =>
+    applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: {
+        operations: [{ op: "insert_node", type: "view", attrs: { view_id: "picker" } }],
+      },
+    }),
+  );
+
+  const stored = {
+    title: "Picker",
+    media_type: MODULE_MEDIA_TYPE,
+    revision: "1",
+    data: {},
+    spec: JSON.stringify({
+      state: { metric: "default" },
+      persistence: { metric: { scope: "channel", name: "perf.metric", type: "string" } },
+    }),
+    producer: { kind: "edit_page", at: "2026-11-15T00:00:00.000Z", by: { displayName: "Test" } },
+  };
+  async function view(value) {
+    const { body } = await readTool(
+      placed,
+      "read_page",
+      { projection: "nodes", max_bytes: 4096 },
+      {
+        commentsDoc: comments,
+        revisions,
+        views: { ids: () => ["picker"], doc: () => stored },
+        stateDoc: {
+          seq: 1,
+          values: { "channel/perf.metric/1": JSON.stringify(value), "channel/unrelated/1": "12" },
+        },
+      },
+    );
+    return body.nodes.find((node) => node.type === "view");
+  }
+  const result = await view("Home");
+  assert.equal(result.attrs.view_id, "picker");
+  assert.deepEqual(result.channels, { "perf.metric": "Home" });
+  assert.equal(result.markdown, undefined);
+  assert.deepEqual((await view(42)).channels, {});
+  assert.equal((await view("x".repeat(5000))).omitted, "budget");
+});
+
 test("active node hints accompany successful reads, count toward the budget and never decorate errors or comments", async (t) => {
   const f = fixture(t);
   const activeNodes = {

@@ -1243,6 +1243,7 @@ const moduleHintFields = new Set([
   "outline",
   "outline_offset",
   "outline_limit",
+  "projection",
   "max_bytes",
 ]);
 

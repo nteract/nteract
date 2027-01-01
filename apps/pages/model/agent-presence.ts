@@ -248,8 +248,12 @@ export function readTargets(
         key: string;
       } => item.key !== undefined,
     );
-  const ids = [...new Set(blocks.map(({ key }) => key))];
   if (Array.isArray(args.search) && args.search.length) {
+    const projected = (Array.isArray(body?.nodes) ? body.nodes : []).map((node) =>
+      range(node.node_id),
+    );
+    const ids = new Set(blocks.map(({ key }) => key));
+    for (const node of projected) if (node?.kind === "node") ids.add(node.key);
     const terms = args.search.filter(
       (term): term is string => typeof term === "string" && term.length > 0,
     );
@@ -258,7 +262,12 @@ export function readTargets(
     const returned =
       args.section === undefined
         ? null
-        : blocks.flatMap(({ block }) => (Array.isArray(block.nodes) ? block.nodes : []).map(range));
+        : [
+            ...projected,
+            ...blocks.flatMap(({ block }) =>
+              (Array.isArray(block.nodes) ? block.nodes : []).map(range),
+            ),
+          ];
     const inRead = (key: string, at: number) =>
       !returned ||
       returned.some(

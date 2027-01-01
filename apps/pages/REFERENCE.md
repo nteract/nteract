@@ -4511,11 +4511,25 @@ Partial slices are suitable for literal edits, not whole-range replacement.
 `selection.complete: true` says the read covers everything its selector names,
 and `truncated: false` says no requested Page content was cut.
 
+Use `projection: "nodes"` for a read-only sequence of `nodes` in document
+order, without `blocks`. It requires content. Use the enclosing `node_id`
+to target edits. Plain nodes retain Markdown. Paragraphs and headings with
+supported bindings return ordered `inlines` instead, interleaving Markdown
+fragments and typed components. Channel Stat and Text carry their attributes
+and formatted `display` (null for missing or incompatible state). Source
+components carry `attrs` and `resolution: "source"` without dataset evaluation.
+View nodes expose `attrs.view_id` and their own linked `channels` from shared
+state, excluding defaults and tab-local overrides. A missing view record
+yields `channels: null`. Live data can change at the same Page revision.
+`state_seq` identifies the state sequence and `omitted: "budget"` marks a
+live value skipped to bound expansion. Read the same IDs without projection
+for canonical authoring Markdown.
+
 `outline` chooses a read's navigation:
 
 | `outline` | Returned |
 | --- | --- |
-| omitted | The node outline, and `toc` when `include_content` is false |
+| omitted | No navigation with `projection: "nodes"`. Otherwise the node outline, and `toc` when `include_content` is false |
 | `"nodes"` | The node outline: the selected nodes, or every node with no selector. Continue a page of it with the same selectors |
 | `"toc"` | `toc` only |
 | `"none"` | Neither |

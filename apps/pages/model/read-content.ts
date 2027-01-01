@@ -7,6 +7,8 @@ import { readableImageIds } from "./image-ids.ts";
 import { tableRowsInBlock } from "./table-rows.ts";
 import { listItemsInBlock } from "./list-items.ts";
 import { DATAFRAME_TITLE_MAX, parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
+import { componentInlines } from "./markdown-serializer.ts";
+import type { PageComponent } from "./component-catalog.ts";
 import { readViewNode } from "../shared/views.ts";
 import { headingAnchorsByBlock } from "./heading-anchors.ts";
 import { quotableNodeType } from "./richtext-notices.ts";
@@ -37,6 +39,7 @@ type ReadArgs = {
   search?: string[];
   context_nodes?: number;
   node_ids?: string[];
+  projection?: "nodes";
   outline?: OutlineMode;
 };
 /** What a read lists beside its content: nothing, every heading (`toc`), or
@@ -114,6 +117,10 @@ export function validateReadSelectors(input: unknown): asserts input is ReadArgs
   const args = input as Record<string, unknown> | undefined;
   if (!args || typeof args !== "object" || Array.isArray(args))
     invalid("Read arguments must be an object");
+  if (args.projection !== undefined && args.projection !== "nodes")
+    invalid("projection must be nodes");
+  if (args.projection === "nodes" && args.include_content === false)
+    invalid("projection requires content");
   if (args.include_content !== undefined && typeof args.include_content !== "boolean")
     invalid("include_content must be a boolean");
   if (args.include_images !== undefined && typeof args.include_images !== "boolean")
@@ -710,13 +717,43 @@ function projectedSlices(doc: PageDoc, nodes: readonly NodeEntry[]) {
   }));
 }
 
+export type LiveRead = {
+  display: (component: PageComponent) => Record<string, unknown>;
+  channels: (id: string) => Record<string, unknown>;
+};
+
+function projectedBody(node: Node, live?: LiveRead) {
+  const type = readKind(node);
+  if (type === "view") {
+    const view = readViewNode(node.tag.param);
+    if (view) return live?.channels(view.view_id) ?? {};
+  }
+  if (type === "paragraph" || type === "heading") {
+    const inlines = componentInlines(node, (component) => {
+      const { name, attrs } = component;
+      return attrs.channel
+        ? { type: name, ...attrs, ...(live?.display(component) ?? { display: null }) }
+        : { type: name, attrs, resolution: "source" };
+    });
+    if (inlines) return { inlines };
+  }
+  return { markdown: markdownFor([node]) };
+}
+
 /** A node node_ids names, read whole: its Markdown and every typed field,
  * with no per-item cap, as the change feed reports a node. */
-const namedNode = (entry: NodeEntry, pageId?: string, viewSummary?: ViewSummary) => ({
+const namedNode = (
+  entry: NodeEntry,
+  pageId?: string,
+  viewSummary?: ViewSummary,
+  asNodes = false,
+  live?: LiveRead,
+) => ({
   node_id: entry.nodeId,
   type: readKind(entry.node),
-  heading_path: [...entry.headingPath],
-  markdown: markdownFor([entry.node]),
+  ...(asNodes
+    ? projectedBody(entry.node, live)
+    : { heading_path: [...entry.headingPath], markdown: markdownFor([entry.node]) }),
   ...nodeFields(entry.node, {
     pageId,
     imageIds: entry.imageIds,
@@ -771,13 +808,15 @@ function namedEntries(
   pageId: string | undefined,
   viewSummary: ViewSummary | undefined,
   content: boolean,
+  asNodes: boolean,
+  live?: LiveRead,
 ) {
   const out = [];
   let found = 0;
   for (const entry of nodes) {
     if (named.nodes.has(entry.nodeId)) {
       found++;
-      if (content) out.push(namedNode(entry, pageId, viewSummary));
+      if (content) out.push(namedNode(entry, pageId, viewSummary, asNodes, live));
     }
     const children = named.children.get(parentKey(entry.blockId, entry.nodeIndex));
     if (!children) continue;
@@ -894,7 +933,7 @@ function selectedImageManifest(
 /** Pure projection of one captured Automerge document. The caller binds the
  * response to its heads and enforces response/outline budgets. No bytes are
  * silently omitted here. Wrapper-only options are deliberately ignored.
- * `nodes` is present when node_ids names a node, a table row or a list item. `viewSummary(view_id)` is
+ * `nodes` is present for projection:nodes or when node_ids names a node, a table row or a list item. `viewSummary(view_id)` is
  * the `{ title, media_type }` of one of the Page's views, or undefined.
  *
  * `outline` lists the selected nodes, or the whole Page's when nothing is
@@ -907,7 +946,8 @@ export function projectReadContent(
   {
     viewSummary,
     projection,
-  }: { viewSummary?: ViewSummary; projection?: ReadContentProjection } = {},
+    live,
+  }: { live?: LiveRead; viewSummary?: ViewSummary; projection?: ReadContentProjection } = {},
 ) {
   validateReadSelectors(args);
   const prepared = projection ?? prepareReadContent(doc);
@@ -919,8 +959,9 @@ export function projectReadContent(
       named.children.has(parentKey(entry.blockId, entry.nodeIndex)),
     chosen = selectedNodes(nodes, args, inScope),
     content = args.include_content !== false,
+    asNodes = args.projection === "nodes",
     outline =
-      args.outline === undefined || args.outline === "nodes"
+      (!asNodes && args.outline === undefined) || args.outline === "nodes"
         ? chosen.nodes.map((entry) => outlineEntry(entry, doc.page_id, viewSummary))
         : undefined,
     toc =
@@ -931,18 +972,19 @@ export function projectReadContent(
       ? named.nodes.size + [...named.children.values()].reduce((n, ids) => n + ids.length, 0)
       : 0,
     selected = named
-      ? namedEntries(nodes, named, doc.page_id, viewSummary, content)
+      ? namedEntries(nodes, named, doc.page_id, viewSummary, content, asNodes, live)
       : { entries: [], found: 0 };
   if (selected.found !== namedCount)
     missing("A node in node_ids has no id in this build's reading of its block");
   const wholePage = Boolean(content && !chosen.selection && !named);
-  const blocks = !content
-    ? []
-    : chosen.selection
-      ? projectedSlices(doc, chosen.nodes)
-      : wholePage
-        ? [...trees.keys()].map((key) => ({ ...prepared.blocks.get(key)! }))
-        : [];
+  const blocks =
+    !content || asNodes
+      ? []
+      : chosen.selection
+        ? projectedSlices(doc, chosen.nodes)
+        : wholePage
+          ? [...trees.keys()].map((key) => ({ ...prepared.blocks.get(key)! }))
+          : [];
   const notes = new Set<string>();
   if (content)
     visitSelection(chosen.nodes, named, (node) => {
@@ -957,7 +999,15 @@ export function projectReadContent(
     ...(args.include_images && {
       image_asset_ids: imageManifest.assets.map((asset) => asset.asset_id),
     }),
-    ...(namedCount && { nodes: selected.entries }),
+    ...(namedCount
+      ? { nodes: selected.entries }
+      : asNodes
+        ? {
+            nodes: chosen.nodes.map((entry) =>
+              namedNode(entry, doc.page_id, viewSummary, true, live),
+            ),
+          }
+        : {}),
     ...(chosen.matches && { matches: chosen.matches }),
     ...(toc && { toc }),
     ...(outline && { outline }),

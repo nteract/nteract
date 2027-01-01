@@ -122,6 +122,11 @@ const readBudget = { ...integer, description: "Default 131072." };
  * (worker/revisions.ts parseRevision, invalid_revision). */
 const revision = { ...string, description: "Revision (r…) from read/receipt." };
 const readSelectors = {
+  projection: {
+    ...choice("nodes"),
+    description:
+      "Ordered read-only nodes with live channel displays instead of blocks. Outline off by default.",
+  },
   include_images: {
     ...boolean,
     description: "Attach up to four images. Needs content.",
