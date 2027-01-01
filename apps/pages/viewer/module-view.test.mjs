@@ -1662,7 +1662,7 @@ test("editor mount sets hostContext.canSave true and hides local-only badge", as
   assert.equal(f.button.hidden, false);
 });
 
-test("viewer tab-local overlay links views across channels, shows Only visible to you, and resets locally", async (t) => {
+test("viewer tab-local overlay links views across channels, shows This tab only, and resets locally", async (t) => {
   const hostDoc$ = new BehaviorSubject({
     seq: 1,
     values: { [channelStateKey("region")]: JSON.stringify("North") },
@@ -1674,7 +1674,7 @@ test("viewer tab-local overlay links views across channels, shows Only visible t
       view_id: "controls",
       state: { region: "All" },
       persistence: {
-        region: { scope: "channel", name: "region", type: "string", mode: "read-write" },
+        region: { scope: "channel", name: "region", mode: "read-write" },
       },
     },
     stateDoc$: localViewState.doc$,
@@ -1719,7 +1719,7 @@ test("viewer tab-local overlay links views across channels, shows Only visible t
   assert.deepEqual(tally.calls.state.at(-1), { region: "South" });
   assert.equal(hostDoc$.value.values[channelStateKey("region")], JSON.stringify("North"));
   assert.equal(controlsBadge.hidden, false);
-  assert.match(controlsBadge.textContent, /Only visible to you/);
+  assert.match(controlsBadge.textContent, /This tab only/);
   assert.equal(controlsReset.hidden, false);
   assert.equal(tallyBadge.hidden, false);
   assert.equal(tallyReset.hidden, true, "read-only consumer does not show Reset");
@@ -1732,13 +1732,23 @@ test("viewer tab-local overlay links views across channels, shows Only visible t
   assert.equal(controlsReset.hidden, true);
   assert.equal(tallyBadge.hidden, true);
 
-  // Another local edit is cleared when an editor updates the same channel remotely.
+  // Only the consumer declares a type. The writer must roll back an invalid input.
+  controls.calls.mounts[0].options.onStateSave({ region: 5 });
+  assert.deepEqual(controls.calls.state.at(-1), { region: "North" });
+  assert.equal(controlsBadge.hidden, true);
+
+  // The editor changes the baseline while the viewer explores.
   controls.calls.mounts[0].options.onStateSave({ region: "East" });
   assert.equal(controlsBadge.hidden, false);
   hostDoc$.next({
     seq: 2,
     values: { [channelStateKey("region")]: JSON.stringify("West") },
   });
+  assert.deepEqual(controls.calls.state.at(-1), { region: "East" });
+  assert.deepEqual(tally.calls.state.at(-1), { region: "East" });
+  assert.equal(controlsBadge.hidden, false);
+  assert.equal(tallyBadge.hidden, false);
+  controlsReset.click();
   assert.deepEqual(controls.calls.state.at(-1), { region: "West" });
   assert.deepEqual(tally.calls.state.at(-1), { region: "West" });
   assert.equal(controlsBadge.hidden, true);

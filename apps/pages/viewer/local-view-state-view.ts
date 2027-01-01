@@ -3,6 +3,8 @@
 import { ROOT_MODEL_ID } from "@nteract/output-frame/schema";
 import {
   channelStateKey,
+  channelTypeRules,
+  readViewLiveState,
   prepareStateMutation,
   viewStateKey,
   type ViewStateDocShape,
@@ -10,7 +12,6 @@ import {
 } from "../shared/view-state.ts";
 import {
   mergeHostAndOverlay,
-  rawHostString,
   type LocalOverlayMap,
   type LocalViewState,
 } from "./local-view-state.ts";
@@ -29,54 +30,45 @@ function flatKeyForRule(viewMeta: ViewStateMeta, key: string): string | null {
   return viewStateKey(viewMeta.view_id, ROOT_MODEL_ID, key, viewMeta.state_since[key] ?? 1);
 }
 
-/**
- * Validate `patch` with the same rules the host applies (`prepareStateMutation`)
- * and fold its writes into the tab-local overlay. Returns the previous overlay
- * reference unchanged when the patch is invalid or produces no net change.
- */
+/** Validate against the views loaded in this tab. A view's own default is
+ * not a channel value. Only Reset discards a reader's explicit selection. */
 export function applyLocalPatch(
   overlay: LocalOverlayMap,
   hostDoc: ViewStateDocShape | undefined,
   viewMeta: ViewStateMeta,
   patch: Record<string, unknown>,
+  linkedViews: Iterable<ViewStateMeta> = [viewMeta],
 ): LocalOverlayMap {
-  const effectiveDoc = mergeHostAndOverlay(hostDoc, overlay);
-  let prepared: ReturnType<typeof prepareStateMutation>;
   try {
-    prepared = prepareStateMutation(effectiveDoc, { view_id: viewMeta.view_id, patch }, viewMeta);
+    const { sets } = prepareStateMutation(
+      mergeHostAndOverlay(hostDoc, overlay),
+      { view_id: viewMeta.view_id, patch },
+      viewMeta,
+      (name) => channelTypeRules(linkedViews, name),
+    );
+    return Object.keys(sets).length ? Object.freeze({ ...overlay, ...sets }) : overlay;
   } catch {
     return overlay;
   }
-  const entries = Object.entries(prepared.sets);
-  if (entries.length === 0) return overlay;
+}
 
-  const flatToModelKey = new Map<string, string>();
-  for (const key of Object.keys(viewMeta.persistence)) {
-    const flatKey = flatKeyForRule(viewMeta, key);
-    if (flatKey) flatToModelKey.set(flatKey, key);
-  }
-
-  let next: Record<string, string> | null = null;
-  for (const [flatKey, encoded] of entries) {
-    const hostRaw = rawHostString(hostDoc, flatKey);
-    const modelKey = flatToModelKey.get(flatKey);
-    const baseline =
-      hostRaw !== undefined
-        ? hostRaw
-        : modelKey !== undefined && Object.hasOwn(viewMeta.state, modelKey)
-          ? JSON.stringify(viewMeta.state[modelKey])
-          : undefined;
-    if (baseline !== undefined && encoded === baseline) {
-      if (Object.hasOwn(overlay, flatKey) || (next && Object.hasOwn(next, flatKey))) {
-        if (!next) next = { ...overlay };
-        delete next[flatKey];
-      }
-    } else if (overlay[flatKey] !== encoded) {
-      if (!next) next = { ...overlay };
-      next[flatKey] = encoded;
+/** A linked view may load after a reader has already used a control.
+ * Drop only selections the newly mounted view cannot display. */
+export function trackLocalView(local: LocalViewState, view: ViewStateMeta, signal: AbortSignal) {
+  local.track(view, signal);
+  local.update((overlay) => {
+    if (!Object.keys(overlay).length) return overlay;
+    const { channels } = readViewLiveState({ seq: 0, values: overlay }, view);
+    let next: Record<string, string> | undefined;
+    for (const rule of Object.values(view.persistence)) {
+      if (rule.scope !== "channel" || Object.hasOwn(channels, rule.name)) continue;
+      const key = channelStateKey(rule.name);
+      if (!Object.hasOwn(overlay, key)) continue;
+      next ??= { ...overlay };
+      delete next[key];
     }
-  }
-  return next ? Object.freeze(next) : overlay;
+    return next ? Object.freeze(next) : overlay;
+  });
 }
 
 /** Clear every writable tab-local override belonging to `viewMeta`. */
@@ -87,7 +79,7 @@ export function resetLocalView(overlay: LocalOverlayMap, viewMeta: ViewStateMeta
     if (rule.scope === "channel" && rule.mode === "read") continue;
     const flatKey = flatKeyForRule(viewMeta, key);
     if (!flatKey) continue;
-    if (Object.hasOwn(overlay, flatKey) || (next && Object.hasOwn(next, flatKey))) {
+    if (Object.hasOwn(overlay, flatKey)) {
       if (!next) next = { ...overlay };
       delete next[flatKey];
     }
@@ -118,7 +110,9 @@ export function patchLocalView(
   viewMeta: ViewStateMeta,
   patch: Record<string, unknown>,
 ): boolean {
-  return local.update((overlay, hostDoc) => applyLocalPatch(overlay, hostDoc, viewMeta, patch));
+  return local.update((overlay, hostDoc) =>
+    applyLocalPatch(overlay, hostDoc, viewMeta, patch, local.linkedViews),
+  );
 }
 
 export function clearLocalView(local: LocalViewState, viewMeta: ViewStateMeta): void {

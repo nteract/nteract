@@ -56,6 +56,7 @@ import {
   clearLocalView,
   localViewOverrideStatus,
   patchLocalView,
+  trackLocalView,
 } from "./local-view-state-view.ts";
 import { loadFrameRuntime } from "./frame-runtime.ts";
 import { hostLibraryRevision, libraryMap$ } from "./library-catalog.ts";
@@ -381,29 +382,8 @@ export function mount(
   localBadge.className = "pages-view-local-badge";
   localBadge.setAttribute("data-editor-chrome", "");
   localBadge.setAttribute("role", "status");
-  localBadge.title =
-    "You have view-only access. Changes stay in this tab and are not saved to the Page.";
-  const localBadgeIcon = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-  localBadgeIcon.setAttribute("viewBox", "0 0 24 24");
-  localBadgeIcon.setAttribute("fill", "none");
-  localBadgeIcon.setAttribute("stroke", "currentColor");
-  localBadgeIcon.setAttribute("stroke-width", "2");
-  localBadgeIcon.setAttribute("stroke-linecap", "round");
-  localBadgeIcon.setAttribute("stroke-linejoin", "round");
-  localBadgeIcon.setAttribute("aria-hidden", "true");
-  const localBadgePath = doc.createElementNS("http://www.w3.org/2000/svg", "path");
-  localBadgePath.setAttribute(
-    "d",
-    "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0",
-  );
-  const localBadgeCircle = doc.createElementNS("http://www.w3.org/2000/svg", "circle");
-  localBadgeCircle.setAttribute("cx", "12");
-  localBadgeCircle.setAttribute("cy", "12");
-  localBadgeCircle.setAttribute("r", "3");
-  localBadgeIcon.append(localBadgePath, localBadgeCircle);
-  const localBadgeLabel = doc.createElement("span");
-  localBadgeLabel.textContent = "Only visible to you";
-  localBadge.append(localBadgeIcon, localBadgeLabel);
+  localBadge.title = "Your changes stay in this tab. Reset returns to the latest saved values.";
+  localBadge.textContent = "This tab only";
   localBadge.hidden = true;
   if (!card) header.append(localBadge);
   const resetStateButton = doc.createElement("button");
@@ -931,7 +911,6 @@ export function mount(
                           controller.signal.throwIfAborted();
                           recovery?.unsubscribe();
                           let stateSub: import("rxjs").Subscription | null = null;
-                          let localOverlaySub: import("rxjs").Subscription | null = null;
                           let releaseStateDemand: (() => void) | null = null;
                           let stateBridge: ReturnType<typeof createViewStateBridge> | null = null;
                           let onPageHide: (() => void) | null = null;
@@ -941,7 +920,6 @@ export function mount(
                             "abort",
                             () => {
                               stateSub?.unsubscribe();
-                              localOverlaySub?.unsubscribe();
                               stateBridge?.flush();
                               stateBridge?.close();
                               if (onPageHide)
@@ -966,6 +944,9 @@ export function mount(
                             !card;
                           const activeStateDoc$ =
                             !saveViewState && localViewState ? localViewState.doc$ : stateDoc$;
+                          if (hasPersistence && localViewState && !saveViewState && !card) {
+                            trackLocalView(localViewState, viewMeta, controller.signal);
+                          }
                           let latestStateDoc: ViewStateDocShape | undefined;
                           if (hasPersistence && activeStateDoc$) {
                             releaseStateDemand = demandState?.() ?? null;
@@ -1161,7 +1142,11 @@ export function mount(
                                 }
                               : canLocalSave
                                 ? () => {
-                                    if (localViewState) clearLocalView(localViewState, viewMeta);
+                                    if (localViewState) {
+                                      const focused = doc.activeElement === resetStateButton;
+                                      clearLocalView(localViewState, viewMeta);
+                                      if (focused) maximize.focus({ preventScroll: true });
+                                    }
                                   }
                                 : null;
                           // A card's frame mounts in the caller's own
@@ -1199,8 +1184,17 @@ export function mount(
                                 ? {
                                     persistedKeys,
                                     onStateSave: (patch) => {
-                                      if (localViewState)
-                                        patchLocalView(localViewState, viewMeta, patch);
+                                      if (
+                                        localViewState &&
+                                        !patchLocalView(localViewState, viewMeta, patch)
+                                      ) {
+                                        // The frame already changed its model before save_changes().
+                                        // Restore the last accepted values on a refused write.
+                                        pushPersisted(
+                                          effectiveViewModelState(latestStateDoc, viewMeta)
+                                            .persisted,
+                                        );
+                                      }
                                     },
                                   }
                                 : {}),
@@ -1246,11 +1240,6 @@ export function mount(
                             stateSub = activeStateDoc$.subscribe((nextDoc) => {
                               latestStateDoc = nextDoc;
                               pushRemoteState(nextDoc);
-                            });
-                          }
-                          if (!saveViewState && localViewState && hasPersistence && !card) {
-                            localOverlaySub = localViewState.overlay$.subscribe(() => {
-                              updateResetButton();
                             });
                           }
                           changes = latest$

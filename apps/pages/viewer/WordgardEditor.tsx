@@ -744,7 +744,10 @@ export function WordgardEditor(props: WordgardEditorProps) {
           sources: replica.pageSources ?? null,
           stateDoc$: viewState
             ? defer(() =>
-                (replica.localViewState?.doc$ ?? viewState.doc$).pipe(finalize(viewState.demand())),
+                (replica.canWrite
+                  ? viewState.doc$
+                  : (replica.localViewState?.doc$ ?? viewState.doc$)
+                ).pipe(finalize(viewState.demand())),
               )
             : null,
         }),

@@ -218,6 +218,8 @@ export function viewLifecycle({
           // A held view asks for its document for as long as the chart is
           // mounted (view-replicas.ts).
           const held = views.hold(viewId);
+          const localViewState =
+            !stateDoc$ && !card && !session?.canWrite ? session?.localViewState : null;
 
           let chart: { destroy(): void };
           try {
@@ -235,11 +237,12 @@ export function viewLifecycle({
                 ? { stateDoc$ }
                 : session?.viewState
                   ? {
-                      stateDoc$: session.localViewState?.doc$ ?? session.viewState.doc$,
+                      stateDoc$: localViewState?.doc$ ?? session.viewState.doc$,
                       demandState: () => session.viewState!.demand(),
                     }
                   : {}),
               ...(!stateDoc$ &&
+                !card &&
                 session?.saveViewState &&
                 session.canWrite && {
                   saveViewState: (
@@ -247,11 +250,7 @@ export function viewLifecycle({
                     opts?: { keepalive?: boolean },
                   ) => session.saveViewState!(req, opts),
                 }),
-              ...(!stateDoc$ &&
-                !session?.canWrite &&
-                session?.localViewState && {
-                  localViewState: session.localViewState,
-                }),
+              ...(localViewState && { localViewState }),
               ...(comments && {
                 comments: {
                   allowed: comments.allowed,

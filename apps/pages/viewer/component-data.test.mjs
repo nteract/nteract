@@ -302,8 +302,10 @@ test("inline channel components follow a viewer's tab-local overlay and snap bac
   }).subscribe((view) => seen.push(view.shape?.text ?? view.state));
 
   patchLocalView(local, viewMeta, { region: "South" });
+  hostDoc$.next({ seq: 2, values: { [channelStateKey("region")]: JSON.stringify("West") } });
+  assert.equal(seen.at(-1), "South");
   clearLocalView(local, viewMeta);
   sub.unsubscribe();
 
-  assert.deepEqual(seen, ["waiting", "North", "South", "North"]);
+  assert.deepEqual(seen, ["waiting", "North", "South", "West"]);
 });

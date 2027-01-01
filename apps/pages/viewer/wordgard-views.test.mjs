@@ -386,8 +386,26 @@ test("view embeds pass localViewState for non-editors, saveViewState for editors
   await flush();
   assert.equal(typeof editor.mounts[0].attrs.saveViewState, "function");
   assert.equal(editor.mounts[0].attrs.localViewState, undefined);
+  assert.equal(editor.mounts[0].attrs.stateDoc$, hostDoc$);
   editor.lifecycle.disconnect();
   editor.advance(PARK);
+
+  for (const canWrite of [false, true]) {
+    const card = fixture({
+      frame: domFrame(),
+      card: true,
+      session: { canWrite, viewState: { doc$: hostDoc$, demand }, localViewState, saveViewState },
+    });
+    card.lifecycle.connect();
+    card.near(true);
+    card.advance(DELAY);
+    await flush();
+    assert.equal(card.mounts[0].attrs.stateDoc$, hostDoc$);
+    assert.equal(card.mounts[0].attrs.localViewState, undefined);
+    assert.equal(card.mounts[0].attrs.saveViewState, undefined);
+    card.lifecycle.disconnect();
+    card.advance(PARK);
+  }
 
   // Explicit stateDoc$ (render page): stays strictly read-only.
   const render = fixture({
