@@ -25,7 +25,11 @@ import {
   isMentionComponent,
   type PageComponent,
 } from "../model/component-catalog.ts";
-import { InlineComponent, parseComponentParam } from "../model/component-nodes.ts";
+import {
+  InlineComponent,
+  formatComponentParam,
+  parseComponentParam,
+} from "../model/component-nodes.ts";
 import { channelValue } from "../shared/view-state.ts";
 import type { PageMentionContext } from "./mention-context.ts";
 import { buildMentionShape, drawMentionComponent, mentionView$ } from "./wordgard-mentions.ts";
@@ -274,39 +278,54 @@ const near$ = (dom: Element, observe: ViewportObserve) =>
     }),
   );
 
+type DrawnEntry = {
+  view: ComponentView;
+  retained: boolean;
+};
+
 type DrawnTracker = {
-  record(param: string, dom: Node, view: ComponentView): void;
-  delete(param: string, dom: Node): void;
-  viewFor(param: string): ComponentView | null;
+  record(key: string, dom: Node, view: ComponentView, retained?: boolean): void;
+  delete(key: string, dom: Node): void;
+  viewFor(key: string): ComponentView | null;
 };
 
 function createDrawnTracker(): DrawnTracker {
-  const byParam = new Map<string, Map<Node, ComponentView>>();
+  const byKey = new Map<string, Map<Node, DrawnEntry>>();
   return {
-    record(param, dom, view) {
-      let entries = byParam.get(param);
+    record(key, dom, view, retained = false) {
+      let entries = byKey.get(key);
       if (!entries) {
         entries = new Map();
-        byParam.set(param, entries);
+        byKey.set(key, entries);
       }
-      entries.set(dom, view);
+      // Reinsert so iteration order tracks recency (newest last).
+      entries.delete(dom);
+      entries.set(dom, { view, retained });
     },
-    delete(param, dom) {
-      const entries = byParam.get(param);
+    delete(key, dom) {
+      const entries = byKey.get(key);
       if (!entries) return;
       entries.delete(dom);
-      if (!entries.size) byParam.delete(param);
+      if (!entries.size) byKey.delete(key);
     },
-    viewFor(param) {
-      const entries = byParam.get(param);
+    viewFor(key) {
+      const entries = byKey.get(key);
       if (!entries) return null;
-      let fallback: ComponentView | null = null;
-      for (const view of entries.values()) {
-        if (view.state === "drawn") return view;
-        if (view.state === "unavailable") fallback = view;
-        else if (!fallback) fallback = view;
+      // Prefer the newest live settled emission ("drawn" or "unavailable"),
+      // then the newest retained-while-waiting entry, then waiting.
+      let liveSettled: ComponentView | null = null;
+      let retainedEntry: ComponentView | null = null;
+      let waiting: ComponentView | null = null;
+      for (const { view, retained } of entries.values()) {
+        if (retained) {
+          retainedEntry = view;
+        } else if (view.state === "drawn" || view.state === "unavailable") {
+          liveSettled = view;
+        } else {
+          waiting = view;
+        }
       }
-      return fallback;
+      return liveSettled ?? retainedEntry ?? waiting;
     },
   };
 }
@@ -331,7 +350,7 @@ function textForComponentParam(
   if (isMentionComponent(component.name)) {
     return componentShapeClipboardText(buildMentionShape(component, mentions));
   }
-  const view = drawn.viewFor(param);
+  const view = drawn.viewFor(formatComponentParam(component));
   if (view) return componentViewClipboardText(view);
   if (Object.hasOwn(component.attrs, "channel")) return stateDoc$ ? "" : "–";
   return sources ? "" : "–";
@@ -377,6 +396,10 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
     const dom = node as HTMLElement;
     const component = parseComponentParam(param);
     if (!component || live.has(dom)) return;
+    const key = formatComponentParam(component);
+    // A widget reconnecting with an already-drawn DOM already entered the
+    // viewport once: resubscribe immediately so it cannot stay stuck on stale data.
+    const alreadyDrawn = dom.dataset.state === "drawn";
     live.set(
       dom,
       componentView$(component, sources, {
@@ -384,16 +407,19 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
         stateDoc$,
         mentions,
         near$:
-          eager || isMentionComponent(component.name) ? of(true) : near$(dom, observeNearViewport),
+          eager || alreadyDrawn || isMentionComponent(component.name)
+            ? of(true)
+            : near$(dom, observeNearViewport),
       }).subscribe((view) => {
         // Moving the node reconnects it: keep its drawing while it waits.
         if (view.state === "waiting" && dom.dataset.state === "drawn") {
           const previous = lastDrawn.get(dom);
-          if (previous) drawn.record(param, dom, previous);
+          if (previous) drawn.record(key, dom, previous, true);
           return;
         }
-        lastDrawn.set(dom, view);
-        drawn.record(param, dom, view);
+        if (view.state === "drawn") lastDrawn.set(dom, view);
+        else lastDrawn.delete(dom);
+        drawn.record(key, dom, view, false);
         drawComponent(dom, component, view);
       }),
     );
@@ -401,7 +427,8 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
   disconnect({ param, drawn }, dom) {
     live.get(dom)?.unsubscribe();
     live.delete(dom);
-    drawn.delete(param, dom);
+    const component = parseComponentParam(param);
+    drawn.delete(component ? formatComponentParam(component) : param, dom);
   },
 });
 
@@ -425,8 +452,10 @@ export const wordgardComponents = ({
     Decoration.Tag.shape.derived(
       InlineComponent,
       () => (tag) => {
-        const param = String(tag.param);
-        const { color, weight } = parseComponentParam(param)?.attrs ?? {};
+        const raw = String(tag.param);
+        const component = parseComponentParam(raw);
+        const param = component ? formatComponentParam(component) : raw;
+        const { color, weight } = component?.attrs ?? {};
         return Elt.mk(
           "span",
           {

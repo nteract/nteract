@@ -52,7 +52,7 @@ dom.window.Range.prototype.getBoundingClientRect = emptyRect;
 dom.window.document.elementFromPoint = () => null;
 after(() => dom.window.close());
 
-const { Leaf, parse } = await import("wordgard/doc");
+const { Leaf, Plot, parse } = await import("wordgard/doc");
 const { Wordgard } = await import("wordgard/editor");
 const { GardSelection, GardState } = await import("wordgard/state");
 const { validComponent } = await import("../model/component-catalog.ts");
@@ -66,8 +66,21 @@ const { SourceUnavailable } = await import("./page-source-store.ts");
 const { ProfileClient } = await import("./profile-client.ts");
 const { wordgardComponents } = await import("./wordgard-components.ts");
 const { wordgardMentionComponents } = await import("./wordgard-mentions.ts");
-const { Paragraph, elements, pastedCommentHTML, pastedPageHTML, schema } =
-  await import("./wordgard-model.ts");
+const {
+  Blockquote,
+  Cell,
+  LineBreak,
+  PagesDataframe,
+  Paragraph,
+  Table,
+  TableRow,
+  elements,
+  pastedCommentHTML,
+  pastedPageHTML,
+  schema,
+} = await import("./wordgard-model.ts");
+const { markCopiedHTML, COPY_ATTR } = await import("./copy-registry.ts");
+const { PARQUET_MEDIA_TYPE } = await import("../shared/dataset-assets.ts");
 const { pageNodes } = await import("./wordgard-page-config.ts");
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
@@ -531,10 +544,305 @@ test("slices without InlineComponent return null from clipboardTextSerializer an
         null,
       );
       const html = "<p>Ordinary prose</p>";
+      let parsed = false;
       assert.equal(
-        fillCopiedComponentHTML(html, () => "unused"),
+        fillCopiedComponentHTML(html, () => "unused", {
+          parseFromString() {
+            parsed = true;
+            return document;
+          },
+        }),
         html,
       );
+      assert.equal(parsed, false);
+    } finally {
+      editor.dom.remove();
+    }
+  }));
+
+test("mixed selection with LineBreak, multiple paragraphs, table cell, and PagesDataframe composes cleanly with markCopiedHTML", () =>
+  withDom(async () => {
+    const stateDoc$ = new BehaviorSubject({
+      values: {
+        [channelStateKey("sales.total")]: JSON.stringify(420),
+        [channelStateKey("sales.region")]: JSON.stringify("West"),
+      },
+    });
+    const pageId = "11111111-1111-4111-8111-111111111111";
+    const dataframeAttrs = {
+      src: `/api/pages/${pageId}/assets/${"a".repeat(64)}`,
+      media_type: PARQUET_MEDIA_TYPE,
+      title: "Quarterly Sales",
+    };
+    const doc = schema.doc([
+      Paragraph.create([
+        Leaf.text("Total: "),
+        leaf({ name: "Stat", channel: "sales.total" }),
+        LineBreak,
+        Leaf.text("Region: "),
+        leaf({ name: "Text", channel: "sales.region" }),
+      ]),
+      Table.create([
+        TableRow.create([
+          Cell.create([Leaf.text("Cell "), leaf({ name: "Stat", channel: "sales.total" })]),
+        ]),
+      ]),
+      PagesDataframe.of(dataframeAttrs),
+      Paragraph.create([Leaf.text("After table")]),
+    ]);
+    const memory = new Map();
+    const storage = () => ({
+      getItem: (k) => memory.get(k) ?? null,
+      setItem: (k, v) => memory.set(k, v),
+      removeItem: (k) => memory.delete(k),
+    });
+    const editor = createEditor(doc, [
+      wordgardComponents({ stateDoc$, eager: true }),
+      Wordgard.clipboardOutputHTMLFilter.of((html) =>
+        markCopiedHTML(html, pageId, { title: "Sales Report", storage }),
+      ),
+    ]);
+    try {
+      editor.dispatch({
+        selection: GardSelection.range(1, editor.state.doc.contentLength - 1),
+      });
+      editor.flush();
+      const copied = triggerClipboard(editor, "copy");
+      assert.equal(copied.prevented, true);
+      assert.equal(copied.plain, "Total: 420\nRegion: West\n\nCell 420\n\nAfter table");
+
+      const parsed = new DOMParser().parseFromString(copied.html, "text/html");
+      const spans = [...parsed.body.querySelectorAll("span[data-pages-component]")];
+      assert.deepEqual(
+        spans.map((span) => span.textContent),
+        ["420", "West", "420"],
+      );
+      assert.ok(parsed.body.querySelector("figure[data-pages-dataframe]"));
+      assert.ok(parsed.body.querySelector(`[${COPY_ATTR}]`));
+    } finally {
+      editor.dom.remove();
+    }
+  }));
+
+test("duplicate Stats survive removing one leaf, follow source version updates, and transition to – when the source is deleted", () =>
+  withDom(async () => {
+    const version = (asset_id) => ({
+      runs: asset_id ? { asset_id, media_type: "text/csv", revision: asset_id } : null,
+    });
+    const versions = new BehaviorSubject(version("v1"));
+    const tables = {
+      v1: { numRows: 1, columns: [{ name: "pass", type: "number", values: Float64Array.of(0.5) }] },
+      v2: {
+        numRows: 1,
+        columns: [{ name: "pass", type: "number", values: Float64Array.of(0.85) }],
+      },
+    };
+    const sources = {
+      versions: () => versions,
+      sharedResolver: () => ({
+        load: async ({ asset_id }) => ({ table: tables[asset_id] }),
+      }),
+    };
+    const stat = leaf({ name: "Stat", source: "runs", column: "pass", format: "percent" });
+    const doc = schema.doc([
+      Paragraph.create([Leaf.text("First "), stat, Leaf.text(" and second "), stat]),
+    ]);
+    const editor = createEditor(doc, [
+      wordgardComponents({ sources, eager: true, decoder: async () => () => {} }),
+    ]);
+    try {
+      await settle();
+      selectAllText(editor);
+      assert.equal(triggerClipboard(editor, "copy").plain, "First 50% and second 50%");
+
+      // Delete the first Stat leaf while the second remains mounted.
+      const firstStatPos = 1 + "First ".length;
+      editor.dispatch({ changes: { from: firstStatPos, to: firstStatPos + 1 } });
+      editor.flush();
+      selectAllText(editor);
+      assert.equal(triggerClipboard(editor, "copy").plain, "First  and second 50%");
+
+      // Update source version from v1 (50%) to v2 (85%).
+      versions.next(version("v2"));
+      await settle();
+      assert.equal(triggerClipboard(editor, "copy").plain, "First  and second 85%");
+
+      // Delete the source: must immediately copy as unavailable ("–"), not stale 85%.
+      versions.next(version(null));
+      await settle();
+      const afterDelete = triggerClipboard(editor, "copy");
+      assert.equal(afterDelete.plain, "First  and second –");
+      const parsed = new DOMParser().parseFromString(afterDelete.html, "text/html");
+      assert.equal(parsed.body.querySelector("span[data-pages-component]")?.textContent, "–");
+    } finally {
+      editor.dom.remove();
+    }
+  }));
+
+test("reconnecting a previously drawn widget with eager:false resubscribes immediately and never copies stale values", () =>
+  withDom(async () => {
+    const observers = [];
+    const savedIO = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class StubIntersectionObserver {
+      constructor(callback) {
+        this.callback = callback;
+        this.targets = new Set();
+        observers.push(this);
+      }
+      observe(target) {
+        this.targets.add(target);
+      }
+      unobserve(target) {
+        this.targets.delete(target);
+      }
+      disconnect() {
+        this.targets.clear();
+      }
+      trigger(target, isIntersecting) {
+        if (this.targets.has(target)) this.callback([{ target, isIntersecting }]);
+      }
+    };
+    const stateDoc$ = new BehaviorSubject({
+      values: { [channelStateKey("counter")]: JSON.stringify(10) },
+    });
+    const doc = schema.doc([
+      Paragraph.create([Leaf.text("Clicks: "), leaf({ name: "Stat", channel: "counter" })]),
+    ]);
+    const editor = createEditor(doc, [wordgardComponents({ stateDoc$, eager: false })]);
+    try {
+      const figure = editor.contentDOM.querySelector(".pages-component-figure");
+      assert.ok(figure);
+      // Before viewport intersection, widget is waiting.
+      selectAllText(editor);
+      assert.equal(triggerClipboard(editor, "copy").plain, "Clicks: ");
+
+      // Enter viewport once: widget draws 10.
+      for (const observer of observers) observer.trigger(figure, true);
+      assert.equal(figure.dataset.state, "drawn");
+      assert.equal(triggerClipboard(editor, "copy").plain, "Clicks: 10");
+
+      // Wrap the existing paragraph in a blockquote without replacing its leaves so Wordgard
+      // disconnects and reconnects the exact same widget DOM node, with no new IO callback firing.
+      const observedBefore = observers.reduce((n, o) => n + o.targets.size, 0);
+      editor.dispatch({
+        changes: [
+          { from: 0, insert: [Blockquote] },
+          { from: editor.state.doc.contentLength, insert: [Plot.End] },
+        ],
+      });
+      editor.flush();
+      assert.equal(editor.contentDOM.querySelector(".pages-component-figure"), figure);
+      assert.equal(
+        observers.reduce((n, o) => n + o.targets.size, 0),
+        observedBefore,
+      );
+
+      // Live channel updates and clearing after reconnect immediately reach the clipboard.
+      stateDoc$.next({ values: { [channelStateKey("counter")]: JSON.stringify(25) } });
+      editor.dispatch({
+        selection: GardSelection.range(2, editor.state.doc.contentLength - 2),
+      });
+      editor.flush();
+      assert.equal(triggerClipboard(editor, "copy").plain, "Clicks: 25");
+
+      stateDoc$.next({ values: {} });
+      assert.equal(triggerClipboard(editor, "copy").plain, "Clicks: –");
+    } finally {
+      editor.dom.remove();
+      if (savedIO === undefined) delete globalThis.IntersectionObserver;
+      else globalThis.IntersectionObserver = savedIO;
+    }
+  }));
+
+test("live sibling unavailability overrides a reconnecting widget's retained drawn value", () =>
+  withDom(async () => {
+    const version = (asset_id) => ({
+      runs: asset_id ? { asset_id, media_type: "text/csv", revision: asset_id } : null,
+    });
+    const versions = new BehaviorSubject(version("v1"));
+    const v1Table = {
+      numRows: 1,
+      columns: [{ name: "pass", type: "number", values: Float64Array.of(0.5) }],
+    };
+    let loadCount = 0;
+    let releaseSecondLoad;
+    const sources = {
+      versions: () => versions,
+      sharedResolver: () => ({
+        load: ({ asset_id }) => {
+          loadCount++;
+          // Initial loads resolve immediately; the reconnected widget's reload stays in flight
+          // so its tracker entry remains retained-while-waiting while its sibling receives live updates.
+          if (loadCount >= 3 && asset_id === "v1") {
+            return new Promise((resolve) => {
+              releaseSecondLoad = resolve;
+            });
+          }
+          return Promise.resolve({ table: v1Table });
+        },
+      }),
+    };
+    const stat = leaf({ name: "Stat", source: "runs", column: "pass", format: "percent" });
+    const doc = schema.doc([
+      Paragraph.create([Leaf.text("One "), stat]),
+      Paragraph.create([Leaf.text("Two "), stat]),
+    ]);
+    const editor = createEditor(doc, [
+      wordgardComponents({ sources, eager: true, decoder: async () => () => {} }),
+    ]);
+    try {
+      await settle();
+      const firstFigure = editor.contentDOM.querySelector(".pages-component-figure");
+      assert.ok(firstFigure);
+      editor.dispatch({
+        selection: GardSelection.range(1, editor.state.doc.contentLength - 1),
+      });
+      editor.flush();
+      assert.equal(triggerClipboard(editor, "copy").plain, "One 50%\n\nTwo 50%");
+
+      // Reconnect the first paragraph's exact widget DOM while keeping its reload pending (retained "50%").
+      const firstLen = editor.state.doc.content[0].length;
+      editor.dispatch({
+        changes: [
+          { from: 0, insert: [Blockquote] },
+          { from: firstLen, insert: [Plot.End] },
+        ],
+      });
+      editor.flush();
+      assert.equal(editor.contentDOM.querySelector(".pages-component-figure"), firstFigure);
+      assert.equal(firstFigure.dataset.state, "drawn");
+
+      // While widget 1 holds a retained "50%", delete the source so widget 2 emits live unavailable.
+      versions.next(version(null));
+      await settle();
+      editor.dispatch({
+        selection: GardSelection.range(2, editor.state.doc.contentLength - 1),
+      });
+      editor.flush();
+      assert.equal(triggerClipboard(editor, "copy").plain, "One –\n\nTwo –");
+      releaseSecondLoad?.({ table: v1Table });
+    } finally {
+      editor.dom.remove();
+    }
+  }));
+
+test("non-canonical component param strings resolve through the same canonical key in text/plain and text/html", () =>
+  withDom(async () => {
+    const stateDoc$ = new BehaviorSubject({
+      values: { [channelStateKey("metric")]: JSON.stringify(7) },
+    });
+    // Construct a leaf with reversed key order / extra whitespace in the raw JSON param.
+    const rawNonCanonical = '["Stat", {"format": "number", "channel": "metric"}]';
+    const doc = schema.doc([
+      Paragraph.create([Leaf.text("Value: "), InlineComponent.of(rawNonCanonical)]),
+    ]);
+    const editor = createEditor(doc, [wordgardComponents({ stateDoc$, eager: true })]);
+    try {
+      selectAllText(editor);
+      const copied = triggerClipboard(editor, "copy");
+      assert.equal(copied.plain, "Value: 7");
+      const parsed = new DOMParser().parseFromString(copied.html, "text/html");
+      assert.equal(parsed.body.querySelector("span[data-pages-component]")?.textContent, "7");
     } finally {
       editor.dom.remove();
     }

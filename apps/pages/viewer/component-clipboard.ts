@@ -96,10 +96,10 @@ export function serializeComponentSliceText(
 export function fillCopiedComponentHTML(
   html: string,
   textForParam: (param: string) => string,
-  parser: HtmlParser = defaultParser(),
+  parser?: HtmlParser,
 ): string {
   if (!html.includes("data-pages-component")) return html;
-  const doc = parser.parseFromString(html, "text/html");
+  const doc = (parser ?? defaultParser()).parseFromString(html, "text/html");
   let changed = false;
   for (const span of doc.body.querySelectorAll("span[data-pages-component]")) {
     const raw = span.getAttribute("data-pages-component");
