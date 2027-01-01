@@ -504,14 +504,23 @@ def format_repl_output(record: Mapping[str, Any], *, max_chars: int = DEFAULT_RE
             data = out.get("data")
             if not isinstance(data, Mapping):
                 continue
-            if len(data) == 1:
-                only_mime = next(iter(data))
-                if only_mime == "image/png":
+            image_mimes = [m for m in data if m in _IMAGE_MIMES]
+            non_text_non_image = [m for m in data if m not in _IMAGE_MIMES and m != "text/plain"]
+            plain_entry = data.get("text/plain")
+            plain_inline = (
+                plain_entry.get("inline")
+                if isinstance(plain_entry, Mapping) and isinstance(plain_entry.get("inline"), str)
+                else ""
+            )
+            is_default_img_repr = "text/plain" not in data or plain_inline.startswith(
+                ("b'", 'b"', "<Figure ", "<IPython.core.display.Image")
+            )
+            if image_mimes and not non_text_non_image and is_default_img_repr:
+                if image_mimes == ["image/png"]:
                     png_images += 1
-                    continue
-                if only_mime in _IMAGE_MIMES:
-                    other_images += 1
-                    continue
+                else:
+                    other_images += len(image_mimes)
+                continue
             label = f"Out[{out['execution_count']}]" if "execution_count" in out else "Output"
             value = _result(data, max_chars)
             count = out.get("execution_count")
