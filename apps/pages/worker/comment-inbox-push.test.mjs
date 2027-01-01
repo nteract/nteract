@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
-import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
+import { comment, newCommentsDoc, corruptComponentEmbed } from "../model/comments-test-support.mjs";
+import { sqliteObject } from "../test/sqlite-object.mjs";
+import { applyInboxPush, migrateCommentInbox } from "./user-comment-inbox.ts";
 import { createPageData, initializePage, orderedBlockIds } from "../model/page.ts";
 import {
   COMMENT_INBOX_BOUNDS,
@@ -405,4 +407,36 @@ test("<User /> comment mentions notify direct active members, fail closed on str
   );
   assert.equal(memberPush.threads[0].participating, true);
   assert.equal("mentionedUsers" in memberPush.threads[0], false);
+});
+
+test("a raw-synced invalid <Agent /> mention cannot stall inbox delivery", async (t) => {
+  const c = conversation();
+  const thread = c.start('Ping <Agent slug="laptop" owner="user:fixture:owner" />', owner, {
+    body_format: "markdown",
+  });
+  const corrupt = corruptComponentEmbed(c.doc, thread, {
+    name: "Agent",
+    owner: OWNER,
+    slug: "Bad_Slug!",
+  });
+  const threads = inboxThreads(corrupt);
+  const row = threads.find((entry) => entry.thread_id === thread.thread_id);
+  // The invalid handle never reaches the wire...
+  assert.equal("mentions" in row.last, false);
+  // ...so the recipient accepts the push instead of refusing it with a 400
+  // and stalling delivery for every thread on the Page.
+  const storage = sqliteObject(t);
+  migrateCommentInbox(storage);
+  const body = inboxPush(
+    {
+      pageId,
+      title: "Plan",
+      threads,
+      aclRevision: 1,
+      lifecycleRevision: 1,
+      state: { revision: 1 },
+    },
+    { principal: OWNER, source: "owned" },
+  );
+  assert.deepEqual(applyInboxPush(storage, body, { source: "owned" }), { applied: true });
 });

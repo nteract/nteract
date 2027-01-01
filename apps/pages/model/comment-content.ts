@@ -1,6 +1,6 @@
 import { markerType } from "./node-registry.ts";
 import * as A from "@automerge/automerge/slim";
-import { isMentionComponent, validComponent } from "./component-catalog.ts";
+import { componentProblem, isMentionComponent, validComponent } from "./component-catalog.ts";
 import {
   scanMarkdown,
   normalizeSource,
@@ -294,6 +294,9 @@ export function validateCommentSpans(spans: unknown): void {
         const component = validComponent(flat);
         if (!component || !isMentionComponent(component.name))
           throw Error("Comments can hold <User /> and <Agent /> mentions, not data components");
+        // Raw sync can store an attribute the Markdown path would refuse.
+        const problem = componentProblem(component);
+        if (problem) throw Error(problem);
       }
       if (markerType(span.value) === "image" && attrs?.dark_src != null)
         throw Error("Comments can't hold theme image variants; use a Page image instead");
