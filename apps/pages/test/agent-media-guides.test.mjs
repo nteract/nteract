@@ -222,6 +222,10 @@ test("published tool examples pass current source and view validators", () => {
           } else if (op.op === "set_view") {
             validateViewOperation(op);
             views++;
+          } else if (op.op === "set_view_state") {
+            validateEditFields(op);
+            assert.ok(op.channel || op.view_id, "set_view_state names a target");
+            assert.ok(op.patch || op.reset, "set_view_state carries patch or reset");
           } else if (op.op === "insert_markdown") {
             // The new-Page recipe appends prose between views.
             validateEditFields(op);
@@ -344,7 +348,7 @@ test("the views guide uses the local alias for useChannel and the global name fo
 test("the views guide fits its budget", () => {
   const guide = mediaGuide("/llms/views.txt", origin, { renderLinks: true });
   const words = guide.split(/\s+/).length;
-  assert.ok(words <= 2_300, `/llms/views.txt is ${words} words, over its budget of 2300.`);
+  assert.ok(words <= 3_200, `/llms/views.txt is ${words} words, over its budget of 3200.`);
 });
 
 test("every guide that describes data uploads says which format to choose, Parquet first", () => {
@@ -640,15 +644,15 @@ test("editorial figure recipes are discoverable and import hosted libraries", ()
     assert.ok(mediaGuide(path, origin).split("## Related guides")[0].includes("/llms/figures.txt"));
   }
   const examples = [...guide.matchAll(/```js\n([\s\S]*?)\n```/g)];
-  assert.equal(examples.length, 4);
+  assert.equal(examples.length, 5);
   const hybrid = examples.find(
     ([, code]) => code.includes('from "d3"') && code.includes('from "@observablehq/plot"'),
   );
   assert.ok(hybrid);
   assert.match(hybrid[1], /FigureReadout/);
   assert.ok(
-    guide.indexOf("## Related guides") > 0 && guide.indexOf("## Related guides") <= 10_000,
-    "the first read includes all four complete recipes",
+    guide.indexOf("## Related guides") > 0 && guide.indexOf("## Related guides") <= 12_000,
+    "the first read includes all five complete recipes",
   );
   assert.match(examples[0][1], /Plot.pointerY/);
   assert.match(examples[0][1], /FigurePlot/);
