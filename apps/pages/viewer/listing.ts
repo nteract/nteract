@@ -1,5 +1,4 @@
-// Interprets listing-machine.ts for the Pages library and /projects, and
-// projects their rows.
+// Interprets listing-machine.ts for the Pages library, and projects its rows.
 //
 // The store holds the machine state and the rows on screen. A page of rows
 // reaches the store only through the machine's `show` effect (or `paint`, for
@@ -592,33 +591,6 @@ export const pagesRequest =
       // Absent from Trash and from a server that predates the count.
       ...(typeof result.loose_count === "number" ? { looseCount: result.loose_count } : {}),
       ...(cards ? { cards } : {}),
-    };
-  };
-
-/**
- * One /projects request. list_projects has no search or filter, so
- * `params` is unused. `first()`, when given, answers the first page: the
- * shell's shared list_projects request (project-list.ts), so /projects and
- * the shell never ask for it twice.
- */
-export const projectsRequest =
-  (
-    call: ListingToolCall,
-    {
-      limit = PROJECTS_PER_REQUEST,
-      first,
-    }: { limit?: number; first?: () => Promise<unknown> } = {},
-  ) =>
-  async ({ cursor }: { cursor?: string | null }) => {
-    const result = (
-      !cursor && first
-        ? await first()
-        : await call("list_projects", { limit, ...(cursor ? { cursor } : {}) })
-    ) as ListingToolResult;
-    return {
-      items: result.projects ?? [],
-      cursor: nextCursor(result),
-      ...(typeof result.principal === "string" ? { principal: result.principal } : {}),
     };
   };
 

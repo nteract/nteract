@@ -242,20 +242,19 @@ try {
     onError: (err) => report.errors.push(`owner: ${err.message}`),
   });
   await expect(page.locator("html")).toHaveClass(/dark/);
-  // Sign-in lands on Home (/). The list and its controls are the full list's,
-  // at /pages.
-  await page.goto(`${origin}/pages`);
+  // Sign-in lands on Home (/). The list and its controls are at /?show=owned.
+  await page.goto(`${origin}/?show=owned`);
   await expect(page.locator(".pages-trigger")).toHaveCount(0);
   await expect(page.locator(".index-nav")).toHaveCount(0);
   await expect(page.locator(".index-row-action")).toHaveCount(0);
   await expect(page.locator(".library-fold-button")).toHaveCount(0);
 
-  // 1. All Pages' head: Home and the name with its count. The header's New
+  // 1. Your Pages' head: Home and the name with its count. The header's New
   //    menu makes the Page. No tab row and no Project bar.
   const listMain = page.locator("main.page-library");
   const listHead = page.locator(".library-list-heading");
   await expect(listMain.locator("a.index-back-link")).toHaveAttribute("href", "/");
-  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("All Pages");
+  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("Your Pages");
   await expect(listHead.locator(".library-list-note")).toContainText(/^\d+ Pages$/);
   for (const gone of [".library-tab", ".project-chit", ".library-workspace-bar"])
     await expect(page.locator(gone)).toHaveCount(0);
@@ -357,8 +356,8 @@ try {
   await listMain.locator("a.index-back-link").click();
   await expect(page).toHaveURL(`${origin}/`);
   await expect(banner).toHaveCount(0);
-  await page.goto(`${origin}/pages`);
-  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("All Pages");
+  await page.goto(`${origin}/?show=owned`);
+  await expect(listHead.getByRole("heading", { level: 1 })).toContainText("Your Pages");
   complete("A Project's listing has a plain head, and New creates inside the Project");
 
   // 3. Header Omni Search (`/`), Matching Projects list, and In the text vs In titles dedup.

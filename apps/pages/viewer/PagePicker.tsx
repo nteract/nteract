@@ -1,7 +1,5 @@
 import { matchingPages } from "./page-list.ts";
 import {
-  PAGES_PATH,
-  PROJECTS_PATH,
   anchorFragment,
   pageLinkPath,
   pageTitleSlug,
@@ -10,7 +8,7 @@ import {
   isPlainNavigation,
 } from "../shared/routes.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Boxes, Check, ChevronLeft, FileText, Files, Plus, Search, Trash2, X } from "lucide-react";
+import { Boxes, Check, ChevronLeft, FileText, House, Plus, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   goToExpandedTransition,
@@ -74,7 +72,8 @@ export type PagePickerProps = {
   /** What Go to asks search_pages with, for "Text in other Pages". */
   search?: Pick<GoToTextSearchOptions, "call" | "principal"> & Partial<GoToTextSearchOptions>;
   onTrash?: () => void;
-  onOpenIndex?: (kind: "pages" | "projects") => void;
+  /** Go to Home, the list of the account's Projects and Pages. */
+  onHome?: () => void;
   projects?: readonly PickerProject[];
   currentProjectId?: string | null;
   onOpenProject?: (projectId: string) => void;
@@ -162,8 +161,7 @@ function SkeletonRows() {
  * Project's Pages (`projectGroup`, five until "Show all") with Open Project,
  * then Recent: the account's latest Pages outside that Project
  * (go-to-results.ts goToResting). Each shows from the first rows it has,
- * with placeholders until then. The full lists are the footer's All Pages
- * and All Projects.
+ * with placeholders until then. The full list is Home, from the footer.
  *
  * With text in Go to's field, the lists become three groups (go-to-results.ts):
  * Titles, the open Page's matches (`children`) and Text in other Pages
@@ -191,7 +189,7 @@ export function PagePicker({
   onCreateNamed,
   search,
   onTrash,
-  onOpenIndex,
+  onHome,
   projects = [],
   currentProjectId,
   onOpenProject,
@@ -382,15 +380,6 @@ export function PagePicker({
 
   const matchedProjects: PickerProject[] = matchingPages(projects, query);
 
-  const indexLinks: Array<{
-    kind: "pages" | "projects";
-    href: string;
-    label: string;
-    Icon: import("lucide-react").LucideIcon;
-  }> = [
-    { kind: "pages", href: PAGES_PATH, label: "All Pages", Icon: Files },
-    { kind: "projects", href: PROJECTS_PATH, label: "All Projects", Icon: Boxes },
-  ];
   // On a wide window Go to's field covers the header's (go-to.css), so the
   // header's field looks like the one being typed in. The dialog tells the
   // stylesheet where that field is.
@@ -425,29 +414,26 @@ export function PagePicker({
     };
   }, [open, overField]);
   // Over an open Page, the ways out of it sit in a footer under the lists:
-  // New Page, the indexes and Trash.
+  // New Page, Home and Trash.
   const footer = goTo;
   // The phone sheet has no title row: its field is the first row, with the
   // close button beside it.
   const sheet = goTo && phone;
   const showingMore = sheet && !!more && sheetState.view === "more";
-  const index = onOpenIndex && (
+  const index = onHome && (
     <nav className="picker-index" aria-label="Browse">
-      {indexLinks.map(({ kind, href, label, Icon }) => (
-        <a
-          key={kind}
-          href={href}
-          onClick={(event) => {
-            if (!isPlainNavigation(event)) return;
-            event.preventDefault();
-            onClose();
-            onOpenIndex(kind);
-          }}
-        >
-          <Icon size={16} aria-hidden="true" />
-          {label}
-        </a>
-      ))}
+      <a
+        href="/"
+        onClick={(event) => {
+          if (!isPlainNavigation(event)) return;
+          event.preventDefault();
+          onClose();
+          onHome();
+        }}
+      >
+        <House size={16} aria-hidden="true" />
+        Home
+      </a>
     </nav>
   );
   const quiet = footer ? ("ghost" as const) : undefined;
