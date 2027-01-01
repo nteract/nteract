@@ -291,7 +291,7 @@ const renderCookie = async (h, who, identity) => exchange(h, await mint(h, who, 
 
 const query = (sender) =>
   `sync=automerge&formats=${BUILD_FORMATS}&schema_features=${BUILD_FEATURES.join(",")}` +
-  `&sender=${sender}`;
+  `&view_state=1&sender=${sender}`;
 
 const freshSender = () => `b-${crypto.randomUUID()}`;
 
@@ -397,6 +397,7 @@ test("a render cookie opens a socket that syncs the Page through the gateway", a
     "formats",
     "schema_features",
     "sync",
+    "view_state",
   ]);
   assert.deepEqual([...hop.headers.keys()].sort(), ["upgrade", "x-pages-render"]);
   // It is never hibernated: the host keeps it as a resident socket.
@@ -405,7 +406,7 @@ test("a render cookie opens a socket that syncs the Page through the gateway", a
   const [conn] = [...h.page.plain.host.connections()].filter((conn) => !conn.trusted);
   assert.equal(conn.identity.credentialKind, RENDER_CREDENTIAL);
   assert.equal(conn.ephemeral, false);
-  assert.deepEqual([...conn.readableKinds].sort(), ["page", "sources", "state", "view"]);
+  assert.deepEqual([...conn.readableKinds].sort(), ["page", "sources", "view"]);
 });
 
 test("a render socket never takes a member's sender, and a member never takes its own", async (t) => {
@@ -738,37 +739,37 @@ test("a render socket reads pages.state read-only and drops writes to it", async
   });
   assert.equal(stateWrite.status, 200, JSON.stringify(stateWrite.body));
 
-  const { documents } = (await h.call("member", `/api/connect?page=${pageId}`)).body;
-  const stateId = documents.state?.id;
-  assert.ok(stateId, JSON.stringify(documents));
+  const { documentId, view_state } = (await h.call("member", `/api/connect?page=${pageId}`)).body;
+  const key = channelStateKey("region");
+  assert.equal(view_state?.values?.[key], JSON.stringify("North"));
 
   const member = await opened(await viewerUpgrade(h));
-  await member.sync(stateId);
+  await member.sync(documentId);
   const render = await opened(await renderUpgrade(h, { cookie: await renderCookie(h) }));
-  const key = channelStateKey("region");
-  const synced = await render.sync(stateId);
-  assert.notDeepEqual(A.getHeads(synced.doc), [], "pages.state is readable on render sockets");
-  assert.equal(String(synced.doc.values[key]), JSON.stringify("North"));
-
-  // Writes to pages.state from a render socket are stripped unrefused.
-  const before = await storedHeads(h, stateId);
-  const heard = member.of(stateId, "sync").length;
-  const stripped = h.page.plain.host.stats.stripped;
-  const tampered = A.change(synced.doc, (draft) => {
-    draft.values[key] = JSON.stringify("South");
-  });
-  await render.sync(stateId, tampered, synced.state);
-  assert.deepEqual(await storedHeads(h, stateId), before, "pages.state is unchanged");
-  assert.deepEqual(
-    member
-      .of(stateId, "sync")
-      .slice(heard)
-      .filter((frame) => frame.m),
-    [],
-    "the member hears nothing of the render socket's state write",
+  await render.sync(documentId);
+  await until(
+    () => render.of(documentId, "state").some((f) => f.values?.[key] === JSON.stringify("North")),
+    "render socket receives view-state snapshot",
   );
-  assert.deepEqual(render.of(stateId, "refused"), []);
-  assert.ok(h.page.plain.host.stats.stripped > stripped);
+
+  // Writes to view state from a render socket are refused non-fatally and leave host state unchanged.
+  const memberStateBefore = member.of(documentId, "state").length;
+  render.socket.send(
+    encodeFrame({
+      t: "state",
+      doc: hostTreeOf(documentId),
+      r: 77,
+      op: { channel: "region", patch: { value: "South" } },
+    }),
+  );
+  await until(
+    () => render.of(documentId, "state").some((f) => f.r === 77 && f.error),
+    "render socket state write refused",
+  );
+  const errFrame = render.of(documentId, "state").find((f) => f.r === 77);
+  assert.equal(errFrame?.error?.code, "permission_denied");
+  assert.equal(h.page.stateDoc()?.values?.[key], JSON.stringify("North"));
+  assert.equal(member.of(documentId, "state").length, memberStateBefore);
   assert.equal(render.socket.closed, null);
 });
 

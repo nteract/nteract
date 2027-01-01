@@ -241,4 +241,5 @@ export interface PagesSocketAttachment {
   sessionCheck: PagesSessionCheck;
   usageState?: PagesUsageState;
   pageId?: string | null;
+  stateFrames?: boolean;
 }

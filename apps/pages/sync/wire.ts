@@ -2,13 +2,16 @@ import { cbor } from "../shared/cbor.ts";
 
 // Frames between a browser and the Page host, CBOR in binary WebSocket frames.
 //
-// browser -> host  { t: "sync", doc, m, r }    m: Automerge sync message or null
-//                  { t: "eph",  doc, e }       e: ephemeral envelope
-// host -> browser  { t: "sync", doc, m, r?, heads, has }
+// browser -> host  { t: "sync",  doc, m, r }       m: Automerge sync message or null
+//                  { t: "eph",   doc, e }          e: ephemeral envelope
+//                  { t: "state", doc, r, op }      op: plain view-state write
+// host -> browser  { t: "sync",  doc, m, r?, heads, has }
 //                     r echoes the frame it answers; absent on fan-out.
 //                     heads are the host's after its last durable commit.
 //                  { t: "refused", doc, r?, code, message, fatal }
-//                  { t: "eph",  doc, e, sender }  sender is stamped by the host
+//                  { t: "eph",   doc, e, sender }  sender is stamped by the host
+//                  { t: "state", doc, r?, seq?, values?, sets?, deletes?, error? }
+//                     snapshot (`values`), delta/ack (`sets`/`deletes`), or non-fatal `error`
 //
 // Documents are named by their canonical hex tree id: 64 hex digits, or 32 for a
 // short (16-byte) Automerge document id. The host answers a frame
@@ -50,7 +53,35 @@ export type RefusedWireFrame = {
   fatal: boolean;
 };
 
-export type WireFrame = SyncWireFrame | EphemeralWireFrame | RefusedWireFrame;
+export type StateWireOp = {
+  view_id?: string | undefined;
+  channel?: string | undefined;
+  model_id?: string | undefined;
+  patch?: Record<string, unknown> | undefined;
+  value?: unknown;
+  reset?: string[] | boolean | undefined;
+  state_since?: Record<string, number> | undefined;
+  view_revision?: string | undefined;
+};
+
+export type StateWireError = {
+  code: string;
+  message: string;
+};
+
+export type StateWireFrame = {
+  t: "state";
+  doc: string;
+  r?: number | undefined;
+  op?: StateWireOp | undefined;
+  seq?: number | undefined;
+  values?: Record<string, string> | undefined;
+  sets?: Record<string, string> | undefined;
+  deletes?: string[] | undefined;
+  error?: StateWireError | undefined;
+};
+
+export type WireFrame = SyncWireFrame | EphemeralWireFrame | RefusedWireFrame | StateWireFrame;
 
 export type CloseDetail = {
   code?: number | undefined;
@@ -202,7 +233,122 @@ export function decodeFrame(data: Uint8Array): WireFrame | null {
       fatal: frame["fatal"] === true,
     };
   }
+  if (frame["t"] === "state") {
+    return decodeStateFrame(frame, frame["doc"], r);
+  }
   return null;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function stringMap(value: unknown): Record<string, string> | null {
+  if (!isPlainRecord(value)) return null;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v !== "string") return null;
+    out[k] = v;
+  }
+  return out;
+}
+
+function decodeStateOp(raw: unknown): StateWireOp | null {
+  if (!isPlainRecord(raw)) return null;
+  const op: StateWireOp = {};
+  if (raw["view_id"] !== undefined) {
+    if (typeof raw["view_id"] !== "string") return null;
+    op.view_id = raw["view_id"];
+  }
+  if (raw["channel"] !== undefined) {
+    if (typeof raw["channel"] !== "string") return null;
+    op.channel = raw["channel"];
+  }
+  if (raw["model_id"] !== undefined) {
+    if (typeof raw["model_id"] !== "string") return null;
+    op.model_id = raw["model_id"];
+  }
+  if (raw["view_revision"] !== undefined) {
+    if (typeof raw["view_revision"] !== "string") return null;
+    op.view_revision = raw["view_revision"];
+  }
+  if (raw["state_since"] !== undefined) {
+    if (!isPlainRecord(raw["state_since"])) return null;
+    const since: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw["state_since"])) {
+      if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) return null;
+      since[k] = v;
+    }
+    op.state_since = since;
+  }
+  if (raw["patch"] !== undefined) {
+    if (!isPlainRecord(raw["patch"])) return null;
+    op.patch = raw["patch"];
+  }
+  if (Object.hasOwn(raw, "value")) {
+    op.value = raw["value"];
+  }
+  if (raw["reset"] !== undefined) {
+    if (typeof raw["reset"] === "boolean") {
+      op.reset = raw["reset"];
+    } else if (
+      Array.isArray(raw["reset"]) &&
+      raw["reset"].every((k): k is string => typeof k === "string")
+    ) {
+      op.reset = raw["reset"];
+    } else {
+      return null;
+    }
+  }
+  return op;
+}
+
+function decodeStateFrame(
+  frame: Record<string, unknown>,
+  doc: string,
+  r: number | undefined,
+): StateWireFrame | null {
+  const out: StateWireFrame = { t: "state", doc };
+  if (r !== undefined) out.r = r;
+  if (frame["op"] !== undefined) {
+    const op = decodeStateOp(frame["op"]);
+    if (!op) return null;
+    out.op = op;
+  }
+  if (frame["seq"] !== undefined) {
+    if (typeof frame["seq"] !== "number" || !Number.isSafeInteger(frame["seq"]) || frame["seq"] < 0)
+      return null;
+    out.seq = frame["seq"];
+  }
+  if (frame["values"] !== undefined) {
+    const values = stringMap(frame["values"]);
+    if (!values) return null;
+    out.values = values;
+  }
+  if (frame["sets"] !== undefined) {
+    const sets = stringMap(frame["sets"]);
+    if (!sets) return null;
+    out.sets = sets;
+  }
+  if (frame["deletes"] !== undefined) {
+    if (
+      !Array.isArray(frame["deletes"]) ||
+      !frame["deletes"].every((k): k is string => typeof k === "string")
+    )
+      return null;
+    out.deletes = frame["deletes"];
+  }
+  if (frame["error"] !== undefined) {
+    const err = frame["error"];
+    if (
+      !isPlainRecord(err) ||
+      typeof err["code"] !== "string" ||
+      typeof err["message"] !== "string"
+    )
+      return null;
+    out.error = { code: err["code"], message: err["message"] };
+  }
+  return out;
 }
 
 /**

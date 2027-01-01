@@ -28,18 +28,24 @@ import { agentFromProvenance } from "./client-provenance.ts";
 import { ASSET_UPLOAD_OPERATION } from "./asset-uploads.ts";
 import { canIssueRenderLink, renderLinksEnabled } from "./render-links.ts";
 import { authenticate, HttpError, logFailure } from "./auth.ts";
-import { operationEntryBytes, readRevisions, requireJournalRoom } from "./operation-journal.ts";
-import { headsFor } from "./revisions.ts";
-import { SOURCES_MODULE, STATE_MODULE, VIEW_MODULE, keyedDoc } from "./document-modules.ts";
 import {
-  applyPreparedStateMutation,
-  prepareStateMutation,
+  inspectOperation,
+  operationEntryBytes,
+  readRevisions,
+  requireJournalRoom,
+  reserveOperation,
+  revisionClock,
+} from "./operation-journal.ts";
+import { fencedHeads, headsFor, parseRevision } from "./revisions.ts";
+import { SOURCES_MODULE, VIEW_MODULE, keyedDoc } from "./document-modules.ts";
+import {
   readViewLiveState,
   viewStateMetaFromRecord,
   type ChannelTypeRule,
   type StatePatchRequest,
-  type ViewStateDoc,
-} from "../model/view-state-doc.ts";
+  type ViewStateSnapshot,
+} from "../shared/view-state.ts";
+import type { ViewStateStore } from "./view-state-store.ts";
 import type { PlainSync } from "./plain-sync.ts";
 import type { DocumentPolicy } from "./policy.ts";
 import {
@@ -48,7 +54,10 @@ import {
   SOURCES_DOC,
   type DocumentHandle,
   documentMutation,
+  fingerprint,
+  operationKey,
   recoverDocumentMutations,
+  requireNonce,
 } from "./mutations.ts";
 import { pageState } from "./access.ts";
 import { isHistoryCapacityError } from "./history-admission.ts";
@@ -85,17 +94,21 @@ export interface PageToolsHost {
   readonly commentsHandle?: HostHandle;
   readonly sourcesHandle?: HostHandle;
   readonly sourcesUuid?: string;
-  readonly stateHandle?: HostHandle;
-  readonly stateUuid?: string;
+  readonly viewState: ViewStateStore;
   readonly views?: Map<string, ViewEntry>;
   readonly activity?: PageActivity;
   commentsView(): ReturnType<HostHandle["doc"]> | undefined;
-  recoverState(): Promise<void>;
   flush(): Promise<void>;
   sourcesDocumentId(): Promise<string>;
   sourcesView(): ReturnType<HostHandle["doc"]> | undefined;
-  stateDoc(): ViewStateDoc | undefined;
-  ensureStateDocument(): Promise<HostHandle>;
+  stateDoc(): ViewStateSnapshot | undefined;
+  assertStateWritable(): void;
+  sendStateSnapshot(): void;
+  broadcastStateDelta(result: {
+    seq: number;
+    sets: Readonly<Record<string, string>>;
+    deletes: readonly string[];
+  }): void;
   chargeStateRate(principal: string, target: string): void;
   channelTypeRules(name: string): ChannelTypeRule[];
   pageEditable(): boolean;
@@ -750,12 +763,12 @@ export async function writeView(
       loadedPageValue(host.views?.get(viewId)?.handle, "view handle").update(fn, options),
   };
   try {
-    // Ensure the Page's `pages.state` doc exists (and its format is supported)
-    // BEFORE committing the view document, so an unsupported format fails
-    // cleanly without leaving a committed view behind.
+    // Confirm the stored view-state format is supported BEFORE committing the
+    // view document, so an unsupported format fails cleanly without leaving a
+    // committed view behind.
     const rawPersistence = (op as Record<string, unknown>).persistence;
     if (isMap(rawPersistence) && Object.keys(rawPersistence).length > 0) {
-      await host.ensureStateDocument();
+      host.assertStateWritable();
     }
     const receipt = await derivedMutation({
       storage: host.ctx.storage,
@@ -847,8 +860,8 @@ export async function writeView(
 
 /**
  * Solo `edit_page` `set_view_state` operation: journaled with nonce idempotency
- * and validated by the exact same `prepareStateMutation` rules as browser
- * state commands.
+ * and committed atomically with the plain DO view-state store in one
+ * `storage.put` + `storage.sync()` call, then broadcast to connected sockets.
  */
 export async function writeViewState(
   host: PageToolsHost,
@@ -860,6 +873,37 @@ export async function writeViewState(
   const raw: unknown = Array.isArray(args.operations) ? args.operations[0] : undefined;
   if (!isMap(raw) || raw.op !== "set_view_state")
     throw new HttpError(400, "Not a set_view_state operation", "invalid_state");
+  requireNonce(args);
+  const agent = agentFromProvenance(
+    "clientProvenance" in identity ? identity.clientProvenance : undefined,
+  );
+  const key = await operationKey(args, identity, PAGE_DOC);
+  const digest = await fingerprint(body.operation, args, identity, agent);
+  const inspected = await inspectOperation(host.ctx.storage, { key, digest });
+  if (inspected.entry && !inspected.entry.pending) {
+    // A prior attempt may have written the receipt before its sync barrier failed.
+    if (typeof host.ctx.storage.sync === "function") await host.ctx.storage.sync();
+    if (await host.viewState.reloadIfDirty()) host.sendStateSnapshot();
+    return inspected.entry.receipt;
+  }
+
+  const pageDoc = loadedPageValue(host.handle, "document handle").doc();
+  requireSupportedSchema(pageDoc);
+  if (args.revision === undefined)
+    throw new HttpError(400, "revision from read_page is required", "invalid_revision");
+  parseRevision(args.revision, PAGE_DOC);
+  await fencedHeads(
+    host.ctx.storage,
+    PAGE_DOC,
+    args.revision,
+    (await revisionClock(host.ctx.storage)).horizon,
+  ).catch((error) => {
+    if (error && typeof error === "object" && "code" in error && error.code === "resync_required") {
+      (error as Record<string, unknown>).details = { current_heads: A.getHeads(pageDoc) };
+    }
+    throw error;
+  });
+
   const req: StatePatchRequest = {
     ...(raw.view_id !== undefined ? { view_id: raw.view_id as string } : {}),
     ...(raw.channel !== undefined ? { channel: raw.channel as string } : {}),
@@ -872,75 +916,56 @@ export async function writeViewState(
     typeof req.view_id === "string" ? readView(host.viewDoc(req.view_id), req.view_id) : undefined;
   const viewMeta = viewRecord ? viewStateMetaFromRecord(viewRecord) : undefined;
   const channelRules = (name: string) => host.channelTypeRules(name);
-  const agent = agentFromProvenance(
-    "clientProvenance" in identity ? identity.clientProvenance : undefined,
-  );
-  let stateHandle = host.stateHandle;
-  if (!stateHandle) stateHandle = await host.ensureStateDocument();
-  const handle: DocumentHandle = {
-    doc: () => stateHandle!.doc(),
-    update: (fn, options) => stateHandle!.update(fn, options),
-  };
-  const receipt = await derivedMutation({
-    storage: host.ctx.storage,
-    hostActorPrefix: loadedPageValue(host.plain, "sync host").hostActorPrefix,
-    handle,
-    doc: STATE_MODULE.kind,
-    lane: PAGE_DOC,
-    pageId: loadedPageValue(host.metadata, "metadata").pageId,
-    operation: body.operation,
-    args,
-    identity,
-    agent,
-    beforeNewIntent: async () => {
-      if (host.pageEditable()) await host.recoverState();
-    },
-    guard: (input) => {
-      requireSupportedSchema(loadedPageValue(host.handle, "document handle").doc());
-      host.chargeStateRate(identity.principal, req.view_id ? `view:${req.view_id}` : "channels");
-      try {
-        prepareStateMutation(host.stateDoc(), req, viewMeta, channelRules);
-      } catch (error) {
-        const e = error as { status?: number; code?: string; message?: string };
-        throw new HttpError(
-          e.status ?? 400,
-          e.message ?? "Invalid view state update",
-          e.code ?? "invalid_state",
-        );
-      }
-      return input;
-    },
-    schemaDoc: () => loadedPageValue(host.handle, "document handle").doc(),
-    pageHeads: () => A.getHeads(loadedPageValue(host.handle, "document handle").doc()),
-    apply: (draft) => {
-      const checked = prepareStateMutation(
-        draft as unknown as ViewStateDoc,
-        req,
-        viewMeta,
-        channelRules,
-      );
-      applyPreparedStateMutation(draft as unknown as ViewStateDoc, checked);
-      const live_state = viewMeta
-        ? readViewLiveState(draft as unknown as ViewStateDoc, viewMeta)
-        : undefined;
-      return {
-        edits: [
-          {
-            op: "set_view_state",
-            ...(req.view_id ? { view_id: req.view_id } : {}),
-            ...(req.channel ? { channel: req.channel } : {}),
-            changed: checked.changed,
-            ...(live_state ? { live_state } : {}),
+  const pageId = loadedPageValue(host.metadata, "metadata").pageId;
+
+  host.chargeStateRate(identity.principal, req.view_id ? `view:${req.view_id}` : "channels");
+
+  let reloadedBeforeError = false;
+  let committed;
+  try {
+    committed = await host.viewState.mutate({
+      req,
+      viewMeta,
+      channelRules,
+      onReloaded: () => {
+        reloadedBeforeError = true;
+      },
+      prepareExtra: async ({ checked, nextSnapshot }) => {
+        requireSupportedSchema(loadedPageValue(host.handle, "document handle").doc());
+        const live_state = viewMeta ? readViewLiveState(nextSnapshot, viewMeta) : undefined;
+        const receipt: Record<string, unknown> = {
+          page_id: pageId,
+          result: {
+            edits: [
+              {
+                op: "set_view_state",
+                ...(req.view_id ? { view_id: req.view_id } : {}),
+                ...(req.channel ? { channel: req.channel } : {}),
+                changed: checked.changed,
+                ...(live_state ? { live_state } : {}),
+              },
+            ],
           },
-        ],
-      };
-    },
-    flush: () => host.flush(),
-  });
-  if (host.pageEditable()) {
-    try {
-      await host.recoverState();
-    } catch {}
+        };
+        const reserved = await reserveOperation(host.ctx.storage, {
+          key,
+          entry: { pending: true, fingerprint: digest, receipt },
+        });
+        return {
+          puts: { [key]: { ...reserved, pending: false } },
+          value: receipt,
+        };
+      },
+    });
+  } catch (error) {
+    if (reloadedBeforeError) host.sendStateSnapshot();
+    throw error;
   }
-  return receipt;
+
+  if (committed.reloaded) {
+    host.sendStateSnapshot();
+  } else if (committed.changed) {
+    host.broadcastStateDelta(committed);
+  }
+  return committed.extra;
 }

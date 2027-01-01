@@ -212,7 +212,6 @@ export interface PageRouterHost {
   readonly commentsHandle?: HostHandle;
   readonly commentsUuid?: string;
   readonly sourcesUuid?: string;
-  readonly stateUuid?: string;
   readonly plain?: PlainSync;
   readonly policy?: DocumentPolicy;
   readonly serverSenderId?: typeof HOST_SENDER_ID;
@@ -296,7 +295,7 @@ export interface PageRouterHost {
   enqueue(request: Request, prepared?: PreparedAccess): Promise<Response>;
   observeMemberName(identity: PageIdentity): Promise<void>;
   sourcesView(): ReturnType<HostHandle["doc"]> | undefined;
-  stateDoc(): import("../model/view-state-doc.ts").ViewStateDoc | undefined;
+  stateDoc(): import("../shared/view-state.ts").ViewStateSnapshot | undefined;
   writeViewState(request: Request, identity: PageIdentity, body: PageToolCall): Promise<unknown>;
   viewDocumentIds(): Record<string, string>;
   profiles(): Record<string, unknown>;
@@ -1346,10 +1345,10 @@ export async function run(
             ? derivedDocumentId(loadedPageValue(host.sourcesUuid, "sources UUID"))
             : undefined,
           viewIds,
-          host.stateDoc()
-            ? derivedDocumentId(loadedPageValue(host.stateUuid, "state UUID"))
-            : undefined,
         ),
+        ...(host.stateDoc() && {
+          view_state: { seq: host.stateDoc()!.seq, values: host.stateDoc()!.values },
+        }),
         view_snapshots: pictures,
         recordStorage: "automerge",
         serverSenderId: host.serverSenderId,

@@ -1,7 +1,7 @@
 /**
  * Pure shared view state types, key codecs, validation, and projection helpers
- * for `pages.state` (format 1). Zero Automerge dependency so both the host
- * Worker and the browser viewer can share one exact contract.
+ * for Page view state (format 1). Zero Automerge dependency so both the host
+ * Worker and the browser viewer share one exact contract over plain maps.
  */
 import { ROOT_MODEL_ID, validModelKey } from "@nteract/output-frame/schema";
 import { validViewId } from "./views.ts";
@@ -41,6 +41,36 @@ export interface ViewStateDocShape {
   values?: Record<string, { toString(): string } | string>;
 }
 
+/** Plain host-owned snapshot of a Page's shared view state. */
+export interface ViewStateSnapshot {
+  readonly format: number;
+  readonly seq: number;
+  readonly values: Readonly<Record<string, string>>;
+}
+
+/** Monotonic state sequence number for `read_page(projection: "annotated")`. */
+export function stateSeq(doc: ViewStateDocShape | null | undefined): number {
+  return typeof doc?.seq === "number" && Number.isSafeInteger(doc.seq) && doc.seq >= 0
+    ? doc.seq
+    : 0;
+}
+
+/** Apply `sets` and `deletes` onto `values`, returning a fresh plain map. */
+export function applyStateDelta(
+  values: Readonly<Record<string, string>> | null | undefined,
+  sets?: Readonly<Record<string, string>> | null,
+  deletes?: readonly string[] | null,
+): Record<string, string> {
+  const next: Record<string, string> = values ? { ...values } : {};
+  if (deletes) {
+    for (const key of deletes) delete next[key];
+  }
+  if (sets) {
+    for (const [key, encoded] of Object.entries(sets)) next[key] = encoded;
+  }
+  return next;
+}
+
 export interface StatePatchRequest {
   /** Target view ID for view-scoped writes, or omitted when targeting `channel`. */
   view_id?: string;
@@ -56,6 +86,8 @@ export interface StatePatchRequest {
   reset?: string[] | boolean;
   /** Optional model ID inside a view (defaults to `root`). */
   model_id?: string;
+  /** Optional per-key `state_since` generation fence sent by mounted browser views. */
+  state_since?: Record<string, number>;
   /** The view revision the writer has mounted. The host refuses the write once
    * the view has moved on. */
   view_revision?: string;
@@ -71,6 +103,7 @@ export interface ChannelTypeRule {
 
 export interface ViewStateMeta {
   view_id: string;
+  view_revision?: string;
   state: Record<string, unknown>;
   persistence: PersistenceMap;
   state_since: Record<string, number>;
@@ -268,6 +301,7 @@ export function computeStateSince(
 
 export function viewStateMetaFromRecord(view: {
   view_id: string;
+  revision?: string;
   spec: unknown;
   state_since?: Readonly<Record<string, number>>;
 }): ViewStateMeta {
@@ -285,6 +319,7 @@ export function viewStateMetaFromRecord(view: {
       : {};
   return {
     view_id: view.view_id,
+    ...(typeof view.revision === "string" && view.revision ? { view_revision: view.revision } : {}),
     state,
     persistence,
     state_since: view.state_since ? { ...view.state_since } : {},
@@ -358,7 +393,7 @@ function matchesDeclaredType(
 
 /**
  * Read a view's current live state (`shared` overrides + subscribed `channels`)
- * from `pages.state`, filtering by `viewMeta.state_since` generations and
+ * from shared view state, filtering by `viewMeta.state_since` generations and
  * declared types so stale or mismatched values are never surfaced.
  */
 export function readViewLiveState(
@@ -437,11 +472,12 @@ export function effectiveViewModelState(
 
 /**
  * Validate and compute the flat key writes/deletes for a state patch (used by
- * both browser state commands and MCP `set_view_state`), enforcing patch size,
- * key count, nesting depth, declared persistence/mode, per-key `expected`
- * fences, and live channel/view/Page byte quotas BEFORE mutating Automerge.
- * `channelRules` are the types the Page's views declare for `request.channel`
- * (channelTypeRules); a direct channel value must satisfy every one.
+ * both browser state frames and MCP `set_view_state`), enforcing patch size,
+ * key count, nesting depth, declared persistence/mode, per-key `expected` and
+ * `state_since` fences, and live channel/view/Page byte quotas BEFORE mutating
+ * DO storage. `channelRules` are the types the Page's views declare for
+ * `request.channel` (channelTypeRules); a direct channel value must satisfy
+ * every one.
  */
 export function prepareStateMutation(
   stateDoc: ViewStateDocShape | null | undefined,
@@ -531,6 +567,39 @@ export function prepareStateMutation(
       fail("invalid_state", "set_view_state needs a valid view_id or channel.");
     if (!viewMeta || viewMeta.view_id !== request.view_id)
       fail("unknown_view", `View "${request.view_id}" does not exist on this Page.`, 404);
+    if (
+      request.view_revision !== undefined &&
+      viewMeta.view_revision !== undefined &&
+      request.view_revision !== viewMeta.view_revision
+    )
+      fail(
+        "state_stale_view",
+        `View "${request.view_id}" changed since revision "${request.view_revision}".`,
+        409,
+      );
+    if (request.state_since !== undefined) {
+      if (
+        !request.state_since ||
+        typeof request.state_since !== "object" ||
+        Array.isArray(request.state_since)
+      )
+        fail("invalid_state", "state_since must be an object mapping keys to generations.");
+      for (const [key, expectedGen] of Object.entries(request.state_since)) {
+        if (
+          typeof expectedGen !== "number" ||
+          !Number.isSafeInteger(expectedGen) ||
+          expectedGen < 1
+        )
+          fail("invalid_state", `state_since for "${key}" must be a positive integer.`);
+        const currentGen = viewMeta.state_since[key] ?? 1;
+        if (expectedGen !== currentGen)
+          fail(
+            "state_stale_view",
+            `State key "${key}" on view "${request.view_id}" advanced from generation ${expectedGen} to ${currentGen}.`,
+            409,
+          );
+      }
+    }
     const modelId = request.model_id ?? ROOT_MODEL_ID;
     if (modelId !== ROOT_MODEL_ID)
       fail("invalid_state", "Shared state is currently supported on the root model only.");

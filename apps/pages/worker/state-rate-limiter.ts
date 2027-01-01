@@ -1,7 +1,7 @@
 /**
- * Sliding-window token-bucket rate limiter for `pages.state` writes inside one
- * `PageHost` Durable Object. Charges every write attempt (including refusals)
- * before Automerge decoding or mutation runs.
+ * Sliding-window token-bucket rate limiter for shared view-state writes inside
+ * one `PageHost` Durable Object. Charges every write attempt (including
+ * refusals) before DO storage mutation runs.
  */
 interface Bucket {
   tokens: number;

@@ -15,9 +15,6 @@ export const DOCUMENT_TYPES = Object.freeze({
   "pages.view": Object.freeze({
     1: Object.freeze({ type: "pages.view" as const, format: 1 }),
   }),
-  "pages.state": Object.freeze({
-    1: Object.freeze({ type: "pages.state" as const, format: 1 }),
-  }),
 });
 
 export type DocumentTypeName = keyof typeof DOCUMENT_TYPES;
@@ -125,7 +122,6 @@ export function pageDocuments(
   commentsDocumentId?: string,
   sourcesDocumentId?: string,
   viewDocumentIds?: Record<string, string> | null,
-  stateDocumentId?: string,
 ) {
   return {
     page: { id: documentId, type: "pages.page", format: formats["pages.page"] },
@@ -148,15 +144,6 @@ export function pageDocuments(
         }
       : {}),
     ...(viewDocumentIds && Object.keys(viewDocumentIds).length ? { views: viewDocumentIds } : {}),
-    ...(stateDocumentId !== undefined
-      ? {
-          state: {
-            id: stateDocumentId,
-            type: "pages.state",
-            format: WRITTEN_FORMATS["pages.state"],
-          },
-        }
-      : {}),
   };
 }
 
